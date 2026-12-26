@@ -1,4 +1,3 @@
-// test/subagent-telemetry.test.mjs — gated hook-event telemetry (the hooks-off baseline finish is subagent-lifecycle's finish test)
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { subagentHooksEnabled, buildHookArgs } from '../src/core/claude-runner.mjs';
@@ -29,14 +28,11 @@ test('WORCA_SUBAGENT_HOOKS gate: off by default/"0"/"false" with no flags; "1" a
       assert.ok(si >= 0, 'adds --settings');
       const settings = JSON.parse(a[si + 1]);
       assert.equal(settings.hooks.PostToolUse[0].matcher, 'Agent', 'PostToolUse matched to Agent');
-      // The payload reaches the stream only as the hook's echoed stdout: `cat`, synchronous.
       assert.deepEqual(settings.hooks.PostToolUse[0].hooks, [{ type: 'command', command: 'cat' }]);
     } },
   ]);
 });
 
-// The CLI's hook line (see test/fixtures/hooks/): the PostToolUse payload rides
-// inside the envelope as the hook command's echoed stdout.
 const hookResponse = (payload) => {
   const out = JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Agent', ...payload });
   return { type: 'hook-event', raw: { type: 'system', subtype: 'hook_response',

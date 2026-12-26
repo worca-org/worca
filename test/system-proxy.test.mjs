@@ -1,14 +1,16 @@
-// test/system-proxy.test.mjs — Auto-detect: the proxy this machine's settings pick for api.anthropic.com
-// (src/core/system-proxy.mjs), and the sandboxed PAC evaluator (src/core/pac-eval.mjs). System output is
-// recorded text; the PAC scripts run in the real worker.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { existsSync, rmSync } from 'node:fs';
+import http from 'node:http';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import undici from 'undici';
 
 import { detectSystemProxy, parseScutil, parseWinProxyServer, readWindowsAnswer, usableBypass, hostPort, fetchPac } from '../src/core/system-proxy.mjs';
 import { evaluatePac, parsePacResult } from '../src/core/pac-eval.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const PAC = `function FindProxyForURL(url, host) {
   if (isPlainHostName(host) || shExpMatch(host, "*.corp.example.com")) return "DIRECT";
@@ -87,7 +89,6 @@ test('Windows: the system resolver answers; the registry says PAC, manual (with 
   assert.deepEqual([none.found, none.line], [false, 'No proxy is set in your Windows settings.']);
 });
 
-// Linux probes: no WSL and no proxy variables unless a test says so, so the host running the tests never leaks in.
 const linux = (o) => detectSystemProxy({ platform: 'linux', env: {}, readImpl: async () => 'Linux version 6.8.0-generic',
   accessImpl: async () => { throw new Error('ENOENT'); }, ...o });
 const kde = (keys, bin = 'kreadconfig6') => async (cmd, args) => (cmd === bin ? (keys[args[args.length - 1]] ?? '') : null);
@@ -138,6 +139,19 @@ test('Linux (KDE): "use the environment" reads the variables it names', async ()
   assert.deepEqual([r.source, r.host, r.port, r.line], ['env', 'proxy.example.com', 8080, 'From the CORP_PROXY Worca started with.']);
 });
 
+test('Linux (KDE): a variable of its own name counts, but never the standard one that Worca set to its own proxy', () => (
+  withEnv({ CORP_PROXY: 'http://proxy.example.com:8080', HTTPS_PROXY: 'http://127.0.0.1:41234' }, async () => {
+    const named = (name) => linux({ env: {}, runImpl: kde({ ProxyType: '4', httpsProxy: name }) });
+    assert.equal((await named('CORP_PROXY')).host, 'proxy.example.com');
+    assert.equal((await named('HTTPS_PROXY')).found, false);
+  })
+));
+
+test('a look-up that fails with a login in its error is answered without the error', async () => {
+  const runImpl = async () => { throw new Error('no route to http://jdoe:secret@proxy.example.com:8080'); };
+  assert.deepEqual(await linux({ runImpl }), { found: false, source: 'error', line: "Couldn't read this machine's proxy settings." });
+});
+
 test('Linux: GNOME answers before KDE; GNOME mode none falls through to KDE', async () => {
   const both = async (cmd, args) => (cmd === 'gsettings' ? { mode: "'manual'", host: "'gnome.example.com'", port: '3128' }[args[2]] ?? "''" : kde({ ProxyType: '1', httpsProxy: 'http://kde.example.com:8080' })(cmd, args));
   assert.equal((await linux({ runImpl: both })).host, 'gnome.example.com');
@@ -151,6 +165,8 @@ test('Linux: the proxy variables Worca started with are the last resort; never i
   assert.deepEqual([r.found, r.source, r.host, r.port, r.noProxy, r.line],
     [true, 'env', 'proxy.example.com', 8080, ['localhost', '.corp.example.com'], 'From the HTTPS_PROXY Worca started with.']);
   assert.doesNotMatch(JSON.stringify(r), /secret|jdoe/);
+  const spellings = await linux({ env: { https_proxy: 'http://proxy.example.com:3128', no_proxy: 'a.example.com', NO_PROXY: 'b.example.com,a.example.com' }, runImpl: async () => null });
+  assert.deepEqual(spellings.noProxy, ['a.example.com', 'b.example.com']);
   const socks = await linux({ env: { https_proxy: 'socks5h://127.0.0.1:1080' }, runImpl: async () => null });
   assert.equal(socks.found, false, 'a SOCKS URL is not an HTTP proxy');
   const local = await linux({ env: { HTTPS_PROXY: 'http://127.0.0.1:41234', WORCA_EGRESS_PROXY_URL: 'http://127.0.0.1:41234' }, runImpl: async () => null });
@@ -188,8 +204,27 @@ test('a PAC address with a login is fetched with it and answered without it', as
   assert.deepEqual(fetched, ['http://jdoe:secret@wpad.example.com/proxy.pac']);
   assert.equal(r.pacUrl, 'http://wpad.example.com/proxy.pac');
   assert.doesNotMatch(JSON.stringify(r), /secret|jdoe/);
+  const badPort = await detectSystemProxy({ platform: 'darwin', runImpl: async () => withLogin.replace('/proxy.pac', ':99999/proxy.pac'), fetchPacImpl: async () => { throw new Error('no answer'); } });
+  assert.equal(badPort.pacUrl, 'http://wpad.example.com:99999/proxy.pac', 'no valid URL');
   const win = readWindowsAnswer(JSON.stringify({ enable: 0, pac: 'http://jdoe:secret@wpad.example.com/p.pac', resolved: 'http://proxy.example.com:8080/', bypassed: false }));
   assert.doesNotMatch(JSON.stringify(win), /secret|jdoe/);
+});
+
+const major = (version) => Number(version.split('.')[0]);
+const { version: undiciVersion } = createRequire(import.meta.url)('undici/package.json');
+const fetchTakesNoAgent = major(process.versions.undici) < major(undiciVersion) && 'fetch of this Node refuses the agent of the undici package, so Worca reads no PAC file from the network here';
+
+test('fetchPac asks the intranet itself, not through the proxy that every other fetch goes through', { skip: fetchTakesNoAgent }, async (t) => {
+  const server = http.createServer((req, res) => res.end(PAC)).listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const url = `http://127.0.0.1:${server.address().port}/proxy.pac`;
+  const before = undici.getGlobalDispatcher();
+  undici.setGlobalDispatcher({ dispatch: () => { throw new Error('the proxy has no way there'); } });
+  try {
+    await assert.rejects(fetch(url));
+    assert.equal(await fetchPac(url), PAC);
+  } finally { undici.setGlobalDispatcher(before); }
 });
 
 test('fetchPac: only http(s) and file addresses; a size cap', async () => {
@@ -199,10 +234,14 @@ test('fetchPac: only http(s) and file addresses; a size cap', async () => {
   assert.equal(await fetchPac('file:///etc/proxy.pac', { readImpl: async () => PAC }), PAC);
 });
 
+test('a PAC file that leaves an endless loop for later still gives its answer', async () => {
+  const later = 'Promise.resolve().then(function () { while (true) {} });';
+  assert.equal((await evaluatePac(`${later} function FindProxyForURL(){ ${later} return "DIRECT"; }`, 'https://api.anthropic.com/')).raw, 'DIRECT');
+});
+
 test('PAC sandbox: no file access, no processes, a time limit, and DNS answered by the parent', async () => {
   const esc = (body) => `function FindProxyForURL(){ try { const P = this.constructor.constructor("return process")(); ${body} } catch (e) { return "BLOCKED " + (e && e.message); } }`;
   const marker = join(tmpdir(), `worca-pac-${process.pid}`);
-  // The context has no object from the worker's realm, so the classic climb to `process` is refused outright.
   for (const body of [
     'return "READ " + P.getBuiltinModule("fs").readFileSync("/etc/hosts", "utf8");',
     `P.getBuiltinModule("fs").writeFileSync(${JSON.stringify(marker)}, "x"); return "WROTE";`,
@@ -211,6 +250,10 @@ test('PAC sandbox: no file access, no processes, a time limit, and DNS answered 
   const globals = await evaluatePac('function FindProxyForURL(){ return [typeof process, typeof require, typeof fetch, typeof WebSocket].join(","); }', 'https://api.anthropic.com/');
   assert.equal(globals.raw, 'undefined,undefined,undefined,undefined');
   assert.equal(existsSync(marker), false); rmSync(marker, { force: true });
+  for (const reach of ['this', '__in', '__in.dns', '__run']) {
+    const r = await evaluatePac(`function FindProxyForURL(){ try { return "RAN " + ${reach}.constructor.constructor("return 1")(); } catch (e) { return "BLOCKED"; } }`, 'https://api.anthropic.com/');
+    assert.equal(r.raw, 'BLOCKED', `no way out through ${reach}`);
+  }
   assert.deepEqual(await evaluatePac('while (true) {}', 'https://api.anthropic.com/'), { error: 'the PAC file took too long' });
   assert.deepEqual(await evaluatePac('var x = 1;', 'https://api.anthropic.com/'), { error: 'the PAC file has no FindProxyForURL function' });
   const asked = [];

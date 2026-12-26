@@ -1,6 +1,3 @@
-// test/ui-design-camera.test.mjs — the Design stage's camera (ui/public/design/stage-model.mjs, M11): it frames the
-// crew, moves only when the crew changes, stops on a real scroll or a zoom, and parks the cursors it cannot show.
-// Frames and bridge messages come from test/helpers/design-stage-frames.mjs, shaped as P2 and P3 send them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -58,7 +55,7 @@ test('M11: moves only when the crew changes, at most 400 ms, instantly under red
   const grown = run(a.state, [rects([['a', 0, 2000, 1440, 900], ['b', 0, 2900, 1440, 600], ['c', 0, 3500, 1440, 600]], { docH: 6000 })], 2000).state;
   assert.deepEqual(step(grown, 2100).effects, [], 'growth alone never moves it');
   const resized = reduceUser(a.state, { type: 'resize', stageW: 1096, stageH: 700 }, 2500).state;
-  assert.equal(step(resized, 2500).effects.filter((e) => e.type === 'camera').length, 1, 'a new stage size reframes (engine.js:822)');
+  assert.equal(step(resized, 2500).effects.filter((e) => e.type === 'camera').length, 1, 'a new stage size reframes');
   const more = run(a.state, [agent(A2, 'writing', { sectionId: 'b', job: 'B' })], 3000).state;
   assert.equal(step(more, 3000).effects.filter((e) => e.type === 'camera').length, 1);
   const r = run(initialStage({ designId: DID, kind: 'web', canvas: { w: 1440 }, reduced: true }), [{ user: { type: 'resize', stageW: 1096, stageH: 900 } }, ...CREW]).state;
@@ -164,7 +161,6 @@ test('M11: at 0.45, what fits is on screen and only the rest parks; the count ho
   assert.equal(far.length, 2);
 });
 
-// The rules below have no row in the plan's test list; each pins one camera rule of its Step 3.
 const READY = (mode) => ({ t: 'ready', mode, vw: 1440, vh: 900, dpr: 1 });
 test('fitWidth: a wide page fills the stage; a narrow one keeps 40 px each side and never grows past 1', () => {
   assert.equal(fitWidth(1096, 1440), 1096 / 1440);
@@ -244,7 +240,6 @@ test('the camera is the web stage\'s: a deck stage neither frames nor zooms', ()
   assert.deepEqual(reduceUser(pitch, { type: 'zoom', dy: 50, stageY: 0 }).effects, []);
 });
 test('a new round frames its crew only once the frame reported the page height: an applied before the first rects moves nothing (review M1)', () => {
-  // A new round starts at docH 0; the bridge answers hello with an `applied` (with a rect) before its first `rects`.
   const before = step(STAGED([build('building', { kind: 'change' }), plan(['a', 'b', 'c', 'd', 'e']), { t: 'applied', id: 'e', rev: 0, added: 0, layers: 0, rect: [0, 2800, 1440, 600], tail: null, marks: [], overflow: false }, agent(A1, 'writing', { sectionId: 'e', job: 'E' })]), 1000);
   assert.deepEqual(cameraMoves(before), []);
   assert.equal(before.state.camera.key, '', 'the crew key waits for the page height');

@@ -1,12 +1,7 @@
-/* New schedule dialog (docs/scheduled-runs.md): the dialog's own .sx-ns- rules. */
-/* Boards 6-8 of "Schedules, reimagined" in the app's tokens (docs/design-system.md › Schedules page › New schedule
-   dialog). The .viewer-modal gives the backdrop and the centring and the library's .dlg-sheet draws the card and its head,
-   body and foot (dialog-anatomy.css); this file sets the card's width and lays out what is inside. */
 .sx-ns-modal > .sx-ns{width:min(640px,100%);}
 .sx-ns .sx-ns-title{margin:0;min-width:0;font-size:var(--fs-page);font-weight:600;letter-spacing:-0.01em;overflow-wrap:anywhere;}
 .sx-ns .sx-ns-close{flex:none;margin-right:-10px;}
 
-/* Steps: What should run?, When?, Check. Two classes beat `.card h2`. */
 .sx-ns .sx-ns-step{margin:0 0 10px;display:flex;align-items:center;gap:10px;font-size:var(--fs-section);font-weight:600;}
 .sx-ns .sx-ns-num{flex:none;width:24px;height:24px;display:inline-grid;place-items:center;border-radius:var(--r-pill);background:var(--ink);color:var(--on-ink);font-size:var(--fs-meta);font-weight:600;}
 .sx-ns-pick{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px;}
@@ -15,8 +10,6 @@
 .sx-ns-scope-lab{font-size:var(--fs-meta);font-weight:500;color:var(--ink-2);}
 .sx-ns-scopes{display:flex;flex-wrap:wrap;gap:6px;}
 
-/* When: the presets, then one block at a time (Repeat, Once, After a run). The presets, quick picks and days are the
-   library's .filter-chip.filter-chip-pill (and .filter-chip-round for a day); the old class names stay as hooks. */
 .sx-ns-presets,.sx-ns-quick{display:flex;flex-wrap:wrap;gap:6px;}
 .sx-ns-opt:has(> input:focus-visible){outline:2px solid var(--ink);outline-offset:2px;}
 .sx-ns-repeat,.sx-ns-once{margin-top:14px;display:flex;flex-direction:column;gap:12px;}
@@ -25,13 +18,11 @@
 .sx-ns-line{display:flex;align-items:center;flex-wrap:wrap;gap:10px;}
 .sx-ns-line > label{font-weight:500;}
 .sx-ns-more{align-self:flex-start;}
-/* The time range wraps as the sheet's does: the box takes its own line, the two times share the next. */
 .sx-ns-range{display:flex;flex-wrap:wrap;align-items:center;gap:6px 9px;}
 .sx-ns-range > input[type="time"]{flex:1 1 0;min-width:7.5em;}
 .sx-ns-range > .sx-ns-between{flex:1 0 100%;display:flex;gap:6px;align-items:center;font-size:var(--fs-body);color:var(--ink-2);}
 .sx-ns-range > .sx-ns-range-dash{flex:0 0 auto;}
 
-/* After a run: one option row per run or start time. */
 .sx-ns-opt{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 14px;border:1px solid var(--line-2);border-radius:var(--r-lg);background:var(--panel);cursor:pointer;}
 .sx-ns-opt.is-on{border-color:var(--ink);background:var(--field);}
 .sx-ns-opt-text{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;}
@@ -40,7 +31,6 @@
 .sx-ns-branch{display:flex;align-items:center;gap:10px;min-height:40px;font-size:var(--fs-body);}
 .sx-ns-hint,.sx-ns-opts-msg{margin:0;font-size:var(--fs-meta);color:var(--ink-2);}
 
-/* Check: the sentence, the first three starts, the fine print and its rules panel. */
 .sx-ns-check{display:flex;flex-direction:column;gap:10px;padding:16px 18px 8px;border-radius:var(--r-lg);background:var(--field);}
 .sx-ns-sentence{margin:0;font-size:var(--fs-subpage);line-height:1.4;overflow-wrap:anywhere;}
 .sx-ns-sentence b{font-weight:600;}
@@ -53,9 +43,6 @@
 .sx-ns-warn{margin:0;padding:10px 13px;border-radius:var(--r-sm);background:var(--amber-wash);border:1px solid var(--amber-line);font-size:var(--fs-meta);}
 .sx-ns-err{margin:0;color:var(--red-ink);font-size:var(--fs-body);}
 
-/* Foot: Cancel and Schedule are 40px library pills (.btn-pill); the foot itself is the library's .dlg-sheet. */
-
-/* At 560px and below the sheet fills the screen (.dlg-sheet, dialog-anatomy.css); the modal drops its padding. */
 @media (max-width:560px){
   .sx-ns-modal{padding:0;}
   .sx-ns .sx-ns-cancel{flex:1 1 0;}

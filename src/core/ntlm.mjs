@@ -1,9 +1,3 @@
-// src/core/ntlm.mjs — NTLMv2 for proxy authentication (MS-NLMP), dependency-free.
-//
-// Node's OpenSSL 3 has no MD4 (crypto.createHash('md4') throws), so the NT hash uses the
-// RFC 1320 implementation below; HMAC-MD5 comes from node:crypto. Only what a proxy client
-// needs: NEGOTIATE (Type 1), CHALLENGE (Type 2) parsing, AUTHENTICATE (Type 3) with an NTLMv2
-// response. No signing, sealing or key exchange (no KEY_EXCH, no MIC).
 import { createHmac, randomBytes } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 
@@ -21,7 +15,6 @@ export const TYPE1_FLAGS = (F.UNICODE | F.OEM | F.REQUEST_TARGET | F.NTLM | F.AL
 export const AV = Object.freeze({ EOL: 0, NB_COMPUTER: 1, NB_DOMAIN: 2, DNS_COMPUTER: 3, DNS_DOMAIN: 4, DNS_TREE: 5, FLAGS: 6, TIMESTAMP: 7 });
 const SIGNATURE = Buffer.from('NTLMSSP\0', 'latin1');
 
-/** RFC 1320 MD4. */
 export function md4(input) {
   const msg = Buffer.from(input);
   const total = (((msg.length + 8) >>> 6) + 1) << 6;
@@ -65,22 +58,18 @@ export function md4(input) {
   return out;
 }
 
-/** NTOWFv1: MD4 of the UTF-16LE password. This is the value worca keeps, never the password. */
 export const ntHash = (password) => md4(Buffer.from(String(password), 'utf16le'));
 
-/** NTOWFv2 = HMAC-MD5(NT hash, UTF-16LE(UPPER(user) + domain)). */
 export function ntowfv2(hash, user, domain) {
   return createHmac('md5', hash).update(Buffer.from(String(user).toUpperCase() + String(domain ?? ''), 'utf16le')).digest();
 }
 
-/** Windows FILETIME (100 ns since 1601-01-01) as 8 little-endian bytes. */
 export function filetime(ms = Date.now()) {
   const b = Buffer.alloc(8);
   b.writeBigUInt64LE((BigInt(Math.floor(ms)) + 11644473600000n) * 10000n);
   return b;
 }
 
-/** NEGOTIATE_MESSAGE: no domain, no workstation (both buffers empty at offset 32). */
 export function type1Message() {
   const b = Buffer.alloc(32);
   SIGNATURE.copy(b, 0);
@@ -105,7 +94,6 @@ export function parseAvPairs(buf) {
   return out;
 }
 
-/** CHALLENGE_MESSAGE from a Buffer or the base64 token of `Proxy-Authenticate: NTLM <token>`. */
 export function parseType2(input) {
   const b = Buffer.isBuffer(input) ? input : Buffer.from(String(input ?? ''), 'base64');
   if (b.length < 32 || !b.subarray(0, 8).equals(SIGNATURE) || b.readUInt32LE(8) !== 2) {
@@ -123,7 +111,6 @@ export function parseType2(input) {
   return { flags, challenge, targetInfo, avPairs: parseAvPairs(targetInfo) };
 }
 
-/** The NTLMv2 responses (MS-NLMP §3.3.2) for one challenge. */
 export function ntlmv2Response({ ntowf, serverChallenge, clientChallenge, timestamp, targetInfo }) {
   const temp = Buffer.concat([Buffer.from([1, 1, 0, 0, 0, 0, 0, 0]), timestamp, clientChallenge, Buffer.alloc(4), targetInfo, Buffer.alloc(4)]);
   const ntProofStr = createHmac('md5', ntowf).update(Buffer.concat([serverChallenge, temp])).digest();
@@ -136,17 +123,13 @@ export function ntlmv2Response({ ntowf, serverChallenge, clientChallenge, timest
   };
 }
 
-/**
- * AUTHENTICATE_MESSAGE with an NTLMv2 response. `clientChallenge`, `timestampOverride` and `now`
- * exist for the test vectors; production passes none of them.
- */
 export function type3Message({ ntHash: hash, user, domain = '', workstation = '', type2,
   clientChallenge = randomBytes(8), timestampOverride = null, now = Date.now() }) {
   const avTime = type2.avPairs.find((p) => p.id === AV.TIMESTAMP && p.value.length === 8);
   const timestamp = timestampOverride || (avTime ? avTime.value : filetime(now));
   const ntowf = ntowfv2(hash, user, domain);
   const r = ntlmv2Response({ ntowf, serverChallenge: type2.challenge, clientChallenge, timestamp, targetInfo: type2.targetInfo });
-  const lm = avTime ? Buffer.alloc(24) : r.lmChallengeResponse;   // §3.1.5.1.2: Z(24) when the server sent a timestamp
+  const lm = avTime ? Buffer.alloc(24) : r.lmChallengeResponse;
   const unicode = (type2.flags & F.UNICODE) !== 0;
   const enc = (s) => Buffer.from(String(s), unicode ? 'utf16le' : 'latin1');
   const flags = (((TYPE1_FLAGS & type2.flags) | (unicode ? F.UNICODE : F.OEM)) & ~(unicode ? F.OEM : 0)) >>> 0;
@@ -166,7 +149,6 @@ export function type3Message({ ntHash: hash, user, domain = '', workstation = ''
   return Buffer.concat([head, ...fields]);
 }
 
-/** Read back a Type 3 (the fake upstream in the tests verifies with it). */
 export function parseType3(input) {
   const b = Buffer.isBuffer(input) ? input : Buffer.from(String(input ?? ''), 'base64');
   if (b.length < 64 || !b.subarray(0, 8).equals(SIGNATURE) || b.readUInt32LE(8) !== 3) {

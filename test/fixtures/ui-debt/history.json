@@ -50,7 +50,6 @@
   ".hd-branch-copy": ["font-family: var(--mono)"],
   ".hd-tab-badge": ["background: var(--field)", "border-radius: var(--r-sm)", "color: var(--ink-3)", "font: 600 var(--fs-caption) var(--mono)", "padding: 2px 8px"],
   ".hd-tab.active .hd-tab-badge": ["background: var(--blue-bg)", "color: var(--blue-ink)"],
-  ".kind-chip": ["height: 20px", "padding: 0 7px"],
   ".kind-chip.kind-folder": ["background: var(--teal-bg)", "color: var(--teal-ink-strong)"],
   ".kind-chip.kind-git": ["background: var(--blue-bg)", "color: var(--blue-ink-strong)"],
   ".kind-chip.kind-none": ["background: var(--slate-bg)", "color: var(--slate-ink)"],

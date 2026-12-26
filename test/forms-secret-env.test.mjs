@@ -1,14 +1,8 @@
-// test/forms-secret-env.test.mjs — the text widget's `secret` and `envDefault` options.
-//
-// `envDefault` names an environment variable the ENGINE resolves (never an agent, never the
-// browser). `secret` keeps the value out of every stored artifact: the stored ask carries only
-// `envSet`, and the stored answer carries a marker. These tests pin both halves, and that the
-// shipped deckOutputs form uses them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { validateFormDef } from '../src/shared/forms/form-def.mjs';
-import { prepareFormAsk, redactSecrets, formAnswerValidator } from '../src/core/ask-forms.mjs';
+import { prepareFormAsk, splitSecretAnswers, formAnswerValidator } from '../src/core/ask-forms.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -31,10 +25,13 @@ test('gate 1: secret/envDefault are typed, text-widget-only, and a secret field 
       const bad2 = validateFormDef(def((d) => { d.layout[3].envDefault = 'not a name'; }));
       assert.match(JSON.stringify(bad2.errors), /environment variable NAME/);
     } },
-    { name: 'gate 1: a secret field cannot carry a default, an enum, or be required', run: async () => {
+    { name: 'gate 1: a secret field cannot carry a default, an enum, one of them taken from data, or be required', run: async () => {
+      const fromData = (d, key) => { d.data.properties.keys = { type: 'array', items: { type: 'string' } }; d.data.properties.key = { type: 'string' }; d.answer.properties.apiKey[key] = key === 'enumFrom' ? 'data.keys[]' : 'data.key'; };
       for (const [label, mutate] of [
         ['default', (d) => { d.answer.properties.apiKey.default = 'x'; }],
         ['enum', (d) => { d.answer.properties.apiKey.enum = ['a', 'b']; }],
+        ['defaultFrom', (d) => fromData(d, 'defaultFrom')],
+        ['enumFrom', (d) => fromData(d, 'enumFrom')],
         ['required', (d) => { d.answer.required = ['apiKey']; }],
       ]) {
         const r = validateFormDef(def(mutate));
@@ -69,7 +66,6 @@ test('an env-set secret is reported as set, and its value reaches no stored stru
   assert.equal(keyItem.envSet, true);
   assert.equal(r.secrets.apiKey.value, KEY);
   assert.equal(r.secrets.apiKey.env, 'ELEVENLABS_API_KEY');
-  // The sidecar's own definition is not mutated by the resolution.
   assert.equal(META.ask.forms['deck-outputs'].layout.find((i) => i.field === 'apiKey').envSet, undefined);
 });
 
@@ -100,17 +96,17 @@ test('gate 3 accepts an empty secret (use the environment) and hides it unless a
   assert.equal(on.ok, true);
 });
 
-test('redactSecrets: typed wins, env is marked, and the real value is only ever held in memory', async () => {
+test('splitSecretAnswers: typed wins, env is marked, and the real value is only ever held in memory', async () => {
   const r = await ask({ ELEVENLABS_API_KEY: KEY });
-  const typed = redactSecrets({ audio: GEN, apiKey: 'typed-key-999' }, r.secrets);
+  const typed = splitSecretAnswers({ audio: GEN, apiKey: 'typed-key-999' }, r.secrets);
   assert.equal(typed.values.apiKey, '[typed]');
   assert.deepEqual(typed.held, { ELEVENLABS_API_KEY: 'typed-key-999' });
 
-  const viaEnv = redactSecrets({ audio: GEN, apiKey: '' }, r.secrets);
+  const viaEnv = splitSecretAnswers({ audio: GEN, apiKey: '' }, r.secrets);
   assert.equal(viaEnv.values.apiKey, '[env:ELEVENLABS_API_KEY]');
   assert.deepEqual(viaEnv.held, { ELEVENLABS_API_KEY: KEY });
 
-  const none = redactSecrets({ audio: 'No audio' }, (await ask({})).secrets);
+  const none = splitSecretAnswers({ audio: 'No audio' }, (await ask({})).secrets);
   assert.equal(none.values.apiKey, '');
   assert.deepEqual(none.held, {});
 

@@ -1,19 +1,3 @@
-// scripts/promo-render.mjs — the `promoRender` card: the reviewed film becomes the deliverables,
-// video/promo-1080p60.mp4, video/promo.en.srt and video/youtube.md (indexed as run artifacts).
-//
-//   1. the film (promo/film/index.html) and the timeline must exist — else a critical finding;
-//   2. Chrome and ffmpeg are looked up (kit find-tools) — a missing one is a critical finding with
-//      the install hint for the host OS (the run preflight refuses earlier; this is the backstop);
-//   3. film/data.js is rebuilt from the latest timeline and plates (kit build-data);
-//   4. narrated films: the SFX cues are dumped from the film (kit snap), thinned (kit thin-cues)
-//      and mixed with the voice and music (kit mix: per-line levelling, ducking, −14 LUFS master,
-//      −1 dBTP). The mix's VOICE CHECK gates the export: a buried line is a blocking finding that
-//      names it, so the scene builder can pull the effects down there;
-//   5. the export (kit export: headless Chrome frames + ffmpeg, 1080p60, scale 2, up to 8 workers)
-//      muxes the mix when there is one; the frame count and duration are verified;
-//   6. captions (kit srt) and the YouTube title, description and chapters are written.
-// Outputs: `video` md always (this report), `findings` md on a blocking verdict (the same file),
-// `pass` on a clean one. No network, no key.
 import { availableParallelism, cpus as osCpus } from 'node:os';
 import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -24,7 +8,6 @@ export const SRT_FILE = 'promo.en.srt';
 export const YOUTUBE_FILE = 'youtube.md';
 const FPS = 60;
 const MAX_WORKERS = 8;
-/** YouTube chapters: at least three, each at least ten seconds, the first at 0:00. */
 const CHAPTER_MIN_SEC = 10;
 const CHAPTER_MIN_COUNT = 3;
 
@@ -37,9 +20,6 @@ const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
 const msg = (e) => String(e?.message || e || 'failed').split('\n').slice(0, 6).join('\n');
 const secs = (s) => `${(Math.round(s * 10) / 10).toFixed(1)} s`;
 
-// ── youtube.md ──────────────────────────────────────────────────────────────────
-
-/** `m:ss`, or `h:mm:ss` from an hour on (YouTube's chapter stamp). */
 export function stamp(t) {
   const s = Math.max(0, Math.floor(t));
   const h = Math.floor(s / 3600);
@@ -48,11 +28,9 @@ export function stamp(t) {
   return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
 
-/** The one automatic remix after a failed voice check: the SFX bus ducks this much under speech (kit default −10 dB). */
 const RETRY_LEVELS = Object.freeze({ sfx_under_vo: -18 });
 const DEFAULT_SFX_UNDER_VO = -10;
 
-/** Chapters from the timeline's chapter scenes, by YouTube's rules — `[]` when they cannot be met. Pure. */
 export function youtubeChapters(timeline) {
   const scenes = Array.isArray(timeline?.scenes) ? timeline.scenes : [];
   const end = Number.isFinite(timeline?.duration) ? timeline.duration : (scenes.length ? scenes[scenes.length - 1].end : 0);
@@ -69,7 +47,6 @@ export function youtubeChapters(timeline) {
   return kept.length >= CHAPTER_MIN_COUNT ? kept : [];
 }
 
-/** The first prose paragraph of a markdown file (headings, quotes, lists, tables and code skipped). Pure. */
 export function firstParagraph(md) {
   const blocks = String(md || '').replace(/\r\n/g, '\n').replace(/<!--[\s\S]*?-->/g, '').split(/\n\s*\n/);
   let fenced = false;
@@ -84,11 +61,6 @@ export function firstParagraph(md) {
   return '';
 }
 
-/**
- * The YouTube description. Pure. The explorer's product.md leads with labelled lines (`One-liner: "…" — source refs`)
- * and tables, so the first prose paragraph is often empty: lead with the quoted one-liner, then the film's opening
- * narration (first three lines); a product.md with a plain first paragraph falls back to that.
- */
 export function youtubeDescription({ product = '', script = null } = {}) {
   const one = /^\s*One-liner:\s*["“]([^"”\n]+)["”]/mi.exec(String(product || ''));
   const lines = (Array.isArray(script?.lines) ? script.lines : []).map((l) => String(l?.text || '').trim()).filter(Boolean).slice(0, 3);
@@ -97,7 +69,6 @@ export function youtubeDescription({ product = '', script = null } = {}) {
   return firstParagraph(product);
 }
 
-/** video/youtube.md. Pure. */
 export function youtubeMarkdown({ title, description, chapters, files }) {
   const L = ['# YouTube', '', '## Title', '', title || 'Promo video', '', '## Description', ''];
   if (description) L.push(description, '');
@@ -105,8 +76,6 @@ export function youtubeMarkdown({ title, description, chapters, files }) {
   if (files.length) L.push('## Files', '', ...files.map((f) => `- ${f}`), '');
   return L.join('\n');
 }
-
-// ── the card ──────────────────────────────────────────────────────────────────
 
 function issue(severity, title, detail, location = '') {
   return { severity, title, detail, location };
@@ -142,11 +111,6 @@ function reportText({ issues, timeline, result, mix, srt, workers, ms, violation
   return L.join('\n') + '\n';
 }
 
-/**
- * @param {object} api the node harness api
- * @param {{tools?:object, loadTool?:Function, platform?:string, cpus?:number, chrome?:string|null, ffmpeg?:string|null}} [deps]
- *   injected in tests: any kit tool by its exported name; `loadTool(module)` replaces the kit import
- */
 export default async function promoRender(api, deps = {}) {
   const { inputs = {}, outputs = {}, ctx = {} } = api;
   const log = typeof api.log === 'function' ? api.log : () => {};
@@ -157,7 +121,7 @@ export default async function promoRender(api, deps = {}) {
   const state = { timeline: null, result: null, mix: null, srt: false, workers: 0, ms: 0, violations: [] };
   const finish = () => {
     writeReport(outputs, ['video', 'findings'], reportText({ issues, ...state }));
-    try { writeText(paths.videoMd, reportText({ issues, ...state })); } catch { /* the port file is what counts */ }
+    try { writeText(paths.videoMd, reportText({ issues, ...state })); } catch {}
     const blocking = issues.filter((i) => i.severity === 'critical' || i.severity === 'major');
     const summary = blocking.length
       ? `not rendered: ${blocking[0].title}`
@@ -165,7 +129,6 @@ export default async function promoRender(api, deps = {}) {
     return { summary, verdict: { issues, summary } };
   };
 
-  // 1. what to render
   const timeline = readJson(inputs.timeline?.path) || readJson(paths.timeline);
   if (!isObject(timeline) || !Number.isFinite(timeline.duration) || timeline.duration <= 0) {
     issues.push(issue('critical', 'No timeline to render', 'promo/timeline.json is missing or has no duration — the narration step did not finish.', 'promo/timeline.json'));
@@ -177,10 +140,8 @@ export default async function promoRender(api, deps = {}) {
     return finish();
   }
 
-  // A cycle starts from nothing: a failed render must not leave the previous cycle's video looking current.
   for (const f of [VIDEO_FILE, SRT_FILE, YOUTUBE_FILE]) rmSync(join(paths.video, f), { force: true });
 
-  // 2. the kit tools, and the two programs they drive
   const missingTools = [];
   const tool = async (name) => {
     const given = deps.tools?.[name];
@@ -214,7 +175,6 @@ export default async function promoRender(api, deps = {}) {
   for (const n of names) fns[n] = await tool(n);
   if (missingTools.length) return missingKit();
 
-  // 3. data.js from the latest timeline and plates
   try {
     const built = await fns.buildData({ promoDir: paths.promo });
     for (const w of Array.isArray(built?.warnings) ? built.warnings : []) log('warn', `data.js: ${w}`);
@@ -223,7 +183,6 @@ export default async function promoRender(api, deps = {}) {
     return finish();
   }
 
-  // 4. the mix (narrated only), gated on the voice check
   let audio = null;
   if (timeline.narrated) {
     try {
@@ -232,8 +191,6 @@ export default async function promoRender(api, deps = {}) {
       const thinned = await fns.thinCues(Array.isArray(dump?.cues) ? dump.cues : [], { accents: [] });
       const cues = timeline.sfx === false ? [] : (Array.isArray(thinned) ? thinned : []);
       state.mix = await fns.mixAudio({ promoDir: paths.promo, cues, ffmpeg });
-      // A marginal fail (a burst of effects on a word) is fixed by one remix with the effects ducked harder under
-      // speech — cheaper than sending the film back through the scenes step. Still failing → the blocking finding.
       if (state.mix && state.mix.voiceCheck && !state.mix.voiceCheck.ok) {
         state.mixRetry = true;
         state.mix = await fns.mixAudio({ promoDir: paths.promo, cues, ffmpeg, levels: { ...RETRY_LEVELS } });
@@ -264,7 +221,6 @@ export default async function promoRender(api, deps = {}) {
     }
   }
 
-  // 5. the export
   const cores = Number.isInteger(deps.cpus) ? deps.cpus : (availableParallelism?.() || osCpus().length);
   state.workers = Math.max(1, Math.min(MAX_WORKERS, cores - 2));
   const out = join(paths.video, VIDEO_FILE);
@@ -301,7 +257,6 @@ export default async function promoRender(api, deps = {}) {
   if (!Number.isFinite(state.result.bytes)) state.result.bytes = statSync(out).size;
   if (!Number.isFinite(state.result.duration)) state.result.duration = frames / FPS;
 
-  // 6. captions and YouTube metadata
   try {
     writeText(join(paths.video, SRT_FILE), String(await fns.buildSrt(timeline)));
     state.srt = true;

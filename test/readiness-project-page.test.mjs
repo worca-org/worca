@@ -1,6 +1,3 @@
-// test/readiness-project-page.test.mjs — the readiness chip on the project page header, and the way back to the
-// report from the Settings tab: the header chip opens the same popover as the list chip, the Agent readiness card's
-// "View report" opens it, and a readiness change repaints the header chip.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -8,7 +5,6 @@ import {
   makeBoot, WSStub, NOT_READY, READY, settle, click, goHash, headChip, openPops, wait, cardOf,
 } from './helpers/readiness-project-boot.mjs';
 
-// The popovers open after two animation frames: frames run on a timer here, as in the browser's next paint.
 const app = useSharedApp({ before, beforeEach, after }, {
   setup: (window) => {
     window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
@@ -26,7 +22,6 @@ test('the project page header shows the readiness chip after the name', async ()
   assert.ok(chip, 'a chip in the header');
   assert.match(chip.textContent, /^Not agent-ready/);
   assert.equal(doc.querySelector('#proj-detail .pd-title').textContent.trim(), 'alpha', 'the name keeps its own element');
-  // Name, then the project-type chip (.pd-kind), then readiness.
   assert.equal(doc.querySelector('#proj-detail .pd-kind').nextElementSibling.className, 'pd-rd-slot');
 });
 
@@ -106,11 +101,11 @@ test('the × in the popover head closes it; from the keyboard, focus goes back t
   assert.equal(openPops(doc).length, 0, 'a pointer click closes it');
   assert.equal(chip.getAttribute('aria-expanded'), 'false');
 
-  chip.dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 0 }));   // Enter on the chip
+  chip.dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 0 }));
   await settle();
   close = openPops(doc)[0].querySelector('.rp-close');
   close.focus();
-  close.dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 0 }));   // Enter on the ×
+  close.dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail: 0 }));
   await settle();
   assert.equal(openPops(doc).length, 0, 'a keyboard press closes it');
   assert.equal(doc.activeElement, chip, 'focus is back on the chip');
@@ -131,7 +126,6 @@ test('the × closes the header chip popover and stays on the project page', asyn
 
 const segOf = (doc, label) => [...cardOf(doc).querySelectorAll('.rs-row')].find((r) => r.querySelector('.rs-name').textContent === label);
 
-// A focused button that the browser blurs when it is disabled (jsdom does not): blur FIRST, then set.
 function blurOnDisable(window) {
   const proto = window.HTMLButtonElement.prototype;
   const desc = Object.getOwnPropertyDescriptor(proto, 'disabled');

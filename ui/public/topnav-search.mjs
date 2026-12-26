@@ -1,29 +1,7 @@
-// ui/public/topnav-search.mjs — the top bar's "Search or ask" combobox: the input, its listbox
-// popover and the ⌘K / Ctrl+K chord. Pure DOM over the markup in index.html (.tsearch); the rows
-// come from global-search.mjs over the sources app.js hands in, so this module holds no app state.
-//
-//   const search = createTopnavSearch({ doc, win, root, getSources, loadLazy, onAsk, navigate, openWorkflow, onLabel });
-//   getSources()      the current sources (global-search.mjs shape), read on every render
-//   loadLazy()        fetch what is not kept in memory (workflows, schedules); called once per open,
-//                     the popover re-renders when it settles
-//   onAsk(query)      the Ask Worca row ('' when nothing is typed)
-//   askRow()          the Ask row's words, read at render ({ title, meta }; default Ask in Chat · opens a chat)
-//   navigate(href)    a row with a route ('#running/…', '#projects/…', …)
-//   openWorkflow(id)  a workflow row
-//   onLabel(label)    a "Runs tagged hotfix" row: apply the Runs list label filter
-//   openSetting(row)  a Settings, Add-ons or Plugins row; a locked one carries row.locks (default: navigate(row.href))
-//   searchChats(q)    #948 s2: the Chats group's rows (global-search.mjs chatRows), async; null = none
-//   chatsFirst()      the Chats group leads (the Chat page); else it follows Runs
-//
-// Focus stays in the input while the popover is open: the rows are options it points at with
-// aria-activedescendant. ⌘K / Ctrl+K and a consumed Escape are read in the capture phase on the
-// document — app.js creates this before any page-level Escape handler, and stopImmediatePropagation
-// keeps a run's detail from stepping back on the same key.
 import { searchRows, shortcutLabel, isSearchCombo } from './global-search.mjs';
-import { iconSvg } from './icons.mjs';
+import { h } from './dom.mjs';
+import { iconSvg, strokeSvg } from './icons.mjs';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-// Lucide, 24-unit grid (the canvas kit's icon set).
 const ICONS = Object.freeze({
   project: ['M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z'],
   workspace: ['M12.8 2.2a2 2 0 0 0-1.6 0L2.6 6.1a1 1 0 0 0 0 1.8l8.6 3.9a2 2 0 0 0 1.6 0l8.6-3.9a1 1 0 0 0 0-1.8Z',
@@ -37,38 +15,22 @@ const ICONS = Object.freeze({
     'M12 22V12', 'm3.3 7 7.703 4.734a2 2 0 0 0 1.994 0L20.7 7', 'm7.5 4.27 9 5.15'],
   plugin: ['M9 3v5', 'M15 3v5', 'M6 8h12v3a6 6 0 0 1-12 0V8z', 'M12 17v4'],
   ask: ['M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z', 'M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z'],
-  chat: ['M20 12a7.5 7.5 0 0 1-10.9 6.7L4 20l1.4-4.3A7.5 7.5 0 1 1 20 12z'],   // icons.mjs `chat`
+  chat: ['M20 12a7.5 7.5 0 0 1-10.9 6.7L4 20l1.4-4.3A7.5 7.5 0 1 1 20 12z'],
 });
 
 function icon(doc, kind) {
-  if (kind === 'label') {   // the shared tag glyph (icons.mjs)
+  if (kind === 'label') {
     const w = doc.createElement('span');
     w.innerHTML = iconSvg('tag', 16);
     const t = w.firstChild;
     t.setAttribute('class', 'tsearch-ic');
     return t;
   }
-  const s = doc.createElementNS(SVG_NS, 'svg');
-  for (const [k, v] of Object.entries({ class: 'tsearch-ic', viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none',
-    stroke: 'currentColor', 'stroke-width': 1.75, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) {
-    s.setAttribute(k, String(v));
-  }
-  for (const d of ICONS[kind] || []) {
-    const p = doc.createElementNS(SVG_NS, 'path');
-    p.setAttribute('d', d);
-    s.appendChild(p);
-  }
-  return s;
+  return strokeSvg(doc, ICONS[kind] || [], { size: 16, stroke: 1.75, cls: 'tsearch-ic' });
 }
 
-function span(doc, cls, text) {
-  const n = doc.createElement('span');
-  n.className = cls;
-  n.textContent = text;
-  return n;
-}
+const span = (doc, cls, text) => h(doc, 'span', cls, text);
 
-/** A key the IME still owns: mid-composition, or WebKit's committing keydown (isComposing false, keyCode 229). */
 function imeKey(e) {
   return !!(e.isComposing || e.keyCode === 229);
 }
@@ -83,7 +45,6 @@ export function createTopnavSearch({ doc, win, root, getSources, loadLazy, onAsk
   const closeBtn = root.querySelector('#tsearch-close');
   const st = { open: false, items: [], active: -1, prev: null, gen: 0 };
   if (kbd) kbd.textContent = shortcutLabel(win);
-  // #948 s2: chats come from the server (title and message text), debounced; the last answer for the current query wins.
   const chats = { query: '', rows: [], timer: null, gen: 0 };
   function queueChats(query) {
     if (chats.timer) win.clearTimeout(chats.timer);
@@ -111,14 +72,12 @@ export function createTopnavSearch({ doc, win, root, getSources, loadLazy, onAsk
       dot.setAttribute('aria-hidden', 'true');
       o.appendChild(dot);
     } else o.appendChild(icon(doc, kind));
-    // #948 s2: a chat that matched on a message shows the snippet under its title.
     const title = span(doc, 'tsearch-title', row.title);
     if (row.sub) {
       const tx = span(doc, 'tsearch-tx', '');
       tx.append(title, span(doc, 'tsearch-sub', row.sub));
       o.append(tx, span(doc, 'tsearch-meta', row.meta));
     } else o.append(title, span(doc, 'tsearch-meta', row.meta));
-    // A locked Settings row: what unlocks it, on a line of its own so the meta's ellipsis never cuts it.
     if (row.note) { o.classList.add('is-locked'); o.appendChild(span(doc, 'tsearch-note', row.note)); }
     return o;
   }
@@ -142,7 +101,6 @@ export function createTopnavSearch({ doc, win, root, getSources, loadLazy, onAsk
     return g;
   }
 
-  /** Paint the popover. `keep`: hold the active row (by key) across a repaint the user did not cause. */
   function render({ keep = false } = {}) {
     if (!st.open) return;
     const query = input.value.trim();
@@ -170,7 +128,6 @@ export function createTopnavSearch({ doc, win, root, getSources, loadLazy, onAsk
       sep.setAttribute('aria-hidden', 'true');
       parts.push(sep);
     }
-    // Ask worca beside the page: on a page with the side column the row names it (app.js askRow).
     let words = null;
     try { words = askRow(); } catch { words = null; }
     const title = words && typeof words.title === 'string' && words.title ? words.title : 'Ask in Chat';
@@ -197,7 +154,6 @@ export function createTopnavSearch({ doc, win, root, getSources, loadLazy, onAsk
 
   function open({ from = null, select = false } = {}) {
     if (!st.open) {
-      // The phone's search button is the one control inside the search that focus goes back to.
       const a = from || doc.activeElement;
       st.prev = a && a !== doc.body && (!root.contains(a) || a === openBtn) ? a : null;
       st.open = true;
@@ -214,7 +170,6 @@ export function createTopnavSearch({ doc, win, root, getSources, loadLazy, onAsk
     if (select) input.select();
   }
 
-  /** Close; `refocus` hands focus back to where it was before the search took it (else it leaves the input). */
   function close({ refocus = false } = {}) {
     const had = root.contains(doc.activeElement);
     if (st.open) {
@@ -251,12 +206,11 @@ export function createTopnavSearch({ doc, win, root, getSources, loadLazy, onAsk
 
   function onDocKey(e) {
     if (isSearchCombo(e)) {
-      if (e.target && typeof e.target.closest === 'function' && e.target.closest('.term-pane')) return;   // the shell's kill-line
+      if (e.target && typeof e.target.closest === 'function' && e.target.closest('.term-pane')) return;
       if (e.isComposing || root.closest('[inert]')) return;
-      // An open modal (the app's .viewer-modal overlays, a native dialog) or a running tour keeps its keys and its focus.
       if (doc.querySelector('.viewer-modal:not(.hidden), dialog[open], .guide-layer')) return;
       e.preventDefault();
-      if (e.repeat) return;                        // a held chord toggles nothing (and never reaches the browser's own Ctrl+K)
+      if (e.repeat) return;
       if (st.open && doc.activeElement === input) close({ refocus: true });
       else open({ select: true });
       return;
@@ -286,7 +240,6 @@ export function createTopnavSearch({ doc, win, root, getSources, loadLazy, onAsk
     }
   });
   root.addEventListener('focusout', (e) => { if (st.open && !root.contains(e.relatedTarget)) close(); });
-  // A press inside the popover or on the close button keeps focus in the input (no blur, no early close).
   for (const n of [pop, closeBtn]) if (n) n.addEventListener('mousedown', (e) => e.preventDefault());
   pop.addEventListener('pointermove', (e) => {
     const o = e.target && typeof e.target.closest === 'function' ? e.target.closest('[role="option"]') : null;

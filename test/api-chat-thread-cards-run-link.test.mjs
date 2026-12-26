@@ -1,5 +1,3 @@
-// test/api-chat-thread-cards-run-link.test.mjs — a run started from a Changes card (round or follow-up) is linked to the
-// chat thread and gets its `progress` run line, like track_run's. Boot = test/api-run-changes.test.mjs's mock recipe.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -20,7 +18,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 before(async () => {
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -59,7 +57,6 @@ async function stopRun(runId) {
   if (e && !settled.has(String(e.status || ''))) await post('/api/stop', { runId });
   await untilSettled(runId);
 }
-/** A finished plain run on `feat/x` with a PR (open, or merged) and a thread that follows it. */
 async function doneRunWithPr(tag, state = 'OPEN') {
   const { persistPrState } = await import('../src/core/artifacts.mjs');
   const dir = gitDir(tag);

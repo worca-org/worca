@@ -1,5 +1,3 @@
-// test/policy-skills-required.test.mjs — the `skills.required` policy field (skills registry spec §5, §7, F8):
-// registry row, per-entry normalizer, cross-field rule, workspaceRuns refusal, the list-complete rule.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FIELDS, fieldMeta, normalizePolicyDoc, normalizeEntry, validateValue, skillsListComplete, mcpListComplete } from '../src/core/policy/registry.mjs';
@@ -103,7 +101,6 @@ test('skillsListComplete: false while any skills.required entry (or the field) w
   assert.equal(skillsListComplete(hard.warnings), false);
 });
 
-// ---- display, the effective table and run deviations (Task 2) ---------------------------------
 import { fmtValue, effectiveRows, skillDeviations } from '../src/core/policy/effective.mjs';
 import { describeEntry } from '../src/core/ask/policy-proposal.mjs';
 
@@ -127,7 +124,6 @@ test('effective table: the team list applies; "N missing" when fewer run here (Y
     'a workspace run reads the fields block (workspaceRuns never carries it)');
 });
 
-// The Team set "team-acme" holds the policy's skills; resolver output shape: skills registry spec §4.2.
 const TEAM = { id: 'team-acme-platform-9333', name: 'Team · acme/platform', group: 'team' };
 const fieldsOf = (value) => ({ 'skills.required': { kind: 'soft', value } });
 const ID = (e) => `skill:plugin:${e.plugin}/${e.skill}`;

@@ -1,8 +1,3 @@
-// test/broker-ui-header-identity.test.mjs
-// The key page with header identity (WORCA_IDENTITY_HEADER): the header is believed only
-// from the identity proxy's own address (WORCA_IDENTITY_TRUSTED_PROXIES), never from any
-// other peer on the compose/private network, and the CSRF token is one the broker issued
-// to that person, not any cookie/header pair a script makes up.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -42,12 +37,11 @@ test('multi mode with an identity header needs the proxy addresses it may come f
   const ok = readBrokerConfig({ ...ENV, WORCA_IDENTITY_TRUSTED_PROXIES: '172.30.0.10, 10.8.0.0/16 fd00::/8' });
   assert.deepEqual(ok.errors, []);
   assert.deepEqual(ok.config.identity, { kind: 'header', header: 'x-forwarded-email', trustedProxies: ['172.30.0.10', '10.8.0.0/16', 'fd00::/8'] });
-  // Single mode has no key page: the header is unused there, so nothing to require.
   assert.deepEqual(readBrokerConfig({ ...ENV, WORCA_BROKER_MODE: 'single', WORCA_BROKER_VAULT_KEY: '' }).errors, []);
 });
 
 test('the identity header from a peer that is not the trusted proxy is refused, and nothing changes', async () => {
-  const { base, service } = await start('10.99.0.7');          // the test client is 127.0.0.1
+  const { base, service } = await start('10.99.0.7');
   const me = await fetch(`${base}/api/me`, { headers: { 'x-forwarded-email': 'victim@acme.dev' } });
   assert.equal(me.status, 403);
   assert.match((await me.json()).error, /trusted proxy/);
@@ -70,16 +64,12 @@ test('from the trusted proxy the page works, but only with a CSRF token the brok
   const { csrf } = await res.json();
   const put = (headers) => fetch(`${base}/api/slots/anthropic`, { method: 'PUT', headers, body: JSON.stringify({ secret: GOOD_KEY }) });
 
-  // A pair a script made up matches itself, but the broker never issued it.
   const forged = 'a'.repeat(43);
   assert.equal((await put({ ...as('ada@acme.dev'), cookie: `__Host-wb_csrf=${forged}`, 'x-worca-csrf': forged })).status, 403);
-  // Ada's token does not act for Bob.
   assert.equal((await put({ ...as('bob@acme.dev'), cookie, 'x-worca-csrf': csrf })).status, 403);
   assert.equal(service.slotStatus('bob@acme.dev').find((s) => s.id === 'anthropic').state, 'missing');
-  // Ada's own, from her page.
   assert.equal((await put({ ...as('ada@acme.dev'), cookie, 'x-worca-csrf': csrf })).status, 200);
 
-  // /api/me keeps a still-valid token, and replaces one issued to someone else.
   const again = await fetch(`${base}/api/me`, { headers: { 'x-forwarded-email': 'ada@acme.dev', cookie } });
   assert.equal((await again.json()).csrf, csrf);
   const bob = await (await fetch(`${base}/api/me`, { headers: { 'x-forwarded-email': 'bob@acme.dev', cookie } })).json();

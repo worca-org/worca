@@ -1,24 +1,7 @@
-// src/core/bridge/translate/responses-stream.mjs
-// OpenAI Responses API -> Anthropic Messages (2026-09-23-bridge-openai-
-// responses-design.md §9): the SSE stream state machine and the buffered
-// (non-streaming) response. Pure; the same push()/finish() contract as
-// ChatStreamTranslator, fed by the same SseDataParser (a Responses stream has
-// no [DONE] sentinel — it ends when the connection closes).
-//
-// Events are correlated by `output_index`, never `item_id`: Copilot rotates
-// item_id on every event. Anthropic content blocks are strictly sequential:
-// reasoning summary text and output text stream live; a function call is
-// emitted whole when its item is done (the done item carries the complete
-// arguments). A reasoning item becomes a `thinking` block whose signature is
-// the reasoning marker (common.mjs) — or a `redacted_thinking` block when the
-// model produced no summary text — so the CLI echoes it back next turn and
-// responses-request.mjs replays it as a `reasoning` input item.
-
 import { newMessageId, newToolUseId, parsesAsJson, truncatedToolNote } from './stream.mjs';
-import { encodeReasoningMarker } from './common.mjs';
-import { isFailedResponseOverflow, PROMPT_TOO_LONG } from '../errors.mjs';
+import { encodeReasoningMarker, messageStart } from './common.mjs';
+import { isFailedResponseOverflow, PROMPT_TOO_LONG, sayEmptyAccount } from '../errors.mjs';
 
-/** Responses usage -> Anthropic usage. */
 export function mapResponsesUsage(usage) {
   const u = usage && typeof usage === 'object' ? usage : {};
   const input = Number(u.input_tokens) || 0;
@@ -34,21 +17,17 @@ export function mapResponsesUsage(usage) {
 const errorEvent = (message) => ({ event: 'error', data: { type: 'error', error: { type: 'api_error', message } } });
 
 export class ResponsesStreamTranslator {
-  /**
-   * @param {{model:string, upstreamModel:string}} opts  the catalog id the CLI
-   *   expects back, and the upstream id the reasoning marker names
-   */
   constructor({ model, upstreamModel } = {}) {
     this.model = model || 'bridge';
     this.upstreamModel = upstreamModel || '';
     this.id = newMessageId();
     this.started = false;
     this.nextIndex = 0;
-    this.open = null;          // the open live block: { outputIndex, kind: 'text'|'thinking', index }
-    this.slots = new Map();    // output_index -> { type, callId, name, args, done, thinking, newPart }
+    this.open = null;
+    this.slots = new Map();
     this.toolsEmitted = 0;
     this.emittedAny = false;
-    this.terminal = null;      // 'completed' | 'incomplete' | 'failed'
+    this.terminal = null;
     this.incompleteReason = null;
     this.usage = null;
   }
@@ -56,17 +35,7 @@ export class ResponsesStreamTranslator {
   _start() {
     if (this.started) return [];
     this.started = true;
-    return [{
-      event: 'message_start',
-      data: {
-        type: 'message_start',
-        message: {
-          id: this.id, type: 'message', role: 'assistant', model: this.model, content: [],
-          stop_reason: null, stop_sequence: null,
-          usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
-        },
-      },
-    }];
+    return [messageStart(this.id, this.model)];
   }
 
   _slot(i) {
@@ -89,7 +58,6 @@ export class ResponsesStreamTranslator {
     return !!this.open && this.open.outputIndex === outputIndex && this.open.kind === kind;
   }
 
-  /** Open a live (streamed) block for `outputIndex`, closing whatever is open. */
   _openLive(outputIndex, kind, contentBlock) {
     const out = this._close();
     const index = this.nextIndex++;
@@ -103,7 +71,6 @@ export class ResponsesStreamTranslator {
     return { event: 'content_block_delta', data: { type: 'content_block_delta', index: this.open.index, delta } };
   }
 
-  /** A complete block emitted at once: a tool call, a redacted reasoning item, a note. */
   _whole(contentBlock, deltas = []) {
     const out = this._close();
     const index = this.nextIndex++;
@@ -114,11 +81,6 @@ export class ResponsesStreamTranslator {
     return out;
   }
 
-  /**
-   * A finished function call: the tool_use block — or, when it was cut off
-   * mid-arguments, a note saying so (forwarded, the CLI would reject the
-   * unterminated JSON and the model would retry the same oversized call).
-   */
   _finishCall(s, { callId, name, args, incomplete }) {
     s.done = true;
     if (incomplete || !parsesAsJson(args)) {
@@ -131,16 +93,11 @@ export class ResponsesStreamTranslator {
     );
   }
 
-  /**
-   * Feed one parsed stream event. Returns the SSE events to write.
-   * @param {object} ev
-   */
   push(ev) {
     const out = this._start();
     if (!ev || typeof ev !== 'object') return out;
-    if (this.terminal === 'failed') return out;   // the error event is the stream's last word
+    if (this.terminal === 'failed') return out;
     const i = Number.isInteger(ev.output_index) ? ev.output_index : null;
-    // A data line with no type but an `error` (the chat-style mid-stream error) is a failure too.
     const type = ev.type || (ev.error ? 'error' : undefined);
     switch (type) {
       case 'response.output_item.added': {
@@ -196,8 +153,6 @@ export class ResponsesStreamTranslator {
             if (marker) out.push(this._delta({ type: 'signature_delta', signature: marker }));
             out.push(...this._close());
           } else if (marker) {
-            // No summary text — or its thinking block was already closed by an
-            // interleaved item: a redacted block carries the reasoning on.
             out.push(...this._whole({ type: 'redacted_thinking', data: marker }));
           }
         } else if (item.type === 'message') {
@@ -207,8 +162,6 @@ export class ResponsesStreamTranslator {
           out.push(...this._finishCall(s, {
             callId: typeof item.call_id === 'string' && item.call_id ? item.call_id : s.callId,
             name: typeof item.name === 'string' && item.name ? item.name : s.name,
-            // The done item's arguments are authoritative — unless it came back empty
-            // after arguments streamed in (then the streamed ones are the call).
             args: typeof item.arguments === 'string' && item.arguments.trim() ? item.arguments : s.args,
             incomplete: item.status === 'incomplete',
           }));
@@ -230,25 +183,21 @@ export class ResponsesStreamTranslator {
           ? (ev.error && typeof ev.error === 'object' ? ev.error : typeof ev.error === 'string' ? { message: ev.error } : ev)
           : ((ev.response && ev.response.error) || {});
         const msg = (e && (e.message || e.code)) || 'the upstream reported a failure';
-        // A context overflow is said in the words the CLI compacts on, as for an HTTP 400 — and
-        // only an overflow: a rate limit or a timeout keeps its own words (errors.mjs).
         out.push(...this._close(), isFailedResponseOverflow(e && e.code, e && e.message)
           ? { event: 'error', data: { type: 'error', error: { type: 'invalid_request_error', message: PROMPT_TOO_LONG } } }
-          : errorEvent(`upstream stream error: ${msg}`));
+          : errorEvent(`upstream stream error: ${sayEmptyAccount(msg, e)}`));
         break;
       }
       default:
-        break;   // created, in_progress, content_part.*, *.done text events, copilot_usage lines …
+        break;
     }
     return out;
   }
 
-  /** End of stream: close blocks, settle unfinished calls, emit message_delta + message_stop. */
   finish() {
     const out = this._start();
-    if (this.terminal === 'failed') return out;   // the error event is already out
+    if (this.terminal === 'failed') return out;
     out.push(...this._close());
-    // Function calls whose item never finished (a cut stream, an incomplete response).
     for (const [, s] of [...this.slots.entries()].sort((a, b) => a[0] - b[0])) {
       if (s.type !== 'function_call' || s.done) continue;
       out.push(...this._finishCall(s, { callId: s.callId, name: s.name, args: s.args, incomplete: !s.args.trim() }));
@@ -268,11 +217,6 @@ export class ResponsesStreamTranslator {
   }
 }
 
-/**
- * A buffered (non-streaming) Responses API body -> Anthropic message object.
- * @param {object} resp  the upstream JSON body
- * @param {{model:string, upstreamModel:string}} opts
- */
 export function toMessagesResponseFromResponses(resp, { model, upstreamModel } = {}) {
   const r = resp && typeof resp === 'object' ? resp : {};
   const content = [];

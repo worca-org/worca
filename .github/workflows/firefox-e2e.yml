@@ -1,18 +1,11 @@
 name: Firefox e2e
 
-# #919 final round: the Firefox e2e suite (e2e:firefox-smoke, tools/firefox-smoke.mjs) in Playwright's own Firefox
-# build, on Linux. Playwright's Firefox hangs headless on the macOS dev machine (sandbox_extension_issue_file_to_process
-# … Operation not permitted), so split:verify --firefox-in-ci marks this suite "CI job firefox-e2e, not run locally" and
-# this job is where it runs. Meant as a required check: every PR into dev (incl. one retargeted to dev) and every push
-# to dev, with NO paths filter (a required check that never runs stays pending forever; see ci.yml's header).
-# A new push to a PR cancels that PR's older run; dev pushes are never cancelled (each gets its own group, as in ci.yml).
-# The `extension` job in ci.yml keeps smoking the runner's stock Firefox.
 on:
   push:
     branches: [dev]
   pull_request:
     branches: [dev]
-    # edited: a stacked PR retargeted to dev changes its base without a push
+    # Why: edited: a stacked pull request retargeted to dev has no push, so this check would never run.
     types: [opened, synchronize, reopened, edited]
 
 permissions:
@@ -24,23 +17,20 @@ concurrency:
 
 jobs:
   firefox-e2e:
+    # Why: the branch rule requires this check by its name.
     name: Firefox e2e (Playwright Firefox, branch and split tree)
-    # Pinned, not ubuntu-latest: ubuntu-latest is 26.04, and Playwright 1.56 (devDependencies["@playwright/test"])
-    # has no Firefox build for it ("Playwright does not support firefox on ubuntu26.04-x64"). Back to ubuntu-latest
-    # once the pinned Playwright supports ubuntu 26.04.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0   # readiness split clones HEAD with git clone --shared
+          fetch-depth: 0
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version-file: .nvmrc, cache: npm }
 
       - run: npm ci
 
-      # == devDependencies["@playwright/test"]: the same Firefox revision the lockfile pins.
       - name: Install Playwright Firefox with its system deps
         run: npx playwright install --with-deps firefox
 
@@ -54,8 +44,6 @@ jobs:
           npm run e2e:firefox-smoke
         env: { CI: "true" }
 
-      # Only while the branch is not split yet (it carries the splitter and has no ui/routes/): after the freeze the
-      # branch IS the split tree, and the step above already covers it.
       - name: Build the split tree
         id: split
         run: |

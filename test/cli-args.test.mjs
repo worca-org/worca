@@ -1,9 +1,3 @@
-// test/cli-args.test.mjs
-// Argv-level refusals on the CLI's run path: the ones that must happen BEFORE a
-// pipeline row, a worktree, a feature branch or a paid agent call exists.
-// Sibling harness to test/cli-branch-flags.test.mjs (temp one-commit repo +
-// useTempHome + spawnSync of the CLI); the interactive stdin harness lives in
-// test/cli-interactive.test.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -21,7 +15,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const CLI = resolve(fileURLToPath(import.meta.url), '..', '..', 'src', 'cli', 'worca-cc.mjs');
 
-// Spawned children inherit process.env, so this temp home reaches the CLI too.
 useTempHome(after, 'worca-cc-cliargs-home-');
 
 const scratch = [];
@@ -42,10 +35,6 @@ const runCli = (args, cwd) => spawnSync(process.execPath, [CLI, ...args], {
 const pipelineCount = () => getDb().prepare('SELECT COUNT(*) n FROM pipelines').get().n;
 const branchesOf = (repo) =>
   spawnSync('git', ['-C', repo, 'branch', '--format=%(refname:short)'], { encoding: 'utf8' }).stdout;
-
-// ── MAJ-9: --file naming a file that cannot be read ────────────────────────────
-// Before the fix this ran a whole 10-execution pipeline on prompt "" and exited 0:
-// a typo'd path spent tokens and cut a worktree + feature branch for an empty task.
 
 test('MAJ-9: a relative or absolute --file that does not exist fails, names the path, and starts nothing', async () => {
   await checkRows([
@@ -81,11 +70,6 @@ test('MAJ-9: a readable --file still runs the pipeline from its contents', () =>
   assert.equal(row.prompt, '# real brief\n\nDo the thing.\n');
 });
 
-// ── MIN-51: a mistyped subcommand must not start a real pipeline ───────────────
-// `worca reusme <id>` used to fall through to the bare-positional prompt form and
-// run a full pipeline in the cwd, cutting a worktree + feature branch for a task
-// literally named "reusme run-abc123".
-
 test('MIN-51: a near-miss subcommand is refused with a suggestion, and starts nothing', () => {
   const repo = freshRepo();
   const before = pipelineCount();
@@ -96,13 +80,11 @@ test('MIN-51: a near-miss subcommand is refused with a suggestion, and starts no
     'worca: unknown subcommand "reusme"; did you mean "resume"? (to run a prompt, use --prompt "…")',
   );
   assert.equal(pipelineCount(), before, 'no pipeline row');
-  // No worktree, no feature branch: the whole point of refusing before the run.
   assert.equal(branchesOf(repo).trim(), 'main');
   const worktrees = spawnSync('git', ['-C', repo, 'worktree', 'list'], { encoding: 'utf8' }).stdout.trim().split('\n');
   assert.equal(worktrees.length, 1, worktrees.join(' | '));
 });
 
-// One fresh repo per row: a refusal must leave it with no pipeline row and only `main`.
 test('MIN-51: near-miss tokens (plug, metrcs, versoin, hlep) are refused with the suggestion and start nothing', async () => {
   await checkRows([
     ['MIN-51: a strict prefix of a subcommand is refused too', ['plug'], 'plugin'],
@@ -123,9 +105,6 @@ test('MIN-51: near-miss tokens (plug, metrcs, versoin, hlep) are refused with th
   } })));
 });
 
-// `worca projects list` — the README once listed add/list/remove as "projects (…)", but
-// they are top-level verbs; `projects` near-misses nothing, so it ran a pipeline named
-// "projects list". A group word with at most one more token is refused like a typo.
 test('MIN-51: a group word before a top-level verb (projects list) is refused with the verb, and starts nothing', async () => {
   await checkRows([
     ['projects + a real verb suggests that verb', ['projects', 'list'], 'list'],
@@ -201,10 +180,6 @@ test('HELP (--help and bare `worca help`) documents the bare-positional prompt f
   ]);
 });
 
-// ── --version ──────────────────────────────────────────────────────────────────
-// `worca version` was not a subcommand and not a near-miss of one, so before this
-// arm existed it ran a real pipeline on the prompt "version" — the `help` bug again.
-
 const PKG_VERSION = JSON.parse(readFileSync(resolve(CLI, '..', '..', '..', 'package.json'), 'utf8')).version;
 
 test('--version: -v / -V / --version / version (and after a bad flag) print "worca <semver>", exit 0, start nothing', async () => {
@@ -262,14 +237,11 @@ test('--memory-scope global with --workflow wf_memory_defrag runs a mock defragm
   assert.equal(row.status, 'done');
 });
 
-// Settings › Memory: the CLI start path constructs the same orchestrator, so the defragment pair is
-// resolved there too — no CLI-side code. --model is the pair named at start and wins.
 test('a CLI defragment run picks up the Settings › Memory pair; --model named at start wins and drops the setting\'s effort', () => {
   const home = tmpDir('worca-cc-cliargs-dmhome-');
   scratch.push(home);
   mkdirSync(join(home, '.worca-cc'), { recursive: true });
   writeFileSync(join(home, '.worca-cc', 'settings.json'), JSON.stringify({ memory: { defrag: { model: 'claude-haiku-4-5', effort: 'high' } } }));
-  // settings.json lives under HOME: sandbox it and lift the test runner's HOME guard for the child.
   const env = { ...process.env, WORCA_MOCK: '1', HOME: home, USERPROFILE: home, WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_PROJECTS_ROOT: home };
   const run = (extra) => spawnSync(process.execPath, [CLI, '--project', freshRepo(), '--workflow', 'wf_memory_defrag', '--memory-scope', 'global', '--mock', '--yes', ...extra], { env, encoding: 'utf8' });
   const nDefrag = () => JSON.parse(getDb().prepare('SELECT stepper FROM pipelines ORDER BY started_at DESC LIMIT 1').get().stepper)
@@ -284,7 +256,6 @@ test('a CLI defragment run picks up the Settings › Memory pair; --model named 
   assert.deepEqual([nDefrag().model, nDefrag().effort], ['claude-opus-5-5', '']);
 });
 
-// ── #718: --tag (repeatable) is normalised before anything starts, and stored on the run ──
 test('--tag: an invalid tag exits 2 before any pipeline row; valid tags are stored normalised', () => {
   const repo = freshRepo();
   const before = pipelineCount();

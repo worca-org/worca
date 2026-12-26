@@ -1,6 +1,3 @@
-// test/script-runner-readiness-workspace-map.test.mjs — a workspace run's readiness view (api.readiness)
-// carries the workspace's reviewed map at the top level (`workspaceMap`, beside `members`): the stored
-// edges with the Map tab's overrides applied, the description and the merged graph file. Read in the parent.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,7 +16,7 @@ import {
 
 delete process.env.WORCA_MOCK; delete process.env.ORCH_MOCK;
 useTempHome(after);
-await gitState({ fresh: true });   // members are unregistered git repositories: createWorkspace needs git known
+await gitState({ fresh: true });
 const scratch = [];
 const tmp = (p) => { const d = mkdtempSync(join(tmpdir(), p)); scratch.push(d); return d; };
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true, maxRetries: 3 }); });
@@ -89,7 +86,7 @@ test('the copy is made once: a later Re-scan\'s graph does not reach a run alrea
   mkdirSync(workspaceStorePath(ws.id), { recursive: true });
   writeFileSync(graph, '{"nodes":["old"],"links":[]}\n');
   const first = (await run()).workspaceMap.graphPath;
-  writeFileSync(graph, '{"nodes":["new"],"links":[]}\n');   // a Re-scan replaced the stored graph mid-run
+  writeFileSync(graph, '{"nodes":["new"],"links":[]}\n');
   const second = (await run()).workspaceMap.graphPath;
   assert.equal(second, first, 'the second build reuses the copy');
   assert.ok(first.startsWith(pipelineDir));

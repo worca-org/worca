@@ -1,7 +1,3 @@
-// test/plugin-ai-readiness-engines.test.mjs — the ai-readiness pipelines run on whatever engine the
-// run uses: no agent needs the Skill tool, every agent that reads the rubric is told where worca
-// mounted it (`.claude/skills` on Claude Code, `.agents/skills` on every other engine), fan-out has a
-// serial fallback, and the probe leaves the mount out under either folder.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -31,7 +27,6 @@ test('no agent requires the Skill tool', () => {
 });
 
 test('every agent that cites the rubric names its path', () => {
-  // The mount folder per engine is the host's (run-context.mjs skillsRelFor); the prompt names both.
   const rels = [...new Set(ENGINES.map((e) => skillsRelFor(e)))].sort();
   assert.deepEqual(rels, ['.agents/skills', '.claude/skills']);
   const citing = AGENTS.filter((key) => /rubric/i.test(md(key).replace(/readiness-rubric\//g, '')));

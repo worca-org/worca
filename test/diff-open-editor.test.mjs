@@ -1,6 +1,3 @@
-// test/diff-open-editor.test.mjs — the Diff tab's open-in-editor controls (ui/public/diff-open-editor.mjs):
-// which control a run's Actions model allows, the tooltip texts, the first changed line, and the two
-// builders (classes, label, icon, busy state, the route's error under its anchor). Plain JSDOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

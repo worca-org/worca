@@ -1,16 +1,5 @@
-// test/helpers/graph-view-fixture.mjs
-// THE fixture every v2 canvas suite shares (view, composer editor). It lives in
-// test/helpers/, NOT in a *.test.mjs file: node:test registers a test on module
-// evaluation, so importing a test file for its fixtures re-runs that whole file.
-//
-// Two details are load-bearing:
-//   · `verdict` — V13 rejects a `when:'blocking'` output on a node whose meta
-//     carries no verdict, so without it the fixture is permanently invalid and
-//     the Save button can never enable in any test.
-//   · `review` is `md`, not `json` — the loop wire review→fix would trip V8.
 import { JSDOM } from 'jsdom';
 
-/** The proto fixture: Task(60,143) → Agent(400,80, 2 in / 2 out / await) → End(760,143). */
 export function fixture() {
   return {
     id: 'wf_t', name: 'T', version: 2, domain: 'coding',
@@ -26,8 +15,6 @@ export function fixture() {
   };
 }
 
-/** fixture() + a second agent and the LOOP wire w4 (maxCycles 2 ⇒ it owns a badge
- *  host, which is what makes it the only legal target for setWireBadge). */
 export function loopFixture() {
   const tpl = fixture();
   tpl.nodes.push({ id: 'n_rev', kind: 'agent', key: 'planner', x: 400, y: 400, config: {} });
@@ -47,8 +34,6 @@ const BASE = {
   script: { inputs: [{ id: 'done', type: 'void', required: false }], outputs: [{ id: 'log', type: 'md', when: 'always' }] },
 };
 
-/** Mirrors the engine's portsFn: agents gain the synthesized `await` input LAST
- *  and a `verdict` (V13's gate for conditional outputs — see the header note). */
 export function portsFn(node) {
   const base = BASE[node.kind] || { inputs: [], outputs: [] };
   const inputs = base.inputs.map((p) => ({ ...p }));
@@ -72,7 +57,6 @@ export function boot() {
 
 export const AGENTS = { planner: { key: 'planner', displayName: 'Plan', color: 'violet', icon: '<path d="M4 4h8"/>', origin: 'builtin' } };
 
-/** fixture() + a script card gated on the agent through its await port. */
 export function scriptFixture() {
   const tpl = fixture();
   tpl.nodes.push({ id: 'n_sh', kind: 'script', key: 'shell', x: 400, y: 400, config: { params: { command: 'npm test' } } });

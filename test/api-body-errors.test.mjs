@@ -8,14 +8,6 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// MIN-108: express.json() used to be mounted BEFORE the DNS-rebinding guard, so a
-// malformed body answered with express's default HTML error page — thrown stack,
-// absolute node_modules paths — and did so even for a request the guard would have
-// refused. Everything on these routes must answer { error } as JSON.
-//
-// Sandbox boot lifted from test/api-workflows-graph.test.mjs:17-37 (only the
-// mkdtemp prefix differs). node's fetch() silently DROPS a Host header (it is a
-// forbidden header name), so the guard cases go through http.request directly.
 useTempHome(after);
 
 let homeDir, srv, base, prevHome, port;
@@ -24,8 +16,8 @@ before(async () => {
   homeDir = tmpDir('worca-cc-bodyerr-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
-  process.env.WORCA_MOCK = '1';                       // keep /api/run offline
-  const { app } = await import('../ui/server.mjs');   // imported => no port bind
+  process.env.WORCA_MOCK = '1';
+  const { app } = await import('../ui/server.mjs');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   port = srv.address().port;
@@ -39,8 +31,6 @@ after(async () => {
   await rm(homeDir, { recursive: true, force: true });
 });
 
-/** POST a RAW body with full control of Host/Origin. Returns the status, the
- *  content-type and the untouched text, so the HTML-vs-JSON claim is testable. */
 const raw = (body, headers = {}) => new Promise((resolve, reject) => {
   const req = http.request({
     host: '127.0.0.1', port, path: '/api/workflows', method: 'POST',

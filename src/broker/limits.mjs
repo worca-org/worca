@@ -1,10 +1,3 @@
-// src/broker/limits.mjs
-// Spend and load limits (plans/credential-broker-design.html §6.4 step 4): the
-// worst a rogue agent can do is burn credits, and these cap how many. In memory:
-// concurrency per token and per person+slot, requests per minute per person+slot.
-// Budgets read the usage table (cached briefly) against the person's own cap, the
-// operator default, and the token's own budget.
-
 const DAY_MS = 86_400_000;
 const SPEND_CACHE_MS = 10_000;
 
@@ -12,9 +5,9 @@ export function startOfUtcDay(now) { const d = new Date(now); d.setUTCHours(0, 0
 export function startOfUtcMonth(now) { const d = new Date(now); d.setUTCDate(1); d.setUTCHours(0, 0, 0, 0); return d.getTime(); }
 
 export function createLimits({ store, config, now = Date.now }) {
-  const active = new Map();        // key -> count
-  const windows = new Map();       // person|slot -> [timestamps]
-  const spendCache = new Map();    // person|slot|period -> {at, usd}
+  const active = new Map();
+  const windows = new Map();
+  const spendCache = new Map();
 
   const inc = (k) => active.set(k, (active.get(k) || 0) + 1);
   const dec = (k) => { const n = (active.get(k) || 1) - 1; if (n <= 0) active.delete(k); else active.set(k, n); };
@@ -31,10 +24,6 @@ export function createLimits({ store, config, now = Date.now }) {
   }
 
   return {
-    /**
-     * Admit one request, or say why not. On admission the caller MUST call release().
-     * @returns {{release: () => void} | {status:number, kind:'rate'|'budget', message:string, retryAfter?:number}}
-     */
     acquire({ tokenRow, slot, credentialRow = null }) {
       const person = tokenRow.bill_to;
       const lim = slot.limits || {};
@@ -42,7 +31,6 @@ export function createLimits({ store, config, now = Date.now }) {
       const perPerson = Number(lim.concurrencyPerPerson) || 16;
       const rpm = Number(lim.rpmPerPerson) || 240;
 
-      // Budgets first: a spent budget is not cleared by waiting.
       if (tokenRow.budget_usd != null && tokenRow.spent_usd >= tokenRow.budget_usd) {
         return { status: 403, kind: 'budget', message: `quota reached: this spawn's budget of $${fmt(tokenRow.budget_usd)} is spent` };
       }
@@ -73,7 +61,6 @@ export function createLimits({ store, config, now = Date.now }) {
       let released = false;
       return { release() { if (released) return; released = true; dec(tk); dec(pk); } };
     },
-    /** Forget cached spend for a person (after a usage row lands, budgets see it within 10 s anyway). */
     invalidate(billTo, slot) {
       for (const p of ['day', 'month']) spendCache.delete(`${billTo}|${slot}|${p}`);
     },

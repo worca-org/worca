@@ -1,8 +1,11 @@
-// test/ui-session-inspector.test.mjs — the session panel says what runs where, and promises nothing the gate denies.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { renderSessionInspector } from '../ui/public/graph/inspector.mjs';
+import { SESSION_SUBAGENTS_VERIFIED } from '../src/shared/engine-switch.mjs';
+import { SESSION_SHARED_SELECTABLE } from '../src/shared/graph/sessions.mjs';
+import { open } from './helpers/composer-shell.mjs';
+import { loopFixture } from './helpers/graph-view-fixture.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const spec = { sid: 's_aaaaaaaa', members: ['n_impl', 'n_review'], closure: ['n_impl', 'n_review'], flows: [], internalWires: [], entryWires: [], exitWires: [], crossingLoops: [],
@@ -15,7 +18,6 @@ test('gate open: Sub-agents is offered; fields carry data-field; the explainer n
   assert.equal(el.querySelector('[data-field="label"]').value, 'One session');
   assert.ok([...el.querySelectorAll('.seg button')].some((b) => b.textContent === 'Sub-agents'));
   assert.equal(el.querySelector('[data-field="hostModel"]').closest('[data-min-level]').dataset.minLevel, 'advanced');
-  // "loop limits" is the explainer's own phrase; the ban is on savings and quota promises (X5).
   assert.doesNotMatch(el.textContent, /cache|cheaper|faster|cold start|usage limit|rate limit|subscription/i);
   assert.match(el.textContent, /worca still decides what runs next, so files, loop limits and reviews work as they do today\./);
   assert.deepEqual([...el.querySelectorAll('.ins-steps li .lbl')].map((x) => x.textContent), ['Implementation', 'Review Implementation']);
@@ -34,11 +36,6 @@ test('One conversation is expert-only', () => {
   assert.equal(shared.dataset.minLevel, 'expert');
 });
 
-// ── the composer side: inspectorFor routes {kind:'session'}; data-field and data-sess-* map to composer.sessions ──
-const { open } = await import('./helpers/composer-shell.mjs');
-const { SESSION_SUBAGENTS_VERIFIED } = await import('../src/shared/engine-switch.mjs');
-const { SESSION_SHARED_SELECTABLE } = await import('../src/shared/graph/sessions.mjs');
-const { loopFixture } = await import('./helpers/graph-view-fixture.mjs');
 const fire = (el, type) => el.dispatchEvent(new el.ownerDocument.defaultView.Event(type, { bubbles: true }));
 const clickEl = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEvent('click', { bubbles: true }));
 const sidOf = (c, id) => c.template().nodes.find((n) => n.id === id).config.session;
@@ -61,13 +58,11 @@ test('composer: a selected session shows the panel; Name and Main agent fields c
   c.select({ kind: 'session', id: sid });
   const body = el.insBody;
   assert.equal(body.querySelector('.ins-session').dataset.sessionId, sid);
-  // The Labs flag is off here: separate sessions whatever the gate (C14), and the note names the flag, not the engine.
   assert.ok(body.querySelector('.ins-note[data-code="flag-off"]'));
   assert.equal(body.querySelector('.ins-note[data-code="gate-off"]'), null);
   assert.equal([...body.querySelectorAll('.seg button')].some((b) => b.textContent === 'Sub-agents'), false);
   doc.documentElement.dataset.flags = 'sessionGroups';
   c.paintInspector();
-  // Flag on: the gate decides. Compare to the shipped constant, never pin it (gate-pins rule: Task 53 flips it).
   assert.equal(Boolean(body.querySelector('.ins-note[data-code="gate-off"]')), SESSION_SUBAGENTS_VERIFIED.claude !== true);
   const name = body.querySelector('[data-field="label"]');
   name.value = 'Build and review';
@@ -112,8 +107,7 @@ test('composer: + Add joins the offered step (flag on only); × leaves; Split an
   assert.equal(sidOf(c, 'n_c'), sid);
   clickEl(el.insBody.querySelector('.ins-step[data-step-id="n_b"] [data-sess-leave]'));
   assert.equal(sidOf(c, 'n_b'), undefined);
-  await new Promise((r) => setTimeout(r, 0));                   // V27: n_a and n_c are not wired together
-  // No manual repaint: the validation pass repaints a session panel, so Split appears by itself (correction 53).
+  await new Promise((r) => setTimeout(r, 0));
   clickEl(el.insBody.querySelector('[data-sess-act="split"]'));
   assert.equal(sidOf(c, 'n_a'), undefined, 'no consecutive pair: Split ungroups');
   const sid2 = c.sessions.join('n_a', 'n_b').sid;
@@ -133,7 +127,7 @@ test('composer: Split leaves the focus on the panel\'s first control once Split 
   const sid = c.sessions.join('n_a', 'n_b').sid;
   c.sessions.join('n_b', 'n_c');
   c.sessions.join('n_c', 'n_d');
-  c.sessions.leave('n_c');                                      // n_d is not wired to n_a/n_b: V27
+  c.sessions.leave('n_c');
   c.select({ kind: 'session', id: sid });
   await new Promise((r) => setTimeout(r, 0));
   const split = el.insBody.querySelector('[data-sess-act="split"]');
@@ -141,7 +135,7 @@ test('composer: Split leaves the focus on the panel\'s first control once Split 
   clickEl(split);
   assert.equal(sidOf(c, 'n_d'), undefined, 'Split kept n_a, n_b');
   assert.equal(sidOf(c, 'n_a'), sid);
-  await new Promise((r) => setTimeout(r, 0));                   // the validation repaint drops Split (correction 53)
+  await new Promise((r) => setTimeout(r, 0));
   assert.equal(el.insBody.querySelector('[data-sess-act="split"]'), null);
   assert.notEqual(doc.activeElement.dataset.sessAct, 'ungroup', 'a second Enter must not ungroup');
   const first = [...el.insBody.querySelectorAll('input, select, textarea, button, summary, [tabindex]:not([tabindex="-1"])')].find((e) => !e.disabled && !e.hidden);
@@ -169,7 +163,6 @@ test('Name keeps to the label limit; the main agent\'s efforts follow its model;
     { ...base, models: [{ id: 'm_small', label: 'Small', efforts: ['low'] }], verified: { claude: true } });
   assert.equal(el.querySelector('[data-field="label"]').maxLength, SESSION_LABEL_MAX);
   assert.deepEqual([...el.querySelector('[data-field="hostEffort"]').options].map((o) => o.value), ['', 'low', 'max'], 'a saved value the model lacks stays visible');
-  // One conversation has no main agent (Task 66 makes the mode reachable): the small-model hint is for sub-agents only.
   const sh = renderSessionInspector({ ...spec, settings: { ...spec.settings, mode: 'shared' } }, { ...base, verified: { claude: true } });
   assert.doesNotMatch(sh.textContent, /A small model is enough/);
 });
@@ -179,7 +172,7 @@ test('composer: Select session in the popover hands the focus to the strip, neve
   const s = await bootShell({ template: shellFixture(), flags: 'sessionGroups' });
   const sid = s.c.sessions.join('n_agent', 'n_rev').sid;
   s.c.select({ kind: 'node', id: 'n_rev' });
-  clickEl(s.doc.querySelector('[data-tb="more"]'));               // the inspector popover (shell.mjs openPopover)
+  clickEl(s.doc.querySelector('[data-tb="more"]'));
   const pick = s.doc.querySelector('.wfv-pop [data-sess-select]');
   pick.focus();
   clickEl(pick);

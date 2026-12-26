@@ -1,12 +1,8 @@
-// test/workspace-import.test.mjs
-// Unit tests for src/core/workspace-import.mjs: the JSONC reader, the .code-workspace parser, the
-// pasted-list parser, and importCandidates over real throwaway repositories (a repository, a folder
-// inside one, a folder of repositories, a worktree, a submodule, no commit, missing and non-git paths).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, realpathSync, statSync, readdirSync, rmSync, existsSync, chmodSync, truncateSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, basename } from 'node:path';
+import { join, basename, delimiter } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -23,7 +19,6 @@ useTempHome(after);
 const created = [];
 after(() => { for (const d of created) rmSync(d, { recursive: true, force: true }); });
 const tmp = (tag) => { const d = tmpDir(`worca-cc-wsimp-${tag}-`); created.push(d); return d; };
-// A committed repository (with a file, so .git/index exists) copied into `into`.
 const repo = (into) => templateRepo('wsimp', { files: { 'README.md': '# hi\n' }, into });
 const mono = (into) => templateRepo('wsimp-mono', { files: { 'packages/api/index.js': 'x\n', 'packages/web/index.js': 'x\n' }, into });
 const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
@@ -68,7 +63,7 @@ test('codeWorkspaceFolders: relative paths resolve against the file, absolute st
     { name: undefined, path: '/ws' },
     { name: undefined, path: '/abs/gamma' },
     { name: undefined, path: '/abs/delta' },
-    { name: undefined, path: '/abs/epsilon' },   // no trailing slash: addProjects stores the path without one
+    { name: undefined, path: '/abs/epsilon' },
     { name: 'App', path: 'vscode-remote://ssh-remote+box/srv/app', problem: 'A remote folder (vscode-remote): only folders on this machine can join' },
   ]);
   assert.deepEqual(codeWorkspaceFolders('{"folders": []}', file), { problem: 'Lists no folders' });
@@ -81,6 +76,10 @@ test('parsePathList: one path per line; blanks and # lines skipped; quotes, file
     ['/a/one', '/a/two words', '/a/three', '/a/four x', '/a/My Repo', '~/dev/x']);
   assert.deepEqual(parsePathList('/a/app\\ \\(old\\)\n~/x\\ y'), ['/a/app (old)', '~/x y']);
   assert.deepEqual(parsePathList('/a\n/b\n/a\n/c\n/d', 2), ['/a', '/b', '/c'], 'it stops once it holds more than max');
+});
+
+test('parsePathList: a file URL that cannot be read stays as typed, and the other lines are kept', () => {
+  assert.deepEqual(parsePathList('/a/one\nfile:///a%2Fb\n/a/two'), ['/a/one', 'file:///a%2Fb', '/a/two']);
 });
 
 test('IMPORT_SOURCES: a .code-workspace file, then a repository, then a folder of repositories (a repository is never scanned as a parent)', () => {
@@ -99,6 +98,13 @@ test('importCandidates: a folder inside a repository becomes its top folder, mer
   assert.equal(row.name, 'mono', 'a lifted row is named after the repository, not the subfolder');
   assert.equal(row.key, projectKey(m));
   assert.deepEqual(row.liftedFrom, [join(m, 'packages', 'api'), join(m, 'packages', 'web')]);
+});
+
+test('importCandidates: a repository can join when its git config names a program', async () => {
+  const dir = repo(join(tmp('program'), 'api'));
+  assert.equal(git(dir, 'config', 'remote.origin.uploadpack', '/opt/upload-pack').status, 0);
+  const r = await importCandidates([dir]);
+  assert.deepEqual(r.candidates.map((c) => [c.status, c.problem]), [['new', null]]);
 });
 
 test('importCandidates: a folder of repositories lists the repositories in it (two levels on request), never hidden folders, node_modules or repositories inside a repository', async () => {
@@ -176,10 +182,9 @@ test("importCandidates: a folder of the repository's own submodules stands for t
   assert.deepEqual(r.candidates.map((c) => [basename(c.path), c.status]), [['sup', 'new']]);
 });
 
-// A case-insensitive disk (macOS and Windows by default) opens /VAR/… as /var/….
 const CASE_INSENSITIVE = existsSync(tmpdir().toUpperCase());
 test('importCandidates: a registered project is found whichever side carries another letter case, also through a symlink', { skip: !CASE_INSENSITIVE && 'case-sensitive disk' }, async () => {
-  const raw = tmp('case');   // macOS: /var/…, a symlink to /private/var/…
+  const raw = tmp('case');
   const root = realpathSync(raw);
   const a = repo(join(root, 'CaseRepo'));
   const row = (c) => [c.status, c.path, c.name, c.key];
@@ -195,6 +200,10 @@ test('importCandidates: a registered project is found whichever side carries ano
       const r = await importCandidates([a, stored, join(raw, 'caseREPO')], { projects: [project] });
       assert.deepEqual(r.candidates.map(row), [['registered', stored, 'Case Repo', project.key]]);
     } },
+    { name: 'not registered: a path typed in another case is offered in the spelling of the disk', run: async () => {
+      const r = await importCandidates([join(root, 'caserepo')]);
+      assert.deepEqual(r.candidates.map(row), [['new', a, 'CaseRepo', projectKey(a)]]);
+    } },
   ]);
 });
 
@@ -202,8 +211,8 @@ test('importCandidates: a folder or file that cannot be read says so, also when 
   const root = tmp('locked');
   const locked = join(root, 'locked');
   mkdirSync(locked);
-  const shut = repo(join(root, 'shut'));                 // a repository its own mode closes
-  const inner = repo(join(root, 'closed', 'inner'));     // a repository in a folder that cannot be searched
+  const shut = repo(join(root, 'shut'));
+  const inner = repo(join(root, 'closed', 'inner'));
   const listing = join(root, 'listing.code-workspace');
   writeFileSync(listing, JSON.stringify({ folders: [{ path: shut }, { path: inner }] }));
   const sealed = join(root, 'sealed.code-workspace');
@@ -219,8 +228,47 @@ test('importCandidates: a folder or file that cannot be read says so, also when 
       [sealed, 'problem', 'Cannot be read: permission denied'],
     ]);
   } finally {
-    for (const [p] of modes) chmodSync(p, 0o755);   // or the after() cleanup cannot remove them
+    for (const [p] of modes) chmodSync(p, 0o755);
   }
+});
+
+test('git that gives no answer is said to give none: a good repository is never called something else, by the import or by the scan launch check', { skip: process.platform === 'win32' && 'a sh script stands in for git' }, async (t) => {
+  const root = tmp('no-answer');
+  const [good, held, ended] = ['good', 'held', 'ended'].map((n) => repo(join(root, n)));
+  const headless = repo(join(root, 'headless'));
+  const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const bin = tmp('no-answer-bin');
+  writeFileSync(join(bin, 'git'), `#!/bin/sh
+case "$PWD $*" in
+  *"/held "*) : > "${join(bin, 'waits')}"; exec sleep 60;;
+  *"/ended "*|*"/headless "*HEAD) kill -9 $$;;
+esac
+exec "${realGit}" "$@"
+`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}${delimiter}${path}`;
+  t.after(() => { process.env.PATH = path; });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pastTheLimit = async (work) => {
+    let done = false;
+    const settled = work.finally(() => { done = true; });
+    while (!done) {
+      if (existsSync(join(bin, 'waits'))) { rmSync(join(bin, 'waits')); t.mock.timers.tick(15_000); }
+      await new Promise((r) => { setImmediate(r); });
+    }
+    return settled;
+  };
+  const slow = 'ould not be checked: git did not answer within 15 seconds. Try again';
+  const none = 'ould not be checked: git gave no answer. Try again';
+  const projects = [{ key: 'elsewhere-00000001', name: 'Held', path: held }];
+  const all = [good, held, ended, headless];
+  assert.deepEqual((await pastTheLimit(importCandidates(all, { projects }))).candidates.map((c) => [c.path, c.status, c.problem]),
+    [[good, 'new', null], [held, 'problem', `C${slow}`], [ended, 'problem', `C${none}`], [headless, 'problem', `C${none}`]]);
+  const umb = repo(join(root, 'umbrella'));
+  for (const n of ['ended', 'fine']) repo(join(umb, 'services', n));
+  assert.deepEqual((await importCandidates([join(umb, 'services')])).candidates.map((c) => [basename(c.path), c.status, c.problem]),
+    [['ended', 'problem', `C${none}`], ['fine', 'new', null]]);
+  assert.deepEqual(await pastTheLimit(scanMemberProblems(all)), [`${held} c${slow}`, `${ended} c${none}`, `${headless} c${none}`]);
 });
 
 test('importCandidates: a registered repository is reused, also through its worktree; a registered folder that cannot be a member is a problem', async () => {
@@ -288,15 +336,15 @@ test('importCandidates: the parent-folder search of one request stops past IMPOR
   assert.equal(r.truncated, true);
   assert.deepEqual(r.candidates.map((c) => [c.path, c.status, c.problem]), [
     [big, 'problem', 'The search stopped early: too many folders'],
-    [later, 'problem', 'The search stopped early: too many folders'],   // the budget is the request's: spent, it searches nothing
-    [flat, 'problem', 'Not a git repository, and none directly inside'],   // no folder in it, so nothing was cut
+    [later, 'problem', 'The search stopped early: too many folders'],
+    [flat, 'problem', 'Not a git repository, and none directly inside'],
   ]);
 });
 
 test('importCandidates: a .code-workspace file past CODE_WORKSPACE_MAX_BYTES is never read', async () => {
   const file = join(tmp('huge'), 'huge.code-workspace');
   writeFileSync(file, '');
-  truncateSync(file, CODE_WORKSPACE_MAX_BYTES + 1);   // sparse: no megabyte written
+  truncateSync(file, CODE_WORKSPACE_MAX_BYTES + 1);
   const r = await importCandidates([file]);
   assert.deepEqual(r.candidates.map((c) => [c.path, c.status, c.problem]), [[file, 'problem', 'Too large for a .code-workspace file']]);
 });
@@ -311,5 +359,5 @@ test('importCandidates writes nothing into the folders it reads, and every row i
   assert.deepEqual([snapshot(a), snapshot(m)], before);
   const offered = r.candidates.filter((c) => c.status !== 'problem').map((c) => c.path);
   assert.equal(offered.length, 2);
-  assert.deepEqual(scanMemberProblems(offered), [], 'what the import offers, the scan accepts');
+  assert.deepEqual(await scanMemberProblems(offered), [], 'what the import offers, the scan accepts');
 });

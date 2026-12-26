@@ -1,18 +1,10 @@
-// src/core/ask/policy-proposal.mjs
-// The ONE validator behind mcp__worca__propose_policy_change, the pure document edit it proposes,
-// and the event/notice text of the policy card. Pure: every reader is injected (policy-deps.mjs
-// binds the real ones), so the MCP child validates for the model's self-correction and the parent
-// turn re-validates authoritatively (the metrics-proposal.mjs split). Nothing here writes —
-// applying a card is ui/server.mjs's business, behind the user's click.
-//
-// Why a card at all (docs/team-policy.md "Chat"): every kind pushes to a shared branch or
-// changes what a whole team's runs start from. Outward-facing and read by teammates — never a
-// direct tool. Continuing past a team cap is deliberately NOT a kind: that override carries a
-// person's reason and stays on the pause banner.
 import { ASK_LIMITS } from './limits.mjs';
+import { holdsHidingMark } from './mask-guard.mjs';
 import { FIELDS, fieldMeta, normalizeEntry, normalizePolicyDoc, KINDS } from '../policy/registry.mjs';
 import { fmtValue } from '../policy/effective.mjs';
 import { canonicalMetricsSlug, sameMetricsSlug } from '../../shared/team-metrics/slug.mjs';
+import { clip, cardEventPrompt, cardNoticeText } from './card-event-text.mjs';
+import { isObj } from '../../shared/is.mjs';
 
 export const POLICY_CHANGE_KINDS = Object.freeze(['enable', 'edit', 'workspace_home', 'route_members']);
 const TITLE_MAX = 120;
@@ -52,6 +44,7 @@ export const POLICY_ERRORS = Object.freeze({
   duplicate: (key) => `${key} is changed twice in one card`,
   title: `title must be a string of at most ${TITLE_MAX} characters`,
   notes: `notes must be a string of at most ${NOTES_MAX} characters`,
+  masked: (what) => `${what} holds a redacted value (***, <redacted>) in place of the stored one — leave ${what} out to keep it, or ask the user to change it on the Team policy page`,
   noChange: 'nothing changes — the policy already says exactly this',
   homeNotMember: (key) => `homeProjectKey "${key}" is not a member of this workspace`,
   homeNoPolicy: (name) => `${name} has no team policy of its own and follows none, so it cannot be the policy home — enable it first`,
@@ -61,13 +54,8 @@ export const POLICY_ERRORS = Object.freeze({
 });
 
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
-// eslint-disable-next-line no-control-regex
-const BREAKS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
-const clip = (v, n) => String(v ?? '').replace(BREAKS_RE, ' ').slice(0, n);
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const clone = (v) => JSON.parse(JSON.stringify(v ?? null));
 
-/** One entry as a single line: "soft $25.00 · pause · reason required". */
 export function describeEntry(key, entry) {
   if (!entry) return null;
   const meta = fieldMeta(key);
@@ -79,10 +67,6 @@ export function describeEntry(key, entry) {
   return bits.join(' · ');
 }
 
-/**
- * Normalise the model's edit ops against the CURRENT document. Returns {ops} or {errors}.
- * ops: { set:[{key, block, entry}], unset:[{key, block}], title?, notes? } — entries validated.
- */
 export function normalizeEditOps(raw, doc) {
   const errors = [];
   const set = Array.isArray(raw.set) ? raw.set : raw.set == null ? [] : null;
@@ -104,6 +88,7 @@ export function normalizeEditOps(raw, doc) {
     if (seen.has(id)) { errors.push(POLICY_ERRORS.duplicate(key)); return; }
     seen.add(id);
     const cur = doc?.[block]?.[key] || (block === 'workspaceRuns' ? doc?.fields?.[key] : null) || null;
+    if (holdsHidingMark(op.value, cur?.value)) { errors.push(POLICY_ERRORS.masked(key)); return; }
     let kind = str(op.kind);
     if (kind === 'hard') { errors.push(POLICY_ERRORS.hard(key)); return; }
     if (!kind) {
@@ -112,7 +97,6 @@ export function normalizeEditOps(raw, doc) {
       else { errors.push(POLICY_ERRORS.kindRequired(key, meta.kinds)); return; }
     }
     if (!KINDS.includes(kind)) { errors.push(`${key}: kind must be one of ${meta.kinds.join(' | ')}`); return; }
-    // Attributes not given keep the current entry's (raising a cap keeps its onBreach / reason rule).
     const rawEntry = { kind, value: op.value };
     for (const a of meta.attrs || []) {
       if (op[a] !== undefined && op[a] !== null) rawEntry[a] = op[a];
@@ -137,10 +121,12 @@ export function normalizeEditOps(raw, doc) {
   });
   if (raw.title !== undefined && raw.title !== null) {
     if (typeof raw.title !== 'string' || raw.title.length > TITLE_MAX) errors.push(POLICY_ERRORS.title);
+    else if (holdsHidingMark(raw.title, doc?.title)) errors.push(POLICY_ERRORS.masked('title'));
     else ops.title = clip(raw.title, TITLE_MAX).trim();
   }
   if (raw.notes !== undefined && raw.notes !== null) {
     if (typeof raw.notes !== 'string' || raw.notes.length > NOTES_MAX) errors.push(POLICY_ERRORS.notes);
+    else if (holdsHidingMark(raw.notes, doc?.notes)) errors.push(POLICY_ERRORS.masked('notes'));
     else ops.notes = String(raw.notes).replace(/\r\n?/g, '\n').slice(0, NOTES_MAX);
   }
   if (errors.length) return { errors };
@@ -148,7 +134,6 @@ export function normalizeEditOps(raw, doc) {
   return { ops };
 }
 
-/** Apply normalised ops to a document (a copy). Pure; the publisher re-validates the result. */
 export function applyEditOps(doc, ops) {
   const next = clone(doc) || {};
   next.fields = isObj(next.fields) ? next.fields : {};
@@ -161,11 +146,9 @@ export function applyEditOps(doc, ops) {
   return next;
 }
 
-/** Human lines for the card: one per changed field (before → after), title and notes last. */
 export function describeChanges(doc, next) {
   const out = [];
   for (const block of ['fields', 'workspaceRuns']) {
-    // Registry order, like the editor and the branch file.
     const keys = FIELDS.map((f) => f.key).filter((k) => doc?.[block]?.[k] || next?.[block]?.[k]);
     for (const key of keys) {
       const a = doc?.[block]?.[key] || null;
@@ -182,12 +165,6 @@ export function describeChanges(doc, next) {
   return out;
 }
 
-/**
- * @param {{listProjects:() => Promise<Array<{key,name,path}>>, readWorkspace:(id) => Promise<object|null>,
- *          projectKeyOf:(path) => string, projectStatus:(p) => Promise<object>,
- *          scopePolicy:(scope) => Promise<{meta, r, canPublish:boolean}>,
- *          followersOf?:(home) => Promise<string[]>}} readers
- */
 export function createPolicyChangeValidator({ listProjects, readWorkspace, projectKeyOf, projectStatus, scopePolicy, followersOf = null }) {
   const nameOf = (p) => clip(p.name || p.key, 120);
   const findProject = async (key) => (await listProjects()).find((x) => x && x.key === key) || null;
@@ -231,7 +208,6 @@ export function createPolicyChangeValidator({ listProjects, readWorkspace, proje
       if (sameMetricsSlug(st.slug, delegateTo)) return { ok: false, errors: [POLICY_ERRORS.followSelf(card.projectName)] };
       if (st.present && !st.delegateTo) return { ok: false, errors: [POLICY_ERRORS.carriesNotMarker(card.projectName)] };
       if (st.present && sameMetricsSlug(st.delegateTo, delegateTo)) return { ok: false, errors: [POLICY_ERRORS.alreadyFollows(card.projectName, delegateTo)] };
-      // The core follows only a project registered HERE that carries a policy itself (no chains).
       let target = null;
       for (const q of await listProjects()) {
         if (!q || q.key === p.key) continue;
@@ -298,7 +274,6 @@ export function createPolicyChangeValidator({ listProjects, readWorkspace, proje
       return { ok: true, card };
     }
 
-    // workspace_home / route_members
     if (!workspaceId) return { ok: false, errors: [POLICY_ERRORS.workspaceRequired(kind)] };
     const ws = await readWorkspace(workspaceId);
     if (!ws) return { ok: false, errors: [POLICY_ERRORS.unknownWorkspace(clip(workspaceId, 120))] };
@@ -332,7 +307,6 @@ export function createPolicyChangeValidator({ listProjects, readWorkspace, proje
       ];
       return { ok: true, card };
     }
-    // route_members
     const { r } = await scopePolicy({ kind: 'workspace', id: ws.id });
     if (!r || !r.ok) return { ok: false, errors: [POLICY_ERRORS.noHome(card.workspaceName)] };
     const home = members.find((x) => x.key === homeKey) || null;
@@ -347,20 +321,15 @@ export function createPolicyChangeValidator({ listProjects, readWorkspace, proje
   };
 }
 
-const eventText = (s, n) => clip(s, n).replace(/"/g, "'").replace(/\[(\/?)worca context\]/gi, '($1worca context)');
-
-/** `[worca event] …` — the synthetic turn's prompt after the user acted on a policy card. */
-export function policyEventPrompt({ cardId, state, card = {}, result = null }) {
-  const summary = eventText(card.summary, 160);
-  if (state === 'declined') return `[worca event] policy card ${cardId} declined; "${summary}"`;
-  if (state === 'failed') return `[worca event] policy card ${cardId} failed: ${eventText(result?.error || 'unknown error', 200)}; "${summary}"`;
-  return `[worca event] policy card ${cardId} applied; "${summary}"${result?.detail ? `; ${eventText(result.detail, 300)}` : ''}`;
+export function pin(input, pinnedScope) {
+  const inp = isObj(input) ? input : {};
+  if (str(inp.projectKey) || str(inp.workspaceId)) return inp;
+  const kind = str(inp.kind);
+  if (pinnedScope?.projectKey && (kind === 'enable' || kind === 'edit')) return { ...inp, projectKey: pinnedScope.projectKey };
+  if (pinnedScope?.workspaceId && (kind === 'edit' || kind === 'workspace_home' || kind === 'route_members')) return { ...inp, workspaceId: pinnedScope.workspaceId };
+  return inp;
 }
 
-/** The user-row notice above the event turn. */
-export function policyNoticeText({ state, card = {}, result = null }) {
-  const s = clip(card.summary, 120);
-  if (state === 'declined') return `Declined: ${s}`;
-  if (state === 'failed') return `Could not apply (${s}): ${clip(result?.error || 'unknown error', 200)}`;
-  return `Applied: ${s}${result?.detail ? ` · ${clip(result.detail, 200)}` : ''}`;
-}
+export const policyEventPrompt = (answer) => cardEventPrompt('policy', answer, { summary: 160, error: 200, detail: 300 });
+
+export const policyNoticeText = (answer) => cardNoticeText(answer, { summary: 120 });

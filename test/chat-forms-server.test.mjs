@@ -1,10 +1,3 @@
-// test/chat-forms-server.test.mjs — a kind:'form' ask across the SERVER seam (spec §8):
-// the 'question' event reaches the chat notifier and one rendered message reaches the
-// channel; /status names the form; /answer runs through chatActions.answer -> answerRun
-// -> orch.answer, where a gate-3 throw (ruling X2) propagates BEFORE resolvePending, so
-// the card stays open — and an accepted answer clears it. Same harness as
-// test/chat-inbound-e2e.test.mjs (WORCA_MOCK=1, a fixture chat plugin, the mock channel
-// host); the orchestrator is a fake because the throw semantics are P2's, pinned there.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -43,7 +36,7 @@ before(async () => {
   await writePluginConfig(NAME, SCHEMA, { botToken: 'sekret', allowedChatIds: '42', notifyChatIds: '42' });
 
   const server = await import('../ui/server.mjs');
-  ({ runs, app } = server);
+  ({ app, _testing: { ctx: { runs } } } = server);
   ({ channelHost, chatNotifier } = server._testing);
   channelHost.start();
   srv = app.listen(0, '127.0.0.1');
@@ -59,10 +52,9 @@ const lastReplyText = () => {
 };
 const inject = (text) => {
   channelHost.injectInboundMessage(NAME, 'main', { chatId: '42', userId: 'u1', text, meta: { isGroup: false } });
-  return settle(40); // handleChatInbound is fire-and-forget async
+  return settle(40);
 };
 
-/** The P2 envelope (ruling X1) as ui/server.mjs parks it in entry.pendingQuestion. */
 const FORM_Q = {
   id: 'clarify-ask-n_a-1', kind: 'form', agent: 'Designer', nodeId: 'n_a', askId: 'clarify-ask-n_a-1',
   form: 'review-mockups', version: 1, title: 'Review mockups', surface: 'any',
@@ -98,7 +90,7 @@ test('a form question is notified, /status names it, and /answer keeps the card 
   try {
     clearMockSentMessages();
     chatNotifier.attach(orch, { runId: 'run-e2e-form', entry });
-    entry.pendingQuestion = FORM_Q; // what the server's own 'question' listener does
+    entry.pendingQuestion = FORM_Q;
     orch.emit('question', FORM_Q);
     await settle(150);
     const notified = lastReplyText();

@@ -1,4 +1,3 @@
-// Shaper s4: the release row's version suggestion (src/shared/release-version.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { nextMinor, suggestReleaseVersion, parseReleaseChoice, isReleaseVersion } from '../src/shared/release-version.mjs';

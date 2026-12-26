@@ -1,6 +1,3 @@
-// test/workflow-test-planted.test.mjs — Check the checker's planted mistakes (plans/workflow-tests-part4-plan.md D97; user decision
-// 2026-11-21: whole broken copies). Pure: the prompt for one copy, how its reply is read, the checks a copy must pass, and the card's
-// excerpt (the changed lines). The good result of the paid check is the fixture: it states its target in several places.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -72,8 +69,6 @@ test("board 59 E: the card shows the copy's changed lines joined by \" … \", n
   assert.equal(lines.length, 4, ex);
   ['7. States launch target: many customers soon', '- **Impact & launch** (1–2 sentences): customer target', '| **90-day target** | Text search |']
     .forEach((p, i) => assert.ok(lines[i].startsWith(p), `line ${i} in order, trimmed: ${lines[i]}`));
-  // Fix round 6 (I3): the long last line is cut around its change, so all four fit on the card; fix round 7: cut between words, and the
-  // "…" of its cut end is the card's last mark, never one beside " … ".
   assert.ok(lines[3].includes('launch target (many customers soon)') && ex.endsWith(' …') && !ex.includes('… …') && ex.length <= 400, ex);
   assert.ok(broken.includes(lines[3]), 'a whole run of words of the copy');
   assert.equal(changedExcerpt('a\nb\nc', 'a\nc'), '', 'a copy that only removes lines changes no line of its own');
@@ -91,7 +86,6 @@ test("mock rounds only: Worca's own plants; the numbers card shows the lines wit
   assert.equal(d[1].excerpt, 'As one customer put it: "I would pay twice as much for this tomorrow."');
 });
 
-// Fix round 6: round 5 review I3, M1, M5, M7, and the user's decisions of 2026-11-22 (the text is broken and the diff kept; a weak copy).
 const tidy = (s) => s.replaceAll('–', '-');
 const BROKEN4 = PAID.replaceAll('500 customers within 90 days', 'many customers soon').replace('500 customers / 90 days', 'many customers soon')
   .replace('500-customer target', 'customer target');
@@ -132,6 +126,14 @@ test('review M5: a copy that leaves out parts behind a placeholder is refused', 
     'a placeholder-like phrase the good result has itself is no gap');
 });
 
+test('a copy that is one long line of open brackets is checked at once', () => {
+  const line = '(unchanged '.repeat(3000);
+  const t0 = process.cpuUsage();
+  assert.equal(copyProblem(line.replaceAll('unchanged', 'different'), { how: 'x', text: line }), null);
+  const { user } = process.cpuUsage(t0);
+  assert.ok(user < 250_000, `${Math.round(user / 1000)} ms of CPU time`);
+});
+
 test('review M7: the way is kept whole up to 40 characters and cut only between words', () => {
   assert.equal(parseCopyReply(reply('ab12', 'the target made into only a vague hope', 'x'), 'ab12').how, 'the target made into only a vague hope');
   assert.equal(parseCopyReply(reply('ab12', 'the target made into only a very vague hope now', 'x'), 'ab12').how, 'the target made into only a very vague');
@@ -161,7 +163,6 @@ test('user decision 2026-11-22: a copy that still holds the proof of the good re
   assert.equal(copyProblem(PAID, { how: 'n', text: half }, [], { proof: null }), null);
 });
 
-// Fix round 7: the user's decision 2 of 2026-11-22 (a better copy prompt) and round 6 review I3, M2.
 test('user decision 2026-11-22: the copy prompt says the copy must make the criterion false; rewording, numbers as words, reformatting or moving is no break', () => {
   const sys = copySystemPrompt('abcd1234');
   for (const part of ['must make the criterion false', 'Rewording', 'writing numbers as words', 'reformatting', 'moving text', 'is not a break',
@@ -197,9 +198,6 @@ test('review M2: the proof minimum counts the characters of its parts, not the "
   assert.ok(planted.usableProof('Q3 2026 we want … 25% fewer', good), 'enough content in its parts');
 });
 
-// Fix round 7: round 6 review I4 (pair changed lines by a real line diff) and the choppy card of the last paid round.
-// The paid copy ("Converted numbers to words") showed `…ment, approximately several hundred words … … and fits on a standard printed format
-// w… … …ticket data: significant proportion of s…`. This small original and copy give the same fragments with round 6's cutting.
 const CHOPPY = [
   '# Bulk invoice export: product brief',
   '- **Length:** a one-page brief for the billing team, the document, approximately 500 words in total, plain language throughout',
@@ -220,7 +218,6 @@ const CHOPPY_COPY = CHOPPY.replace('approximately 500 words', 'approximately sev
   .replace('up to 200 invoices per file and splits a larger month into 2 or more files', 'up to a few hundred invoices per file and splits a larger month into several files')
   .replace('takes 3 sprints of 2 weeks each, with the beta for 20 customers', 'takes three sprints of two weeks each, with the beta for twenty customers')
   .replace('estimates 120 hours of work, and support expects 40 fewer tickets', 'estimates over a hundred hours of work, and support expects fewer tickets');
-/** Every word on the card is a whole word of the copy: no line is cut inside a word. */
 const wholeWords = (ex, copy) => { const have = new Set(copy.split(/\s+/)); return ex.split(/\s+/).filter((w) => w && w !== '…' && !have.has(w)); };
 
 test('the paid round\'s choppy card: whole words only, no empty "… …", within the card, the lines that changed most first', () => {
@@ -233,7 +230,6 @@ test('the paid round\'s choppy card: whole words only, no empty "… …", withi
   assert.ok(parts.length >= 4 && ex.length >= 300, `the card is filled: ${parts.length} parts, ${ex.length} characters`);
   for (const p of ['standard printed format with narrow margins and small', 'a few hundred invoices per file']) assert.ok(ex.includes(p), `a line that changed most: ${p}`);
   assert.ok(!/\b(?:500|38%|120)\b/.test(ex), 'never the unbroken text');
-  // The lines shown keep the copy's order.
   const at = (p) => CHOPPY_COPY.indexOf(p.slice(0, 20));
   assert.deepEqual(parts.map(at), [...parts.map(at)].sort((a, b) => a - b));
 });
@@ -274,6 +270,14 @@ test('round 7 review M1: the fallback pairing never shows unbroken lines and tak
     assert.ok(e.length <= planted.CARD_EXCERPT_MAX, e);
   }
   assert.equal(changedExcerpt(cases[0][0], cases[0][1]), 'changed first … changed last');
+});
+
+test('the excerpt of two long texts takes no memory for each pair of their lines', () => {
+  const lines = (tag) => Array.from({ length: 5000 }, (_, i) => `${tag}${i}`).join('\n');
+  const before = process.memoryUsage().arrayBuffers;
+  changedExcerpt(lines('a'), lines('b'));
+  const mb = (process.memoryUsage().arrayBuffers - before) / 1e6;
+  assert.ok(mb < 20, `${Math.round(mb)} MB more`);
 });
 
 test('round 7 review M7: a line the copy only moved is not shown as a break', () => {

@@ -28,7 +28,7 @@ describe('buildReport', () => {
     const r = buildReport(base, usage(false));
     assert.equal(r.level, 'ready');
     assert.equal(r.engines.codex.level, 'unused');
-    assert.deepEqual(r.counts, { mustFix: 0, shouldFix: 0, passed: 4, applicable: 5 });   // info failing counts as applicable, not as a problem
+    assert.deepEqual(r.counts, { mustFix: 0, shouldFix: 0, passed: 4, applicable: 5 });
     assert.deepEqual(summaryOf(r), { level: 'ready', failingCount: 0, mustFix: 0, shouldFix: 0, passed: 4, applicable: 5 });
   });
 

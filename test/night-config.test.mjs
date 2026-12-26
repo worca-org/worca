@@ -1,4 +1,3 @@
-// test/night-config.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveNightConfig, validateNightPatch, NIGHT_DEFAULTS, teamNightLayer } from '../src/core/night/config.mjs';

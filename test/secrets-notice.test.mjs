@@ -1,5 +1,3 @@
-// test/secrets-notice.test.mjs — the pending one-time message about secrets moved into the vault: the record's merge and
-// id, the compare-and-delete acknowledgement, a malformed file, and the one wording both surfaces render.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';

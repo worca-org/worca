@@ -1,11 +1,7 @@
-// test/export-slug.test.mjs
-// The export modal's slug preview (ui/public/export-slug.mjs) reproduces the core's
-// slug resolution in the browser, where src/core/skills.mjs (pulls node:fs) can't be
-// imported. Guard the browser copy against drifting from isValidSkillName — the core's
-// assertName rejects on Apply exactly what this must report invalid.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { exportSlugPreview, slugifyLocal } from '../ui/public/export-slug.mjs';
+import { exportSlugPreview } from '../ui/public/export-slug.mjs';
+import { slugify } from '../src/shared/slug.mjs';
 import { isValidSkillName } from '../src/core/skills.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
@@ -24,12 +20,11 @@ test('export slug preview matches isValidSkillName, explicit or slugified', asyn
       assert.equal(slug, 'fix-login-bug-123');
       assert.equal(valid, true);
       assert.equal(isValidSkillName(slug), true);
-      // Capped at 48 characters.
+      assert.equal(exportSlugPreview('', 'Café à la carte').slug, 'cafe-a-la-carte', 'an accent goes, its letter stays');
       const long = exportSlugPreview('', 'x'.repeat(80));
       assert.equal(long.slug.length, 48);
       assert.equal(isValidSkillName(long.slug), true);
-      // A name with no slug-able characters falls back to slugifyLocal's 'untitled' default.
-      assert.equal(slugifyLocal('!!!'), 'untitled');
+      assert.equal(slugify('!!!'), 'untitled');
       assert.equal(exportSlugPreview('', '!!!').slug, 'untitled');
       assert.equal(isValidSkillName(exportSlugPreview('', '!!!').slug), true);
     } },

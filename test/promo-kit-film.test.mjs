@@ -1,7 +1,3 @@
-// test/promo-kit-film.test.mjs
-// The promo kit's film runtime (assets/promo-kit/film) and the two tools that set a film up:
-// initFilm (copy the kit + gsap + fonts into a run's film dir, copy-if-missing) and buildData
-// (timeline.json + plates/manifest.json + film/scenes/*.js → film/data.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
@@ -15,11 +11,10 @@ import { tmpDir } from './helpers/tmp.mjs';
 const KIT = fileURLToPath(new URL('../assets/promo-kit/', import.meta.url));
 const tmp = (p) => tmpDir(p);
 
-/** Evaluate a generated data.js and return its window.FILM_DATA. */
 function loadData(file) {
   const window = {};
   vm.runInNewContext(readFileSync(file, 'utf8'), { window });
-  return JSON.parse(JSON.stringify(window.FILM_DATA));   // out of the vm realm (deepEqual compares prototypes)
+  return JSON.parse(JSON.stringify(window.FILM_DATA));
 }
 
 const TIMELINE = {
@@ -90,7 +85,6 @@ test('buildData writes film/data.js: absolute word times, plates, scene files, l
     assert.deepEqual(D.layout.scenes.map((s) => s.id), ['hook', 'close']);
     assert.deepEqual(D.layout.scenes[1].chapter, { num: '01', title: 'It just works.' });
     assert.equal(D.plates['hook-composer'].states.default.file, 'plates/hook-composer/default.png');
-    // no temp file left behind (atomic write)
     assert.deepEqual(readdirSync(join(promo, 'film')).filter((f) => f.startsWith('.data.')), []);
   } finally { rmSync(promo, { recursive: true, force: true }); }
 });
@@ -101,18 +95,16 @@ test('buildData orders scene files, lists css siblings, tolerates a missing or f
     writeFileSync(join(promo, 'film', 'scenes', 'hook.css'), '[data-scene="hook"] .x { color: red; }\n');
     writeFileSync(join(promo, 'film', 'scenes', 'close.js'), "F.scene({ id: 'close', build(S) {} });\n");
     writeFileSync(join(promo, 'film', 'scenes', '_shared.js'), 'window.SHARED = 1;\n');
-    // a flat manifest (name → plate) is accepted too
     writeFileSync(join(promo, 'plates', 'manifest.json'), JSON.stringify(MANIFEST.plates));
     let r = buildData({ promoDir: promo });
     let D = loadData(join(promo, 'film', 'data.js'));
-    // helpers first, then scene files in TIMELINE order (hook before close): a scene may use an earlier file's helpers
     assert.deepEqual(D.sceneFiles, ['scenes/_shared.js', 'scenes/hook.js', 'scenes/close.js']);
     assert.deepEqual(D.sceneCss, ['scenes/hook.css']);
     assert.equal(r.plates, 1);
 
     rmSync(join(promo, 'plates'), { recursive: true, force: true });
     const tl = structuredClone(TIMELINE);
-    tl.vo.v02.start = 1.0;                                  // starts before v01 ends
+    tl.vo.v02.start = 1.0;
     writeFileSync(join(promo, 'timeline.json'), JSON.stringify(tl));
     r = buildData({ promoDir: promo });
     D = loadData(join(promo, 'film', 'data.js'));
@@ -136,7 +128,6 @@ test('film/index.html loads scene files from FILM_DATA, not a hard-coded list', 
   const order = ['vendor/gsap.min.js', 'data.js', 'kit.js', 'mascot.js', 'main.js'].map((f) => html.indexOf(`src="${f}"`));
   assert.ok(order.every((i) => i > 0), 'every runtime script is loaded');
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'in dependency order');
-  // main.js waits for the injected scenes before it builds
   assert.match(readFileSync(join(KIT, 'film', 'main.js'), 'utf8'), /__filmScenes/);
 });
 
@@ -146,9 +137,8 @@ test('the kit keeps the runtime fixes: display:none scenes, t+1µs seek, master 
   assert.doesNotMatch(kit, /visibility: 'hidden'/);
   assert.match(kit, /t \+ 1e-6/);
   assert.match(kit, /progress\(1, true\)\.progress\(0, true\)/);
-  assert.match(kit, /yPercent: 62/);           // chapter words pre-risen: frame 0 is never bare paper
-  assert.match(kit, /scale: 1\.045/);          // the chapter title drifts: never a frozen hold
-  // project-neutral
+  assert.match(kit, /yPercent: 62/);
+  assert.match(kit, /scale: 1\.045/);
   for (const f of ['kit.js', 'main.js', 'film.css', 'mascot.js', 'mascot.css', 'index.html', 'mascot-demo.html']) {
     const src = readFileSync(join(KIT, 'film', f), 'utf8');
     assert.doesNotMatch(src, /worca|marketing\/promo-film|\/Users\//i, f);

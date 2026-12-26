@@ -1,29 +1,9 @@
-// src/core/design/preview-grants.mjs
-// The preview path tokens of a Design (P3, SPEC C-7): 256 random bits in base64url, each mapped to
-// {designId, owner, expiresAt} in process memory. A grant lives 12 h, is dropped when its design is deleted
-// (`revokeDesign`, passed to P2's DELETE as `dropGrants`) and is lost on restart, so the parent re-mints.
-// Imports only node:crypto.
-
 import { randomBytes } from 'node:crypto';
 
 export const PREVIEW_TTL_MS = 43_200_000;
-/** 32 bytes in base64url, no padding: always 43 characters. */
 export const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 
-/**
- * A Map keyed by token, so `__proto__` and `constructor` are plain keys; `check` tests TOKEN_RE before any lookup.
- * A grant is expired from `expiresAt` on (`now() >= expiresAt`). `check` drops the expired grant it meets, and every
- * `mint` sweeps all expired grants, so the map cannot grow without bound.
- * @param {{ now?: () => number, ttlMs?: number }} [opts]
- * @returns {{
- *   mint: (grant: { designId: string, owner: string|null }) => { token: string, expiresAt: number },
- *   check: (token: unknown) => { designId: string, owner: string|null, expiresAt: number } | null,
- *   revokeDesign: (designId: string) => number,
- *   size: () => number,
- * }}
- */
 export function createPreviewGrants({ now = Date.now, ttlMs = PREVIEW_TTL_MS } = {}) {
-  /** token -> { designId, owner, expiresAt } */
   const grants = new Map();
 
   return {
@@ -53,5 +33,4 @@ export function createPreviewGrants({ now = Date.now, ttlMs = PREVIEW_TTL_MS } =
   };
 }
 
-/** The process-wide grants: the mint route hands tokens out, the preview gate checks them. */
 export const previewGrants = createPreviewGrants();

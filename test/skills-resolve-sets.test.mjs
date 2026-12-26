@@ -1,7 +1,3 @@
-// test/skills-resolve-sets.test.mjs
-// Skills registry §4.1–§4.2: the pure resolver — which skills a spawn mounts, under which generated plugin (one per
-// set, `/<plugin>:<skill>`), the skip reasons in order, keep order and the cap, installed-plugin renames, Team skills,
-// and byte-identical output for shuffled input.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as resolveMod from '../src/core/skills-registry/resolve.mjs';
@@ -23,7 +19,7 @@ const cat = (id, o = {}) => {
 const sk = (skill, enabled = true) => ({ skill, enabled });
 const P = (key, o = {}) => ({ kind: 'project', key, name: key, rank: 0, ...o });
 const DEPLOY = 'skill:plugin:acme/deploy-checklist';
-const CONSENT = sha256Hex(canonicalJson({ plugin: 'acme', skill: 'deploy-checklist' }));   // P5 skillConsentHash
+const CONSENT = sha256Hex(canonicalJson({ plugin: 'acme', skill: 'deploy-checklist' }));
 const GRAPH = 'skill:plugin:graphify/graphify';
 const NOTES = 'skill:library:release-notes';
 const AUDIT = 'skill:library:audit';
@@ -42,7 +38,6 @@ const STORE = {
     skills: { [DEPLOY]: { enabled: true, consent: CONSENT } } } },
   projects: { [BILLING]: { sets: ['billing'], includeGeneral: false }, [SHOP]: { sets: ['shop'], includeGeneral: true } },
 };
-// A required skill that is not in the catalog is P2's collectSets call (member or checklist row): not exercised here.
 const TEAM = { home: TEAM_HOME, required: [], requiredSkills: [{ plugin: 'acme', skill: 'deploy-checklist' }] };
 const resolve = (o = {}) => resolveSkillSets({ surface: 'pipeline', targets: [], teams: {}, ...o, store: { ...STORE, ...o.store } });
 const qn = (r) => r.mounted.map((m) => m.qualifiedName);
@@ -280,7 +275,6 @@ test('resolveSkillSets: order inside a set, workspace member order, a pipeline i
   ]);
 });
 
-// ── IO shell: resolveSkillRegistry (§4.2); cachedSkillTeamFor ──────────────────────────────────────────────
 import { after } from 'node:test';
 import { join as joinPath } from 'node:path';
 import { cachedSkillTeamFor, resolveSkillRegistry } from '../src/core/skills-registry/resolve.mjs';
@@ -331,7 +325,6 @@ test('cachedSkillTeamFor: P2\'s cached Team input as is — requiredSkills only 
   assert.deepEqual(await cachedSkillTeamFor({ projectKey: BILLING }, seam({ home: TEAM_HOME, doc: doc({ 'mcp.required': { value: [{ plugin: 'acme', server: 'sentry' }] } }) })),
     { home: TEAM_HOME, required: [{ plugin: 'acme', server: 'sentry' }] });
   assert.equal(await cachedSkillTeamFor({ projectKey: BILLING }, seam(null)), null);
-  // Fed to the resolver as is: the Team skill mounts under the Team set's plugin.
   const team = await cachedSkillTeamFor({ projectKey: BILLING }, seam(policy));
   assert.ok(qn(resolve({ targets: [P(BILLING)], teams: { [BILLING]: team } })).includes('team-platfor:deploy-checklist'));
 });

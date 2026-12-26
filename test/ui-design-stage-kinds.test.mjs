@@ -1,7 +1,3 @@
-// P4's stage for decks and video (M9, L7.23, L7.27, L7.32): the model's board arm (a scale-1 layout in the kind's
-// region, tile marks from real rects only, slide-pixel size tags, guides clipped to their tile, the ` · timeline`
-// cursor label) through P4's own reducers on frames shaped as P2 and P3 send them, then the real stage through
-// test/helpers/design-stage-rig.mjs, the overlay's tile marks, and the frame host's `time` reader.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -34,7 +30,6 @@ test('selectLayout on a board is scale 1 in its region', () => {
   assert.deepEqual([selectLayout(video).viewH, selectLayout(video).stageH], [772, 772], 'a parked cursor stays above the timeline');
   const runDoc = S('pitch', [SIZE, build('done'), deck(THREE), READY('run')]);
   assert.deepEqual(pick(selectLayout(runDoc), ['ox', 'oy', 'pageW', 'viewH', 'framed']), { ox: 172, oy: 158.875, pageW: 900, viewH: 506.25, framed: true });
-  // A web state's layout, pinned at the checkpoint before the board arm.
   const web = run(initialStage({ designId: DID, kind: 'web', canvas: { w: 1440 } }), [SIZE, READY('build')]).state;
   assert.deepEqual(selectLayout(web), {
     s: 0.7611111111111111, fit: 0.7611111111111111, ox: 0, oy: 0, viewH: 1182.4817518248176, frameW: 1096, frameH: 900,
@@ -55,7 +50,6 @@ test('no tiles over the run doc', () => {
   const stopped = S('pitch', [SIZE, build('stopped'), deck(THREE), READY('run'), rectsOf(['s1', 's2', 's3'])]);
   assert.equal(selectBoard(stopped), null);
   assert.deepEqual(selectMarks(stopped).tiles, []);
-  // A restore while the round runs: P4's plain size tags, in page px.
   const live = S('pitch', [
     SIZE, build(), deck(THREE), READY('run'), rectsOf(['s1', 's2', 's3']),
     agent(A1, 'writing', { sectionId: 's2', job: 'Problem' }),
@@ -65,8 +59,6 @@ test('no tiles over the run doc', () => {
   assert.equal(selectMarks(S('web', [SIZE, build(), deck(THREE), READY('build'), rectsOf(['s1'])])).tiles, undefined, 'web has no tiles');
 });
 test('beyond the plan (p8t1 live proof): each swap keeps what is on screen until the next doc is ready', () => {
-  // A change round is a new build, and P4 forgets the old round's doc (docMode null) while its run doc stays on screen
-  // until the build doc's `ready`: laid out as a board, the slide jumped to the full well for 1 to 4 painted frames.
   const B2 = 'b_000000000002';
   const KEYS = ['ox', 'oy', 'pageW', 'viewH', 'framed'];
   const done = S('pitch', [SIZE, build('done'), deck(THREE), READY('run')]);
@@ -78,13 +70,11 @@ test('beyond the plan (p8t1 live proof): each swap keeps what is on screen until
   assert.equal(selectBoard(st), null, 'and gets no board');
   st = run(st, [READY('build')]).state;
   assert.deepEqual(pick(selectLayout(st), KEYS), { ox: 0, oy: 0, pageW: 1096, viewH: 900, framed: false });
-  // The round ends: the build doc's tiles stay until the run doc takes its place.
   st = run(st, [rectsOf(['s1', 's2', 's3']), build('done', { buildId: B2, kind: 'change', round: 2 })]).state;
   assert.deepEqual([st.status, st.docMode, selectMarks(st).tiles.map((t) => t.key)], ['done', 'build', ['s1', 's2', 's3']]);
   assert.deepEqual(selectMarks(st).boxes, [], 'a done round still draws no build marks');
   st = run(st, [READY('run')]).state;
   assert.deepEqual(selectMarks(st).tiles, []);
-  // A first visit has shown nothing yet: the board, as before.
   assert.equal(pick(selectLayout(S('pitch', [SIZE, build(), deck(THREE)])), KEYS).framed, false);
 });
 test('no full-width slot lines on a board', () => {
@@ -115,9 +105,7 @@ test('a guide on a tile carries its tile', () => {
   const web = selectMarks(S('web', steps, 1000), 1000).guides;
   assert.deepEqual([web.length, web.some((g) => 'clip' in g)], [2, false]);
 });
-test('beyond the plan (p8t1 mockup match): a box and a wireframe on a tile carry their tile, as engine.js clips them', () => {
-  // engine.js:1640-1650 draws a tile's boxes, tags and wireframes inside its rounded clip: a whole-slide box's tag never
-  // hangs over the next row. Whole-tile marks (failed, overflow, reading, the JS meter) keep their tags outside.
+test('beyond the plan (p8t1 mockup match): a box and a wireframe on a tile carry their tile, which clips them', () => {
   const steps = [
     SIZE, build(), deck(THREE), READY('build'), rectsOf(['s1', 's2', 's3']),
     agent(A1, 'writing', { sectionId: 's2', job: 'Problem' }),
@@ -141,7 +129,6 @@ test('a video scene writing its script says so', () => {
   assert.equal(at('pitch', 'sections/a/script.js'), 'Open');
 });
 
-// Real stage, after test/ui-design-stage.test.mjs:235.
 const ROW = { id: BID, designId: DID, round: 1, kind: 'first', status: 'building', brief: 'b', fast: false, reason: null, agentsTotal: 1, layers: 0, costUsd: 0, costKnown: true, startedAt: '2026-11-05T10:00:00Z', endedAt: null, createdBy: null };
 const DECK = {
   design: { id: DID, kind: 'pitch', title: 'T', version: 0, threadId: null },
@@ -163,7 +150,7 @@ test('a pitch board in the real stage', async () => {
   assert.equal(q('.frame-box').style.transform, 'translate(0px, 0px) scale(1)');
   fireMsg('rects', RECTS_MSG); paint();
   assert.equal(qa('.dz-tile-chip').length, RECTS_MSG.sections.length);
-  assert.deepEqual([...qa('.dz-tile-chip')].map((c) => c.textContent), ['1\u00a0\u00a0Title', '2\u00a0\u00a0Problem', '3\u00a0\u00a0Ask'], 'engine.js:1653 draws two spaces after the number (p8t1)');
+  assert.deepEqual([...qa('.dz-tile-chip')].map((c) => c.textContent), ['1\u00a0\u00a0Title', '2\u00a0\u00a0Problem', '3\u00a0\u00a0Ask'], 'two spaces after the number');
 });
 test('a video stage raises the HUD and draws its timeline in the well', async () => {
   const { q } = await rig(FILM);
@@ -173,9 +160,6 @@ test('a video stage raises the HUD and draws its timeline in the well', async ()
   assert.equal(web.q('.dz-wrap.is-film'), null);
 });
 
-// The deck rail (Task 10). The rail's thumbnail frame is the newest iframe, so the rig's `readyFrame` would take it:
-// the run doc's frame says `ready` while it is the only one, and the thumbnail frame is patched and fired here by hand.
-// The rig's `fireMsg` keeps taking the run doc's frame, the first in DOM order (`.frame-box` comes before the rail).
 const DONE = { ...DECK, design: { ...DECK.design, version: 1 }, build: { ...ROW, status: 'done', endedAt: '2026-11-05T10:06:14Z' } };
 const fireFrom = (win, f, t, fields = {}) => {
   const n = /#n=([^&#]*)$/.exec(f.getAttribute('src'))[1];
@@ -212,7 +196,6 @@ test('a done pitch in the real stage opens one rail frame, and a rail click reac
   fireMsg('visible', { id: 's3' });
   assert.equal(q('.dz-rail-tile[aria-current="true"]'), btns[2]);
 });
-// Review M9: the Point toggle stops a playing film first, in the real stage, so the pick lands on a still frame.
 test('Point over a playing film pauses it before the run doc takes pick', async () => {
   const DONE_FILM = { ...FILM, design: { ...FILM.design, version: 1 }, build: { ...ROW, status: 'done', endedAt: '2026-11-05T10:06:14Z' } };
   const { stage, readyFrame, fireMsg, sent, tick, q } = await rig(DONE_FILM);
@@ -223,8 +206,6 @@ test('Point over a playing film pauses it before the run doc takes pick', async 
   stage.setPick(true);
   assert.deepEqual(sent().slice(before).map((m) => [m.t, m.on]), [['pause', undefined], ['pick', true]]);
 });
-// SPEC D12: the worca page plays a built film's sound, from the design's own sound route; a lost frame says no more
-// `time`, so the stage stops it.
 test('a built video with sound: Mute after the run ready, files from the design\'s route, a lost frame stops it', async () => {
   const DONE_FILM = { ...FILM, design: { ...FILM.design, version: 1 }, build: { ...ROW, status: 'done', endedAt: '2026-11-05T10:06:14Z' } };
   const tracks = { clips: [{ id: 's1', file: 'voice-a.mp3', start: 0.35, seconds: 2 }], music: { file: 'music.mp3', seconds: 8, gain: 0.16 } };
@@ -270,7 +251,6 @@ test('destroy leaves no timer, listener or frame', async () => {
   assert.deepEqual(railSent, [], 'the rail frame host stopped listening');
 });
 
-// Beyond the plan's list: Step 4's stage rules the rows above do not reach.
 test('beyond the plan: a board\'s first hello has the board canvas before the plan lands; video adds 60 fps', async () => {
   const pitch = await rig({ ...DECK, plan: null });
   pitch.readyFrame('build'); await pitch.tick();
@@ -307,7 +287,6 @@ test('beyond the plan: selectKindChrome is the view of the non-removed sections,
   assert.equal(selectBoard(unmeasured), null);
 });
 
-// The overlay's tile marks, after test/ui-design-overlay.test.mjs's own rig.
 function overlay() {
   const clock = fakeClock();
   const win = new JSDOM('<!doctype html><html><body><div class="frame-box"></div></body></html>').window;

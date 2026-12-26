@@ -1,15 +1,12 @@
-// test/ui-metrics-card-css.test.mjs — a long unbroken value (the web access card's URL) wraps inside the card:
-// the value may shrink to the row and its text breaks anywhere; it is never cut, decoded or given an ellipsis.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { cssRules } from './helpers/css-rules.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
 
-const RULES = cssRules(readFileSync('ui/public/chat/metrics-card.css', 'utf8'));
+const RULES = styleRules();
 const body = (sel) => {
-  const r = RULES.find((x) => x.sel === sel && x.media === '');
-  assert.ok(r, sel);
-  return r.body;
+  const found = RULES.filter((x) => x.sel === sel && x.media === '');
+  assert.equal(found.length, 1, sel);
+  return found[0].body;
 };
 
 test('the change value can shrink to the row', () => {
@@ -32,8 +29,12 @@ test('the summary text (the host) breaks anywhere and can shrink', () => {
 });
 
 test('the declined stub breaks a long host anywhere', () => {
-  const live = cssRules(readFileSync('ui/public/chat/ask-worca-live.css', 'utf8'));
-  const r = live.find((x) => x.sel === '.ask-card-stub' && x.media === '');
-  assert.ok(r);
-  assert.match(r.body, /(?:^|;)overflow-wrap:anywhere;/);
+  assert.match(body('.ask-card-stub'), /(?:^|;)overflow-wrap:anywhere;/);
+});
+
+test('a command that waits for approval is never clamped, clipped or kept on one line', () => {
+  const rules = RULES.filter((x) => /\.ask-acard-cmd(?![-\w])/.test(x.sel));
+  assert.ok(rules.length >= 2);
+  for (const { sel, body: b } of rules) assert.doesNotMatch(b, /line-clamp|(?:^|[;\s])(?:max-height|height|overflow(?:-[xy])?|text-overflow|clip-path)\s*:|white-space:\s*(?:nowrap|pre)\s*(?:;|$)/, sel);
+  assert.match(body('.ask-acard-cmd'), /(?:^|;)overflow-wrap:anywhere;/);
 });

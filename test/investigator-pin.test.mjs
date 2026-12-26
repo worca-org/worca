@@ -1,7 +1,3 @@
-// test/investigator-pin.test.mjs
-// Pinned investigators (D19): a fan-out node with a sub-agent EFFORT pin spawns its children as a
-// run-scoped `worca-investigator` definition (--agents: read-only tools, pinned model + effort),
-// because Claude Code sets a sub-agent's effort only from its definition.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
@@ -40,9 +36,6 @@ test('buildClaudeArgs: --agents rides just before --add-dir; absent keeps the ar
   assert.equal(withAgents.indexOf('--add-dir'), i + 2, '--add-dir stays last');
 });
 
-// Claude Code reads `--agents <file>` only from 2.1.281; Docker images built before the 2.1.294 pin carry 2.1.278, which
-// JSON-parses the value and exits at spawn. So the definition stays inline JSON on the staged
-// (over-limit) branch too — only the prompt, system prompt and settings move off the argv.
 test('planClaudeInvocation keeps --agents inline JSON on the over-limit branch (never a file)', async () => {
   const dir = await tmp();
   const plan = planClaudeInvocation({ prompt: 'x', systemPrompt: 's'.repeat(30000), permissionMode: 'acceptEdits', agents: DEF }, { dir, limit: 20000 });
@@ -97,8 +90,6 @@ test('resolveGraph: subagentPin pins subagentModel + subagentEffort; an off-list
   for (const nc of Object.values(plain.nodes)) if (nc.kind === 'agent') assert.equal(nc.subagentEffort, '', 'no pin, no template value -> none');
 });
 
-// The wiring between the resolved node and the spawn: without these, the pin could reach the
-// manifest (what Task 8's tests read) and still never reach a dispatched ctx or the prompt.
 test('the pin reaches the dispatched ctx (_execCtx) and survives a manifest round trip (resume)', async () => {
   const reg = loadAgentRegistry();
   const r = await resolveGraph(await tmp(), 'wf_workspace_scan', reg, DEFAULT_AGENTS_DIR, { isWorkspace: true, subagentPin: { model: 'opus', effort: 'high' } });

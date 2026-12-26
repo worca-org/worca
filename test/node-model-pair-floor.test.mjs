@@ -1,6 +1,3 @@
-// test/node-model-pair-floor.test.mjs — the spawn backstop in RunHarness#_nodeModelPair (#1450 D-i): a node that would
-// spawn with no model — a pre-change manifest with no modelSource, or a pick the engine dropped — runs on Worca's
-// default for its role instead of the CLI's own default; "Let <tool> decide" and "the tool decides" stay model-less.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

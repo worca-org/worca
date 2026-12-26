@@ -1,11 +1,9 @@
-// test/db-migrate-v99.test.mjs — chats with a design are plain chats: a design chat made before (ask_threads.mode
-// 'design') becomes a plain chat on the v99 rung, once, and its design still points at it (designs.thread_id).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { version } from './helpers/db-shape.mjs';
 
-const version = (db) => db.prepare('PRAGMA user_version').get().user_version;
 const modes = (db) => Object.fromEntries(db.prepare('SELECT id, mode FROM ask_threads ORDER BY id').all().map((r) => [r.id, r.mode]));
 
 test('a v98 DB: design chats become plain chats, other modes stay, the design keeps its chat', () => {

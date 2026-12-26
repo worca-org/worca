@@ -1,9 +1,6 @@
-// test/requirements-start.test.mjs — Start in Worca, revert and readiness on the views (A2 D5–D11).
-// A bare express app with the requirements routes and fake run-handler deps: no server, no real run.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import express from 'express';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -43,7 +40,7 @@ before(async () => {
   registerRequirementsRoutes(app, { broadcast: () => {}, deps: {
     startRun: async (body, opts) => { calls.push({ body, opts }); return runImpl(body, opts); },
     runSummary: (q) => summaryImpl(q),
-    interviewModel: async () => ({ model: 'start-model', effort: null, source: 'settings' }),   // the looks below are made on it
+    interviewModel: async () => ({ model: 'start-model', effort: null, source: 'settings' }),
   } });
   srv = app.listen(0, '127.0.0.1');
   await new Promise((r) => srv.once('listening', r));
@@ -65,13 +62,11 @@ const readySpec = () => ({ ...emptySpec(), goal: { text: 'Customers cancel', mea
   criteria: [{ id: 'R-po-1', text: 'Cancel while unpaid' }, { id: 'R-po-2', text: 'Refund in 3 days' }],
   assumptions: [{ id: 'A-1', text: 'Full refund', status: 'confirmed' }] });
 
-/** A feature that passes all six checks (when its target exists). */
 function readyFeature({ scopeType = 'project', scopeKey = projKey, title = 'Cancel order' } = {}) {
   const f = createFeature({ scopeType, scopeKey, title, description: 'Before it ships' });
   appendTurn(f.seq, { kind: 'round', payload: { questions: [], done: true } });
   return updateFeature(f.seq, { status: 'done', criteriaSeq: 2, assumptionSeq: 1, spec: readySpec() });
 }
-/** Interview not finished, one open question, one open assumption. */
 function notReadyFeature() {
   const f = createFeature({ scopeType: 'project', scopeKey: projKey, title: 'Half', description: 'd' });
   appendTurn(f.seq, { kind: 'round', payload: { questions: [], done: false } });
@@ -261,12 +256,10 @@ test('a Ready start ignores a reason', async () => {
 
 test('busy, archived and a missing target are refused even with a reason', async () => {
   reset();
-  // archived
   const a = readyFeature();
   assert.equal((await call('POST', `/api/requirements/${a.seq}/archive`, {})).status, 200);
   const ra = await call('POST', `/api/requirements/${a.seq}/start`, { reason: 'please' });
   assert.equal(ra.status, 409);
-  // target missing: folder gone, and an unknown project
   for (const key of [goneKey, 'nope-1234abcd']) {
     const g = readyFeature({ scopeKey: key });
     const rg = await call('POST', `/api/requirements/${g.seq}/start`, { reason: 'please' });
@@ -274,7 +267,6 @@ test('busy, archived and a missing target are refused even with a reason', async
     assert.equal(rg.json.failing, undefined);
     assert.equal(latestStart(g.seq), null);
   }
-  // busy: an interview job runs
   const b = readyFeature();
   setContext('project', projKey, { lookAtCode: false });
   let release;
@@ -322,7 +314,6 @@ test('a second start is version 2; two concurrent starts: one succeeds, one is B
   const gate = new Promise((res) => { release = res; });
   runImpl = async (_b, o) => { await gate; return { status: 200, body: { runId: o.runId } }; };
   const first = call('POST', `/api/requirements/${g.seq}/start`, {});
-  // bounded: a start that never reaches the run handler fails the test instead of hanging the run
   for (let i = 0; calls.length === 0; i += 1) {
     if (i >= 1000) { release(); assert.fail('the first start never reached the run handler (5 s)'); }
     await new Promise((r) => setTimeout(r, 5));
@@ -504,7 +495,7 @@ test('a store write failing after the run handler said yes is logged with the ru
   reset();
   const f = readyFeature();
   createStart({ featureSeq: f.seq, version: 9, runId: 'r-taken', spec: f.spec, title: 't', ready: true });
-  runImpl = ok('r-taken');   // run_id is UNIQUE: the start row cannot be written
+  runImpl = ok('r-taken');
   const logged = [];
   const orig = console.error;
   console.error = (...a) => logged.push(a.join(' '));
@@ -546,18 +537,16 @@ test('startView: run.waiting only when the summary says so', async () => {
   assert.equal('waiting' in (await startView(s, () => ({ status: 'running', phase: 'idle', costUsd: 0, waiting: false }))).run, false);
 });
 
-// ── A8 D14: the files go to the run ─────────────────
 const file = (name, text) => { const data = Buffer.from(text); return { name, kind: 'text', mime: 'text/markdown', data, text, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') }; };
 const MOCK = { mockEnabled: () => true };
 async function withFiles(f, files) {
-  updateFeature(f.seq, { status: 'your_turn' });   // mid-interview (D8 a): no follow-up round starts when the reads end
+  updateFeature(f.seq, { status: 'your_turn' });
   const rows = addAttachments({ type: 'feature', id: f.seq }, files, {}, MOCK);
   await readsSettled({ type: 'feature', id: f.seq });
-  appendTurn(f.seq, { kind: 'round', payload: { questions: [], done: true, files: rows.map((r) => r.id) } });   // the next round carried them
+  appendTurn(f.seq, { kind: 'round', payload: { questions: [], done: true, files: rows.map((r) => r.id) } });
   updateFeature(f.seq, { status: 'done' });
   return rows;
 }
-/** A made brief for the shop project with these documents (read in mock mode); `on` names the ones sent with every run. */
 async function briefWith(files, on = []) {
   const brief = beginBrief('project', projKey);
   saveBriefResult(brief.id, { sections: { product: 'P', users: [], terms: [], areas: [] } });
@@ -634,7 +623,7 @@ test('Start sees the files no round asked about (D8): Interview finished fails, 
   updateFeature(f.seq, { status: 'your_turn' });
   addAttachments({ type: 'feature', id: f.seq }, [file('late.md', 'late')], {}, MOCK);
   await readsSettled({ type: 'feature', id: f.seq });
-  appendTurn(f.seq, { kind: 'round', payload: { questions: [], done: true } });   // a round that did not carry the file
+  appendTurn(f.seq, { kind: 'round', payload: { questions: [], done: true } });
   updateFeature(f.seq, { status: 'done' });
   const no = await call('POST', `/api/requirements/${f.seq}/start`, {});
   assert.deepEqual([no.status, no.json.failing], [409, ['interview']]);
@@ -651,11 +640,10 @@ test('a switched-on file Worca cannot open refuses the start, naming it; a file 
   for (const r of [a, b, c, e]) updateAttachment(r.id, { sendWithRun: true });
   const body = (r) => attachmentFile(getAttachment(r.id));
   const tries = [
-    // a replace whose new body could not be stored (D11): the row is STORE_FAILED, and whatever is on disk is not its version
     [a, () => updateAttachment(a.id, { status: 'failed', error: { code: 'STORE_FAILED', message: 'Worca could not store the new version. Replace it again.', at: 'now' } }),
       () => updateAttachment(a.id, { status: 'done', error: null })],
-    [b, () => rmSync(body(b)), () => writeFileSync(body(b), 'b')],                // the body is gone
-    [c, () => writeFileSync(body(c), 'cc'), () => writeFileSync(body(c), 'c')],   // the body is not the row's (another size)
+    [b, () => rmSync(body(b)), () => writeFileSync(body(b), 'b')],
+    [c, () => writeFileSync(body(c), 'cc'), () => writeFileSync(body(c), 'c')],
   ];
   for (const [r, spoil, mend] of tries) {
     reset();
@@ -683,7 +671,7 @@ test("after a start: a document's switch is no change and Undo leaves it; a feat
     const [g, h] = await briefWith([file('g.md', 'g'), file('h.md', 'h')], ['g.md']);
     assert.equal((await call('POST', `/api/requirements/${f.seq}/start`, {})).status, 201);
     assert.deepEqual(latestStart(f.seq).files.map((x) => [x.name, x.from]), [['a.md', 'feature'], ['b.md', 'feature'], ['g.md', 'brief']]);
-    updateAttachment(g.id, { sendWithRun: false });   // the documents' switches: a setting of the whole scope
+    updateAttachment(g.id, { sendWithRun: false });
     updateAttachment(h.id, { sendWithRun: true });
     assert.deepEqual((await call('GET', `/api/requirements/${f.seq}`)).json.feature.changedSinceStart, []);
     const own = { type: 'feature', id: f.seq };
@@ -716,7 +704,6 @@ test('Start again with v2 sends the files switched on now and records them', asy
   assert.deepEqual(r.json.feature.changedSinceStart, [], 'compared with the newest start');
 });
 
-// ---- A6 D15: Report back ----
 const linkTicket = (seq) => saveExportLink(seq, { plugin: 'jira-source', sourceId: 'jira', profile: 'acme', trackerProject: 'SHOP', key: 'SHOP-123',
   url: 'https://acme.test/browse/SHOP-123', createdAt: '2026-10-26T10:42:00.000Z', exportedAt: '2026-10-26T10:42:00.000Z', spec: readySpec(), fingerprint: 'f' });
 
@@ -757,7 +744,6 @@ test('A6 D13: Start is refused while the feature is being exported', async () =>
   } finally { unmarkExporting(f.seq); }
 });
 
-// ---- Per-run note, run-in-progress guard, freshness (plan §3.2, §3.5) ----
 const noteDeps = (over = {}) => ({
   startRun: async (b, o) => { calls.push({ body: b, opts: o }); return { status: 200, body: { runId: o.runId } }; },
   target: { ok: true, name: 'shop', path: projDir, label: 'Project shop exists' },

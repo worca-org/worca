@@ -1,5 +1,3 @@
-// test/plugin-ai-readiness-lib.test.mjs — rubric arithmetic: core weights, tool surfaces,
-// overall = the lowest selected tool, severity from weight × shortfall, the re-score gate.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -10,7 +8,6 @@ import {
 const DIMS = { commands: 80, architecture: 60, conventions: 60, gotchas: 40, tests: 100, recurringTasks: null };
 
 test('coreScore: weighted mean over the non-null dimensions', () => {
-  // (25*80 + 15*60 + 15*60 + 15*40 + 15*100) / 85 = 5900 / 85 = 69.4
   assert.equal(coreScore(DIMS), 69);
   assert.equal(coreScore({}), null);
 });
@@ -27,10 +24,10 @@ test('a tool that was not selected is never scored', () => {
 });
 
 test('dimensionSeverity: weight × shortfall', () => {
-  assert.equal(dimensionSeverity('commands', 0), 'critical');   // 25 points lost
-  assert.equal(dimensionSeverity('gotchas', 40), 'major');      // 9
-  assert.equal(dimensionSeverity('gotchas', 80), 'minor');      // 3
-  assert.equal(dimensionSeverity('gotchas', 95), 'suggestion'); // 0.75
+  assert.equal(dimensionSeverity('commands', 0), 'critical');
+  assert.equal(dimensionSeverity('gotchas', 40), 'major');
+  assert.equal(dimensionSeverity('gotchas', 80), 'minor');
+  assert.equal(dimensionSeverity('gotchas', 95), 'suggestion');
   assert.equal(dimensionSeverity('codeHealth', 0), null, 'not a core dimension');
 });
 
@@ -209,7 +206,6 @@ test('mergeMembers fix 5: locations are prefixed as k/location, not k: location'
 test('mergeMembers fix 1: pass requires all cards valid, not just merged overall >= PASS_MARK', () => {
   const invalid = scoreCard(null, PROBE);
   const valid = scoreCard(JUDGEMENT, { ...PROBE, selectedTools: ['claude'] });
-  // Manually set valid card to 90
   const validAt90 = { ...valid, overall: 90, pass: true };
   const merged = mergeMembers({ api: invalid, web: validAt90 });
   assert.equal(merged.pass, false, 'merged.pass is false when any member is invalid');
@@ -344,8 +340,8 @@ test('gapRows: one headline per dimension at its severity, items under it; other
     ['dimension', 'gotchas', 'critical', ['k1', 'k2']],
     ['gap', 'tool', 'critical', []],
     ['dimension', 'architecture', 'major', ['a1', 'a2']],
-    ['dimension', 'conventions', 'minor', ['c1']],   // 3 points lost
-    ['dimension', 'commands', 'minor', ['m1']],      // 2.5 points lost, same severity: after conventions
+    ['dimension', 'conventions', 'minor', ['c1']],
+    ['dimension', 'commands', 'minor', ['m1']],
   ]);
   assert.equal(rows[0].lost, 15);
   assert.equal(rows[0].label, 'gotchas');

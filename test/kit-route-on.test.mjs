@@ -1,6 +1,3 @@
-// test/kit-route-on.test.mjs — with WORCA_KIT on: the /kit pages, the allowlist, the headers, the 404 tail, the jig tag
-// only on `?jig=1`, and the host gate in front of it all. loadDevKit's own cases (a missing folder, a throwing
-// import, the variable off) run here too. Two route files because the variable is read once, at import.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -53,6 +50,18 @@ test('/kit and /kit/ serve the two-pane page; /kit/pane serves one theme, an unk
   assert.match(dark.body, /data-theme="dark"/);
   assert.match(dark.body, new RegExp(`data-kit-component="${COMPONENTS[0].id}"`));
   for (const q of ['?theme=light', '?theme=purple', '', '?theme[]=dark']) assert.match((await req(`/kit/pane${q}`)).body, /data-theme="light"/, q);
+});
+
+test('every script the kit and the jig load is served, with everything it imports', async () => {
+  const seen = new Set();
+  const load = async (path) => {
+    if (seen.has(path)) return;
+    seen.add(path);
+    const r = await req(path);
+    assert.deepEqual([r.status, r.headers['content-type']], [200, 'text/javascript; charset=utf-8'], path);
+    for (const m of r.body.matchAll(/^(?:import|export)\b[^'"`=;()]*['"]([^'"]+)['"]/gm)) await load(new URL(m[1], `http://kit${path}`).pathname);
+  };
+  for (const name of Object.keys(KIT_FILES)) if (name.endsWith('.mjs')) await load(`/kit/${name}`);
 });
 
 test('every response under /kit carries the kit headers (shell policy, framed by itself only)', async () => {

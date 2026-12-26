@@ -237,9 +237,9 @@ describe('readinessAddedToast (once)', () => {
     const run = () => {};
     const o = readinessAddedToast(msg, { storage: memory(), run });
     assert.strictEqual(o.tone, 'warn');
-    assert.strictEqual(o.title, 'Proj is missing agent instructions for codex');  // the server sends the engine's label
+    assert.strictEqual(o.title, 'Proj is missing agent instructions for codex');
     assert.strictEqual(o.key, 'readiness-proj-1');
-    assert.strictEqual(o.subject, 'project:proj-1');                           // leaves with the project
+    assert.strictEqual(o.subject, 'project:proj-1');
     assert.strictEqual(o.action.label, 'See what to add');
     assert.strictEqual(o.action.run, run);
   });

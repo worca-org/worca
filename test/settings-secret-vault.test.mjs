@@ -1,11 +1,9 @@
-// test/settings-secret-vault.test.mjs — the secretVault.enabled setting (docs/secrets.md), graduated from the
-// secretVault flag.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync, readFileSync, rmSync, statSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
-import { secretVaultSettingOn, setSecretVaultEnabled, migrateLegacySecretVaultFlag, migrateSecretVaultFlag,
-  settingsFile, readSettings, SETTINGS_POST_KEYS } from '../src/core/settings.mjs';
+import { secretVaultSettingOn, setSecretVaultEnabled, migrateLegacySecretVaultFlag, migrateSecretVaultFlag, migrateKeepAwakeFlag, migrateCorporateProxyFlag,
+  keepAwakeEnabled, networkProxyEnabled, settingsFile, readSettings, SETTINGS_POST_KEYS } from '../src/core/settings.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 let home; const prev = {};
@@ -84,12 +82,13 @@ test('WORCA_FLAGS is not read for it', () => {
   delete process.env.WORCA_FLAGS;
 });
 
-test('a home that cannot be written still reads the old value', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
-  write({ flags: { secretVault: false } });
+test('a home that cannot be written stops no start: no old flag is moved, and each still counts', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  const flags = { secretVault: false, keepAwake: false, corporateProxy: true };
+  write({ flags });
   chmodSync(join(home, '.worca-cc'), 0o500);
   try {
-    assert.equal(await migrateSecretVaultFlag(), false);
-    assert.equal(secretVaultSettingOn(), false);
-    assert.deepEqual(readSettings().flags, { secretVault: false });
+    for (const move of [migrateSecretVaultFlag, migrateKeepAwakeFlag, migrateCorporateProxyFlag]) assert.equal(await move(), false, move.name);
+    assert.deepEqual([secretVaultSettingOn(), keepAwakeEnabled(), networkProxyEnabled()], [false, false, true]);
+    assert.deepEqual(readSettings().flags, flags);
   } finally { chmodSync(join(home, '.worca-cc'), 0o700); }
 });

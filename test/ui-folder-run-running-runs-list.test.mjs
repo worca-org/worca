@@ -1,7 +1,3 @@
-// test/ui-folder-run-running-runs-list.test.mjs — the test of test/ui-folder-run-running.test.mjs that needs the app
-// LOADED with the Runs list grouped by project and a Folder project in its project list: a live Folder run names its
-// group kind and its settled changes. app.js reads the View and loads the projects when it loads, so this test lives in
-// its own file, booted with them (test/helpers/shared-app-boot.mjs).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runPageOn, helloRun } from './helpers/run-page-boot.mjs';
@@ -28,7 +24,7 @@ test('the Runs list: a live Folder run names its group kind and its settled chan
   ctx.dispatch({ type: 'done', runId: 'r1', status: 'done' });
   ctx.showRunning();
   await ctx.settle(8);
-  const group = ctx.window.document.querySelector('#runs-list .runs-sec[data-section="project:tax-papers-1a2b3c4d"]');   // View › Group by Project
+  const group = ctx.window.document.querySelector('#runs-list .runs-sec[data-section="project:tax-papers-1a2b3c4d"]');
   assert.equal(group.querySelector('.runs-sec-head .kind-chip').textContent, 'Folder');
   assert.match(group.querySelector('.runs-row[data-run-id="r1"] .runs-row-sub').textContent, /^Applied/);
 });

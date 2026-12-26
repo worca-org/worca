@@ -1,4 +1,3 @@
-// test/graph-constants.test.mjs — the shared v2 vocabulary.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

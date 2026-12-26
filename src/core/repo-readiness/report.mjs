@@ -1,6 +1,3 @@
-// src/core/repo-readiness/report.mjs
-// The final readiness report (spec 4.7, 4.9): a cached base report plus usage, combined on every
-// read so a settings change or a new run needs no re-evaluation. Pure.
 const RANK = { ready: 0, partial: 1, 'not-ready': 2 };
 
 function worst(levels) {

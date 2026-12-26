@@ -1,6 +1,3 @@
-// test/api-run-plan.test.mjs — `plan` at the server's doors (plan 03 C7, README S13): POST /api/run, schedules, Run after
-// and fired tickets take a plan. The real handler in mock mode over a temp home; an immediate start reads the plan and
-// copies it only right before the run is registered (D16), a ticket copies it when queued and fires from that copy.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -21,7 +18,7 @@ import { PLAN_FOLDER_TAKEN } from '../src/core/run-plan-start.mjs';
 import { useSandboxHome } from './helpers/source-branch-current.mjs';
 
 useTempHome(after, 'worca-api-run-plan-');
-useSandboxHome(after);   // settings.json (the chat's reply to runs) resolves under HOME
+useSandboxHome(after);
 const prevMock = process.env.WORCA_MOCK;
 const prevFlags = process.env.WORCA_FLAGS;
 process.env.WORCA_MOCK = '1';
@@ -36,8 +33,8 @@ const started = [];
 
 before(async () => {
   mod = await import('../ui/server.mjs');
-  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });   // no flag gates the chat's reply to a card's run: off in this HOME
-  ({ runs } = mod);
+  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });
+  ({ _testing: { ctx: { runs } } } = mod);
   dir = gitDir('api-run-plan');
   dirs.push(dir);
   branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
@@ -62,7 +59,6 @@ async function until(fn, ms = 20000) {
   }
 }
 
-/** startRunHandler as POST /api/run does, with a known run id. */
 async function send(body, { runId = nextId(), req = {} } = {}) {
   let out = null;
   const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(b) { out = { status: this.statusCode, body: b }; return this; } };
@@ -71,7 +67,6 @@ async function send(body, { runId = nextId(), req = {} } = {}) {
   return { ...out, runId };
 }
 
-/** An ended planning run of the same project, with `p1t1-plan.md` indexed and two attached files. */
 async function planningRun({ text = PLAN } = {}) {
   const files = await mkdtemp(join(tmpdir(), 'worca-api-run-plan-x-'));
   dirs.push(files);
@@ -88,11 +83,9 @@ async function planningRun({ text = PLAN } = {}) {
 }
 const artifactPlan = (p, more = {}) => ({ artifact: { run: p.id, path: 'p1t1-plan.md' }, ...more });
 
-/** The started run's own pipeline folder, once createPipeline has copied its extras. */
 const pipelineOf = (runId) => until(() => runs.get(runId)?.orch?.pipeline?.dir && runs.get(runId).orch.pipeline);
 const planRefRow = (pid) => JSON.parse(getDb().prepare('SELECT plan_ref FROM pipelines WHERE id = ?').get(pid).plan_ref);
 
-/** Run `fn` while every fs.promises.mkdir of a path matching `re` first calls `onHit(path)` once. */
 async function onMkdir(re, onHit, fn) {
   const real = fs.promises.mkdir;
   let hit = null;
@@ -104,7 +97,6 @@ async function onMkdir(re, onHit, fn) {
   try { return { out: await fn(), hit: () => hit }; } finally { fs.promises.mkdir = real; syncBuiltinESMExports(); }
 }
 
-/** A chat card the start names, proposed. */
 async function proposedCard() {
   const store = await import('../src/core/ask/store.mjs');
   const thread = store.createThread({});
@@ -135,7 +127,7 @@ test('a plan on wf_auto starts with no prompt; extras hold worca-plan-<sha8>.md;
   const p = await pipelineOf(r.runId);
   assert.equal(await readFile(join(p.dir, 'extras', COPY), 'utf8'), PLAN);
   assert.deepEqual(planRefRow(p.id), { from: 'run', run: src.id, path: 'p1t1-plan.md', name: 'p1t1-plan.md', bytes: Buffer.byteLength(PLAN), sha256: sha(PLAN) });
-  await until(() => !existsSync(join(extrasDir(r.runId), 'plan')));   // the staged copy goes once the run has its own
+  await until(() => !existsSync(join(extrasDir(r.runId), 'plan')));
 });
 
 test("the run's title is the plan's first heading and is kept", async () => {
@@ -168,7 +160,6 @@ test('Run after with a plan stages it at queue time; archiving the source before
   assert.equal(request.internal.planPath, join(scheduleStageDir(ticket.id), 'plan', COPY));
   assert.equal(request.internal.planRef.sha256, sha(PLAN));
   assert.deepEqual(request.internal.extrasPaths, [join(scheduleStageDir(ticket.id), 'plan', 'notes.md')]);
-  // Archive the source: its row is archived and its files are gone.
   setRow(src.id, "archived_at = datetime('now')");
   await rm(src.dir, { recursive: true, force: true });
   const fired = await mod._testing.fireTicket(getTicket(ticket.id, { withRequest: true }));
@@ -206,7 +197,6 @@ test('a fired ticket whose staged copy is gone is refused: This scheduled run lo
   assert.equal(a.error, 'This scheduled run lost the copy of its plan. Schedule it again.');
   assert.equal(runs.has(lost), false, 'nothing started');
 
-  // A planPath outside its own stage folder is never trusted, even where a file of the right name reads.
   const forged = await queue();
   const other = await queue();
   const req = getTicket(forged, { withRequest: true }).request;
@@ -264,7 +254,6 @@ test('M2: a run that ends inside run() before its pipeline exists still drops it
   const runId = nextId();
   const realSet = runs.set;
   runs.set = function (k, entry) {
-    // The broker preflight, an engine check or the MCP gate refusing inside run(), before createPipeline.
     if (k === runId && entry && entry.orch) entry.orch.run = async () => { throw new Error('refused before the pipeline'); };
     return realSet.call(this, k, entry);
   };
@@ -317,7 +306,7 @@ test("files: the named attached files of the source run reach the new run; an un
 
 test('an upload named like the copy never replaces the plan; an upload named plan is refused', async () => {
   const other = Buffer.from('not the plan\n').toString('base64');
-  const textCopy = planCopyName(sha(PLAN.trim()));   // a text plan is trimmed before it is hashed
+  const textCopy = planCopyName(sha(PLAN.trim()));
   const r = await send({ plan: { text: PLAN }, extras: [{ name: textCopy, dataBase64: other }] });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const p = await pipelineOf(r.runId);

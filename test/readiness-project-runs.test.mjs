@@ -1,6 +1,3 @@
-// test/readiness-project-runs.test.mjs — the readiness runs on the project page: Evaluate in depth and Set up with AI in
-// the header popover's foot and on the Settings card, the run lines (live run to its page, finished run to History),
-// and the offers coming back when a run ends. One shared boot of the real app (test/helpers/readiness-project-boot.mjs).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
@@ -8,7 +5,6 @@ import {
   makeBoot, WSStub, NOT_READY, READY, settle, click, goHash, headChip, openPops,
 } from './helpers/readiness-project-boot.mjs';
 
-// The popovers open after two animation frames: frames run on a timer here, as in the browser's next paint.
 const app = useSharedApp({ before, beforeEach, after }, {
   setup: (window) => {
     window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
@@ -74,7 +70,6 @@ test('the Set up with AI offer comes back once the setup run ends, without a rel
   click(window, [...openPops(doc)[0].querySelectorAll('.rp-foot button')].find((b) => b.textContent === 'Set up with AI'));
   await settle();
   assert.equal(window.location.hash, `#running/${runId}`);
-  // The run ends: the server's row now reads done, and the live run is gone.
   state.setup = { available: true, lastRun: { runId: null, pipelineId: 'p1', status: 'done', title: 'AI readiness setup' } };
   WSStub.last._frame({ type: 'done', runId, status: 'done', seq: 1 });
   await settle();
@@ -92,7 +87,7 @@ test('the Settings card head is two items: the title, then View report and Set u
   await goHash(window, 'projects');
   await goHash(window, `projects/${KEY}/settings`);
   await settle();
-  const head = doc.querySelector(`.readiness-settings-card[data-key="${KEY}"] .rs-head`);
+  const head = doc.querySelector(`.readiness-settings-card[data-key="${KEY}"] .rs-set-head`);
   assert.equal(head.children.length, 2, head.innerHTML);
   assert.equal(head.children[0].tagName, 'H3');
   assert.deepEqual([...head.children[1].querySelectorAll('button')].map((b) => b.textContent), ['View report', 'Set up with AI']);
@@ -156,7 +151,7 @@ test('the Settings card head holds View report, Evaluate in depth and Set up wit
   await goHash(window, 'projects');
   await goHash(window, `projects/${KEY}/settings`);
   await settle();
-  const head = doc.querySelector(`.readiness-settings-card[data-key="${KEY}"] .rs-head`);
+  const head = doc.querySelector(`.readiness-settings-card[data-key="${KEY}"] .rs-set-head`);
   assert.equal(head.children.length, 2, head.innerHTML);
   assert.deepEqual([...head.children[1].querySelectorAll('button')].map((b) => b.textContent), ['View report', 'Evaluate in depth', 'Set up with AI']);
 });

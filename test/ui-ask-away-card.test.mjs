@@ -1,7 +1,3 @@
-// test/ui-ask-away-card.test.mjs
-// The Away mode card in the Ask panel (wording §3.7): "Change Away mode?" with the scope as its target line, the Now / After
-// summary lines with the changed words marked, one Changed line per field, Keep as is / Apply; the
-// applied state reads "Saved. <the new status line>".
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

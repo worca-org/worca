@@ -1,8 +1,3 @@
-/* ---- the run page: gate and recovery as one ask card ---- */
-/* The decision on the left, its evidence (the open issues, the model's own message) on
-   the right, the buttons across the foot. With nothing to show on the right — a gate
-   with no issues, a recovery with no message — the decision takes the width. After the
-   .sev-* stripe rules above, so equal specificity lands on the neutral border. */
 :is(.rd-questions,.chat-rc-q) .qpanel:is([data-kind="gate"],[data-kind="recovery"]){display:grid;grid-template-columns:380px minmax(0,1fr);
   column-gap:56px;align-items:start;}
 :is(.rd-questions,.chat-rc-q) .qpanel:is([data-kind="gate"],[data-kind="recovery"]):not(:has(> .issues,> .issue-detail)){grid-template-columns:minmax(0,1fr);}
@@ -16,7 +11,6 @@
 :is(.rd-questions,.chat-rc-q) .issues{margin:0;gap:8px;}
 :is(.rd-questions,.chat-rc-q) .qpanel[data-kind="gate"] > .issues::before{content:'What the reviewer still sees';
   font-size:12px;font-weight:600;color:var(--ink-2);}
-/* an issue: its severity in a column of its own, the text beside it, no coloured stripe */
 :is(.rd-questions,.chat-rc-q) .issue{display:grid;grid-template-columns:92px minmax(0,1fr);column-gap:16px;row-gap:3px;padding:14px 16px;
   border-color:var(--line);border-left-width:1px;border-radius:var(--r-sm);}
 :is(.rd-questions,.chat-rc-q) .issue-head{display:contents;}
@@ -26,22 +20,16 @@
 :is(.rd-questions,.chat-rc-q) .issue-title{font-size:var(--fs-body);line-height:1.45;}
 :is(.rd-questions,.chat-rc-q) .issue > .issue-detail{margin:0;font-size:var(--fs-body);line-height:1.6;}
 :is(.rd-questions,.chat-rc-q) .issue-loc{margin-top:0;font-size:12px;color:var(--ink-2);}
-/* the model's own words, verbatim */
 :is(.rd-questions,.chat-rc-q) .qpanel[data-kind="recovery"] > .issue-detail{margin:0;padding:16px 18px;background:var(--field);
   border:1px solid var(--line);border-radius:var(--r-sm);font:var(--fs-body)/var(--lh-body) var(--mono);color:var(--ink);white-space:pre-wrap;}
-/* a narrow run page: the question (or the decision) over its answers. The page's own width, not the window's: beside
-   the Runs list a wide window leaves the 380px column no room for the answers (run-card.css's `rd` container). */
 @container rd (max-width:959.98px){
   .rd-questions .qblock,.rd-questions .qpanel:is([data-kind="gate"],[data-kind="recovery"]){grid-template-columns:minmax(0,1fr);grid-template-rows:none;}
   .rd-questions .qpanel:is([data-kind="gate"],[data-kind="recovery"]){row-gap:20px;}
-  .rd-questions .qtext{grid-row:auto;margin-bottom:6px;}   /* the options keep their own 8px rhythm below it */
+  .rd-questions .qtext{grid-row:auto;margin-bottom:6px;}
   .rd-questions .qopts,.rd-questions .qblock > .qfree,
   .rd-questions .qpanel:is([data-kind="gate"],[data-kind="recovery"]) > :is(.issues,.issue-detail){grid-column:1;}
 }
 
-/* The server's mock mode, in the logo row after the wordmark: its margin-right:auto keeps it
-   beside the wordmark (on the rail the row stacks and the pill sits under the mark). A solid chip: --amber-ink on --amber-bg is 3.9:1 in light,
-   below the 4.5:1 text floor. */
 .brand .side-mock-pill{margin-right:auto;padding:3px 7px;cursor:default;background:var(--amber-ink);color:var(--on-status);}
 .brand .side-mock-pill[hidden]{display:none;}
 

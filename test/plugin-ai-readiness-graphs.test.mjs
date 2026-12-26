@@ -1,5 +1,3 @@
-// test/plugin-ai-readiness-graphs.test.mjs — the ai-readiness plugin validates strictly, both
-// templates are legal graphs, Scope is gone, and no agent reads the dropped set-up fields.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -172,8 +170,6 @@ test('n_chip feeds n_map, n_probe, n_probefinal and n_gate in setup, n_map and n
 });
 
 test('both templates pin no node to an engine', () => {
-  // The pipelines run on whatever engine the run uses, Test-drive included (it starts the Claude Code and
-  // Codex CLIs itself from one node on the run's engine).
   for (const name of ['check', 'setup']) {
     for (const n of wf(name).nodes) {
       assert.equal(Object.hasOwn(n, 'engine'), false, `${name}: ${n.id} pins an engine`);

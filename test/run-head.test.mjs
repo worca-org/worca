@@ -1,5 +1,3 @@
-// test/run-head.test.mjs — slice 3: the run page card's head (status words, head buttons, View PR ▾ items) and its
-// read-only route of where the work is (s2), over the request's state table. Pure: no app boot.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -8,8 +6,8 @@ import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { headModel, groupHead, routeModel, mergeBackWhy, routeGroupOf, landingOf, prRef, renderRoute, routeOpenWanted, setRouteOpen, ROUTE_OPEN_KEY,
   renderHeadButtons, prMenuItems, trackerWatchWords, canResolvePr, showsFixConflicts, hdPrWatchLabel, verdictWords,
   tryStep, tryServiceOf, prStopLine, routeEnds, routeLabelId, headSplit, nothingToShip } from '../ui/public/run-head.mjs';
-import { icon, RUN_ICON } from '../ui/public/icons.mjs';   // the remote icon check, the run icon
-import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
+import { icon, RUN_ICON } from '../ui/public/icons.mjs';
+import { assertNoRunIcon } from './helpers/run-icon.mjs';
 import { PR_SEQUENCE_WAITING } from '../src/shared/pr-auto.mjs';
 
 const M = (state, extra = {}) => ({ state, word: state, dot: 'green', line: '', actions: [], pr: null, prNeeds: false, ...extra });
@@ -61,7 +59,6 @@ test('head: every state of the request table gives its key, status line and head
   }
 });
 
-// Try it (the head's local check-out): Check out, its setup, then the project's first service.
 const CO = (setup = { status: 'ok' }) => ({ members: [{ projectKey: 'app', worktreeDir: '/tmp/co', branch: 'feat/x',
   at: '2026-10-29T16:01:00Z', policy: 'on-demand', setup }] });
 const WEB = { id: 'web', label: 'Web', kind: 'service', openUrl: 'http://localhost:{PORT}' };
@@ -123,8 +120,6 @@ test('Try it step: canTry false + checked out is the next step in headModel\'s b
   assert.deepEqual(failed.before.map((b) => [b.id, b.label, b.tone || '']), [['try-note', 'Setup failed (exit 2)', 'bad'], ['try-actions', 'Actions', '']]);
 });
 
-// Run page restyle 10 (C6): an open pull request keeps the Try it step (the In review and Conflicts artboards); merged has
-// none. The action reads the branch, never the PR's state.
 test('Try it step: the open-PR heads (in review, conflicts, watch stopped) offer it only with canTry; merged never', () => {
   for (const name of ['in review', 'conflicts', 'watch stopped']) {
     const f = TABLE[name][0];
@@ -166,7 +161,6 @@ test('head: Ready on its own branch is Try it, then Create PR as the one primary
 
 test('head: the PR control per state (pending, push, view ▾, merged ▾, create beside How to merge, workspace View PRs)', () => {
   assert.deepEqual(headModel(F({ prInput: 'PENDING' })).cta, { state: 'pending' });
-  // A short label; the tooltip names the branch, and the record's push state (record.push) paints it.
   assert.deepEqual(headModel(F({ push: true })).cta, { state: 'push', label: 'Push', title: 'Push to main', disabled: false });
   assert.deepEqual(headModel(F({ push: true, pushState: { state: 'pushed', remote: 'origin' } })).cta,
     { state: 'push', label: 'Pushed to origin', title: 'main is on origin', disabled: true });
@@ -189,7 +183,6 @@ test('Watch stopped: the head says Needs you (the route says why); Ask for chang
   assert.equal(h.cta.state, 'view', 'View PR stays');
 });
 
-// Run page restyle run 07 (S16): these five are the row that needs you's (run-needs.mjs cases 2, 9 and 11).
 const ROW_IDS = ['fix-conflicts', 'base-pipeline', 'discard-kept', 'apply-kept', 'ask-changes'];
 test('S16: headModel emits none of fix-conflicts, base-pipeline, discard-kept, apply-kept or ask-changes', () => {
   const kept = { provisional: false };
@@ -211,8 +204,6 @@ test('S16: headModel emits none of fix-conflicts, base-pipeline, discard-kept, a
   }
 });
 
-// Run page restyle 10 (C6): headSplit sends the finished run's buttons to the header's group (`bar`) and leaves the
-// branch's own to the route (`rest`). Literal heads, deep-frozen: headModel's NONE is shared, so never split its result.
 const frozen = (o) => { for (const v of Object.values(o)) if (v && typeof v === 'object') frozen(v); return Object.freeze(o); };
 const HEAD = (over) => frozen({ key: 'k', status: { line: 'Ready to ship' }, before: [], cta: null, after: [], ...over });
 const TRY_BTN = { id: 'try', label: 'Try it', group: 'try', title: 'Check out the branch on this machine' };
@@ -255,13 +246,11 @@ test('run page restyle 10, C6: headSplit sends Try it, the PR control, ship and 
   r = split(HEAD({ key: 'not-merged-back', before: [B('how-to-merge')], cta: create }));
   assert.deepEqual(r.bar, [[], create]);
   assert.deepEqual(r.rest, ['how-to-merge']);
-  // Order is kept on both sides.
   r = split(HEAD({ before: [B('publish'), TRY_BTN, B('base-update'), NOTE], after: [B('apply-folder'), B('report'), B('base-terminal'), B('ship')] }));
   assert.deepEqual(r.barBefore, ['try', 'try-note']);
   assert.deepEqual(r.bar[0], ['try', 'try-note', 'report', 'ship']);
   assert.deepEqual(r.restBefore, ['publish', 'base-update']);
   assert.deepEqual(r.rest, ['publish', 'base-update', 'apply-folder', 'base-terminal']);
-  // An empty head splits into two empty heads, never undefined lists.
   r = split(HEAD({}));
   assert.deepEqual(r.bar, [[], null]);
   assert.deepEqual(r.rest, []);
@@ -309,7 +298,6 @@ test('head: kept work wins over the run end state (done, stopped, failed); a liv
   assert.equal(f.key, 'kept');
   assert.equal(f.status.line, 'Failed · Build · Implementation');
   assert.deepEqual(ids(f), ['report']);
-  // The route keeps the kept work's line: the patch and the commands.
   assert.match(say(routeModel(F({ branch: 'feat/x', kept: { ...kept, recovery: { href: '/p', download: 'p.patch' } } })).rows[0].second),
     /^Changes not committed · Download patch · Commit it yourself/);
   assert.equal(headModel(F({ m: M('working'), kept })).key, 'live');
@@ -349,7 +337,6 @@ test('renderHeadButtons: a rebuild keeps the slot in place, so a focused item in
 
 test('trackerWatchWords: Watching, Fixing, Resolving conflicts and Watch stopped; null when off or idle without the switch', () => {
   assert.deepEqual(trackerWatchWords({ watching: true, status: 'idle' }), { text: 'Watching', tone: '' });
-  // Waiting on a busy checkout shows even where the switch does not live: a fix is due and does not start.
   assert.deepEqual(trackerWatchWords({ watching: true, status: 'watching', reason: 'waiting-checkout' }, { idle: false }), { text: 'Watch waiting', tone: 'bad' });
   assert.deepEqual(trackerWatchWords({ watching: true, status: 'fixing' }), { text: 'Fixing', tone: 'run' });
   assert.deepEqual(trackerWatchWords({ watching: true, status: 'fixing', resolving: true }), { text: 'Resolving conflicts', tone: 'run' });
@@ -366,7 +353,6 @@ test('canResolvePr and showsFixConflicts: the ▾ menu\'s rule; the head offers 
   assert.equal(canResolvePr({ watching: true, status: 'fixing' }), false);
   assert.equal(canResolvePr({ watching: false, status: 'idle' }), true);
   assert.equal(canResolvePr({ watching: true, status: 'needs-person' }), true);
-  // Issue 1741: a Resolve with Watch off runs a fix too; while it works, Fix conflicts is not offered again.
   for (const status of ['starting', 'fixing', 'publishing']) assert.equal(canResolvePr({ watching: false, status, resolving: true }), false, status);
   for (const w of [null, { watching: true, status: 'idle' }, { watching: false, status: 'idle' }, { watching: true, status: 'needs-person' }]) {
     const h = headModel(F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: w } }));
@@ -406,7 +392,6 @@ test('prMenuItems: Watch switch at Advanced and Expert only, Fix conflicts when 
   assert.equal(one({ watch: null, watchFailed: true }, 'simple').some((i) => i.label === 'Watch unavailable'), false);
 });
 
-// The row that needs you's Fix conflicts gets its run icon from the page (D21, test/ui-run-overview-page.test.mjs).
 test('#1706: the ▾ menu\'s Fix conflicts starts a fix run, so it has the run icon; the terminal ways keep theirs', () => {
   const stopped = { watching: false, status: 'idle' };
   const terminal = headModel(F({ published: PUB, baseLine: { ...BASE_CONFLICTS, prOpen: true } })).after.find((b) => b.id === 'base-terminal');
@@ -463,13 +448,11 @@ test('groupHead with stop draws Cancel the rest, Skip with its title, Retry; a s
   const pr = (n, o = {}) => ({ key: `p${n}`, name: `Run ${n}`, number: n, url: `u${n}`, open: true, merged: false, ...o });
   const stop = { position: 2, title: 'Invites', reason: 'failed', waiting: 2, alsoSkips: ['Billing page', 'Emails'] };
   const three = (h) => h.after.map((b) => [b.id, b.label, !!b.primary, !!b.quiet, b.title || '']);
-  // A sequence (owned) with no PR yet: no Create PR, the three answers in the head (the no-PR arm, Δ5).
   const bare = groupHead({ state: 'failed', prs: [], stop });
   assert.equal(bare.cta, null);
   assert.deepEqual(three(bare), [['seq-cancel', 'Cancel the rest', false, true, ''],
     ['seq-skip', 'Skip', false, false, 'Skip also leaves out: Billing page, Emails.'], ['seq-retry', 'Retry', true, false, '']]);
   assert.equal(three(groupHead({ state: 'failed', prs: [], stop: { ...stop, alsoSkips: [] } }))[1][4], '', 'Skip has no title when it leaves out nothing else');
-  // Ready: Create PR (groupModel gives no `ready` to a sequence that will still open its own PR); View PR when a member has one.
   assert.deepEqual(groupHead({ state: 'ready', prs: [], stop: null }).cta, { state: 'create' });
   const shipped = groupHead({ state: 'ready', prs: [pr(1)] });
   assert.deepEqual(shipped.cta, { state: 'view', href: 'u1', menu: true });
@@ -477,7 +460,6 @@ test('groupHead with stop draws Cancel the rest, Skip with its title, Retry; a s
   assert.deepEqual(three(groupHead({ state: 'failed', prs: [pr(1)], stop })).map((b) => b[0]), ['seq-cancel', 'seq-skip', 'seq-retry']);
   assert.deepEqual(groupHead({ state: 'ready', prs: [], stop: null }), groupHead({ state: 'ready', prs: [] }));
   assert.deepEqual(groupHead({ state: 'ready', prs: [pr(1)], stop: null, owned: false }), groupHead({ state: 'ready', prs: [pr(1)] }));
-  // The quiet one is drawn quiet; the primary in ink.
   const d = new JSDOM('<!doctype html><body><div class="rd-head-acts"></div></body>').window.document;
   const host = d.querySelector('.rd-head-acts');
   renderHeadButtons(host, bare, null, {});
@@ -495,10 +477,8 @@ test('groupHead for a growing sequence (chat flow C15): a growth stop has Cancel
     assert.deepEqual(three(groupHead({ state: 'stopped', prs: [], stop: stop(reason), owned: true, planning: true })), [
       ['seq-cancel', 'Cancel the rest', false, true], ['seq-retry', 'Plan again', true, false]], reason);
   }
-  // The planning run failed: Retry it, or Cancel the rest. No Skip: nothing waits after it yet.
   assert.deepEqual(three(groupHead({ state: 'failed', prs: [], stop: stop('failed'), owned: true, planning: true })), [
     ['seq-cancel', 'Cancel the rest', false, true], ['seq-retry', 'Retry', true, false]]);
-  // A build run's stop reads as any sequence's.
   assert.deepEqual(three(groupHead({ state: 'failed', prs: [], stop: { ...stop('failed'), position: 2 }, owned: true })).map((b) => b[0]),
     ['seq-cancel', 'seq-skip', 'seq-retry']);
 });
@@ -529,8 +509,6 @@ const KEPT = { provisional: false, recovery: { href: '/api/x/recovery-patch', do
 const RUN2 = { branch: 'feat/run-2-command-summaries-helper-job', source: 'feat/command-summaries-in-chat-911', base: 'feat/command-summaries-in-chat-911' };
 const WS = (members, m = M('in-review')) => F({ m, canCreatePr: false, workspace: { members } });
 const WM = (key, name, extra = {}) => ({ key, name, branch: 'feat/checkout-v2', target: 'main', affected: true, pr: null, prStatus: null, ...extra });
-// Run page restyle run 08 (C8): with the PR policy not read yet (no prAuto) a live run's stop says nothing; with no pull
-// request yet the landing says "a pull request".
 const PR_ROW = (s = 'future', line = '') => ['pr', s, 'Pull request', line];
 const LANDS = ['target', 'future', 'dev', 'Lands here when the pull request is merged'];
 const LANDS_A = ['target', 'future', 'dev', 'Lands here when a pull request is merged'];
@@ -614,12 +592,10 @@ const ROUTE_CASES = {
 };
 
 test('route: every mocked case returns its rows, states, status lines, fold and current row', () => {
-  // 14 mocked cases + 7b, 7b2, 7c, 8b, the chain run and the group-still-loading case: a dropped case fails here.
   assert.equal(Object.keys(ROUTE_CASES).length, 20);
   for (const [name, [f, want]] of Object.entries(ROUTE_CASES)) assert.deepEqual(shape(routeModel(f)), want, name);
 });
 
-// 08-7b: the Verifier's own words left with the old Shaper; a `verify` exemption keeps today's route like any other.
 test('route: a run PR-exempt as verify keeps today\'s route', () => {
   assert.equal(shape(routeModel(F({ m: M('working'), branch: 'feat/verify', prExempt: 'verify' }))).rows.length, 3);
   assert.equal(shape(routeModel(F({ m: M('working'), branch: 'feat/x', prExempt: 'round' }))).rows.length, 3);
@@ -645,14 +621,18 @@ test('route: hidden for a stopped run without kept work, a waiting run and a pro
   assert.equal(shape(routeModel(F({ m: M('stopped'), kept: KEPT, branch: 'feat/x' }))).rows[0][1], 'problem');
 });
 
+test('route: a run merged into the branch of the run before it does not read as merged into the base', () => {
+  const lands = (facts) => say(routeModel(F({ m: M('merged'), ...RUN2, ...facts })).rows.at(-1).second);
+  for (const facts of [{ group: FEATURE({ buildsOn: true }) }, { group: FEATURE({ buildsOn: null }) }, { groupPending: true }]) assert.notEqual(lands(facts), 'Merged here', JSON.stringify(facts));
+  assert.equal(lands({ group: FEATURE({ buildsOn: false }) }), 'Merged here', 'a run on the base itself does');
+});
+
 test('route: a feature run built on Run 1\'s branch never reads "Merged into" that branch; dev is where it lands', () => {
   const prev = 'feat/command-summaries-in-chat-911';
-  // Every visible word of the route, parts joined as the DOM joins them (a JSON regex cannot see across parts).
   const texts = (r) => [...r.rows.flatMap((x) => [placeOf(x.place), say(x.second)]), r.fold ? say(r.fold.parts) : ''].join('|');
   const runs = [F({ m: M('merged'), ...RUN2, group: FEATURE() }), F({ m: M('ready'), ...RUN2, group: FEATURE() }),
     F({ m: M('merged'), ...RUN2, pr: PR(915, 'MERGED'), group: FEATURE({ shipMode: 'one' }) }),
     F({ m: M('merged'), ...RUN2, pr: PR(915, 'MERGED'), groupPending: true }),
-    // M1: Run 1's History row is missing (archived): whether Run 2 builds on it is unknown, root unknown too.
     F({ m: M('merged'), ...RUN2, pr: PR(915, 'MERGED'), group: FEATURE({ buildsOn: null, root: '' }) }),
     F({ m: M('merged'), ...RUN2, group: FEATURE({ buildsOn: null, root: '' }) })];
   for (const f of runs) {
@@ -662,20 +642,17 @@ test('route: a feature run built on Run 1\'s branch never reads "Merged into" th
     assert.ok(!line.includes(prev), `nor in the head line: ${line}`);
   }
   for (const f of runs.slice(0, 3)) assert.equal(routeModel(f).rows.at(-1).place[0].text, 'dev');
-  // Negative control: the same run with no group facts at all (the old landing, f.base) does name it, so the check bites.
   const old = routeModel(F({ m: M('merged'), ...RUN2, pr: PR(915, 'MERGED') }));
   assert.ok(texts(old).includes(`Merged into ${prev}`), 'without the group the fold falls back to f.base');
   assert.equal(say(routeModel(F({ m: M('ready'), ...RUN2, group: FEATURE() })).rows[2].second), 'Lands here when the feature ships');
   const shipped = routeModel(F({ m: M('merged'), ...RUN2, pr: PR(915, 'MERGED'), group: FEATURE({ shipMode: 'one' }) }));
   assert.equal(say(shipped.fold.parts), 'Merged into dev · worca/worka-cc#915');
   assert.equal(headModel(F({ m: M('merged'), ...RUN2, pr: PR(915, 'MERGED'), group: FEATURE() })).status.line, 'Merged', 'the route says where');
-  // Root unknown (History not loaded): a place word, never the previous run's branch.
   const unknown = routeModel(F({ m: M('ready'), ...RUN2, group: FEATURE({ root: '' }) }));
   assert.equal(placeOf(unknown.rows[2].place), "The feature's base branch");
   assert.equal(landingOf(F({ ...RUN2, group: FEATURE({ root: '' }) })), '');
   assert.equal(landingOf(F({ ...RUN2, group: FEATURE({ buildsOn: null, root: '' }) })), '', 'builds-on unknown: never f.base');
   assert.equal(landingOf(F({ ...RUN2, group: FEATURE({ buildsOn: null }) })), 'dev', 'builds-on unknown: the root is still right');
-  // A conflicting stacked PR names its real base (the PR's), the status line's words unchanged.
   const conf = F({ m: CONFLICTS, ...RUN2, pr: PR(916), prStatus: { watch: { watching: false, status: 'idle' } }, group: FEATURE({ shipMode: 'stacked' }) });
   assert.equal(headModel(conf).status.line, `Needs you · conflicts with ${prev}`);
 });
@@ -689,7 +666,6 @@ test('route: a run sequence member lands in the sequence\'s base, its PR is open
   assert.ok(!JSON.stringify(shape(ready)).includes(prev), 'never the previous run\'s branch');
   assert.equal(placeOf(routeModel(F({ m: M('ready'), ...RUN2, group: SEQ({ root: '' }) })).rows[2].place), "The run sequence's base branch");
   const one = routeModel(F({ m: M('in-review'), ...RUN2, pr: PR(920), group: SEQ({ shipMode: 'one' }) }));
-  // C8 (#1787): a group's one PR is the link alone, and its line keeps "carries all N runs".
   assert.equal(placeOf(one.rows[1].place), 'worca/worka-cc#920');
   assert.match(say(one.rows[1].second), /carries all 3 runs/);
 });
@@ -718,21 +694,17 @@ test('routeGroupOf: previous run, builds-on, the chain\'s base and ship mode fro
   assert.equal(routeGroupOf(home(), { sourceBranch: 'dev', histOf: H() }).buildsOn, false, 'a follow-up run starts from the base');
   assert.equal(routeGroupOf(home('chain', 1, { stacks: true }), { sourceBranch: src, histOf: () => null }).buildsOn, true, 'no History: the chain flag');
   assert.equal(routeGroupOf(home('chain', 1, { stacks: true }), { sourceBranch: src, histOf: () => null }).root, '');
-  // M1: Run 1 has no History row (archived, or /api/history not answered) and the member carries no chain flag: unknown.
   const only2 = (id) => (id === 'p2' ? H()(id) : null);
   assert.equal(routeGroupOf(home(), { sourceBranch: src, histOf: only2 }).buildsOn, null, 'no previous row, no flag: unknown');
   assert.equal(routeGroupOf(home('chain', 1, { stacks: false }), { sourceBranch: src, histOf: only2 }).buildsOn, false, 'the chain flag decides');
   assert.equal(routeGroupOf(home('user'), { sourceBranch: src, histOf: H() }), null);
   assert.equal(routeGroupOf(home('feature'), { sourceBranch: src, histOf: H() }), null, '08-7b: a Shaper feature is no route group');
-  // Chat flow C15: a growing sequence's planning run is no run its build runs start from. Its first build run (member 2)
-  // has no previous run and its root is its own source; the second's previous run is "Run 1" (member 2).
   const grown = (i) => ({ row: { groupKind: 'sequence', grow: { state: 'done' }, members: [{ ...members[0], plans: true }, members[1], members[2]] },
     get member() { return this.row.members[i]; }, position: i, total: 2 });
   assert.deepEqual(routeGroupOf(grown(1), { sourceBranch: 'dev', histOf: H() }), { kind: 'sequence', position: 1, total: 2,
     prev: null, buildsOn: false, root: 'dev', shipMode: null, prevPrMerged: false });
   assert.deepEqual(routeGroupOf(grown(2), { sourceBranch: 'feat/run-2', histOf: H() }).prev, { label: 'Run 1', href: '#history/w/p2' });
   assert.equal(routeGroupOf(grown(2), { sourceBranch: 'feat/run-2', histOf: H() }).root, 'feat/command-summaries-in-chat-911', 'the first build run\'s source');
-  // A run sequence's member 2+ starts from the run before it (plan 04): it lands in the sequence's source, never in that branch.
   assert.deepEqual(routeGroupOf(home('sequence'), { sourceBranch: src, histOf: H() }), { kind: 'sequence', position: 2, total: 3,
     prev: { label: 'Run 1', href: '#history/w/p1' }, buildsOn: true, root: 'dev', shipMode: null, prevPrMerged: false });
   assert.equal(routeGroupOf(home('chain', 0), { sourceBranch: 'dev', histOf: H() }).root, 'dev');
@@ -741,6 +713,8 @@ test('routeGroupOf: previous run, builds-on, the chain\'s base and ship mode fro
 
 test('prRef: owner/repo#N for GitHub, #N elsewhere', () => {
   assert.equal(prRef(PR(912)), 'worca/worka-cc#912');
+  assert.equal(prRef({ url: 'https://www.github.com/worca/worka-cc/pull/912/files', number: 912 }), 'worca/worka-cc#912', 'as a person pastes it');
+  assert.equal(prRef({ url: 'https://notgithub.com/worca/worka-cc/pull/9', number: 9 }), '#9', 'another host whose name ends the same');
   assert.equal(prRef({ url: 'https://dev.azure.com/o/p/_git/r/pullrequest/7', number: 7 }), '#7');
   assert.equal(prRef({ url: 'https://dev.azure.com/o/p/_git/r/pullrequest/7', number: null }), '#7', 'a PR opened in this session has no number yet');
   assert.equal(prRef({ url: 'https://bitbucket.org/acme/api/pull-requests/12', number: null }), '#12');
@@ -773,15 +747,12 @@ test('route DOM: an ordered list, aria-current on the current row, the full bran
   const pr = ol.children[1].querySelector('a.rd-fact-link');
   assert.equal(pr.getAttribute('href'), 'https://github.com/worca/worka-cc/pull/912');
   assert.equal(pr.target, '_blank');
-  // The list is named by its visible label.
   assert.equal(ol.getAttribute('aria-labelledby'), host.querySelector('.rd-route-label').id);
   assert.notEqual(host.querySelector('.rd-route-label').id, '');
-  // Case 5: the new "With reviewers" word and the blue review circle (D9, D10).
   renderRoute(host, routeModel(ROUTE_CASES['5 PR with reviewers'][0]), { storage: win.localStorage });
   const dots5 = [...host.querySelectorAll('.rd-route-dot')];
   assert.deepEqual(dots5.map((d) => d.getAttribute('aria-label')), ['Done', 'With reviewers', 'Not yet']);
   assert.ok(dots5[1].classList.contains('is-review'));
-  // Hidden case.
   renderRoute(host, routeModel(F({ m: M('stopped') })), { storage: win.localStorage });
   assert.equal(host.hidden, true);
   assert.equal(host.children.length, 0);
@@ -804,13 +775,11 @@ test('route DOM: an end state folds; Show route opens the rows, keeps focus, and
   assert.equal(a.querySelector('button.rd-route-toggle').getAttribute('aria-expanded'), 'true');
   assert.equal(store.getItem(ROUTE_OPEN_KEY), '1');
   assert.equal(routeOpenWanted(store), true);
-  // Another run's page reads the same choice.
   renderRoute(b, routeModel(ROUTE_CASES['13 PR closed folded'][0]), { storage: store });
   assert.equal(b.querySelectorAll('ol.rd-route-list > li').length, 3);
   b.querySelector('button.rd-route-toggle').click();
   assert.equal(store.getItem(ROUTE_OPEN_KEY), '0');
   assert.ok(b.querySelector('.rd-route-fold'));
-  // A route in progress has no toggle, whatever the choice.
   setRouteOpen(false, store);
   renderRoute(a, routeModel(ROUTE_CASES['2 working'][0]), { storage: store });
   assert.equal(a.querySelector('.rd-route-toggle'), null);
@@ -824,14 +793,12 @@ test('route DOM: every control the facts rows had sits in a route row\'s second 
   const h = { storage: win.localStorage, onCommit: () => calls.push('commit'), onWatch: (el) => calls.push(`watch:${el.textContent}`),
     fixRunHref: (pid) => `#history/w/${pid}`, onFixRun: (e, pid) => calls.push(`fix:${pid}`) };
   const second = (el) => assert.ok(el && el.closest('.rd-route-second'), `${el && el.textContent} is in a second line`);
-  // Download patch, Commit it yourself.
   renderRoute(host, routeModel(F({ m: FAILED, branch: 'feat/x', kept: KEPT })), h);
   const patch = host.querySelector('a.rd-fact-link[download="p.patch"]');
   assert.equal(patch.textContent, 'Download patch'); second(patch);
   const commit = host.querySelector('button.rd-fact-act');
   assert.equal(commit.textContent, 'Commit it yourself'); second(commit);
   commit.click();
-  // Checks label/detail (prSecond), Watching ▾ at Advanced, View fix run.
   renderRoute(host, routeModel(F({ m: M('in-review'), branch: 'feat/x', pr: PR(914), level: 'advanced',
     prStatus: { checks: { state: 'failing' }, status: { label: 'Review required', detail: '2 checks failing', tone: 'bad' }, watch: { watching: true, status: 'idle' } } })), h);
   const checks = [...host.querySelectorAll('.rd-fact-tx.is-bad')].find((x) => x.textContent === '2 checks failing'); second(checks);
@@ -843,11 +810,9 @@ test('route DOM: every control the facts rows had sits in a route row\'s second 
   const fix = [...host.querySelectorAll('a.rd-fact-link')].find((x) => x.textContent === 'View fix run');
   assert.equal(fix.getAttribute('href'), '#history/w/p-fix'); second(fix);
   fix.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
-  // Below Advanced the Watch words are plain text, no menu.
   renderRoute(host, routeModel(F({ m: M('in-review'), branch: 'feat/x', pr: PR(914), level: 'simple',
     prStatus: { watch: { watching: true, status: 'fixing', activePipelineId: 'p-fix' } } })), h);
   assert.equal(host.querySelector('button.rd-fact-watch'), null);
-  // resolveError on its own line. A stopped watch's way on is the row that needs you's Ask for changes (run 07): no line.
   renderRoute(host, routeModel(F({ m: STOPPED_WATCH, branch: 'feat/x', pr: PR(866),
     prStatus: { watch: { watching: true, status: 'needs-person' }, resolveError: 'Could not merge dev in' } })), h);
   const lines = [...host.querySelectorAll('.rd-route-second .is-line')].map((x) => x.textContent);
@@ -877,7 +842,6 @@ test('route DOM: the remote row draws the remote icon; focus keys are unique acr
     WM('w', 'web', { pr: PR(88, 'OPEN', 'acme/web'), prStatus: st })], M('in-review')), level: 'advanced' }), { storage: win.localStorage });
   const keys = [...b.querySelectorAll('[data-route]')].map((x) => x.dataset.route);
   assert.deepEqual(keys, ['watch-0', 'watch-1'], 'one Watching ▾ per member row, each with its own key');
-  // Two hosts, two label ids.
   assert.notEqual(a.querySelector('.rd-route-label').id, b.querySelector('.rd-route-label').id);
 });
 
@@ -887,7 +851,7 @@ test('route: Show route falls back to memory only when the store throws', () => 
   assert.equal(routeOpenWanted(broken), true);
   setRouteOpen(false, broken);
   assert.equal(routeOpenWanted(broken), false);
-  setRouteOpen(true, broken);                       // the memo now says open: a working store must not read it
+  setRouteOpen(true, broken);
   const store = new Map();
   const ok = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) };
   assert.equal(routeOpenWanted(ok), false, 'a fresh store reads folded');
@@ -902,11 +866,9 @@ test('route CSS: 20px circles, an ellipsis on mono names, sentence-case 12px --i
   assert.match(css, /\.rd-route\[hidden\]\{display:none;\}/);
   assert.match(css, /\.rd-route-label\{font-size:var\(--fs-meta\);color:var\(--ink-2\);\}/);
   assert.match(css, /\.rd-route-second\{[^}]*overflow-wrap:anywhere;/);
-  // the copied tick is the shared copy button's (copy-button.mjs, design-system.md › Copy button)
   assert.match(css, /\.copy-btn:is\(\.copied,\.copy-miss\) \.ico-copy\{display:none;\}/);
   assert.match(css, /\.copy-btn\.copied \.ico-check\{display:inline-flex;color:var\(--green-ink\);\}/);
   assert.doesNotMatch(css, /\.rd-route[^{]*\{[^}]*text-transform:uppercase/);
-  // Split needles, so the removed-symbol grep (Testing) finds no line in this file either.
   assert.doesNotMatch(css, new RegExp(['\\.rd-' + 'track', '\\.rd-page-' + 'branch'].join('|')), 'the tracker and the Branch chip are gone');
 });
 
@@ -993,7 +955,6 @@ test('s7: a locked after-button with a tip is wrapped in .rd-tip-host, described
   const d = doc();
   const host = d.querySelector('.acts');
   const why = 'Waiting for you to confirm R-ux-2';
-  // No head model sets a tip on an after-button today: a hand-built model pins renderHeadButtons' own branch.
   const model = (tip) => ({ cta: null, before: [], after: [{ id: 'ship', label: 'Create 2 PRs', ...(tip ? { disabled: true, quiet: true, tip } : {}) }] });
   renderHeadButtons(host, model(why), null);
   const btn = host.querySelector('[data-head="ship"]');
@@ -1029,8 +990,6 @@ test('s7: the tip is styled with existing tokens, hidden at rest, shown on the h
   assert.doesNotMatch(all, /#[0-9a-fA-F]{3,8}\b|rgba?\(/, 'no new colour');
 });
 
-// --- issue 1692: the branch's facts and buttons live in the route ------------------------------------------------
-
 const PUB = { state: 'published', remote: 'origin' };
 const BASE_CONFLICTS = { tone: 'red', label: 'Conflicts in 2 files', when: 'checked just now', files: ['a.js', 'b.js'], more: 1, canResolve: true };
 const BASE_CLEAN = { tone: 'blue', label: 'dev is 3 commits ahead, merges cleanly', files: [], more: 0, canUpdate: true };
@@ -1045,7 +1004,6 @@ test('1692 head: the branch buttons join the one group, the primary last', () =>
     ['published and current', F({ published: PUB }), ['try'], 'create'],
     ['the base moved on', F({ published: PUB, baseLine: BASE_CLEAN }), ['try', 'base-update'], 'create'],
     ['the check failed', F({ published: PUB, baseLine: BASE_ERROR }), ['try', 'base-recheck'], 'create'],
-    // The row that needs you offers the fix (case 11): Create PR steps aside, Try it stays.
     ['conflicts, no pull request', F({ published: PUB, baseLine: BASE_CONFLICTS }), ['try'], null],
     ['conflicts at Simple: the head stays whole', F({ level: 'simple', published: PUB, baseLine: BASE_CONFLICTS }), ['try'], 'create'],
     ['an open pull request with conflicts', F({ m: CONFLICTS, pr: OPEN, prStatus: { watch: { watching: false, status: 'idle' } }, published: PUB,
@@ -1061,14 +1019,12 @@ test('1692 head: the branch buttons join the one group, the primary last', () =>
   assert.equal(headModel(F({ published: { state: 'unpublished' } })).before[1].label, 'Publish');
   assert.equal(headModel(F({ published: { state: 'moved' } })).before[1].label, 'Push changes');
   assert.equal(headModel(F({ baseLine: BASE_CLEAN })).before[1].label, 'Update');
-  // Every branch button is Advanced and up, as it was under the title.
   for (const b of [...headModel(F({ published: { state: 'unpublished' }, baseLine: BASE_CLEAN })).before.slice(1),
     headModel(F({ m: FAILED, baseLine: BASE_CONFLICTS })).after.find((x) => x.id === 'base-terminal')]) {
     assert.equal(b.minLevel, 'advanced', b.id);
   }
 });
 
-// Run 07 (S16): the head keeps Fix in terminal only where the row that needs you does not carry it in its menu.
 test('1692 head: Fix in terminal stays in the head exactly where the row does not offer it', () => {
   const base = (prOpen) => ({ ...BASE_CONFLICTS, prOpen });
   const pr = (m, watch) => F({ m, pr: OPEN, prStatus: { watch }, published: PUB, baseLine: base(true) });
@@ -1106,6 +1062,12 @@ test('1692 head: never on a live run, a workspace, kept work or a folder copy', 
   }
 });
 
+test('head: a run that waits for an answer offers no Publish, Push or Update, its agents still use the branch', () => {
+  for (const facts of [{ published: { state: 'unpublished' } }, { published: { state: 'moved', remote: 'origin' } }, { published: PUB, baseLine: BASE_CLEAN }]) {
+    assert.deepEqual(ids(headModel(F({ m: M('needs-you'), ...facts }))), []);
+  }
+});
+
 test('1692 route: the branch row says where it is published; the base check is lines of the row that waits', () => {
   assert.equal(words(branchOf(F({ published: PUB })).second), 'Changes done · published to origin');
   assert.equal(words(branchOf(F({ published: { state: 'unpublished', remote: '' } })).second), 'Changes done · not published');
@@ -1123,7 +1085,6 @@ test('1692 route: the branch row says where it is published; the base check is l
   assert.equal(words(noPr.rows[1].second), 'Opens once the conflicts are resolved');
   assert.equal(words(routeModel(F({ branch: 'feat/x' })).rows[1].second), 'Not opened yet');
 
-  // An open pull request owns the check: its row carries the lines, the branch row none.
   const withPr = routeModel(F({ branch: 'feat/x', m: CONFLICTS, pr: OPEN, prStatus: {}, published: PUB, baseLine: { ...BASE_CONFLICTS, prOpen: true } }));
   assert.deepEqual(withPr.rows.map((r) => r.second.filter((p) => p.kind === 'check').length), [0, 1, 0]);
   assert.equal(withPr.rows[0].state, 'done');
@@ -1138,7 +1099,6 @@ test('1692 render: the check line and its files; a split button; the group ends 
   const h = { onHead: (id) => calls.push(id), onHeadMenu: (b, anchor, main) => calls.push(['menu', b.id, anchor.dataset.head, main.dataset.head]),
     storage: { getItem: () => null, setItem() {} }, acts, actsHome: home };
   const f = F({ branch: 'feat/x', published: PUB, baseLine: BASE_CONFLICTS });
-  // The head draws no split since run 07 (S16): a hand-built head keeps renderHeadButtons' split pins until run 08 drops it.
   const split = { ...headModel(f), after: [{ id: 'base-pipeline', label: 'Fix conflicts', minLevel: 'advanced', icon: RUN_ICON, primary: true,
     title: 'Merge the base branch into this branch in a fix run', menu: [{ id: 'base-terminal', label: 'Fix in terminal', icon: 'terminal' }] }] };
   renderHeadButtons(acts, split, slot, h);
@@ -1160,20 +1120,17 @@ test('1692 render: the check line and its files; a split button; the group ends 
   main.click(); more.click();
   assert.deepEqual(calls, ['base-pipeline', ['menu', 'base-pipeline', 'base-pipeline-more', 'base-pipeline']]);
 
-  // A rebuild of the route (another model) keeps the same group node, on the new current row.
   const clean = F({ branch: 'feat/x', published: PUB, baseLine: BASE_CLEAN });
   renderHeadButtons(acts, headModel(clean), slot, h);
   renderRoute(host, routeModel(clean), h);
   assert.equal(d.querySelector('.acts'), acts);
   assert.equal(acts.parentNode, host.querySelector('.rd-route-row[aria-current="step"]'));
   assert.equal(host.querySelectorAll('.has-acts').length, 1);
-  // A folded end state: the group ends the one line.
   const merged = F({ branch: 'feat/x', m: M('merged', { dot: 'violet' }), pr: { ...OPEN, state: 'MERGED' } });
   renderHeadButtons(acts, headModel(merged), slot, h);
   acts.hidden = false;
   renderRoute(host, routeModel(merged), h);
   assert.equal(acts.parentNode, host.querySelector('.rd-route-fold'));
-  // No route, or nothing to show: back in the card's head.
   renderRoute(host, null, h);
   assert.equal(acts.parentNode, home);
   renderRoute(host, routeModel(clean), h);
@@ -1184,9 +1141,6 @@ test('1692 render: the check line and its files; a split button; the group ends 
   assert.equal(host.querySelectorAll('.has-acts').length, 0);
 });
 
-// ── Run page restyle run 08 (C8): the route on the run pages ─────────────────────────────────────────────────────────
-// The PR stop reads the run's PR policy (`f.prAuto`: undefined before the answer, null with no saved decision) and its
-// outcome (`f.prOutcome`, pr-auto-view.mjs prAutoOutcome).
 const PA = (extra = {}) => ({ open: 'ready', source: { open: 'default' }, ...extra });
 const FEAT = (open = 'default', extra = {}) => ({ source: { open }, ...extra });
 const stopOf = (f) => prStopLine(f, routeEnds(f));
@@ -1196,7 +1150,6 @@ const DONE_F = (extra = {}) => F({ m: M('ready'), branch: 'feat/x', ...extra });
 test('prStopLine: a finished none run with a skipped outcome reads "Not opened by this run · Worca default"', () => {
   const skipped = { status: 'skipped', reason: 'Nothing to ship' };
   assert.deepEqual(stopOf(DONE_F({ prAuto: PA({ open: 'none', outcome: skipped }), prOutcome: skipped })), { text: 'Not opened by this run · Worca default', tone: '' });
-  // Rule 5, live and finished alike: the words never change when the run settles as skipped; `none` shows no outcome.
   assert.deepEqual(stopOf(LIVE_F({ prAuto: PA({ open: 'none' }) })), { text: 'Not opened by this run · Worca default', tone: '' });
   assert.deepEqual(stopOf(DONE_F({ prAuto: PA({ open: 'none', source: { open: 'project' } }) })), { text: 'Not opened by this run · Project setting', tone: '' });
 });
@@ -1223,7 +1176,6 @@ test('prStopLine rule 4: an exempt run says why, before rule 5 (every exempt run
 });
 
 test('prStopLine rule 6: a run sequence member is opened by the sequence; a chain member and a one-PR project run go on', () => {
-  // Merge (M3 × #1787): a run sequence has no Ship card; its runs open no PR of their own (plan 04 C11).
   const SEQ = () => FEATURE({ kind: 'sequence' });
   for (const prAuto of [undefined, null, PA({ open: 'draft', source: { open: 'project' } })]) {
     assert.deepEqual(stopOf(LIVE_F({ prAuto, group: SEQ() })), { text: 'Opened by the run sequence', tone: '' }, `live, prAuto ${JSON.stringify(prAuto)}`);
@@ -1231,14 +1183,11 @@ test('prStopLine rule 6: a run sequence member is opened by the sequence; a chai
   }
   const waiting = { status: 'waiting', reason: PR_SEQUENCE_WAITING };
   assert.deepEqual(stopOf(DONE_F({ prAuto: PA({ outcome: waiting }), prOutcome: waiting, group: SEQ() })), { text: 'Opened by the run sequence', tone: '' });
-  // Rule 1 comes first: a sequence member whose work goes no further reads "Not opened".
   assert.deepEqual(stopOf(DONE_F({ m: FAILED, prAuto: PA(), group: SEQ() })), { text: 'Not opened', tone: '' });
   assert.deepEqual(stopOf(DONE_F({ kept: KEPT, prAuto: null, group: SEQ() })), { text: 'Not opened', tone: '' });
-  // A chain member and a plain project run whose pr.slices is one open their own PR when they finish: rule 7's words.
   assert.deepEqual(stopOf(LIVE_F({ prAuto: PA({ open: 'draft' }), group: FEATURE({ kind: 'chain' }) })),
     { text: 'Opens as a draft when the changes are done · Worca default', tone: '' });
   assert.deepEqual(stopOf(LIVE_F({ prAuto: PA({ slices: 'one' }) })), { text: 'Opens when the changes are done · Worca default', tone: '' });
-  // A policy saved by the old Shaper (a `feature` key) reads as the run's own: its Ship card left with it (M5).
   assert.deepEqual(stopOf(LIVE_F({ prAuto: PA({ slices: 'one', feature: FEAT('project') }) })),
     { text: 'Opens when the changes are done · Worca default', tone: '' });
 });
@@ -1251,13 +1200,10 @@ test('prStopLine rules 7 and 8: the policy while live, the outcome once finished
   assert.deepEqual(stopOf(out('skipped', 'no changes')), { text: 'Not opened: no changes', tone: '' });
   assert.deepEqual(stopOf(out('held')), { text: 'Waiting for the requirements to be marked', tone: '' });
   assert.deepEqual(stopOf(out('waiting', PR_SEQUENCE_WAITING)), { text: PR_SEQUENCE_WAITING, tone: '' }, 'a waiting outcome says its reason');
-  // Only the run sequence's waiting reason is worded: an old Shaper slice's (stored before M5) names a feature that is
-  // gone, so it, and a waiting outcome with no reason, read today's words.
   const OLD_SLICE = 'This slice opens no PR of its own: the feature opens one pull request when every slice is done.';
   assert.deepEqual(stopOf(out('waiting', OLD_SLICE)), { text: 'Not opened yet', tone: '' }, 'an old Shaper slice\'s reason');
   assert.deepEqual(stopOf(out('waiting', '')), { text: 'Not opened yet', tone: '' });
   assert.deepEqual(stopOf(out('opened')), { text: 'Not opened yet', tone: '' }, 'any other outcome: today\'s words');
-  // The outcome before PENDING: a live run that just ended has no History row yet.
   assert.deepEqual(stopOf({ ...out('failed'), prInput: 'PENDING' }), { text: 'Not opened: gh is not signed in', tone: 'bad' });
   assert.deepEqual(stopOf(DONE_F({ prAuto: PA(), prInput: 'PENDING' })), { text: 'Opening', tone: '' });
 });
@@ -1275,21 +1221,16 @@ test('route, run 08 words: the branch, a parked run, the PR link alone, its conf
   assert.deepEqual(r(DONE_F({ ...RUN2, group: FEATURE() })).rows[0], ['branch', 'done', RUN2.branch, 'Builds on Run 1']);
   assert.deepEqual(r(DONE_F({ m: FAILED })).rows[0], ['branch', 'failed', 'feat/x', "This run's branch"], 'a failed run keeps its words');
   assert.deepEqual(r(DONE_F()).rows.at(-1), ['target', 'future', 'dev', 'Lands here when a pull request is merged'], 'no PR yet: a pull request');
-  // An open PR: the link alone; Open, the checks line, then GitHub's verdict.
   const open = DONE_F({ m: M('in-review'), pr: PR(1712), prStatus: { checks: { state: 'passing' }, status: { label: 'Review required', detail: 'checks passing', tone: 'ok' }, watch: null } });
   assert.deepEqual(r(open).rows.slice(1), [['pr', 'review', 'worca/worka-cc#1712', 'Open · checks passing · waiting for a review'], LANDS]);
-  // Conflicting: "conflicts with {base}" in the bad tone, in place of the verdict word.
   const conf = routeModel(DONE_F({ m: CONFLICTS, pr: PR(1712), base: 'main',
     prStatus: { mergeable: 'CONFLICTING', status: { label: 'Merge conflicts', tone: 'bad' }, watch: null } }));
   assert.equal(say(conf.rows[1].second), 'Open · conflicts with main');
   assert.equal(conf.rows[1].second.at(-1).tone, 'bad');
-  // Merged: the violet state, "Merged".
   assert.deepEqual(r(DONE_F({ m: M('merged'), pr: PR(1546, 'MERGED') })).rows[1], ['pr', 'merged', 'worca/worka-cc#1546', 'Merged']);
-  // A group's one PR: the link alone, and its line keeps "carries all N runs".
   const oneShip = DONE_F({ m: M('in-review'), ...RUN2, pr: PR(915), group: FEATURE({ shipMode: 'one' }),
     prStatus: { status: { label: 'Review required', detail: '1 approval needed', tone: '' }, watch: null } });
   assert.deepEqual(r(oneShip).rows[1], ['pr', 'review', 'worca/worka-cc#915', 'Open · 1 approval needed · carries all 3 runs · waiting for a review']);
-  // No PR: the stop reads the policy.
   assert.deepEqual(r(LIVE_F({ prAuto: PA({ open: 'none' }) })).rows[1], ['pr', 'future', 'Pull request', 'Not opened by this run · Worca default']);
 });
 
@@ -1311,13 +1252,11 @@ test('route DOM, run pages: fold false draws no toggle and no label, labelEl nam
   assert.equal(host.querySelectorAll('ol.rd-route-list > li').length, 3, 'every row of a merged run');
   assert.equal(host.querySelector('ol').getAttribute('aria-labelledby'), id);
   assert.ok([...host.querySelectorAll('.rd-route-dot > .ic')].every((ic) => ic.style.width === '14px' && ic.style.height === '14px'));
-  // The feature page passes none: the fold and the 11px icons as today.
   const b = win.document.querySelector('.rd-route.b');
   renderRoute(b, routeModel(ROUTE_CASES['12 merged folded'][0]), { storage: store });
   assert.ok(b.querySelector('.rd-route-toggle'));
   assert.equal(b.querySelector('.rd-route-dot > .ic').style.width, '11px');
   assert.equal(b.querySelector('.rd-route-label').id, routeLabelId(b));
-  // A parked branch: its word.
   renderRoute(host, routeModel(LIVE_F({ m: M('paused') })), { storage: store, fold: false, labelEl: title, iconSize: 14 });
   assert.equal(host.querySelector('.rd-route-dot').getAttribute('aria-label'), 'Paused');
   assert.ok(host.querySelector('.rd-route-dot').classList.contains('is-paused'));

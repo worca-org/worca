@@ -1,5 +1,3 @@
-// test/plugin-ai-readiness-report.test.mjs — the report script writes the md/json/html card from
-// the agents' judgement and the probe, and in gate mode emits the Re-score verdict.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
@@ -141,8 +139,6 @@ test('markdown: an invalid workspace member heading says No score', () => {
   assert.match(renderMarkdown(card, null), /^## web: No score$/m);
 });
 
-// F2: one headline gap per dimension. 12 gotcha gaps (gotchas 0: 15 points lost) and 3 architecture
-// gaps (architecture 40: 9 points lost), a partial Codex surface and a documented command that broke.
 const MANY = {
   dimensions: { commands: 90, architecture: 40, conventions: 90, gotchas: 0, tests: 90, recurringTasks: null }, reasons: {},
   gaps: [
@@ -281,7 +277,6 @@ test('profileOf on a workspace map gives every member the confirmed top-level to
   const p = profileOf(map, { members: {} }, { phase: 'baseline' });
   assert.deepEqual(p.members.api.tools, ['claude', 'codex']);
   assert.deepEqual(p.members.web.tools, ['claude', 'codex']);
-  // Without a top-level list, a member keeps its own.
   const q = profileOf({ members: { api: { tools: ['cursor'] } } }, {}, { phase: 'baseline' });
   assert.deepEqual(q.members.api.tools, ['cursor']);
 });
@@ -319,7 +314,6 @@ test('writes the profile when the map is present and none when it is missing', a
   assert.equal(JSON.parse(readFileSync(join(g.pd, 'readiness-profile-baseline.json'), 'utf8')).phase, 'final');
 });
 
-// --- Claude files section: what Place Claude files did, and the block when it never ran ---
 const gen3 = { files: [1, 2, 3].map((i) => ({ path: `.claude/skills/s${i}/SKILL.md`, action: 'staged', tools: [] })).concat([{ path: 'AGENTS.md', action: 'created', tools: [] }]) };
 const put = (pd, name, v) => writeFileSync(join(pd, name), JSON.stringify(v));
 const CLAUDE_TITLE = 'Staged Claude files were not placed';
@@ -392,7 +386,6 @@ test('generate prompt reports staged Claude files as "staged"', () => {
   assert.match(text, /created\|updated\|unchanged\|staged/);
 });
 
-// --- Gate holds the chip's rule: the fresh api.readiness, not the first step's snapshot ---
 const row = (id, status, o = {}) => ({ id, title: o.title || id, scope: o.engine ? 'tool' : 'repository', severity: o.severity || 'warn', status, detail: o.detail || '', fix: o.fix || `fix ${id}`, ...(o.engine ? { engine: o.engine } : {}) });
 const CLEAN_ROWS = [row('git.repo', 'pass'), row('commands.test', 'pass'), row('ignore.heavy-dirs', 'pass'), row('deps.lockfile', 'pass'), row('secrets.tracked-names', 'pass')];
 const fresh = (checks, o = {}) => ({ engines: ['claude', 'gemini'], labels: { claude: 'Claude', gemini: 'Gemini' }, sources: {}, limits: {}, judged: o.judged || ['claude'], report: { checks } });

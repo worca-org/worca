@@ -1,5 +1,3 @@
-// test/shell-lint.test.mjs — the conservative POSIX-sh lint behind the Command field's
-// warnings and validator rule V33. Pure: text in, [{line, code, message}] out.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -130,7 +128,6 @@ test('lintShell: each of the twelve codes lands on its line, and the defects are
       assert.equal(w.message, 'This double quote (") or an earlier one is never closed.');
     } },
     { name: 'a quote left open earlier is reported where the shell sees the last one, and the message says so', run: () => {
-      // Line 2's quote is the one left open; to the shell line 4's closes it and line 5's opens a new one — the one reported.
       const text = "echo ok\necho 'oops\necho fine\necho done'\necho 'x";
       const [w] = lintShell(text);
       assert.deepEqual([w.line, w.code], [5, 'quote-single']);

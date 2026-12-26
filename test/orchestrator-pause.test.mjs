@@ -1,4 +1,3 @@
-// test/orchestrator-pause.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -19,13 +18,9 @@ function gitDir() {
   return dir;
 }
 
-/** Runner that emits a session id, requests pause (deterministically, from inside
- *  the in-flight node), then hangs until the pause-abort lands as AbortError. */
 function pausingProducer(getOrch) {
   return async (ctx) => {
     ctx.onEvent({ type: 'session', sessionId: 'sess-hang' });
-    // Spawn a (synthetic) sub-agent so the pause path's force-close is exercised:
-    // pause SIGTERMs in-flight children, so the record must close as 'stopped'.
     ctx.onEvent({ raw: { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'tu_pause', name: 'Task', input: { description: 'hung child' } }] } } });
     queueMicrotask(() => getOrch().pause());
     return new Promise((_res, rej) => {
@@ -55,17 +50,11 @@ test(`[${engine.id}] pause mid-node -> paused status, resume_point persisted, wo
   const rp = JSON.parse(row.resume_point);
   engine.expectResumePoint(rp, { sessionId: 'sess-hang' });
   assert.equal(rp.workflowId, engine.workflowId);
-  // The EFFECTIVE tool instruction (post graph-build, possibly '' when the build was
-  // skipped/failed) must ride the resume point — resume() must not fall back to the
-  // detect-time tools.instruction and tell agents a graph exists that was never built.
   assert.equal(typeof rp.toolInstruction, 'string', 'effective toolInstruction persisted on the resume point');
 
-  // Worktree must SURVIVE a pause (uncommitted work lives there).
   const wt = JSON.parse(row.branch || '{}').worktreeDir;
   assert.ok(wt && existsSync(wt), 'worktree dir kept while paused');
 
-  // Pause kills in-flight children: the spawned sub-agent record must not stay
-  // 'running' for the whole paused period — the paused endMark force-closes it.
   const sa = orch.state.subAgents.find((s) => s.id === 'tu_pause');
   assert.equal(sa?.status, 'stopped', 'sub-agent record closed as stopped on pause');
   const saRow = getDb().prepare('SELECT status FROM sub_agents WHERE pipeline_id = ? AND id = ?').get(orch.state.id, 'tu_pause');
@@ -75,10 +64,10 @@ test(`[${engine.id}] pause mid-node -> paused status, resume_point persisted, wo
 test(`[${engine.id}] pause is a no-op unless running; double pause safe`, () => {
   const dir = gitDir();
   const orch = engine.create({ projectDir: dir, prompt: 'x', auto: true, claude: { mock: true } });
-  assert.equal(orch.pause(), false); // idle
+  assert.equal(orch.pause(), false);
   orch.state.status = 'running';
-  assert.equal(orch.pause(), true);  // -> pausing
-  assert.equal(orch.pause(), false); // already pausing
+  assert.equal(orch.pause(), true);
+  assert.equal(orch.pause(), false);
 });
 
 test(`[${engine.id}] stop still wins: stopped run is not paused`, async () => {
@@ -108,8 +97,6 @@ test(`[${engine.id}] stop while pausing: stop wins and no resume_point is persis
     projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true },
     runners: {
       producer: async (ctx) => {
-        // Deterministic interleave: pause() flips status to 'pausing' synchronously,
-        // then stop() lands on the pausing run — within the same microtask.
         queueMicrotask(() => {
           pausedFirst = orch.pause() === true && orch.state.status === 'pausing';
           orch.stop();
@@ -128,12 +115,9 @@ test(`[${engine.id}] stop while pausing: stop wins and no resume_point is persis
   assert.equal(res.status, 'stopped');
   assert.equal(orch.state.status, 'stopped');
 
-  // Stopped runs are not resumable: the worktree is torn down, so a leftover
-  // resume_point (assigned by _dispatch before stop won) must never be persisted.
   const row = getDb().prepare('SELECT status, resume_point FROM pipelines WHERE id = ?').get(orch.state.id);
   assert.equal(row.status, 'stopped');
   assert.equal(row.resume_point, null, 'stopped row carries no resume point');
-  // A stopped run also has NULL owner columns (folded from the deleted orchestrator-heartbeat test).
   const cols = getDb().prepare('SELECT owner_pid, owner_host, heartbeat_at FROM pipelines WHERE id = ?').get(orch.state.id);
   assert.equal(cols.owner_pid, null);
   assert.equal(cols.owner_host, null);
@@ -198,10 +182,6 @@ test(`[${engine.id}] a stop mailed once the pause has settled in memory stays pe
 });
 }
 
-// #1659: a stop is final. One that lands after the engine already answered 'paused' (while the pause is still being
-// completed) must not be written over: the run would read paused, sit under Needs you and offer Resume. Completing a
-// pause awaits several times (the persist; for a forced pause also the diff and the task-source write-back), so the
-// stop is placed inside each of them in turn.
 const stopCases = [
   { name: 'before the pause is completed', step: null },
   { name: 'while the paused row is being written', step: '_persist' },
@@ -221,7 +201,6 @@ test(`a stop that lands ${name} wins: the run is stopped, never paused`, async (
   let landed = false;
   const complete = orch._completePaused.bind(orch);
   orch._completePaused = () => {
-    // A forced pause (the error reason) also builds the diff and reports to the task source.
     if (forced) orch.pauseReason = REASON.ERROR;
     if (!step) { landed = true; const done = complete(); orch.stop(); return done; }
     const real = orch[step].bind(orch);
@@ -250,7 +229,6 @@ test(`a stop that lands ${name} wins: the run is stopped, never paused`, async (
 });
 }
 
-// A stop is final on the other two ends too: neither 'done' nor 'error' is written over it (#1659).
 for (const from of ['run', 'resume']) {
 test(`${from}(): a stop during the workspace scan's last step is not written over with done`, async () => {
   const dir = gitDir();
@@ -292,7 +270,6 @@ test(`${from}(): a stop while a failure pauses is not written over with error wh
 });
 }
 
-// An errored run is ended: a Stop (a late mailbox command, Ctrl+C) during its teardown changes nothing (#1659).
 test('a stop after a run has ended in error changes nothing', () => {
   const orch = ENGINES[0].create({ projectDir: gitDir(), prompt: 'x', auto: true, claude: { mock: true } });
   orch.state.status = 'error';
@@ -302,7 +279,6 @@ test('a stop after a run has ended in error changes nothing', () => {
   assert.deepEqual([orch.state.status, statuses, orch.state.lastAction ?? null], ['error', [], null]);
 });
 
-// The same for a stop during a resume's setup: its own 'running' write must not follow the stop (#1493).
 test('a stop during a resume\'s setup is never followed by a running frame', async () => {
   const dir = gitDir();
   let orch;

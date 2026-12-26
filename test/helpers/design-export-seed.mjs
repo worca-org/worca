@@ -1,7 +1,3 @@
-// test/helpers/design-export-seed.mjs
-// Design P6: a finished web design to export (`seedDone`, moved out of test/design-export.test.mjs, which imports it,
-// as does the thumbnail test), and `exportApp`, a bare Express app with only the export route over the real store. It
-// calls no env helper: each test file calls its own (`useTempHome`, `useDesignEnv`) before the first test body runs.
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import express from 'express';
@@ -15,14 +11,6 @@ import { createDesign, updateDesign } from '../../src/core/design/store.mjs';
 export const SHELL = '<!doctype html><html><head><meta charset="utf-8"><!--worca:head--></head><body><!--worca:sections--><!--worca:foot--></body></html>';
 export const PLAN = { v: 1, kind: 'web', title: 'T', canvas: { w: 1440 }, notes: '', sections: [{ id: 'hero', job: 'Hero', brief: 'b', parts: ['html'], estHeight: 100 }] };
 
-/**
- * A web design titled `Ship Radar` whose round has finished: one hero section with a local and a remote image, an
- * accented asset name, `over`'s extra work/ files (`{rel: text}`), `dist/` assembled and `status: 'done'`. `kind:
- * 'document'` makes it a document instead, its plan on an A4 page with a contents list.
- * @param {Record<string, string>} [over]
- * @param {{ kind?: 'web' | 'document' }} [opts]
- * @returns {object} the design row
- */
 export function seedDone(over = {}, { kind = 'web' } = {}) {
   const plan = kind === 'document' ? { ...PLAN, kind, canvas: { w: 794 }, page: 'A4', toc: true, numbered: false } : PLAN;
   const d = createDesign({ kind, title: 'Ship Radar' }, { by: 'local' }); const w = designWorkDir(d.id);
@@ -35,13 +23,6 @@ export function seedDone(over = {}, { kind = 'web' } = {}) {
   return updateDesign(d.id, { status: 'done' });
 }
 
-/**
- * A bare Express app (`express.json()`) with only the export route: the real `design` gate and `designFor`, and one
- * project `p1` in a fresh folder inside `WORCA_HOME`, so the test file's own temp home takes it away. `over` replaces
- * any of `registerDesignExportRoutes`'s options.
- * @param {object} [over]
- * @returns {import('express').Express}
- */
 export function exportApp(over = {}) {
   const home = process.env.WORCA_HOME;
   if (!home) throw new Error('exportApp needs a temp WORCA_HOME');

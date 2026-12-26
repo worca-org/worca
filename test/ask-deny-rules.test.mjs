@@ -1,4 +1,3 @@
-// test/ask-deny-rules.test.mjs — one deny list, one matcher (cascading-settings-design.md D13, §8 test 15).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ASK_DENY_RULES, RUN_READ_DENY_RULES, REQUIREMENTS_READ_DENY_RULES, askDenyGlobs, askPathDenied, globMatcher } from '../src/core/ask/deny-rules.mjs';
@@ -6,12 +5,12 @@ import { ASK_DENY_RULES as SPAWN_RULES, buildAskSpawnOptions } from '../src/core
 
 const HOME = '/Users/zed';
 const W = '/Users/zed/.worca-cc';
-// One denied sample per Read(...) rule: a new rule without a case fails the coverage test below.
 const CASES = [
   ['Read(//**/worca-cc.db*)', `${W}/worca-cc.db-wal`],
   ['Read(//**/worca.db*)', `${W}/worca.db`],
   ['Read(//**/secrets.json)', '/repo/plugins/p/data/secrets.json'],
   ['Read(//**/worca-vault*)', '/srv/worca/worca-vault.enc'],
+  ['Read(//**/chat-marks.key)', '/srv/worca/chat-marks.key'],
   ['Read(//**/.env*)', '/repo/sub/.env.local'],
   ['Read(//**/.worca-cc/settings.json)', `${W}/settings.json`],
   ['Read(//**/.worca-cc/store/**)', `${W}/store/k/run/log.txt`],
@@ -31,7 +30,6 @@ const CASES = [
   ['Read(~/.npmrc)', `${HOME}/.npmrc`],
   ['Read(~/.config/gh/**)', `${HOME}/.config/gh/hosts.yml`],
   ['Read(//proc/**)', '/proc/1/environ'],
-  // The corporate proxy login (an NT hash) wherever it is, Docker secrets under both names, the egress sidecar's data.
   ['Read(//**/proxy-login.json*)', `${W}/proxy-login.json`],
   ['Read(//run/secrets/**)', '/run/secrets/proxy_login'],
   ['Read(//var/run/secrets/**)', '/var/run/secrets/proxy_login'],
@@ -80,6 +78,15 @@ test('globMatcher: case-insensitive matching folds exactly as a regex i flag doe
   }
 });
 
+test('.ENV is denied where the disk ignores case, and is another file where it does not', (t) => {
+  const real = Object.getOwnPropertyDescriptor(process, 'platform');
+  t.after(() => Object.defineProperty(process, 'platform', real));
+  for (const [platform, rule] of [['darwin', 'Read(//**/.env*)'], ['win32', 'Read(//**/.env*)'], ['linux', null]]) {
+    Object.defineProperty(process, 'platform', { ...real, value: platform });
+    assert.equal(askPathDenied('/repo/.ENV', { home: `/home/on-${platform}` }), rule, platform);
+  }
+});
+
 test('globMatcher: a glob the model writes never backtracks — *a*a*… against a long name is instant', () => {
   const name = `/b/${'a'.repeat(60)}`;
   const t0 = Date.now();
@@ -88,15 +95,11 @@ test('globMatcher: a glob the model writes never backtracks — *a*a*… against
   assert.ok(Date.now() - t0 < 500, `took ${Date.now() - t0} ms`);
 });
 
-// Windows: a drive path (C:\…) has no POSIX root, so the `//**/…` rules once matched nothing there and the Copilot /
-// Codex files server read .env and secrets.json under its roots. The same samples, written as Windows paths under a
-// Windows home, must be denied by the same rule, on every platform (the matcher is plain string work).
 const WIN_HOME = String.raw`C:\Users\zed`;
 const win = (p) => (p.startsWith(HOME) ? WIN_HOME + p.slice(HOME.length) : `C:${p}`).replaceAll('/', '\\');
 
 test('Windows drive paths: each rule denies its sample written as a C: path, under a Windows home', () => {
   for (const [rule, path] of CASES) {
-    // POSIX root folders, not folders on every drive.
     if (['Read(//proc/**)', 'Read(//run/secrets/**)', 'Read(//var/run/secrets/**)', 'Read(//worca/egress/**)'].includes(rule)) continue;
     assert.equal(askPathDenied(win(path), { home: WIN_HOME }), rule, win(path));
   }

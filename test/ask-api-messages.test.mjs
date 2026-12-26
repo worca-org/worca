@@ -1,9 +1,7 @@
-// The live turn over WORCA_MOCK: frames to ask-done, 409/grace, 429, stop,
-// attachments, the R-F route-level MOCK_ASK regression, mid-turn replay.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import http from 'node:http';
 import { WebSocket } from 'ws';
@@ -23,8 +21,6 @@ before(async () => {
   homeDir = tmpDir('worca-cc-askmsg-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
-  // settings.json lives under HOME, not WORCA_HOME: the budget tests' cost-limit
-  // setters must never write the developer's real ~/.worca-cc/settings.json.
   prevOsHome = process.env.HOME; prevProfile = process.env.USERPROFILE;
   process.env.HOME = homeDir; process.env.USERPROFILE = homeDir;
   process.env.WORCA_MOCK = '1';
@@ -37,12 +33,8 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   if (srv) {
-    // A RED WS test never reaches ws.close(), and an upgraded socket is NOT
-    // destroyed by closeAllConnections() — server.close()'s callback then never
-    // fires and the file hangs in teardown. Bound the wait so the failures
-    // actually print (pair the red run with --test-force-exit).
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
       new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); }),
@@ -57,9 +49,6 @@ after(async () => {
 });
 
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
-// A conditional GET over node:http: global fetch stamps `cache-control: no-cache`
-// onto any request that carries If-None-Match (Fetch spec: a conditional request
-// gets cache mode "no-store"), and `fresh` then answers 200 by design.
 const condGet = (p, headers) => new Promise((res, rej) => {
   http.get(`${base}${p}`, { headers }, (r) => { r.resume(); r.on('end', () => res(r.statusCode)); }).on('error', rej);
 });
@@ -69,7 +58,7 @@ const snapshot = async (id) => (await fetch(`${base}/api/ask/threads/${id}`)).js
 function openWs(query = '') {
   const ws = new WebSocket(`${wsBase}${query}`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const opened = new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   return { ws, msgs, opened };
 }
@@ -84,12 +73,6 @@ function waitFor(pred, timeoutMs = 8000) {
     })();
   });
 }
-// JOB frames only. The §17 contract splits ask-* into buffered job frames (they
-// carry the per-job `seq`) and out-of-turn frames (ask-message / ask-title /
-// ask-run-status — no seq, upserted by their own key). The user echo is an
-// out-of-turn ask-message broadcast BEFORE the turn starts, so a bare
-// type.startsWith('ask-') filter would put it at index 0 and break every
-// ordering and seq-monotonic assertion below.
 const framesFor = (msgs, threadId) => msgs.filter((m) => m.threadId === threadId
   && typeof m.type === 'string' && m.type.startsWith('ask-') && typeof m.seq === 'number');
 
@@ -108,7 +91,6 @@ test('run 4 D19: a first message led by the Shaper lead is titled from what was 
   await opened;
   const r = await post(`/api/ask/threads/${t.id}/messages`, { text: `${INTENT_LEADS.shape}\n\nUploads fail on large files`, ...MODEL });
   assert.equal(r.status, 202);
-  // Under WORCA_MOCK the generated title is refused, so the deterministic fallback is the title.
   const titled = await waitFor(() => msgs.find((m) => m.type === 'ask-title' && m.threadId === t.id));
   assert.equal(titled.title, 'Uploads fail on large files');
   ws.close();
@@ -120,7 +102,6 @@ test('a chat whose title call gives nothing is named by the first five words of 
   await opened;
   const r = await post(`/api/ask/threads/${t.id}/messages`, { text: 'Uploads fail on large files when the network is slow', ...MODEL });
   assert.equal(r.status, 202);
-  // Under WORCA_MOCK the generated title is refused, so the deterministic fallback is the title.
   const titled = await waitFor(() => msgs.find((m) => m.type === 'ask-title' && m.threadId === t.id));
   assert.equal(titled.title, 'Uploads fail on large files');
   ws.close();
@@ -134,13 +115,6 @@ test('a full mock turn: 202, stamped frames to ask-done, persistence, session, t
   assert.equal(r.status, 202);
   const { userMessageId, assistantMessageId } = await r.json();
   assert.match(userMessageId, /^askm_[0-9a-f]{8}$/);
-  // §7.4: NOTHING is stamped before the 202 — the row stays untitled (the header
-  // reads "Ask Worca") until the D13 background title lands. That call runs
-  // CONCURRENTLY with the turn, so by the time this GET is answered the row may
-  // already carry the announced title (under WORCA_MOCK the deterministic
-  // fallback, which for a short prompt is the prompt). The frame is
-  // written to the socket before the DB read below can be answered, but it is
-  // parsed on a different socket — so WAIT for it rather than peeking at msgs.
   const early = (await snapshot(t.id)).thread.title;
   if (early !== null) {
     const announced = await waitFor(() => msgs.find((m) => m.type === 'ask-title' && m.threadId === t.id));
@@ -167,8 +141,6 @@ test('a full mock turn: 202, stamped frames to ask-done, persistence, session, t
   assert.equal(asst.text, '[mock] hi there', 'the mock echoes the USER text — the context header was stripped');
   assert.equal(snap.thread.sessionId, 'mock-session-ask-1');
   assert.equal(snap.inFlight, null);
-  // D13: the background title call titles the still-untitled thread and
-  // announces it out-of-turn (under WORCA_MOCK the mock marker is refused, so the title is the deterministic fallback).
   const titled = await waitFor(() => msgs.find((m) => m.type === 'ask-title' && m.threadId === t.id));
   assert.ok(typeof titled.title === 'string' && titled.title, 'ask-title carries the new title');
   assert.equal((await snapshot(t.id)).thread.title, titled.title, 'the announced title is the stored one');
@@ -227,18 +199,41 @@ test('mid-turn reconnect: ?threadId= replay and {type:subscribe,threadId} both d
   const c = openWs();
   await c.opened;
   c.ws.send(JSON.stringify({ type: 'subscribe', threadId: t.id }));
-  // Live frames are broadcast to EVERY socket, so a frame the turn emits between
-  // c opening and its subscribe being handled can land BEFORE the replay (seen on
-  // a loaded Windows VM: first frame seq 4). The contract is that the replay
-  // delivers the whole stamped prefix — the client dedupes by seq (§6.6) — not
-  // that it precedes every live frame. So wait for seq 1 itself, then check the
-  // prefix is complete and contiguous.
+  // Why: On a slow machine live frames arrive before the replay: do not check the order of arrival.
   await waitFor(() => framesFor(c.msgs, t.id).some((f) => f.seq === 1));
   const cSeqs = [...new Set(framesFor(c.msgs, t.id).map((f) => f.seq))].sort((x, y) => x - y);
   assert.deepEqual(cSeqs.slice(0, 3), [1, 2, 3], 'in-band subscribe replays from the start');
   release();
   await waitFor(() => framesFor(a.msgs, t.id).some((f) => f.type === 'ask-done'));
   a.ws.close(); b.ws.close(); c.ws.close();
+});
+
+test('two messages sent to one chat at the same moment start one reply: the other is refused', async () => {
+  const thread = await newThread();
+  const send = (text) => mod._testing.startAskTurn({ threadId: thread.id, thread, ctx: {}, ...MODEL, text });
+  const [first, second] = await Promise.all([send('one'), send('two')]);
+  assert.deepEqual([first.ok, second.ok, second.status, second.error], [true, false, 409, 'turn in flight']);
+  const snap = await settled(thread.id);
+  assert.deepEqual(snap.messages.map((m) => m.role), ['user', 'assistant']);
+});
+
+test('the origin of a message is noted before anyone hears of the message', async () => {
+  const thread = await newThread();
+  const heard = [];
+  let noted = null;
+  mod._testing.askBus.once(thread.id, (frame) => heard.push([frame.type, frame.message.id === noted]));
+  await mod._testing.startAskTurn({ threadId: thread.id, thread, ctx: {}, ...MODEL, text: 'from Slack', onUserRow: (row) => { noted = row.id; } });
+  assert.deepEqual(heard, [['ask-message', true]]);
+  await settled(thread.id);
+});
+
+test('a reply whose preparation fails reads as failed, not as still being written, and the chat is free again', async (t) => {
+  const thread = await newThread();
+  const broken = t.mock.method(mod._testing.ctx, 'resolveAskContext', async () => { throw new Error('no context'); });
+  assert.equal((await post(`/api/ask/threads/${thread.id}/messages`, { text: 'hello', ...MODEL })).status, 500);
+  broken.mock.restore();
+  const snap = await snapshot(thread.id);
+  assert.deepEqual([snap.messages.at(-1).role, snap.messages.at(-1).status, snap.inFlight], ['assistant', 'error', null]);
 });
 
 test('429 at three global running turns', async (tc) => {
@@ -295,7 +290,7 @@ test('R-F route regression: a chat message "MOCK_ASK: <path>" writes NOTHING —
   const r = await post(`/api/ask/threads/${t.id}/messages`, { text: `MOCK_ASK: ${probe}`, ...MODEL });
   assert.equal(r.status, 202);
   await waitFor(() => framesFor(msgs, t.id).some((f) => f.type === 'ask-done'));
-  await new Promise((res) => setTimeout(res, 400)); // the fire-and-forget title call (dontAsk, Task 2) settles
+  await new Promise((res) => setTimeout(res, 400));
   assert.ok(!existsSync(probe), 'neither the turn nor the title call reached the legacy MOCK_ASK write arm');
   ws.close();
 });
@@ -324,8 +319,6 @@ test('attachments: stored + block on the user message; caps enforced', async () 
   const before = (await snapshot(t2.id)).thread;
   assert.equal((await send([{ name: 'big.md', dataBase64: Buffer.alloc(100 * 1024 * 1024 + 1, 97).toString('base64') }])).status, 413);
   assert.equal((await send(Array.from({ length: 9 }, (_, i) => ({ name: `f${i}.md`, dataBase64: b64('x') })))).status, 400);
-  // Every check precedes the FIRST write (all-or-nothing): a rejected message
-  // must leave the thread untouched — no context/model/title write, no rows.
   const after2 = await snapshot(t2.id);
   assert.equal(after2.thread.title, before.title, 'no deterministic title on a rejected message');
   assert.deepEqual(after2.thread.context, before.context, 'context not stored on a rejected message');
@@ -336,6 +329,21 @@ test('attachments: stored + block on the user message; caps enforced', async () 
 });
 
 const b64 = (x) => Buffer.from(x).toString('base64');
+test('a file sent to a chat whose files folder is a link: 409 with the reason, and nothing is stored', { skip: process.platform === 'win32' && 'links' }, async () => {
+  const { attachmentsDir } = await import('../src/core/ask/store.mjs');
+  const t = await newThread();
+  const away = tmpDir('worca-ask-att-away-');
+  mkdirSync(join(attachmentsDir(t.id), '..'), { recursive: true });
+  symlinkSync(away, attachmentsDir(t.id), 'dir');
+  const r = await post(`/api/ask/threads/${t.id}/messages`, { text: 'look', ...MODEL, attachments: [{ name: 'n.md', dataBase64: b64('secret') }] });
+  assert.equal(r.status, 409);
+  assert.match((await r.json()).error, /was replaced by a link, so nothing was saved or read there; start a new chat/);
+  const snap = await snapshot(t.id);
+  assert.deepEqual([snap.messages, snap.attachments, readdirSync(away)], [[], [], []]);
+  rmSync(attachmentsDir(t.id));
+  assert.equal((await post(`/api/ask/threads/${t.id}/messages`, { text: 'look', ...MODEL, attachments: [{ name: 'n.md', dataBase64: b64('mine') }] })).status, 202, 'the chat is free again');
+});
+
 test('an empty file is accepted: stored as a 0-byte text/plain attachment, listed on the message with bytes 0, downloads with an empty body', async () => {
   const t = await newThread();
   const { ws, msgs, opened } = openWs(`?threadId=${t.id}`);
@@ -410,7 +418,6 @@ test('HTML attachments: .html / .htm accepted as TEXT, stored as .txt, served ba
   await waitFor(() => framesFor(msgs, t.id).some((f) => f.type === 'ask-done'));
   const pageId = okBody.attachments[0].id;
   assert.ok(existsSync(join(homeDir, '.worca-cc', 'ask', t.id, 'att', `${pageId}.txt`)), 'the body lands as <id>.txt like every text kind');
-  // Security invariant: HTML is NEVER served as HTML from the worca origin.
   const dl = await fetch(`${base}/api/ask/threads/${t.id}/attachments/${pageId}`);
   assert.equal(dl.status, 200);
   assert.equal(dl.headers.get('content-type'), 'text/plain; charset=utf-8');
@@ -440,8 +447,6 @@ test('binary attachments (#398): png + pdf stored with kind/mime, served with th
     ],
   });
   assert.equal(ok.status, 202);
-  // the 202 carries the store-minted rows: the sender's echo keys its thumbnail
-  // and thread budget off them without waiting for a broadcast it may have missed
   const okBody = await ok.json();
   assert.deepEqual(okBody.attachments.map((a) => [a.name, a.kind, a.mime, a.bytes]),
     [['shot.png', 'image', 'image/png', png.length], ['spec.pdf', 'binary', 'application/pdf', pdf.length]]);
@@ -458,19 +463,14 @@ test('binary attachments (#398): png + pdf stored with kind/mime, served with th
   const user = snap.messages.find((m) => m.role === 'user');
   assert.ok(user.blocks.some((b) => b.kind === 'attachment' && b.name === 'shot.png' && b.attKind === 'image' && b.mime === 'image/png'),
     'the message block carries attKind/mime for the UI thumbnail');
-  // body on disk under the row id with the mime extension, never the user name
-  // (worcaHome() is <WORCA_HOME>/.worca-cc)
   assert.ok(existsSync(join(homeDir, '.worca-cc', 'ask', t.id, 'att', `${rows['shot.png'].id}.png`)));
   assert.ok(existsSync(join(homeDir, '.worca-cc', 'ask', t.id, 'att', `${rows['spec.pdf'].id}.pdf`)));
-  // the download route serves the REAL mime and the exact bytes
   const dl = await fetch(`${base}/api/ask/threads/${t.id}/attachments/${rows['shot.png'].id}`);
   assert.equal(dl.status, 200);
   assert.match(dl.headers.get('content-type'), /^image\/png/);
   assert.equal(dl.headers.get('x-content-type-options'), 'nosniff');
   assert.deepEqual(Buffer.from(await dl.arrayBuffer()), png, 'bytes round-trip unmangled');
   assert.equal(dl.headers.get('content-disposition'), 'inline');
-  // a body is immutable under its id: cached for a year, revalidated by a stat
-  // ETag (never a per-request sha1 of the whole file)
   assert.equal(dl.headers.get('cache-control'), 'private, max-age=31536000, immutable');
   assert.ok(dl.headers.get('etag'), 'an ETag is served');
   assert.ok(dl.headers.get('last-modified'), 'Last-Modified is served');
@@ -479,16 +479,26 @@ test('binary attachments (#398): png + pdf stored with kind/mime, served with th
   const dlPdf = await fetch(`${base}/api/ask/threads/${t.id}/attachments/${rows['spec.pdf'].id}`);
   assert.match(dlPdf.headers.get('content-type'), /^application\/pdf/);
   assert.equal((await fetch(`${base}/api/ask/threads/${t.id}/attachments/att_ffffffff`)).status, 404);
+  if (process.platform !== 'win32') {
+    const att = join(homeDir, '.worca-cc', 'ask', t.id, 'att');
+    const file = `${rows['shot.png'].id}.png`;
+    const away = join(homeDir, 'private');
+    mkdirSync(away);
+    writeFileSync(join(away, file), 'private');
+    for (const [at, target] of [[join(att, file), join(away, file)], [att, away]]) {
+      renameSync(at, `${at}.kept`);
+      symlinkSync(target, at);
+      try { assert.equal((await fetch(`${base}/api/ask/threads/${t.id}/attachments/${rows['shot.png'].id}`)).status, 404, at); }
+      finally { rmSync(at); renameSync(`${at}.kept`, at); }
+    }
+    assert.equal((await fetch(`${base}/api/ask/threads/${t.id}/attachments/${rows['shot.png'].id}`)).status, 200);
+  }
 
-  // refusals, all before any write (the all-or-nothing shape of the text test)
   const t2 = await newThread();
   const send = (atts) => post(`/api/ask/threads/${t2.id}/messages`, { text: 'x', ...MODEL, attachments: atts });
   const big = await send([{ name: 'big.png', dataBase64: Buffer.alloc(100 * 1024 * 1024 + 1).toString('base64') }]);
   assert.equal(big.status, 413);
   assert.match((await big.json()).error, /attachment over 104857600 bytes: big\.png/, 'the route, not the parser, answered');
-  // The ~134 MB JSON window belongs to THIS route only: two in-cap images one
-  // byte over the 100 MB message total (~133 MB of base64) reach the route's own
-  // per-message 413 …
   const fill = (n) => Buffer.concat([png, Buffer.alloc(n - png.length)]).toString('base64');
   const twoBig = await send([
     { name: 'a.png', dataBase64: fill(50 * 1024 * 1024) },
@@ -496,13 +506,9 @@ test('binary attachments (#398): png + pdf stored with kind/mime, served with th
   ]);
   assert.equal(twoBig.status, 413);
   assert.match((await twoBig.json()).error, /attachments over 104857600 bytes per message/, 'the route, not the parser, answered');
-  // … while the sibling routes keep the app-wide 8mb parser (a 9 MB PATCH dies
-  // in body-parser, never reaching the handler's string-field read)
   const fat = await fetch(`${base}/api/ask/threads/${t2.id}`, { method: 'PATCH', headers: JSONH, body: JSON.stringify({ title: 'x'.repeat(9 * 1024 * 1024) }) });
   assert.equal(fat.status, 413);
   assert.equal((await snapshot(t2.id)).thread.title, null, 'the fat PATCH changed nothing');
-  // /api/run shares the window: the run card's extras (up to one message's 100 MB) pass the parser
-  // and reach the handler, whose own validation answers this target-less body
   const fatRun = await post('/api/run', { extras: [{ name: 'big.pdf', dataBase64: Buffer.alloc(100 * 1024 * 1024).toString('base64') }] });
   assert.notEqual(fatRun.status, 413, 'a 100 MB run extra is not refused by the body parser');
   const after2 = await snapshot(t2.id);
@@ -518,7 +524,7 @@ test('M1: a title given at thread creation is NEVER replaced by the background t
   await opened;
   await post(`/api/ask/threads/${t.id}/messages`, { text: 'hello named', ...MODEL });
   await waitFor(() => framesFor(msgs, t.id).some((f) => f.type === 'ask-done'));
-  await new Promise((res) => setTimeout(res, 400)); // give a (wrong) title call time to land
+  await new Promise((res) => setTimeout(res, 400));
   assert.ok(!msgs.some((m) => m.type === 'ask-title' && m.threadId === t.id),
     'no ask-title frame: the haiku call is not even fired for a user-named thread');
   assert.equal((await snapshot(t.id)).thread.title, 'Named By Hand');
@@ -527,13 +533,6 @@ test('M1: a title given at thread creation is NEVER replaced by the background t
 
 test('M2: a reserved slot (ids still null) holds the 409 yet stays invisible to hello and GET', async () => {
   const t = await newThread();
-  // The exact entry the message route reserves BEFORE its first write. Two
-  // concurrent POSTs cannot pin this: every await between the top 409 check and
-  // the reservation (validateModelEffort -> composeCatalog, askBuildCatalog ->
-  // three synchronous better-sqlite3 reads, resolveAskContext) resolves in
-  // microtasks, so a second request never enters the route mid-window
-  // (empirically instrumented — a Promise.all race test passes on the UNFIXED
-  // code and pins nothing).
   mod._testing.askJobs.set(t.id, {
     turn: null, messageId: null, userMessageId: null,
     events: [], seq: 0, status: 'running',
@@ -571,9 +570,6 @@ test('MOCK_FAIL surfaces as ask-error with the runner message; the thread stays 
   ws.close();
 });
 
-// Review of PR #376: Ask spend counts toward totalCostLimitUsd (pipelines get
-// 403'd / paused by it) but the message route never consulted budgetStatus(),
-// so chat kept spending past the cap it filled.
 test('POST /messages is 403 while the total cost window is spent — chat stops at the cap it helps fill', async () => {
   const { setTotalCostLimitUsd } = await import('../src/core/settings.mjs');
   const { recordAskCostDelta, budgetStatus } = await import('../src/core/cost-budget.mjs');
@@ -594,8 +590,6 @@ test('POST /messages is 403 while the total cost window is spent — chat stops 
   }
 });
 
-// Workflows view: the composer chat takes attachments through the SAME route path as an Ask chat — stored, the small
-// text ones inlined into the turn prompt, the rest listed on the [worca context] attachments: line for read_attachment.
 const turnOf = async (threadId) => {
   for (let i = 0; i < 500 && !mod._testing.askJobs.get(threadId)?.turn; i++) await new Promise((r) => setTimeout(r, 10));
   return mod._testing.askJobs.get(threadId).turn;
@@ -627,7 +621,6 @@ test('a composer chat (Workflows view) takes attachments as an Ask chat does: st
   assert.doesNotMatch(turn.prompt, /attachments: [^\n]*spec\.md/, 'an inlined file is not listed again');
   await waitFor(() => framesFor(msgs, thread.id).some((f) => f.type === 'ask-done'));
   const snap = await snapshot(thread.id);
-  // The ledger orders rows by created_at, then id: two files stored in one millisecond come back in random-id order.
   assert.deepEqual(snap.attachments.map((a) => a.name).sort(), ['flow.png', 'spec.md']);
   const user = snap.messages.find((m) => m.role === 'user');
   assert.ok(user.blocks.some((b) => b.kind === 'attachment' && b.id === flow.id && b.attKind === 'image'));
@@ -635,7 +628,6 @@ test('a composer chat (Workflows view) takes attachments as an Ask chat does: st
   ws.close();
 });
 
-// Ask worca beside the page (Task 2): the page a message was sent from rides its user row as a `where` block.
 const settled = async (id) => {
   for (let i = 0; i < 600; i++) { const s = await snapshot(id); if (!s.inFlight) return s; await new Promise((r) => setTimeout(r, 15)); }
   throw new Error('the turn never settled');
@@ -676,7 +668,6 @@ test('an attachment keeps the where block in front of the attachment blocks', as
   assert.deepEqual(blocks[0], { kind: 'where', label: 'Projects', icon: 'project' });
 });
 
-// ---- a voice merge replaces the fragment turn (POST /messages { supersedes }, docs/speech.md) ----
 const sendSettled = async (id, body) => {
   const r = await post(`/api/ask/threads/${id}/messages`, { ...MODEL, ...body });
   assert.equal(r.status, 202, await r.clone().text());
@@ -750,8 +741,8 @@ test('the write\'s in-tx re-check refuses: 409 supersede-refused, the thread row
   const frag = await sendSettled(t.id, { text: 'Start a run for' });
   store.setMessageBlocks(frag.assistantMessageId, [{ kind: 'card', id: 'card_0000aa02', state: 'proposed', card: { type: 'run' } }]);
   const before = await snapshot(t.id);
-  await new Promise((r) => setTimeout(r, 5));                       // a thread write would move updatedAt
-  mod._testing.setSupersedePrecheck(() => null);                    // the pre-check says yes; only the tx refuses
+  await new Promise((r) => setTimeout(r, 5));
+  mod._testing.setSupersedePrecheck(() => null);
   try {
     const r = await post(`/api/ask/threads/${t.id}/messages`, { text: 'Start a run for the api project', ...MODEL, context: { view: 'projects', pinned: false }, supersedes: frag.userMessageId });
     assert.equal(r.status, 409);
@@ -812,7 +803,6 @@ test('supersedes with an issue link that would switch a No-project chat: 409 sup
   const before = await snapshot(t.id);
   const r = await post(`/api/ask/threads/${t.id}/messages`, { text: 'Please fix https://github.com/Acme/Shop/issues/12.', ...MODEL, context: NOPROJ, supersedes: frag.userMessageId });
   assert.equal(r.status, 409);
-  // This exact reason proves the link matched the project: the refusal is the scope one, not the store's.
   assert.deepEqual(await r.json(), { error: 'the earlier message cannot be replaced: the chat scope changed', code: 'supersede-refused' });
   const after = await snapshot(t.id);
   assert.deepEqual(after.thread.context, before.thread.context, 'the link did not switch the chat');
@@ -848,7 +838,6 @@ test('an image sent to a model stored without vision: the reply opens with a not
     await opened;
     const r = await post(`/api/ask/threads/${t.id}/messages`, { text: 'look', model, effort: 'high', attachments });
     assert.equal(r.status, 202);
-    // the stored upstream has no key here, so the turn ends in ask-error: the notice must already be on the reply
     await waitFor(() => framesFor(msgs, t.id).some((f) => f.type === 'ask-done' || f.type === 'ask-error'));
     ws.close();
     const asst = (await snapshot(t.id)).messages.find((m) => m.role === 'assistant');

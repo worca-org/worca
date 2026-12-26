@@ -1,10 +1,3 @@
-// ui/public/run-setup-overlay.mjs — the run setup overlay of the Requirements page (FEAT-9): before a feature starts a run
-// on a saved workflow, the person applies a saved run preset and changes each agent's model and effort and each loop's
-// cycle budget — for this run only. The result is the run's per-run `overlay` (POST /api/run); nothing here writes the
-// project's config or a preset. New Run's own rows live in app.js; this module presents the same controls over the same
-// pure helpers (node-tunables, loop-rows, run-presets-picker), and each agent's model is the columns picker's trigger
-// (models/model-columns.mjs: harness › provider › model), so a step can run on another harness than the run's.
-// Names are set with textContent only.
 import { buildNodeConfigRows } from './node-tunables.mjs';
 import { buildFeedbackRows } from './loop-rows.mjs';
 import { configWithPreset, presetMenuGroups } from './run-presets-picker.mjs';
@@ -12,7 +5,9 @@ import { modelTrigger, columnsValue } from './models/model-columns.mjs';
 import { effortsOn, pickEffortsOn } from '../../src/shared/connections.mjs';
 import { portsFnFor } from '../../src/shared/graph/ports.mjs';
 import { indexByKey } from '../../src/shared/graph/agent-meta.mjs';
+import { capabilitiesOf } from '../../src/shared/workflow-capabilities.mjs';
 import { setRunButton } from './icons.mjs';
+import { jsonFetch } from './http.mjs';
 
 export const LOAD_FAILED_TEXT = "Could not load this workflow's settings.";
 export const PRESETS_UNAVAILABLE_TEXT = 'Saved presets are unavailable.';
@@ -23,13 +18,11 @@ export const NOTE_LABEL = 'Note for this run (optional)';
 export const CHECKING_TEXT = 'Checking your note…';
 export const CONFLICT_TITLE = 'Your note may conflict with the spec';
 export const RUN_IN_PROGRESS_TEXT = 'This feature already has a run in progress.';
-export const NOTE_MAX_LENGTH = 2000;   // NOTE_MAX (src/core/requirements/note-check.mjs)
-export const AUTO_WORKFLOW_ID = 'wf_auto';
+export const NOTE_MAX_LENGTH = 2000;
 export const MIN_CYCLES = 1;
-export const MAX_CYCLES = 100;   // OVERLAY_MAX_CYCLES (src/core/run-overlay.mjs)
+export const MAX_CYCLES = 100;
 const PRESET_TOGGLES = ['fanOut', 'askQuestions', 'subagentModel', 'roles'];
 
-/** The presets the overlay lists: those saved for `workflowId`, and visible to the scope (any project, or this one). */
 export function presetsFor(presets, workflowId, scopeRef) {
   return (Array.isArray(presets) ? presets : []).filter((p) => {
     if (!p || !p.setup || p.setup.workflowId !== workflowId) return false;
@@ -38,15 +31,6 @@ export function presetsFor(presets, workflowId, scopeRef) {
   });
 }
 
-/**
- * The run's overlay from what the overlay shows: every agent row with a model sends `{ model, effort }`, plus `engine` when the
- * row's pick names a harness (exact whatever the
- * project config holds when the run starts), carrying its toggles and role picks from the applied preset's overlay verbatim;
- * every editable loop row sends `{ maxCycles }`. Nothing to send → null. Pure.
- * @param {Array<{nodeId:string, model?:string, effort?:string, engine?:string}>} shownRows
- * @param {Array<{fbId:string, maxCycles:number, editable?:boolean}>} shownLoops
- * @param {{nodes?:object}|null} presetOverlay
- */
 export function computeOverlay(shownRows, shownLoops, presetOverlay = null) {
   const nodes = {};
   for (const r of Array.isArray(shownRows) ? shownRows : []) {
@@ -66,23 +50,17 @@ export function computeOverlay(shownRows, shownLoops, presetOverlay = null) {
   return Object.keys(overlay).length ? overlay : null;
 }
 
-async function getJson(fetchFn, url) {
-  const res = await fetchFn(url);
-  const data = await res.json().catch(() => null);
-  if (!res.ok) throw Object.assign(new Error((data && data.error) || `HTTP ${res.status}`), { status: res.status });
-  return data;
-}
+const getJson = (fetchFn, url) => jsonFetch('GET', url, null, { fetch: fetchFn });
 const withDir = (path, projectDir) => (projectDir ? `${path}?projectDir=${encodeURIComponent(projectDir)}` : path);
 
-/** The overlay's loads over `fetch`; tests inject their own. */
 export function defaultFetchers(fetchFn = (...a) => globalThis.fetch(...a)) {
   return {
-    workflow: async (id) => { const d = await getJson(fetchFn, `/api/workflows/${encodeURIComponent(id)}`); return (d && d.workflow) || d; },
-    agents: async () => { const d = await getJson(fetchFn, '/api/agents?all=1'); return Array.isArray(d) ? d : (d && d.agents) || []; },
-    scripts: async () => { const d = await getJson(fetchFn, '/api/scripts'); return (d && d.scripts) || []; },
+    workflow: async (id) => { const d = await getJson(fetchFn, `/api/workflows/${encodeURIComponent(id)}`); return d.workflow || d; },
+    agents: async () => { const d = await getJson(fetchFn, '/api/agents?all=1'); return Array.isArray(d) ? d : d.agents || []; },
+    scripts: async () => { const d = await getJson(fetchFn, '/api/scripts'); return d.scripts || []; },
     config: (projectDir) => getJson(fetchFn, withDir('/api/config', projectDir)),
     runDefaults: (projectDir) => getJson(fetchFn, withDir('/api/run-defaults', projectDir)),
-    presets: async () => { const d = await getJson(fetchFn, '/api/presets'); return (d && d.presets) || []; },
+    presets: async () => { const d = await getJson(fetchFn, '/api/presets'); return d.presets || []; },
   };
 }
 
@@ -101,32 +79,22 @@ function h(doc, tag, attrs = {}, ...kids) {
 const validCycles = (n) => Number.isInteger(n) && n >= MIN_CYCLES && n <= MAX_CYCLES;
 const catalogEntry = (models, id) => (id ? (models || []).find((m) => m && String(m.id).toLowerCase() === String(id).toLowerCase()) || null : null);
 
-/**
- * Open the overlay on `modal` (an adapter over the page's own modal: open(card, { trigger, first, canClose, onClose }),
- * close(restore); `onClose` runs however the modal closes). `onConfirm(overlay)` resolves `{ error? }`: an error stays in the
- * overlay, anything else ends it (the caller navigates). Cancel and Escape call `onCancel()` and send nothing.
- * Options: `note` adds an empty, never-stored note box; `checkNote(note, signal)` → `{ conflicts:[{quote,why}] }` (or `{ skipped }`,
- * or a throw: both start the run) is asked before Start when the note is not blank, and a conflict offers Edit note / Start anyway
- * (`onConfirm(overlay, { note, noteOverrides })`); `copy` overrides `{ title, otherWorkflowText }`. `workflowId === 'wf_auto'` shows the
- * note and Start only, and confirms with a null overlay. `engines` is the model picker's readiness getter (app.js's
- * readyEngineRows: (onLoad) => rows | null). @returns {{ close():void }}
- */
 export function openRunSetupOverlay({ modal, workflowId, workflowName, projectDir = null, scopeRef, fetchers = null, trigger = null,
   onConfirm, onCancel, document: docArg = null, note: withNote = false, checkNote = null, copy = null, engines = () => null }) {
-  const auto = workflowId === AUTO_WORKFLOW_ID;
+  const { decidesTopology: auto, takesRoleSteps } = capabilitiesOf(workflowId);
   const showNote = auto || !!withNote;
   const doc = docArg || globalThis.document;
   const load = fetchers || defaultFetchers();
   let gen = 0;
   let closed = false;
   let busy = false;
-  let sending = false;     // a confirm is in flight (the caller's POST)
-  let verdict = null;      // { note, conflicts } of the last completed check
-  let checking = null;     // the AbortController of a note check in flight
-  let data = null;         // { workflow, registry, scripts, portsFn, config, models, engine, slotDefaults, presets|null }
+  let sending = false;
+  let verdict = null;
+  let checking = null;
+  let data = null;
   let presetId = '';
-  let shown = [];          // [{ nodeId, label, model, effort, engine }] — the rows as edited
-  let loops = [];          // [{ fbId, label, maxCycles (null while the input holds no valid number), editable }]
+  let shown = [];
+  let loops = [];
 
   const workflowLabel = h(doc, 'b', { 'data-ui': 'runsetup-workflow', text: workflowName || workflowId });
   const title = h(doc, 'h2', { id: 'req-runsetup-title', text: (copy && copy.title) || (auto ? 'Start this run' : 'Set up this run') });
@@ -159,19 +127,16 @@ export function openRunSetupOverlay({ modal, workflowId, workflowName, projectDi
   }
   const handle = { close() { if (dispose()) modal.close(false); } };
 
-  /** The rows and loops for the applied preset (or none), derived from the project's config as New Run does. */
   function derive() {
     const preset = appliedPreset();
     const cfg = preset ? configWithPreset(data.config, workflowId, preset.setup) : (data.config || {});
     const wfCfg = (cfg.workflows && cfg.workflows[workflowId]) || { nodes: {}, feedbacks: {} };
     const rows = buildNodeConfigRows(data.workflow, data.registry, wfCfg, {
       models: data.models, engine: data.engine, slotDefaults: data.slotDefaults, portsFn: data.portsFn,
-      ...(workflowId === 'wf_default' ? { legacySteps: cfg.steps || {} } : {}),
+      ...(takesRoleSteps ? { legacySteps: cfg.steps || {} } : {}),
     });
-    // A preset's model without an effort means that model's default effort, not the project's saved effort for the node.
     const presetNodes = (preset && preset.setup && preset.setup.overlay && preset.setup.overlay.nodes) || {};
     const defaultEffort = (nodeId) => Object.hasOwn(presetNodes, nodeId) && presetNodes[nodeId].model && !presetNodes[nodeId].effort;
-    // A row's pick keeps the harness it names (`engine`, '' = the run's), changed in the picker and sent back with it.
     shown = rows.map((r) => ({ nodeId: r.nodeId, label: r.label, model: r.model || '', effort: defaultEffort(r.nodeId) ? '' : r.effort || '',
       engine: r.engine || '' }));
     const v2 = data.workflow.version === 2;
@@ -179,8 +144,6 @@ export function openRunSetupOverlay({ modal, workflowId, workflowName, projectDi
       .map((l) => ({ fbId: l.fbId, label: l.label, shownValue: String(l.maxCycles), maxCycles: validCycles(l.maxCycles) ? l.maxCycles : null, editable: v2 }));
   }
 
-  /** The efforts a model offers where it runs: a pick that names a harness takes that harness's (pickEffortsOn), a soft
-   *  one the run's. */
   const effortsFor = (entry, engine) => (engine ? pickEffortsOn(entry, engine) : effortsOn(entry, data.engine));
 
   function effortSelect(row) {
@@ -201,7 +164,6 @@ export function openRunSetupOverlay({ modal, workflowId, workflowName, projectDi
     if (row.model && !catalogEntry(data.models, row.model)) model.setAttribute('aria-invalid', 'true');
     let effortWrap = h(doc, 'div', { class: 'select-wrap' }, effortSelect(row));
     const setRow = (patch) => { shown = shown.map((r) => (r.nodeId === row.nodeId ? { ...r, ...patch } : r)); return shown.find((r) => r.nodeId === row.nodeId); };
-    // A pick sets the row's model and harness; its effort stays when the picked model offers it on that harness.
     model.addEventListener('change', () => {
       model.removeAttribute('aria-invalid');
       const engine = model.dataset.engine || '';
@@ -224,7 +186,6 @@ export function openRunSetupOverlay({ modal, workflowId, workflowName, projectDi
       return h(doc, 'div', { class: 'req-runsetup-loop readonly', 'data-fb-id': loop.fbId },
         h(doc, 'span', { class: 'req-runsetup-name', text: loop.label }), h(doc, 'span', { class: 'hint', text: `${loop.shownValue} cycles` }));
     }
-    // a derived value the run would refuse (over the cap) is shown as it is, flagged, and holds Confirm until it is edited
     const input = h(doc, 'input', { type: 'number', min: String(MIN_CYCLES), max: String(MAX_CYCLES), step: '1', value: loop.shownValue,
       class: 'req-runsetup-cycles', 'data-fb-id': loop.fbId, 'aria-label': `Cycles for ${loop.label}`, 'aria-invalid': loop.maxCycles == null ? 'true' : null });
     input.addEventListener('input', () => {
@@ -287,15 +248,14 @@ export function openRunSetupOverlay({ modal, workflowId, workflowName, projectDi
         config: (cfg && cfg.config) || {}, models: (cfg && Array.isArray(cfg.models) ? cfg.models : []), engine,
         slotDefaults: (defaults && defaults.steps && defaults.steps[engine]) || null, presets };
       if (!workflowName && typeof workflow.name === 'string' && workflow.name) workflowLabel.textContent = workflow.name;
-      derive();
-      paint();
+      const draw = () => { derive(); paint(); };
+      if (opened?.refill) opened.refill(draw); else draw();
     } catch {
       if (mine !== gen) return;
       showLoadFailure();
     }
   }
 
-  /** Disable the note box and every setup control while a start is under way, so what is sent is what the person last saw. */
   function lockForm(on) {
     if (noteInput) noteInput.disabled = on;
     for (const c of body.querySelectorAll('select, input, button.mdl-pick')) {
@@ -304,8 +264,6 @@ export function openRunSetupOverlay({ modal, workflowId, workflowName, projectDi
     }
   }
 
-  /** The checker's verdict on `note`: its conflicts, or none when it was skipped, threw, or was cancelled (A-7: never blocks a run).
-   *  The verdict of an unchanged note is kept, so a retry does not pay for the same check twice. */
   async function conflictsFor(note) {
     if (verdict && verdict.note === note) return verdict.conflicts;
     const controller = new AbortController();
@@ -342,7 +300,6 @@ export function openRunSetupOverlay({ modal, workflowId, workflowName, projectDi
     edit.focus();
   }
 
-  /** Hand the run to the caller; an error stays in the overlay (the form back in front), anything else ends it. One at a time. */
   async function confirm(overlay, note, noteOverrides) {
     if (sending) return;
     sending = true; busy = true; msg.textContent = ''; sync();
@@ -363,7 +320,7 @@ export function openRunSetupOverlay({ modal, workflowId, workflowName, projectDi
   go.addEventListener('click', async () => {
     if (!ready()) return;
     const note = noteInput ? noteInput.value.trim() : '';
-    const overlay = auto ? null : computeOverlay(shown, loops, appliedPreset() ? appliedPreset().setup.overlay || null : null);   // once, at confirm
+    const overlay = auto ? null : computeOverlay(shown, loops, appliedPreset() ? appliedPreset().setup.overlay || null : null);
     lockForm(true);
     if (note && typeof checkNote === 'function') {
       busy = true; msg.textContent = ''; sync();
@@ -374,7 +331,9 @@ export function openRunSetupOverlay({ modal, workflowId, workflowName, projectDi
     await confirm(overlay, note, false);
   });
 
-  modal.open(card, { trigger, first: cancel, canClose: () => !busy || !!checking, onClose: () => { if (dispose()) onCancel(); } });
+  const picks = () => JSON.stringify([...body.querySelectorAll('.mdl-pick')].map((b) => [b.value, b.dataset.engine || '']));
+  const opened = modal.open(card, { trigger, first: cancel, canClose: () => !busy || !!checking, stops: () => !!checking, state: picks,
+    onClose: () => { if (dispose()) onCancel(); } });
   if (auto) sync(); else void loadAll();
   return handle;
 }

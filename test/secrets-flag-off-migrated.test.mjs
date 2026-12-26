@@ -1,7 +1,3 @@
-// test/secrets-flag-off-migrated.test.mjs — a vault left in use after the vault setting is turned off (D1–D3): a
-// migration through child processes over the file-backed OS-store fake, then secretVault.enabled false. Every moved key still
-// resolves, a key saved afterwards is written to the config file in all four stores, and replacing a vaulted key with a plain
-// one marks its entry dropped.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -21,10 +17,9 @@ const ROOT = tmpDir('worca-flag-off-migrated-');
 after(() => rmSync(ROOT, { recursive: true, force: true, maxRetries: 5 }));
 const NEW = 'plain-after-flag-off-77';
 
-/** secretVault.enabled in `file`: only false is stored; the other keys stay. */
 function setVault(file, on) {
   let s = {};
-  try { s = JSON.parse(readFileSync(file, 'utf8')); } catch { /* none yet */ }
+  try { s = JSON.parse(readFileSync(file, 'utf8')); } catch {}
   if (on) delete s.secretVault; else s.secretVault = { enabled: false };
   writeFileSync(file, JSON.stringify(s, null, 2) + '\n', { mode: 0o600 });
 }
@@ -77,7 +72,6 @@ test('migrate, then the vault off: all 9 slots resolve; new saves go to the conf
   const old = entries.find((e) => e.ref === openaiRef);
   assert.ok(old, 'the replaced key keeps its entry for the grace period');
   assert.equal(typeof old.droppedAt, 'number', 'and it is marked dropped');
-  // The other moved keys still resolve after the plain saves.
   const again = JSON.parse(sb.run(['resolve-all'], false));
   for (const s of secretSlots().filter((x) => x.store === 'settings' && x.id !== 'settings.openai')) assert.equal(again[s.id], s.value);
   assert.equal(again['mcp.password'], secretSlots().find((s) => s.id === 'mcp.password').value);

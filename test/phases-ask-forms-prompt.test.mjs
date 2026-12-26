@@ -1,11 +1,7 @@
-// test/phases-ask-forms-prompt.test.mjs
-// Spec §4's prompt contract, and the one thing that matters more than the new
-// text: an agent with NO forms must see today's bytes. test/phases-questions.test.mjs
-// and test/graph-prompt-parity.test.mjs are the other half of that pin (the 11
-// shipped sidecars declare no forms, so their snapshots must not move).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { questionsPromptBlock, askFormsBlock, formRepairBlock, runOpts } from '../src/core/phases.mjs';
+import { questionsPromptBlock, askFormsBlock, runOpts } from '../src/core/phases.mjs';
+import { formRepairBlock } from '../src/core/ask-forms.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const FORM = {
@@ -78,7 +74,6 @@ test('questionsPromptBlock: an Away mode form answer is marked and explained; a 
   const user = { form: 'review-mockups', version: 2, values: { verdict: 'changes' } };
   const ctx = { questionsEnabled: true, questionsFile: '/pd/q-r2.json', askForms: FORMS };
   const sentence = 'The form answers marked "answeredBy": "away" were given by Away mode while the user was away, so the user has not seen that form.';
-  // Today's exact bytes for a user-answered form (pinned literally, not derived from the code).
   const userBlock = '## Your form answers\n\n```json\n' + JSON.stringify(user, null, 2) + '\n```\n\n## Asking the user (enabled)';
   const b = questionsPromptBlock({ ...ctx, formAnswers: [user] });
   assert.ok(b.startsWith('\n\n' + userBlock), 'a user answer renders exactly as before');

@@ -1,15 +1,5 @@
-// test/scan-api.test.mjs
-// The Workspace scan as a pipeline run, server side:
-//   - POST /api/workspaces/scan validates like a create (400/409) and starts a
-//     wf_workspace_scan run on the future workspace id; on done the workspace exists,
-//     workspaces-changed{scan-created} is broadcast and no member keeps a run branch.
-//   - POST /api/workspaces/:id/scan re-scans (404 unknown, 409 live run) and updates.
-//   - POST /api/run refuses the scan workflow without the internal target.
-//   - The off-pipeline scan surface is gone (/api/scan/stop, scanId in summaries).
-// Mock-driven (WORCA_MOCK=1), chdir-sandboxed, temp WORCA_HOME.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -19,7 +9,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { workspaceKey, addWorkspaceMembers } from '../src/core/workspaces.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { rmEvenIfStillWrittenTo, tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -42,7 +32,7 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  runs = mod.runs;
+  runs = mod._testing.ctx.runs;
   summarizeRuns = mod._testing.summarizeRuns;
   scanRequest = mod._testing.scanRequest;
   srv = mod.server;
@@ -55,17 +45,15 @@ before(async () => {
 after(async () => {
   if (srv) await new Promise((r) => srv.close(r));
   for (const r of runs.values()) {
-    try { r.orch && typeof r.orch.stop === 'function' && r.orch.stop(); } catch { /* best-effort */ }
+    try { r.orch && typeof r.orch.stop === 'function' && r.orch.stop(); } catch {}
   }
   runs.clear();
   if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
   delete process.env.WORCA_MOCK;
   process.chdir(origCwd);
-  // A run's teardown can still be removing checkouts (the known ENOTEMPTY flake): retry.
-  const RM = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 };
-  if (cwdSandbox) await rm(cwdSandbox, RM);
-  await rm(homeDir, RM);
-  await Promise.all(created.map((d) => rm(d, RM)));
+  if (cwdSandbox) await rmEvenIfStillWrittenTo(cwdSandbox);
+  await rmEvenIfStillWrittenTo(homeDir);
+  await Promise.all(created.map(rmEvenIfStillWrittenTo));
 });
 
 async function freshRepo() {
@@ -84,7 +72,7 @@ const branches = (dir) => spawnSync('git', ['-C', dir, 'branch', '--format=%(ref
 function openWs() {
   const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const opened = new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   return { ws, msgs, opened };
 }
@@ -101,16 +89,11 @@ function waitFor(pred, timeoutMs = 30000) {
   });
 }
 const settled = (runId) => waitFor(() => ['done', 'error', 'stopped'].includes(runs.get(runId)?.status) && runs.get(runId));
-// `settled` resolves when the status flips to done, which is BEFORE run()'s `finally` tears the
-// checkouts down and deletes the scan branches — wait for that before asserting on branches.
 const branchesGone = (...dirs) => waitFor(() => dirs.every((d) => branches(d).length === 1));
 const fakeLiveScan = (id, workspaceId) => runs.set(id, {
   id, kind: 'workspace-run', workspaceId, status: 'running', events: [], orch: { workflowId: 'wf_workspace_scan' },
 });
 const put = (p, body) => fetch(`${base}${p}`, { method: 'PUT', headers: JSONH, body: JSON.stringify(body) });
-// A pick-less workspace's re-scan answers 428 SCAN_MODEL_REQUIRED by design (the page asks the
-// user). The ownership/description tests below are about the LIVE-RUN guard and the re-scan
-// itself, so give the fresh workspace a saved pick first — exactly what the prompted page does.
 const savePick = async (wsId) => {
   const r = await put(`/api/workspaces/${wsId}/scan-models`, {
     workspaceScan: { scanModel: 'claude-opus-5-5', scanEffort: 'high', agentModel: 'opus', agentEffort: 'xhigh' },
@@ -152,12 +135,10 @@ test('POST /api/workspaces/scan: 409 while a live scan targets the same project 
 test('a first scan (with a models pick) is a recorded run that creates the workspace, pins its models, stores its map and leaves no branches', async () => {
   const a = await freshRepo();
   const b = await freshRepo();
-  // The 400-on-bad-models half stays a cheap check before any run starts.
   const bad = await post('/api/workspaces/scan', { name: 'Bad Models', projectPaths: [a, b], models: { scanModel: 'claude-sonnet-5', scanEffort: 'medium', agentModel: 'haiku', agentEffort: 'medium' } });
   const sock = openWs();
   await sock.opened;
   try {
-    // ONE full mock scan (a models pick, name "Platform") carries the three former happy-scan tests.
     const res = await post('/api/workspaces/scan', { name: 'Platform', projectPaths: [a, b], models: { scanModel: 'claude-opus-5-5', scanEffort: 'high', agentModel: 'opus', agentEffort: 'xhigh' } });
     const data = await res.json();
     assert.equal(res.status, 200, JSON.stringify(data));
@@ -211,16 +192,13 @@ test('a first scan (with a models pick) is a recorded run that creates the works
 test('a scan created with an explicit model pick persists it on the workspace; it survives a member-add auto rescan', async () => {
   const a = await freshRepo();
   const b = await freshRepo();
-  const c = await freshRepo(); // added to the workspace later
+  const c = await freshRepo();
   const pick = { scanModel: 'claude-opus-5-5', scanEffort: 'high', agentModel: 'fable', agentEffort: 'max' };
   const created = await (await post('/api/workspaces/scan', { name: 'Auto WS', projectPaths: [a, b], models: pick })).json();
   assert.equal((await settled(created.runId)).status, 'done', JSON.stringify(created));
-  // the wizard pick is stored on the workspace and served back through the API
   const wsBefore = (await (await fetch(`${base}/api/workspaces/${created.workspaceId}`)).json()).workspace;
   assert.deepEqual(wsBefore.scanModels, pick);
 
-  // A member-add auto-rescan re-reads the stored pick: it resolves (no "no workspace scan model is
-  // available" skip), a re-scan starts, and the stored pick survives the member UPDATE.
   const changed = await (await post(`/api/workspaces/${created.workspaceId}/members`, { add: [c] })).json();
   assert.ok(changed.rescan && changed.rescan.runId, `the member-add starts a re-scan: ${JSON.stringify(changed.rescan)}`);
   assert.deepEqual(changed.workspace.scanModels, pick, 'the stored pick survives addWorkspaceMembers');
@@ -229,7 +207,6 @@ test('a scan created with an explicit model pick persists it on the workspace; i
 test('two first scans of the same set in the same tick: the launch reservation refuses the second', async () => {
   const a = await freshRepo();
   const b = await freshRepo();
-  // A minimal Express res: status() chains, json() records. startRunHandler touches nothing else.
   const fakeRes = () => ({
     statusCode: 200, body: null, headersSent: false,
     status(c) { this.statusCode = c; return this; },
@@ -238,16 +215,12 @@ test('two first scans of the same set in the same tick: the launch reservation r
   const target = (name, projectPaths) => ({ id: workspaceKey({ name, projectPaths }), name, projectPaths, rescan: false });
   const r1 = fakeRes();
   const r2 = fakeRes();
-  // Both calls start in ONE synchronous tick: the first is parked at its first await inside
-  // startRunHandler (no runs entry yet) when the second checks — only the reservation refuses it.
-  // Over HTTP the second request usually lands after runs.set, which proves nothing.
-  const q1 = { body: {}, headers: {} };
-  const p1 = scanRequest(q1, r1, target('Tick One', [a, b]));
+  const p1 = scanRequest({ body: {}, headers: {} }, r1, target('Tick One', [a, b]));
   const p2 = scanRequest({ body: {}, headers: {} }, r2, target('Tick Two', [b, a]));
   await Promise.all([p1, p2]);
-  assert.equal(q1.body.noMemory, true, 'a scan run carries no memory: it has no Workspace Context either (D9)');
   assert.deepEqual([r1.statusCode, r2.statusCode], [200, 409], JSON.stringify([r1.body, r2.body]));
   assert.match(r2.body.error, /already running/);
+  assert.equal(runs.get(r1.body.runId).orch.memoryOff, true, 'a scan run carries no memory: it has no Workspace Context either');
   assert.equal((await settled(r1.body.runId)).status, 'done');
   await branchesGone(a, b);
 });
@@ -272,7 +245,6 @@ test('re-scan: 404 unknown, 409 live run, else a run that replaces the descripti
   assert.notEqual(after_.workspace.description, 'old');
   assert.match(after_.workspace.description, /## Interconnections/);
   await branchesGone(a, b);
-  // The launch reservation is released once the run is registered: the next re-scan starts too.
   const again = await post(`/api/workspaces/${workspace.id}/scan`, {});
   assert.equal(again.status, 200);
   assert.equal((await settled((await again.json()).runId)).status, 'done');
@@ -284,16 +256,13 @@ test('a workspace whose members changed keeps its id, but the scan guard follows
   const b = await freshRepo();
   const c = await freshRepo();
   const { workspace } = await (await post('/api/workspaces', { name: 'Grown', projectPaths: [a, b] })).json();
-  await addWorkspaceMembers(workspace.id, [c]);   // id still ends in the hash of {a, b}
+  await addWorkspaceMembers(workspace.id, [c]);
   await savePick(workspace.id);
-  // A live run of the grown workspace does not block a first scan of its ORIGINAL set: no
-  // workspace spans {a, b} any more, and no scan of {a, b} is running.
   fakeLiveScan('fake-grown-run', workspace.id);
   try {
     const res = await post('/api/workspaces/scan', { name: 'Original Pair', projectPaths: [a, b] });
     const body = await res.json();
     assert.equal(res.status, 200, body.error);
-    // ...while the grown workspace itself stays guarded by its own live run.
     assert.equal((await post(`/api/workspaces/${workspace.id}/scan`, {})).status, 409);
     assert.equal((await settled(body.runId)).status, 'done');
     await branchesGone(a, b);

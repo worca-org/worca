@@ -1,5 +1,3 @@
-// test/limit-resume-decision.test.mjs
-// limitResumeDecision(): when (and whether) a usage-limit pause is resumed automatically.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { limitResumeDecision, AUTO_LIMIT_RESUMES_MAX } from '../src/core/limit-resume.mjs';

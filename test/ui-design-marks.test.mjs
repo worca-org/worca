@@ -1,6 +1,3 @@
-// test/ui-design-marks.test.mjs — the Design stage model's facts (ui/public/design/stage-model.mjs): where each cursor
-// stands, and the marks the overlay draws, each from a real C-5 frame or C-6 bridge message (U3). Frames and bridge
-// messages come from test/helpers/design-stage-frames.mjs, shaped as P2 and P3 send them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -111,8 +108,6 @@ test('draftTarget', () => {
     ['tokens.css', { sectionId: null, part: 'css', file: 'tokens' }], ['global.css', { sectionId: null, part: 'css', file: 'global' }],
     ['shell.html', null], ['plan.json', null], ['sections/hero/assets/a.svg', null], ['assets/x.png', null]]) assert.deepEqual(draftTarget(p), want, p);
 });
-
-// Beyond the plan's list: the rules of Task 4 that the cases above do not reach.
 
 const lead = (status, o = {}) => agent(LEAD, status, { role: 'lead', job: 'Lead', sectionId: null, ...o });
 const at = (y, vh = 900) => rects([HERO], { scrollY: y, vh });

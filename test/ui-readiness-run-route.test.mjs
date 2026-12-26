@@ -1,29 +1,29 @@
-// test/ui-readiness-run-route.test.mjs — POST /api/projects/:key/readiness-run and the `run` block of
-// GET /api/projects/:key/readiness: the chip's "Check" / "Set up with AI" offers, available only with the ai-readiness
-// plugin's workflow installed, a project with code, and a non-mock server.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, readFile } from 'node:fs/promises';
-import { STUB_BIN, STUB_MARKER, restoreStubEnv } from './helpers/stub-engine-env.mjs';   // FIRST: sets HOME + the stub engine before any bin is read
-import { existsSync, readFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { STUB_BIN, STUB_MARKER, restoreStubEnv } from './helpers/stub-engine-env.mjs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
 import { homedir } from 'node:os';
 import { DEFAULT_BIN } from '../src/core/engines/claude.mjs';
 import { getDb } from '../src/core/db.mjs';
 
 import { templateRepo } from './helpers/git-dir.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 import { writeGraphWorkflow, deleteWorkflow } from '../src/core/workflows.mjs';
 import { readinessRunInfo, READINESS_SETUP_WORKFLOW_ID, READINESS_CHECK_WORKFLOW_ID } from '../src/core/repo-readiness/projects.mjs';
 
 const scratchHome = useTempHome(after);
 
 let srv, mod, base, prevMock, prevKill, project, dir;
+const runs = () => mod._testing.ctx.runs;
 const JSONH = { 'Content-Type': 'application/json' };
 const call = (method, p, body) => fetch(`${base}${p}`, { method, headers: JSONH, body: body === undefined ? undefined : JSON.stringify(body) });
 
 before(async () => {
   prevMock = process.env.WORCA_MOCK; prevKill = process.env.WORCA_READINESS;
-  delete process.env.WORCA_MOCK; delete process.env.WORCA_READINESS;   // an available offer needs a non-mock server
+  delete process.env.WORCA_MOCK; delete process.env.WORCA_READINESS;
   mod = await import('../ui/server.mjs');
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -41,7 +41,6 @@ after(async () => {
 });
 
 test('the file runs in the scratch home and every engine spawn is the stub', () => {
-  // useTempHome moves HOME to its own scratch home (after the stub's, which only covered the imports).
   assert.equal(homedir(), scratchHome);
   assert.equal(process.env.HOME, scratchHome);
   assert.equal(DEFAULT_BIN, STUB_BIN, 'the engine bin the runner spawns is the stub, fixed at import');
@@ -99,9 +98,8 @@ test('POST readiness-run kind=setup starts wfp_ai-readiness_setup for the projec
   assert.equal(last.workflowId, READINESS_SETUP_WORKFLOW_ID);
 });
 
-// A run the previous test started is still live in the run registry (the one-run guard sees it without its row): stop it.
 const stopLive = async () => {
-  for (const r of [...mod.runs.values()]) { try { await mod.stopRun(r.id); } catch { /* already over */ } }
+  for (const r of [...runs().values()]) { try { await mod._testing.ctx.stopRun(r.id); } catch {} }
   await new Promise((r) => setTimeout(r, 100));
 };
 
@@ -151,18 +149,22 @@ test('lastSetup is the run of the setup workflow, whatever its title; a same-tit
   assert.equal((await lastSetupOf())?.title, 'my own title');
 });
 
-test('the lookup does no git work: it does not go through listPipelines', async () => {
-  const src = await readFile(new URL('../src/core/repo-readiness/projects.mjs', import.meta.url), 'utf8');
-  assert.doesNotMatch(src, /listPipelines/);
+test('the lookup does no git work', async () => {
+  const bin = tmpDir('worca-git-stub-');
+  const calls = join(bin, 'calls.log');
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\necho "$*" >> '${calls}'\nexit 1\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}${delimiter}${path}`;
+  try {
+    await readinessRunInfo(project);
+    assert.equal(existsSync(calls), false, existsSync(calls) ? readFileSync(calls, 'utf8') : '');
+  } finally { process.env.PATH = path; }
 });
 
 test('route 409s while a run is live (a check run blocks setup too), and answers again once it is over', async () => {
   await installSetupWorkflow(); await installCheckWorkflow();
   clearRuns();
   await startRun({ workflowId: READINESS_CHECK_WORKFLOW_ID, title: 'check' });
-  // The mock run writes its row in stages and then finishes by itself, rewriting its status; runs of earlier tests may still
-  // be writing too. Wait (bounded) until this run's row is there, over, and unchanged for a while, so nothing rewrites the
-  // 'running' status this test then sets.
   const snap = () => JSON.stringify(getDb().prepare("SELECT id, status, run_setup FROM pipelines WHERE json_extract(CASE WHEN json_valid(run_setup) THEN run_setup END, '$.workflowId') = ?").all(READINESS_CHECK_WORKFLOW_ID));
   const over = () => { const rows = JSON.parse(snap()); return rows.length > 0 && rows.every((r) => ['done', 'error', 'failed', 'stopped', 'completed'].includes(r.status)); };
   let last = '', stableSince = 0;

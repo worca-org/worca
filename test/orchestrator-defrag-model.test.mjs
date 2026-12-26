@@ -1,8 +1,3 @@
-// test/orchestrator-defrag-model.test.mjs — Settings › Memory: the model/effort EVERY Memory
-// defragment run uses, resolved once at run start by the orchestrator (memory-defrag-model.mjs):
-// the setting reaches the agent, a pair named at start wins, a stale setting degrades with a
-// warning (never a refused run), a project's own node pick loses to it, and a resume keeps the
-// pair the run started with. Mock runs; settings.json lives under a sandboxed HOME.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -20,8 +15,6 @@ import { readPipelineByKey, readPipelineForResume } from '../src/core/artifacts.
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// settings.json resolves under HOME; the detached run context reads the root layer at
-// WORCA_PROJECTS_ROOT — both pinned hermetic, as test/orchestrator-memory.test.mjs does.
 let sandboxHome; const prevEnv = {};
 const HERMETIC_ROOT = tmpDir('worca-dmodel-proot-');
 before(async () => {
@@ -41,13 +34,11 @@ after(async () => {
 const CAPS = { hardBytesPerFile: 32768 };
 const NOW = '2026-09-22T10:00:00.000Z';
 
-/** settings.json wholesale — the Settings › Memory setting is `memory.defrag.{model,effort}`. */
 async function storeSetting(defrag) {
   await mkdir(join(sandboxHome, '.worca-cc'), { recursive: true });
   await writeFile(join(sandboxHome, '.worca-cc', 'settings.json'), JSON.stringify(defrag ? { memory: { defrag } } : {}, null, 2));
 }
 
-/** A producer that records what the defragmenter was spawned with, then runs the real (mock) execution. */
 const recorder = (seen) => async (ctx) => {
   if (ctx.node.key === 'memoryDefragmenter') seen.push({ model: ctx.claudeOpts.model, effort: ctx.claudeOpts.effort });
   return runAgentExecution(ctx);
@@ -145,7 +136,7 @@ test('a paused defragment run resumes on the pair it STARTED with, whatever the 
   const orch1 = createOrchestrator({ projectDir: dir, workflowId: 'wf_memory_defrag', memoryScope: 'global', prompt: 'Defragment global memory.', claude: { mock: true }, auto: true, runners });
   orchRef = orch1;
   assert.equal((await orch1.run()).status, 'paused');
-  await storeSetting({ model: 'claude-haiku-4-5', effort: 'medium' });       // changed while the run sat paused
+  await storeSetting({ model: 'claude-haiku-4-5', effort: 'medium' });
   const orch2 = createOrchestrator({ projectDir: dir, claude: { mock: true }, auto: true, runners, resume: readPipelineForResume(orch1.state.id) });
   orchRef = orch2;
   const logs = [];

@@ -1,4 +1,3 @@
-// test/parity-compare.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { compareSnapshots, compareRoutes, renderReport, summaryLine, timingLine, EXPECTED_SHOTS, FLOW_NAMES } from '../tools/parity/compare.mjs';
@@ -87,7 +86,6 @@ test('docker vs docker runs in one environment: a visual difference is gated and
   assert.match(renderReport(r), /^## Visuals$/m, 'no "(reported, not gated)" suffix');
   const same = compareSnapshots(d(), d(), { ...opts, visual: [{ page: 'runs', theme: 'dark', pixels: 0 }] });
   assert.deepEqual([same.visualGated, same.pass], [true, true]);
-  // the mixed pair stays reported-only, either way round
   assert.equal(compareSnapshots(d(), snap(), { ...opts, visual }).visualGated, false);
   assert.equal(compareSnapshots(snap({ kind: 'package' }), d(), { ...opts, visual }).visualGated, false);
 });

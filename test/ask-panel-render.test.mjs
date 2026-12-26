@@ -1,6 +1,3 @@
-// test/ask-panel-render.test.mjs — persisted-thread rendering + scroll pinning
-// (spec §10.5, §10.4). Threads load through the public path: threads popover →
-// row click → switchThread → GET /api/ask/threads/:id.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -44,6 +41,19 @@ async function openThread(ctx) {
 const userRow = (id, seq, text, blocks = []) => ({ id, threadId: TID, seq, role: 'user', text, blocks, status: null, reason: null, model: null, effort: null, usage: null, costUsd: null, durationMs: null, createdAt: 't' });
 const asstRow = (id, seq, over = {}) => ({ id, threadId: TID, seq, role: 'assistant', text: 'the answer', blocks: [], status: 'done', reason: null, model: 'claude-opus-5-5', effort: 'high', usage: { input: 900, output: 1100, cacheRead: 0, cacheCreation: 0, ctx: 2000 }, costUsd: 0.14, durationMs: 6400, createdAt: 't', ...over });
 
+test('markup in a message or a chat title shows as text and makes no element', async () => {
+  const markup = '<img src="x" onerror="alert(1)">';
+  const snapshot = snapBody([userRow('askm_u0000001', 1, markup)]);
+  snapshot.thread.title = markup;
+  const ctx = makePanel({ fetchHandler: (url) => (url.startsWith('/api/ask/threads?')
+    ? { ok: true, status: 200, json: async () => listBody({ title: markup }) } : handlerFor(snapshot)(url)) });
+  ctx.panel.setHost('dock');
+  await openThread(ctx);
+  await ctx.tick();
+  for (const place of ['.ask-user-bubble', '.ask-title', '.ask-side-recent-t']) assert.equal(ctx.doc.querySelector(place)?.textContent, markup, place);
+  assert.equal(ctx.doc.querySelector('[onerror]'), null);
+});
+
 test('ask-panel-render (#398): an image attachment block renders as a thumbnail served by the download route; pdf stays a pill', async () => {
   const snap = snapBody([
     userRow('askm_u0000001', 1, 'see the screenshot', [
@@ -79,7 +89,6 @@ test('ask-panel-render: user bubble + attachment pills, plain-fallback answer, a
       const pill = user.querySelector('.extra-pill');
       assert.ok(pill, 'attachment renders as an extra-pill');
       assert.match(pill.textContent, /notes\.md/);
-      // documentary fence — cannot fail unless the builder grows the feature
       assert.equal(pill.querySelector('.extra-pill-x'), null, 'no × on transcript pills');
       const answer = ctx.doc.querySelector('.ask-answer');
       assert.match(answer.textContent, /the answer/);
@@ -96,8 +105,6 @@ test('ask-panel-render: user bubble + attachment pills, plain-fallback answer, a
       assert.ok(!/Worked for/.test(heads[0].textContent), 'a clean turn is Done and its numbers');
       assert.equal(heads[0].querySelector('.ask-activity-label').textContent, 'Done');
       assert.equal(heads[0].firstElementChild.className, 'ask-activity-label', 'the word leads');
-      // Done · elapsed · the turn-end context fill · cost: no cumulative token figure, no status dot, no spacer
-      // pushing the meter to the far edge.
       assert.equal(heads[0].textContent, 'Done · 6.4s · 2.0k ctx · $0.14');
       assert.equal(heads[0].querySelector('.ask-dot, .ask-activity-spacer'), null);
       assert.equal(heads[0].tagName, 'DIV', 'no tool or agent rows: nothing to open, no button');
@@ -120,7 +127,7 @@ test('ask-panel-render: agent row — name · model · tokens · ≈$ · status,
       assert.match(row.textContent, /count runs/);
       assert.match(row.textContent, /claude-haiku-4-5/);
       assert.match(row.textContent, /5\.3k tok/);
-      assert.match(row.textContent, /≈\$0\.00/);
+      assert.match(row.textContent, /≈<\$0\.01/);
       assert.match(row.textContent, /done/);
       assert.equal(ctx.doc.querySelector('.ask-agent-log'), null, 'collapsed by default');
       row.click();
@@ -129,8 +136,6 @@ test('ask-panel-render: agent row — name · model · tokens · ≈$ · status,
       assert.match(log.textContent, /00:00/);
       assert.match(log.textContent, /01:01/);
       assert.match(log.textContent, /→ list_runs \{\}/);
-      // a FULL re-render (a reconnect resync reloads the thread into a fresh
-      // model) keeps the expansion — st.expandedAgents is panel-level (§10.5)
       ctx.panel.onHello([]);
       await ctx.tick();
       await ctx.tick();
@@ -192,7 +197,7 @@ test('ask-panel-render: the activity is collapsed by default; its head is a butt
   head.click();
   assert.equal(head.getAttribute('aria-expanded'), 'true');
   assert.equal(body.hidden, false, 'the click opens it');
-  await resync(ctx);                                   // a structural repaint reconciles every message
+  await resync(ctx);
   assert.equal(acts()[0], first, 'kept in place: a repaint reconciles the row (#958)');
   assert.equal(acts()[0].querySelector('.ask-activity-head').getAttribute('aria-expanded'), 'true', 'still open after a repaint');
   assert.equal(acts()[0].querySelector('.ask-activity-body').hidden, false);
@@ -212,8 +217,6 @@ test('ask-panel-render: opening an activity body while the transcript is pinned 
   const head = ctx.doc.querySelector('.ask-activity-head');
   const body = ctx.doc.querySelector('.ask-activity-body');
   const jump = ctx.doc.querySelector('.ask-jump');
-  // A laid-out column: 1000px in a 200px scrollport, the head 850px down (50px below the top at the end); the open
-  // body adds 219px below the head.
   Object.defineProperty(t, 'scrollHeight', { get: () => 1000 + (body.hidden ? 0 : 219), configurable: true });
   Object.defineProperty(t, 'clientHeight', { value: 200, configurable: true });
   head.getBoundingClientRect = () => ({ top: 850 - t.scrollTop, bottom: 868 - t.scrollTop, left: 0, right: 300, width: 300, height: 18 });
@@ -221,8 +224,8 @@ test('ask-panel-render: opening an activity body while the transcript is pinned 
   t.dispatchEvent(new ctx.window.Event('scroll'));
   assert.equal(jump.hidden, true, 'at the end: pinned');
   head.click();
-  ctx.flush();                                                  // every frame re-pins a pinned transcript…
-  ctx.window.dispatchEvent(new ctx.window.Event('resize'));     // …and so does the column growing (onWinResize)
+  ctx.flush();
+  ctx.window.dispatchEvent(new ctx.window.Event('resize'));
   assert.equal(body.hidden, false, 'opened');
   assert.equal(t.scrollTop, 800, 'the transcript did not snap to the new end');
   assert.equal(head.getBoundingClientRect().top, 50, 'the head stays under the pointer');
@@ -231,20 +234,19 @@ test('ask-panel-render: opening an activity body while the transcript is pinned 
   ctx.flush();
   assert.equal(body.hidden, true, 'closed');
   assert.equal(jump.hidden, true, 'back at the end: pinned again');
-  t.dispatchEvent(new ctx.window.Event('wheel', { bubbles: true }));   // a toggle's own write is the baseline: its
-  t.dispatchEvent(new ctx.window.Event('scroll'));                     // scroll event does not misread direction
+  t.dispatchEvent(new ctx.window.Event('wheel', { bubbles: true }));
+  t.dispatchEvent(new ctx.window.Event('scroll'));
   assert.equal(jump.hidden, true, 'still pinned');
-  t.scrollTop = 600;                                            // a turn landing grows the column: the pin follows it
+  t.scrollTop = 600;
   ctx.flush();
   assert.equal(t.scrollTop, 1000);
-  // Scrolled up, a toggle that moves its own control (the browser anchoring on content below it) scrolls it back.
   userScroll(ctx, t, 300);
   head.getBoundingClientRect = () => ({ top: 850 + (body.hidden ? 0 : 30) - t.scrollTop, bottom: 0, left: 0, right: 300, width: 300, height: 18 });
   head.click();
   assert.equal(body.hidden, false);
   assert.equal(head.getBoundingClientRect().top, 550, 'the head is back where it was clicked');
   assert.equal(t.scrollTop, 330);
-  userScroll(ctx, t, 320);                                      // up from the toggle's write
+  userScroll(ctx, t, 320);
   assert.equal(jump.hidden, false, 'still unpinned');
 });
 
@@ -264,11 +266,11 @@ test('ask-panel-render: a tool row is a dot, the tool name, its args (never cut 
   const rows = [...ctx.doc.querySelectorAll('.ask-activity-body .ask-tool-row')];
   const cells = rows.map((r) => [r.querySelector('.ask-tool-name').textContent, r.querySelector('.ask-tool-args')?.textContent ?? null, r.querySelector('.ask-tool-note').textContent]);
   assert.deepEqual(cells, [
-    ['list_projects', '{}', '0.3s'],                                 // mcp__worca__ stripped
-    ['Grep', JSON.stringify(grep), '0.0s'],                          // a built-in as it is, its whole input
-    ['Read', preview, '…'],                                          // a clipped input shows its preview
-    ['github · create_issue', '{"title":"Bug"}', 'error'],           // a third-party MCP tool: server · tool
-    ['test_script', 'runTests → blocking, exit 1', '2.0s'],          // a script tool: the key and outcome, not the program
+    ['list_projects', '{}', '0.3s'],
+    ['Grep', JSON.stringify(grep), '0.0s'],
+    ['Read', preview, '…'],
+    ['github · create_issue', '{"title":"Bug"}', 'error'],
+    ['test_script', 'runTests → blocking, exit 1', '2.0s'],
   ]);
   assert.ok(JSON.stringify(grep).length > 60 && !cells[1][1].endsWith('…'), 'no 60-char cut');
   for (const [i, r] of rows.entries()) {
@@ -319,9 +321,9 @@ test('ask-panel-render: markdown answers render once the real pins load; code hi
   const snap = snapBody([asstRow('askm_00000001', 1, { text: '**bold** and\n\n```js\nconst a = 1;\n```' })]);
   const ctx = makePanel({ fetchHandler: handlerFor(snap), loadMarkdown: realLoad, hljsLoader });
   await openThread(ctx);
-  await ctx.tick(); // renderer.ensure() resolves
+  await ctx.tick();
   ctx.flush();
-  await ctx.tick(); // highlight() resolves
+  await ctx.tick();
   const answer = ctx.doc.querySelector('.ask-answer');
   assert.ok(answer.querySelector('strong'), 'markdown rendered');
   assert.ok(answer.classList.contains('ask-md'));
@@ -348,9 +350,9 @@ test('ask-panel-render: a finished answer turns its refs into chips with one POS
     return { ok: true, status: 200, json: async () => ({ refs: Object.fromEntries(refs.map((k) => [k, answers[k] || { ok: false }])) }) };
   } });
   await openThread(ctx);
-  await ctx.tick();                       // renderer.ensure() resolves: the answers re-render as markdown
+  await ctx.tick();
   ctx.flush();
-  await ctx.tick();                       // the batched POSTs answer
+  await ctx.tick();
   const answer = ctx.doc.querySelector('.ask-msg-assistant .ask-answer');
   const [pr, run] = answer.querySelectorAll('a.ask-ref-chip');
   assert.deepEqual(posts.map((p) => p.sort()), [['run:1a2b3c4d'], ['gh:worca-org/worca#777']], 'worca refs and forge refs: one request each');
@@ -447,7 +449,6 @@ test('ask-panel-render: a classified notice renders the human line (raw detail e
       ]);
       const ctx = makePanel({ fetchHandler: handlerFor(snap) });
       await openThread(ctx);
-      // No raw red line: the classified notice IS the explanation.
       assert.equal(ctx.doc.querySelector('.ask-error-line'), null);
       const notice = ctx.doc.querySelector('.ask-notice');
       assert.ok(notice, 'the classified notice renders');
@@ -465,8 +466,6 @@ test('ask-panel-render: a classified notice renders the human line (raw detail e
       ]);
       const ctx = makePanel({ fetchHandler: handlerFor(snap) });
       await openThread(ctx);
-      // openThread already IS the reload path (GET → load(snapshot) → render), so
-      // this asserts the re-derived render from the persisted block alone.
       assert.ok(ctx.doc.querySelector('.ask-notice'));
       assert.equal(ctx.doc.querySelector('.ask-error-action'), null);
       assert.equal(ctx.doc.querySelector('.ask-error-line'), null);
@@ -504,14 +503,13 @@ test('ask-panel-render: scroll pinning drives the jump pill, reopening restores 
       const t = ctx.doc.querySelector('.ask-transcript');
       Object.defineProperty(t, 'scrollHeight', { value: 1000, configurable: true });
       Object.defineProperty(t, 'clientHeight', { value: 200, configurable: true });
-      userScroll(ctx, t, 100); // far from the bottom
+      userScroll(ctx, t, 100);
       const jump = ctx.doc.querySelector('.ask-jump');
       assert.equal(jump.hidden, false, 'unpinned shows the jump pill');
       jump.click();
       ctx.flush();
       assert.equal(t.scrollTop, 1000, 'jump scrolls to the bottom');
       assert.equal(jump.hidden, true);
-      // near the bottom counts as pinned (threshold 24)
       userScroll(ctx, t, 790);
       assert.equal(jump.hidden, true);
     } },
@@ -583,7 +581,6 @@ test('ask-panel-render: a stored files card replays on thread open, inline, and 
   }
 });
 
-/** A PDF files card replayed on thread open with these chatDeps; → where the name click went. */
 async function pdfNameClick(chatDeps) {
   registerFilesCard();
   try {
@@ -628,7 +625,7 @@ test('#958: a structural flush (a new row, a resync) keeps every row element con
   await ctx.tick();
   before.forEach((n, i) => assert.equal(col.children[i], n, `row ${i} is the same element`));
   assert.equal(col.children.length, 5, 'the new row is appended');
-  ctx.panel.onHello([]);                             // a resync of the same chat: a fresh model, the same rows
+  ctx.panel.onHello([]);
   await ctx.tick(); await ctx.tick();
   ctx.flush();
   await ctx.tick();
@@ -640,7 +637,7 @@ test('#958: a structural flush (a new row, a resync) keeps every row element con
 
 test('#959 entry rise: a row rises the first time the page shows it — a switch back replays nothing, a new row still rises', async () => {
   const TID2 = 'ask_00000002';
-  const inB = (row) => ({ ...row, threadId: TID2 });   // userRow/asstRow stamp TID
+  const inB = (row) => ({ ...row, threadId: TID2 });
   const snaps = {
     [TID]: snapBody([userRow('askm_u0000001', 1, 'first'), asstRow('askm_00000001', 2)]),
     [TID2]: snapBody([inB(userRow('askm_u0000002', 1, 'other')), inB(asstRow('askm_00000002', 2))], { thread: { ...snapBody([]).thread, id: TID2, title: 'Other' } }),

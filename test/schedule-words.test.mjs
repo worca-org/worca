@@ -1,5 +1,3 @@
-// test/schedule-words.test.mjs
-// Every sentence the Schedules page shows, as pure functions at a fixed now (Fri Dec 11 2026 16:20, Europe/Sofia).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { zonedToUtc, normalizeRule } from '../src/shared/schedule/recurrence.mjs';
@@ -7,7 +5,7 @@ import {
   inWords, durationWords, dayKey, dayTitle, timeOf, dayWord, chipWords, groupOf, onceSentence, closedRule, graceWords,
   ruleLines, lastRunLine, outcomeWords, afterWord, memberWhen, memberChip, cancelWaitingLabel,
   lineSpot, afterName, runningWords, headWords, timeHeadWords, stopTitle, behindWords, headline, SCHEDULE_EXAMPLES, KIND, plainFeedMessage,
-  MEMORY_DEFRAG_WORKFLOW_ID, defragRunText, defragRowWords, defragScopeDetail, defragSchedulePick,
+  defragRunText, defragRowWords, defragScopeDetail, defragSchedulePick,
 } from '../ui/public/scheduled-runs/schedule-words.mjs';
 
 const tz = 'Europe/Sofia';
@@ -75,7 +73,6 @@ const rule = (o) => ({ freq: 'daily', interval: 1, time: '02:00', tz, anchor: '2
 test('closedRule: Once, a resume, Every day, Every Monday, a sub-daily rule, a paused series\' whole sentence', () => {
   assert.equal(closedRule({ id: 't1', kind: 'once', title: 'Release notes draft' }), 'Once');
   assert.equal(closedRule({ id: 't2', kind: 'once', title: 'Fix the parser', resumePipelineId: 'p1' }), 'Resumes ‘Fix the parser’');
-  // A series' own occurrence ticket is not a resume, even with a pipeline to resume.
   assert.equal(closedRule({ id: 't3', kind: 'once', scheduleId: 'sch_1', resumePipelineId: 'p1' }), 'Once');
   assert.equal(closedRule({ kind: 'recurring', status: 'active', rule: rule() }), 'Every day');
   assert.equal(closedRule({ kind: 'recurring', status: 'active', rule: rule({ freq: 'weekly', weekdays: ['mo'], time: '07:30' }) }), 'Every Monday');
@@ -191,10 +188,8 @@ test('headWords: the run a line waits for, one arm per state, in order', () => {
   const p = (o) => ({ title: 'Defragment: store', state: 'current', pipelineId: 'p1', ...o });
   const w = (mark, text, tone = 'muted', since = null) => ({ mark, text, tone, since });
   assert.equal(headWords(null, now), null);
-  // Interrupted wins over every other state (a crashed run still marked running).
   assert.deepEqual(headWords(p({ interrupted: true }), now), w('wait', 'interrupted, waits for a Resume', 'warn'));
   assert.deepEqual(headWords(p({ runStatus: 'interrupted', runningSince: now - MIN }), now), w('wait', 'interrupted, waits for a Resume', 'warn'));
-  // Current: starting (firing, or no run yet), then paused, then running with its time.
   assert.deepEqual(headWords(p({ firing: true, runningSince: now - MIN }), now), w('live', 'starting now'));
   assert.deepEqual(headWords(p({ pipelineId: null }), now), w('live', 'starting now'));
   assert.deepEqual(headWords(p({ runStatus: 'paused', runningSince: now - MIN }), now), w('wait', 'paused', 'warn'));
@@ -253,7 +248,6 @@ test('headline: runs that wait their turn, after needs and a start time', () => 
 });
 
 test('SCHEDULE_EXAMPLES picks: the next 02:00, Monday 07:30 weekly, after a run', () => {
-  // "create a PR", never "open a pull request" (test/ui-ship-words.test.mjs: open is not a PR verb).
   assert.ok(Object.isFrozen(SCHEDULE_EXAMPLES));
   assert.deepEqual(SCHEDULE_EXAMPLES.map((e) => [e.id, e.time, e.title, e.sub]), [
     ['deps', '02:00', 'Upgrade dependencies and create a PR', 'Once, tonight'],
@@ -286,7 +280,6 @@ test('KIND and plainFeedMessage are the feed\'s words, copied unchanged', () => 
 });
 
 test('defragRunText: the Memory page\'s brief and title, global and project', () => {
-  assert.equal(MEMORY_DEFRAG_WORKFLOW_ID, 'wf_memory_defrag');
   assert.deepEqual(defragRunText('global', 'alpha'), { prompt: 'Defragment global memory.', title: 'Memory defragment (global)' });
   assert.deepEqual(defragRunText('project', 'alpha'), { prompt: 'Defragment the memory of project alpha.', title: 'Memory defragment: alpha' });
   assert.deepEqual(defragRunText('both', 'alpha'), defragRunText('global', 'alpha'), 'an unknown scope reads as global');
@@ -330,7 +323,6 @@ test('localMessage turns each UTC instant into a local time and day', async () =
     'missed 3 slots, up to 10:45 today, while Worca was not running. Only the slot due at 10:00 today starts now, late.');
   assert.equal(W.localMessage('was due at 2026-12-10T00:00:00.000Z. Worca was not running.', now, tz), 'was due at 02:00 yesterday. Worca was not running.');
   assert.equal(W.localMessage('It was due at 2026-12-05T07:30:00Z.', now, tz), 'It was due at 09:30 on Sat, Dec 5.');
-  // Text with no instant stays as it is; so does a string Date.parse cannot read.
   assert.equal(W.localMessage('ended with an error', now, tz), 'ended with an error');
   assert.equal(W.localMessage('at 2026-13-45T99:99:99Z.', now, tz), 'at 2026-13-45T99:99:99Z.');
   assert.equal(W.localMessage('', now, tz), '');

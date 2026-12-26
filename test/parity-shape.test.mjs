@@ -1,4 +1,3 @@
-// test/parity-shape.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { shapeOf, shapeKey } from '../tools/parity/shape.mjs';

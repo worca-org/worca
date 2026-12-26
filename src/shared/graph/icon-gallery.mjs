@@ -1,11 +1,3 @@
-// src/shared/graph/icon-gallery.mjs
-// The icon picker's gallery (agent-icon plan §4.1): the built-in agents' own icons,
-// a wider GENERAL set, and the shared CUSTOM icons. Built-ins are derived from the
-// registry on every call and general ones are a shipped constant — neither is ever
-// stored. Pure: only frozen constants, no module-level state. Every general fragment
-// is a stroke icon on a 24×24 box with no paint attribute (the tile sets the colour)
-// and passes manifest.mjs's sanitizeIcon unchanged (pinned). The general icons are
-// drawn for Worca, like script-icons.mjs, not taken from an icon set.
 import { SCRIPT_ICONS } from './script-icons.mjs';
 
 const EXTRA_ICONS = [
@@ -35,17 +27,10 @@ const EXTRA_ICONS = [
   { name: 'wand', svg: '<path d="M5 19L16 8"/><path d="M15 5l4 4"/><path d="M18 3v2M17 4h2M7 5v2M6 6h2M20 14v2M19 15h2"/>' },
 ];
 
-/** The wider general set: the twenty script icons plus the named stroke fragments above, frozen. */
 export const GENERAL_ICONS = Object.freeze([...SCRIPT_ICONS, ...EXTRA_ICONS].map((i) => Object.freeze({ name: i.name, svg: i.svg })));
 
 const text = (v) => (typeof v === 'string' ? v.trim() : '');
 
-/**
- * @param {{agents?: object[], custom?: {id:string,name:string,svg?:string,image?:string,usedBy?:number}[]}} src
- *   the registry meta list; the shared custom icons as stored
- * @returns {{id:string,name:string,kind:'builtin'|'general'|'custom',svg?:string,image?:string,removable:boolean,usedBy?:number}[]}
- *   built-ins (deduped by fragment, the first in registry order keeps the name), then general, then custom
- */
 export function buildGallery({ agents, custom } = {}) {
   const out = [];
   const seen = new Set();
@@ -67,7 +52,6 @@ export function buildGallery({ agents, custom } = {}) {
   return out;
 }
 
-/** Case-insensitive substring match over the name; an empty query keeps every entry. */
 export function filterGallery(entries, query) {
   const q = text(query).toLowerCase();
   const list = Array.isArray(entries) ? entries : [];

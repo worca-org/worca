@@ -1,7 +1,3 @@
-// test/readiness-routes.test.mjs
-// The agent-readiness routes in ui/server.mjs: GET /api/projects/:key/readiness (kill switch, 404,
-// missing folder, ?refresh=1), the cache-only `readiness` summary on GET /api/projects, and the
-// readiness-changed WebSocket frame bridged from the cache's `changed` event.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -52,6 +48,10 @@ async function addProject(dir) {
   const { projects } = await res.json();
   return projects.find((p) => p.name === name);
 }
+async function addProjectWithoutItsReadinessCheck(dir) {
+  process.env.WORCA_READINESS = '0';
+  try { return await addProject(dir); } finally { delete process.env.WORCA_READINESS; }
+}
 function freshRepo(files = {}) {
   const dir = templateRepo('readiness-routes', { branch: 'main', user: true, files: { 'README.md': '# hi\n', ...files } });
   created.push(dir);
@@ -60,7 +60,7 @@ function freshRepo(files = {}) {
 function openWs() {
   const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const opened = new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   return { ws, msgs, opened };
 }
@@ -119,10 +119,7 @@ test('GET /api/projects/:key/readiness returns {readiness: null} when the folder
 });
 
 test('GET /api/projects carries a cache-only readiness summary, null until a report is cached', async () => {
-  // Added with the kill switch off, so the on-add background evaluation leaves the cache cold.
-  process.env.WORCA_READINESS = '0';
-  let p;
-  try { p = await addProject(freshRepo()); } finally { delete process.env.WORCA_READINESS; }
+  const p = await addProjectWithoutItsReadinessCheck(freshRepo());
   const cold = await (await call('GET', '/api/projects')).json();
   assert.equal(cold.projects.find((x) => x.key === p.key).readiness, null, 'listing never evaluates');
 

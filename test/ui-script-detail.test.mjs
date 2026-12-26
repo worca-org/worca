@@ -1,11 +1,8 @@
-// test/ui-script-detail.test.mjs — the workspace controller (script-wizard plan S1–S17): the two
-// steps of a new script, live inference off the editor, chips, the bench for a draft, Save,
-// the dirty leave-guard, read-only built-ins.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import {
-  createScriptsController, collectScriptDraft, scriptPayload, blankScriptMeta, SCRIPT_TEMPLATES, SHELL_COMMAND_TEMPLATE,
+  createScriptsController, collectScriptDraft, SCRIPT_TEMPLATES, SHELL_COMMAND_TEMPLATE,
 } from '../ui/public/scripts-view.mjs';
 import { iconSvgOf } from '../src/shared/graph/script-icons.mjs';
 import { SCRIPT_EXAMPLES } from '../src/shared/graph/script-templates.mjs';
@@ -176,10 +173,10 @@ test('create hashes reached from a saved script paint a fresh draft without thro
       q(c.host, '.script-save').click();
       await flush();
       assert.deepEqual(c.nav, ['scripts/madeHere']);
-      await c.ctl.route('madeHere');                          // what app.js does with the new hash (the fake read answers USER)
+      await c.ctl.route('madeHere');
       await flush();
       assert.equal(field(q(c.host, '.script-detail'), 'meta:key').disabled, true, 'a SAVED script`s workspace is up');
-      await c.ctl.route('new/node');                          // Back: st.data was a saved script's and the tree still showed it
+      await c.ctl.route('new/node');
       await flush();
       let d = draftOf(c);
       assert.equal(d.meta.key, '', 'a fresh draft, not the saved script read as one');
@@ -187,7 +184,7 @@ test('create hashes reached from a saved script paint a fresh draft without thro
       assert.equal(c.ctl.isDirty(), false);
       await c.ctl.route('diffGate');
       await flush();
-      await c.ctl.route('new');                               // the picker, from a saved workspace
+      await c.ctl.route('new');
       await flush();
       assert.equal(q(c.host, '.wz').dataset.step, '1');
       await c.ctl.route('new/shell');
@@ -271,9 +268,6 @@ test('shell: the routing switch mints pass/fail and a verdict; off, the outputs 
   c.cleanup();
 });
 
-// The wizard MINTS `pass` / `fail` at collect time, so every shell script it saves meets them
-// again on reload as ordinary saved-only rows. Off must own them there too, or they stay on
-// disk as outputs that fire `always` — both branches of a gate on every run.
 test('shell: routing off drops a SAVED pass/fail the code never names, and a re-inference does not bring them back', async () => {
   const ROUTED = { ...SHELL, meta: { ...SHELL_META, outputs: [...SHELL_META.outputs,
     { id: 'pass', type: 'void', when: 'clean' },
@@ -353,7 +347,7 @@ test('Load example fills identity and source (asking first when dirty); the runt
   let root = q(c.host, '.script-detail');
   q(root, '.wz-example').click();
   await flush();
-  root = q(c.host, '.script-detail');                       // Load example repaints the tree
+  root = q(c.host, '.script-detail');
   assert.equal(c.asked.length, 0, 'a clean template asks nothing');
   assert.equal(field(root, 'meta:displayName').value, 'TODO gate');
   assert.equal(field(root, 'meta:key').value, 'todoGate');
@@ -404,7 +398,99 @@ test('changing the runtime through the picker swaps the template only while the 
   root = q(c.host, '.script-detail');
   assert.equal(field(root, 'meta:runtime').value, 'node');
   assert.equal(field(root, 'script:source').value, SCRIPT_TEMPLATES.node, 'a shell COMMAND is not a node program: the template comes back');
+  type(field(root, 'script:source'), '// my own program\n');
+  await c.ctl.route('new');
+  await c.ctl.route('new/shell');
+  q(c.host, '.script-src-mode button[data-src-mode="file"]').click();
+  assert.equal(field(c.host, 'script:source').value, '// my own program\n', 'a program a person wrote stays, whatever runs it');
   c.cleanup();
+});
+
+test('the runtime picker keeps what was typed right before it opened: the page still counts as unsaved, and Cancel asks first', async () => {
+  const asked = [];
+  const c = mountCtl({}, { confirm: async (o) => { asked.push(o.title); return false; } });
+  await c.ctl.route('new/node');
+  await flush();
+  type(field(c.host, 'script:source'), '// typed right before\n');
+  await c.ctl.route('new');
+  assert.equal(c.ctl.isDirty(), true);
+  q(c.host, '.wz-cancel').click();
+  await flush();
+  assert.deepEqual([asked, c.nav], [['Discard changes'], []]);
+  await c.ctl.route('new/node');
+  assert.equal(field(c.host, 'script:source').value, '// typed right before\n');
+  c.cleanup();
+});
+
+test('a default typed for a param stays when a chip is clicked or the code changes; one nobody touched follows the code', async () => {
+  const code = (other) => `export default ({ params, outputs }) => [outputs.report, params.limit ?? 5, params.other ?? ${other}];\n`;
+  const c = mountCtl({ read: async () => ok({ ...USER, meta: { ...USER_META, params: [] }, source: code(1) }) });
+  await c.ctl.route('diffGate');
+  await flush();
+  const defaults = () => ['limit', 'other'].map((id) => field(c.host, `iface:param:${id}:default`).value);
+  field(c.host, 'iface:param:limit:default').value = '9';
+  q(c.host, '[data-chip="out:report:type"]').click();
+  assert.deepEqual(defaults(), ['9', '1']);
+  type(field(c.host, 'script:source'), code(2));
+  await flush();
+  assert.deepEqual(defaults(), ['9', '2']);
+  c.cleanup();
+});
+
+test('a port that was removed and saved does not come back when the code is edited after the Save', async () => {
+  const c = mountCtl();
+  await c.ctl.route('diffGate');
+  await flush();
+  const inputs = () => qa(c.host, '.wz-prow[data-side="inputs"]').map((r) => r.dataset.id);
+  assert.deepEqual(inputs(), ['plan', 'diff', 'done']);
+  q(c.host, '[data-remove="inputs:done"]').click();
+  q(c.host, '.script-save').click();
+  await flush();
+  type(field(c.host, 'script:source'), `${USER.source}// edited\n`);
+  await flush();
+  assert.deepEqual(inputs(), ['plan', 'diff']);
+  c.cleanup();
+});
+
+test('a hop from File to Command shows, and saves, the ports the command names', async () => {
+  const both = { ...SHELL, meta: { ...SHELL_META, command: 'npm test > "$WORCA_OUT_REPORT"', outputs: [], verdict: null } };
+  const c = mountCtl({ read: async () => ok(both) });
+  await c.ctl.route('lint');
+  await flush();
+  const outputs = () => qa(c.host, '.wz-prow[data-side="outputs"]').map((r) => r.dataset.id);
+  assert.deepEqual(outputs(), ['log']);
+  q(c.host, '.script-src-mode button[data-src-mode="command"]').click();
+  assert.deepEqual(outputs(), ['report']);
+  q(c.host, '.script-save').click();
+  await flush();
+  assert.deepEqual(c.api.calls.find((x) => x[0] === 'update')[2].meta.outputs.map((p) => p.id), ['report']);
+  c.cleanup();
+});
+
+test('a test case renamed after a sh | win32 hop or a Save keeps its new name once the runtime picker was opened and closed', async () => {
+  const cases = ['one', 'two'].map((id) => ({ id, name: id, inputs: {}, params: {}, expect: null }));
+  for (const press of ['.script-src-plat button[data-src-tab="win32"]', '.script-save']) {
+    let stored = null;
+    const c = mountCtl({ read: async () => ok(structuredClone({ ...SHELL, cases })), writeCases: async (_key, list) => { stored = structuredClone(list); return ok({ cases: list }); } });
+    const rename = async (id) => {
+      q(c.host, `.bench-case-row[data-case-id="${id}"] .bench-case-rename`).click();
+      const box = q(c.host, '.bench-case-rename-input');
+      box.value = `new ${id}`;
+      box.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await flush();
+    };
+    await c.ctl.route('lint');
+    await flush();
+    q(c.host, press).click();
+    await flush();
+    await rename('one');
+    q(c.host, '.wz-step-pill[data-step="1"]').click();
+    q(c.host, '.wz-cancel').click();
+    await flush();
+    await rename('two');
+    assert.deepEqual(stored.map((k) => k.name), ['new one', 'new two'], press);
+    c.cleanup();
+  }
 });
 
 test('leaving a dirty page asks first, one macrotask later; Cancel stays; Escape in the chrome is the same exit', async () => {
@@ -436,7 +522,7 @@ test('a pop-up over the script page owns Escape (the bench\'s run-artifact picke
   await flush();
   const root = q(d.host, '.script-detail');
   const pop = doc.createElement('div');
-  pop.className = 'viewer-modal';                          // what modal-guard's dialogOpen() sees
+  pop.className = 'viewer-modal';
   doc.body.appendChild(pop);
   try {
     root.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
@@ -455,7 +541,6 @@ test('a built-in opens read-only with a live bench and the path row; the runtime
   const root = q(c.host, '.script-detail');
   assert.equal(q(root, '.script-save'), null);
   assert.equal(field(root, 'meta:displayName').disabled, true);
-  // `// built in` reads nothing, so the only rows are the sidecar's (stale, inert, and with no ×)
   assert.deepEqual(qa(root, '.wz-prow').map((r) => r.dataset.id), ['done', 'report', 'maxFiles']);
   assert.equal(q(root, '[data-chip="in:done:type"]').disabled, true);
   assert.equal(q(root, '[data-remove]'), null);
@@ -483,7 +568,7 @@ test('a scripts-changed poke never clobbers an unsaved draft; destroy tears the 
 });
 
 test('after a code keystroke and a chip click the page is still the user`s: Save PUTs, and the bench keeps its writable layer', async () => {
-  const wrote = [];                                        // mountCtl's default writeCases records nothing
+  const wrote = [];
   const c = mountCtl({ writeCases: async (k, cases) => { wrote.push([k, cases]); return ok({ cases }); } });
   await c.ctl.route('diffGate');
   await flush();
@@ -498,6 +583,7 @@ test('after a code keystroke and a chip click the page is still the user`s: Save
   const updated = c.api.calls.find((x) => x[0] === 'update');
   assert.ok(updated, 'Save still writes');
   assert.equal(updated[2].meta.inputs[0].required, true);
+  assert.deepEqual(updated[2].meta.verdict, { filename: 'dg-{cycle}.json' }, 'the verdict file keeps its saved name');
   type(field(root, 'bench:caseName'), 'first');
   q(root, '.bench-save-case').click();
   await flush();
@@ -567,9 +653,9 @@ test('a draft bench never mounts under a key that turned invalid while the proje
   await c.ctl.route('new/node');
   await flush();
   const root = q(c.host, '.script-detail');
-  type(field(root, 'meta:displayName'), 'N');            // key `n`: the mount starts and awaits the projects list
+  type(field(root, 'meta:displayName'), 'N');
   await flush(2);
-  type(field(root, 'meta:displayName'), 'New');          // key `new`: reserved while the call is still out
+  type(field(root, 'meta:displayName'), 'New');
   release();
   await flush();
   assert.equal(q(root, '.script-save').disabled, true);

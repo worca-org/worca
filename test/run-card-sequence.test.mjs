@@ -1,6 +1,3 @@
-// test/run-card-sequence.test.mjs — a run sequence as one line (the conversation's; beside the chat every run has its own
-// card, so a sequence has none), and the plans a planning run writes (chat flow plan C9, D23). Views are plain objects in the SequenceView's shape (src/core/run-sequences.mjs), with and
-// without C15's `grow` and `members[].plans`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -12,7 +9,6 @@ import { growStopText } from '../src/shared/run-sequence-words.mjs';
 const T0 = '2026-12-05T10:00:00.000Z';
 const URL_PR = 'https://github.com/acme/app/pull/77';
 
-// ---- views
 const member = (position, title, state, over = {}) => ({ position, title, state, run: state === 'waiting' ? null : `e000000${position}`,
   dependsOn: [], attempts: 0, ...over });
 const view = (members, over = {}) => ({
@@ -27,7 +23,6 @@ const PLAN = (state) => member(1, 'Plan: Team accounts', state, { plans: true })
 const growing = (m1, builds = [], grow = { state: 'pending', workflowId: 'wf_build' }, over = {}) => view(
   [PLAN(m1), ...builds.map((s, i) => member(i + 2, TITLES[i], s))], { grow, ...over });
 
-// ---- the planning run's own line: Read → Write the plans (fans out over plans) → Check
 const port = (id, extra = {}) => ({ id, type: 'md', required: false, loop: false, expands: false, ...extra });
 const node = (id, label, x, inputs = [port('in')]) => ({ id, kind: 'agent', key: id.slice(2), label, x, y: 0,
   ports: { inputs, outputs: [], await: false } });
@@ -42,10 +37,8 @@ const PLANNER = { version: 2, graph: {
 const row = (nodeId, n, over = {}) => ({ executionId: `x:${nodeId}:${n}`, nodeId, kind: 'cycle', ordinal: n, cycle: n, status: 'done', ...over });
 const slice = (t, status) => row('n_write', 1, { executionId: `x:n_write:1:p1t${t}`, kind: 'task', taskId: `t${t}`, title: TITLES[t - 1],
   phaseOrdinal: 1, taskIndex: t, taskTotal: 4, parentExecutionId: 'x:n_write:1', status });
-/** The planning run writing plan 2 of 4 (plan 1 written). */
 const planningLine = () => runLine({ run: { stepper: PLANNER, status: 'running',
   steps: [row('n_read', 1), slice(1, 'done'), slice(2, 'start')], active: [{ nodeId: 'n_write', executionId: 'x:n_write:1' }] } });
-/** The planning run still reading: no step has task cells yet. */
 const readingLine = () => runLine({ run: { stepper: PLANNER, status: 'running', steps: [row('n_read', 1, { status: 'start' })],
   active: [{ nodeId: 'n_read', executionId: 'x:n_read:1' }] } });
 const doneLine = () => runLine({ run: { stepper: PLANNER, status: 'done',
@@ -53,8 +46,6 @@ const doneLine = () => runLine({ run: { stepper: PLANNER, status: 'done',
 
 const labels = (line) => line.steps.map((s) => s.label);
 const states = (line) => line.steps.map((s) => s.state);
-
-// ---- sequenceLineOf
 
 test('a plain sequence, run 2 of 4 works', () => {
   const l = sequenceLineOf({ view: plain(['done', 'working', 'waiting', 'waiting']) });
@@ -77,7 +68,6 @@ test('a plain sequence, run 2 of 4 works', () => {
   assert.deepEqual(l.steps[1], { id: 'm2', label: 'Invites', kind: 'run', fam: 'slate', icon: '', col: 1, state: 'running',
     round: 1, waits: false, tasks: null, text: 'Invites · running' });
   assert.equal(l.steps[2].text, 'Billing data · not started');
-  // The same keys runLine answers.
   assert.deepEqual(Object.keys(l).sort(), Object.keys(planningLine()).sort());
 });
 
@@ -101,14 +91,12 @@ test('plans first, before it grew: the first run\'s steps, then one stop per pla
   assert.deepEqual(labels(l).slice(3), ['Plan 1', 'Plan 2', 'Plan 3', 'Plan 4']);
   assert.deepEqual(states(l).slice(3), ['todo', 'todo', 'todo', 'todo']);
   assert.deepEqual(l.headline, { title: 'Planning', sub: '1 of 4 plans', href: '' });
-  // The first run's own cur and task cells pass through.
   assert.equal(l.cur, head.line.cur);
   assert.equal(l.cur, 1);
   assert.deepEqual(l.steps[1].tasks, head.line.steps[1].tasks);
   assert.deepEqual(l.steps[1].tasks.cells, ['done', 'now', 'todo', 'todo']);
   assert.equal(l.tone, 'running');
   assert.deepEqual(l.foot, { prev: 'Read the task', word: 'Next:', next: 'Check' });
-  // With the tasks' titles, the stops say them.
   const titled = sequenceLineOf({ view: growing('working'), head: { ...head, tasks: TITLES.map((title) => ({ title, state: 'pending' })) } });
   assert.deepEqual(labels(titled).slice(3), TITLES);
 });
@@ -173,10 +161,8 @@ test('plans first, building plan 2 of 4', () => {
   assert.equal(l.cur, 4);
   assert.deepEqual(l.headline, { title: 'Building', sub: 'plan 2 of 4', href: '' });
   assert.equal(l.key, 'n_read,n_write,n_check,m2,m3,m4,m5');
-  // A step the planning run never reached is no stop to point at: the bubble is on the build run.
   const unreached = { ...doneLine(), steps: doneLine().steps.map((s, i) => (i === 2 ? { ...s, state: 'todo' } : s)) };
   assert.equal(sequenceLineOf({ view: v, head: { line: unreached } }).cur, 4);
-  // Planned again: the first run works once more, with build runs already listed.
   const again = sequenceLineOf({ view: growing('working', ['skipped', 'skipped'], { state: 'pending', workflowId: 'wf_build' }),
     head: { line: planningLine() } });
   assert.deepEqual(again.headline, { title: 'Planning', sub: '1 of 4 plans', href: '' });
@@ -273,14 +259,11 @@ test('the painter takes it', async () => {
     assert.equal(host.hidden, false);
     assert.equal(host.querySelectorAll('.rl-dot').length, 7);
     assert.equal(host.querySelectorAll('.rl-pill').length, 7);
-    // A member's stop has no icon: the painter draws the agent glyph in the slate colour.
     assert.ok(host.querySelectorAll('.rl-ava')[4].className.includes('h-slate'));
     assert.ok(host.querySelectorAll('.rl-ava')[4].innerHTML.includes('<svg'));
-    // Planning, with the first run's task cells on its bubble.
     const planning = sequenceLineOf({ view: growing('working'), head: { line: planningLine() } });
     assert.doesNotThrow(() => paintRunLine(host, planning, { width: 272, narrow: true }));
     assert.equal(host.querySelectorAll('.rl-cells:not([hidden]) .rl-cell').length, 4);
-    // A plain one, and a done one with nothing current.
     assert.doesNotThrow(() => paintRunLine(host, sequenceLineOf({ view: plain(['done', 'done', 'done', 'done'], { state: 'done' }) }),
       { width: 272, narrow: true }));
   } finally {
@@ -288,13 +271,9 @@ test('the painter takes it', async () => {
   }
 });
 
-// ---- a sequence has no card
-
 test('a sequence has no card of its own: each of its runs has one', () => {
   assert.equal(runCard.sequenceCardOf, undefined);
 });
-
-// ---- planRowsOf
 
 test("planRowsOf: one row per plan the planning run's step lists, by the plan's own state", () => {
   const tasks = [{ title: 'Roles and permissions', state: 'done' }, { title: 'Invites', state: 'running' },
@@ -307,7 +286,6 @@ test("planRowsOf: one row per plan the planning run's step lists, by the plan's 
     { mark: 'todo', text: 'Billing data', end: '' },
     { mark: 'todo', text: 'Billing page', end: '' },
   ]);
-  // A task cell's word reads the same as the task's state.
   const words = (state) => planRowsOf({ tasks: [{ title: 'A', state }] }).rows[0];
   assert.deepEqual(['todo', 'now', 'start', 'failed', 'fail', 'error', 'odd'].map(words).map((r) => [r.mark, r.end]),
     [['todo', ''], ['work', 'Planning'], ['work', 'Planning'], ['failed', 'Failed'], ['failed', 'Failed'], ['failed', 'Failed'], ['todo', '']]);
@@ -316,7 +294,6 @@ test("planRowsOf: one row per plan the planning run's step lists, by the plan's 
 test('planRowsOf: a written plan is done, whatever builds it later; no row ever says building', () => {
   const p = planRowsOf({ tasks: [{ title: 'Remove levels', state: 'done' }] });
   assert.deepEqual(p, { sub: '1 of 1 done', rows: [{ mark: 'done', text: 'Remove levels', end: 'Done' }] });
-  // The run that builds a plan is no input: the rows read the plans only.
   assert.deepEqual(planRowsOf({ tasks: [{ title: 'Remove levels', state: 'done' }], view: { members: [{ position: 2, state: 'working' }] } }), p);
 });
 

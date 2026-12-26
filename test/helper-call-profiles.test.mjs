@@ -1,10 +1,10 @@
-// Helper-call profiles per harness (plans/requirements-9c-design.md D4, D6, D11, D12, D13, D18).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PROFILES, requirementsEngines, capabilities, launchOptions, stepNotices, notReadyWords, companyOf, sameCompany, harnessLine, noRepoStartsOn,
 } from '../src/core/helper-call/profiles.mjs';
 import { REPO_LOOK_TOOLS } from '../src/core/auto/classify.mjs';
+import { sentTo } from '../ui/public/requirements-model.mjs';
 
 const base = { cwd: '/w', systemPrompt: 's', prompt: 'p', model: 'm', effort: 'high' };
 
@@ -112,6 +112,14 @@ test('companyOf and sameCompany', () => {
   assert.ok(sameCompany('Anthropic', companyOf('claude', { id: 'a' })));
   assert.ok(!sameCompany('Anthropic', 'OpenAI'));
   assert.ok(!sameCompany(companyOf('goose', { id: 'g' }), companyOf('goose', { id: 'g' })));
+});
+
+test('the Requirements page names the same company as the server, for every kind of model with its own endpoint', () => {
+  const kinds = [{}, { custom: 'global', hasEnv: true }, { custom: 'global', hasEnv: false }, { custom: 'plugin', hasEnv: true },
+    { bridged: 'openrouter' }, { upstream: { id: 'relay' } }, { upstreamApi: 'openai' }].map((kind) => ({ id: 'm', ...kind }));
+  const server = kinds.map((entry) => companyOf('claude', entry));
+  assert.deepEqual(kinds.map((entry) => sentTo({ company: 'Anthropic' }, entry).company), server);
+  assert.deepEqual([...new Set(server)], ['Anthropic', 'the provider of m']);
 });
 
 test('harnessLine and noRepoStartsOn', () => {

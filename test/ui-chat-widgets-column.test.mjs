@@ -1,10 +1,8 @@
-// test/ui-chat-widgets-column.test.mjs — the column of a chat's widgets (plan 02 C8, 02-2a2): it loads the stored
-// column for the chat on screen, paints it in the stored order, folds and hides with Undo, opens a row's file, and
-// follows the signal and a chat switch. jsdom, a fake `fetch`, `storage`, `notify` and a fake panel ctx.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createChatWidgets } from '../ui/public/chat/widgets-column.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 import { BUTTON_SPEC, STRAY_SPEC } from '../tools/button-audit.mjs';
 import { moment } from './helpers/run-line-fixtures.mjs';
 
@@ -24,11 +22,6 @@ const deferred = () => { let release; const p = new Promise((r) => { release = r
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 4) => { for (let i = 0; i < n; i++) await tick(); };
 
-/**
- * A page with the panel's children, a fake panel ctx and the column mounted on it.
- * `docs[threadId]` is what GET answers (a function of the call count may hold it); `posts` answers each POST;
- * `follows[threadId]` the runs the chat follows. `storage`, and a chip and a head slot (`slots`) when a case needs them.
- */
 function rig({ docs = {}, post = () => json(200, { rev: 2 }), pageW = 1216, chatsW = 340, thread = A,
   view = 'thread', resizeObserver = null, runStore = null, other = () => null, follows = {}, storage = null,
   slots = false, fonts = null } = {}) {
@@ -53,7 +46,7 @@ function rig({ docs = {}, post = () => json(200, { rev: 2 }), pageW = 1216, chat
     calls.push(call);
     if (method === 'POST') return post(call);
     const fl = String(url).match(/^\/api\/ask\/threads\/(ask_[0-9a-f]{8})\/follows$/)?.[1];
-    if (fl) return json(200, { follows: follows[fl] || [] });   // no runs followed, unless the case says
+    if (fl) return json(200, { follows: follows[fl] || [] });
     const id = String(url).match(/^\/api\/ask\/threads\/(ask_[0-9a-f]{8})\/widgets$/)?.[1];
     if (!id && other(call.url)) return other(call.url);
     const d = docs[id];
@@ -109,8 +102,6 @@ test('column: paints the stored order', async () => {
   assert.equal(r.page.dataset.widgets, 'column', 'pageW 1216, chatsW 340: 596 left');
   const [plans] = r.cards();
   assert.equal(plans.getAttribute('aria-label'), 'Plans');
-  // Two rows, both done: the head's sub-line says the count, with one segment per row under the head. A folded card
-  // says the same in its head (see the stored fold below).
   assert.equal(plans.dataset.hero, 'count');
   const segs = plans.querySelector(':scope > .chat-widget-segs');
   assert.equal(segs.hidden, false);
@@ -119,17 +110,14 @@ test('column: paints the stored order', async () => {
   assert.equal(plans.querySelector('.chat-widget-hero'), null, 'no figure');
   assert.deepEqual([...plans.children].map((n) => n.className), ['chat-widget-head', 'chat-widget-segs', 'chat-widget-rows'],
     'the head, the segments, the rows');
-  // Each row names its mark: a done row, and an unmarked row that opens a file (its glyph).
   const marks = (card) => [...card.querySelectorAll('.chat-widget-row')].map((x) => x.dataset.mark);
   assert.deepEqual(marks(plans), ['done', 'done']);
-  // Notes: two unmarked rows, each opening a file attached to the chat. Its head says how many files it holds.
   const notes = r.cards()[1];
   assert.deepEqual(marks(notes), ['file', 'file']);
   assert.equal(notes.dataset.hero, 'files');
   assert.equal(notes.querySelector('.chat-widget-sub').textContent, '2 files');
   assert.equal(notes.querySelector('.chat-widget-segs').hidden, true, 'no segments for files');
   assert.equal(r.gets(A), 1);
-  // A bound row shows "…" until its facts come (02-2b). One row with no mark and nothing to open: nothing is counted.
   const r2 = rig({ docs: { [A]: doc0([BUILD]) } });
   r2.handle.relayout();
   await settle();
@@ -198,21 +186,20 @@ test('column: a thread switch clears at once and drops a late answer', async () 
   r.handle.relayout();
   await settle();
   assert.deepEqual(r.ids(), ['plans']);
-  r.handle.onSignal({ type: 'ask-widgets', threadId: A, rev: 2 });   // A's second GET is held
+  r.handle.onSignal({ type: 'ask-widgets', threadId: A, rev: 2 });
   await settle();
   assert.equal(r.gets(A), 2);
   r.go(B);
-  r.handle.relayout();                                               // syncView: the wanted thread, at once
+  r.handle.relayout();
   assert.deepEqual(r.ids(), [], 'cleared at once');
   assert.equal(r.page.dataset.widgets, 'none');
-  r.emitThread();                                                    // the panel's watch after B loaded
+  r.emitThread();
   await settle();
   assert.equal(r.gets(B), 1, 'one GET for B: the watch does not ask again');
   assert.deepEqual(r.ids(), ['build']);
   held.release();
   await settle();
   assert.deepEqual(r.ids(), ['build'], 'nothing of A is drawn');
-  // A late answer that lands before B's is dropped too.
   const held2 = deferred();
   const docs2 = { [A]: () => held2.p.then(() => doc0([PLANS])), [B]: doc0([BUILD]) };
   const r2 = rig({ docs: docs2 });
@@ -230,8 +217,8 @@ test('column: an older answer of the same chat paints nothing', async () => {
   const held = deferred();
   const docs = { [A]: (n) => (n === 1 ? held.p.then(() => doc0([PLANS], { rev: 1 })) : doc0([PLANS, NOTES], { rev: 2 })) };
   const r = rig({ docs });
-  r.handle.relayout();                                               // the first GET is held
-  r.handle.reload();                                                 // a newer one answers first
+  r.handle.relayout();
+  r.handle.reload();
   await settle();
   assert.deepEqual(r.ids(), ['plans', 'notes']);
   held.release();
@@ -257,7 +244,7 @@ test('column: a reconnect loads again', async () => {
   const r = rig({ docs });
   r.handle.relayout();
   await settle();
-  docs[A] = doc0([PLANS, NOTES], { rev: 2 });                         // the signal was lost while offline
+  docs[A] = doc0([PLANS, NOTES], { rev: 2 });
   r.handle.reload();
   await settle();
   assert.equal(r.gets(A), 2);
@@ -314,6 +301,10 @@ test('column: fold posts and reverts on failure', async () => {
   assert.equal(r.cards()[0].querySelector('.chat-widget-sub').textContent, '2 of 2');
   assert.deepEqual(r.toasts.map((t) => [t.tone, t.title, t.detail, t.subject]),
     [['err', 'Could not fold the widget.', 'disk full', `chat:${A}`]]);
+  answer = Promise.reject(new TypeError('Failed to fetch'));
+  fold().click();
+  await settle();
+  assert.equal(r.toasts.at(-1).detail, UNREACHABLE_DETAIL, 'no answer at all: the app\'s words, not the browser\'s');
   r.handle.destroy();
 });
 
@@ -324,7 +315,6 @@ test('column: a stored fold paints folded', async () => {
   assert.deepEqual(r.cards().map((c) => c.hasAttribute('data-folded')), [false, true]);
   assert.deepEqual(r.cards().map((c) => c.querySelector('.chat-widget-rows').hidden), [false, true]);
   r.handle.destroy();
-  // A folded card with a count: the segments hide with the rows, and the head keeps the count.
   const r2 = rig({ docs: { [A]: doc0([PLANS, NOTES], { folded: ['plans'] }) } });
   r2.handle.relayout();
   await settle();
@@ -359,17 +349,20 @@ test('column: hide, Undo, and gone', async () => {
   assert.deepEqual(r.calls.filter((c) => c.method === 'POST').at(-1).body, { hidden: false });
   assert.deepEqual(r.ids(), ['plans', 'notes', 'build'], 'back, as the server reads it');
 
-  // Gone: the chat changed what is shown since.
   r.cards()[2].querySelector('.chat-widget-hide').click();
   await settle();
   assert.equal(r.doc.activeElement, r.doc.querySelector('textarea.ask-input'), 'the last card: the composer');
+  const undo = r.toasts.at(-1).action;
+  answers.push(() => { throw new TypeError('Failed to fetch'); });
+  undo.run();
+  await settle();
+  assert.deepEqual([r.toasts.at(-1).title, r.toasts.at(-1).detail], ['The widget may still be hidden.', UNREACHABLE_DETAIL]);
   answers.push(() => json(409, { error: 'gone' }));
-  r.toasts.at(-1).action.run();
+  undo.run();
   await settle();
   assert.deepEqual([r.toasts.at(-1).tone, r.toasts.at(-1).title, r.toasts.at(-1).detail, r.toasts.at(-1).subject],
     ['warn', "It can't come back now.", 'The chat changed what is shown since. Ask the chat to show it again.', `chat:${A}`]);
 
-  // A refused hide puts the card back.
   answers.push(() => json(500, { error: 'disk full' }));
   r.cards()[0].querySelector('.chat-widget-hide').click();
   assert.deepEqual(r.ids(), ['notes']);
@@ -457,7 +450,6 @@ test('column: a card draws its main button last, and a press goes to the button 
   btns()[1].click();
   await settle();
   assert.deepEqual(presses(), [`/api/ask/threads/${A}/widgets/go/buttons/start/press`], 'the last in the row is the stored first');
-  // A press on a button's words: the button is found by its id, never by its place in the row.
   btns()[0].querySelector('.chat-widget-btn-label').click();
   await settle();
   assert.deepEqual(presses(), [`/api/ask/threads/${A}/widgets/go/buttons/start/press`, `/api/ask/threads/${A}/widgets/go/buttons/later/press`]);
@@ -474,7 +466,6 @@ test('column: destroy stops listening', async () => {
 });
 
 test('column: a bound run moves on a store poke with no widget request', async () => {
-  // A run the tab holds (02-2b): its row reads the live store and moves on the store's poke, with no chat turn.
   const snaps = new Map();
   const subs = new Set();
   const step = (status, active) => ({ status, stepper: { version: 2, graph: { nodes: [
@@ -499,7 +490,6 @@ test('column: a bound run moves on a store poke with no widget request', async (
   assert.equal(end(), 'Stopped', 'moved with the run');
   assert.deepEqual(r.calls.map((c) => c.url), [`/api/ask/threads/${A}/widgets`, `/api/ask/threads/${A}/follows`],
     'the chat\'s two reads (its widgets, the runs it follows); no widget request, no run request');
-  // The row opens the fullest reference the facts know.
   r.cards()[0].querySelector('button.chat-widget-row').click();
   assert.deepEqual(r.opened, [['run', { pipelineId: 'c3d4e5f6', runId: 'r7' }]]);
   r.handle.destroy();
@@ -539,7 +529,7 @@ test('column: a reload asks a failed fact read again at once', async () => {
   const word = () => r.cards()[0].querySelector('.chat-widget-word')?.textContent ?? '';
   assert.equal(word(), '', 'not loaded');
   up = true;
-  r.handle.reload();                 // the socket came back
+  r.handle.reload();
   await settle();
   assert.equal(reads(), 2, 'read again with the column, not 30 s later');
   assert.match(word(), /^Working/);
@@ -576,8 +566,8 @@ test('column: a hide or fold that fails after a chat switch rolls back nothing a
   const r = rig({ docs, post: () => gate.p.then(() => json(500, { error: 'disk full' })) });
   r.handle.relayout();
   await settle();
-  r.cards()[0].querySelector('.chat-widget-fold').click();            // plans folds, its POST held
-  r.cards()[1].querySelector('.chat-widget-hide').click();            // notes hides, its POST held
+  r.cards()[0].querySelector('.chat-widget-fold').click();
+  r.cards()[1].querySelector('.chat-widget-hide').click();
   assert.equal(r.calls.filter((c) => c.method === 'POST').length, 2);
   r.go(B);
   r.handle.relayout();
@@ -607,7 +597,6 @@ test('column: the column writes no card height and reads none (cards are as tall
     project: 'worca', origin: 'card', cardId: 'card_1a2b3c4d', ended: false, at: '2026-12-05T11:00:00.000Z' };
   const fontsReady = deferred();
   const r = rig({ docs: { [A]: doc0([PLANS, NOTES]) }, follows: { [A]: [follow] }, runStore, fonts: { ready: fontsReady.p } });
-  // Every card's laid-out height is counted where it is read (a card would be 200px tall).
   let reads = 0;
   const proto = r.win.HTMLElement.prototype;
   Object.defineProperty(proto, 'offsetHeight', { configurable: true, get() {
@@ -618,11 +607,11 @@ test('column: the column writes no card height and reads none (cards are as tall
   await settle();
   assert.equal(r.page.dataset.widgets, 'column');
   assert.ok(r.column.querySelector('.chat-run-card'), 'the run\'s card is painted');
-  r.cards().at(-1).querySelector('.chat-widget-fold').click();          // a fold
+  r.cards().at(-1).querySelector('.chat-widget-fold').click();
   await settle();
   Object.defineProperty(r.column, 'clientWidth', { get: () => 320, configurable: true });
-  r.handle.relayout();                                                   // a new width
-  fontsReady.release();                                                  // the fonts come
+  r.handle.relayout();
+  fontsReady.release();
   await settle();
   assert.equal(r.column.querySelectorAll('[data-size]').length, 0, 'no card carries a size');
   assert.equal(reads, 0, 'no card\'s height is read');

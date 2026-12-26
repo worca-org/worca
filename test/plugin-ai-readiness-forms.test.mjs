@@ -1,6 +1,3 @@
-// test/plugin-ai-readiness-forms.test.mjs — the ai-readiness plugin's two ask forms (card A on
-// Map, card B on Plan): each passes the shared form gate, and the unattended auto answer over
-// realistic data is the detected default — never a heavy item.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
@@ -48,7 +45,6 @@ test('card A asks "Looks right?" first, defaulting to yes', () => {
   assert.equal(item.widget, 'select');
   assert.equal(item.label, 'Looks right?');
   assert.deepEqual(item.labels, { yes: 'Yes, keep what you found', correct: 'Let me correct it' });
-  // tools, the summary, then the question; the summary fix comes straight after it
   assert.deepEqual(def.layout.slice(0, 4).map((i) => i.field || i.bind), ['tools', 'data.summary', 'looksRight', 'summaryFix']);
 });
 
@@ -69,7 +65,6 @@ test('card A with "correct": every list and free text is shown, each item starti
     const v = f.itemFields.find((x) => x.field === 'verdict');
     return [f.field, [v.default, v.options.find((o) => o.value === v.default).label]];
   }));
-  // the stored values stay; only what the user reads changes
   assert.deepEqual(keep, { tasks: ['confirm', 'keep'], commands: ['correct', 'keep'], gotchas: ['confirm', 'keep'] });
 });
 
@@ -234,10 +229,8 @@ test('card A: an item from worca memory shows its origin', () => {
   ] };
   const r = checkAskData(def, data);
   assert.equal(r.ok, true, JSON.stringify(r.errors));
-  // The review-list widget has no columns: the gotchas list shows the origin as its meta line.
   const list = def.layout.find((i) => i.bind === 'data.gotchas');
   assert.equal(list.metaKey, 'origin', 'the gotchas list shows the origin');
-  // Commands have no body line, so it carries the origin.
   assert.equal(def.layout.find((i) => i.bind === 'data.commands').bodyKey, 'origin');
   for (const k of ['recurringTasks', 'commands', 'gotchas']) {
     assert.equal(def.data.properties[k].items.properties.origin.type, 'string', `${k} items carry origin`);
@@ -281,7 +274,6 @@ test('card B with no existing instruction files can be answered (empty review-li
   const schema = resolveAnswerSchema(def.answer, data);
   const auto = autoAnswer(def, data);
   assert.deepEqual(collectAnswer(def, schema, auto).errors, []);
-  // The UI answer carries no `existing` key, or an empty list: both validate.
   const { existing, ...without } = auto;
   assert.deepEqual(collectAnswer(def, schema, without).errors, []);
   assert.deepEqual(collectAnswer(def, schema, { ...without, existing: [] }).errors, []);

@@ -1,14 +1,3 @@
-// test/subagent-hook-stream.test.mjs — sub-agent hook telemetry against REAL
-// captured stream-json (test/fixtures/hooks/*.jsonl, see *.meta.json).
-//
-// Captured with Claude Code 2.1.282 through the telemetry settings worca sends
-// (`--include-hook-events` + a PostToolUse hook matched to `Agent` running `cat`).
-// Hook lifecycle lines look like
-//   {"type":"system","subtype":"hook_started"|"hook_response","hook_name":"PostToolUse:Agent",
-//    "hook_event":"PostToolUse","output":…,"stdout":…,"exit_code":0,"outcome":"success",…}
-// There is no `hook-event` type and no top-level `hook_event_name`. The
-// PostToolUse payload (tool_use_id, tool_response) is not on the envelope at all:
-// it only reaches the stream as the hook command's echoed stdout.
 import { test, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -43,7 +32,6 @@ afterEach(() => {
   delete process.env.WORCA_SUBAGENT_HOOKS;
 });
 
-/** A fake `claude` that replays a captured stream on stdout. */
 async function replayBin(fixture) {
   const dir = tmpDir('worca-cc-hooks-');
   tmpDirs.push(dir);
@@ -76,7 +64,6 @@ test('isHookEvent matches the captured hook lifecycle lines and nothing else', (
   assert.equal(isHookEvent(null), false);
 });
 
-// runClaude delivers the normalized vocabulary (engines/claude-events.mjs): a hook line is `{type:'hook', raw}`.
 test('the runner surfaces captured hook lines as hook events, and only as hook events', POSIX_SHIM, async () => {
   const events = await replay(FOREGROUND);
   const hooks = events.filter((e) => e.type === 'hook');
@@ -89,8 +76,6 @@ test('a foreground hook_response fills duration and tokens from the echoed paylo
   const events = await replay(FOREGROUND);
   const id = agentToolUseId(FOREGROUND);
   const orch = createOrchestrator({ projectDir: '/tmp/proj' });
-  // Spawn from the captured sub-agent spawn, then ONLY the hook line: proves the
-  // hook path on its own, independent of the tool_use_result finish path.
   orch._onAgentEvent('planner', events.find((e) => e.type === 'subagent' && e.event === 'spawn' && e.toolUseId === id), ATTR);
   const deltas = [];
   orch.on('subagent', (m) => deltas.push(m));

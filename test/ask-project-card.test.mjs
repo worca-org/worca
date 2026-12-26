@@ -1,12 +1,7 @@
-// test/ask-project-card.test.mjs
-// Ask Worca's project card route (ui/server.mjs, P2 Task 10) over the real server (WORCA_MOCK): decline, apply
-// create (folder + registry + the chat switched through startScopeEventTurn), apply add with Use git, and a refusal
-// at apply time that switches nothing.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { mkdtempSync, mkdirSync, existsSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
+import { mkdirSync, existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 
@@ -21,7 +16,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 useTempHome(after);
 
 let homeDir, prevHome, prevRoot, prevGit, srv, base, mod, store, projectsRoot;
-const made = [];                                                  // mkdtemp folders outside homeDir, removed in after()
+const made = [];
 const JSONH = { 'Content-Type': 'application/json' };
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
 const snapshot = async (id) => (await fetch(`${base}/api/ask/threads/${id}`)).json();
@@ -53,7 +48,7 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -105,7 +100,7 @@ test('project card route: decline, apply create (folder + registry + chat switch
       const p = j.block.card.result.project;
       assert.match(p.key, /^landing-page-[0-9a-f]{8}$/);
       assert.deepEqual({ ...p, key: 'k' }, { key: 'k', name: 'landing-page', path: join(projectsRoot, 'landing-page'),
-        displayPath: displayPath(join(projectsRoot, 'landing-page')), vcs: 'none' });   // import { displayPath } from '../src/core/projects.mjs'
+        displayPath: displayPath(join(projectsRoot, 'landing-page')), vcs: 'none' });
       assert.ok(existsSync(join(projectsRoot, 'landing-page')));
       assert.deepEqual(j.block.card.result.scope, { pinned: true, projectKey: p.key });
       assert.ok(j.turn && j.turn.assistantMessageId, 'the event turn started (the thread was idle)');
@@ -121,13 +116,23 @@ test('project card route: decline, apply create (folder + registry + chat switch
     { name: 'apply broadcasts projects-changed (every Projects list refreshes)', run: async () => {
       const ws = new WebSocket(`${base.replace('http', 'ws')}/ws`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
       const frames = [];
-      ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch { /* not JSON */ } });
+      ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch {} });
       await new Promise((r, j) => { ws.once('open', r); ws.once('error', j); });
       try {
         const { threadId, cardId } = await seedCard(createCard('bcast-one'));
         assert.equal((await (await post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state: 'applied' })).json()).block.state, 'applied');
         await waitFor(async () => frames.some((f) => f.type === 'projects-changed' && f.action === 'created'));
       } finally { ws.close(); }
+    } },
+    { name: 'apply: a token in the project\'s name or its folder\'s name is masked in the event the model reads', run: async () => {
+      const token = `ghp_${'aB3'.repeat(12)}`;
+      const base = tmpDir('worca-cc-askproj-token-'); made.push(base);
+      const dir = join(base, token); mkdirSync(dir);
+      const { threadId, cardId } = await seedCard({ type: 'project', kind: 'add', summary: `Add ${token}`, name: token, path: dir, vcs: 'none', change: { kind: 'add', name: token, path: dir, useGit: false } });
+      const j = await (await post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state: 'applied' })).json();
+      assert.equal(j.block.state, 'applied', JSON.stringify(j));
+      const event = (await snapshot(threadId)).messages.find((m) => m.role === 'user' && m.text.includes(cardId)).text;
+      assert.equal(event, `[worca event] project card ${cardId} applied: registered; project ghp_<redacted> at ${join(base, 'ghp_<redacted>')}; this chat now works in ghp_<redacted>; "Add ghp_<redacted>"`);
     } },
     { name: 'apply add with Use git: git init once, vcs git', run: async () => {
       const dir = tmpDir('worca-cc-askproj-add-'); made.push(dir);
@@ -137,7 +142,7 @@ test('project card route: decline, apply create (folder + registry + chat switch
       assert.ok(existsSync(join(dir, '.git', 'HEAD')));
     } },
     { name: 'the chat project card\'s apply is evaluated for readiness', run: async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'worca-cc-askproj-ready-')); made.push(dir);
+      const dir = tmpDir('worca-cc-askproj-ready-'); made.push(dir);
       writeFileSync(join(dir, 'index.js'), 'export {};\n');
       const added = [];
       const on = (e) => added.push(e);

@@ -1,8 +1,3 @@
-// test/ui-history-detail-tabs-deep-link.test.mjs
-// The History detail test of test/ui-history-detail-tabs.test.mjs whose first row needs the app LOADED on a saved
-// run's address (a deep link, before the run's History row exists). The app loads its address once, so this test
-// lives in its own file, booted on that address (test/helpers/shared-app-boot.mjs, C5). Shared boot and fixtures:
-// helpers/history-detail-boot.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -11,7 +6,6 @@ import {
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-// The load-time box: no History row yet, the saved run's detail.
 const loadBox = { rows: [], detail: DETAIL, budget: okBudget() };
 const loadArms = historyArms(loadBox);
 const app = useSharedApp({ before, beforeEach, after }, {
@@ -22,9 +16,6 @@ const app = useSharedApp({ before, beforeEach, after }, {
     : { ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) }),
 });
 
-// history-detail-boot's bootDetail over the shared app. `deepLink` is the app as it loaded on the run's address,
-// with the load-time box; any other boot resets the app OFF the run's address (the reset hash is the deep link), so
-// openDetail re-enters the detail and fetches its own box instead of reading the previous row's screen.
 let deepLinked = false;
 const bootDetail = async ({ rows = [ROW], detail = DETAIL, budget = okBudget(), arms = null, deepLink = false } = {}) => {
   if (deepLink) {
@@ -42,17 +33,12 @@ const bootDetail = async ({ rows = [ROW], detail = DETAIL, budget = okBudget(), 
 test('the WORKTREE card reads retained while running and flips released -> retained in place', async () => {
   await checkRows([
     { name: 'the WORKTREE card flips released -> retained without leaving the tab', run: async () => {
-      // The carried-over phase-4 assertion. A tab body is built exactly ONCE, so the
-      // one body that reads mutable record fields only tracks the authoritative row
-      // because refreshHdFromRow calls refreshHdOverviewTab() — without it this card
-      // would read `released` for the life of the screen.
       const ctx = await bootDetail({ rows: [], detail: DETAIL, deepLink: true });
       await settle(ctx.window, 5);
       const doc = ctx.window.document;
 
       const sec = secOf(doc, 'overview');
       assert.equal(sec.hidden, false, 'results-null -> Overview is the default tab');
-      // Run page restyle run 08 (C9): the Details strip's Worktree cell, its word capitalised.
       const word = () => sec.querySelector('.rov-strip > [data-fact="worktree"] > .rd-kv-v').firstChild.textContent;
       assert.equal(word(), 'Released', 'the deep-link stub carries no retainedWork');
 
@@ -63,9 +49,6 @@ test('the WORKTREE card reads retained while running and flips released -> retai
       assert.equal(sec.querySelectorAll('.rov-strip > [data-fact="worktree"] > .rd-kv-v > .copy-btn').length, 1, 'the repaint replaces, never stacks');
     } },
     { name: 'the WORKTREE card reads retained while the run is still running', run: async () => {
-      // Running pipelines DO appear in History (listAllPipelines filters only
-      // `archived_at IS NULL`), and their worktree is very much still on disk — the
-      // card printed the live path under the word "released".
       const ctx = await bootDetail({
         rows: [{ ...ROW, status: 'running' }],
         detail: { ...DETAIL, state: { ...DETAIL.state, status: 'running' } },

@@ -1,4 +1,3 @@
-// Base conflicts (#620): the pure models behind the History detail block, the runs list note and Ship it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { baseCheckModel, baseRowNote, newerBaseCheck } from '../ui/public/base-check.mjs';

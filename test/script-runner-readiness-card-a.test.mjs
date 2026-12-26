@@ -1,6 +1,3 @@
-// test/script-runner-readiness-card-a.test.mjs — the readiness view (api.readiness) says who answered the Map
-// card A (`readiness-confirm`) of this run: `cardA: { by: 'user' | 'away' | null }`, read in the parent from the
-// run's stored step answers. The probe runs commands Map took from worca memory only when a person answered it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -53,7 +50,6 @@ async function cardAFor(dir, { rows = [], workspace = null } = {}) {
 }
 
 test('cardAOf: the row\'s recorded actor decides; only an explicit person is user; the latest answer wins', () => {
-  // A readStepQuestions row: the raw actor at the top (answeredByOf), formAnswer marks only Away mode.
   const row = (by, form = CARD_A_FORM, answered = true) => ({ ask: { kind: 'form', form },
     formAnswer: answered ? { form, values: {}, ...(by === NIGHT_ACTOR ? { answeredBy: 'away' } : {}) } : null, ...(by ? { answeredBy: by } : {}) });
   assert.deepEqual(cardAOf([]), { by: null });

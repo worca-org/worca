@@ -1,16 +1,11 @@
-// ui/public/keys-sheet.mjs — the one Keyboard shortcuts sheet (issue #948, mock 10): ? on a list page, or View ›
-// Keyboard shortcuts. One sheet for every list page: the Runs list's keys, and on the Chat page (#948
-// slice 2) the Chat page and Chats list keys. Built on the shared dialog anatomy (dialog-layout.mjs), in folder-changes.mjs's openApplyDialog pattern.
 import { layoutDialog } from './dialog-layout.mjs';
 import { isMac, keyGlyph } from './list-keys.mjs';
+import { h as el } from './dom.mjs';
+import { openModal } from './modal-guard.mjs';
 
-/** Browser-owned combos (Chrome, Firefox, Safari): no shortcut here may use one. 'mod' is ⌘ on a Mac, Ctrl elsewhere. */
 export const RESERVED = Object.freeze(['mod+t', 'mod+w', 'mod+n', 'mod+shift+n', 'mod+shift+t', 'mod+l', 'mod+shift+o',
   'mod+d', 'mod+shift+b', 'mod+h', 'mod+q', 'mod+r', 'mod+p', 'mod+s', 'mod+f']);
 
-/** [{ title, col, list, rows: [{ label, keys: [[token…], …] }] }]: each inner list is one chord, alternatives read "or".
- *  `list` names the key function a section's rows go through ('runs' | 'chats' | 'chat-page'; null for Anywhere).
- *  `page`: 'runs' (the default) or 'chat'. */
 export function sheetSections({ advanced = true, page = 'runs' } = {}) {
   const adv = (row) => (advanced ? [row] : []);
   const anywhere = { title: 'Anywhere', col: 1, list: null, rows: [
@@ -70,20 +65,10 @@ export function sheetSections({ advanced = true, page = 'runs' } = {}) {
   ];
 }
 
-const el = (doc, tag, cls, text) => {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-};
-
-/** Open the sheet (one at a time). Esc, Close or a backdrop click close it; the focus goes back to `opener`, or to
- *  `fallback()` when a repaint replaced the opener while the sheet was open. */
 export function openKeysSheet({ doc, opener = null, fallback = null, advanced = true, page = 'runs' }) {
   const open = doc.querySelector('.keys-modal');
   if (open) return open;
-  const win = doc.defaultView;
-  const mac = isMac(win);
+  const mac = isMac(doc.defaultView);
   const modal = el(doc, 'div', 'viewer-modal keys-modal');
   modal.setAttribute('role', 'dialog');
   modal.setAttribute('aria-modal', 'true');
@@ -120,21 +105,7 @@ export function openKeysSheet({ doc, opener = null, fallback = null, advanced = 
   card.append(title, cols, note, foot);
   layoutDialog(card, { head: [title], foot: [note, foot] });
   modal.append(card);
-  doc.body.append(modal);
-
-  const done = () => {
-    win.removeEventListener('keydown', onKey, true);
-    modal.remove();
-    const back = opener && opener.isConnected ? opener : (typeof fallback === 'function' ? fallback() : null);
-    if (back && typeof back.focus === 'function') back.focus();
-  };
-  const onKey = (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); done(); return; }
-    if (e.key === 'Tab') { e.preventDefault(); close.focus(); }   // one control: the focus stays on Close
-  };
-  win.addEventListener('keydown', onKey, true);
-  modal.addEventListener('click', (e) => { if (e.target === modal) done(); });
+  const { done } = openModal(doc, { kind: 'viewer', modal, card, opener, fallback, first: close });
   close.addEventListener('click', done);
-  close.focus();
   return modal;
 }

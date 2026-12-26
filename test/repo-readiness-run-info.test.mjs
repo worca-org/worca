@@ -1,4 +1,3 @@
-// test/repo-readiness-run-info.test.mjs — projectHasCode and readinessRunInfo (check + setup runs, workspace-aware live guard).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
@@ -9,7 +8,7 @@ import { getDb } from '../src/core/db.mjs';
 import { projectHasCode } from '../src/core/repo-readiness/has-code.mjs';
 import { readinessRunInfo, READINESS_CHECK_WORKFLOW_ID, READINESS_SETUP_WORKFLOW_ID } from '../src/core/repo-readiness/projects.mjs';
 import { MANIFESTS, HEAVY_DIRS } from '../src/core/repo-readiness/facts.mjs';
-import { writeProjectProfileRaw } from '../src/core/config.mjs';
+import { writeProjectProfileRaw } from '../src/core/project-profile.mjs';
 
 useTempHome(after);
 delete process.env.WORCA_READINESS;

@@ -1,4 +1,3 @@
-// test/ui-ask-side-suggest.test.mjs — Ask worca beside the page (Task 5): the side column's empty state per page (L10).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sideSuggestions } from '../ui/public/ask-side-suggest.mjs';

@@ -1,8 +1,3 @@
-// test/orchestrator-graph-script.test.mjs
-// A script card inside a real (mock-agent) graph run: dispatch through the node
-// site, the $0 agent-shaped ledger row (D17), the envelope artifact, the review
-// row, a failure that PAUSES the run (D9) and a resume that re-runs the script
-// from scratch (D22). The script is a real `node` program; the agents are mock.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
@@ -18,9 +13,9 @@ import { tmpDir } from './helpers/tmp.mjs';
 useTempHome(after);
 const scratch = [];
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true }); });
+const PROBE = await probePython();
+const pySkip = PROBE.ok ? false : `no python on this host: ${PROBE.reason}`;
 
-/** A script layer with one node program: passes unless a `failUntilMarker` file is absent — it creates the
- *  marker and throws, so the SECOND run (the resume) passes. Safe to run twice against the same paths (D22). */
 function scriptLayer(extra = () => {}) {
   const dir = tmpDir('worca-og-scripts-');
   scratch.push(dir);
@@ -46,8 +41,6 @@ export default async function ({ outputs, params, execution, log }) {
   return dir;
 }
 
-/** task -> planner -> implementer -> runTests -> reviewer -> end; reviewer.review -> implementer.fix (the mock
- *  reviewer blocks at cycle 1 and passes at cycle 2, so the script runs twice on a clean run). */
 async function gateWorkflow(id, params, extend = (tpl) => tpl) {
   return writeGraphWorkflow(extend({
     id, name: 'Script gate', domain: 'coding',
@@ -103,11 +96,10 @@ test('a script card runs inside a mock graph: $0 agent-shaped rows, key on exec 
   assert.equal(execs.some((e) => e.nodeId === 'n_plan' && ('runtime' in e || 'exitCode' in e)), false, 'agent events carry neither');
   assert.ok(execs.some((e) => e.nodeId === 'n_plan' && e.status === 'start' && e.key === 'planner' && e.agentKey === 'planner'), 'agent events carry both');
   assert.ok(logs.some((l) => l.source === 'runTests' && /^\[info\] cycle 1$/.test(l.text)), 'script logs land under the script key');
-  const arts = await listArtifacts(st.id);                       // [{ kind, relPath }], relPath dir-relative with '/' separators
+  const arts = await listArtifacts(st.id);
   assert.ok(arts.some((a) => a.kind === 'log' && a.relPath === 'tests-cycle1.md'), JSON.stringify(arts));
   assert.ok(arts.some((a) => a.kind === 'envelope' && a.relPath === 'scripts/n_tests-c1.envelope.json'));
   assert.ok(readPipelineExtras(st.id).reviews.some((r) => r.kind === 'tests' && r.cycle === 1), 'the script verdict is a review row');
-  // Persisted: the exec_meta bag round-trips nodeKey/runtime/exitCode.
   const saved = readPipelineForResume(st.id).steps.find((s) => s.nodeId === 'n_tests');
   assert.equal(saved.nodeKey, 'runTests');
   assert.equal(saved.runtime, 'node');
@@ -133,9 +125,53 @@ test('wired params in a real run: the orchestrator hands the card its params por
   const orch = createOrchestrator({ projectDir: gitDir('gscript-wired'), workflowId, prompt: 'demo', claude: { mock: true }, auto: true, scriptsDir });
   const res = await orch.run();
   assert.equal(res.status, 'done', res.error);
-  // Only _execCtx can prove this: drop `paramsPort` from ctx.script and the runner never looks at the wire.
   const audit = JSON.parse(readFileSync(join(orch.getState().pipelineDir, 'scripts', 'n_tests-c1.envelope.json'), 'utf8'));
   assert.deepEqual([audit.params, audit.wiredParams, Object.keys(audit.inputs)], [{ failUntilMarker: marker }, ['failUntilMarker'], ['done']]);
+});
+
+const scriptIn = (dir, key, meta, body) => {
+  writeFileSync(join(dir, `${key}.mjs`), body);
+  writeFileSync(join(dir, `${key}.meta.json`), JSON.stringify({ key, metaVersion: 2, displayName: key, runtime: 'node', file: `${key}.mjs`, params: [], ...meta }));
+};
+
+const lineOf = (id, ...steps) => {
+  const all = [{ kind: 'task', key: 'task', out: 'task' }, ...steps, { kind: 'end', key: 'end', in: 'result' }];
+  return writeGraphWorkflow({
+    id, name: id, domain: 'coding',
+    nodes: all.map(({ kind, key }, i) => ({ id: `n_${key}`, kind, ...(kind === key ? {} : { key }), x: 300 * i, y: 0, config: {} })),
+    wires: all.slice(1).map((to, i) => ({ id: `w${i}`, from: { node: `n_${all[i].key}`, port: all[i].out }, to: { node: `n_${to.key}`, port: to.in } })),
+  });
+};
+
+test('a key typed in the form of one step reaches the script of a later step', { timeout: 60000 }, async () => {
+  const typed = `typed-${'k'.repeat(20)}`;
+  const scriptsDir = scriptLayer((d) => scriptIn(d, 'speak', { inputs: [{ id: 'in', type: 'json' }], outputs: [{ id: 'out', type: 'md', when: 'always', filename: 'used.md' }] },
+    "import { writeFileSync } from 'node:fs';\nexport default async ({ outputs }) => writeFileSync(outputs.out.path, process.env.ELEVENLABS_API_KEY || 'none');\n"));
+  await lineOf('wf_script_secret', { kind: 'agent', key: 'deckOutputs', in: 'task', out: 'answers' }, { kind: 'script', key: 'speak', in: 'in', out: 'out' });
+  const orch = createOrchestrator({ projectDir: gitDir('gscript-secret'), workflowId: 'wf_script_secret', prompt: 'demo', claude: { mock: true }, auto: false, scriptsDir });
+  orch.on('question', (q) => setImmediate(() => orch.answer(q.id, { values: {
+    deliverables: 'PDF only', audio: 'Generate narration audio (ElevenLabs)', voiceId: 'v', apiKey: typed } })));
+  const res = await orch.run();
+  assert.equal(res.status, 'done', res.error);
+  assert.equal(readFileSync(orch.getState().result.path, 'utf8'), typed);
+});
+
+test('the extra files a script writes are among the files of the run', { timeout: 60000 }, async () => {
+  const scriptsDir = scriptLayer((d) => scriptIn(d, 'shoot', { inputs: [{ id: 'in', type: 'md' }],
+    outputs: [{ id: 'out', type: 'md', when: 'always', filename: 'report.md', extraFiles: [{ kind: 'shot', glob: 'shots/*.png' }] }] },
+  `import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+export default async function ({ outputs }) {
+  const shots = join(dirname(outputs.out.path), 'shots');
+  mkdirSync(shots);
+  writeFileSync(join(shots, 'home.png'), 'x');
+  writeFileSync(outputs.out.path, '# report');
+}\n`));
+  await lineOf('wf_script_extra', { kind: 'script', key: 'shoot', in: 'in', out: 'out' });
+  const orch = createOrchestrator({ projectDir: gitDir('gscript-extra'), workflowId: 'wf_script_extra', prompt: 'demo', claude: { mock: true }, auto: true, scriptsDir });
+  const res = await orch.run();
+  assert.equal(res.status, 'done', res.error);
+  assert.deepEqual((await listArtifacts(orch.getState().id)).filter((a) => a.kind === 'shot').map((a) => a.relPath), ['shots/home.png']);
 });
 
 test('a script failure pauses the run as an error (never retried), and resume re-runs the script from scratch', { timeout: 120000 }, async () => {
@@ -175,12 +211,8 @@ test('preflight: a script key missing from the registry refuses the run with the
   assert.match(String(res.error), /unknown script "runTests"; no such key in the registry/);
 });
 
-// ── python cards (workbench spec §7 / W4) ─────────────────────────────────────
-const PROBE = await probePython();
-const pySkip = PROBE.ok ? false : `no python on this host: ${PROBE.reason}`;
 const NO_PYTHON = 'script "runTests" needs python 3.8 or newer; none found on this machine (set WORCA_PYTHON)';
 
-/** The same gate card, as a PYTHON program. */
 function pythonScriptLayer() {
   const dir = tmpDir('worca-og-py-');
   scratch.push(dir);

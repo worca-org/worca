@@ -1,4 +1,3 @@
-// test/run-landings.test.mjs — what a finished run hands to worca's stores.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, symlinkSync } from 'node:fs';

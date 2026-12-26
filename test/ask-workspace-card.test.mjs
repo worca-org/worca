@@ -1,18 +1,12 @@
-// test/ask-workspace-card.test.mjs
-// Ask Worca's workspace card (src/core/ask/workspace-proposal.mjs + workspace-deps.mjs + the card
-// route in ui/server.mjs): the validator the MCP child and the parent share (pure, over injected
-// readers: the registry's own plan checks, live runs, schedules, the metrics / policy homes), the
-// event/notice text, and the route over WORCA_MOCK — decline, apply for each kind, a live run.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import {
-  createWorkspaceChangeValidator, workspaceEventPrompt, workspaceNoticeText, WORKSPACE_CHANGE_KINDS,
+  createWorkspaceChangeValidator, pin, workspaceEventPrompt, workspaceNoticeText, WORKSPACE_CHANGE_KINDS,
 } from '../src/core/ask/workspace-proposal.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
@@ -20,8 +14,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 import { setRunEngineSetting } from '../src/core/settings.mjs';
 
 useTempHome(after);
-
-// ── the validator (pure) ─────────────────────────────────────────────────────
 
 const PROJECTS = [
   { key: 'ka', name: 'api', path: '/r/api' },
@@ -178,6 +170,12 @@ test('remove_member clears a home it removes and warns about schedules; rename k
   ]);
 });
 
+test('remove_member takes out a member whose project is no longer registered', async () => {
+  const { v } = validator({ readWorkspace: async () => ({ ...WS, projectPaths: ['/r/api', '/r/gone'], projectKeys: ['ka', 'kgone'] }) });
+  const r = await v({ kind: 'remove_member', workspaceId: WS.id, projectKey: 'kgone' });
+  assert.deepEqual([r.ok, r.card?.removed], [true, { key: 'kgone', name: 'gone', path: '/r/gone' }], JSON.stringify(r.errors));
+});
+
 test('remove_member carries worca\'s re-scan recommendation once (no duplicate effects line), preselects it, takes the user\'s choice', async () => {
   const REC = { level: 'full', reason: 'api had 9 edges with 1 member (web). A full re-scan is recommended so the map and its notes are rebuilt around the members left.', partialAvailable: true, signals: {} };
   const seen = [];
@@ -223,11 +221,11 @@ test('event and notice text: applied lists the follow-ups; failed carries the er
 });
 
 test('tool: propose_workspace_change validates in the child, fills a pinned workspace (never for create), and is absent without the bundle', async () => {
-  const { createAskTools } = await import('../src/core/ask/tools.mjs');
+  const { createAskTools } = await import('./helpers/ask-tools.mjs');
   const { ASK_LIMITS } = await import('../src/core/ask/limits.mjs');
   const seen = [];
   const t = createAskTools({
-    limits: ASK_LIMITS, pinnedScope: () => ({ workspaceId: WS.id }),
+    limits: ASK_LIMITS, redact: (s) => s, pinnedScope: () => ({ workspaceId: WS.id }), pins: { workspace: pin },
     workspaceChanges: { validateChange: async (inp) => { seen.push(inp); return { ok: true, card: { type: 'workspace' } }; } },
   });
   const def = t.list().find((d) => d.name === 'propose_workspace_change');
@@ -239,8 +237,6 @@ test('tool: propose_workspace_change validates in the child, fills a pinned work
   const bare = createAskTools({ limits: ASK_LIMITS });
   assert.equal(bare.list().some((d) => d.name === 'propose_workspace_change'), false);
 });
-
-// ── the route, over the real server (WORCA_MOCK) ─────────────────────────────
 
 let homeDir, prevHome, srv, base, mod, store, ws, projects;
 const created = [];
@@ -283,8 +279,6 @@ before(async () => {
   const r = await post('/api/workspaces', { name: 'Card WS', projectPaths: [projects[0].path, projects[1].path] });
   assert.equal(r.status, 201, await r.clone().text());
   ws = (await r.json()).workspace;
-  // A pick-less workspace's members-change auto-rescan answers needsModel by design (the page
-  // asks the user). The card tests the auto-re-scan itself, so save a pick the way the page does.
   const pick = await fetch(`${base}/api/workspaces/${ws.id}/scan-models`, {
     method: 'PUT', headers: JSONH, body: JSON.stringify({ workspaceScan: { scanModel: 'claude-opus-5-5', scanEffort: 'high', agentModel: 'opus', agentEffort: 'xhigh' } }),
   });
@@ -292,8 +286,8 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
-  await stopAndSettle(mod.runs);
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
+  await stopAndSettle(mod._testing.ctx.runs);
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -306,7 +300,6 @@ after(async () => {
   for (const d of [homeDir, ...created]) await rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }).catch(() => {});
 });
 
-/** A thread with one assistant message holding a proposed workspace card. */
 async function seedCard(card) {
   const thread = (await (await post('/api/ask/threads', {})).json()).thread;
   await post(`/api/ask/threads/${thread.id}/messages`, { text: 'hello', model: 'claude-opus-5-5', effort: 'high' });
@@ -332,12 +325,12 @@ test('route refusals: decline changes nothing (event turn runs), a wrong verb is
     } },
     { name: 'route: a live run of the workspace fails the card, and nothing changes', run: async () => {
       const { threadId, cardId } = await seedCard({ kind: 'add_members', summary: 'Add p3', change: { workspaceId: ws.id, projectPaths: [projects[3].path] } });
-      mod.runs.set('live-ws-card', { id: 'live-ws-card', workspaceId: ws.id, status: 'running', kind: 'workspace-run' });
+      mod._testing.ctx.runs.set('live-ws-card', { id: 'live-ws-card', workspaceId: ws.id, status: 'running', kind: 'workspace-run' });
       try {
         const j = await (await post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state: 'applied' })).json();
         assert.equal(j.block.state, 'failed');
         assert.match(j.block.error, /run or scan owns it/);
-      } finally { mod.runs.delete('live-ws-card'); }
+      } finally { mod._testing.ctx.runs.delete('live-ws-card'); }
       assert.equal((await readWs(ws.id)).projectPaths.includes(projects[3].path), false);
     } },
   ]);
@@ -355,8 +348,8 @@ test('route apply: add_members then remove_member, rename and create change the 
       assert.equal((await readWs(ws.id)).projectPaths.length, 3);
       const notices = await waitFor(async () => { const n = await noticeOf(add.threadId); return n.length ? n : null; });
       assert.match(notices[0], /^Applied: Add p2 to Card WS · .*re-scanning the workspace/);
-      assert.ok(mod.runs.get(j.block.card.result.rescanRunId)?.autoRescan, 'the card started the workspace re-scan');
-      await stopAndSettle(mod.runs, (e) => e.autoRescan);
+      assert.ok(mod._testing.ctx.runs.get(j.block.card.result.rescanRunId)?.autoRescan, 'the card started the workspace re-scan');
+      await stopAndSettle(mod._testing.ctx.runs, (e) => e.autoRescan);
 
       const del = await seedCard({ kind: 'remove_member', summary: 'Remove p0 from Card WS', rescan: 'full', rescanAsked: true, change: { workspaceId: ws.id, projectPath: projects[0].path } });
       mod._testing.setAutoRescan(false);
@@ -371,14 +364,11 @@ test('route apply: add_members then remove_member, rename and create change the 
       assert.equal(now.id, ws.id);
       assert.equal(now.projectPaths.includes(projects[0].path), false);
 
-      // Re-add p0 (removed just above) so a second removal leaves two members. Never p3: the tests
-      // below validate adding projects[3] to Card WS and need it to stay a non-member.
       const back0 = await seedCard({ kind: 'add_members', summary: 'Add p0 back to Card WS', change: { workspaceId: ws.id, projectPaths: [projects[0].path] } });
       mod._testing.setAutoRescan(false);
       try { assert.equal((await post(`/api/ask/threads/${back0.threadId}/cards/${back0.cardId}`, { state: 'applied' })).status, 200); }
       finally { mod._testing.setAutoRescan(true); }
       assert.equal((await readWs(ws.id)).projectPaths.length, 3);
-      // A user's pick on the card (body.rescan) wins over the proposal; none starts no run and says so on the card.
       const del2 = await seedCard({ kind: 'remove_member', summary: 'Remove p1 from Card WS', rescan: 'full', rescanAsked: false,
         change: { workspaceId: ws.id, projectPath: projects[1].path } });
       r = await post(`/api/ask/threads/${del2.threadId}/cards/${del2.cardId}`, { state: 'applied', rescan: 'none' });
@@ -387,13 +377,11 @@ test('route apply: add_members then remove_member, rename and create change the 
       assert.equal(j.block.card.result.rescan, 'none', 'the user\'s pick on the card wins over the proposal');
       assert.equal(j.block.card.result.rescanRunId, undefined);
       assert.match(j.block.card.result.detail, /map pruned, not re-scanned/);
-      assert.equal([...mod.runs.values()].some((e) => e.workspaceId === ws.id && e.autoRescan && !['done', 'stopped', 'error'].includes(String(e.status).toLowerCase())), false);
+      assert.equal([...mod._testing.ctx.runs.values()].some((e) => e.workspaceId === ws.id && e.autoRescan && !['done', 'stopped', 'error'].includes(String(e.status).toLowerCase())), false);
       const after2 = await readWs(ws.id);
       assert.deepEqual([...after2.projectPaths].sort(), [projects[0].path, projects[2].path].sort());
       assert.equal(after2.projectPaths.includes(projects[3].path), false, 'p3 stays out for the add_members tests below');
 
-      // A partial pick the recommendation no longer allows at Apply (no stored map: partialAvailable false)
-      // falls back to the recommendation — the card applies, it never fails.
       const back1 = await seedCard({ kind: 'add_members', summary: 'Add p1 back to Card WS', change: { workspaceId: ws.id, projectPaths: [projects[1].path] } });
       mod._testing.setAutoRescan(false);
       try {
@@ -428,13 +416,12 @@ test('route apply: add_members then remove_member, rename and create change the 
       const res = j.block.card.result;
       assert.doesNotMatch(res.detail, /undefined/);
       assert.match(res.detail, /re-scanning the workspace/);
-      assert.ok(res.rescanRunId && mod.runs.get(res.rescanRunId)?.autoRescan, 'the create card started the first scan');
+      assert.ok(res.rescanRunId && mod._testing.ctx.runs.get(res.rescanRunId)?.autoRescan, 'the create card started the first scan');
       const made = await readWs(res.workspaceId);
       assert.ok(made.scanModels && made.scanModels.scanModel, 'the model the scan runs on is saved as the workspace\'s pick');
-      await stopAndSettle(mod.runs, (e) => e.autoRescan);
+      await stopAndSettle(mod._testing.ctx.runs, (e) => e.autoRescan);
     } },
     { name: 'route: a created workspace whose first scan the engine refused says where to allow it', run: async () => {
-      // settings.json follows HOME (and is ignored under node:test without the fallback flag): use a scratch one.
       const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
       const scratchHome = tmpDir('wc-engine-home-');
       process.env.HOME = scratchHome; process.env.USERPROFILE = scratchHome; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
@@ -445,7 +432,7 @@ test('route apply: add_members then remove_member, rename and create change the 
         assert.equal(j.block.state, 'applied', JSON.stringify(j.block));
         assert.match(j.block.card.result.detail, /Re-scan on the workspace page/);
         assert.doesNotMatch(j.block.card.result.detail, /tick Allow unguarded/);
-        await stopAndSettle(mod.runs, (e) => e.autoRescan);
+        await stopAndSettle(mod._testing.ctx.runs, (e) => e.autoRescan);
       } finally {
         for (const [k, v] of [['HOME', prev.HOME], ['USERPROFILE', prev.USERPROFILE], ['WORCA_TEST_ALLOW_HOME_FALLBACK', prev.ALLOW]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
       }
@@ -468,6 +455,26 @@ test('route apply: add_members then remove_member, rename and create change the 
   ]);
 });
 
+test('a member change on the page while a card\'s scan is only starting replaces that scan', async () => {
+  const [p0, p1, p2, p3] = projects.map((p) => p.path);
+  const both = async (card, there, change) => {
+    const { threadId, cardId } = await seedCard(card);
+    const applying = post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state: 'applied' });
+    const { id } = await waitFor(there);
+    const second = await (await post(`/api/workspaces/${id}/members`, change)).json();
+    const { block } = await (await applying).json();
+    const first = block.card.result.rescanRunId;
+    assert.ok(first && second.rescan?.runId, JSON.stringify([block.card.result, second]));
+    assert.deepEqual([mod._testing.ctx.runs.get(first).superseded, Boolean(mod._testing.ctx.runs.get(second.rescan.runId).superseded)], [true, false], card.summary);
+    await stopAndSettle(mod._testing.ctx.runs, (e) => e.autoRescan);
+    return id;
+  };
+  const named = async () => (await (await fetch(`${base}/api/workspaces`)).json()).workspaces.find((w) => w.name === 'Quick');
+  const id = await both({ kind: 'create', summary: 'Create workspace Quick', change: { name: 'Quick', projectPaths: [p0, p1] } }, named, { add: [p2] });
+  await both({ kind: 'add_members', summary: 'Add p3 to Quick', change: { workspaceId: id, projectPaths: [p3] } },
+    async () => { const w = await readWs(id); return w.projectPaths.length === 4 && w; }, { remove: p3, rescan: 'full' });
+});
+
 test('the parent validator (workspace-deps) reads the real registry and refuses a set another workspace spans', async () => {
   const { validateWorkspaceChange } = await import('../src/core/ask/workspace-deps.mjs');
   const cur = await readWs(ws.id);
@@ -486,16 +493,16 @@ test('automatic re-scans: an ending one tells its page how (superseded says noth
       const { EventEmitter } = await import('node:events');
       const sock = new WebSocket(`${base.replace('http', 'ws')}/ws`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
       const msgs = [];
-      sock.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+      sock.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
       await new Promise((res, rej) => { sock.on('open', res); sock.on('error', rej); });
       try {
         const end = (id, { status, outcome = null, superseded = false }) => {
           const orch = Object.assign(new EventEmitter(), { state: { workspaceScan: outcome ? { outcome } : null }, getState: () => ({}) });
           const entry = { id, kind: 'workspace-run', workspaceId: 'wks-shop-0000abcd', status: 'running', autoRescan: true, superseded, orch, events: [], seq: 0 };
-          mod.runs.set(id, entry);
+          mod._testing.ctx.runs.set(id, entry);
           mod._testing.wireRun(entry);
           orch.emit('done', { status });
-          mod.runs.delete(id);
+          mod._testing.ctx.runs.delete(id);
         };
         end('auto-1', { status: 'done', outcome: 'updated' });
         end('auto-2', { status: 'done', outcome: 'failed' });
@@ -503,7 +510,7 @@ test('automatic re-scans: an ending one tells its page how (superseded says noth
         end('auto-4', { status: 'stopped', superseded: true });
         end('auto-5', { status: 'error' });
         const seen = await waitFor(async () => {
-          const got = msgs.filter((m) => m.type === 'workspaces-changed' && m.workspaceId === 'wks-shop-0000abcd' && m.runId);   // runId: the page-follow family; scan-updated (list refresh) carries none
+          const got = msgs.filter((m) => m.type === 'workspaces-changed' && m.workspaceId === 'wks-shop-0000abcd' && m.runId);
           return got.length >= 4 ? got : null;
         });
         assert.deepEqual(seen.map((m) => [m.runId, m.action]), [
@@ -515,12 +522,12 @@ test('automatic re-scans: an ending one tells its page how (superseded says noth
       const { WebSocket } = await import('ws');
       const sock = new WebSocket(`${base.replace('http', 'ws')}/ws`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
       const msgs = [];
-      sock.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+      sock.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
       await new Promise((res, rej) => { sock.on('open', res); sock.on('error', rej); });
       const W = 'wks-shop-0000abcd';
       try {
-        mod.runs.set('auto-old', { id: 'auto-old', kind: 'workspace-run', workspaceId: W, pipelineId: 'feed0001', status: 'paused', autoRescan: true, events: [] });
-        mod.runs.set('user-old', { id: 'user-old', kind: 'workspace-run', workspaceId: W, pipelineId: 'feed0002', status: 'paused', events: [] });
+        mod._testing.ctx.runs.set('auto-old', { id: 'auto-old', kind: 'workspace-run', workspaceId: W, pipelineId: 'feed0001', status: 'paused', autoRescan: true, events: [] });
+        mod._testing.ctx.runs.set('user-old', { id: 'user-old', kind: 'workspace-run', workspaceId: W, pipelineId: 'feed0002', status: 'paused', events: [] });
         const resumed = { id: 'auto-new', kind: 'workspace-run', workspaceId: W, pipelineId: 'feed0001', status: 'starting', events: [] };
         const other = { id: 'user-new', kind: 'workspace-run', workspaceId: W, pipelineId: 'feed0002', status: 'starting', events: [] };
         mod._testing.markResumedRescan(resumed);
@@ -532,7 +539,7 @@ test('automatic re-scans: an ending one tells its page how (superseded says noth
         assert.equal(msgs.filter((m) => m.action === 'rescan-resumed').length, 1);
       } finally {
         sock.close();
-        mod.runs.delete('auto-old'); mod.runs.delete('user-old');
+        mod._testing.ctx.runs.delete('auto-old'); mod._testing.ctx.runs.delete('user-old');
       }
     } },
   ]);
@@ -565,15 +572,17 @@ test('the parent validator reads live runs from pipeline rows: a running or PAUS
       const warn = async () => (await validateWorkspaceChange({ kind: 'add_members', workspaceId: ws.id, projectKeys: [projects[3].key] })).card.warnings.join('\n');
       const row = (id, wf) => seedPipelineRow({ id, projectKey: cur.projectKeys[0], workspaceKey: ws.id, target: 'workspace', status: 'paused',
         startedAt: new Date().toISOString(), stepper: { version: 2, template: { id: wf, name: wf } } });
-      // The route tests above re-scan this workspace (mock runs): let those settle first.
       await waitFor(async () => !getDb().prepare("SELECT 1 FROM pipelines WHERE workspace_key = ? AND status IN ('created', 'starting', 'running', 'pausing', 'paused')").get(ws.id), 120000);
       try {
         row('5ca50011', 'wf_default');
         assert.doesNotMatch(await warn(), /A (Workspace scan|run) of/, 'a paused ordinary run holds nothing (ownsWorkspaceTarget)');
-        row('5ca50012', 'wf_workspace_scan');
-        assert.match(await warn(), /A Workspace scan of .* (is running|is paused)/);
+        for (const [id, wf] of [['5ca50012', 'wf_workspace_scan'], ['5ca50013', 'wf_workspace_resynth']]) {
+          row(id, wf);
+          assert.match(await warn(), /A Workspace scan of .* (is running|is paused)/, wf);
+          getDb().prepare('DELETE FROM pipelines WHERE id = ?').run(id);
+        }
       } finally {
-        getDb().prepare("DELETE FROM pipelines WHERE id IN ('5ca50011', '5ca50012')").run();
+        getDb().prepare("DELETE FROM pipelines WHERE id IN ('5ca50011', '5ca50012', '5ca50013')").run();
       }
     } },
   ]);

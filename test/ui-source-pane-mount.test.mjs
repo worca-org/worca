@@ -1,8 +1,3 @@
-// test/ui-source-pane-mount.test.mjs — app.js's mountPluginSourcePane error
-// path: a FAILED binding resolve (server unreachable mid project switch) must
-// tear down the previous scope's pane instead of leaving its task list and
-// resolved profile live — a submit would otherwise run the new project against
-// the old project's tracker, the exact mistake bindings exist to prevent.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -10,7 +5,6 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -28,7 +22,6 @@ const SOURCES = { sources: [
 
 const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 
-// Boot app.js in jsdom with a controllable fetch (mirrors newpipeline-config.test.mjs).
 async function boot(handlers) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4319/#new' }));
   const { window } = dom;
@@ -92,7 +85,6 @@ test('a failed profile resolve on project switch clears the stale pane and offer
   });
   const doc = window.document;
 
-  // Select a project, then the plugin source: the pane mounts fully.
   const projectSelect = doc.querySelector('#projectSelect');
   projectSelect.value = '/tmp/alpha';
   projectSelect.dispatchEvent(new window.Event('change'));
@@ -104,19 +96,15 @@ test('a failed profile resolve on project switch clears the stale pane and offer
   assert.match(pane.textContent, /Alpha task/);
   assert.equal(pane.querySelector('.sp-profile-bar').dataset.profile, 'acme');
 
-  // Switch projects while the server is unreachable: the resolve rejects.
   bindingsMode = 'fail';
   projectSelect.value = '/tmp/beta';
   projectSelect.dispatchEvent(new window.Event('change'));
   await waitFor(() => /Could not resolve the source profile/.test(pane.textContent), 'the resolve-failure notice');
-  // Nothing of the previous project's pane survives — no task rows to submit,
-  // no profile bar claiming the old binding still applies.
   assert.equal(pane.querySelector('.sp-row'), null, 'stale task list torn down');
   assert.equal(pane.querySelector('.sp-profile-bar'), null, 'stale profile bar torn down');
   const retry = pane.querySelector('button');
   assert.match(retry.textContent, /Retry/);
 
-  // The server comes back; Retry remounts against the NEW scope.
   bindingsMode = 'ok';
   retry.click();
   await waitFor(() => pane.querySelector('.sp-task-browser'), 'remounted task browser');
@@ -124,11 +112,6 @@ test('a failed profile resolve on project switch clears the stale pane and offer
 });
 
 test('the old pane is torn down SYNCHRONOUSLY on remount — nothing submittable while the binding fetch is in flight', async () => {
-  // The window between "project switched" and "binding resolved" must not keep
-  // the previous project's task list, picked task and profile live: a Start
-  // clicked in that window would run the new project against the old project's
-  // tracker. The fetch here never resolves, so anything still visible IS the
-  // stale-window content.
   let bindingsMode = 'ok';
   const { window } = await boot({
     '/api/source-bindings': () => {
@@ -156,7 +139,6 @@ test('the old pane is torn down SYNCHRONOUSLY on remount — nothing submittable
   const pane = doc.querySelector('#plugin-source-pane');
   await waitFor(() => pane.querySelector('.sp-row'), 'the initial task listing');
 
-  // Switch projects with the binding fetch hung: the pane must empty NOW.
   bindingsMode = 'hang';
   projectSelect.value = '/tmp/beta';
   projectSelect.dispatchEvent(new window.Event('change'));
@@ -164,15 +146,11 @@ test('the old pane is torn down SYNCHRONOUSLY on remount — nothing submittable
     'the placeholder replacing the stale pane');
   assert.equal(pane.querySelector('.sp-row'), null, 'no stale task row to submit');
   assert.equal(pane.querySelector('.sp-profile-bar'), null, 'no stale profile bar');
-  // …and it STAYS empty while the fetch hangs (nothing repaints the old pane).
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(pane.querySelector('.sp-row'), null);
 });
 
 test('an HTTP failure on the binding GET offers a retry — never the first-time gate', async () => {
-  // ok:false (a transient 500) is not "no binding": rendering the gate would
-  // invite the user to overwrite a correct standing binding. Only a real
-  // "unbound" answer may gate.
   let bindingsMode = 'ok';
   const { window } = await boot({
     '/api/source-bindings': () => {
@@ -202,7 +180,6 @@ test('an HTTP failure on the binding GET offers a retry — never the first-time
   assert.equal(pane.querySelector('.sp-profile-gate'), null, 'no gate on an HTTP failure');
   assert.equal(pane.querySelector('.sp-profile-use'), null);
 
-  // The server recovers: Retry lands on the STANDING binding, no gate involved.
   bindingsMode = 'ok';
   const retry = pane.querySelector('button');
   assert.match(retry.textContent, /Retry/);
@@ -210,3 +187,57 @@ test('an HTTP failure on the binding GET offers a retry — never the first-time
   await waitFor(() => pane.querySelector('.sp-profile-bar'), 'the pane on the standing binding');
   assert.equal(pane.querySelector('.sp-profile-bar').dataset.profile, 'acme');
 });
+
+const CALLS = {
+  '/api/sources/call': (u, opts) => json({ ok: true, result: { validateConfig: { ok: true }, listTasks: { tasks: [] } }[JSON.parse(opts.body).op] ?? null }),
+  '/api/source-bindings': () => json({ profile: 'acme', via: 'binding' }),
+};
+const NOTES = { type: 'plugin', plugin: 'notes', sourceId: 'notes', displayName: 'Notes', inputs: [{ key: 'about', type: 'text', label: 'About' }] };
+const pickProject = (window, path) => { const s = window.document.querySelector('#projectSelect'); s.value = path; s.dispatchEvent(new window.Event('change')); };
+async function openSource(window, id) {
+  (await waitFor(() => window.document.querySelector(`#source-seg button[data-plugin-src="${id}/${id}"]`), 'plugin source button')).click();
+  return window.document.querySelector('#plugin-source-pane');
+}
+
+test('leaving New run and coming back keeps what is typed in the pane of a source', async () => {
+  let asked = 0;
+  const { window } = await boot({ ...CALLS, '/api/sources': () => { asked += 1; return json({ sources: [structuredClone(NOTES)] }); } });
+  const pane = await openSource(window, 'notes');
+  (await waitFor(() => pane.querySelector('input[data-input-key="about"]'), 'the text field')).value = 'Half a thought';
+  asked = 0;
+  for (const hash of ['#runs', '#new']) { window.location.hash = hash; await waitFor(() => window.document.querySelector(`.view[data-view="${hash.slice(1)}"]:not(.hidden)`), hash); }
+  await waitFor(() => asked, 'the sources are read again');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(pane.querySelector('input[data-input-key="about"]')?.value, 'Half a thought');
+});
+
+test('a profile that is saved after another source was picked leaves the pane of that source alone', async () => {
+  let saved;
+  const { window } = await boot({ ...CALLS,
+    '/api/source-bindings': (u, opts) => (opts.method === 'PUT' ? new Promise((r) => { saved = () => r({ ok: true, status: 200, json: async () => ({}) }); }) : json({ profile: null, via: 'none' })),
+    '/api/sources': (u, opts) => (u.endsWith('/call') ? CALLS['/api/sources/call'](u, opts) : json({ sources: [...SOURCES.sources, NOTES] })) });
+  pickProject(window, '/tmp/alpha');
+  const pane = await openSource(window, 'jira');
+  (await waitFor(() => pane.querySelector('.sp-profile-use'), 'the profile gate')).click();
+  await openSource(window, 'notes');
+  await waitFor(() => pane.querySelector('[data-input-key="about"]'), 'the pane of the other source');
+  saved(); await new Promise((r) => setTimeout(r, 0));
+  assert.ok(pane.querySelector('[data-input-key="about"]'), pane.textContent);
+});
+
+for (const [what, op] of [['profile', null], ['connection check', 'validateConfig']]) {
+  test(`the ${what} of the project left meanwhile, answered last, leaves the pane of the project shown now`, async () => {
+    let answer;
+    const late = (now) => new Promise((r) => { answer = () => r(now); });
+    const { window } = await boot({
+      '/api/source-bindings': (u) => { const b = json({ profile: u.includes('beta') ? 'globex' : 'acme', via: 'binding' }); return !op && u.includes('alpha') ? late(b) : b; },
+      '/api/sources/call': (u, opts) => { const r = CALLS['/api/sources/call'](u, opts); return op && JSON.parse(opts.body).op === op && JSON.parse(opts.body).profile === 'acme' ? late(r) : r; } });
+    pickProject(window, '/tmp/alpha');
+    const pane = await openSource(window, 'jira');
+    await waitFor(() => answer, 'the question for alpha');
+    pickProject(window, '/tmp/beta');
+    await waitFor(() => pane.querySelector('.sp-task-browser'), 'the pane for beta');
+    answer(); await new Promise((r) => setTimeout(r, 0));
+    assert.equal(pane.querySelector('.sp-profile-bar')?.dataset.profile, 'globex', pane.textContent);
+  });
+}

@@ -1,6 +1,3 @@
-// tools/parity/crawl.mjs — #919 final round: the differential crawler. One template per worker (built with A), then A twice
-// (control), then each B; every screen in every variant × flag pass; full element exercise in the two exercise variants.
-//   node tools/parity.mjs crawl --a T --b T [--b T …] [--b-screens T …] --out DIR [--workers N] [--screens GLOB] [--no-control] [--keep] [--dev SHA]
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, appendFileSync } from 'node:fs';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
@@ -19,7 +16,7 @@ import { decodePNG } from '../../assets/promo-kit/tools/analyze.mjs';
 import { buildTemplate } from './crawl-seed.mjs';
 import { enumerateIn, serializeDom, actionsFor } from './crawl-page.mjs';
 import { normalizeLine, deriveMasks, compareCrawls, coverage, mutated, loadCalls, renderCrawlReport } from './crawl-compare.mjs';
-import { catalogue } from './crawl-routes.mjs';
+import { catalogue, TAB_SOURCES } from './crawl-routes.mjs';
 import { appLines } from './stub-apps.mjs';
 import { servedFingerprint } from './reuse.mjs';
 
@@ -33,13 +30,10 @@ export const VARIANTS = [
     { id: `${w}-light-advanced`, width, height, theme: 'light', level: 'advanced' }]),
 ];
 export const FLAG_PASSES = ['off', 'on'];
-export const KEY_PROBES_EXTRA = ['Escape'];   // plus every key keys-sheet.mjs sheetSections() lists for the screen's page
+export const KEY_PROBES_EXTRA = ['Escape'];
 
-/** Shard: route i goes to worker i % n, so worker k of A and of B see the same routes on the same template. */
 export const shard = (routes, n, k) => routes.filter((_, i) => i % n === k);
 const portFree = (port) => new Promise((ok) => { const s = createServer(); s.once('error', () => ok(false)); s.listen(port, '127.0.0.1', () => s.close(() => ok(true))); });
-/** N consecutive free ports (never the host app's). Worker K's servers all listen on the K-th, on every side, so a page
- *  that prints its own URL (a failed dynamic import names it) reads the same everywhere: no port in a record differs. */
 export async function freePortRun(n, { from = 47100 } = {}) {
   for (let base = from; base + n - 1 <= 65535; base += 1) {
     const run = Array.from({ length: n }, (_, i) => base + i);
@@ -51,16 +45,15 @@ export async function freePortRun(n, { from = 47100 } = {}) {
   throw new Error(`crawl: no ${n} consecutive free ports`);
 }
 
-/** The one worker that crawls a discovered route (FNV-1a of the pattern, mod n): stable across sides and runs. */
 export function ownerOf(route, n) {
   let h = 0x811c9dc5;
   for (const c of route) { h ^= c.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
   return h % n;
 }
 
-// every server this process started and has not stopped: a SIGINT/SIGTERM stops them before exiting (no orphans)
 const LIVE = new Set();
 const startLive = async (spec, opts) => { const t = await startTarget(spec, opts); LIVE.add(t); const stop = t.stop; t.stop = async () => { LIVE.delete(t); await stop(); }; return t; };
+// Why: A signal skips every finally block: without this the servers of a stopped crawl live on.
 function onSignals() {
   const bye = (sig) => { for (const t of LIVE) { try { process.kill(t.pid, 'SIGTERM'); } catch {} } process.exit(sig === 'SIGINT' ? 130 : 143); };
   process.once('SIGINT', bye); process.once('SIGTERM', bye);
@@ -72,17 +65,14 @@ const sha1 = (b) => createHash('sha1').update(b).digest('hex');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const globRe = (g) => new RegExp(`^${g.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`);
 
-/** keys-sheet tokens → a Playwright key ('mod' is ⌘ on a Mac, Ctrl elsewhere, as list-keys.mjs isMac). */
 export function chordKeys(chord, mac = process.platform === 'darwin') {
   const MOD = { mod: mac ? 'Meta' : 'Control', alt: 'Alt', shift: 'Shift', ctrl: 'Control' };
   const name = (k) => (k === 'Space' ? ' ' : k.length === 1 ? k.toLowerCase() : k);
   const mods = chord.filter((k) => MOD[k]).map((k) => MOD[k]);
   const keys = chord.filter((k) => !MOD[k]);
-  // a chord without a modifier lists alternatives (['ArrowUp', 'ArrowDown'] is "↑ or ↓"); with one, it is one combo
   return mods.length ? [[...mods, ...keys.map(name)].join('+')] : keys.map(name);
 }
 
-/** The key probes of a route: its page's own sections; Anywhere's keys only once per pass (shared, like the chrome). */
 export function keyProbes(sections, { anywhere = false } = {}) {
   const out = new Set();
   for (const s of sections) if (anywhere || s.list) for (const r of s.rows) for (const c of r.keys) for (const k of chordKeys(c)) out.add(k);
@@ -90,7 +80,6 @@ export function keyProbes(sections, { anywhere = false } = {}) {
   return [...out];
 }
 
-/** Replace seed ids in a discovered hash with their `{key}`; null when an unknown id remains (a crawl-made entity). */
 export function canonicalHash(hash, ids) {
   let h = hash;
   for (const [k, v] of Object.entries(ids).sort(([, a], [, b]) => String(b).length - String(a).length)) {
@@ -99,7 +88,6 @@ export function canonicalHash(hash, ids) {
   return /[0-9a-f]{8}|_[0-9a-f]{6,}/i.test(h.replace(/\{\w+\}/g, '')) ? null : h;
 }
 
-/** Content-addressed stores: dom/SHA.txt.gz and png/SHA.png (D10). */
 function store(out) {
   const dirs = { dom: join(out, 'dom'), png: join(out, 'png') };
   for (const d of Object.values(dirs)) mkdirSync(d, { recursive: true });
@@ -123,38 +111,28 @@ async function api(t, path, body, method = body === undefined ? 'GET' : 'POST') 
   return r.json();
 }
 
-/**
- * One worker of one side: a server on the worker's template, one Chrome, every route of its shard in every pass.
- * exercise false (a screen-level B, D7): screen records only, no elements and no key probes.
- */
 export async function crawlSide(spec, { worker, workers = 1, port, fixed, template, routes, all = routes, ids, clock, out, store: st, log = () => {}, screens = null, exercise = true }) {
   mkdirSync(out, { recursive: true });
   const recFile = join(out, `records-w${worker}.ndjson`);
   writeFileSync(recFile, '');
   const records = []; const visits = []; const counts = { found: 0, exercised: 0, skipped: 0, byReason: {} };
-  // every worker knows the whole catalogue; a discovered route not in it is crawled by its owner worker only
   const discovered = new Set(); const queue = [...routes]; const known = new Set(all);
-  // routes are patterns ({projectKey}, {pipelineId}, …): each worker's template has its own ids, filled here
   const fill = (p) => p.replace(/\{(\w+)\}/g, (all, k) => (k !== 'held' && ids[k] != null ? encodeURIComponent(ids[k]) : all));
   let t = null; let held = null; let heldPid = null; let flagKeys = [];
-  // the held run is made per server, so its run and pipeline ids differ on every side: normalised in every record
   const scrub = (x) => (held ? String(x).split(held).join('<held-run>') : String(x)).split(heldPid ?? '\0').join('<held-pid>');
-  // the app stub's launches (stub-apps.mjs) since the last record become `app …` net lines; the canary log holds any app
-  // program that ran for real, read before each stop (prepareRoot wipes home on the next start)
   let appsAt = 0; const canary = []; let apps = 0;
   const drainApps = () => {
     if (!t?.stubLog || !existsSync(t.stubLog)) return [];
     const text = readFileSync(t.stubLog, 'utf8'); const fresh = text.slice(appsAt); appsAt = text.length;
     const lines = appLines(fresh); apps += lines.length; return lines;
   };
-  const collectCanary = () => { if (t?.canaryLog && existsSync(t.canaryLog)) canary.push(...readFileSync(t.canaryLog, 'utf8').split('\n').filter(Boolean).map(scrub)); };
+  const readCanaryBeforeWipe = () => { if (t?.canaryLog && existsSync(t.canaryLog)) canary.push(...readFileSync(t.canaryLog, 'utf8').split('\n').filter(Boolean).map(scrub)); };
   const start = async () => {
-    // the server clock starts at the template's fixed time, the time the browser clock is fixed to (D5)
     t = await startLive(spec, { fixed, template, offline: true, clockMs: clock.now, ...(port ? { port } : {}) });
     appsAt = 0; held = null; heldPid = null;
     flagKeys = (await api(t, '/api/flags')).flags.filter((f) => !f.locked).map((f) => f.key).sort();
   };
-  const reset = async () => { collectCanary(); await t.stop(); await start(); };
+  const reset = async () => { readCanaryBeforeWipe(); await t.stop(); await start(); };
   const applyPass = async (flags, v) => {
     await api(t, '/api/flags', Object.fromEntries(flagKeys.map((k) => [k, flags === 'on'])), 'PATCH');
     await api(t, '/api/settings', { theme: v.theme, uiLevel: v.level });
@@ -178,13 +156,13 @@ export async function crawlSide(spec, { worker, workers = 1, port, fixed, templa
         await context.addInitScript(FROZEN_INTERVALS);
         const side = { net: [], console: [], pending: 0, lastIdle: Date.now(), bodies: [], prof: {} };
         const timed = async (k, fn) => { const s0 = Date.now(); try { return await fn(); } finally { side.prof[k] = (side.prof[k] ?? 0) + Date.now() - s0; } };
-        // D9: every non-localhost request is aborted and recorded; popups closed; downloads cancelled; dialogs dismissed
         await context.route('**/*', (route) => {
           const u = new URL(route.request().url());
           if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname) || u.protocol === 'data:' || u.protocol === 'blob:') return route.continue();
           side.net.push(`stubbed ${u.hostname}`); return route.abort();
         });
-        let page = null;   // set before any popup can open: the context's 'page' event fires for this page too
+        // Why: Playwright sends 'page' for our own new page too: without the null check it would be closed.
+        let page = null;
         context.on('page', (p) => { if (page && p !== page) { side.net.push('popup closed'); p.close().catch(() => {}); } });
         page = await context.newPage();
         page.on('download', (d) => { side.net.push('download cancelled'); d.cancel().catch(() => {}); });
@@ -196,7 +174,6 @@ export async function crawlSide(spec, { worker, workers = 1, port, fixed, templa
         page.on('request', (r) => { if (same(r.url())) { side.pending += 1; inflight.add(r); side.lastIdle = Date.now(); } });
         const done = (r) => { if (same(r.url())) { side.pending = Math.max(0, side.pending - 1); side.lastIdle = Date.now(); inflight.delete(r); } };
         page.on('requestfailed', done);
-        // a server push (a chat reply, a run state frame) is activity too: the quiet window waits for the WebSocket as well
         page.on('websocket', (ws) => ws.on('framereceived', () => { side.lastIdle = Date.now(); }));
         page.on('requestfinished', done);
         page.on('response', (r) => {
@@ -205,29 +182,23 @@ export async function crawlSide(spec, { worker, workers = 1, port, fixed, templa
           const path = normalizeLine(`${u.pathname}${u.search}`);
           let req = '-'; try { const pd = q.postData(); if (pd) req = shapeKey(JSON.parse(pd)); } catch { req = 'body'; }
           const isApi = u.pathname.startsWith('/api/');
-          // static files are recorded only when they fail: whether a font or module came from the cache is timing, not behaviour
           if (!isApi && r.status() < 400) return;
           side.bodies.push((isApi ? r.text().then((x) => { try { return shapeKey(JSON.parse(x)); } catch { return 'text'; } }, () => '-') : Promise.resolve('-'))
             .then((res) => { side.net.push(`${q.method()} ${path} ${r.status()} ${req} ${res}`); }));
         });
         const settle = () => timed('settle', settleNow);
+        const waitForWholeChatReply = () => page.waitForFunction(() => ![...document.querySelectorAll('[data-ask-stop]')].some((b) => !b.hidden && b.getBoundingClientRect().width > 0),
+          null, { timeout: 20000 }).catch(() => {});
         const settleNow = async () => {
           const end = Date.now() + 8000;
-          side.lastIdle = Math.max(side.lastIdle, Date.now());   // the quiet window starts at the action, not at the last finish
-          // a chat turn in flight (Chat's Stop button, ask-panel.mjs data-ask-stop, shows while it streams) is waited out:
-          // the mock reply arrives in WebSocket frames with gaps longer than the quiet window, and the transcript
-          // rebuilds when it lands
-          await page.waitForFunction(() => ![...document.querySelectorAll('[data-ask-stop]')].some((b) => !b.hidden && b.getBoundingClientRect().width > 0),
-            null, { timeout: 20000 }).catch(() => {});
+          side.lastIdle = Math.max(side.lastIdle, Date.now());
+          await waitForWholeChatReply();
           await page.waitForSelector('section.view:not(.hidden)', { state: 'visible', timeout: 6000 }).catch(() => {});
           while (Date.now() < end && (side.pending > 0 || Date.now() - side.lastIdle < 300)) await sleep(50);
           if (process.env.CRAWL_DEBUG && side.pending > 0) log(`settle cap: ${[...inflight].map((r) => `${r.method()} ${r.url()}`).join(' ')}`);
-          // every declared font face loaded, not only the ones requested so far: text that appears late otherwise renders
-          // in a fallback face on one side (a #chat* smoke showed whole transcript lines in another font, DOM equal)
+          // Why: document.fonts.ready skips faces that no text used yet: late text would show in a fallback font.
           await page.evaluate(() => Promise.all([...document.fonts].map((f) => f.load().catch(() => {})))
             .then(() => document.fonts.ready).then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))).catch(() => {});
-          // DOM quiet: no mutation for 300 ms (cap 3 s), so a late repaint or a class flip (the graph's 160 ms gv-moving)
-          // lands before the record
           await page.evaluate(() => new Promise((done) => {
             let t = setTimeout(fin, 300); const cap = setTimeout(fin, 3000);
             const mo = new MutationObserver(() => { clearTimeout(t); t = setTimeout(fin, 300); });
@@ -236,12 +207,9 @@ export async function crawlSide(spec, { worker, workers = 1, port, fixed, templa
           })).catch(() => {});
           await Promise.all(side.bodies.splice(0));
         };
-        // a step's record holds what the step did: its fresh load's requests and errors are the screen record's (keep)
         const fresh = async (hash, { keep = false } = {}) => {
           await page.evaluate(() => { try { localStorage.clear(); sessionStorage.clear(); } catch {} }).catch(() => {});
           await timed('load', () => page.goto('about:blank'));
-          // requests the old document had in flight are cancelled by the navigation, and Playwright reports no finish
-          // for them: without this reset they stay "pending" for good and every settle waits out its 8 s cap
           side.pending = 0; inflight.clear(); side.lastIdle = Date.now();
           const h = fill(hash.includes('{held}') ? hash.replace('{held}', await ensureHeld()) : hash);
           await timed('load', async () => {
@@ -254,7 +222,6 @@ export async function crawlSide(spec, { worker, workers = 1, port, fixed, templa
         const record = async (id, route, kind) => {
           await Promise.all(side.bodies.splice(0));
           side.net.push(...drainApps().map((x) => scrub(normalizeLine(x))));
-          // string expressions: CDP evaluates them outside the page's CSP (a `new Function` in the page would be refused)
           const s = await timed('dom', () => page.evaluate(`(() => {
             const r = ${JSON.stringify(route)};
             const view = [...document.querySelectorAll('section.view:not(.hidden)')].some((el) => el.getBoundingClientRect().width > 0);
@@ -262,17 +229,15 @@ export async function crawlSide(spec, { worker, workers = 1, port, fixed, templa
             return { lines: (${serializeDom})(document, window), hash: location.hash, rendered: view && !unknown && (r.startsWith('#chat') || !location.hash.startsWith('#chat')),
               hrefs: [...document.querySelectorAll('a[href^="#"]')].map((a) => a.getAttribute('href')) };
           })()`).catch((e) => ({ lines: [], hash: '', rendered: false, hrefs: [], err: String(e.message).split('\n')[0] })));
-          // the held run's ids differ per server (the port does not: freePortRun)
           const mask = [held, heldPid].filter(Boolean).map((x) => page.getByText(x, { exact: false }));
-          // visually stable: two consecutive shots 100 ms apart must match (up to 4), so a paint caught mid-transition is
-          // never the record (a dev-vs-dev smoke showed an 18 px corner of a segmented control mid-paint after Escape)
           const shoot = () => page.screenshot({ animations: 'disabled', caret: 'hide', mask, maskColor: '#ff00ff' }).catch(() => null);
-          const png = await timed('png', async () => {
+          const shootUntilTwoAreEqual = async () => {
             let prev = await shoot();
             for (let n = 0; n < 3 && prev; n += 1) { await sleep(100); const next = await shoot(); if (next && next.equals(prev)) return next; prev = next; }
             return prev;
-          });
-          const now = Date.now(); const ms = now - (side.lastRec ?? now); side.lastRec = now;   // diagnostics only, never compared
+          };
+          const png = await timed('png', shootUntilTwoAreEqual);
+          const now = Date.now(); const ms = now - (side.lastRec ?? now); side.lastRec = now;
           const rec = { id, kind, route, ms, hash: scrub(normalizeLine(s.hash ?? '')), dom: st.putDom(s.lines.map((l) => scrub(normalizeLine(l)))), png: png ? st.putPng(png) : null,
             net: [...new Set(side.net.splice(0).map(scrub))].sort(), console: side.console.splice(0).map(scrub), rendered: s.rendered };
           if (s.err) rec.console.push(`record: ${normalizeLine(s.err).slice(0, 200)}`);
@@ -336,7 +301,6 @@ export async function crawlSide(spec, { worker, workers = 1, port, fixed, templa
               await settle();
               const rec = await record(`${base}|${e.key}|${n}`, route, 'step');
               netAll.push(...rec.net);
-              // depth 2: an overlay the click opened — every element in it, each from a fresh load with the overlay re-opened
               if (n === 0 && step[0] === 'click') {
                 const kids = await enumerate(OVERLAY);
                 for (const c of kids) {
@@ -359,7 +323,7 @@ export async function crawlSide(spec, { worker, workers = 1, port, fixed, templa
                 }
                 await fresh(route); i = indexOf(await enumerate(), e.key);
                 if (i < 0) break;
-                await act(i, step); await settle();   // back to the state after step 0 for the next steps
+                await act(i, step); await settle();
               }
             }
             if (mutated(netAll, load)) dirty = true;
@@ -380,7 +344,7 @@ export async function crawlSide(spec, { worker, workers = 1, port, fixed, templa
         log(`crawl ${spec.label ?? spec.kind} w${worker}: ${flags}/${v.id} done (${queue.length} routes; ms ${Object.entries(side.prof).map(([k, n]) => `${k} ${n}`).join(', ')})`);
       }
     }
-  } finally { collectCanary(); await browser.close().catch(() => {}); await t?.stop(); }
+  } finally { readCanaryBeforeWipe(); await browser.close().catch(() => {}); await t?.stop(); }
   return { records, visits, counts, discovered: [...discovered], apps, canary };
 }
 
@@ -392,13 +356,11 @@ const treeOf = (spec) => {
   } catch { return null; }
 };
 
-/** The report's sides, with the crawl reuse rule's inputs (tools/parity/reuse.mjs): `dev`, and a `served` fingerprint per tree side. */
 export async function crawlSides({ a, bs, dev = null, tree = treeOf, fingerprint = servedFingerprint }) {
   const side = async (t, extra = {}) => ({ spec: t.label, ...extra, tree: tree(t), served: t.kind === 'tree' && t.root ? await fingerprint(t.root) : null });
   return { dev, a: await side(a), bs: await Promise.all(bs.map((b) => side(b, { level: b.level ?? 'full' }))) };
 }
 
-/** The registered routes, read in a running app (D5): PAGE_TITLES, SETTING_ENTRIES, GROUP_TABS, marketplace TABS, app.js. */
 async function readCatalogue(spec, template, fixed, ids) {
   const t = await startLive(spec, { fixed, template, offline: true });
   const browser = await openBrowser();
@@ -406,17 +368,16 @@ async function readCatalogue(spec, template, fixed, ids) {
     const page = await (await browser.newContext()).newPage();
     await page.goto(`${t.base}/#chat/new`);
     await page.waitForFunction(() => !!(window.__np && window.__np.getRun), null, { timeout: 20000 });
-    const src = await page.evaluate(async () => {
+    const src = await page.evaluate(async (files) => {
       const top = await import('/topnav.mjs'); const si = await import('/settings-index.mjs');
       const gp = await import('/group-page.mjs'); const mp = await import('/marketplace/page.mjs');
       return { views: Object.keys(top.PAGE_TITLES), cards: [...new Set(si.SETTING_ENTRIES.map((e) => e.href).filter(Boolean))],
-        groupTabs: gp.GROUP_TABS, marketplaceTabs: [...mp.TABS], appJs: await (await fetch('/app.js')).text() };
-    });
+        groupTabs: gp.GROUP_TABS, marketplaceTabs: [...mp.TABS], source: (await Promise.all(files.map(async (f) => (await fetch(`/${f}`)).text()))).join('\n') };
+    }, TAB_SOURCES);
     return catalogue({ ...src, ids });
   } finally { await browser.close(); await t.stop(); }
 }
 
-/** A1 vs B per record, with masked rects zeroed; a differing PNG writes diffs/N.png. */
 function pngTools(st, diffsDir) {
   let n = 0;
   const decode = (h) => decodePNG(st.png(h));
@@ -449,8 +410,7 @@ function pngTools(st, diffsDir) {
   };
 }
 
-/** Hydrated per record (DOM lines from the store), compared one id at a time to keep memory flat. */
-function compareSides(a1all, b, masks, st, png, level = 'full') {
+function compareRecordByRecordToSaveMemory(a1all, b, masks, st, png, level = 'full') {
   const a1 = level === 'screen' ? a1all.filter((r) => r.kind === 'screen') : a1all;
   const byId = new Map(b.map((r) => [r.id, r]));
   const maskBy = new Map(); for (const m of masks) (maskBy.get(m.id) ?? maskBy.set(m.id, []).get(m.id)).push(m);
@@ -473,14 +433,8 @@ function controlMasks(a1, a2, st, png) {
   for (const s of a2) if (!ids.has(s.id)) masks.push({ id: s.id, field: 'presence', why: 'record on one control side only' });
   return masks;
 }
-/** The final hash after a step is part of the record: compared like a DOM line. */
 const withHash = (recs) => recs.map((r) => ({ ...r, net: [...r.net, `hash ${r.hash}`] }));
 
-/**
- * crawl({ a, bs, out, workers, screens, control, keep, dev, log }): a and bs are resolved specs ({ kind, ref, root|appDir, label,
- * level? }); a B with level 'screen' is crawled and compared at screen level (D7).
- * Writes out/report.json, out/report.md and out/masks.json; returns the report.
- */
 export async function crawl({ a, bs, out, workers = 4, screens = null, control = true, keep = false, dev = null, log = console.log }) {
   const t0 = Date.now();
   onSignals();
@@ -488,7 +442,6 @@ export async function crawl({ a, bs, out, workers = 4, screens = null, control =
   const st = store(out);
   const locks = Array.from({ length: workers }, (_, k) => fixedRoot(tmpdir(), `worca-parity-crawl-${k}`));
   try {
-    // 1. templates (one per worker, built with A at that worker's fixed root)
     const templates = [];
     for (let k = 0; k < workers; k += 1) {
       const dir = join(out, 'templates', `w${k}`);
@@ -497,22 +450,20 @@ export async function crawl({ a, bs, out, workers = 4, screens = null, control =
       log(`crawl: template w${k} built${missing.length ? `; not seeded: ${missing.join(', ')}` : ''}`);
     }
     const ids = templates[0].ids;
-    // 2. the route catalogue, in A's page and in each B's
     const catA = await readCatalogue(a, templates[0].dir, locks[0].root, ids);
     const catalogueDiffs = [];
     for (const b of bs) {
       const catB = await readCatalogue(b, templates[0].dir, locks[0].root, ids);
-      const sa = new Set(catA.registered); const sb = new Set(catB.registered);   // both filled from worker 0's ids
+      const sa = new Set(catA.registered); const sb = new Set(catB.registered);
       for (const r of catA.registered) if (!sb.has(r)) catalogueDiffs.push(`${b.label}: ${r} registered in A only`);
       for (const r of catB.registered) if (!sa.has(r)) catalogueDiffs.push(`${b.label}: ${r} registered in B only`);
     }
     const ports = await freePortRun(workers);
     log(`crawl: worker ports ${ports[0]}–${ports.at(-1)}`);
     const sel = screens ? globRe(screens) : null;
-    const pat = (r) => canonicalHash(decodeURIComponent(r), ids) ?? r;   // worker 0's ids → {key}: every worker fills its own
+    const pat = (r) => canonicalHash(decodeURIComponent(r), ids) ?? r;
     const routes = [...new Set(catA.registered.map(pat))].filter((r) => !sel || sel.test(r)).sort();
     log(`crawl: ${routes.length} registered routes${catA.unfillable.length ? `, ${catA.unfillable.length} unfillable` : ''}; ${workers} workers`);
-    // 3. A1, A2 (control), each B; the workers of a side in parallel
     const side = async (spec, name, { exercise = true } = {}) => {
       const parts = await Promise.all(templates.map((tp, k) => crawlSide(spec, { worker: k, workers, port: ports[k], fixed: locks[k].root, template: tp.dir, routes: shard(routes, workers, k), all: routes,
         ids: tp.ids, clock: tp.clock, out: join(out, name), store: st, log, screens: sel, exercise })));
@@ -525,12 +476,10 @@ export async function crawl({ a, bs, out, workers = 4, screens = null, control =
     const A1 = await side(a, 'a1');
     const A2 = control ? await side(a, 'a2') : null;
     const B = []; for (const [i, b] of bs.entries()) B.push(await side(b, `b${i + 1}`, { exercise: b.level !== 'screen' }));
-    // 4. masks from the control, then A1 vs each B
     const png = pngTools(st, join(out, 'diffs'));
     const masks = A2 ? controlMasks(A1.records, A2.records, st, png) : [];
-    const comparisons = B.map((x, i) => { const diffs = compareSides(A1.records, x.records, masks, st, png, bs[i].level); return { label: bs[i].label, level: bs[i].level ?? 'full', pass: !diffs.length, diffs }; });
+    const comparisons = B.map((x, i) => { const diffs = compareRecordByRecordToSaveMemory(A1.records, x.records, masks, st, png, bs[i].level); return { label: bs[i].label, level: bs[i].level ?? 'full', pass: !diffs.length, diffs }; });
     const externalApps = { stubbed: [A1, A2, ...B].filter(Boolean).reduce((n, x) => n + x.apps, 0), canary: [A1, A2, ...B].filter(Boolean).flatMap((x) => x.canary) };
-    // 5. coverage over the union of visits (discovered routes count as registered)
     const registered = [...new Set([...routes, ...A1.discovered])].sort();
     const cov = coverage({ registered, visits: [A1, A2, ...B].filter(Boolean).flatMap((x) => x.visits) });
     const report = {

@@ -1,8 +1,3 @@
-// plugins/ai-readiness/scripts/readiness-place.mjs — the Place Claude files step. Claude Code refuses an
-// unattended agent's writes under .claude/, so Generate stages Claude files in the run folder
-// (<pipeline dir>/readiness-claude/, per member key on a workspace run) and this plain script copies
-// the ones card B approved into the checkout. Only skills/ and rules/ are ever placed: settings,
-// hooks, commands and agents can grant permissions or run code in later sessions.
 import { lstatSync, readdirSync, readFileSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -12,7 +7,6 @@ export const STAGE_DIR = 'readiness-claude';
 export const LIMITS = Object.freeze({ files: 64, fileBytes: 256 * 1024, totalBytes: 1024 * 1024 });
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** Why a path under .claude/ (forward slashes) may not be placed, or null when it may. */
 export function placeProblem(rel) {
   const parts = String(rel).split('/');
   if (parts.some((p) => !p || p === '.' || p === '..')) return 'not a plain relative path';
@@ -30,15 +24,14 @@ export function placeProblem(rel) {
   return 'only skills/ and rules/ may be placed under .claude/';
 }
 
-/** The approved .claude/ paths from the plan's files (string ids or rows), with a member prefix removed. */
 export function approvedSet(plan, prefix = '') {
   const ids = (Array.isArray(plan?.files) ? plan.files : []).map((f) => (typeof f === 'string' ? f : f?.id)).filter((s) => typeof s === 'string');
   const out = new Set();
   for (const id of ids) {
     if (prefix && !id.startsWith(prefix)) continue;
-    if (!prefix && /^[^/]+\/\.claude\//.test(id) && !id.startsWith('.claude/')) continue; // another member's id
+    if (!prefix && /^[^/]+\/\.claude\//.test(id) && !id.startsWith('.claude/')) continue;
     const rest = prefix ? id.slice(prefix.length) : id;
-    if (rest.startsWith('.claude/')) out.add(rest); // a folder id (ending in /) approves everything under it
+    if (rest.startsWith('.claude/')) out.add(rest);
   }
   return out;
 }
@@ -50,7 +43,6 @@ function isApproved(rel, approved) {
   return !!m && approved.has(`.claude/skills/${m[1]}/SKILL.md`);
 }
 
-/** Every staged entry under `dir`, relative with forward slashes; symlinks are reported, never followed. */
 function walk(dir, base = '') {
   const out = [];
   for (const name of readdirSync(join(dir, base)).sort()) {
@@ -63,8 +55,6 @@ function walk(dir, base = '') {
   return out;
 }
 
-/** The first symlink on the destination path (the .claude folder, each folder, and the file itself), or null.
-    A missing part ends the walk: nothing below it can exist yet. */
 function symlinkOnPath(repoDir, rel) {
   let cur = repoDir;
   for (const part of ['.claude', ...rel.split('/')]) {
@@ -76,14 +66,11 @@ function symlinkOnPath(repoDir, rel) {
   return null;
 }
 
-/** The paths worca mounted into one checkout for this run (run.json injectedPaths), relative to it.
-    A workspace run records its skills under the run root, so only a member's own scope counts there;
-    a single-repo run has one scope besides the run root. */
 export function mountedPaths(ctx, scope = null) {
   let manifest = {};
   for (const dir of [ctx?.runRoot, ctx?.pipelineDir]) {
     if (!dir) continue;
-    try { manifest = JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8')); break; } catch { /* try the next folder */ }
+    try { manifest = JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8')); break; } catch {}
   }
   const out = [];
   for (const [key, entries] of Object.entries(manifest?.injectedPaths || {})) {
@@ -129,7 +116,7 @@ export function placeClaudeFiles({ stageDir, repoDir, approved, injected = [] })
 
 function readJson(p) {
   if (!p || !existsSync(p)) return null;
-  return JSON.parse(readFileSync(p, 'utf8')); // an unreadable plan is a real failure: the node pauses
+  return JSON.parse(readFileSync(p, 'utf8'));
 }
 
 const line = (r) => `${r.placed.length} placed, ${r.skipped.length} skipped`

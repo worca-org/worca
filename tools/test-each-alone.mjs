@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-// tools/test-each-alone.mjs — `node tools/test-each-alone.mjs FILE...`: run each top-level test of a test file on its
-// own, through the hermetic runner (`node tools/test.mjs FILE --test-name-pattern ^name$`), to prove that no test
-// depends on what an earlier test of the file left behind (a shared app boot, test/helpers/shared-app-boot.mjs).
-// A run counts only when exactly one test ran and passed: a pattern that matches nothing passes with 0 tests.
-// A file whose test names cannot be read statically (a computed name, a test() or it() that is not a top-level
-// statement, such as one in a loop, a block or a function, a describe/suite, a name used twice) or that has no tests is
-// refused with exit 2, since some of its tests could not be run alone by name.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -17,7 +10,6 @@ const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const TEST_CALLEES = new Set(['test', 'it']);
 const SUITE_CALLEES = new Set(['describe', 'suite']);
 
-// The callee of `test(…)`, `it(…)`, `describe(…)` or `test.skip(…)`: its name and modifier. `t.test(…)` reads as `t`.
 function callParts(expr) {
   if (expr?.type !== 'CallExpression') return null;
   const { callee } = expr;
@@ -28,17 +20,14 @@ function callParts(expr) {
   return null;
 }
 
-// A call at the top level of the module, as a statement.
 function topLevelCall(stmt) {
   let expr = stmt.type === 'ExpressionStatement' ? stmt.expression : null;
   if (expr?.type === 'AwaitExpression') expr = expr.argument;
   return callParts(expr);
 }
 
-// A test the runner would run: test()/it(), or their .only (never .skip/.todo).
 const isRunTest = (c) => !!c && TEST_CALLEES.has(c.name) && (c.modifier === null || c.modifier === 'only');
 
-// Every CallExpression under `node`, depth first.
 function* calls(node) {
   if (!node || typeof node.type !== 'string') return;
   if (node.type === 'CallExpression') yield node;
@@ -55,7 +44,6 @@ function staticName(node) {
   return null;
 }
 
-/** The top-level test names of a test file's source; dynamic or non-top-level tests and describe/suite calls by line. */
 export function listTestNames(source) {
   const ast = acorn.parse(source, { ecmaVersion: 'latest', sourceType: 'module', locations: true });
   const names = [], dynamic = [], suites = [], seen = new Set(), duplicates = [], topLevel = new Set();
@@ -71,7 +59,6 @@ export function listTestNames(source) {
     seen.add(name);
     names.push(name);
   }
-  // A test() that is not a top-level statement (in a loop, a block, a function) has no name the tool can run alone.
   for (const call of calls(ast)) {
     if (!topLevel.has(call) && isRunTest(callParts(call))) dynamic.push(call.loc.start.line);
   }
@@ -79,12 +66,10 @@ export function listTestNames(source) {
   return { names, dynamic: [...new Set(dynamic)], duplicates, suites };
 }
 
-/** A --test-name-pattern that matches exactly `name`. */
 export function namePattern(name) {
   return `^${name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}$`;
 }
 
-/** Whether one alone run proves its test: exit 0, and the spec report says exactly 1 test ran and it passed. */
 export function judge({ status, stdout }) {
   const read = (key) => {
     const m = new RegExp(`^ℹ ${key} (\\d+)\\s*$`, 'm').exec(stdout || '');
@@ -107,7 +92,6 @@ function eachAlone(file) {
     console.error(`${file}: cannot run each test alone by name: ${refuse.join('; ')}`);
     return 2;
   }
-  // The child's report is read as plain text: no colours from an agent shell's FORCE_COLOR.
   const env = { ...process.env };
   delete env.FORCE_COLOR;
   delete env.NODE_TEST_CONTEXT;

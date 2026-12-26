@@ -1,7 +1,3 @@
-// test/chat-core.test.mjs — pure chat-core ports (chat-connectivity-design.md
-// §4.5/§4.6): command parser, allowlist, per-chat context, rate limiter, and
-// the 1.0 event renderers. Assertion matrices ported from the pre-1.0 vitest
-// siblings (parser.test.js, rate_limiter.test.js, chat_context.test.js).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -17,8 +13,6 @@ import { renderToHtml } from '../plugins/telegram-chat/channel/worker.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 useTempHome(after);
-
-// ── parser (ported matrix) ───────────────────────────────────────────────────
 
 test('parseCommand: commands, @bot suffix, @name and wire mentions, non-commands', async () => {
   await checkRows([
@@ -48,8 +42,6 @@ test('parseCommand: commands, @bot suffix, @name and wire mentions, non-commands
   ]);
 });
 
-// ── allowlist ────────────────────────────────────────────────────────────────
-
 test('allowlist: deny-by-default, exact string match, parseIdList trims', () => {
   const empty = createAllowlistGuard([]);
   assert.equal(empty.isAllowed({ platform: 'telegram', chatId: '42' }), false, 'empty allowlist denies ALL');
@@ -63,8 +55,6 @@ test('allowlist: deny-by-default, exact string match, parseIdList trims', () => 
   assert.deepEqual(parseIdList(' 1, 2 ,,3 '), ['1', '2', '3']);
   assert.deepEqual(parseIdList(null), []);
 });
-
-// ── chat context ─────────────────────────────────────────────────────────────
 
 test('chat context: defaults, patch persistence across instances, muting', () => {
   const file = join(worcaHome(), 'chat-context.json');
@@ -85,8 +75,6 @@ test('chat context: defaults, patch persistence across instances, muting', () =>
   assert.equal(ctx.isMuted('telegram:42'), false, 'expired mute lifts');
 });
 
-// ── rate limiter (ported matrix) ─────────────────────────────────────────────
-
 test('rate limiting: FIFO + 429 ladder, TokenBucket pacing, RingBuffer drop counting', async () => {
   await checkRows([
     { name: 'rate limiter: FIFO order, 429 ladder retries then drops, ring records', run: async () => {
@@ -99,19 +87,16 @@ test('rate limiting: FIFO + 429 ladder, TokenBucket pacing, RingBuffer drop coun
       assert.deepEqual(sent, ['a', 'b']);
       assert.deepEqual(rl.getRing(), ['a', 'b']);
 
-      // two 429s then success -> ladder slept 1s, 5s
       let attempts = 0;
       const flaky = async () => { attempts++; if (attempts <= 2) { const e = new Error('429'); e.status = 429; throw e; } };
       sleeps.length = 0;
       assert.equal(await rl.send('c', flaky), true);
       assert.deepEqual(sleeps, [1000, 5000]);
 
-      // kind:'rate-limit' (PluginOpError vocabulary) also retries; exhausted -> false + dropped counter
       const always429 = async () => { const e = new Error('slow down'); e.kind = 'rate-limit'; throw e; };
       assert.equal(await rl.send('d', always429), false);
       assert.equal(rl.getStats().dropped_messages, 1);
 
-      // non-429 errors propagate
       await assert.rejects(rl.send('e', async () => { throw new Error('boom'); }), /boom/);
     } },
     { name: 'TokenBucket paces; RingBuffer wraps with drop counting', run: () => {
@@ -120,7 +105,7 @@ test('rate limiting: FIFO + 429 ladder, TokenBucket pacing, RingBuffer drop coun
       assert.equal(bucket.tryConsume(), true);
       assert.equal(bucket.tryConsume(), true);
       assert.equal(bucket.tryConsume(), false, 'empty until refill');
-      t += 30000; // half a minute at 2/min -> one token back
+      t += 30000;
       assert.equal(bucket.tryConsume(), true);
 
       const ring = new RingBuffer(2);
@@ -130,8 +115,6 @@ test('rate limiting: FIFO + 429 ladder, TokenBucket pacing, RingBuffer drop coun
     } },
   ]);
 });
-
-// ── renderers ────────────────────────────────────────────────────────────────
 
 const META = { runId: 'pipe-c56e2951', title: 'Fix the login redirect loop on mobile Safari and desktop too', totalCostUsd: 1.234, totalActiveMs: 754000 };
 
@@ -190,6 +173,14 @@ test('renderQuestion: gate, workflow, clarify and recovery messages carry their 
           assert.match(text, /\*\*Q2\.\*\* Enable telemetry\?/);
           assert.match(text, /\/answer \*2951 1 \| 1 {2}\(one answer per question, in order, separated by \|\)/);
         } },
+        { name: 'renderQuestion clarify: a question about bearer tokens and its options stay readable, a pasted token does not', run: async () => {
+          const text = renderQuestion(META, { id: 'clarify-1', kind: 'clarify', questions: [
+            { id: 'q1', question: 'Should the API accept Bearer tokens or session cookies?', options: ['Bearer tokens only', 'Keep Bearer abc123def456'] },
+          ] }).body[0].value;
+          assert.match(text, /\*\*Q1\.\*\* Should the API accept Bearer tokens or session cookies\?/);
+          assert.match(text, /1\. Bearer tokens only\n/);
+          assert.match(text, /2\. Keep Bearer <redacted>/);
+        } },
         { name: 'renderQuestion instructs the pipe form when a question is free-text', run: async () => {
           const msg = renderQuestion({ runId: 'r-ab12' }, { kind: 'clarify', questions: [{ id: 'k', question: 'Name?', options: [] }] });
           assert.match(msg.body[0].value, /\/answer \*ab12 <your answer>/);
@@ -244,17 +235,33 @@ test('renderDone/renderError: severity per outcome, truncation, unread direction
       assert.match(errored.body[0].value, /\*\*Error:\*\* claude exited with code 1: disk full/);
       assert.match(errored.body[0].value, /\/resume \*2951/);
 
-      // A self-parked recoverable pause is a WARNING with a cause, not a failure.
       const recoverable = renderDone(META, { status: 'paused', reason: 'recoverable', detail: 'auth: API Error: 401' });
       assert.equal(recoverable.severity, 'warning');
       assert.match(recoverable.body[0].value, /\*\*Status:\*\* paused: recoverable error/);
       assert.match(recoverable.body[0].value, /\*\*Cause:\*\* auth: API Error: 401/);
 
-      // The detail is already bounded and MIDDLE-clipped upstream so the runner's
-      // trailing cause survives; the message must not head-clip it away again.
       const long = `${'x'.repeat(133)}…${'y'.repeat(260)} THE CAUSE`;
       const tail = renderDone(META, { status: 'paused', reason: 'error', detail: long });
       assert.match(tail.body[0].value, /THE CAUSE/);
+    } },
+    { name: 'an error a chat app is sent never quotes a credential, not even one the length cut goes through', run: () => {
+      const login = 'https://bot:Sup3rSecretPw@git.example.test/x';
+      const token = 'ghp_' + 'A1b2C3d4E5'.repeat(4);
+      const at = (n) => `${'x'.repeat(n - 10)} ${token}`;
+      for (const [name, m] of [
+        ['pause detail', renderDone(META, { status: 'paused', reason: 'error', detail: `push ${login}` })],
+        ['error', renderError(META, { message: `push ${login}` })], ['error, cut', renderError(META, { message: at(300) })],
+        ['recovery', renderQuestion(META, { id: 'r', kind: 'recovery', recovery: { message: `push ${login}` } })],
+        ['recovery, cut', renderQuestion(META, { id: 'r', kind: 'recovery', recovery: { message: at(200) } })],
+        ['gate issue', renderQuestion(META, { id: 'g', kind: 'gate', issues: [{ summary: `push ${login}` }] })],
+        ['gate issue, cut', renderQuestion(META, { id: 'g', kind: 'gate', issues: [{ summary: at(120) }] })], ['title, cut', renderDone({ ...META, title: at(60) }, { status: 'done' })],
+        ['schedule', renderSchedule({ severity: 'problem', title: 'Nightly', message: `push ${login}` })],
+        ['schedule, cut', renderSchedule({ severity: 'problem', title: 'Nightly', message: at(300) })],
+      ]) {
+        const text = m.body[0].value;
+        assert.doesNotMatch(text, /Sup3rSecretPw|A1b2C/, name);
+        assert.match(text, /https:\/\/\*\*\*@git\.example\.test\/x|ghp_/, name);
+      }
     } },
     { name: 'renderError truncates long messages', run: () => {
       const err = renderError(META, { message: 'x'.repeat(500) });
@@ -262,13 +269,6 @@ test('renderDone/renderError: severity per outcome, truncation, unread direction
       assert.equal(err.severity, 'error');
       assert.match(err.body[0].value, /x{300}…/);
     } },
-    // ROUND 3, F8. _finalizeDirections was moved onto EVERY terminal path — its call
-    // sites say "report an unread inbox on every terminal outcome" — but the line that
-    // reports it was reachable only from the completed branch: `stopped` returns above
-    // it and renderError never had it at all. On the two outcomes that comment singles
-    // out (a run that is then stopped, or errors) the person who posted the direction
-    // was never told it went unread, while the CLI and the audit line report it
-    // regardless of status.
     { name: 'renderDone/renderError: an unread direction is reported on every terminal outcome', run: () => {
       const meta = { ...META, directions: { pending: [{ id: 'd1' }, { id: 'd2' }] } };
       for (const status of ['done', 'stopped']) {
@@ -278,7 +278,6 @@ test('renderDone/renderError: severity per outcome, truncation, unread direction
       assert.match(renderError(meta, { message: 'boom' }).body[0].value, /\*\*Directions pending:\*\* 2/,
         'a failed run does not report the unread inbox');
 
-      // ...and no line at all when the inbox was read, on any of them.
       for (const r of [renderDone(META, { status: 'done' }), renderDone(META, { status: 'stopped' }),
         renderError(META, { message: 'boom' })]) {
         assert.doesNotMatch(r.body[0].value, /Directions pending/);
@@ -295,8 +294,6 @@ test('renderDone/renderError: severity per outcome, truncation, unread direction
   ]);
 });
 
-// Scheduled-run notifications render as chat messages.
-// (/runs listing scheduled runs is covered in chat-command-router.test.mjs.)
 test('renderSchedule: problem vs info, clipped', () => {
   const p = renderSchedule({ severity: 'problem', title: 'Nightly', message: 'was due at 02:00. Worca was not running.' });
   assert.equal(p.severity, 'warning');
@@ -334,12 +331,10 @@ test('#1450: a model_confirm pause names the model and the two ways on; it never
   assert.doesNotMatch(text, /usage limit/);
 });
 
-// The literals are what renderQuestion at 217b540b4 returns for the same payloads, captured by running that code.
 test('renderQuestion: a gate without a gaps stop renders as at 217b540b4', () => {
   const head = '❓ **Run:** `*2951`\n   **Title:** Fix the login redirect loop on mobile Safari and desktop too';
   const want = (value) => ({ title: null, body: [{ kind: 'markdown', value }], severity: 'warning' });
   const reply = '   Reply: `/approve *2951`: no more cycles, continue · `/retry *2951`: run another cycle';
-  // An unmarked feature's review gate: no stop at all.
   const issues = Array.from({ length: 7 }, (_, i) => ({ severity: i ? 'major' : 'critical', summary: `finding ${i + 1}` }));
   assert.deepEqual(renderQuestion(META, { id: 'gate-2', kind: 'gate', agent: 'reviewer', issues }), want(`${head}
    **Status:** waiting for approval (reviewer)

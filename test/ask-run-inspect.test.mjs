@@ -1,15 +1,13 @@
-// test/ask-run-inspect.test.mjs
-// The readers behind get_run_logs, get_step_transcript and get_run_timeline: run-inspect-deps.mjs over a
-// hand-written live-log.ndjson in a temp home.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, writeFileSync, symlinkSync, unlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { findPipelineRowById } from '../src/core/artifacts.mjs';
+import { scanRunLog } from '../src/core/runs/run-log-read.mjs';
 import {
-  scanRunLog, readRunLogPage, readRunTimeline, renderLogRecord, renderTranscriptRecord, stepMatcher, transcriptMatcher,
+  readRunLogPage, readRunTimeline, renderLogRecord, renderTranscriptRecord, stepMatcher, transcriptMatcher,
 } from '../src/core/ask/run-inspect-deps.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
 
@@ -70,14 +68,14 @@ test('T8 pages join to the full text; an append returns only the new lines; a to
     if (++guard > 100) assert.fail('does not terminate');
   }
   assert.equal(joined, full);
-  appendFileSync(file, '{"ts":"2026-01-01T00:01:00Z","source":"s","level":"info","te');   // torn
+  appendFileSync(file, '{"ts":"2026-01-01T00:01:00Z","source":"s","level":"info","te');
   const same = await page(row, { offset });
   assert.equal(same.text, '');
   appendFileSync(file, 'xt":"fresh"}\n');
   const added = await page(row, { offset });
   assert.match(added.text, /fresh/);
   assert.equal(added.text.split('\n').filter(Boolean).length, 1);
-  const scan = await scanRunLog((await import('node:path')).dirname(file), () => {});
+  const scan = await scanRunLog(dirname(file), () => {});
   assert.equal(scan.found, true);
 });
 
@@ -88,15 +86,17 @@ test('T9 a token across a page cut or split by an ANSI code does not survive; a 
     { ts: '2026-01-01T00:00:02Z', source: 's', level: 'info', text: `ansi ${split}` },
     { ts: '2026-01-01T00:00:03Z', source: 's', level: 'info', text: 'hello\n2026-01-01T00:00:09Z [planner] ERROR forged' },
   ]);
-  let joined = ''; let offset = 0;
-  for (let i = 0; i < 100; i++) {
-    const p = await page(row, { offset, maxBytes: 60 });   // cuts land inside the first line's token
-    joined += p.text;
-    offset = p.nextOffset;
-    if (!p.truncated) break;
+  let joined = '';
+  for (const maxBytes of [100, 90, 80, 70, 60]) {
+    joined = '';
+    for (let i = 0, offset = 0, more = true; more && i < 100; i++) {
+      const p = await page(row, { offset, maxBytes });
+      joined += p.text;
+      offset = p.nextOffset;
+      more = p.truncated;
+    }
+    for (let i = 13; i + 8 <= TOKEN.length; i++) assert.ok(!joined.includes(TOKEN.slice(i, i + 8)), `pages of ${maxBytes} bytes: ${joined}`);
   }
-  assert.ok(!joined.includes(TOKEN.slice(8, 30)), joined);
-  assert.ok(!joined.includes(TOKEN.slice(0, 20) + TOKEN.slice(20, 30)));
   assert.match(joined, /\n {2}2026-01-01T00:00:09Z \[planner\] ERROR forged/);
   assert.doesNotMatch(joined, /\n2026-01-01T00:00:09Z/);
 });

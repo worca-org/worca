@@ -1,4 +1,3 @@
-// test/run-landings-skills.test.mjs — recurring-task skills land in a project-owned set.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync } from 'node:fs';
@@ -12,7 +11,7 @@ const { landSkills } = await import('../src/core/run-landings-skills.mjs');
 const { readMcpStore, createSet, setProjectAssignment } = await import('../src/core/mcp/store.mjs');
 const { readSkillLibrary, skillsDir } = await import('../src/core/skills-registry/library.mjs');
 
-const KEY = 'shop-0123abcd'; // satisfies PROJECT_KEY_RE (src/core/store.mjs)
+const KEY = 'shop-0123abcd';
 function skillDir(pipelineDir, name, body = 'steps') {
   const d = join(pipelineDir, 'readiness-worca-skills', name);
   mkdirSync(d, { recursive: true });
@@ -54,7 +53,7 @@ test('case 3: re-landing replaces a skill already in the readiness set', async (
 });
 
 test('case 4: a library skill of the same name outside the set is never overwritten; this one lands as <name>-<key end>', async () => {
-  await librarySkill('lint-fix'); // an unrelated user skill
+  await librarySkill('lint-fix');
   const before = readFileSync(join(skillsDir(), 'lint-fix', 'SKILL.md'), 'utf8');
   const pd = mkdtempSync(join(tmpdir(), 'pd-'));
   const r = await landSkills({ projectKey: KEY, projectName: 'Shop', pipelineDir: pd, skills: [{ name: 'lint-fix', dir: skillDir(pd, 'lint-fix') }] });
@@ -62,9 +61,7 @@ test('case 4: a library skill of the same name outside the set is never overwrit
   assert.match(r.landed[0], /^skill lint-fix-0123abcd \(set "AI readiness: Shop"\)$/);
   assert.equal(readFileSync(join(skillsDir(), 'lint-fix', 'SKILL.md'), 'utf8'), before);
   assert.match(readFileSync(join(skillsDir(), 'lint-fix-0123abcd', 'SKILL.md'), 'utf8'), /^---\nname: lint-fix-0123abcd\n/);
-  // The run's own folder is never edited.
   assert.match(readFileSync(join(pd, 'readiness-worca-skills', 'lint-fix', 'SKILL.md'), 'utf8'), /^---\nname: lint-fix\n/);
-  // Landing again replaces the suffixed copy; the user's skill still stays as it was.
   const pd2 = mkdtempSync(join(tmpdir(), 'pd-'));
   const r2 = await landSkills({ projectKey: KEY, projectName: 'Shop', pipelineDir: pd2, skills: [{ name: 'lint-fix', dir: skillDir(pd2, 'lint-fix', 'again') }] });
   assert.deepEqual(r2.skipped, []);
@@ -145,7 +142,6 @@ test('two workspace members sharing a task id both land, each in its own set, an
   let store = await readMcpStore();
   assert.deepEqual(setOf(store, A).skills.map((k) => k.skill), ['skill:library:add-endpoint']);
   assert.deepEqual(setOf(store, B).skills.map((k) => k.skill), ['skill:library:add-endpoint-22222222']);
-  // Re-landing both replaces in place.
   const ra2 = await land(A, 'Api', 'a2');
   const rb2 = await land(B, 'Web', 'b2');
   assert.deepEqual([ra2.skipped, rb2.skipped], [[], []]);
@@ -160,7 +156,7 @@ test('two workspace members sharing a task id both land, each in its own set, an
 });
 
 test('a 64-character task id is clipped so the suffixed name still fits the skill-name limit', async () => {
-  const long = `${'a'.repeat(55)}-${'b'.repeat(8)}`; // 64 characters
+  const long = `${'a'.repeat(55)}-${'b'.repeat(8)}`;
   await librarySkill(long);
   const pd = mkdtempSync(join(tmpdir(), 'pd-'));
   const r = await landSkills({ projectKey: KEY, projectName: 'Shop', pipelineDir: pd, skills: [{ name: long, dir: skillDir(pd, long) }] });
@@ -172,7 +168,7 @@ test('a 64-character task id is clipped so the suffixed name still fits the skil
 
 test('a skill folder holding a secret-looking value never reaches the library', async () => {
   const pd = mkdtempSync(join(tmpdir(), 'pd-'));
-  const token = 'ghp_' + 'Ab1'.repeat(12);   // built at runtime: a token-shaped literal trips push protection
+  const token = 'ghp_' + 'Ab1'.repeat(12);
   const d = skillDir(pd, 'leaky-skill');
   mkdirSync(join(d, 'scripts'));
   writeFileSync(join(d, 'scripts', 'run.sh'), `curl -H "Authorization: token ${token}" https://api.example.invalid\n`);

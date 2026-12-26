@@ -4,6 +4,7 @@ import { writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseFrontmatter, stripFrontmatter, readFrontmatterSync, FRONTMATTER_HEAD_BYTES, FRONTMATTER_RE } from '../src/core/frontmatter.mjs';
+import { loadProofCpuMs } from './helpers/cpu-time.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const dirs = [];
@@ -41,6 +42,11 @@ test('no fence, an unclosed fence, a fence not at byte 0, or a non-string all yi
   assert.equal(parseFrontmatter(42), null);
 });
 
+test('parseFrontmatter reads a line of 100,000 spaces after a key at once', () => {
+  const ms = loadProofCpuMs(() => assert.equal(parseFrontmatter(`---\nname:${' '.repeat(100_000)}\u2028\n---\n`).name, ''));
+  assert.ok(ms < 1000, `${ms} ms`);
+});
+
 test('stripFrontmatter returns the body (whole text when there is no fence)', () => {
   assert.equal(stripFrontmatter(`---\n${FM}---\n\n# Body\n`), '\n# Body\n');
   assert.equal(stripFrontmatter('# Body only\n'), '# Body only\n');
@@ -52,7 +58,6 @@ test('readFrontmatterSync reads the HEAD of the file only and never throws', () 
   const p = readFrontmatterSync(big);
   assert.equal(p.name, 'worca-cc-x');
   assert.ok(!JSON.stringify(p).includes('BODY-MUST-NOT-LEAK'));
-  // A fence that closes beyond the window is "no frontmatter", not a partial parse.
   const late = file('late.md', `---\nname: late\n${'# filler\n'.repeat(2000)}---\n`);
   assert.equal(readFrontmatterSync(late), null);
   assert.equal(readFrontmatterSync(late, 64 * 1024).name, 'late', 'a wider window finds it');

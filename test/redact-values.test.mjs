@@ -1,5 +1,3 @@
-// test/redact-values.test.mjs
-// MCP registry §5.5.3: value-based redaction of a spawn's registry secrets, composed with the wbt_ pattern.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRedactor, REDACTED_TOKEN } from '../src/core/redact.mjs';

@@ -1,6 +1,3 @@
-// test/cli-extras.test.mjs — `worca --extras a,b` started now (#1484): same-name files each reach the run's extras/
-// folder under their own names, and a file that cannot be read is refused before anything starts.
-// The --at side is in test/cli-schedule.test.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

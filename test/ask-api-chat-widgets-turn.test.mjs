@@ -1,8 +1,3 @@
-// test/ask-api-chat-widgets-turn.test.mjs
-// Plan 01 C9 at the server (01-3): startAskTurn hands the widgets switch to the turn once — the tools, the Widgets
-// section, the context line; on in every chat but the workflow editor's, with no flag set — and the turn's origin (a
-// person's message, an event); a set_widgets that changed the column becomes one `ask-widgets` frame; under agent
-// isolation askAgentRelay builds the tools in the server. Boot = test/ask-api-agent-always.test.mjs (WORCA_MOCK; the turn read from _testing.askJobs).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -19,7 +14,6 @@ const post = (p, body, headers = {}) => fetch(`${base}${p}`, { method: 'POST', h
 const idle = async () => {
   for (let i = 0; i < 500 && [...mod._testing.askJobs.values()].some((j) => j.status === 'running'); i++) await new Promise((r) => setTimeout(r, 10));
 };
-/** The turn of the job that answers `messageId` (a chat's later turn replaces its job). */
 const turnOf = async (threadId, pred = () => true) => {
   for (let i = 0; i < 500; i++) {
     const t = mod._testing.askJobs.get(threadId)?.turn;
@@ -35,7 +29,7 @@ before(async () => {
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
-  delete process.env.WORCA_FLAGS;   // no flag gates widgets
+  delete process.env.WORCA_FLAGS;
   mod = await import('../ui/server.mjs');
   widgets = await import('../src/core/chat-widgets/store.mjs');
   checker = await import('../src/shared/chat-widgets/check.mjs');
@@ -46,7 +40,7 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   if (srv) await Promise.race([
     new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
     new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); }),
@@ -57,7 +51,6 @@ after(async () => {
   await rm(homeDir, { recursive: true, force: true });
 });
 
-/** A chat with one stored widget, one message from the person, its turn. */
 async function personTurn(body = {}, { stored = true } = {}) {
   await idle();
   const { thread } = await (await post('/api/ask/threads', body)).json();
@@ -150,7 +143,6 @@ test('agent isolation: askAgentRelay builds the widget tools in the server only 
   assert.ok(on.includes('set_widgets') && on.includes('get_widgets'), on.join(','));
   const off = await names({});
   assert.ok(!off.includes('set_widgets') && !off.includes('get_widgets'));
-  // The origin is the relay's argument: a person's turn may bring a widget back (`show`), an event's may not.
   const show = async (turnOrigin) => {
     const relay = mod._testing.askAgentRelay({ threadId: thread.id, reader: null, widgets: true, turnOrigin });
     try {

@@ -1,6 +1,3 @@
-// test/readiness-cli-run-row.test.mjs — a readiness run started without a run setup (the CLI command `worca add` prints,
-// or a start whose setup could not be kept) still carries its workflow id on its pipelines row, so the chip and the
-// one-run guard (readinessRunInfo) see it live and then as the last run. Save setup as preset still has nothing to save.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
@@ -33,7 +30,6 @@ async function makeRepo() {
 
 const deps = { mock: false, hasCode: () => true, listWorkflows: async () => [{ id: READINESS_CHECK_WORKFLOW_ID }, { id: READINESS_SETUP_WORKFLOW_ID }] };
 
-// The harness as the CLI drives it (no runSetup), with a stub engine: the row is written by the real createPipeline call.
 class StubEngine extends RunHarness {
   async _resolveTopology() {
     return { manifest: { version: 99, steps: [{ kind: 'stub' }], feedbacks: [] }, agentKeys: new Set(['planner']), workflow: { id: this.workflowId, name: 'Stub' } };

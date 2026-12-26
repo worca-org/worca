@@ -1,6 +1,3 @@
-// `humanEffort` (money-saved design §5): an OPTIONAL v2 sidecar block a plugin author uses to
-// tune the human-hours estimate of a custom agent. Invalid shapes are dropped with a warning
-// and never fail the sidecar.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';

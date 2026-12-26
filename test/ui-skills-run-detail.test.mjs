@@ -1,7 +1,3 @@
-// test/ui-skills-run-detail.test.mjs — skills registry design §6 board 9: a run's Overview shows the set
-// skills it got (the names agents call), the skipped ones with their reasons and a blocked layer's line,
-// live from state frames (the run page) and from the saved record (History). Pure renderer + the REAL
-// index.html/app.js in jsdom (test/helpers/run-page-boot.mjs, test/helpers/history-detail-boot.mjs).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -24,7 +20,6 @@ const MOUNT = {
   skipped: [{ setId: 'billing', setName: 'Billing', skillId: 'skill:library:quiet', name: 'quiet', qualifiedName: 'billing:quiet', reason: 'off', why: 'switched off in the set' }],
   layer: { blocked: null, text: null },
 };
-// The record carries P1's reason part as `layer.text`; the card writes the prefix once.
 const BLOCKED = { ...MOUNT, base: null, layer: { blocked: 'sideload-disabled', text: skillLayerText('sideload-disabled') } };
 const texts = (el) => [...el.children].map((c) => c.textContent);
 
@@ -46,7 +41,6 @@ test('renderRunSkills: names as agents call them, skips with reasons, the person
     'skipped: billing:quiet (Billing: switched off in the set)',
     'Your personal Claude Code skills still load.',
   ]);
-  // Another engine: the names its .agents/skills mount gave them, and no Claude Code note.
   const engine = { ...MOUNT, rel: '.agents/skills', names: ['deploy-checklist', 'billing-release-notes', 'graphify'] };
   assert.deepEqual(texts(renderRunSkills(engine, { doc })).slice(1), [
     'deploy-checklist, billing-release-notes, graphify',
@@ -70,7 +64,7 @@ test('run page › Overview: the card follows the run\'s state frames', async ()
   const host = ov().querySelector('.hd-ov-skills-host');
   assert.equal(host.hidden, false);
   assert.match(host.textContent, /billing:deploy-checklist, billing:release-notes, general:graphify/);
-  ctx.dispatch({ type: 'state', runId: 'r1', id: 'p1', status: 'running', skillMount: BLOCKED });   // the safety net fired
+  ctx.dispatch({ type: 'state', runId: 'r1', id: 'p1', status: 'running', skillMount: BLOCKED });
   await ctx.settle(4);
   assert.match(ov().querySelector('.hd-ov-skills-host').textContent, /skills from sets not loaded: /);
   ctx.dispatch({ type: 'state', runId: 'r1', id: 'p1', status: 'running', skillMount: null });
@@ -84,7 +78,6 @@ test('History › Overview: the saved record\'s card', async () => {
   const card = secOf(ctx.window.document, 'overview').querySelector('.hd-ov-skills');
   assert.ok(card, 'the card is on the saved run\'s Overview');
   assert.match(card.textContent, /general:graphify/);
-  // Run page restyle run 08 (D22): in the host the live page fills, its card shell, carrying the Advanced level itself.
   const host = card.parentElement;
   assert.ok(host.matches('.rd-sheet-nav > .hd-ov > .hd-ov-skills-host.rov-card.rov-extra'));
   assert.equal(host.dataset.minLevel, 'advanced');

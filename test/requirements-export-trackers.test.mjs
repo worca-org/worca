@@ -1,7 +1,3 @@
-// test/requirements-export-trackers.test.mjs — which task sources can export (plans/requirements-a6-design.md D1–D3, D11):
-// enabled plugin sources with a connection whose capabilities() say export; the answer cached per plugin, source and
-// installed version; every source probed at once within 10 s; a failed probe remembered for a minute; the
-// default connection; the reach sentences.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
@@ -12,13 +8,12 @@ import { readPluginsLock, writePluginsLock } from '../src/core/plugins-lock.mjs'
 import { setBinding } from '../src/core/source-bindings.mjs';
 import { PluginOpError } from '../src/core/plugin-shim.mjs';
 import { EXPORT_TIMEOUT_MS, exportTrackers, _resetExportCaches } from '../src/core/requirements/export.mjs';
-import { PROBE_TIMEOUT_MS, PROBE_RETRY_MS, trackersWith, warmTrackerProbe, defaultConnection, reachReason, reachSentence, trackerTimeoutMs } from '../src/core/requirements/trackers.mjs';
+import { PROBE_TIMEOUT_MS, PROBE_RETRY_MS, trackersWith, warmTrackerProbe, defaultConnection, reachReason, reachSentence, trackerTimeoutMs, firstLine } from '../src/core/requirements/trackers.mjs';
 
 useTempHome(after, 'worca-req-export-trackers-');
 const JIRA_DIR = fileURLToPath(new URL('../plugins/jira-source', import.meta.url));
 const MOCK_DIR = fileURLToPath(new URL('./fixtures/plugins/mock-source', import.meta.url));
 
-/** A fake callSource answering capabilities per plugin; records every call. */
 function fakeCall(answers) {
   const calls = [];
   const fn = async (o) => {
@@ -207,7 +202,6 @@ test('A6.1: import follows what is installed too: a link that adds import is ask
   writePluginsLock(lock);
 });
 
-// ---- the server warms the probe at start (registerRequirementsRoutes' server, on 'listening', flag requirements) ----
 test('warmTrackerProbe: off asks nothing; on starts the probe without waiting for it, and the first view finds the answer cached', async () => {
   createProfile('jira-source', 'acme', 'acme.atlassian.net (Cloud)');
   _resetExportCaches();
@@ -231,7 +225,6 @@ test('warmTrackerProbe never throws or rejects; a failure is logged once, with i
   _resetExportCaches();
   const logged = [];
   const boom = { callSource: async () => { throw new Error('first line\nsecond line with a secret'); } };
-  // trackersWith swallows a probe failure itself; a throw from the listing is the only way out, so force one
   const bad = { callSource: boom.callSource, now: () => { throw new Error('clock\nsecret'); } };
   const p1 = warmTrackerProbe({ enabled: true, d: bad, log: (m) => logged.push(m) });
   await p1;
@@ -240,4 +233,10 @@ test('warmTrackerProbe never throws or rejects; a failure is logged once, with i
   assert.equal(logged.length, 1, 'logged once, not twice');
   assert.match(logged[0], /clock/);
   assert.ok(logged.every((m) => !/secret/.test(m)));
+});
+
+test('firstLine: what the log keeps of a failure is its first non-blank line, trimmed, at most 200 characters', () => {
+  assert.equal(firstLine(new Error('\n  clock skew  \nsecret')), 'clock skew');
+  assert.equal(firstLine(new Error('x'.repeat(300))), 'x'.repeat(200));
+  assert.equal(firstLine('plain text\nsecret'), 'plain text');
 });

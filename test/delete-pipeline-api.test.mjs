@@ -1,24 +1,25 @@
-// test/delete-pipeline-api.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm, mkdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { app, runs } from '../ui/server.mjs';
+import { app, _testing } from '../ui/server.mjs';
 import { recordArtifact, writeStoreMeta } from '../src/core/artifacts.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
+const { runs } = _testing.ctx;
+
 let srv, base, home, prevHome;
 const KEY = 'beta-00000002';
 
 before(async () => {
   home = tmpDir('worca-cc-del-api-');
-  prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home; // store.mjs appends '.worca-cc'
-  _resetForTests();                                                     // DB singleton opens under this home
+  prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
+  _resetForTests();
   const root = join(home, '.worca-cc', 'store', KEY);
   const pdir = join(root, 'pipelines', '04-06-26-my-feature-pp');
   await mkdir(pdir, { recursive: true });
@@ -28,8 +29,6 @@ before(async () => {
   await mkdir(join(root, 'reviews'), { recursive: true });
   await writeFile(join(root, 'plans', '04-06-26-my-feature.md'), '# p', 'utf8');
   await writeFile(join(root, 'reviews', '04-06-26-my-feature-impl-review.md'), '# r', 'utf8');
-  // DB instead of state.json/meta.json: store_meta + the pipelines row + indexed md.
-  // No branch -> no git calls; isolates store-removal behavior.
   writeStoreMeta(KEY, 'project', { key: KEY, name: 'Beta', path: '/repo/beta' });
   seedPipelineRow({
     id: 'pp', projectKey: KEY, title: 'My feature', status: 'stopped',
@@ -99,15 +98,11 @@ test('recovery-patch route prefers the retained-work snapshot when one is indexe
   assert.equal(res.status, 200);
   assert.match(res.headers.get('content-disposition'), /retained-work-pp\.patch/);
   assert.match(await res.text(), /kept/);
-  // Restore the fixture: later tests rely on the diff-patch fallback identity.
   getDb().prepare("DELETE FROM artifacts WHERE pipeline_id = 'pp' AND kind = 'retained-work-patch'").run();
   await rm(join(pdir, 'retained-work.patch'), { force: true });
 });
 
 test('discard-worktree maps SNAPSHOT_FAILED to 409 with the actionable message', async () => {
-  // A row with NO on-disk run dir: findRunDir returns null -> SNAPSHOT_FAILED.
-  // Deliberately its own id so the suite's shared 04-06-26-my-feature-pp fixture
-  // (and the final archive test's assertions) stays intact.
   const retained = join(home, 'retained-snapfail');
   await mkdir(retained, { recursive: true });
   seedPipelineRow({
@@ -156,21 +151,23 @@ test('DELETE /api/workspaces/:id returns 409 while a member has retained uncommi
   assert.match((await res.json()).error, /retained uncommitted work/);
 });
 
-test('run-scope guards: bad projectKey shape is 404 and missing scope is 400 on both retained-work routes', async () => {
-  for (const [method, path] of [['GET', 'recovery-patch'], ['POST', 'discard-worktree']]) {
-    const bad = await fetch(`${base}/api/runs/pp/${path}?projectKey=..%2Fevil`, { method });
-    assert.equal(bad.status, 404, `${path}: malformed projectKey must 404`);
-    const none = await fetch(`${base}/api/runs/pp/${path}`, { method });
-    assert.equal(none.status, 400, `${path}: missing scope must 400`);
+const SCOPED = [['DELETE', ''], ['POST', '/restore'], ['GET', '/recovery-patch'], ['POST', '/discard-worktree']];
+
+test('run-scope guards: a malformed projectKey or workspaceId is 404 and a missing scope is 400 on every scoped route', async () => {
+  for (const [method, path] of SCOPED) {
+    const answer = async (qs) => { const r = await fetch(`${base}/api/runs/pp${path}${qs}`, { method }); return [r.status, await r.json()]; };
+    const at = `${method} ${path || '/'}`;
+    for (const qs of ['?projectKey=..%2Fevil', '?workspaceId=..%2Fevil', '?workspaceId=demo-0123abcd', '?projectKey=..%2Fevil&projectDir=%2Ftmp']) {
+      assert.deepEqual(await answer(qs), [404, { error: 'pipeline not found' }], `${at} ${qs}`);
+    }
+    for (const qs of ['', '?projectKey=%20']) {
+      assert.deepEqual(await answer(qs), [400, { error: 'workspaceId, projectKey or projectDir is required' }], `${at} ${qs}`);
+    }
   }
-  // Pin the shape guard ITSELF: with a row whose project_key IS the traversal
-  // string, the lookup SUCCEEDS, so only the guard can stop the request. Without
-  // it the POST returns 200 and the GET's 404 message degrades to
-  // 'recovery patch not found' — the bare status does NOT distinguish the two.
   seedPipelineRow({ id: 'trav', projectKey: '../evil', title: 'Traversal',
     status: 'stopped', baseName: 'trav', datePrefix: '04-06-26' });
-  for (const [method, path] of [['GET', 'recovery-patch'], ['POST', 'discard-worktree']]) {
-    const res = await fetch(`${base}/api/runs/trav/${path}?projectKey=..%2Fevil`, { method });
+  for (const [method, path] of SCOPED) {
+    const res = await fetch(`${base}/api/runs/trav${path}?projectKey=..%2Fevil`, { method });
     assert.equal(res.status, 404, `${path}: a traversal projectKey must never resolve`);
     assert.match((await res.json()).error, /pipeline not found/,
       `${path}: rejected by the shape guard, not incidentally by a lookup miss`);
@@ -184,8 +181,6 @@ test('200 removes the pipeline dir + shared plan/review files', async () => {
   assert.equal(existsSync(join(root, 'pipelines', '04-06-26-my-feature-pp')), false);
   assert.equal(existsSync(join(root, 'plans', '04-06-26-my-feature.md')), false);
   assert.equal(existsSync(join(root, 'reviews', '04-06-26-my-feature-impl-review.md')), false);
-  // The FS is reclaimed, but the run's statistical record is permanent: the row
-  // survives as a soft delete stamped with archived_at.
   const row = getDb().prepare('SELECT archived_at FROM pipelines WHERE id = ?').get('pp');
   assert.ok(row, 'pipelines row survives the archive');
   assert.ok(row.archived_at, 'archived_at stamped');

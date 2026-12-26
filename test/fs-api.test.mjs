@@ -1,6 +1,3 @@
-// test/fs-api.test.mjs
-// API tests for the folder-selector endpoints: GET /api/fs/dirs (in-app
-// browser data) and POST /api/fs/pick-folder (native dialog, runner injected).
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -77,7 +74,6 @@ test('POST /api/fs/pick-folder returns the picked path (runner injected)', async
 });
 
 test('POST /api/fs/pick-folder: multiple:true returns every path; a non-boolean multiple is single', async () => {
-  // afterEach resets only between tests: each row starts from a reset, as its own test did.
   await checkRows([
     { name: 'POST /api/fs/pick-folder {multiple:true} returns every picked path', run: async () => {
       const a = join(fixture, 'sub-a');

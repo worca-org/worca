@@ -1,9 +1,3 @@
-// test/orchestrator-role-reviews.test.mjs — role reviews (spec §3) end to end on the real orchestrator in mock mode,
-// on a person's saved copy of the old Shaper workflow (test/fixtures/old-shaper/saved-copy.json): one planReviewer
-// slice per role the graph's n_roles runs, in parallel, each with its own brief; one refiner per round on all findings;
-// at most 2 rounds; the round-2 skip; resume; an old manifest. Both sources: a copy that DECLARES its roles, and the
-// saved picked copy (no run pick: the default perspectives). No approval stop and no `shape` option (08-10).
-// It needs the orchestrator and a git dir (no browser, no server).
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile } from 'node:fs/promises';
@@ -48,7 +42,6 @@ after(async () => {
 
 const COPY = JSON.parse(readFileSync(new URL('./fixtures/old-shaper/saved-copy.json', import.meta.url), 'utf8'));
 let copies = 0;
-/** A saved copy whose plan review DECLARES `keys` (null: the saved picked review as it is), written under a fresh id. */
 async function savedCopy(keys = ['product', 'qa', 'ux'], from = COPY) {
   const nodes = from.nodes.map((n) => (n.id !== 'n_roles' || !keys ? n : {
     ...n, config: { ...n.config, roleReview: { ...n.config.roleReview, source: 'declared', roles: keys.map((key) => ({ key, label: roleLabelOf(key) })) } },
@@ -63,8 +56,6 @@ const waitFor = async (pred, ms = 60000) => {
 };
 const severities = (table) => { process.env.WORCA_MOCK_ROLE_REVIEW = JSON.stringify(table); };
 
-/** A mock run of a saved copy (`opts.workflowId`, from savedCopy); Clarify answers empty, a gate continues, a plan ask
- *  (none is expected) stops the run. */
 function start(opts = {}, onClarify = null) {
   const dir = opts.projectDir || gitDir('roles');
   const orch = createOrchestrator({ projectDir: dir, prompt: 'demo', claude: { mock: true }, ...opts });
@@ -83,7 +74,6 @@ function start(opts = {}, onClarify = null) {
 }
 const shells = (execs, nodeId, status = 'start') => execs.filter((e) => e.nodeId === nodeId && e.kind !== 'task' && e.status === status);
 const slices = (execs, status = 'start') => execs.filter((e) => e.nodeId === 'n_roles' && e.kind === 'task' && e.status === status);
-/** The plan role rounds (n_roles); Shaper's Review appends its own code rounds (n_review) since #990 slice 4. */
 const planRounds = (orch) => orch.state.roleReviews.rounds.filter((r) => r.node === 'n_roles');
 const auditOf = (orch) => getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ?').all(orch.getState().id).map((r) => r.text);
 
@@ -94,7 +84,6 @@ test('1-3 one round: 3 parallel reviewers, each with only its own brief; Refine 
   const res = await h.done;
   assert.equal(res.status, 'done', res.error);
 
-  // 1. parallel: every slice start precedes the first slice done; Refine starts after the last slice done
   const idx = (e) => h.execs.indexOf(e);
   const starts = slices(h.execs, 'start');
   const dones = slices(h.execs, 'done');
@@ -103,7 +92,6 @@ test('1-3 one round: 3 parallel reviewers, each with only its own brief; Refine 
   assert.ok(Math.max(...starts.map(idx)) < Math.min(...dones.map(idx)), 'all 3 start before any finishes');
   assert.ok(idx(shells(h.execs, 'n_refine')[0]) > Math.max(...dones.map(idx)), 'Refine waits for every reviewer');
 
-  // 2. own brief only
   const reviewerPrompts = prompts.filter((p) => /^MOCK_ROLE: plan-review$/m.test(p));
   assert.equal(reviewerPrompts.length, 3);
   for (const p of reviewerPrompts) {
@@ -115,7 +103,6 @@ test('1-3 one round: 3 parallel reviewers, each with only its own brief; Refine 
   assert.match(ux, /`R-ux`/);
   assert.doesNotMatch(ux, /`R-qa/);
 
-  // 3. one refiner on the merged findings and on the plan the reviewers read
   assert.equal(shells(h.execs, 'n_refine').length, 1);
   assert.equal(shells(h.execs, 'n_roles').length, 1, 'no blocker: one round');
   const snapExecs = h.orch._graphSnapshot.execs;
@@ -126,7 +113,6 @@ test('1-3 one round: 3 parallel reviewers, each with only its own brief; Refine 
   for (const s of ['Product', 'UX', 'QA']) assert.match(findings, new RegExp(`^## ${s}$`, 'm'));
   assert.equal(h.plans.length, 0, 'no plan approval: the saved `approve` is ignored');
 
-  // 7. state + reviews rows
   assert.deepEqual(planRounds(h.orch).map((r) => [r.pass, r.round]), [[1, 1]]);
   const kinds = getDb().prepare('SELECT kind FROM reviews WHERE pipeline_id = ?').all(h.orch.getState().id).map((r) => r.kind);
   for (const k of ['role-product', 'role-ux', 'role-qa']) assert.ok(kinds.includes(k), `${k} in ${kinds}`);
@@ -184,13 +170,9 @@ test('8 pause while round 2\'s slice runs: the resume keeps round 1 and re-runs 
   assert.equal(h2.plans.length, 0);
 });
 
-// Parity (engine role-review step): a saved copy's run (declared Product, QA, UX) is recorded and must not drift.
-// Regenerate deliberately with UPDATE_ROLE_PARITY=1 and review the diff (regenerated in 08-10: no approval stop, the
-// roles come from the graph, no plan checklist merged into the findings).
 const PARITY_FILE = join(import.meta.dirname, 'fixtures', 'role-review', 'shaper-parity.json');
 const ADDITIVE = ['model', 'effort', 'wanted'];
 
-/** Every run-specific part of a string as a placeholder: the temp homes, the run id, the store key and the date. */
 function parityNormalizer(orch, dir) {
   const pipeDir = orch.pipeline.dir;
   const storeDir = dirname(dirname(pipeDir));
@@ -201,7 +183,7 @@ function parityNormalizer(orch, dir) {
   pairs.sort((a, b) => b[0].length - a[0].length);
   const id = orch.getState().id;
   const key = basename(storeDir);
-  const checkout = checkoutNameIn(key, dir);   // #411: the checkout dir, shortened on a long path
+  const checkout = checkoutNameIn(key, dir);
   return (s) => {
     let t = String(s);
     for (const [v, name] of pairs) t = t.split(v).join(name);
@@ -211,8 +193,6 @@ function parityNormalizer(orch, dir) {
 const sortKeys = (v) => (Array.isArray(v) ? v.map(sortKeys)
   : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v);
 
-/** One saved-copy mock run, captured: every n_roles slice prompt, the role reviews, each findings file, and each
- *  Refine's plan/findings bindings and prompt. Additive record keys come back apart in `pairs`. */
 async function captureParity(table) {
   if (table) severities(table); else delete process.env.WORCA_MOCK_ROLE_REVIEW;
   const prompts = [];
@@ -222,7 +202,6 @@ async function captureParity(table) {
   assert.equal(res.status, 'done', res.error);
   const norm = parityNormalizer(h.orch, h.dir);
   const marker = (p, k) => (new RegExp(`^${k}: (.*)$`, 'm').exec(p) || [])[1] || '';
-  // Scoped to n_roles: Shaper's Review (n_review) runs code role reviews on the diff since #990 slice 4.
   const slicePrompts = prompts.filter((p) => marker(p, 'MOCK_PERSPECTIVE') && marker(p, 'MOCK_ROLE') === 'plan-review')
     .sort((a, b) => (marker(a, 'MOCK_CYCLE') + marker(a, 'MOCK_PERSPECTIVE')).localeCompare(marker(b, 'MOCK_CYCLE') + marker(b, 'MOCK_PERSPECTIVE')))
     .map(norm);
@@ -255,7 +234,6 @@ test('parity: a saved copy\'s mock run matches the recorded fixture', async () =
   for (const [name, table] of Object.entries(scenarios)) {
     const a = await captureParity(table);
     if (process.env.UPDATE_ROLE_PARITY === '1') {
-      // Two captures in a row must be byte-identical before the fixture is ever written.
       const b = await captureParity(table);
       assert.equal(JSON.stringify(b.capture), JSON.stringify(a.capture), `${name}: the capture is not deterministic`);
     }
@@ -270,7 +248,6 @@ test('parity: a saved copy\'s mock run matches the recorded fixture', async () =
   }
   assert.deepEqual(actual, JSON.parse(readFileSync(PARITY_FILE, 'utf8')),
     'drifted from test/fixtures/role-review/shaper-parity.json. If the change is deliberate, review the diff and regenerate with UPDATE_ROLE_PARITY=1.');
-  // The additive keys: every record names the pair its slice ran on (n_roles's own pair, Product's second opinion), none dropped.
   const reviewed = pairs.filter((p) => Object.keys(p.pair).length);
   assert.ok(reviewed.length >= 4, 'every reviewed record carries its pair');
   for (const p of reviewed) {
@@ -295,7 +272,6 @@ test('Shaper review: three code role records against the diff; the implementer\'
   assert.equal(fix.length, 1);
   assert.equal(code[0].dispositions, fix[0].replace(/\.md$/, '-dispositions.json'), 'the fix is round 1\'s findings file');
   const md = await readFile(fix[0], 'utf8');
-  // 08-10: no plan checklist is merged into a code review's findings any more.
   assert.deepEqual([...md.matchAll(/^## (.+)$/gm)].map((m) => m[1]), ['Correctness', 'Security', 'Project fit', 'Dispositions']);
   assert.doesNotMatch(md, /R-\w+-1 not met/);
   const codePrompts = prompts.filter((p) => /^MOCK_ROLE: code-review$/m.test(p));
@@ -305,7 +281,6 @@ test('Shaper review: three code role records against the diff; the implementer\'
 });
 
 test('an old roleReview:true run resumes and reads its records', async () => {
-  // The legacy `true` reads as a picked review; with no run pick that is the default perspectives, as the saved picked copy runs.
   severities({ qa: { 1: 'critical' } });
   const dir = gitDir('roles-legacy');
   const workflowId = await savedCopy(null);
@@ -314,13 +289,10 @@ test('an old roleReview:true run resumes and reads its records', async () => {
   h.orch.pause();
   assert.equal((await h.done).status, 'paused');
   const saved = readPipelineForResume(h.orch.getState().id);
-  // As a run saved before the engine step: the legacy `true` on the cell, no per-role picks, records without a pair.
   const cell = saved.resumePoint.manifest.graph.nodes.find((n) => n.id === 'n_roles');
   cell.config = { ...cell.config, roleReview: true };
   delete cell.roles;
-  // ...and before slice 4: a plain Review, rounds that name no node or target.
   saved.resumePoint.manifest.graph.nodes.find((n) => n.id === 'n_review').config = {};
-  // ...and before slice 3: no counts, no dispositions path, statuses that came from the refiner's `addressed` list.
   const r1 = saved.resumePoint.roleReviews.rounds[0];
   for (const r of r1.roles) { delete r.model; delete r.effort; delete r.wanted; delete r.counts; }
   delete r1.counts; delete r1.dispositions; delete r1.node; delete r1.target;
@@ -341,7 +313,6 @@ test('an old roleReview:true run resumes and reads its records', async () => {
 });
 
 test('a refiner verdict carrying only `addressed`, with no dispositions file, marks those ids fixed', async () => {
-  // A refiner that follows its unchanged directive and ignores the findings' ## Dispositions section.
   _testing.runClaude = async (o) => {
     const out = await runClaude(o);
     const findings = /^MOCK_FINDINGS: (.+)$/m.exec(o.prompt)?.[1];
@@ -366,7 +337,6 @@ test('10 an old manifest (refiner self-loop) resumes with its own topology', asy
   const h = start({ projectDir: dir, workflowId }, (q, orch) => { if (!paused) { paused = true; orch.pause(); } });
   assert.equal((await h.done).status, 'paused');
   const saved = readPipelineForResume(h.orch.getState().id);
-  // The copy before role reviews: Default's wires, no n_roles, Refine without awaitAll.
   const old = {
     ...COPY,
     nodes: COPY.nodes.filter((n) => n.id !== 'n_roles')
@@ -415,9 +385,6 @@ test('no silent fallbacks: a Codex run names a dropped Security pick once; the b
   assert.equal(auditOf(h.orch).filter((t) => t === `${line}.`).length, 1, 'one audit line');
 });
 
-/** COPY with a requirements review in front of its Plan, on kept agents (the requirements agents left in plan 08,
- *  08-12a): a Planner drafts the file, a Plan reviewer reviews it as requirements, a Refiner is the sink, and the
- *  refined file reaches the Plan step as its requirements. */
 function withRequirementsReview() {
   const g = structuredClone(COPY);
   const wire = (id, from, to, config) => ({ id, from: { node: from[0], port: from[1] }, to: { node: to[0], port: to[1] }, ...(config ? { config } : {}) });

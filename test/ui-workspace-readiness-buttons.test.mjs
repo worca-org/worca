@@ -1,12 +1,8 @@
-// test/ui-workspace-readiness-buttons.test.mjs — the workspace page's "Evaluate with AI" / "Set up with AI" header buttons
-// and the one notice after a scan when a member is not agent-ready. One shared boot of the real app (shared-app-boot);
-// each test answers the API for its own workspace and member keys, so nothing the app cached from an earlier test applies.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { lastToast } from './helpers/feedback.mjs';
 
-// The popovers open after two animation frames: frames run on a timer here, as in the browser's next paint.
 const app = useSharedApp({ before, beforeEach, after }, {
   setup: (window) => {
     window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
@@ -17,7 +13,6 @@ const sum = (level, n = 0) => ({ level, failingCount: n, mustFix: n, shouldFix: 
 const AVAILABLE = { available: { check: true, setup: true }, lastCheck: null, lastSetup: null, live: null };
 const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 
-// One workspace with two members, all under ids of this test's own.
 async function boot({ run = AVAILABLE, l2 = 'partial', posts = [] } = {}) {
   const ID = `wks-${app.uid('w')}-00000001`;
   const k1 = app.uid('k'), k2 = app.uid('k');
@@ -32,7 +27,6 @@ async function boot({ run = AVAILABLE, l2 = 'partial', posts = [] } = {}) {
     if (u.endsWith('/api/workspaces') || u.includes('/api/workspaces?')) return ok({ workspaces: structuredClone(WS) });
     return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
   } });
-  // The workspace list is loaded once at boot: a changed frame makes the app read this test's list.
   app.recv({ type: 'workspaces-changed', action: 'created' });
   app.recv({ type: 'projects-changed', action: 'added' });
   await app.settle(6);

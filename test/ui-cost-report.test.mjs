@@ -1,4 +1,3 @@
-// test/ui-cost-report.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -47,7 +46,6 @@ test('expanding a table row inserts its second-level rows right under it; collap
 
 test('KPIs: 5 tiles, delta vs previous, Allocated share; Saved red when negative', () => {
   const { doc } = mount({ state: { by: 'tag:client' } });
-  // tile() puts the delta chip (span.stat-delta) inside .stat-label too: take only the label span.
   const labels = [...doc.querySelectorAll('.cr-kpis .stat-label > span:not(.stat-delta)')].map((n) => n.textContent);
   assert.deepEqual(labels, ['Spent', 'Human hours', 'Saved', 'Cost per hour', 'Allocated']);
   assert.match(doc.querySelector('.cr-kpis .stat-tile').textContent, /\$12\.50/);
@@ -61,6 +59,14 @@ test('clicking a value adds a filter chip; Ask Worca leaves; the chip × removes
   assert.deepEqual(rowLabels(doc), ['web-app', 'api'], 'then by moved up to Allocate by');
   doc.querySelector('.cr-chip-x').click();
   assert.equal(doc.querySelector('.cr-chip'), null);
+});
+
+test('a filter still shows its rows when the browser storage is full', () => {
+  const storage = mem();
+  const { doc } = mount({ storage, state: { by: 'tag:client', thenBy: 'tag:project' } });
+  storage.setItem = () => { throw new Error('QuotaExceededError'); };
+  doc.querySelector('tr[data-path="v:acme"] .cr-value').click();
+  assert.deepEqual([doc.querySelector('.cr-chip')?.textContent.trim(), rowLabels(doc)], ['Client = acme', ['web-app', 'api']]);
 });
 
 test('Runs opens the row\'s runs (and adds no filter); Tag N runs opens the Unallocated runs', () => {
@@ -167,12 +173,12 @@ test('team options: own storage keys, no run links, csvName, and the extras slot
   assert.ok(kids.indexOf(r.el.querySelector('.cr-lead')) < kids.indexOf(r.el.querySelector('.cr-chart-card')));
   assert.ok(kids.indexOf(r.el.querySelector('.cr-tail')) > kids.indexOf(r.el.querySelector('.cr-table-card')));
   assert.ok(r.el.querySelector('.cr-lead .lead-x') && r.el.querySelector('.cr-tail .tail-x'));
-  assert.equal(r.el.querySelector('.cr-runs'), null);                         // no run links
+  assert.equal(r.el.querySelector('.cr-runs'), null);
   assert.match(r.el.querySelector('.cr-table tbody tr').cells[6].textContent, /^\d+ runs?$/);
   assert.equal(r.el.querySelector('.cr-tag-runs'), null);
   r.el.querySelector('.cr-csv').click();
   assert.equal(csvName, 'team-cost-client.csv');
-  r.el.querySelector('.cr-metric [data-metric="hours"]').click();          // persists the report state
+  r.el.querySelector('.cr-metric [data-metric="hours"]').click();
   assert.equal(JSON.parse(storage.getItem('tm.cost')).metric, 'hours');
   assert.equal(storage.getItem(COST_STATE_KEY), null);
   saveView(storage, 'Chargeback', { by: 'tag:client' }, 'tm.views');

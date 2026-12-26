@@ -104,7 +104,6 @@ test('zoom: a ctrl or meta wheel in the build doc is taken and reported; a plain
   assert.deepEqual(r.of('zoom'), []);
 });
 
-// Beyond the plan's Step 1 rows: the ones its Step 3 asks for, and the branches they leave unpinned.
 test('tail.box goes through Element\'s own getter: a form whose controls override its members still reports one, with no error', () => {
   const b = bootBridge({ mode: 'run', html: '<!doctype html><html><head></head><body><deck-stage>'
     + '<form data-section="s1" data-r="1,2,3,4" data-tr="9,9,2,2">Ship <input name="m"></form>'
@@ -120,7 +119,6 @@ test('tail.box goes through Element\'s own getter: a form whose controls overrid
   ]);
 });
 test('a jump before the doc is complete is repeated once at load, unless the person wheeled, touched, typed or clicked first', () => {
-  // The harness pins readyState to 'interactive'.
   const b = bootBridge({ mode: 'run', html: FINISHED_HERO }); const tops = []; b.win.scrollTo = (o) => tops.push(o.top);
   b.send('scroll', { y: 900, behavior: 'auto' });
   b.win.dispatchEvent(new b.win.Event('load'));
@@ -172,7 +170,6 @@ test('scroll {y}: ms must be a finite number of at least 0; reduced motion and a
 });
 const pinState = (state) => (win) => Object.defineProperty(win.Document.prototype, 'readyState', { configurable: true, get: () => state });
 test('R16 (P4 review M4): the doc reports its own window load as `loaded {mode}`, after `ready`; a doc complete at boot reports it at once', () => {
-  // The harness pins readyState to 'interactive': ready at boot, and the load is still to come.
   const b = bootBridge({ mode: 'run', html: FINISHED_HERO });
   assert.deepEqual(b.sent.map(({ m }) => m.t), ['ready']);
   b.load();
@@ -185,16 +182,14 @@ test('R16 (P4 review M4): the doc reports its own window load as `loaded {mode}`
   assert.deepEqual(done.sent.map(({ m }) => [m.t, m.mode]), [['ready', 'run'], ['loaded', 'run']]);
 });
 test('R16 (P4 review cycle 3 M1): `loaded` goes once per doc, and only for a trusted load: a synthetic `load` before `ready` or after the report posts nothing', () => {
-  // readyState 'loading' at boot: `ready` waits for DOMContentLoaded.
   const b = bootBridge({ mode: 'run', html: FINISHED_HERO, before: pinState('loading') });
-  b.win.dispatchEvent(new b.win.Event('load'));   // a section script's, before `ready`: it must not use up the report
+  b.win.dispatchEvent(new b.win.Event('load'));
   assert.deepEqual(b.sent.map(({ m }) => m.t), [], 'a synthetic load before ready says nothing');
   b.doc.dispatchEvent(new b.win.Event('DOMContentLoaded'));
   b.load();
   assert.deepEqual(b.sent.map(({ m }) => m.t), ['ready', 'loaded'], 'the real load still reports');
-  b.win.dispatchEvent(new b.win.Event('load'));   // a section script re-running its late initialisers
+  b.win.dispatchEvent(new b.win.Event('load'));
   assert.deepEqual(b.sent.map(({ m }) => m.t), ['ready', 'loaded'], 'a synthetic load after the report posts no second one');
-  // A doc complete at boot reported then: a trusted load after it is not a second report.
   const done = bootBridge({ mode: 'run', html: FINISHED_HERO, before: pinState('complete') });
   done.load();
   assert.deepEqual(done.sent.map(({ m }) => m.t), ['ready', 'loaded'], 'once per doc');

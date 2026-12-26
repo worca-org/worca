@@ -1,8 +1,3 @@
-// plugins/ai-readiness/scripts/readiness-chip.mjs — the first step. Hands the chip's view of the run's
-// checkout (api.readiness, computed by worca: the engines, their labels and which of them the repo
-// is judged for) to Map, the probes and the gate as one json file, so the plugin never keeps its own
-// list of tools. A workspace run gets `{ members: { <projectKey>: <view> }, workspaceMap }` (the workspace's
-// reviewed map, or null), written as it comes.
 import { writeFileSync } from 'node:fs';
 
 export default async function ({ outputs, readiness, log }) {

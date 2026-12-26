@@ -1,24 +1,14 @@
-// src/shared/cost/breakdown.mjs — worca's own AI spend inside a run's cost, as every surface shows it.
-// Pure, browser + Node (served at /src/shared; ui/public imports it as '../../src/shared/cost/breakdown.mjs').
-// Booking lives in run-harness _recordCost ({aux}; `session` = a session's main agent, its hand-offs); this only reads steps[].auxCosts and
-// steps[].stoppedTurns. Numbers stay raw here; callers format them. Lower bounds (`floorUsd`: a call
-// or an agent turn cut off before its `result`) are NEVER in `total` or `agents` (I4).
-
 export const AUX_KINDS = Object.freeze({
   away: Object.freeze({ label: 'Away mode' }),
   auto: Object.freeze({ label: 'Auto workflow' }),
   title: Object.freeze({ label: 'Run title' }),
-  session: Object.freeze({ label: 'Session hand-offs' }),         // C22: a session's main agent (session groups)
+  session: Object.freeze({ label: 'Session hand-offs' }),
 });
 export const AUX_ORDER = Object.freeze(['away', 'auto', 'title', 'session']);
 const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
-/** A stored lower bound: a finite number ≥ 0 (0 = a {free} model), else null (not priced).
- *  Strict on purpose: Number(null) is 0, which would turn "not priced" into "free". */
 const floorOf = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
-/** Σ of lower bounds: null only while none of the parts was priced. */
 const addFloor = (a, b) => (a == null ? b : b == null ? a : a + b);
 
-/** One step's aux shares, normalized; only kinds the step has. */
 export function stepAux(step) {
   const out = {};
   const a = step && step.auxCosts && typeof step.auxCosts === 'object' ? step.auxCosts : null;
@@ -31,15 +21,11 @@ export function stepAux(step) {
   return out;
 }
 
-/** One step's agent turns cut before their `result` (Task 3), normalized; null when it has none. */
 function stepCut(step) {
   const c = step.stoppedTurns && typeof step.stoppedTurns === 'object' ? step.stoppedTurns : null;
   return c ? { turns: Math.floor(num(c.turns)), tokens: Math.floor(num(c.tokens)), floorUsd: floorOf(c.floorUsd) } : null;
 }
 
-/** The run's breakdown: one line per aux kind present (fixed order), the agents' share, and — apart,
- *  never summed — the stopped calls' and the cut agent turns' lower bounds.
- *  `total` is the run total the header shows (a finite NUMBER), else Σ steps. */
 export function runCostBreakdown(steps, totalCostUsd) {
   const list = Array.isArray(steps) ? steps : [];
   const sum = list.reduce((s, x) => s + num(x && x.costUsd), 0);
@@ -63,9 +49,6 @@ export function runCostBreakdown(steps, totalCostUsd) {
   };
 }
 
-/** A lower bound as every surface prints it: `≥$x`, x rounded DOWN to whole cents (rounding up would
- *  claim more than was spent; the 1e-9 absorbs binary fractions like 0.29 × 100). '' when there is
- *  nothing to print: not priced (null), a {free} model (0), under a cent, or junk. */
 export function floorText(floorUsd, fmtUsd) {
   if (typeof floorUsd !== 'number' || !Number.isFinite(floorUsd)) return '';
   const cents = Math.floor(floorUsd * 100 + 1e-9) / 100;
@@ -73,15 +56,12 @@ export function floorText(floorUsd, fmtUsd) {
 }
 
 const SUB_LABELS = Object.freeze({ 'night-decider': 'Away mode review', 'auto-classify': 'Auto workflow', 'run-title': 'Run title' });
-/** Display label for a worca-owned sub-agent row (stored labels are frozen; old rows say "Night decider"). */
 export function auxLabelForSubagent(subagentType, kind) {
   const base = Object.hasOwn(SUB_LABELS, String(subagentType)) ? SUB_LABELS[subagentType] : null;
   if (!base) return null;
   return subagentType === 'night-decider' && kind ? `${base} (${kind})` : base;
 }
 
-/** "1 review" / "2 reviews" for Away mode, "1 hand-off" / "n hand-offs" for a session's main agent (C22),
- *  "1 call" / "n calls" for the others. */
 export function fmtAuxCalls(kind, calls) {
   const n = Math.max(0, Math.floor(Number(calls) || 0));
   const w = kind === 'away' ? 'review' : kind === 'session' ? 'hand-off' : 'call';

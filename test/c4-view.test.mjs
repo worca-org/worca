@@ -1,16 +1,16 @@
-// ui/public/c4/c4-view.mjs headless: the parser, view resolution, both layouts and the SVG
-// renderer — the path the c4Render card takes — plus the Artifacts-tab kind dispatch
-// (artifact-view-c4.mjs). The <worca-c4> element itself is exercised in the browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { parseC4, buildViews, renderToSVG } from '../ui/public/c4/c4-view.mjs';
 import { loadDagre } from '../scripts/c4-dagre.mjs';
-import { viewerKindFor } from '../ui/public/artifact-view-c4.mjs';
-import { viewerKindFor as kindForPath, mimeForPath } from '../src/shared/artifact-kinds.mjs';
-import { checkRows } from './helpers/rows.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
+const SMALL_MODEL = `specification { element system }
+model { a = system 'A'  b = system 'B'  a -> b 'calls' }
+views { view all { include * } }`;
 const WORCA_MODEL = readFileSync(new URL('../docs/architecture/architecture.c4', import.meta.url), 'utf8');
 
 test('the vendored dagre loads in Node', () => {
@@ -32,9 +32,20 @@ test("every view of worca's own model renders headless, with and without dagre, 
   }
 });
 
+test('a graph dagre cannot lay out is drawn as plain rows', () => {
+  const m = parseC4(SMALL_MODEL);
+  const dagre = { ...loadDagre(), layout() { throw new Error('dagre gave up'); } };
+  assert.deepEqual(renderToSVG(m, 'all', { dagre }), renderToSVG(m, 'all', { dagre: null }));
+});
+
+test('the file works alone in a folder, as the docs site ships it', async () => {
+  const alone = join(tmpDir('c4-alone-'), 'c4-view.mjs');
+  copyFileSync(new URL('../ui/public/c4/c4-view.mjs', import.meta.url), alone);
+  const c4 = await import(pathToFileURL(alone));
+  assert.match(c4.renderToSVG(c4.parseC4(SMALL_MODEL), 'all', {}).svg, /<title>calls<\/title>/);
+});
+
 test('an edge that ends at a container drawn as a frame does not break the layout', () => {
-  // dagre throws "Cannot set properties of undefined (setting 'rank')" on an edge into a compound
-  // node; the viewer routes those edges between the boxes instead (a real run hit this).
   const m = parseC4(`specification { element system  element container }
 model { s = system 'S' { app = container 'App'  db = container 'DB' }  ext = system 'Ext'
   s.app -> s.db 'reads'  s -> ext 'calls'  ext -> s 'webhook' }
@@ -71,19 +82,3 @@ views { view index { include * } }`);
   assert.ok(m.problems.some((p) => /nowhere/.test(p)));
 });
 
-test('artifact kinds: .c4 / .likec4 / .c4.json open in the C4 viewer, everything else as before', async () => {
-  await checkRows([
-    { name: 'C4 sources', run: () => { for (const p of ['docs/a.c4', 'A.LIKEC4', 'x/model.c4.json']) assert.equal(viewerKindFor(null, p), 'c4', p); } },
-    { name: 'the c4 artifact kind with no extension', run: () => assert.equal(viewerKindFor('c4', 'model'), 'c4') },
-    { name: 'the media and text kinds are untouched', run: () => {
-      assert.equal(viewerKindFor(null, 'deck/deck.html'), 'html');
-      assert.equal(viewerKindFor(null, 'shot.jpg'), 'image');
-      assert.equal(viewerKindFor('plan', 'PLAN'), 'markdown');
-      assert.equal(viewerKindFor(null, 'x.json'), 'json');
-    } },
-    { name: 'the shared table serves a .c4 as text', run: () => {
-      assert.equal(kindForPath('a.c4'), 'text');
-      assert.equal(mimeForPath('a.c4'), 'text/plain; charset=utf-8');
-    } },
-  ]);
-});

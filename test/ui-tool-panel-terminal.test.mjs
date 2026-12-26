@@ -1,7 +1,3 @@
-// test/ui-tool-panel-terminal.test.mjs — the Terminal tool inside the real tool panel (issue 1064): createTerminalTool's
-// kind registered in createToolRegistry, driven by createToolPanel and createTabModel. Pins the seams the two test files
-// of each side cannot see alone: the first open reads the server's shells before it picks a tab, a view change lets go
-// of the shell, a shell started elsewhere gets its tab through onSessions, and Ctrl+` works from inside xterm.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -42,7 +38,6 @@ const posts = (calls, path) => calls.filter((c) => c.method === 'POST' && (!path
 const LIVE_MEMBER = { projectKey: 'app-0000aaaa', projectName: 'app', state: 'worktree', cwd: '/runs/r1/repos/app',
   warning: 'This pipeline is still running and changing these files.' };
 
-// ── the real panel: the Terminal kind registered in createToolRegistry, driven by createToolPanel ─────────────────────
 function bootPanel({ ctx, routes }) {
   const dom = new JSDOM('<!doctype html><body><div class="app"></div></body>', { url: 'http://localhost:4317/' });
   const win = dom.window;
@@ -97,13 +92,15 @@ test('in the real panel: the Terminal action starts a shell in the run, another 
     assert.ok(b.sent.some((m) => m.type === 'term-detach' && m.sessionId === 't-1'), 'the run\'s tab left the screen: its shell is let go');
     assert.equal(b.calls.some((c) => c.method === 'DELETE' || c.url.endsWith('/stop')), false, 'and keeps running');
 
-    b.tool.onFrame({ type: 'term-status', snapshot: R2 });   // another browser tab opened a shell on r2
+    b.tool.onFrame({ type: 'term-status', snapshot: R2 });
     await tick(12);
     const r2tab = b.model.tabs().find((t) => t.state.sessionId === 't-9');
     assert.deepEqual(r2tab?.scope, { type: 'run', id: 'r2' });
-    b.model.activate(b.panel.view(), r2tab.id);   // no default tab any more (the Overview): the person picks it
+    b.model.activate(b.panel.view(), r2tab.id);
     await b.panel.open();
     assert.equal(b.sent.filter((m) => m.type === 'term-attach').at(-1).sessionId, 't-9', 'r2 had no tab on screen: the new one shows');
+    assert.deepEqual([...new Set(b.calls.filter((c) => c.url.startsWith('/api/runs/r2/')).map((c) => c.url))], ['/api/runs/r2/terminal?projectDir=%2Fp%2Fapp'],
+      'its tab knows only the run id: the page adds the project, without it the lookup is refused');
 
     await b.go(RUN_CTX);
     assert.equal(b.sent.filter((m) => m.type === 'term-attach').at(-1).sessionId, 't-1', 'back on r1: its tab reattaches');

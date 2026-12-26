@@ -1,18 +1,14 @@
-// src/core/run-landings.mjs — when a run ends `done`, artifacts of a few host-known kinds land in
-// worca's own stores (a plugin script has no host API, so it writes an artifact and the host
-// decides). project-profile → project_config.extra.projectProfile; project-skills → a library skill
-// set assigned to the project (run-landings-skills.mjs). Never throws: the run is already done.
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
-import { listRunArtifacts } from './artifacts.mjs';
+import { listRunArtifacts } from './runs/artifact-index.mjs';
+import { appendAudit } from './runs/run-record.mjs';
+import { mockEnabled } from './claude-runner.mjs';
 import { writeProjectProfile } from './project-profile.mjs';
 import { landSkills } from './run-landings-skills.mjs';
 
 export const LANDING_KINDS = Object.freeze({ profile: 'project-profile', skills: 'project-skills' });
-// The plan card's answer: a skill lands only when the user sent its recurring task to worca there.
 const PLAN_KIND = 'readiness-plan';
 
-/** The task ids the plan card sent to worca, per project key. A workspace plan prefixes ids with `<projectKey>/`. */
 function approvedWorcaTasks(plan, members, isWorkspace) {
   const out = new Map(members.map((m) => [m.projectKey, new Set()]));
   for (const t of Array.isArray(plan?.tasks) ? plan.tasks : []) {
@@ -32,7 +28,6 @@ async function newestJson(deps, pipelineId, pipelineDir, kind) {
   const abs = resolve(pipelineDir, row.relPath);
   if (!abs.startsWith(resolve(pipelineDir) + sep)) return outside;
   try {
-    // Contain the real file, so a symlink inside the run directory cannot lead out of it.
     const real = await realpath(abs);
     if (!real.startsWith(await realpath(pipelineDir) + sep)) return outside;
     const { size } = await stat(real);
@@ -49,7 +44,6 @@ export async function landRunArtifacts({ pipelineId, pipelineDir, runId, members
   const landed = [];
   const skipped = [];
   const byKey = new Map(members.map((m) => [m.projectKey, m]));
-  // A single-project artifact is the one member's; a workspace artifact is { members: { <key>: … } }.
   const perMember = (value) => (isWorkspace
     ? Object.entries(isPlainObject(value) && isPlainObject(value.members) ? value.members : {})
     : [[members[0].projectKey, value]]);
@@ -67,7 +61,6 @@ export async function landRunArtifacts({ pipelineId, pipelineDir, runId, members
   const sk = await newestJson(d, pipelineId, pipelineDir, LANDING_KINDS.skills);
   if (sk.error) skipped.push(`skills: ${sk.error}`);
   else if (!sk.none) {
-    // Fail closed: without a readable plan card, nothing the agents wrote reaches the skill library.
     const plan = await newestJson(d, pipelineId, pipelineDir, PLAN_KIND);
     if (plan.error || plan.none) {
       skipped.push(`skills: no plan card to check them against${plan.error ? ` (${plan.error})` : ''}`);
@@ -89,4 +82,19 @@ export async function landRunArtifacts({ pipelineId, pipelineDir, runId, members
     }
   }
   return { landed, skipped };
+}
+
+export async function landArtifactsOfRun(host) {
+  if (!host.pipeline || mockEnabled({ mock: host.claude?.mock })) return;
+  const { id, dir } = host.pipeline;
+  const res = await landRunArtifacts({
+    pipelineId: id, pipelineDir: dir, runId: id,
+    members: host.members.map((m) => ({ projectKey: m.projectKey, projectName: m.projectName })),
+    isWorkspace: host.isWorkspace,
+  }).catch((err) => ({ landed: [], skipped: [`landing failed: ${String(err?.message ?? err).slice(0, 200)}`] }));
+  for (const l of res.landed) await appendAudit(dir, `Saved to worca: ${l}.`);
+  for (const s of res.skipped) {
+    host._log('orchestrator', 'warn', `Not saved to worca: ${s}`);
+    await appendAudit(dir, `Not saved to worca: ${s}.`);
+  }
 }

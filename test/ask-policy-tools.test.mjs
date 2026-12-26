@@ -1,13 +1,8 @@
-// test/ask-policy-tools.test.mjs
-// The team-policy side of the Ask Worca tools (docs/team-policy.md "Chat") over a fake
-// deps.policy bundle: list_projects' `policy` field, get_team_policy's shape (rows, the
-// workspaceRuns block, catalogs, plugins, deviations, the pinned default, the no-policy answer),
-// propose_policy_change's pin fill, get_run's policy block and a team-cap pause, and the policy
-// fields on the team-metrics tools.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAskTools, AskToolError } from '../src/core/ask/tools.mjs';
+import { createAskTools, AskToolError } from './helpers/ask-tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
+import { pin as policyPin } from '../src/core/ask/policy-proposal.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
 import { effectiveRows, capSummary } from '../src/core/policy/effective.mjs';
 import { FIELDS } from '../src/core/policy/registry.mjs';
@@ -68,7 +63,7 @@ const CATALOG = {
 };
 const RUN_ROW = (over = {}) => ({ id: 'aaaa0001', project_key: 'gw-00000001', title: 'Fix login', status: 'paused', started_at: '2026-09-18T09:00:00Z', branch: '{}', ...over });
 const base = {
-  buildCatalog: async () => CATALOG, pinnedScope: () => pin, redact: redactAskText, limits: ASK_LIMITS,
+  buildCatalog: async () => CATALOG, pinnedScope: () => pin, pins: { policy: policyPin }, redact: redactAskText, limits: ASK_LIMITS,
   readStoreMeta: () => ({ name: 'gateway' }), totalsFor: () => ({ cost: 10.4 }), hasDiffPatch: async () => false,
   findPipelineRowById: (id) => ROWS[id] || null, lookupPipelineRow: () => null,
 };

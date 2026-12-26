@@ -1,7 +1,3 @@
-// test/agent-registry-desc-fallback.test.mjs — empty sidecar description falls
-// back to the agent .md's frontmatter description (spec 2026-08-09). Sidecar
-// wins when present; unreadable/absent md, missing frontmatter, missing
-// description line, or a block-scalar value degrades to ''.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';

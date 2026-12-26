@@ -1,7 +1,3 @@
-// test/requirements-9c-signin.test.mjs — 9c fix B4: Claude counts as ready for Requirements when it is signed in, when the user's
-// Claude settings sign it in, or when some of its models sign in by themselves (a company model profile: Vertex, a token, an
-// endpoint); only those models are offered then, and the D4 line never says "this starts on Claude" when Claude can't run.
-// A sandboxed HOME holds the settings (as plugin-models.test.mjs); readiness is injected, nothing is spawned.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -103,7 +99,6 @@ test('GET /models: the user\'s Claude settings sign it in: every model; no compa
   try {
     claude = (await models()).harnesses.find((h) => h.engine === 'claude');
     assert.deepEqual([claude.ready, claude.short], [false, 'Not signed in']);
-    // signed in: as before
     state.readiness = [{ name: 'claude', ready: true }];
     claude = (await models()).harnesses.find((h) => h.engine === 'claude');
     assert.deepEqual([claude.ready, claude.onlyModels], [true, undefined]);
@@ -123,7 +118,6 @@ test('D4 with B4: a fallback to Claude names a model that runs; when Claude cann
     assert.doesNotMatch(no.fallbackReason, /starts on Claude/);
     const brief = await briefDefault({ projectKey: 'k' }, deps);
     assert.doesNotMatch(brief.fallbackReason, /starts on Claude|made on Claude/);
-    // Claude signed in: today's sentence and pick
     state.readiness = [{ name: 'claude', ready: true }, codexOff];
     assert.deepEqual(await defaultChoice({ projectKey: 'k' }, deps),
       { choice: { engine: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' }, fallbackReason: "OpenAI Codex isn't signed in, so this starts on Claude." });

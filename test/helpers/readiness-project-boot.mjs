@@ -1,7 +1,3 @@
-// test/helpers/readiness-project-boot.mjs — the project page's readiness tests (test/readiness-project-page.test.mjs,
-// test/readiness-project-runs.test.mjs) on one shared boot of the real app.js (test/helpers/shared-app-boot.mjs): each
-// test gets its own project key and run id, so the readiness report and run line the app cached for an earlier test
-// never apply, and answers the API for that project through app.fresh().
 import { readFileSync } from 'node:fs';
 export const NOT_READY = JSON.parse(readFileSync(new URL('../fixtures/readiness-report-not-ready.json', import.meta.url), 'utf8'));
 export const READY = {
@@ -10,11 +6,9 @@ export const READY = {
   engines: { ...NOT_READY.engines, claude: { ...NOT_READY.engines.claude, level: 'ready', failing: [] } },
   counts: { ...NOT_READY.counts, mustFix: 0, shouldFix: 0 },
 };
-// The current test's project key and new-run id (set by boot()); a test reads its own from boot()'s answer.
 const current = { key: 'alpha-00000001', runId: 'run-setup-1' };
 const summary = (r) => ({ level: r.level, failingCount: r.counts.mustFix + r.counts.shouldFix, ...r.counts });
 
-// The server's socket: tests send frames through WSStub.last._frame(msg) as before; on the shared app they go to app.recv.
 export const WSStub = { last: null };
 
 export function makeBoot(app) {
@@ -25,7 +19,6 @@ export function makeBoot(app) {
     WSStub.last = { _frame: (msg) => app.recv(msg), _open() {} };
     const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
     const fail = () => Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'boom' }) });
-    // The project settings layer: GET reads `state.own`, PATCH replaces the keys it names (null removes one), as the server does.
     state.own = state.own || {};
     state.patches = [];
     const fetchHandler = async (u, opts = {}) => {
@@ -39,7 +32,7 @@ export function makeBoot(app) {
           for (const [k, v] of Object.entries(JSON.parse(opts.body))) { if (v === null) delete state.own[k]; else state.own[k] = v; }
           return ok({ ok: true });
         }
-        const own = JSON.parse(JSON.stringify(state.own));   // read now, answered after the delay (a slow server)
+        const own = JSON.parse(JSON.stringify(state.own));
         if (state.getDelayMs) await new Promise((r) => setTimeout(r, state.getDelayMs));
         return state.getFails ? fail() : ok({ own, effective: {} });
       }
@@ -50,7 +43,6 @@ export function makeBoot(app) {
       return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [], branches: [], workspaces: [], agents: [], channels: [] });
     };
     await app.fresh({ fetchHandler: (u, opts) => fetchHandler(u, opts) });
-    // The project list is loaded once at boot: a changed frame makes the app read this test's list.
     app.recv({ type: 'projects-changed', action: 'added' });
     await settle();
     return { window: app.window, key: KEY, runId };

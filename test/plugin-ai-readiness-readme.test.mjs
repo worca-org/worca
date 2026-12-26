@@ -1,4 +1,3 @@
-// test/plugin-ai-readiness-readme.test.mjs — the plugin README states the facts the code enforces.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

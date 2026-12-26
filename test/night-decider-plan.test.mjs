@@ -1,5 +1,3 @@
-// test/night-decider-plan.test.mjs — Away mode's rule for plan asks. Since 08-11 no run is a Shaper run: the one rule is
-// the classic one (a clean plan is approved; anything else waits for a person), whatever the env says.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { decideAsk } from '../src/core/night/decider.mjs';
@@ -10,7 +8,6 @@ const PASS = { ok: true, passed: 8, total: 8, items: [] };
 const FAIL = { ok: false, passed: 3, total: 8, items: [] };
 const plan = (fields = {}) => ({ kind: 'plan', id: 'plan-n_refine-1', plan: { file: 'plan.md', round: 1, check: PASS, ...fields } });
 
-// Only a clean plan is answered.
 const WAITS = [
   ['no plan on the ask', { kind: 'plan', id: 'x' }],
   ['a Requirements hold', { kind: 'plan', id: 'x', plan: { criteria: { ok: true, passed: 8, total: 8 }, decisions: [] } }],

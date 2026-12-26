@@ -1,86 +1,44 @@
-// src/core/design/html-scan.mjs
-// Parser-based HTML scans shared by the Design assembler and lint (SPEC C-7). htmlparser2 in its default HTML
-// mode: tag and attribute names come back lower-cased, and script and style bodies are raw text, so markup
-// written inside one, or inside a comment, is never read as an element. Where htmlparser2's reading of a file can
-// differ from a browser's, divergenceWatch says so, and every consumer fails closed.
 import { posix } from 'node:path';
 import { Parser } from 'htmlparser2';
 
 const ACTIVE = new Set(['script', 'iframe', 'object', 'embed']);
-/** An active open tag left after the cut: a browser can parse markup differently from htmlparser2 (a CDATA section
- *  outside SVG, `noscript` with scripts on, an HTML tag inside `svg`), so such a leftover is turned into text. */
 const ACTIVE_OPEN = /<(?=(?:script|iframe|object|embed)(?:[\s/>]|$))/gi;
 const SLOT_ATTR = 'data-worca-slot';
-/** Anything but HTML whitespace (space, tab, LF, FF, CR); a decoded `&nbsp;` counts as content. */
 const NOT_SPACE = /[^ \t\n\f\r]/;
 const SKIP_SCHEME = /^(?:data|blob|about|mailto|tel):/i;
 const REMOTE = /^(?:https?:|\/\/)/i;
 const ANY_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 const DRIVE = /^[a-z]:/i;
-/** A URL parser drops every ASCII tab and newline, so `jav&#9;ascript:` is still a scheme. */
+// Why: Browsers drop tabs and newlines in a URL, so a scheme with a tab in it still runs.
 const URL_DROPPED = /[\t\n\r]/g;
 const CSS_SPACE = /[ \t\n\r\f]/;
 const HTML_SPACE = /[ \t\n\f\r]/;
 const ESCAPED = Object.freeze({ type: 'escaped' });
-/** The attributes that load a resource, per element (Task 11). `a`, `area` and `form` navigate, so they are never inlined. */
 export const RESOURCE_ATTRS = new Map([
   ['img', ['src', 'srcset']], ['source', ['src', 'srcset']], ['video', ['src', 'poster']], ['audio', ['src']],
   ['track', ['src']], ['script', ['src']], ['embed', ['src']], ['input', ['src']], ['object', ['data']],
   ['link', ['href']], ['image', ['href', 'xlink:href']], ['use', ['href', 'xlink:href']],
 ]);
-/**
- * What lint reads as loaded by the page: RESOURCE_ATTRS plus `iframe[src]`, which is a document, so never inlined,
- * `base[href]`, which moves every relative reference of the page, and an svg `script`'s `href` and `xlink:href`.
- * `img` and `image` read the same four: htmlparser2 names an svg `image` `img` inside an integration point, and a
- * browser names an `image` that left svg `img`, so either name can be either element.
- */
 const IMAGE_ATTRS = ['src', 'srcset', 'href', 'xlink:href'];
 const LOADED_ATTRS = new Map([...RESOURCE_ATTRS, ['img', IMAGE_ATTRS], ['image', IMAGE_ATTRS], ['iframe', ['src']], ['base', ['href']], ['script', ['src', 'href', 'xlink:href']]]);
-/** The attribute that navigates, per element: lint flags these only when they escape work/ (L1.15). */
 const NAV_ATTRS = new Map([['a', 'href'], ['area', 'href'], ['form', 'action']]);
 const RESERVED_PREFIX = 'data-worca-';
-/** At-rules whose block holds style rules that lint judges; every other at-rule body is skipped. */
 const CSS_GROUP_RULES = new Set(['media', 'supports', 'container', 'layer']);
 const CSS_KEYFRAMES = /^(?:-[a-z]+-)?keyframes$/;
-/**
- * A viewport-height length (`vh`, `svh`, `lvh`, `dvh`), matched on text with comments, strings and URLs blanked.
- * The plan's `(?:\d+\.?\d*|\.\d+)` with `\d+(?:\.\d*)?` for its first branch: the same matches, and linear on a
- * long run of digits, where `\d+\d*` splits the run every way before failing.
- */
+// Why: A simpler number pattern backtracks: quadratic time on a long run of digits.
 const CSS_VH = /(?<![\w#.])(?:\d+(?:\.\d*)?|\.\d+)[sld]?vh\b/i;
-/**
- * The bounds of every scan of a file an agent writes (as in ../ask/html-text.mjs): these run on the server thread.
- * htmlparser2's own tag stack costs O(depth) per tag, so a deeper nest would cost quadratic CPU, and the length keeps
- * the linear rest (about 0.1 s of CPU per MiB at worst) short. A scan stops at the first element nested deeper, or at
- * the length, and every caller fails closed.
- */
 export const HTML_MAX_DEPTH = 512;
 export const HTML_MAX_SCAN_LENGTH = 8 * 1024 * 1024;
 const CDATA_OPEN = '<![CDATA[';
-/** The elements a browser reads as raw text, RCDATA or plaintext in HTML content (`noscript` while scripts run). */
 const RAW_TEXT = new Set(['script', 'style', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'plaintext']);
-/**
- * Inside or after one of these, htmlparser2's tree builder can leave a browser's, and with it whether a raw-text start
- * tag makes its body text: svg and math (no breakout tags, integration points matched by name in any namespace,
- * self-closed ones never closed, end tags that pop past them where a browser ignores them), and select, frameset and
- * template (its column-group mode), whose parser modes ignore such a start tag, so a browser reads its body as markup.
- */
 const DIVERGES = new Set(['svg', 'math', 'select', 'frameset', 'template']);
-/** Elements htmlparser2 and a browser both close at the next one of their kind, inside a select or anywhere else. */
 const SELF_ENDING = new Set(['option', 'optgroup']);
-/** What may follow `</name` in a browser's end of raw text (htmlparser2's isEndOfTagSection: whitespace, `/`, `>`). */
 const RAW_END = /[\t\n\f\r />]/;
-/** htmlparser2 matches a raw-text end tag on `c | 0x20`, so it reads U+001C as `<` and U+000F as `/`. */
+// Why: htmlparser2 takes two control characters for `<` and `/` in a raw-text end tag; a browser does not.
 const CONTROL = /[\x0F\x1C]/;
-/** Written after a file's text: htmlparser2 reads it as this comment, at that place, only when the file ends between tokens. */
 const END_PROBE = '<!--worca-end-->';
 const RESERVED_TEXT = /data-worca-/gi;
 
-/**
- * True when an end tag holds a quote before its first `>`: htmlparser2 ends every end tag there, while a browser reads
- * an end tag's attributes as a start tag's, so a quoted value holding `>` ends it later. Linear: each `>` and quote
- * is found once.
- */
 function quotedEndTag(text) {
   const tags = /<\/[A-Za-z]/g;
   let gt = -2;
@@ -96,29 +54,6 @@ function quotedEndTag(text) {
   return false;
 }
 
-/**
- * Watches one parse of `text` for markup htmlparser2 and a browser can read differently, so that text one of them
- * reads as markup the other reads as text, and lint could miss a live element. The caller passes every open tag the
- * parser reports to `open(name, end)` and every close to `close(name, isImplied, end)`, `end` just past the parser's
- * `endIndex`. `unread()` is then the first such place, or null:
- * - `'cdata'`: any `<![CDATA[`. htmlparser2 ends one at `]]>`, a browser outside svg and math at its first `>`, and
- *   htmlparser2 cannot tell where a browser leaves them.
- * - `'control'`: a U+000F or U+001C (CONTROL). `'endtag'`: a quote inside an end tag (quotedEndTag).
- * - `'rawtext'`: a raw-text element (RAW_TEXT) where a browser and htmlparser2 can disagree on whether its body is
- *   text: anywhere after a DIVERGES element, and every `noscript` (htmlparser2 reads it as markup), unless the body's
- *   first `<` starts its own end tag (a `plaintext` never ends); or a `script` whose body has `<!--` and then `<script`
- *   before its end, where a browser's escaped script runs past the end htmlparser2 takes.
- * `inRegion()` is true while a browser may read the current place in another context than htmlparser2 does: inside a
- * DIVERGES element, or after htmlparser2 closed an element inside one without its own end tag (its view of the open
- * elements can then differ from a browser's). `endProbe()` gives what to write after the file's text before ending
- * the parse, and `comment(data, end)` takes each comment; `ended()` is then whether the file ended between tokens,
- * with no DIVERGES element left open and nothing closed that way, so text after it reads the same in both. A trailing
- * `<` never is: the probe's own `<` turns it into text, so the probe still reads as a comment in place, while in the
- * page a browser starts a tag with what follows it (`<` and the shell's `script src=…>`).
- * Each check reads only up to the body's own end, so the cost stays linear in `text`.
- * @param {string} text
- * @returns {{ open: (name: string, end: number) => void, close: (name: string, isImplied: boolean, end: number) => void, inRegion: () => boolean, endProbe: () => string, comment: (data: string, end: number) => void, ended: () => boolean, unread: () => null|'cdata'|'control'|'endtag'|'rawtext' }}
- */
 export function divergenceWatch(text) {
   let found = null;
   if (text.includes(CDATA_OPEN)) found = 'cdata';
@@ -154,7 +89,6 @@ export function divergenceWatch(text) {
     },
     close(name, isImplied, end) {
       if (probed) return;
-      // A self-closed or void element closes at its own open tag's end: no other element's end tag is involved.
       const own = open.pop() === end;
       if (isImplied && !own && regions > 0 && !SELF_ENDING.has(name)) unsure = true;
       if (DIVERGES.has(name)) regions -= 1;
@@ -173,7 +107,6 @@ export function divergenceWatch(text) {
   };
 }
 
-/** How often `data-worca-` appears in `html`, in any case: text a browser could read as a reserved attribute name. */
 export function reservedTextCount(html) {
   const text = String(html ?? '');
   RESERVED_TEXT.lastIndex = 0;
@@ -182,15 +115,6 @@ export function reservedTextCount(html) {
   return n;
 }
 
-/**
- * An htmlparser2 Parser over `text`, bounded: it reads at most HTML_MAX_SCAN_LENGTH characters, and at the first open
- * tag nested deeper than HTML_MAX_DEPTH it pauses; from there on no handler runs. `read(beforeEnd)` parses, and only
- * when it read all of `text` calls `beforeEnd`, then `parser.end()`. It returns where reading stopped (`text.length`,
- * the `<` of the tag nested too deep, or the length bound) and why the rest is unread (null when nothing is).
- * @param {string} text
- * @param {object} handlers as for `new Parser`
- * @returns {{ parser: Parser, read: (beforeEnd?: () => void) => { stop: number, unread: null|'depth'|'size' } }}
- */
 export function boundedParser(text, handlers) {
   let depth = 0;
   let cut = -1;
@@ -229,12 +153,6 @@ export function boundedParser(text, handlers) {
   return { parser, read };
 }
 
-/**
- * `value` without its leading and trailing C0 controls and spaces, which a URL parser strips first and String#trim
- * keeps (`&#1;https://…`). By index: a regex `[\x00-\x20]+$` retries every interior run of them, quadratic CPU.
- * @param {string} value
- * @returns {string}
- */
 function urlEdgesStripped(value) {
   let start = 0;
   let end = value.length;
@@ -243,13 +161,6 @@ function urlEdgesStripped(value) {
   return value.slice(start, end);
 }
 
-/**
- * What a reference in a design file points at. `local.rel` is POSIX, relative to work/, decoded and normalised,
- * and never climbs out of it or into a dot folder (`.kit`, `.asks`); everything else that could reach outside
- * work/ is `escaped`. Data, blob, about, mailto and tel URLs and bare fragments need nothing, so they are `skip`.
- * @param {unknown} ref
- * @returns {{ type: 'skip' }|{ type: 'remote' }|{ type: 'escaped' }|{ type: 'local', rel: string }}
- */
 export function classifyRef(ref) {
   const value = urlEdgesStripped(String(ref ?? '')).replace(URL_DROPPED, '').trim();
   if (value === '' || value.startsWith('#') || SKIP_SCHEME.test(value)) return { type: 'skip' };
@@ -267,7 +178,6 @@ export function classifyRef(ref) {
   return { type: 'local', rel };
 }
 
-/** A CSS string starting at `text[at]` (a quote): its content span, or null when a newline or the end comes first. */
 function cssString(text, at) {
   const quote = text[at];
   for (let i = at + 1; i < text.length; i += 1) {
@@ -281,13 +191,6 @@ function cssString(text, at) {
 const cssIdentChar = (ch) => ch !== undefined && (/[A-Za-z0-9_-]/.test(ch) || ch.charCodeAt(0) >= 0x80);
 const skipCssSpace = (text, at) => { let i = at; while (i < text.length && CSS_SPACE.test(text[i])) i += 1; return i; };
 
-/**
- * Every `url(…)` target and every `@import "…"` string in a stylesheet, in order. `[start, end)` spans only the
- * URL, quotes excluded, so a caller can replace it and keep the quotes. Comments, and strings anywhere but
- * inside `url()` or right after `@import`, are skipped. Values are the raw text: no CSS escape is decoded.
- * @param {string} css
- * @returns {{ value: string, start: number, end: number }[]}
- */
 export function scanCssUrls(css) {
   const text = String(css ?? '');
   const out = [];
@@ -332,11 +235,6 @@ export function scanCssUrls(css) {
   return out;
 }
 
-/**
- * Each candidate URL of a raw `srcset` value: a run of non-space (trailing commas cut), descriptors to the next comma.
- * @param {string} raw
- * @returns {{ value: string, start: number, end: number }[]}
- */
 export function srcsetUrls(raw) {
   const out = [];
   let i = 0;
@@ -355,11 +253,6 @@ export function srcsetUrls(raw) {
   return out;
 }
 
-/**
- * One step from `text[at]`, token by token as a browser reads CSS: past a whole comment, a string (one broken by a
- * newline ends there), an unquoted `url(…)` (where `/*`, quotes and braces are plain text) or an escape, else one
- * character. -1 when a comment or an unquoted `url(` never closes; a string left open runs to the end.
- */
 function cssStep(text, at) {
   const ch = text[at];
   if (ch === '/' && text[at + 1] === '*') {
@@ -381,11 +274,6 @@ function cssStep(text, at) {
   return at + 1;
 }
 
-/**
- * Reads a rule prelude from `at` to the first `{` outside `()`, `[]`, strings and comments, or, when `atRule`,
- * a `;` there; a `}` there ends it too when `nested`. Comments are dropped from `text`.
- * @returns {{ text: string, stop: '{'|';'|'}'|'', next: number }} `stop` '' when the text ends or a token never does
- */
 function cssPrelude(css, at, atRule, nested) {
   let out = '';
   let depth = 0;
@@ -403,7 +291,6 @@ function cssPrelude(css, at, atRule, nested) {
   return { text: out, stop: '', next: css.length };
 }
 
-/** The index just past the `}` closing the block whose body starts at `at`, or -1 when it never closes. */
 function cssBlockEnd(css, at) {
   let depth = 1;
   let i = at;
@@ -417,7 +304,6 @@ function cssBlockEnd(css, at) {
   return -1;
 }
 
-/** A selector list split on commas outside `()`, `[]` and strings, each trimmed; empty pieces dropped. */
 function splitSelectors(prelude) {
   const out = [];
   let depth = 0;
@@ -437,7 +323,6 @@ function splitSelectors(prelude) {
   return out.map((s) => s.trim()).filter(Boolean);
 }
 
-/** `css` with every comment, string, `url()` and escape turned into spaces, so a length is only ever a real one. */
 function blankCss(css) {
   const chars = css.split('');
   const wipe = (from, to) => { for (let k = from; k < to; k += 1) if (chars[k] !== '\n') chars[k] = ' '; };
@@ -451,18 +336,6 @@ function blankCss(css) {
   return chars.join('');
 }
 
-/**
- * What lint needs from a stylesheet, by a hand scanner aware of comments, strings and `url()` that never throws:
- * an unterminated comment, string, `url(` or block ends the scan.
- * - `selectors`: each style rule's selectors, at the top level and inside `@media`, `@supports`, `@container` and
- *   `@layer` blocks, split on commas outside `()`, `[]` and strings. Style rule bodies are skipped, so nested rules
- *   are not listed; so are `@font-face` and every other at-rule body.
- * - `keyframes`: each `@keyframes` (or vendor `@-webkit-keyframes`) name, unquoted.
- * - `urls`: every `url()` value and each `@import` target once, over the whole text (`scanCssUrls`).
- * - `vh`: a viewport-height length anywhere outside comments, strings and URLs.
- * @param {string} css
- * @returns {{ selectors: string[], keyframes: string[], urls: string[], vh: boolean }}
- */
 export function scanCss(css) {
   const text = String(css ?? '');
   const selectors = [];
@@ -500,17 +373,6 @@ export function scanCss(css) {
   return { selectors, keyframes, urls: scanCssUrls(text).map((u) => u.value), vh: CSS_VH.test(blankCss(text)) };
 }
 
-/**
- * Walks `text` and reports element spans. `onopen(name, start)` returns a frame (any object) or null;
- * `onclose(frame, end, isImplied)` gets it back with the element's exclusive end: just past its own close
- * tag, where the tag that implied its close starts, or the end of the text. Offsets come from the markup
- * itself, because htmlparser2's `startIndex` points at the `>` of a preceding `</x >`.
- * It is bounded (boundedParser): where it stops reading, every frame still open closes, implied.
- * @param {string} text
- * @param {{ onopen: (name: string, start: number) => object|null, onclose: (frame: object, end: number, isImplied: boolean) => void }} cbs
- * @param {object} [extra] more htmlparser2 handlers; `onopentagname` runs before the frame is opened
- * @returns {number} where the walk stopped: `text.length` when it read all of it
- */
 function walkElements(text, { onopen, onclose }, extra = {}) {
   const stack = [];
   let atEof = false;
@@ -522,7 +384,6 @@ function walkElements(text, { onopen, onclose }, extra = {}) {
       stack.push({ name, parserStart: parser.startIndex, frame: onopen(name, start) });
     },
     onclosetag(name, isImplied) {
-      // A void tag left unfinished at the end of the text never closes itself: it ends there.
       let i = stack.length - 1;
       while (i >= 0 && stack[i].name !== name) i -= 1;
       if (i < 0) return;
@@ -541,14 +402,6 @@ function walkElements(text, { onopen, onclose }, extra = {}) {
   return stop;
 }
 
-/**
- * Removes every `script`, `iframe`, `object` and `embed` element, open tag to end, for build mode.
- * An unclosed `object` ends where its parent closes, and that close tag stays. Any such open tag the parser did
- * not see as one is escaped to text. What a bounded scan leaves unread (past HTML_MAX_DEPTH or HTML_MAX_SCAN_LENGTH)
- * is dropped, from there to the end.
- * @param {string} html
- * @returns {string}
- */
 export function stripActive(html) {
   const text = String(html ?? '');
   const spans = [];
@@ -567,28 +420,14 @@ export function stripActive(html) {
   return escapeActive(out + text.slice(at, Math.max(at, stop)));
 }
 
-/**
- * Turns every `script`, `iframe`, `object` and `embed` open tag in `html` into text, whatever a parser makes of the
- * rest: unbounded and linear, for text whose pieces stripActive has already stripped (build's spliced page).
- * @param {string} html
- * @returns {string}
- */
 export function escapeActive(html) {
   return String(html ?? '').replace(ACTIVE_OPEN, () => '&lt;');
 }
 
-/**
- * Every element carrying `data-worca-slot`, in document order. `[start, end)` spans the whole element.
- * `ok`: a `div` with a non-empty id, closed by its own `</div>`, holding only whitespace text.
- * @param {string} html
- * @returns {{ id: string, start: number, end: number, ok: boolean, extraAttrs: boolean }[]}
- */
 export function scanShellSlots(html) {
   const text = String(html ?? '');
   const entries = [];
   let pending = null;
-  // A slot is clean when no content event came between its open tag and its close: one counter, compared at the
-  // close, so each event costs O(1) however many slots are open.
   let events = 0;
   const dirty = () => { events += 1; };
   walkElements(text, {
@@ -618,12 +457,6 @@ export function scanShellSlots(html) {
   return entries;
 }
 
-/**
- * Every start tag the parser reads in `html`, at any depth, in document order, with its lower-cased attribute names
- * and decoded values. Bounded (boundedParser): nothing past where reading stops.
- * @param {string} html
- * @returns {{ name: string, attrs: Record<string, string> }[]}
- */
 export function scanTags(html) {
   const tags = [];
   const { read } = boundedParser(String(html ?? ''), {
@@ -635,25 +468,6 @@ export function scanTags(html) {
   return tags;
 }
 
-/**
- * What lint needs from an HTML file, read through the parser's open tags only: an element the parser drops
- * (a second `<form>` inside an open one, as a browser does) has no attributes here.
- * - `roots`: the depth-0 elements, `attrs` holding their lower-cased attribute names and decoded values.
- * - `strayText`: the depth-0 text when any of it is not HTML whitespace, else ''.
- * - `ids`: every `id` attribute, in document order.
- * - `refs`: every reference the page loads (LOADED_ATTRS, each `srcset` candidate, and each
- *   `url()` in a `style=` value or a `<style>` body) as `nav: false`, and each `a[href]`, `area[href]` and
- *   `form[action]` as `nav: true`, in document order.
- * - `reserved`: every attribute whose name starts `data-worca-`.
- * - `unread`: why part of the file, or what follows it in the page, is not read as a browser reads it, else null:
- *   `'cdata'`, `'control'`, `'endtag'` or `'rawtext'` where htmlparser2 and a browser can read it differently
- *   (divergenceWatch), `'depth'` or `'size'` where the bounded scan stopped (boundedParser), and `'unclosed'` when it
- *   does not end between tokens with every svg, math, select, frameset and template closed by its own end tag
- *   (divergenceWatch `ended`), so the next section or the rest of the shell would be read in another context.
- *   The other fields cover only what htmlparser2 read.
- * @param {string} html
- * @returns {{ roots: { name: string, attrs: Record<string, string> }[], strayText: string, ids: string[], refs: { value: string, nav: boolean }[], reserved: { tag: string, name: string, value: string }[], unread: null|'cdata'|'control'|'endtag'|'rawtext'|'depth'|'size'|'unclosed' }}
- */
 export function scanHtml(html) {
   const text = String(html ?? '');
   const roots = [];
@@ -691,7 +505,6 @@ export function scanHtml(html) {
       if (name === 'style') style = [];
     },
     ontext(data) {
-      // The probe flushes the text the file ends on (a trailing `<` or `&amp`): that text is still the file's own.
       if (probing && parser.endIndex >= text.length) return;
       if (style) style.push(data);
       else if (depth === 0) stray.push(data);
@@ -704,7 +517,6 @@ export function scanHtml(html) {
       style = null;
     },
   });
-  // The probe goes in after the text, so it reads only how the file ends; the fields above ignore it.
   const stopped = read(() => { probing = true; parser.write(watch.endProbe()); }).unread;
   const strayText = stray.join('');
   const unread = watch.unread() ?? stopped ?? (watch.ended() ? null : 'unclosed');

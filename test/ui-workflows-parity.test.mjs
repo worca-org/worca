@@ -1,4 +1,3 @@
-// test/ui-workflows-parity.test.mjs — mockup behaviours the Workflows canvas must keep (composer-mockup.html canvas.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootShell } from './helpers/workflows-shell.mjs';
@@ -10,7 +9,7 @@ const keydown = (el, key) => el.dispatchEvent(new el.ownerDocument.defaultView.K
 test('a card press takes the focus (mockup onDown), so Delete removes it after a Library control held the focus', async () => {
   const s = await bootShell();
   const fence = s.doc.createElement('div');
-  fence.dataset.canvasKeys = 'off';                       // the Library, a top bar, the dock
+  fence.dataset.canvasKeys = 'off';
   const tab = s.doc.createElement('button');
   fence.appendChild(tab);
   s.doc.body.appendChild(fence);
@@ -49,11 +48,11 @@ test('"+" / Add to canvas never drops a card onto another one: it steps diagonal
 test('a fresh canvas stays quiet until its first edit: no error pips on the two bookends (mockup wf.untouched)', async () => {
   const s = await bootShell();
   const pips = () => s.doc.querySelectorAll('#wfv-canvas .npip').length;
-  s.c.loadTemplate(null);                                 // Workflows ▾ › New canvas: the load paints at once
+  s.c.loadTemplate(null);
   s.flush();
   assert.equal(s.c.template().nodes.length, 2);
   assert.equal(pips(), 0, 'no red pips when the fresh canvas paints');
-  s.c.setAgents(s.c.getAgents());                         // the app sets the palette maps after the load: a scheduled validation repaints
+  s.c.setAgents(s.c.getAgents());
   await new Promise((r) => setTimeout(r, 5));
   s.flush();
   assert.equal(pips(), 0, 'the scheduled validation keeps them quiet');

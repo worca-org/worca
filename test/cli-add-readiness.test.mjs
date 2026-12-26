@@ -1,5 +1,3 @@
-// test/cli-add-readiness.test.mjs — `worca add` ends with one readiness line, and the two commands when the
-// project has code and the ai-readiness workflows are installed. WORCA_READINESS=0 prints nothing.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -15,7 +13,6 @@ const CLI = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli',
 const home = useTempHome(after);
 const made = [];
 after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
-// The child never sees the developer's real HOME: worca keeps settings under $HOME/.worca-cc.
 const childEnv = (env = {}) => ({ ...process.env, WORCA_HOME: home, HOME: home, USERPROFILE: home, WORCA_GIT: '1', ...env });
 const runCli = (args, env = {}) => new Promise((res) => {
   const child = spawn(process.execPath, [CLI, ...args], { env: childEnv(env), stdio: ['ignore', 'pipe', 'pipe'] });
@@ -57,7 +54,6 @@ test('a project path with a space is shell-quoted in both commands, so they copy
   const q = `'${dir.replace(/'/g, `'\\''`)}'`;
   assert.ok(r.out.includes(`  Evaluate: worca --project ${q} --workflow wfp_ai-readiness_check --prompt check`), r.out);
   assert.ok(r.out.includes(`  Set up:   worca --project ${q} --workflow wfp_ai-readiness_setup --prompt "set up"`), r.out);
-  // The shell reads the quoted path back as the one folder.
   const line = r.out.split('\n').find((l) => l.startsWith('  Evaluate:'));
   const arg = line.slice(line.indexOf('--project ') + 10, line.indexOf(' --workflow'));
   assert.equal(execFileSync('/bin/sh', ['-c', `printf %s ${arg}`], { encoding: 'utf8' }), dir);

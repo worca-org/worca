@@ -1,13 +1,13 @@
-// test/api-run-groups.test.mjs — the run-group routes (runs redesign §3.3): GET / POST /api/run-groups,
-// POST /api/run-groups/:id/members, DELETE /api/run-groups/members/:pipelineId. Booted like test/api-runs-bulk.test.mjs.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
-import { app, runs } from '../ui/server.mjs';
+import { app, _testing } from '../ui/server.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+
+const { runs } = _testing.ctx;
 
 let srv, base, home, prevHome, PROJECT;
 
@@ -92,8 +92,6 @@ test('API: run-group suggest-name answers 404 while smartRunNaming is off; on (m
   }
 });
 
-// Run sequences (plan 04, 04-1a): a member's ticket is changed only from its sequence (Δ3), and Add to group never
-// reaches a sequence (Δ8).
 async function sequenceOfTwo() {
   const { createRunSequence, newSequenceId } = await import('../src/core/run-sequences.mjs');
   return createRunSequence({ id: newSequenceId(), title: 'Team accounts', projectKey: 'k', projectDir: PROJECT, sourceBranch: 'main', pr: {},
@@ -109,7 +107,6 @@ test("API: Stop on a run sequence's group leaves its members' tickets to the seq
   assert.deepEqual(r.body.cancelled, []);
   assert.deepEqual(r.body.skipped.map((x) => x.reason), [SEQUENCE_TICKET_REFUSAL, SEQUENCE_TICKET_REFUSAL]);
   for (const m of s.members) assert.equal(getTicket(m.ticketId).status, 'scheduled');
-  // A member's ticket named on its own is refused the same way when the bulk route reaches it.
   const d = await post('/api/runs/bulk', { action: 'delete', groups: [{ id: s.id, kind: 'sequence' }] });
   assert.equal(d.status, 200);
   assert.deepEqual(d.body.cancelled, []);
@@ -149,4 +146,21 @@ test('API: GET /api/run-groups carries pr.notOpened for a one-PR sequence whose 
   getDb().prepare('UPDATE run_sequences SET ended_at = ? WHERE id = ?').run(new Date().toISOString(), s.id);
   const g = (await get('/api/run-groups')).body.groups.find((x) => x.id === s.id);
   assert.equal(g.pr.notOpened, 'the host refused the push');
+});
+
+test('API: both ship routes refuse a wrong field in the same words, before they look for the group', async () => {
+  const over = (n) => 'x'.repeat(n + 1);
+  const wrong = [
+    [{ watch: 'yes' }, 'watch must be a boolean'],
+    [{ draft: null }, 'draft must be a boolean'],
+    [{ watch: 1, draft: 1 }, 'watch must be a boolean'],
+    [{ title: 7 }, 'title must be a string of at most 256 characters'],
+    [{ title: over(256) }, 'title must be a string of at most 256 characters'],
+    [{ body: ['x'] }, 'body must be a string of at most 60000 characters'],
+    [{ body: over(60000), title: null }, 'body must be a string of at most 60000 characters'],
+  ];
+  for (const path of ['/api/chains/none/ship', '/api/run-groups/none/ship']) {
+    for (const [body, error] of wrong) assert.deepEqual(await post(path, { mode: 'separate', ...body }), { status: 400, body: { error } }, `${path} ${error}`);
+    assert.notEqual((await post(path, { mode: 'one', title: null, body: null, watch: false, draft: true })).status, 400, `${path}: good fields pass`);
+  }
 });

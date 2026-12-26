@@ -1,6 +1,3 @@
-// test/exec-env-graph.test.mjs — the code graph of a remote run is built INSIDE the sandbox (docs/e2b.md "How a run
-// works"): RemoteExecEnv.buildCodeGraph against the loopback fake, and the harness's side of it (no host build, no
-// upload, the instruction only once the sandbox build succeeded).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync, chmodSync } from 'node:fs';
@@ -16,7 +13,6 @@ const POSIX = { skip: process.platform === 'win32' ? 'e2b mode is POSIX-only' : 
 useTempHome(after, 'worca-graph-home-');
 const { tmp, cleanup } = scratchDirs(); after(cleanup);
 
-/** A PATH whose `graphify` runs `body` (a sh script; "$2" is the dir graphify update gets). No other graphify. */
 function graphifyPath(body) {
   const bin = tmp('worca-graph-bin-');
   writeFileSync(join(bin, 'graphify'), `#!/bin/sh\n${body}\n`); chmodSync(join(bin, 'graphify'), 0o755);
@@ -47,16 +43,16 @@ test('buildCodeGraph runs graphify update in the sandbox worktree; the graph nev
 });
 
 test('buildCodeGraph without graphify in the template, or a failing build, reports why and never throws', POSIX, async () => {
-  const { env } = await started();
+  const { f, env } = await started();
   try {
     let r = await withPath('/usr/bin:/bin', () => env.buildCodeGraph({ timeoutMs: 30_000 }));
     assert.equal(r.ok, false); assert.match(r.error, /graphify is not installed in this template/);
-    r = await withPath(graphifyPath('echo kaboom >&2; exit 1'), () => env.buildCodeGraph({ timeoutMs: 30_000 }));
+    r = await withPath(graphifyPath('echo half > "$2/graphify-out/graph.json"; echo kaboom >&2; exit 1'), () => env.buildCodeGraph({ timeoutMs: 30_000 }));
     assert.equal(r.ok, false); assert.match(r.error, /kaboom/);
+    await env.afterSpawn();
+    assert.equal(existsSync(join(f.repo, 'graphify-out')), false, 'no patch brings home what a build that broke off has left');
   } finally { await env.close('test'); }
 });
-
-// --- the harness: a remote run builds no graph on the host and asks the sandbox instead ---
 
 function remoteOrch({ mock = false, codeGraph } = {}) {
   const dir = tmp('worca-graph-proj-');

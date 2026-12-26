@@ -1,20 +1,10 @@
-// src/shared/secrets-notice.mjs — the one wording of the message about secrets moved into the Worca vault, for the CLI
-// (stderr, at each vault-aware start until acknowledged) and Settings › General › Secret vault. Pure, no imports: the browser loads it
-// from /src/shared. A notice is `{ id, at, label, keys: [{ store, name }], left }` and never holds a value.
-
 const MAX_NAME = 200;
 
-/** The display name of one moved key (`Provider key: openai`, `Proxy login`, …), cleaned of control characters. */
 export function keyName(key) {
   const name = typeof key?.name === 'string' ? key.name : '';
   return name.replace(/\p{Cc}/gu, ' ').trim().slice(0, MAX_NAME);
 }
 
-/**
- * The lines of `notice`. `surface` is `cli` or `settings`: Settings omits the backend sentence (the Secrets row right
- * above shows the store) and the action line (its Got it button is the action).
- * @returns {string[]}
- */
 export function noticeLines(notice, { surface = 'cli' } = {}) {
   const keys = Array.isArray(notice?.keys) ? notice.keys.map(keyName).filter(Boolean) : [];
   const n = keys.length;
@@ -33,10 +23,6 @@ export function noticeLines(notice, { surface = 'cli' } = {}) {
 
 const serverName = (id) => { const s = String(id ?? ''); const i = s.indexOf(':'); return i >= 0 ? s.slice(i + 1) : s; };
 
-/**
- * The notice key of a settings secret slot (`{ path, modelId? }`): `Provider key: openai`, `Model gpt-4o: upstream API
- * key`, `Model local: env OPENAI_API_KEY`.
- */
 export function settingsKeyName({ path = [], modelId } = {}) {
   if (path[0] === 'models') {
     const id = String(modelId ?? path[1]);
@@ -45,15 +31,12 @@ export function settingsKeyName({ path = [], modelId } = {}) {
   return `Provider key: ${path.slice(1, -1).join(' ')}`;
 }
 
-/** The notice key of an MCP secret: `MCP set Default, server github: GITHUB_TOKEN`. */
 export function mcpKeyName({ set, server, key } = {}) {
   return `MCP set ${set}, server ${serverName(server)}: ${key}`;
 }
 
-/** The notice key of a plugin secret: `Plugin jira, profile default: apiToken`. */
 export function pluginKeyName({ name, profile, key } = {}) {
   return `Plugin ${name}, profile ${profile}: ${key}`;
 }
 
-/** The notice key of the saved proxy login. */
 export const PROXY_KEY_NAME = 'Proxy login';

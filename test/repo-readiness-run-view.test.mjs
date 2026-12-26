@@ -52,7 +52,6 @@ test('readinessForRun on a Folder project runs no git', async () => {
   assert.equal(existsSync(marker), false, 'git was called');
 });
 
-// ── the run view judges the tree as the run's teardown will commit it (C1) ──────────────────────────────
 const git = (dir, ...args) => spawnSync('git', ['-C', dir, '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { encoding: 'utf8' });
 function committedRepo(prefix, files) {
   const dir = tmp(prefix);
@@ -73,7 +72,6 @@ test('the run view counts an untracked AGENTS.md as committed: codex has no bloc
   assert.ok(v.judged.includes('codex'));
   assert.equal(rowOf(v, 'instructions.committed', 'codex').status, 'pass');
   assert.deepEqual(chipGate(v, ['codex']).blocking, []);
-  // The run checkout's own index is untouched: AGENTS.md is still untracked there.
   assert.equal(git(dir, 'status', '--porcelain').stdout, '?? AGENTS.md\n');
 });
 

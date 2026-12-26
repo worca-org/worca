@@ -1,29 +1,17 @@
-// plugins/ai-readiness/scripts/readiness-probe.mjs — measures what the rubric must not leave to a
-// model: which instruction files exist and reach which tool, whether skill frontmatter parses,
-// whether the confirmed commands exit 0, each engine's files against the chip's size limits, and what a probed command
-// left behind in the checkout. Used by two cards (readinessProbe, readinessProbeFinal).
 import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-/** worca mounts these into the checkout for the run; they are never the repository's. The rubric lands
-    where the run's engine reads skills: `.claude/skills` on Claude Code, `.agents/skills` on every other
-    engine (run-context.mjs skillsRelFor), so both are listed. */
 export const DEFAULT_EXCLUDED = Object.freeze(['.claude/rules/worca', '.claude/skills/readiness-rubric', '.agents/skills/readiness-rubric']);
 const RUN_KINDS = new Set(['install', 'test', 'lint', 'typecheck']);
 const INSTRUCTION_FILES = ['CLAUDE.md', 'AGENTS.md', '.github/copilot-instructions.md', '.cursorrules'];
-// The file setup writes for each engine (Task 9's table); the keys are worca's run engines.
 export const EXPECTED_FILE = Object.freeze({ claude: 'CLAUDE.md', gemini: 'GEMINI.md', codex: 'AGENTS.md', opencode: 'AGENTS.md', goose: 'AGENTS.md', qwen: 'AGENTS.md', cursor: 'AGENTS.md', copilot: 'AGENTS.md' });
-// Engines that expand an `@AGENTS.md` import in their own file.
 const IMPORTS_AGENTS = new Set(['claude', 'gemini']);
-// The skills folder (a key of `skills`) that counts as the engine's own, for `skills-only`.
 const SKILLS_OF = Object.freeze({ claude: 'claude', qwen: 'qwen', codex: 'agents', copilot: 'agents', cursor: 'agents', gemini: 'agents', opencode: 'agents', goose: 'agents' });
 const BUDGET_MS = 1500000;
 const SIDE_EFFECT_CAP = 50;
-// A command Map took from worca memory carries an `origin`; it runs only when a person answered card A (the host's
-// `api.readiness.cardA.by === 'user'`). Away mode, an unattended run and an older worca with no view all skip it.
 export const MEMORY_SKIP_WHY = 'from worca memory; nobody confirmed it on card A';
 const hasOrigin = (c) => typeof c?.origin === 'string' && c.origin.trim() !== '';
 const POINTER_ONLY = /^\s*(see|read|refer to)\b[^\n]*\b(CLAUDE|AGENTS)\.md\b[^\n]*$/im;
@@ -41,8 +29,6 @@ export function parseFrontmatter(text) {
   return null;
 }
 
-/** `command` appears in `text` as a whole command: not inside a longer one (`npm test` is not in
-    `npm test:fast` or `pnpm test`, `pytest` is not in `pytest-cov`). Ending a sentence is fine. */
 export function mentionsCommand(text, command) {
   const cmd = String(command || '');
   if (!cmd || !text) return false;
@@ -50,8 +36,6 @@ export function mentionsCommand(text, command) {
   return new RegExp(`(?<![\\w./:@-])${esc}(?![\\w:/@-]|\\.\\w)`).test(text);
 }
 
-/** A tool file carries the core: every confirmed install/test command, or — with none confirmed —
- *  real substance and not just a sentence pointing at another file. */
 export function selfSufficient(text, commands = []) {
   const t = String(text || '');
   const must = (Array.isArray(commands) ? commands : [])
@@ -78,14 +62,11 @@ function listSkills(dir, base, excluded) {
   return { names: names.sort(), frontmatter };
 }
 
-/** Claude Code expands an `@AGENTS.md` import anywhere in CLAUDE.md, except inside code. */
 export function importsAgents(text) {
   const prose = String(text || '').replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]*`/g, '');
   return /(^|\s)@(\.\/)?AGENTS\.md(?=$|[\s.,;:!?)\]])/m.test(prose);
 }
 
-/** Every file under .cursor/rules (Cursor reads nested folders too), relative to it. A broken
-    symlink or an unreadable entry is skipped, never fatal. */
 function listRuleFiles(root, rel = '', depth = 0) {
   const out = [];
   let entries;
@@ -100,8 +81,6 @@ function listRuleFiles(root, rel = '', depth = 0) {
   return out.sort();
 }
 
-/** Mirrors `globRe` in src/core/repo-readiness/engines.mjs (the chip): `**\/` is any number of
-    folders, `*` stays inside one. Kept as a copy because plugin scripts never import host code. */
 function globRe(glob) {
   const re = glob
     .replace(/[.+^${}()|[\]\\]/g, '\\$&')
@@ -111,8 +90,6 @@ function globRe(glob) {
   return new RegExp(`^${re}$`);
 }
 
-/** Every file under the folder a glob starts in (the part before its first wildcard), relative to
-    `dir`, as `/`-joined paths; bounded in depth, broken symlinks skipped. */
 function filesUnder(dir, rel, depth = 0) {
   const out = [];
   let entries;
@@ -127,8 +104,6 @@ function filesUnder(dir, rel, depth = 0) {
   return out;
 }
 
-/** The files a source list reads that exist in the checkout: its literal files (`firstNonEmpty`
-    takes only the first non-empty one) plus every glob match, never a worca mount. */
 function presentSources(dir, src, excluded) {
   const files = Array.isArray(src?.files) ? src.files : [];
   const globs = Array.isArray(src?.globs) ? src.globs : [];
@@ -143,9 +118,6 @@ function presentSources(dir, src, excluded) {
   return [...own, ...found.sort().filter((f) => !own.includes(f))];
 }
 
-/** One engine's surface from the files the chip says it reads: together they carry the core
-    (self-sufficient), some are there but do not (partial), none but skills (skills-only), or nothing
-    (missing). A file over `limits.perFile` is not counted; the engine's files over `limits.total` are partial. */
 function surfaceOf(engine, present, { text, bytes, skills, commands, limits, agentsText }) {
   const expected = EXPECTED_FILE[engine] || '';
   const perFile = Number(limits?.perFile) > 0 ? Number(limits.perFile) : Infinity;
@@ -183,21 +155,13 @@ function porcelain(dir) {
     const rec = recs[i];
     if (!rec) continue;
     out.push(rec.slice(3));
-    if (rec[0] === 'R' || rec[0] === 'C' || rec[1] === 'R' || rec[1] === 'C') i++; // the next record is the old path
+    if (rec[0] === 'R' || rec[0] === 'C' || rec[1] === 'R' || rec[1] === 'C') i++;
   }
   return out;
 }
 
-/** Put back what the probed commands wrote: a path the index knows is checked out again, any other
-    is deleted with its now-empty parent directories. Paths are the ones `git status` prints, which
-    are relative to the repo TOPLEVEL (not to `dir`); only paths inside `dir` are ever touched, git
-    sees every path literally (never as a glob), and nothing is deleted when git could not answer.
-    A pre-existing EMPTY directory a command wrote into is pruned with the new file (git cannot see
-    empty directories) — accepted by ruling. */
 const CHUNK = 200;
 
-/** Where `abs`'s parent really is: `inside` realTop (with its real path), `outside` it (a symlinked
-    directory leading out of the repository), or `gone` (the directory no longer exists). */
 export function realParentInside(abs, realTop) {
   let parent;
   try { parent = realpathSync(dirname(abs)); } catch (err) {
@@ -206,7 +170,6 @@ export function realParentInside(abs, realTop) {
   return (parent + sep).startsWith(realTop + sep) ? { state: 'inside', parent } : { state: 'outside' };
 }
 
-/** The real paths of the repo toplevel (what `git status` paths are relative to) and of `dir`. */
 function realRoots(dir) {
   const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: dir, encoding: 'utf8' });
   if (top.status !== 0 || !top.stdout.trim()) return null;
@@ -217,9 +180,6 @@ const SNAP_FILE_CAP = 8 * 1024 * 1024;
 const SNAP_TOTAL_CAP = 64 * 1024 * 1024;
 const sha = (buf) => createHash('sha256').update(buf).digest('hex');
 
-/** Paths that were already dirty before the commands ran (the files Generate and Seed tests just
-    wrote, on the final probe) are invisible to `git status`, so their content is kept here: a hash
-    always, the bytes while under the caps so a command's edit can be put back. */
 function snapshotDirty(dir, paths, excluded) {
   const roots = realRoots(dir);
   if (!roots) return null;
@@ -241,7 +201,6 @@ function snapshotDirty(dir, paths, excluded) {
   return snap;
 }
 
-/** Puts back every snapshotted path a command changed; one too large to have been kept is reported. */
 function restoreDirty(snap) {
   const changed = [];
   const failed = [];
@@ -269,8 +228,6 @@ function restorePaths(dir, paths, excluded, before) {
     const abs = resolve(realTop, p);
     if (abs.startsWith(realDir + sep)) inside.push(p); else failed.add(p);
   }
-  // One membership answer per chunk: the paths ls-files echoes back are the index's; a chunk git
-  // could not answer is left untouched and reported.
   const known = new Set();
   const unknown = [];
   for (let i = 0; i < inside.length; i += CHUNK) {
@@ -287,13 +244,13 @@ function restorePaths(dir, paths, excluded, before) {
   for (const p of unknown) {
     const abs = resolve(realTop, p);
     const where = realParentInside(abs, realTop);
-    if (where.state === 'gone') continue; // the file is already gone with its directory
+    if (where.state === 'gone') continue;
     if (where.state === 'outside') { failed.add(p); continue; }
     const { parent } = where;
     try {
       rmSync(abs, { force: true });
       for (let d = parent; d.startsWith(realDir + sep); d = dirname(d)) {
-        try { rmdirSync(d); } catch { break; } // not empty (or gone): stop
+        try { rmdirSync(d); } catch { break; }
       }
     } catch { failed.add(p); }
   }
@@ -305,11 +262,8 @@ function restorePaths(dir, paths, excluded, before) {
 const TAIL_LINES = 40;
 const TAIL_CHARS = 4096;
 const TAIL_READ_BYTES = 64 * 1024;
-// eslint-disable-next-line no-control-regex
 const ANSI = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
 
-/** The end of a command's output: the last 40 lines, capped to the last 4096 characters. Only the
-    last 64 KiB of the file is read, so a huge output is never loaded whole. */
 function tailOf(fd) {
   const size = fstatSync(fd).size;
   const start = Math.max(0, size - TAIL_READ_BYTES);
@@ -327,9 +281,6 @@ function tailOf(fd) {
   return last.length > TAIL_CHARS ? last.slice(-TAIL_CHARS) : last;
 }
 
-/** Runs the command in its own process group and, on timeout, kills the whole group: killing only
-    the shell would leave the test runner it started writing to the checkout after the restore.
-    spawnSync cannot detach, so a small node supervisor does it; it drops a marker file on timeout. */
 const SUPERVISOR = `
 const { spawn, spawnSync } = require('node:child_process');
 const { writeFileSync } = require('node:fs');
@@ -350,14 +301,12 @@ child.on('exit', (code, signal) => {
 `;
 
 function runOne(dir, c, timeoutMs) {
-  // stdout and stderr share one temp file, never a pipe: spawnSync's maxBuffer would kill a chatty suite.
   const tmp = mkdtempSync(join(tmpdir(), 'air-out-'));
   const marker = join(tmp, 'timed-out');
   let fd = null;
   try {
     fd = openSync(join(tmp, 'out.log'), 'w+');
     const t0 = Date.now();
-    // The outer timeout only guards against a stuck supervisor; the supervisor times the command.
     const r = spawnSync(process.execPath, ['-e', SUPERVISOR, c.command, String(timeoutMs), marker],
       { cwd: dir, stdio: ['ignore', fd, fd], timeout: timeoutMs + 30000, killSignal: 'SIGKILL' });
     const ms = Date.now() - t0;
@@ -365,7 +314,7 @@ function runOne(dir, c, timeoutMs) {
     if (r.status === 0) return { status: 'pass', exitCode: 0, ms };
     return { status: 'fail', exitCode: r.status, ms, outputTail: tailOf(fd) };
   } finally {
-    if (fd !== null) try { closeSync(fd); } catch { /* already closed */ }
+    if (fd !== null) try { closeSync(fd); } catch {}
     rmSync(tmp, { recursive: true, force: true });
   }
 }
@@ -373,7 +322,6 @@ function runOne(dir, c, timeoutMs) {
 export function probeRepo(dir, { map = {}, excluded = DEFAULT_EXCLUDED, runCommands = true, timeoutMs = 300000, budgetMs = 1500000, deadline = Date.now() + budgetMs, view = null, cardA = null } = {}) {
   const commandsIn = Array.isArray(map.commands) ? map.commands : [];
   const memoryConfirmed = cardA?.by === 'user';
-  // The commands the instruction files must carry: a memory command nobody confirmed is not one, like a wrong one.
   const confirmedIn = memoryConfirmed ? commandsIn : commandsIn.filter((c) => !hasOrigin(c));
   const text = {};
   const files = {};
@@ -406,14 +354,11 @@ export function probeRepo(dir, { map = {}, excluded = DEFAULT_EXCLUDED, runComma
     else if (!runCommands) results[i] = { ...base, status: 'skipped-mock', exitCode: null, ms: 0 };
     else runnable.push(i);
   });
-  // Installs first, then the rest in map order; the output keeps map order.
   const order = [...runnable.filter((i) => entries[i].kind === 'install'), ...runnable.filter((i) => entries[i].kind !== 'install')];
   for (const i of order) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) { results[i] = { ...baseOf(entries[i]), status: 'skipped-budget', exitCode: null, ms: 0 }; continue; }
     const r = runOne(dir, entries[i], Math.min(timeoutMs, remaining));
-    // Killed because the card's budget ran out, not at its own timeout: not the command's fault, so
-    // it is never a timeout (a hard failure after setup) but skipped-budget, cut short.
     results[i] = r.status === 'timeout' && remaining < timeoutMs
       ? { ...baseOf(entries[i]), ...r, status: 'skipped-budget', exitCode: null, cutByBudget: true }
       : { ...baseOf(entries[i]), ...r };
@@ -425,8 +370,6 @@ export function probeRepo(dir, { map = {}, excluded = DEFAULT_EXCLUDED, runComma
   let sideEffects = [...written, ...dirty.changed];
   if (sideEffects.length > SIDE_EFFECT_CAP) sideEffects = [...sideEffects.slice(0, SIDE_EFFECT_CAP), `+${sideEffects.length - SIDE_EFFECT_CAP} more`];
 
-  // The view's engines are worca's run engines and `sources` is what the chip reads for each; without
-  // a view (an older worca, or a unit test) nothing can be measured per tool, and the why says so.
   const engines = Array.isArray(view?.engines) ? view.engines : Object.keys(EXPECTED_FILE);
   const surfaces = {};
   const sizes = {};
@@ -475,7 +418,6 @@ export function probeRepo(dir, { map = {}, excluded = DEFAULT_EXCLUDED, runComma
   };
 }
 
-/** worca's own mounts, read from run.json when the run has one (detached run roots), plus the defaults. */
 export function injectedExclusions({ runRoot, pipelineDir }) {
   const manifest = (runRoot && readJson(join(runRoot, 'run.json'))) || (pipelineDir && readJson(join(pipelineDir, 'run.json'))) || {};
   const out = new Set(DEFAULT_EXCLUDED);
@@ -485,15 +427,11 @@ export function injectedExclusions({ runRoot, pipelineDir }) {
   return [...out];
 }
 
-/** A member's checkout: ctx.repos (detached runs), then ctx.workspace.members (every workspace run), then repos/<key>. */
 export function memberDir(ctx, key) {
   const find = (list) => (Array.isArray(list) ? list.find((r) => r && r.key === key)?.dir : null);
   return find(ctx.repos) || find(ctx.workspace?.members) || join(ctx.cwd, 'repos', key);
 }
 
-/** The final probe only: each command gets the status the same command text had in the baseline
-    probe (`'none'` when the baseline did not run it), so a suite that was red before setup is never
-    blamed on setup (see hardFailuresOf). */
 export function annotateBaseline(result, baseline) {
   const statusesOf = (p) => new Map((Array.isArray(p?.commands) ? p.commands : []).filter((c) => c && typeof c.command === 'string').map((c) => [c.command, String(c.status || 'none')]));
   const annotate = (probe, base) => {
@@ -505,7 +443,6 @@ export function annotateBaseline(result, baseline) {
   return result;
 }
 
-/** The map's commands plus the seeded test commands it does not already have (tagged seeded). */
 function withSeeded(m, seededCommands) {
   if (!Array.isArray(seededCommands)) return m;
   if (!m || typeof m !== 'object' || Array.isArray(m)) return m;
@@ -522,10 +459,8 @@ function withSeeded(m, seededCommands) {
 
 export default async function ({ inputs, outputs, ctx, log, readiness }) {
   const map = readJson(inputs.map?.path) || {};
-  // Setup scores only the tools whose file the user approved on the plan card (plan.tools).
   const plan = readJson(inputs.plan?.path);
   if (plan && Array.isArray(plan.tools)) map.tools = plan.tools.filter((t) => typeof t === 'string');
-  // The final probe also runs the commands the test seeder wrote, unless the map already has them.
   const seeded = readJson(inputs.tests?.path);
   if (seeded && !map.members) Object.assign(map, withSeeded(map, seeded.commands));
   if (seeded && map.members && seeded.members && typeof seeded.members === 'object') {
@@ -534,10 +469,7 @@ export default async function ({ inputs, outputs, ctx, log, readiness }) {
   const view = readJson(inputs.view?.path);
   const excluded = injectedExclusions(ctx);
   const runCommands = !ctx.mock;
-  // Who answered card A: the host's fresh view (never the chip snapshot in `view`, taken before Map ran). Card A is one
-  // card on a workspace run too, so the field sits at the top of the view. No view (an older worca): nobody did.
   const cardA = readiness && typeof readiness === 'object' && readiness.cardA && typeof readiness.cardA === 'object' ? readiness.cardA : null;
-  // One budget per card: every member shares the deadline so the card never outlives its timeout.
   const deadline = Date.now() + BUDGET_MS;
   let result;
   if (map.members && typeof map.members === 'object') {
@@ -550,7 +482,6 @@ export default async function ({ inputs, outputs, ctx, log, readiness }) {
   } else {
     result = probeRepo(ctx.cwd, { map, excluded, runCommands, deadline, view, cardA });
   }
-  // The final probe (any card but the baseline's own output) compares with the baseline probe.
   const baselinePath = join(ctx.pipelineDir || dirname(outputs.probe.path), 'readiness-probe.json');
   if (resolve(outputs.probe.path) !== resolve(baselinePath) && existsSync(baselinePath)) annotateBaseline(result, readJson(baselinePath) || {});
   writeFileSync(outputs.probe.path, JSON.stringify(result, null, 2));

@@ -1,21 +1,5 @@
 #!/bin/sh
-# tools/docker-linux-pass.sh — the trust-boundary checks that need real Linux sockets and users, against a
-# built worca image (the #854 review's V3, V10 and V18). Runs on a Docker host (Linux, or a Linux VM):
-#
-#   npm run docker:build -- --tag worca:linux-pass
-#   sh tools/docker-linux-pass.sh worca:linux-pass
-#
-# It starts the image in the single-volume, agent-isolation layout (docker/compose.isolation.yml: root
-# entrypoint, worca-agent + the pool) with WORCA_MOCK=1, then checks:
-#   V3   a caller on 127/8 other than 127.0.0.1 (127.0.0.2, 127.1.2.3) is still "this box": as the agent
-#        user, without the instance token, HTTP, the /ws upgrade and /api/terminal answer 403 (G1); with
-#        the token from ui.json the same peer gets 200.
-#   V10  tmp/ask is sticky (3770 worca:worca-share); a relay MCP config claimed for one person's agent
-#        (claimFileForAgent) is 0640 in that agent's own group: that agent reads it, another pool user
-#        neither reads nor deletes it.
-#   V18  Docker's published port arrives from the container's default-route gateway and is let in (G4);
-#        another container on the same network, sending `Host: localhost`, gets 403.
-# Prints PASS/FAIL lines and exits 1 on any FAIL. Leaves nothing behind (container, network, volume).
+# Usage: sh tools/docker-linux-pass.sh <image>   (on a Docker host; npm run docker:build makes the image)
 img="${1:-ghcr.io/worca-org/worca:dev}"
 port="${WORCA_PASS_PORT:-47917}"
 tag="worca-linux-pass-$$"
@@ -36,14 +20,14 @@ until docker exec "$tag" curl -fsS -o /dev/null -H 'Host: localhost' http://127.
   i=$((i + 1)); if [ "$i" -gt 90 ]; then fail "the server never answered /api/health"; docker logs "$tag" 2>&1 | tail -20; exit 1; fi
   sleep 1
 done
-pid=$(docker exec "$tag" pgrep -u worca -o -x 'node|MainThread')   # Node 24+ renames its main thread
+# Why: Node 24+ names its main thread MainThread, so a search for node alone finds nothing.
+pid=$(docker exec "$tag" pgrep -u worca -o -x 'node|MainThread')
 iso=$(docker exec -u worca "$tag" sh -c "tr '\\0' '\\n' < /proc/$pid/environ | grep -c '^WORCA_AGENT_USER=worca-agent$'")
 want "the server runs with agent isolation on" "$iso" 1
 
-# Agents run through worca's sudo, which sets each pool user's own group too (`docker exec -u` would not).
+# Why: `docker exec -u` would not give a pool user its own group, as worca's sudo does.
 as_user() { u="$1"; shift; docker exec -u worca "$tag" sudo -n -u "$u" -- "$@"; }
 
-# V3: other 127/8 peers are this box too.
 as_agent() { as_user worca-agent "$@"; }
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 tok=$(docker exec "$tag" sh -c "sed -n 's/.*\"token\"[[:space:]]*:[[:space:]]*\"\\([0-9a-f]*\\)\".*/\\1/p' /data/worca/.worca-cc/ui.json")
@@ -63,7 +47,6 @@ for src in 127.0.0.2 127.1.2.3; do
   want "V3 HTTP from $src with the instance token -> 200" "$(as_agent curl -s -o /dev/null -w '%{http_code}' --interface "$src" -H 'Host: localhost' -H "x-worca-ui-token: $tok" http://127.0.0.1:4317/api/projects)" 200
 done
 
-# V10: the Ask scratch dir and a relay MCP config claimed for one person's agent.
 want "V10 tmp/ask mode and owner" "$(docker exec "$tag" stat -c '%a %U %G' /data/worca/.worca-cc/tmp/ask)" "3770 worca worca-share"
 claimed=$(docker exec -u worca "$tag" sh -c "export \$(tr '\\0' '\\n' < /proc/$pid/environ | grep -E '^(WORCA_AGENT_|WORCA_HOME=|HOME=)' | xargs); cd /tmp && node --input-type=module -e \"
   const { execSync } = await import('node:child_process');
@@ -86,7 +69,6 @@ if [ -z "$owner" ] || [ -z "$other" ]; then fail "V10 could not claim a file for
   want "V10 another person's agent cannot delete it (sticky)" "$(as_user "$other" sh -c "rm -f '$file' 2>/dev/null; test -e '$file' && echo kept || echo gone")" kept
 fi
 
-# V18: the published port and a sidecar on the same network.
 printf 'info  default-route gateway in the box: %s\n' "$(docker exec "$tag" sh -c "awk 'NR>1 && \$2==\"00000000\" {print \$3}' /proc/net/route")"
 want "V18 the published port (from this host) -> 200" "$(code -H 'Host: localhost' "http://127.0.0.1:$port/api/projects")" 200
 want "V18 another container on the network, Host: localhost -> 403" "$(docker run --rm --network "$tag" --entrypoint curl "$img" -s -o /dev/null -w '%{http_code}' -H 'Host: localhost' "http://$tag:4317/api/projects")" 403

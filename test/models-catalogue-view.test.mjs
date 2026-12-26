@@ -1,7 +1,3 @@
-// test/models-catalogue-view.test.mjs — the Catalogue tab drawn (models-menu P4 Task 5): renderCatalogue (toolbar,
-// harness groups, sub-headers, the hide switch, 44px rows, nothing matches), buildModelPanel (actions by source,
-// facts, secrets, limits, uses, the Test reasons, the state word) and renderModelPanel, plus the CSS that keeps the
-// panel beside Ask's column and the wide list scrolling sideways. The fixture is the shared one (Task 4).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -22,11 +18,9 @@ const grp = (root, engine) => root.querySelector(`section.mdl-grp[data-engine="$
 const subH = (root, engine, key) => grp(root, engine).querySelector(`.mdl-sub-h[data-sub="${key}"]`);
 const rowEl = (root, id) => [...root.querySelectorAll('.mdl-row[data-id]')].find((r) => r.dataset.id === id);
 const texts = (els) => [...els].map((e) => e.textContent);
-/** A chip's word without its count. */
 const chipWord = (chip) => [...chip.childNodes].filter((n) => n.nodeType === 3).map((n) => n.nodeValue).join('');
 const panelOf = (d, id) => buildModelPanel(d, id);
 const fact = (panel, k) => panel.facts.find((f) => f.k === k);
-/** The fixture with `more` added to one list. */
 const plus = (list, ...more) => data({ [list]: [...data()[list], ...more] });
 
 test('1: the toolbar: search, the filter chips with counts, the Source select', () => {
@@ -130,7 +124,6 @@ test('2: a ready harness with no models draws its head folded, and when opened o
 
 test('3: a ready harness says so; a used row and the open row wear their classes', () => {
   const doc = docOf();
-  // A used Codex built-in keeps the unready Codex listed, so its state word shows.
   const uses = { 'gw-claude': [{ kind: 'role', engine: 'claude', key: 'deep', label: 'Deep' }, { kind: 'step', engine: 'claude', key: 'plan', label: 'Plan' }],
     'gpt-6-luna': [{ kind: 'step', engine: 'codex', key: 'review', label: 'Review' }] };
   const d = data({ uses, engines: [{ name: 'claude', ready: true }, { name: 'codex', ready: false }] });
@@ -410,8 +403,6 @@ test('CSS: the list scrolls sideways in its box; the panel sits under the top ba
 });
 
 test('CSS: your own model\'s tile shows worca\'s white W on the blue gradient, not a white disc (CAT-11)', () => {
-  // The asset is a white disc holding a black W: brightness(0) invert(1) painted the whole disc white (walk 5, 45% of
-  // the tile white). invert(1) turns the W white and the disc black; screen drops the black over the gradient.
   const own = cssRules(readStyleCss()).filter((r) => r.sel === '.mdl-mark.own img' && !r.media).map((r) => r.body.replace(/\s+/g, '')).join(';');
   assert.match(own, /filter:invert\(1\)/);
   assert.match(own, /mix-blend-mode:screen/);

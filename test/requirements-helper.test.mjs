@@ -1,4 +1,3 @@
-// test/requirements-helper.test.mjs — Feature chat's prompt and reply check, without I/O (plans/requirements-a3-design.md D4–D9, D17, D19, §4).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -23,7 +22,6 @@ const TURNS = [{ id: 12, kind: 'round', payload: { questions: QS, note: '' } }];
 const ARGS = { feature: FEATURE, context: 'Shop notes', turns: TURNS, brief: 'The shop sells shoes.', attachments: 'a.md (text, 3 B)' };
 const R = 'a reason';
 const reply = (over) => normalizeHelperReply({ text: 'ok', ...over }, { spec: SPEC, pending: PENDING, removed: ['Orders can be paused'] });
-// Design §4's system prompt, pinned here as a literal: tests never read plans/ (the plan files are condensed before the PR).
 const EXPECTED_SYSTEM_PROMPT = String.raw`You are Worca's requirements helper. A product owner talks with you in the Feature chat panel beside a feature they are
 specifying on Worca's Requirements page. You have no tools: everything you know is in the message. Never say you
 read code or files beyond what the message holds.
@@ -148,10 +146,10 @@ test('D5: the reply is an object with 1–3,000 characters of text; otherwise it
 
 test('D6: drafts for the pending round only: an option of that question exactly, or a text of at most LIMITS.item; one per question, at most 3', () => {
   const d = reply({ drafts: [
-    { question: 'nope', option: 'Customers', why: 'w' },                       // an unknown question
-    { question: 'who', option: 'Everyone', why: 'w' },                         // an option not listed
-    { question: 'who', option: 'Support', text: 'Support only', why: 'w' },    // both
-    { question: 'who', option: null, text: null, why: 'w' },                   // neither
+    { question: 'nope', option: 'Customers', why: 'w' },
+    { question: 'who', option: 'Everyone', why: 'w' },
+    { question: 'who', option: 'Support', text: 'Support only', why: 'w' },
+    { question: 'who', option: null, text: null, why: 'w' },
     { question: 'who', option: 'Support', text: null, why: ` ${'w'.repeat(400)}` },
     { question: 'who', option: 'Customers', why: 'a second draft for the same question' },
     { question: 'when', option: null, text: `  ${'t'.repeat(LIMITS.item + 100)}`, why: '' },
@@ -191,17 +189,17 @@ test('D7: dropped — unknown targets and ids, assumption text, no-op changes, a
     { target: 'goal', change: 'set', value: { text: '', measure: 'only a measure' }, reason: R },
     { target: 'rules', change: 'set', value: 42, reason: R },
     { target: 'rules', change: 'set', value: [' ', ''], reason: R },
-    { target: 'rules', change: 'set', value: ['Refund to the card'], reason: R },              // no change
-    { target: 'criterion', change: 'reword', id: 'R-po-9', value: 'x', reason: R },           // unknown id
-    { target: 'criterion', change: 'reword', id: 'R-po-3', value: 'The confirm dialog is clear', reason: R },   // no change
-    { target: 'criterion', change: 'add', value: 'THE CONFIRM DIALOG IS CLEAR', reason: R },  // exists
-    { target: 'criterion', change: 'add', value: 'orders can be paused', reason: R },         // the product owner removed it
+    { target: 'rules', change: 'set', value: ['Refund to the card'], reason: R },
+    { target: 'criterion', change: 'reword', id: 'R-po-9', value: 'x', reason: R },
+    { target: 'criterion', change: 'reword', id: 'R-po-3', value: 'The confirm dialog is clear', reason: R },
+    { target: 'criterion', change: 'add', value: 'THE CONFIRM DIALOG IS CLEAR', reason: R },
+    { target: 'criterion', change: 'add', value: 'orders can be paused', reason: R },
     { target: 'criterion', change: 'set', id: 'R-po-3', value: 'x', reason: R },
-    { target: 'assumption', change: 'reword', id: 'A-2', value: 'new text', reason: R },     // no assumption text changes
+    { target: 'assumption', change: 'reword', id: 'A-2', value: 'new text', reason: R },
     { target: 'assumption', change: 'add', value: 'new assumption', reason: R },
-    { target: 'assumption', change: 'confirm', id: 'A-1', value: null, reason: R },          // already confirmed
+    { target: 'assumption', change: 'confirm', id: 'A-1', value: null, reason: R },
     { target: 'assumption', change: 'reject', id: 'A-9', value: null, reason: R },
-    { target: 'criterion', change: 'remove', id: 'R-po-3', value: null, reason: '  ' },      // no reason
+    { target: 'criterion', change: 'remove', id: 'R-po-3', value: null, reason: '  ' },
     null, 'x',
   ];
   assert.deepEqual(reply({ proposals: dropped }).proposals, []);

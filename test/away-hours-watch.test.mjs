@@ -1,5 +1,3 @@
-// test/away-hours-watch.test.mjs — the away hours starting or ending by themselves (wording §3.9):
-// one event per edge, never for a click, with how many runs it touches.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAwayHoursWatch } from '../src/core/night/hours-watch.mjs';
@@ -25,10 +23,10 @@ const PLAIN = { title: 'Docs', projectDir: '/p', status: 'running', night: { opt
 
 test('the hours start: one event, naming the runs worca now answers on; chat only when a run is touched', () => {
   const s = setup({ runs: [MARKED, PLAIN, { ...MARKED, status: 'done' }] });
-  s.watch.tick();                                   // baseline: nothing to say
+  s.watch.tick();
   assert.deepEqual(s.events, []);
   s.set('2026-09-28T22:00:30Z'); s.watch.tick();
-  s.set('2026-09-28T22:01:00Z'); s.watch.tick();    // still the same stretch: no second event
+  s.set('2026-09-28T22:01:00Z'); s.watch.tick();
   assert.equal(s.events.length, 1);
   assert.deepEqual(s.events[0], { edge: 'start', count: 1, chat: true,
     text: 'Away hours started (22:00 to 07:00). worca now answers questions on 1 run.' });
@@ -53,11 +51,11 @@ test('the hours end: a recap of what worca answered in the stretch; chat only wh
 test('a click is never an edge: "I\'m away now", "I\'m here" and Pause change the status without an event', () => {
   const s = setup({ runs: [MARKED] });
   s.watch.tick();
-  s.status.toggle = 'on'; s.set('2026-09-28T22:00:30Z'); s.watch.tick();   // already away: the hours change nothing
+  s.status.toggle = 'on'; s.set('2026-09-28T22:00:30Z'); s.watch.tick();
   s.status.toggle = 'auto'; s.status.hereSince = at('2026-09-28T22:05:00Z'); s.set('2026-09-28T22:05:30Z'); s.watch.tick();
-  s.set('2026-09-29T07:00:30Z'); s.watch.tick();                               // the skipped stretch ends: not an edge
+  s.set('2026-09-29T07:00:30Z'); s.watch.tick();
   assert.deepEqual(s.events, []);
-  s.set('2026-09-29T22:00:30Z'); s.watch.tick();                               // the next stretch applies by itself
+  s.set('2026-09-29T22:00:30Z'); s.watch.tick();
   assert.equal(s.events.at(-1).edge, 'start');
 });
 

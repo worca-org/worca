@@ -1,4 +1,3 @@
-// test/extension-capture-geometry.test.mjs — the area capture's crop math (extension/src/capture-geometry.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeRect, cropPlan, MIN_SIDE, MAX_OUT_SIDE } from '../extension/src/capture-geometry.mjs';

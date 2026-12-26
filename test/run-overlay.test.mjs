@@ -1,5 +1,3 @@
-// test/run-overlay.test.mjs — the ONE check of a run's per-node overlay (src/core/run-overlay.mjs): POST /api/run
-// `overlay.nodes` and propose_run `nodes` both go through it (checkShapeModels + runsOn, agent nodes only).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseRunOverlay, parseOverlayNodes, checkRunOverlay, overlayWorkflowRefusal, overlayStepModels, OVERLAY_ERRORS, OVERLAY_MAX_NODES } from '../src/core/run-overlay.mjs';
@@ -71,10 +69,8 @@ test('an entry with more keys than an overlay entry can name is one short error 
   assert.ok(r.error, 'refused');
   assert.ok(r.error.length < 300, `bounded: ${r.error.length} chars`);
   assert.match(r.error, /^overlay\.nodes\.n_plan takes only model, effort, fanOut, askQuestions, subagentModel, engine$/);
-  // every legal key, once — still fine; one unknown among a few keys keeps its precise message
   assert.equal(parseRunOverlay({ nodes: { n_plan: { model: 'm', effort: 'high', fanOut: true, askQuestions: false, subagentModel: 'auto' } } }).error, undefined);
   assert.match(parseRunOverlay({ nodes: { n_plan: { model: 'm', reason: 'x' } } }).error, /^overlay\.nodes\.n_plan: unknown key "reason"$/);
-  // the proposal's own key set (reason allowed) bounds by ITS size
   const p = parseOverlayNodes({ n_plan: sel }, { what: 'nodes', keys: ['model', 'effort', 'subagentModel', 'reason'] });
   assert.match(p.error, /^nodes\.n_plan takes only model, effort, subagentModel, reason$/);
 });

@@ -1,8 +1,3 @@
-// test/deck-upstream-pin.test.mjs
-// The OpenDeck files under assets/deck-kit/ are a byte-for-byte vendored release,
-// never edited here (a fix goes upstream and returns via `npm run deck:vendor`).
-// UPSTREAM.json pins each one; this fails the moment a local edit or a partial
-// upgrade makes a file disagree with its pin.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
@@ -25,8 +20,6 @@ test('vendored OpenDeck kit and narration files match their UPSTREAM.json pins a
         assert.equal(sha(f), pin.files[f], `${f} was edited locally — fix it upstream, then \`npm run deck:vendor -- --tag v<version>\``);
       }
     } },
-    // The Audio Studio engine is a SECOND vendored set, staged only for the audio step. It must stay
-    // out of deck-kit/ (which is copied flat into every deck and inlined into every export).
     { name: 'the narration set is pinned too, and kept out of the kit folder every deck copies', run: () => {
       assert.deepEqual(Object.keys(pin.narration).sort(), [...VENDORED_NARRATION].sort());
       for (const f of VENDORED_NARRATION) {

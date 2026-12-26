@@ -1,6 +1,3 @@
-// src/shared/review/quality.mjs — review quality per role (#990 slice 6). One run's summary of its role reviews, and the
-// totals over many runs, built only from structured role-record counts (`roleCounts`: the stored counts, else derived
-// from finding statuses). No title, fix, reason, section or summary is ever read. Pure and browser-safe.
 import { roleCounts } from './findings.mjs';
 
 export const REVIEW_STATS_VERSION = 1;
@@ -11,12 +8,10 @@ const LABEL_MAX = 80;
 const TARGETS = ['plan', 'diff'];
 const NUMBERS = ['reviews', 'raised', 'fixed', 'disputed', 'open'];
 const COUNT_KEYS = ['raised', 'fixed', 'disputed', 'open'];
-const targetOf = (round) => (round?.target === 'diff' ? 'diff' : 'plan');   // a round saved without one reads as the plan
+const targetOf = (round) => (round?.target === 'diff' ? 'diff' : 'plan');
 const labelOf = (label, key) => (typeof label === 'string' && label ? label.slice(0, LABEL_MAX) : key);
 const rowKey = (target, role) => `${target}\u0000${role}`;
 
-/** `state.roleReviews` → { v, roles: [{ target, role, label, reviews, raised, fixed, disputed, open }] }, one entry per
- *  (target, role); null when no role record was reviewed. A skipped record (a copy of the last round's) counts nothing. */
 export function runReviewStats(roleReviews) {
   if (!roleReviews || typeof roleReviews !== 'object' || !Array.isArray(roleReviews.rounds)) return null;
   const rows = new Map();
@@ -40,8 +35,6 @@ const validEntry = (e) => !!e && typeof e === 'object' && TARGETS.includes(e.tar
   && typeof e.role === 'string' && e.role.length >= 1 && e.role.length <= KEY_MAX
   && NUMBERS.every((n) => Number.isInteger(e[n]) && e[n] >= 0);
 
-/** Run summaries, newest first → [{ target, role, label, runs, reviews, raised, fixed, disputed, open }], plan rows
- *  before diff rows, then by label. An unknown version or an invalid entry is dropped; at most MAX_ROLE_ROWS rows. */
 export function aggregateReviewQuality(summaries) {
   const rows = new Map();
   for (const s of Array.isArray(summaries) ? summaries : []) {

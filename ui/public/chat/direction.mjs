@@ -1,28 +1,18 @@
-// ui/public/chat/direction.mjs — worca Chat P3 (R10): the composer's "→ <run title>" chip. When the open thread follows
-// a live run (its run links, resolved through the run store), the chip shows in the composer's lead row; toggled on,
-// the placeholder asks for a direction and the next send goes to the run (POST /api/ask/threads/:id/directions)
-// instead of to Ask. The server keeps the direction in the thread (a user row + a notice) and broadcasts both, so
-// nothing is echoed here.
+import { UNREACHABLE_DETAIL } from '../action-errors.mjs';
 import { registerComposerAddon } from './extensions.mjs';
+import { DIRECTION_MAX_CHARS } from '../../../src/shared/run-limits.mjs';
 
 export const DIRECTION_ADDON_ID = 'direction';
 export const DIRECTION_PLACEHOLDER = 'Tell the run what to change. The next step reads it';
-/** src/core/directions.mjs DIRECTION_MAX_CHARS — the browser never imports src/core; test/ui-chat-direction.test.mjs pins the two equal. */
-export const DIRECTION_MAX_CHARS = 4000;
-/** What a direction still reaches: the server refuses done/error/stopped (DIRECTIONS_CLOSED); a paused or
- *  interrupted run reads it when it resumes. */
 const DIRECTABLE = new Set(['starting', 'running', 'pausing', 'paused', 'interrupted']);
 const CLOSED = new Set(['done', 'error', 'stopped', 'failed', 'aborted', 'complete', 'completed']);
 
-/** A thread's run links as [{runId, pipelineId}]. P1 hands add-ons `thread.runLinks` as a stable ARRAY
- *  [{runId, pipelineId, cardId, status, phase}] (never the ask-model Map); anything else reads as no links. */
 export function linksOf(thread) {
   const links = thread && thread.runLinks;
   if (!Array.isArray(links)) return [];
   return links.filter((l) => l && typeof l.runId === 'string' && l.runId).map((l) => ({ runId: l.runId, pipelineId: l.pipelineId || null }));
 }
 
-/** The run the open thread follows that a direction can still reach (newest start wins), as its run-store snapshot. */
 export function followedRun(thread, runStore) {
   if (!runStore || typeof runStore.get !== 'function') return null;
   let best = null;
@@ -41,8 +31,6 @@ export function createDirectionAddon() {
     id: DIRECTION_ADDON_ID,
     mount(leadEl, ctx) {
       const doc = ctx.doc;
-      // One wrapper, in P1's lead row (div.chat-composer-lead) ONLY while a followed run exists: the row hides
-      // itself while :empty, so an idle add-on leaves no blank row in the composer.
       const wrap = doc.createElement('span');
       wrap.className = 'chat-dir';
       const chip = doc.createElement('button');
@@ -64,8 +52,6 @@ export function createDirectionAddon() {
       wrap.append(chip, err);
 
       let on = false, run = null, lastThread = null, sending = false;
-      // Direction mode is armed for ONE chat and ONE run (the pipeline, so a resume's new runId keeps it): another chat,
-      // or a newer run in this chat, never inherits the switch — a direction cannot be taken back.
       let armed = null;
       const tidOf = () => (lastThread && lastThread.id) || (typeof ctx.threadId === 'function' ? ctx.threadId() : null);
       const sameTarget = (r) => !!armed && armed.tid === tidOf()
@@ -117,7 +103,6 @@ export function createDirectionAddon() {
           const tid = typeof ctx.threadId === 'function' ? ctx.threadId() : null;
           if (!tid) return false;
           if (body.length > DIRECTION_MAX_CHARS) { showErr(`A direction can be at most ${DIRECTION_MAX_CHARS} characters`); return 'keep'; }
-          // A direction is text only: attached files would stay behind and go out with the next chat message instead.
           if (typeof ctx.attachedFiles === 'function' && ctx.attachedFiles() > 0) {
             showErr('A direction is text only: remove the attached files, or turn the direction off to send them to the chat');
             return 'keep';
@@ -139,12 +124,11 @@ export function createDirectionAddon() {
               return true;
             }
             let msg = `HTTP ${res ? res.status : 0}`;
-            try { const j = await res.json(); if (j && typeof j.error === 'string' && j.error) msg = j.error; } catch { /* not JSON */ }
+            try { const j = await res.json(); if (j && typeof j.error === 'string' && j.error) msg = j.error; } catch {}
             showErr(`Not sent: ${msg}`);
             return 'keep';
           } catch {
-            // A dropped connection: the chip's own words, never the browser's TypeError ("Failed to fetch", "Load failed").
-            showErr('Not sent: network error');
+            showErr(`It may not have been sent: ${UNREACHABLE_DETAIL}`);
             return 'keep';
           } finally {
             sending = false;
@@ -161,7 +145,6 @@ export function createDirectionAddon() {
   };
 }
 
-/** Register the "→ run" add-on (CONTRACT §2). app.js calls this BEFORE createAskPanel. */
 export function registerDirectionAddon() {
   const addon = createDirectionAddon();
   registerComposerAddon(addon);

@@ -1,4 +1,3 @@
-// test/ui-auto-build.test.mjs — the workflow card's build choreography (mockup §B + §F motion), on fake timers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -16,7 +15,6 @@ function fakeWin({ reduced = false } = {}) {
       clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].fn = null; },
       matchMedia: (q) => ({ matches: reduced && /reduce/.test(q) }),
     },
-    /** run every timer due at or before `t` ms (ms are relative to schedule time — the module never chains timers, so this is exact) */
     run: (t) => { for (const x of timers) if (x.fn && x.ms <= t && x.at == null) { x.at = t; const f = x.fn; x.fn = null; f(); } },
     timers,
   };

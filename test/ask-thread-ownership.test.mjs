@@ -1,7 +1,3 @@
-// test/ask-thread-ownership.test.mjs — 1.4: under the agent pool every person's agent is in worca-share, which could
-// write all of ask/. A chat's own folder now belongs to its owner's pool group (store.mjs claimThreadDir), ask/ is
-// sticky, and the memory mount every chat loads (ask/memory) is never group-writable, so one person's agent cannot
-// edit what another person's chat loads.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -11,7 +7,7 @@ import { worcaHome } from '../src/core/projects.mjs';
 import { askRoot, claimThreadDir, createThread } from '../src/core/ask/store.mjs';
 import { defaultMemoryDeps, refreshAskMemoryMount } from '../src/core/ask/memory-deps.mjs';
 import { defaultToolDeps } from '../src/core/ask/tool-deps.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { withBillTo } from '../src/core/billing.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -57,7 +53,7 @@ test('1.4: a chat folder an agent planted (a link) is refused, and what it point
 });
 
 test('1.4: the Ask memory mount is never group-writable: new files and folders, and ones left writable before', POSIX, async () => {
-  const prevMask = process.umask(0o007);           // the server's umask under isolation (docker/entrypoint.sh)
+  const prevMask = process.umask(0o007);
   try {
     const th = createThread();
     const tools = createAskTools({ ...defaultToolDeps({ threadId: th.id }), ...defaultMemoryDeps({ threadId: th.id }) });

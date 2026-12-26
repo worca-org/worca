@@ -1,16 +1,11 @@
-// src/core/ask/away-proposal.mjs — propose_away_mode_change: validate a stored-settings change and build its
-// confirm card (wording §3.7). Never writes; away-deps.mjs applyAwayChange does, behind the card's Apply.
 import { validateNightPatch, resolveNightConfig, NIGHT_FIELDS } from '../night/config.mjs';
 import { describeChange } from '../../shared/away-mode/describe.mjs';
 import { FIELD_LABELS, WHICH_RUNS_OPTIONS, METHOD_OPTIONS, CRITERIA_LABELS, DECIDER_WORDS, kindLabel } from '../../shared/away-mode/labels.mjs';
+import { cardEventPrompt, cardNoticeText } from './card-event-text.mjs';
+import { isObj } from '../../shared/is.mjs';
 
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const without = (o, keys) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => !keys.includes(k)));
-// eslint-disable-next-line no-control-regex
-const BREAKS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
-const clip = (v, n) => String(v ?? '').replace(BREAKS_RE, ' ').slice(0, n);
 
-/** One stored value in the user's words (the card's "Changed:" lines). */
 export function fmtAwayValue(field, v) {
   switch (field) {
     case 'enabled': return WHICH_RUNS_OPTIONS.find((o) => o.value === (v === true)).label;
@@ -28,10 +23,6 @@ export function fmtAwayValue(field, v) {
   }
 }
 
-/**
- * @param {{layers:(dir:string|null)=>{project,user,team}, projectOf:(key:string)=>object|null|Promise<object|null>,
- *   toggle:()=>string, now:()=>number}} readers
- */
 export function createAwayChangeValidator({ layers, projectOf, toggle, now }) {
   return async function validateAwayChange(input = {}) {
     const errors = [];
@@ -68,20 +59,12 @@ export function createAwayChangeValidator({ layers, projectOf, toggle, now }) {
   };
 }
 
-const eventText = (s, n) => clip(s, n).replace(/"/g, "'").replace(/\[(\/?)worca context\]/gi, '($1worca context)');
-
-/** `[worca event] …` — the synthetic turn's prompt after the user acted on an Away mode card. */
-export function awayEventPrompt({ cardId, state, card = {}, result = null }) {
-  const summary = eventText(card.summary, 160);
-  if (state === 'declined') return `[worca event] away card ${cardId} declined; "${summary}"`;
-  if (state === 'failed') return `[worca event] away card ${cardId} failed: ${eventText(result?.error || 'unknown error', 200)}; "${summary}"`;
-  return `[worca event] away card ${cardId} applied; "${summary}"${result?.detail ? `; ${eventText(result.detail, 300)}` : ''}`;
+export function pin(input, pinnedScope) {
+  const inp = isObj(input) ? input : {};
+  const named = typeof inp.projectKey === 'string' && inp.projectKey.trim();
+  return inp.level === 'project' && !named && pinnedScope?.projectKey ? { ...inp, projectKey: pinnedScope.projectKey } : inp;
 }
 
-/** The user-row notice above the event turn. */
-export function awayNoticeText({ state, card = {}, result = null }) {
-  const s = clip(card.summary, 120);
-  if (state === 'declined') return `Declined: ${s}`;
-  if (state === 'failed') return `Could not apply (${s}): ${clip(result?.error || 'unknown error', 200)}`;
-  return `Applied: ${s}${result?.detail ? ` · ${clip(result.detail, 200)}` : ''}`;
-}
+export const awayEventPrompt = (answer) => cardEventPrompt('away', answer, { summary: 160, error: 200, detail: 300 });
+
+export const awayNoticeText = (answer) => cardNoticeText(answer, { summary: 120 });

@@ -1,17 +1,12 @@
-// test/ui-registry.test.mjs — the registry (tools/kit/registry.mjs) describes the library in both directions: every class
-// it names has a rule in its owner file, and every class or id in a design-system/*.css file is one it names (a library
-// class, a state or a guest), so moving a feature look into the library folder cannot hide it. Its examples parse
-// and use only styled classes; its audit selectors and exceptions are the button audit's lists (tools/button-audit.mjs);
-// every guide heading under "Components" is a component or a pattern. Node only, plus jsdom to parse the examples.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { COMPONENTS, PATTERNS, CONTROL_EXCEPTIONS } from '../tools/kit/registry.mjs';
 import { libraryClasses } from '../tools/kit/describe.mjs';
-import { cssRules } from '../tools/kit/css-rules.mjs';
+import { cssRules, styleRules } from './helpers/css-rules.mjs';
 import { BUTTON_SPEC, STRAY_SPEC } from '../tools/button-audit.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -20,7 +15,6 @@ const read = (rel) => readFileSync(join(UP, rel), 'utf8');
 const KINDS = ['control', 'field', 'chip', 'surface', 'text', 'mark'];
 const GROUPS = ['variants', 'sizes', 'shapes', 'tones'];
 
-/** Class and id names a selector names, outside attribute brackets (`[class*="chip"]` names none). */
 function names(selector) {
   const s = selector.replace(/\[[^\]]*\]/g, ' ');
   return { classes: [...s.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)].map((m) => m[1]), ids: [...s.matchAll(/#([_a-zA-Z][\w-]*)/g)].map((m) => m[1]) };
@@ -40,7 +34,6 @@ const guestNames = new Set(COMPONENTS.flatMap((c) => c.guests.map((g) => g.class
 const hookNames = new Set(COMPONENTS.flatMap((c) => c.hooks));
 const designFiles = readdirSync(join(UP, 'design-system')).filter((f) => f.endsWith('.css')).map((f) => `design-system/${f}`);
 
-/** The library class set of the registry's first step. It may grow; a class leaves it only when it left the CSS. */
 const STEP1_CLASSES = [
   'amber', 'badge', 'blue', 'btn', 'btn-accent', 'btn-block', 'btn-danger', 'btn-ic', 'btn-icon', 'btn-lg',
   'btn-pill', 'btn-primary', 'btn-quiet', 'btn-sm', 'btn-soft', 'btn-spin',
@@ -61,7 +54,6 @@ const STEP1_CLASSES = [
   'tsearch-kbd', 'tt', 'violet', 'waiting', 'warn',
 ];
 
-// ---- shape -------------------------------------------------------------------------------------------------------
 test('registry: plain data, JSON-safe, frozen, no imports, under the size cap', () => {
   assert.ok(Object.isFrozen(COMPONENTS) && Object.isFrozen(PATTERNS) && Object.isFrozen(CONTROL_EXCEPTIONS));
   assert.deepEqual(JSON.parse(JSON.stringify(COMPONENTS)), COMPONENTS);
@@ -112,7 +104,6 @@ test('registry: a class belongs to one component (the first to name it owns it, 
   }
 });
 
-// ---- both directions ---------------------------------------------------------------------------------------------
 test('every registered class has a rule in one of its component\'s css files', () => {
   const sheets = new Map(COMPONENTS.flatMap((c) => c.css).map((f) => [f, used(f)]));
   const missing = [];
@@ -158,7 +149,6 @@ test('a library class leaves the registry only when it left the CSS (the class s
   assert.deepEqual(lost, [], 'these classes are still in the CSS but no longer in the registry');
 });
 
-// ---- guide -------------------------------------------------------------------------------------------------------
 test('every ### heading under the guide\'s Components is a component name or a pattern', () => {
   const guide = readFileSync(join(ROOT, 'docs/design-system.md'), 'utf8');
   const section = guide.split(/^## Components\s*$/m)[1]?.split(/^## /m)[0];
@@ -172,7 +162,6 @@ test('every ### heading under the guide\'s Components is a component name or a p
   assert.equal(new Set(PATTERNS.map((p) => p.heading)).size, PATTERNS.length);
 });
 
-// ---- examples and builders ---------------------------------------------------------------------------------------
 const render = (c) => (c.example ? [{ name: 'example', html: c.example.replace('{class}', c.base[0]).replace('{attrs}', '').replace('{label}', 'Label').replace(/\{icon:[\w-]+\}/g, '') }] : [])
   .concat(c.examples ?? []);
 
@@ -198,11 +187,10 @@ test('examples parse and use only styled classes (a library class, a state, a gu
   }
 });
 
-test('a builder is a real export of its file', () => {
+test('a builder is a real export of its file', async () => {
   for (const c of COMPONENTS.filter((x) => x.builder)) {
-    const path = join(UP, c.builder.file);
-    assert.ok(existsSync(path) && statSync(path).isFile(), `${c.id}: ${c.builder.file} exists`);
-    assert.match(readFileSync(path, 'utf8'), new RegExp(`^export (?:async )?(?:function|const) ${c.builder.export}\\b`, 'm'), `${c.id}: ${c.builder.file} exports ${c.builder.export}`);
+    const module = await import(pathToFileURL(join(UP, c.builder.file)).href);
+    assert.equal(typeof module[c.builder.export], 'function', `${c.id}: ${c.builder.file} exports ${c.builder.export}`);
   }
   assert.ok(COMPONENTS.filter((x) => x.builder).length >= 5, 'the existing builders are registered');
 });
@@ -215,7 +203,6 @@ test('the button\'s sizes carry the numbers the button audit checks', () => {
   }
 });
 
-// ---- audit selectors and exceptions ------------------------------------------------------------------------------
 test('CONTROL_EXCEPTIONS: every entry has a reason and a verdict, and none repeats', () => {
   assert.ok(CONTROL_EXCEPTIONS.length > 0);
   assert.equal(new Set(CONTROL_EXCEPTIONS.map((e) => e.selector)).size, CONTROL_EXCEPTIONS.length, 'a selector is listed once');
@@ -234,8 +221,6 @@ test('the components\' audit selectors and CONTROL_EXCEPTIONS are exactly the bu
   for (const key of ['controls', 'stray']) assert.equal(new Set(fromRegistry(key)).size, fromRegistry(key).length, `${key}: no selector twice`);
 });
 
-// Two selectors that BUTTON_SPEC.controls (tools/button-audit.mjs) lists although no file in ui/public names them; the
-// 'Chat › Plans row' case in test/button-audit.test.mjs still pins them, so they stay until that case goes.
 const STALE_IN_AUDIT = new Set(['button.chat-home-plan-open', '.plan-persp-edit']);
 
 test('an exception is not stale: each class it names is still in ui/public (but the audit\'s two known stale ones)', () => {
@@ -249,15 +234,12 @@ test('an exception is not stale: each class it names is still in ui/public (but 
   for (const s of STALE_IN_AUDIT) assert.ok(CONTROL_EXCEPTIONS.some((e) => e.selector === s), `${s} is gone from the registry: drop it from STALE_IN_AUDIT`);
 });
 
-// ---- badge tones (Step 4.3) --------------------------------------------------------------------------------------
-// Eight tones, the state names as aliases of them, and `.is-strong` for the -ink-strong text. No tone changed colour:
-// every alias draws its tone's fill and ink, and `.badge.violet` still draws the slate pair (the guide records it).
 const BADGE_TONES = { grey: 'field/ink-2', slate: 'slate-bg/slate-ink', green: 'green-bg/green-ink', amber: 'amber-bg/amber-ink',
   red: 'red-bg/red-ink', blue: 'blue-bg/blue-ink', peach: 'peach-bg/peach-ink', violet: 'slate-bg/slate-ink' };
 const BADGE_ALIASES = { done: 'green', running: 'peach', error: 'red', stopped: 'red', waiting: 'amber', paused: 'amber' };
 const badgeDraw = (cls) => {
-  const hit = cssRules(read('design-system/badges.css')).filter((r) => r.sel.split(',').map((s) => s.trim()).includes(`.badge.${cls}`));
-  assert.equal(hit.length, 1, `.badge.${cls} has one rule in badges.css`);
+  const hit = styleRules().filter((r) => r.sel.split(',').map((s) => s.trim()).includes(`.badge.${cls}`));
+  assert.equal(hit.length, 1, `.badge.${cls} has one rule in the sheet`);
   const bg = /background:var\(--([\w-]+)\)/.exec(hit[0].body)?.[1]; const ink = /(?:^|;)color:var\(--([\w-]+)\)/.exec(hit[0].body)?.[1];
   return `${bg}/${ink}`;
 };
@@ -276,7 +258,7 @@ test('badge tones: the eight tones and the state aliases are registered, each dr
 
 test('badge tones: .is-strong takes the -ink-strong shade of each tone, and is a registered state', () => {
   assert.ok(component('badge').states.some((s) => s.class === 'is-strong'), '.is-strong is a badge state');
-  const rules = cssRules(read('design-system/badges.css')).filter((r) => r.sel.includes('.is-strong'));
+  const rules = styleRules().filter((r) => r.sel.includes('.is-strong'));
   const text = rules.map((r) => `${r.sel}{${r.body}}`).join('\n');
   for (const t of ['green', 'amber', 'red', 'blue', 'peach', 'slate']) {
     assert.match(text, new RegExp(`\\.badge\\.${t}\\.is-strong[^{]*\\{[^}]*color:var\\(--${t}-ink-strong\\)`), `.badge.${t}.is-strong`);

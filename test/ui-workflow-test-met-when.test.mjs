@@ -1,5 +1,3 @@
-// test/ui-workflow-test-met-when.test.mjs — workflow tests 3b, Task 14 (U4, D82; boards 43–44 and their polish, items 7–13):
-// "Met when" on the command check in the check dialog, and the rows such a check makes in one example side by side.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -31,14 +29,12 @@ test('U4, board 43: Met when, under the command; "It passes" by default and not 
   assert.equal(fs.querySelector('legend').textContent, 'Met when');
   assert.deepEqual(texts(fs, '.wft-rad'), ['It passes · the command ends without an error',
     'It breaks nothing that passed before · Worca runs it once on the start point first and compares']);
-  // Each radio's title and sub-line are its label.
   for (const l of fs.querySelectorAll('.wft-rad')) { assert.equal(l.tagName, 'LABEL'); assert.ok(l.querySelector('input[type="radio"]')); }
   assert.deepEqual(texts(fs, '.wft-rad-sub'), [' · the command ends without an error', ' · Worca runs it once on the start point first and compares']);
   assert.equal(fs.querySelector('input[value="passes"]').checked, true);
   const hint = doc.querySelector('.wft-ck-metwhen-hint');
   assert.equal(hint.textContent, HINT, 'polish 8');
   assert.equal(fs.getAttribute('aria-describedby'), hint.id, 'the hint describes the choice');
-  // Board 43's order: the command, its time limit, Met when and its hint, then the preview.
   const fields = doc.querySelector('.wft-ck-fields');
   assert.deepEqual([...fields.children].map((n) => n.className), ['field', 'field', 'wft-ck-metwhen-wrap']);
   assert.equal(fields.querySelector('.field .hint').textContent, COMMAND_HINT);
@@ -69,7 +65,6 @@ test('U4, board 43: an edited check keeps its choice; "Edit the automatic check"
   click(byText(edit.doc, '.mk-dialog button', 'Save check'));
   await tick();
   assert.deepEqual(edit.saved, [{ id: 'c_1', kind: 'command', cmd: 'npm test', timeoutMin: 10, metWhen: 'breaks-nothing' }]);
-  // Back to "It passes": the default is not stored.
   const back = dialog({ id: 'c_1', kind: 'command', cmd: 'npm test', timeoutMin: 10, metWhen: 'breaks-nothing' });
   const p = back.doc.querySelector('.wft-ck-metwhen input[value="passes"]');
   p.checked = true;
@@ -78,7 +73,6 @@ test('U4, board 43: an edited check keeps its choice; "Edit the automatic check"
   click(byText(back.doc, '.mk-dialog button', 'Save check'));
   await tick();
   assert.deepEqual(back.saved, [{ id: 'c_1', kind: 'command', cmd: 'npm test', timeoutMin: 10 }]);
-  // Another kind has no "Met when".
   const other = dialog();
   const k = other.doc.querySelector('#wft-ck-kind');
   k.value = 'max-files';
@@ -108,7 +102,7 @@ test('U4, board 44: the row reads the choice; met with an error: green dot, its 
     cmdCheck({ met: false, value: '211 passed, 2 failed', metWhy: { why: 'broke', n: 1 } }));
   const row = rowOf(root);
   assert.deepEqual(texts(row.firstChild, '.code'), ['npm test']);
-  assert.deepEqual(texts(row, '.wft-res'), ['212 passed, 1 failed · met', '211 passed, 2 failed · not met']);   // final review UI 7: hidden words
+  assert.deepEqual(texts(row, '.wft-res'), ['212 passed, 1 failed · met', '211 passed, 2 failed · not met']);
   const [ca, cb] = row.querySelectorAll('.wft-res');
   assert.ok(!ca.classList.contains('is-bad'), 'met: not red, though a test fails');
   assert.ok(ca.querySelector('.wft-dot.ok'), 'met: the green dot');
@@ -119,7 +113,6 @@ test('U4, board 44: the row reads the choice; met with an error: green dot, its 
   assert.equal(row.querySelectorAll('.wft-why-cmd').length, 1, 'met: never the red box');
   assert.equal(row.querySelector('.wft-why-cmd .wft-why-col').textContent, 'Not met for v3 draft: it broke 1 test that passed before.');
   assert.equal(row.querySelector('.wft-why-cmd button').textContent, 'See the command output');
-  // The note sits where the red box would, before the "Before the change" blocks (none here).
   assert.deepEqual([...row.children].slice(-2).map((n) => n.className), ['wft-met-note', 'wft-why-cmd']);
 });
 
@@ -143,7 +136,6 @@ test('U4: not met although the command passed (a test skipped, gone, fewer passi
     [{ why: 'more-skipped', before: 0, after: 1 }, 'Not met for v3 draft: more tests are skipped now: 0 before, 1 now.'],
   ];
   for (const [metWhy, words] of cases) {
-    // A command that passed has no output kept: the red box still says why, without "See the command output".
     const root = side(cmdCheck({ met: true, value: '213 passed' }), cmdCheck({ met: false, value: '212 passed', output: undefined, metWhy }));
     const row = rowOf(root);
     const cb = row.querySelectorAll('.wft-res')[1];
@@ -162,7 +154,6 @@ test('U4, board 44: "cannot tell" with no output and a time limit hit still say 
     'Not met for v3 draft: the command ended with an error, and Worca could not read which tests failed, so it cannot tell whether the change broke something.');
   const t = side(cmdCheck({ met: true, value: '213 passed' }), cmdCheck({ met: false, value: 'Stopped', timedOut: true, metWhy: { why: 'timed-out' } }));
   assert.equal(rowOf(t).querySelector('.wft-why-cmd .wft-why-col').textContent, 'Not met for v3 draft: the command ran longer than its time limit and was stopped.');
-  // A runner that threw never ran the command (a Worca problem): no reason to give, as in 3a.
   const w = side(cmdCheck({ met: true, value: '213 passed' }), cmdCheck({ met: false, value: 'Ended with an error', output: undefined, worcaProblem: true,
     error: 'spawn failed', metWhy: { why: 'no-before' } }));
   assert.equal(rowOf(w).querySelector('.wft-why-cmd'), null);
@@ -191,8 +182,6 @@ test('U4 styles: the Met when block and the neutral note are in workflow-tests.c
   assert.match(css, /\.wft-met-note\{[^}]*grid-column:1 \/ -1[^}]*background:var\(--field\)/);
 });
 
-// Final review M3: the failing tests were read (board 36's "Failed:" line names them), only the pass counts were not: the
-// sentence above that line must not say Worca could not read which tests failed.
 test('M3: failing names read but no pass counts: its own true sentence above the Failed line', () => {
   const words = ' Worca read which tests failed, but not how many passed, so it cannot tell whether the change broke something.';
   assert.equal(metWhyText({ why: 'no-counts' }), words);
@@ -204,14 +193,12 @@ test('M3: failing names read but no pass counts: its own true sentence above the
   assert.match(row.textContent, /Failed: test_x\.py/);
 });
 
-// Final review UI 7: in "What was checked", met or not met is never shown by colour alone: each cell says it in hidden words.
 test('UI 7: every checked cell says met or not met in words a screen reader reads (the dot is hidden, red is colour)', () => {
   const root = side(cmdCheck({ met: true, value: '212 passed, 1 failed', metWhy: { why: 'nothing-broke' } }),
     cmdCheck({ met: false, value: '211 passed, 2 failed', metWhy: { why: 'broke', n: 1 } }));
   const [ca, cb] = rowOf(root).querySelectorAll('.wft-res');
   assert.deepEqual([ca.querySelector('.sr-only').textContent, cb.querySelector('.sr-only').textContent], [' · met', ' · not met']);
   assert.deepEqual([ca.textContent, cb.textContent], ['212 passed, 1 failed · met', '211 passed, 2 failed · not met']);
-  // A value that already says it ("Met", "Not met") needs no second word.
   const said = side(cmdCheck({ met: true, value: 'Met' }), cmdCheck({ met: false, value: 'Not met' }));
   const cells = [...rowOf(said).querySelectorAll('.wft-res')];
   assert.deepEqual(cells.map((c) => [c.textContent, c.querySelector('.sr-only')]), [['Met', null], ['Not met', null]]);

@@ -75,7 +75,8 @@ extracts facts and does all the matching; agents fill the gaps code leaves and c
 - A scan changes no member: it never creates a repository and never commits. A Git member must be
   the top folder of its own git repository and have a commit; a scan or re-scan with any other
   Git member (a folder inside a monorepo, a repository with no commit) is refused and names it: add
-  the repository root instead, or make that folder its own repository with a commit. A Folder
+  the repository root instead, or make that folder its own repository with a commit. When git gives
+  no answer in time, the refusal says that instead. A Folder
   member (a registered Folder project, or any member when git is not installed) is scanned on a
   copy that the scan drops when it ends; it gets no graph and no origin alias. Members are
   registered projects, or git repositories while git is installed.
@@ -187,7 +188,8 @@ yet come in through **Add…** or the box under it; paste paths, one per line, t
   starting with `#` are skipped. Use full paths.
 - What it finds lands in a review list: **new** (registered as a project when you scan),
   **already a project** (that project is used), or why it cannot join; it does not exist, is not
-  in a git repository, has no commit yet, or is a git submodule (not supported yet). New and
+  in a git repository, has no commit yet, is a git submodule (not supported yet), or git did not
+  answer about it within 15 seconds (add it again). New and
   existing rows start ticked, up to the 40-project limit; untick what you do not want.
 - **Scan interconnections** registers the ticked new rows as projects first, named after the
   `.code-workspace` entry or the folder; a name already taken gets its parent folder's name in
@@ -222,7 +224,9 @@ started with.
 - **Adding** members starts a full Workspace scan run of the new set (graphs, map and description,
   saved when it ends done). **Removing** one re-scans as you choose (below). The Projects card
   follows the run, a paused one you resume included, and shows how it ended until you next leave
-  the page. A newer member change stops the automatic re-scan an earlier one started. A scan you
+  the page. A newer member change stops the automatic re-scan an earlier one started, even one that
+  is still starting. Member changes, a re-scan you start and a delete of the same workspace run one
+  after the other. A scan you
   started yourself (paused ones included); or any other active run of the workspace, including one
   the CLI or another UI runs; blocks a member change until it ends (409); a crashed run's record
   blocks nothing. The scan launch guard follows each workspace's current members, not its id: a

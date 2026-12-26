@@ -1,16 +1,3 @@
-// src/core/agent-gen.mjs
-// The agent-creation wizard's builder engine. An AgentGen is an EventEmitter the
-// server wires onto the WS bus (an off-pipeline generator):
-//   agentgen-progress { genId, phase, message }                       (many)
-//   agentgen-done     { genId, draft: { meta, markdown } }            (terminal)
-//   agentgen-error    { genId, message }                              (terminal)
-// run() NEVER throws. The draft is NOT saved — saving is the wizard's explicit
-// POST /api/agents. Mode A (no userMarkdown): one runClaude writes BOTH the .md
-// body and the meta JSON draft. Mode B (userMarkdown given): the body is the
-// user's verbatim; the LLM writes ONLY the meta JSON, inferred from the body +
-// the neighbors' typed input/output PORTS. Files are read back as authoritative
-// (the off-pipeline generator pattern) then normalized via normalizeMeta.
-
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -24,29 +11,19 @@ import { resolveModelEnv } from './config.mjs';
 import { normalizeMeta } from './agent-registry.mjs';
 import { validateMetaV2 } from '../shared/graph/agent-meta.mjs';
 import { coerceDraftIcon } from '../shared/graph/agent-icon.mjs';
+import { abortError, isAbort } from './async-util.mjs';
 
 const SYSTEM_PROMPT =
   'You are an expert at writing agent system prompts and machine-readable agent metadata ' +
   'for worca, a deterministic multi-agent pipeline. Write files exactly where asked. ' +
   'Metadata must be a single valid JSON object.';
 
-// The runner _runClaude calls. Swappable so a test sees exactly what the one claude call gets
-// (mirrors pr-description.mjs#_testing).
 let runClaudeImpl = runClaude;
 export const _testing = {
   setRunClaude(fn) { runClaudeImpl = typeof fn === 'function' ? fn : runClaude; },
   reset() { runClaudeImpl = runClaude; },
 };
 
-/**
- * Which model (and effort) Generate runs on: the stored Settings pair (settings.mjs#agentGenModel)
- * while the catalog still carries its model, else nothing — the CLI's default model, as before the
- * setting existed. An effort the model does not offer is dropped. `stale` names a stored id the
- * catalog no longer carries.
- * @param {{model:string|null, effort:string|null}} stored
- * @param {Array<{id:string, efforts?:string[]}>} models the effective catalog (listModels)
- * @returns {{model:string|null, effort:string|null, source:'settings'|'default', stale:string|null}}
- */
 export function resolveAgentGenModel(stored, models) {
   const model = stored && typeof stored.model === 'string' ? stored.model.trim() : '';
   if (!model) return { model: null, effort: null, source: 'default', stale: null };
@@ -88,7 +65,7 @@ class AgentGen extends EventEmitter {
   stop() {
     if (this.status === 'done' || this.status === 'stopped' || this.status === 'error') return;
     this.status = 'stopped';
-    try { this.abort.abort(); } catch { /* ignore */ }
+    try { this.abort.abort(); } catch {}
   }
 
   async run() {
@@ -100,19 +77,13 @@ class AgentGen extends EventEmitter {
       this._setPhase('draft', metaOnly
         ? `inferring metadata for "${this.name}" from your markdown…`
         : `drafting agent + metadata for "${this.name}"…`);
-      if (metaOnly) await writeFile(this.mdPath, this.userMarkdown, 'utf8'); // the LLM reads it
+      if (metaOnly) await writeFile(this.mdPath, this.userMarkdown, 'utf8');
       await this._runClaude(metaOnly);
       this._checkAbort();
       this._setPhase('finalize', 'validating the draft…');
-      // Authoritative read-back (the off-pipeline generator pattern).
       const markdown = metaOnly ? this.userMarkdown : await readFile(this.mdPath, 'utf8');
-      // The model's icon is coerced, never refused (nobody picked it): bare path data or an
-      // <svg> wrapper becomes a clean fragment or no icon, and an image is never its to author.
       const rawMeta = coerceDraftIcon(JSON.parse(await readFile(this.metaPath, 'utf8')));
       if (!Number.isFinite(Number(rawMeta?.order))) rawMeta.order = 99;
-      // The SAME gate the store applies on save: a draft that breaks a port rule
-      // must fail here, naming every rule, instead of 400-ing after the user has
-      // reviewed it on Step 3.
       const { errors } = validateMetaV2(rawMeta);
       if (errors.length) throw new Error(`the generator produced invalid metadata: ${errors.join('; ')}`);
       const meta = normalizeMeta(rawMeta);
@@ -137,13 +108,10 @@ class AgentGen extends EventEmitter {
     }
   }
 
-  /** The stored project profile as a prompt block; '' when there is no project or no profile. The profile was written
-   *  by an agent, so it is redacted like any text the model reads and fenced as quoted data it must not follow; a fence
-   *  tag inside the data is escaped so the data can never close the fence. */
   _profileBlock() {
     if (!this.projectKey) return '';
     let summary = '';
-    try { summary = profileSummary(readProjectProfile(this.projectKey)); } catch { /* an unreadable profile is no profile */ }
+    try { summary = profileSummary(readProjectProfile(this.projectKey)); } catch {}
     summary = redactAskText(summary).trim();
     if (!summary) return '';
     return (
@@ -171,7 +139,6 @@ class AgentGen extends EventEmitter {
     );
   }
 
-  /** The single claude call (seam: tests replace it to pin the read-back gate). */
   async _runClaude(metaOnly) {
     await runClaudeImpl({
       cwd: this.scratchDir,
@@ -181,7 +148,7 @@ class AgentGen extends EventEmitter {
       permissionMode: this.claude.permissionMode || 'acceptEdits',
       model: this.claude.model,
       effort: this.claude.effort,
-      modelEnv: resolveModelEnv(this.claude.model), // catalog routing env (design §4.8)
+      modelEnv: resolveModelEnv(this.claude.model),
       bin: this.claude.bin,
       mock: this.claude.mock,
       signal: this.abort.signal,
@@ -242,6 +209,8 @@ class AgentGen extends EventEmitter {
       `1. The agent's system-prompt markdown (role, inputs, outputs, method, output contract) to: ${this.mdPath}\n` +
       '   Document every port under a `## Ports` heading (one bullet per port id, what it carries); ' +
       'never hardcode filenames — the engine binds every port to an absolute path in the task prompt.\n' +
+      '   Worca tells an agent with sideEffect "code" to write no code comments unless asked. Only when comments or ' +
+      'docstrings are its job, give the markdown a `## Code comments` section with its own rule, which replaces that.\n' +
       `2. ${this._metaSchemaBlock()}` +
       'Announce progress with lines starting `DRAFTING `.\n\n' +
       `MOCK_ROLE: agent-gen\nMOCK_OUT: ${this.mdPath}\nMOCK_JSON: ${this.metaPath}\nMOCK_BASE: ${this.name}\n`
@@ -283,17 +252,7 @@ class AgentGen extends EventEmitter {
 
   _checkAbort() {
     if (this.abort.signal.aborted || this.status === 'stopped') {
-      const err = new Error('stopped');
-      err.name = 'AbortError';
-      throw err;
+      throw abortError('stopped');
     }
   }
-}
-
-function isAbort(err) {
-  // NAME only, matching orchestrator.isAbort (kept local: importing it would
-  // create an import cycle). _checkAbort stamps name='AbortError'; a message
-  // sniff also matched real failures mentioning "aborted"/"stopped" and would
-  // end agent generation silently.
-  return !!err && err.name === 'AbortError';
 }

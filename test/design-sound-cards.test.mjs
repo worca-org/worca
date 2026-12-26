@@ -1,8 +1,3 @@
-// test/design-sound-cards.test.mjs — Design sound P3 Task C1: the two sound cards on the server. Card 1 asks for sound
-// and the key, card 2 for the voice and the music; answering one starts no chat model turn. The key never reaches a
-// stored block or an answer, a card closed during a call answers 409, and the brief kept on card 1 starts the round.
-// Designs live in the real store; the card blocks in an in-memory thread whose flipCard merges `card` shallowly, as
-// the ask store's updateCardBlock does for a design-sound card.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -12,11 +7,10 @@ import { createDesign, getDesign, updateDesign } from '../src/core/design/store.
 
 useTempHome(after, 'worca-sound-cards-');
 
-const VOICES = await realListVoices({ mock: true });   // Ana, Ben, Cleo, Dan, Eva, Finn (mock-voice-1 … 6)
+const VOICES = await realListVoices({ mock: true });
 const BRIEF = { kind: 'design-start', brief: 'A film about a pottery studio' };
 const TID = 'ask_00000001';
 
-/** A chat thread in memory: its card blocks in order, flipped as the ask store flips them. */
 function memoryThread() {
   const cards = [];
   return {
@@ -34,7 +28,6 @@ function memoryThread() {
   };
 }
 
-/** A video design, its in-memory thread and sound cards over recorded fakes; `over` replaces any dep. */
 function rig(over = {}) {
   const d = createDesign({ kind: 'video', title: 'Pottery' }, { by: 'local' });
   const thread = memoryThread();
@@ -56,7 +49,6 @@ function rig(over = {}) {
   return { d, thread, seen, state, cards, deps };
 }
 
-/** Card 1 for `d`, stored in the thread with the brief (as apply's posted(false) stores it). */
 function ask(r, pending = BRIEF) {
   const block = r.cards.askBlock({ design: r.d, pending });
   r.thread.appendCardRow(TID, block);
@@ -102,7 +94,6 @@ test('B2 Yes with a typed key: the trimmed key lists the voices and is saved onc
   assert.deepEqual(r.seen.started, []);
   assert.equal(JSON.stringify(r.thread.cards).includes('sk_typed'), false);
   assert.equal(JSON.stringify(res).includes('sk_typed'), false);
-  // The saved key on a later card: no key typed, none sent.
   const s = rig();
   s.state.configured = true;
   assert.equal((await answer(s, ask(s), { sound: 'yes', apiKey: '••••••6789' })).status, 200);
@@ -155,7 +146,6 @@ test('B4: a card closed while the key is checked or saved answers 409, and no ca
   closeNow = () => r.thread.flipCard(TID, c.id, { state: 'closed' });
   assert.deepEqual(await answer(r, c, { sound: 'yes', apiKey: 'sk_x' }), { status: 409, error: 'card is closed' });
   assert.deepEqual([r.seen.saved, r.thread.cards.length], [[], 1]);
-  // B4b: closed while the key is saved; the checked key stays saved.
   let close2;
   const s = rig({ saveKey: async (k) => { s.seen.saved.push(k); close2(); } });
   const c2 = ask(s);
@@ -181,7 +171,6 @@ test('B5 pick: each bad answer is a 422 on its field; a good one stores the soun
   assert.deepEqual(r.seen.started, [[BRIEF, { threadId: TID, by: 'local' }]]);
   assert.deepEqual(await pick({ voiceId: 'mock-voice-1', music: { kind: 'calm' } }), { status: 409, error: 'card is answered' });
   assert.equal(r.seen.started.length, 1);
-  // A name past 80 characters with a line break is folded to one line of 80, never refused.
   const long = 'A'.repeat(50) + '\n' + 'B'.repeat(50);
   const s = rig({ listVoices: async () => [{ id: 'v-long', name: long, about: '' }] });
   await answer(s, ask(s), { sound: 'yes', apiKey: 'sk_x' });

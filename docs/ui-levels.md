@@ -44,7 +44,7 @@ anything.
 5. **Guides ask before they need a higher mode.** A Getting started step with a
    `level:` above the current mode asks "Switch to Expert?" before the tour
    moves anywhere; "Not now" leaves the mode and the page untouched
-   (`startGuide` in `app.js`). If the mode is lowered while a tour runs, its
+   (`startGuide` in `getting-started/guides.mjs`). If the mode is lowered while a tour runs, its
    next hop rings the account corner, then **Interface mode**, then the mode,
    instead of failing (`gsRaiseLevelHop`).
 6. **Upgrades lose nothing.** An install that already has projects or runs
@@ -98,8 +98,8 @@ and three selectors in `ui/public/style.css` are the whole gate.
 | Something that changes layout size (graph node footers) | gate it in the renderer, not in CSS (`applyDecor` in `graph/run-decor.mjs`) |
 | Copy that stands in for a control a higher mode shows | `data-max-level="simple"` (rare) |
 | A detail tab | add `level:` to its entry in `RD_TABS` / `HD_TABS` / `PD_TABS` |
-| A new page | add it to `VIEW_NAMES`, `VIEW_MIN_LEVEL` and `VIEW_TITLES` in `app.js` and tag its nav buttons; a page that takes over an old address (a Settings tab that became a page) maps it in `MOVED_ROUTES`, so links and bookmarks keep landing |
-| A new Settings tab | add it to `SETTINGS_TABS` and `SETTINGS_TAB_MIN_LEVEL`, tag its tab button, and keep the strip ordered Simple → Advanced → Expert |
+| A new page | add it to `VIEW_NAMES` in `router.mjs`, give it a row in `VIEWS` and an entry in `VIEW_MIN_LEVEL` and `VIEW_TITLES` in `app.js`, and tag its nav buttons; a page that takes over an old address (a Settings tab that became a page) maps it in `MOVED_ROUTES`, so links and bookmarks keep landing |
+| A new Settings tab | add it to `SETTINGS_TABS` in `router.mjs` and to `SETTINGS_TAB_MIN_LEVEL` in `app.js`, tag its tab button, and keep the strip ordered Simple → Advanced → Expert |
 | A Getting started step | add `level:` to its entry in `GETTING_STARTED_STEPS` |
 
 `test/ui-levels.test.mjs` fails when a nav item, Settings tab, Settings or Models page card or
@@ -166,7 +166,7 @@ be skipped by forgetting it.
 | Preset picker's "Manage presets…" entry | A |
 | "Set in Advanced mode and still applied" note | S |
 | Target switch (No project · Project) | S; its Workspace button A |
-| Task source (Markdown, Plan), source and feature branch; "Run on the source branch" toggle. A plan handed to the form (Rerun, a chat card) keeps the source on screen at every level | A |
+| Task source (Markdown, Plan), source and feature branch; "Run on the source branch" toggle. A plan handed to the form (Rerun, a chat card) keeps the source on screen at every level, and so does a source branch that is not in the list any more | A |
 | Engine dropdown beside the workflow (greyed-out engines the credential broker refuses) | A; stays visible at every level while a non-Claude engine is picked (rule 2) |
 | Session notice under the Engine dropdown: one line per session of the chosen workflow, how it will run (One session, Labs) | A; stays visible with the Engine dropdown while a non-Claude engine is picked |
 | Runs in (execution environment: Local, E2B sandbox or Local sandbox (Docker)), the chosen sandbox's live status chip (connected · N of cap in use, unreachable, key refused, not set up) and the note when a saved sandbox default does not apply | A; stays visible at every level while a non-Local value is picked (rule 2) |

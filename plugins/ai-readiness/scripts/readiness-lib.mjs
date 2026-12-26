@@ -1,32 +1,21 @@
-// plugins/ai-readiness/scripts/readiness-lib.mjs — rubric arithmetic, shared by the probe and
-// the report scripts. Pure: no I/O. The agents judge the dimensions; everything that is a rule
-// (weights, tool surfaces, the overall, severities, the pass gate) lives here so it is tested.
-
 export const CORE_WEIGHTS = Object.freeze({ commands: 25, architecture: 15, conventions: 15, gotchas: 15, tests: 15, recurringTasks: 15 });
-/** How much of the core a tool sees, by what the probe found on its instruction surface. */
 export const SURFACES = Object.freeze({ missing: 0, 'skills-only': 30, partial: 50, 'self-sufficient': 100 });
 export const PASS_MARK = 80;
-/** The skills folder each engine reads (the rubric's "Files per tool"; the probe's SKILLS_OF agrees). */
 export const SKILLS_FOLDER = Object.freeze({
   claude: '.claude/skills/', qwen: '.qwen/skills/',
   codex: '.agents/skills/', copilot: '.agents/skills/', cursor: '.agents/skills/', gemini: '.agents/skills/', opencode: '.agents/skills/', goose: '.agents/skills/',
 });
 const FOLDER_ORDER = ['.claude/skills/', '.agents/skills/', '.qwen/skills/'];
-/** The engine's own file, which setup writes as exactly `@AGENTS.md`. */
 const IMPORT_FILE = Object.freeze({ claude: 'CLAUDE.md', gemini: 'GEMINI.md' });
-/** Never created by setup; an existing one is only added to, improved or left alone. */
 const COPILOT_INSTRUCTIONS = '.github/copilot-instructions.md';
 const SEVERITY_ORDER = ['critical', 'major', 'minor', 'suggestion'];
-/** The probe's cap marker at the end of a long side-effect list ("+12 more"); not a path. */
 const MORE = /^\+\d+ more$/;
 
 const isScore = (v) => typeof v === 'number' && Number.isFinite(v);
 const clamp = (n) => Math.max(0, Math.min(100, Math.round(n)));
 const str = (v) => (typeof v === 'string' ? v : '');
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-/** The engines to score: the view's `engines` when given (worca's run engines), else any id the caller names. */
 const knownEngine = (engines) => (Array.isArray(engines) ? (t) => engines.includes(t) : (t) => typeof t === 'string' && t !== '');
-/** A tool's display name: the view's label for it, else its id capitalised. */
 const labelOf = (labels, t) => (isObj(labels) && typeof labels[t] === 'string' && labels[t] ? labels[t] : `${String(t).charAt(0).toUpperCase()}${String(t).slice(1)}`);
 
 export function coreScore(dimensions = {}) {
@@ -51,13 +40,11 @@ export function toolScores(core, surfaces = {}, selected = [], engines = null) {
   return out;
 }
 
-/** "Ready" means ready in every tool you use: the lowest selected tool. */
 export function overallScore(core, tools = {}) {
   const vals = Object.values(tools).filter(isScore);
   return vals.length ? Math.min(...vals) : core;
 }
 
-/** Severity from the points a dimension loses: weight × shortfall. */
 export function dimensionSeverity(key, score) {
   if (!Object.hasOwn(CORE_WEIGHTS, key) || !isScore(score)) return null;
   const w = CORE_WEIGHTS[key];
@@ -68,15 +55,11 @@ export function dimensionSeverity(key, score) {
   return 'suggestion';
 }
 
-/** A selected tool's surface gap. The hard-failure rule (critical) applies to Re-score only. */
 export function toolSeverity(surface, { final = false } = {}) {
   if (surface === 'self-sufficient') return null;
   return final ? 'critical' : 'major';
 }
 
-/** A documented command that fails or times out after setup is a hard failure only when setup is to
-    blame: Seed tests wrote it (`seeded`), or it passed in the baseline probe (`baselineStatus`). A
-    suite that was red or slow before setup never dead-ends it. */
 function hardFailuresOf(probe, selected = [], labels = null) {
   const out = [];
   for (const c of Array.isArray(probe.commands) ? probe.commands : []) {
@@ -93,8 +76,6 @@ function hardFailuresOf(probe, selected = [], labels = null) {
       out.push({ severity: 'critical', title: `Skill frontmatter does not parse: ${path}`, detail: str(f.error), location: path });
     }
   }
-  // The chip's size limits (the view's `limits`), measured by the probe: a file a selected engine reads
-  // that is over the per-file limit, and a selected engine whose files together pass the total.
   const kib = (n) => Math.round(Number(n) / 1024);
   const filesOf = (t) => (Array.isArray(probe.tools?.[t]?.files) ? probe.tools[t].files : []);
   const over = isObj(probe.overCap) ? probe.overCap : {};
@@ -111,19 +92,11 @@ function hardFailuresOf(probe, selected = [], labels = null) {
   return out;
 }
 
-/** The skills folders in use for the selected engines, in card B's row order. */
 export function skillFolders(selected = []) {
   const sel = Array.isArray(selected) ? selected : [];
   return FOLDER_ORDER.filter((d) => sel.some((t) => SKILLS_FOLDER[t] === d));
 }
 
-/** The rubric's "Files per tool" for the selected engines: the instruction-file rows and one row per
-    skills folder in use (`skills: false` when no task becomes a skill), each with the engines it serves,
-    and `existing`, the planned files already in the repository (`present`). Path rules (Claude,
-    Cursor, Copilot) are per rule, so they are not here. `.github/copilot-instructions.md` is planned
-    only when it exists, Copilot is selected and it needs a change (`copilotNeedsChange`, as the Plan
-    prompt decides): it is never created.
-    This mirrors the rubric's planning rule so the tests can pin it; no script calls it at runtime. */
 export function plannedFiles(selected = [], { present = [], skills = true, copilotNeedsChange = false } = {}) {
   const sel = [...new Set(Array.isArray(selected) ? selected : [])].filter((t) => Object.hasOwn(SKILLS_FOLDER, t));
   if (!sel.length) return { files: [], existing: [] };
@@ -185,11 +158,6 @@ export function scoreCard(judgement, probe, { final = false, engines, labels } =
   };
 }
 
-/** The card's gap rows, derived at render time; the card JSON keeps every item. Core-dimension gaps
-    collapse into one headline per dimension (`kind: 'dimension'`, its items in their order), at the
-    dimension's severity. Other gaps (a selected tool's surface) stay rows of their own
-    (`kind: 'gap'`). Sorted by severity, then by points lost (weight × shortfall); a separate row
-    comes after the headlines of its severity, as it did before. */
 export function gapRows(gaps = [], dimensions = {}) {
   const rows = [];
   const byDim = new Map();
@@ -216,8 +184,6 @@ export function mergeMembers(cardsByKey) {
   const keys = Object.keys(cardsByKey).sort();
   const cards = keys.map((k) => cardsByKey[k]);
   const scored = cards.map((c) => c.overall).filter(isScore);
-  // A workspace is ready only when every member is: the overall is the lowest member's score,
-  // and one member that does not pass blocks the run.
   const overall = scored.length ? Math.min(...scored) : null;
   const valid = cards.length > 0 && cards.every((c) => c.valid);
   const blocked = keys.filter((k) => !cardsByKey[k].pass);
@@ -238,11 +204,6 @@ const CHIP_OUTSIDE = ['git.repo', 'deps.lockfile', 'secrets.tracked-names'];
 const CHIP_REPO_BLOCKING = ['ignore.heavy-dirs', 'commands.test'];
 const failText = (r) => [str(r.detail), str(r.fix) ? `Fix: ${str(r.fix)}` : ''].filter(Boolean).join(' ');
 
-/** The chip's rule over one project's fresh `api.readiness`, `{ engines, labels, judged, report }`.
-    `blocking`: a blocker/warn tool check that fails for any engine in union(judged, tools), and a
-    failing ignore.heavy-dirs or commands.test. `outside`: failing git.repo, deps.lockfile and
-    secrets.tracked-names, which setup cannot fix, so they never block. A skip, error or ignored row
-    never fails (a Folder project's git-only checks are skips). */
 export function chipGate(view, tools = []) {
   const rows = Array.isArray(view?.report?.checks) ? view.report.checks.filter((r) => isObj(r) && r.status === 'fail') : [];
   const engines = new Set([...(Array.isArray(view?.judged) ? view.judged : []), ...(Array.isArray(tools) ? tools : [])]);
@@ -258,21 +219,15 @@ export function chipGate(view, tools = []) {
   return { blocking, outside };
 }
 
-/** Setup never creates .github/copilot-instructions.md: a hard failure when the baseline probe had
-    none and the final probe has one. Null when either probe is unreadable or nothing was created. */
 export function copilotCreated(baselineProbe, finalProbe) {
   const at = (p) => p?.files?.[COPILOT_INSTRUCTIONS]?.exists;
   if (at(baselineProbe) !== false || at(finalProbe) !== true) return null;
   return { severity: 'critical', title: `Setup never creates ${COPILOT_INSTRUCTIONS}`, detail: `${COPILOT_INSTRUCTIONS} did not exist before setup and does now. Delete it; an existing one may only be changed.`, location: COPILOT_INSTRUCTIONS };
 }
 
-/** The Re-score gate: blocking below the pass mark or on any hard failure. A pass has no issues.
-    `chip` adds the chip's blocking findings: `{ blocking }`, or `{ members: { key: { blocking } } }`;
-    a member with one is blocked too. The result's `blocked` is the members to fix. */
 export function verdictFor(card, chip = null) {
   if (isObj(card.members)) {
     const issues = [];
-    // A judged member with chip findings, or with no card at all (no judgement to pass), is blocked too.
     const withChip = Object.keys(chip?.members || {}).filter((k) => !card.members[k] || chip.members[k]?.blocking?.length);
     const blocked = [...new Set([...(card.blocked || []), ...withChip])].sort();
     for (const k of blocked) {
@@ -320,7 +275,6 @@ const kept = (items, ok) => (Array.isArray(items) ? items.filter((i) => isObj(i)
 const confirmed = (v) => v === undefined || v === 'confirm';
 const correct = (v) => v === undefined || v === 'correct' || v === 'slow';
 
-/** What one workspace member should know about the others: who it uses, who uses it, how to run them together. */
 function relationText(map, key) {
   const isMember = (k) => isObj(map?.members) && Object.hasOwn(map.members, k);
   const rel = Array.isArray(map?.relations) ? map.relations.filter((r) => isObj(r) && typeof r.how === 'string' && isMember(r.from) && isMember(r.to)) : [];
@@ -334,7 +288,6 @@ function relationText(map, key) {
   return lines.join('\n');
 }
 
-/** The project profile worca stores after the run (src/core/project-profile.mjs sanitises it). */
 export function profileOf(map, card, { phase }) {
   const one = (m, c) => ({
     version: 1, source: 'ai-readiness', phase,
@@ -349,7 +302,6 @@ export function profileOf(map, card, { phase }) {
       tools: Object.fromEntries(Object.entries(c?.tools || {}).map(([t, v]) => [t, v?.score ?? null])) },
   });
   if (isObj(map?.members)) {
-    // Card A confirms one tool list for the whole workspace, at the map's top level (the probe reads it the same way).
     const tools = Array.isArray(map.tools) ? map.tools : null;
     return { version: 1, members: Object.fromEntries(Object.keys(map.members).sort()
       .map((k) => {

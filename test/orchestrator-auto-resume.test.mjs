@@ -1,4 +1,3 @@
-// test/orchestrator-auto-resume.test.mjs
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, access } from 'node:fs/promises';
@@ -8,11 +7,15 @@ import { gitDir, templateRepo } from './helpers/git-dir.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { workspaceKey } from '../src/core/workspaces.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
-import { normalizeShape } from '../src/shared/graph/assemble.mjs';
+import { assembleShape, normalizeShape } from '../src/shared/graph/assemble.mjs';
+import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
+import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { ClassifierError } from '../src/core/auto/classify.mjs';
 import { readPipelineForResume, listSubAgents, reconcileStaleRunning } from '../src/core/artifacts.mjs';
 import { setPipelineCostLimitUsd } from '../src/core/settings.mjs';
+import { getDb } from '../src/core/db.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 useTempHome(after);
 let sandboxHome;
@@ -29,12 +32,10 @@ after(async () => {
 
 const S = (agent, extra = {}) => ({ agent, ...extra });
 const QUICK = { name: 'Quick fix', taskKind: 'prompt', stages: [S('planner'), S('implementer'), S('reviewer')] };
-const BAD = { name: 'Bad', stages: [S('workspaceScanner')] };   // a real key the assembler refuses (placeable:false)
+const BAD = { name: 'Bad', stages: [S('workspaceScanner')] };
 const shapeOf = (s, costUsd = 0.01) => async (input) => ({ shape: normalizeShape(s), warnings: [], costUsd, attempts: 1, model: input.model || null, _input: input });
-/** A classifier that fails after having SPENT `costUsd` (two billed replies behind a CLASSIFIER_FAILED). */
 const failing = (msg, costUsd = 0) => async () => { throw new ClassifierError('CLASSIFIER_FAILED', msg, [], { costUsd, usage: { input_tokens: 7, output_tokens: 3 } }); };
 const orchFor = (dir, over = {}) => createOrchestrator({ projectDir: dir, workflowId: 'wf_auto', prompt: 'Build the thing.', claude: { mock: true }, humanInLoop: false, ...over });
-/** Record the order two methods run in and whether the restore ever saw a `deciding` point. */
 function spy(orch) {
   const order = [];
   const restored = [];
@@ -43,7 +44,6 @@ function spy(orch) {
   orch._restoreFromResumePoint = async (rp) => { restored.push(rp?.manifest?.auto?.status ?? null); return origRestore(rp); };
   return { order, restored };
 }
-/** Answer every workflow question with `onWorkflow`; clarify with no answers; gates continue. */
 function answerer(orch, onWorkflow) {
   const seen = [];
   orch.on('question', (q) => {
@@ -56,7 +56,6 @@ function answerer(orch, onWorkflow) {
   });
   return seen;
 }
-/** Run to the open proposal and pause there (the worktree is KEPT — stop() would tear it down). */
 async function pausedOnProposal(dir, classify) {
   const first = orchFor(dir, { humanInLoop: true, classify });
   first.on('question', (q) => { if (q.kind === 'workflow') setImmediate(() => first.pause()); });
@@ -103,10 +102,6 @@ test('a classifier failure pauses the run through the failure policy before any 
   assert.equal(readPipelineForResume(st.id).row.resume_point, null);
 });
 
-// A transient classifier failure (a provider 429, a dropped connection) is retried with
-// the shared recovery backoff; one that outlasts the retries runs the default workflow
-// instead of parking the run before any work started. A NON-transient failure (no
-// usable reply, a timeout) keeps the D17 error-pause above.
 const transient = (cls, msg) => { const e = new ClassifierError('CLASSIFIER_FAILED', msg, [], { costUsd: 0.001, errorClass: cls }); return e; };
 
 test('a rate-limited classifier call is retried and the run proceeds on its shape', { timeout: 120000 }, async () => {
@@ -224,8 +219,6 @@ test('a pause AFTER the decision resumes through the normal path: no classifier 
   let calls = 0;
   const first = orchFor(dir, { classify: async (input) => { calls += 1; return shapeOf(QUICK)(input); } });
   let paused = false;
-  // Pause on the first AGENT execution start (the graph is decided by then; the
-  // preflight/done bookends are not agent nodes).
   first.on('exec', (ev) => {
     if (!paused && ev.status === 'start' && ev.nodeId && ev.nodeId !== 'preflight' && ev.nodeId !== 'done') { paused = true; first.pause(); }
   });
@@ -289,7 +282,7 @@ test('B4: a pipeline cost cap raised inside the classifier round resumes into th
 test('B4: a saved proposal that no longer assembles is dropped and the resume classifies afresh in the same call (no second pause)', { timeout: 120000 }, async () => {
   const dir = gitDir('auto-pending-stale');
   const { saved } = await pausedOnProposal(dir, shapeOf(QUICK, 0.02));
-  saved.resumePoint.auto.pending.shape.stages[0].agent = 'workspaceScanner';   // a real key the assembler refuses (placeable:false)
+  saved.resumePoint.auto.pending.shape.stages[0].agent = 'workspaceScanner';
   let calls = 0;
   const second = createOrchestrator({ projectDir: dir, claude: { mock: true }, resume: saved, classify: async (i) => { calls += 1; return shapeOf(QUICK, 0.02)(i); } });
   answerer(second, () => ({ decision: 'accept', name: 'Quick fix', nodes: {} }));
@@ -304,7 +297,7 @@ test('B6: a server restart while the proposal is open leaves a RESUMABLE row (se
   const dir = gitDir('auto-pending-restart');
   const first = orchFor(dir, { humanInLoop: true, classify: shapeOf(QUICK, 0.02) });
   const asked = new Promise((res) => { first.on('question', (q) => { if (q.kind === 'workflow') res(q); }); });
-  const running = first.run();                       // stays blocked on the open proposal
+  const running = first.run();
   await asked;
   const id = first.getState().id;
   const live = readPipelineForResume(id);
@@ -313,16 +306,12 @@ test('B6: a server restart while the proposal is open leaves a RESUMABLE row (se
   assert.equal(live.resumePoint.setupIncomplete, true, 'a pre-setup point: resume() replays the setup');
   assert.equal(live.resumePoint.manifest.auto.status, 'deciding');
   assert.equal(live.resumePoint.auto.pending.shape.name, 'Quick fix');
-  // The boot reconcile of a restarted server: the owner pid is dead ⇒ interrupted, the point untouched.
   const flipped = reconcileStaleRunning({ liveIds: [], pidAlive: () => false, now: Date.now() + 24 * 3600 * 1000 });
   assert.ok(flipped.ids.includes(id), `reconciled: ${JSON.stringify(flipped)}`);
   const saved = readPipelineForResume(id);
   assert.equal(saved.row.status, 'interrupted');
   assert.ok(saved.resumePoint, 'still resumable');
   assert.equal(saved.resumePoint.auto.pending.shape.name, 'Quick fix');
-  // Park the blocked process WITHOUT tearing its worktree down: stop() removes the checkout a resume
-  // needs (run-harness.mjs finally, :1232), a real crash leaves it in place — pause() keeps it. The
-  // in-memory `saved` (status interrupted) is what a fresh server would hand to resume().
   first.pause(); await running;
   const second = createOrchestrator({ projectDir: dir, claude: { mock: true }, resume: saved, classify: async () => { throw new Error('no re-classification after a restart'); } });
   const seen = answerer(second, () => ({ decision: 'accept', name: 'Quick fix', nodes: {} }));
@@ -342,8 +331,8 @@ test('finding 2: the revise answer is persisted BEFORE the next classifier call 
   const classify = async (input) => {
     calls += 1;
     if (calls === 1) return shapeOf(QUICK, 0.02)(input);
-    round2Started();                                   // round 2 is "out at the model" — the 60–120 s window
-    await gate;                                        // held until the test has read the row and paused the run
+    round2Started();
+    await gate;
     throw new ClassifierError('CLASSIFIER_FAILED', 'process killed', [], { costUsd: 0 });
   };
   const first = orchFor(dir, { humanInLoop: true, classify });
@@ -351,7 +340,6 @@ test('finding 2: the revise answer is persisted BEFORE the next classifier call 
   const running = first.run();
   await round2Blocked;
   const id = first.getState().id;
-  // What the row holds while round 2 is out: the state a restarted server would resume from.
   const live = readPipelineForResume(id);
   assert.equal(live.row.status, 'running');
   assert.ok(live.resumePoint, 'a point is on the row while the classifier is out');
@@ -362,14 +350,11 @@ test('finding 2: the revise answer is persisted BEFORE the next classifier call 
   assert.equal(live.resumePoint.auto.pending, null, 'the answered proposal is NOT replayed');
   assert.equal(live.resumePoint.auto.round, 1, 'stamped before the round counter moved');
   assert.equal(live.resumePoint.auto.costUsd, 0.02, 'B5: the spend so far rides');
-  // The boot reconcile of a restarted server: the owner pid is dead ⇒ interrupted, the point untouched.
   const flipped = reconcileStaleRunning({ liveIds: [], pidAlive: () => false, now: Date.now() + 24 * 3600 * 1000 });
   assert.ok(flipped.ids.includes(id), `reconciled: ${JSON.stringify(flipped)}`);
   const saved = readPipelineForResume(id);
   assert.equal(saved.row.status, 'interrupted');
   assert.deepEqual(saved.resumePoint.auto.feedback, ['make it bigger']);
-  // Park the blocked process WITHOUT tearing its worktree down (as the B6 test does): pause(),
-  // then let the stub return so run() unwinds.
   first.pause(); releaseRound2(); await running;
   const inputs = [];
   const second = createOrchestrator({ projectDir: dir, claude: { mock: true }, resume: saved, classify: async (i) => { inputs.push(i); return shapeOf(QUICK, 0.02)(i); } });
@@ -388,12 +373,12 @@ test('finding 2: the revise answer is persisted BEFORE the next classifier call 
 test('finding 3: a failure inside _autoAdopt keeps the accepted proposal on the point — the resume replays it with no classifier bill instead of re-classifying', { timeout: 120000 }, async () => {
   const dir = gitDir('auto-adopt-fail');
   let calls = 0;
-  const first = orchFor(dir, { humanInLoop: false, classify: async (i) => { calls += 1; return shapeOf(QUICK, 0.02)(i); } });
-  // The row write / resolveGraph failing AFTER the answer (a full disk, an agent that lost its ports).
-  first._autoAdopt = async () => { throw new Error('SQLITE_FULL: database or disk is full'); };
-  const r1 = await first.run();
+  const NEW_SHAPE = { name: 'Quick fix', taskKind: 'prompt', stages: [S('planner'), S('implementer')] };
+  const first = orchFor(dir, { humanInLoop: false, classify: async (i) => { calls += 1; return shapeOf(NEW_SHAPE, 0.02)(i); } });
+  getDb().exec("CREATE TEMP TRIGGER disk_full BEFORE INSERT ON workflows BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END");
+  const r1 = await first.run().finally(() => getDb().exec('DROP TRIGGER disk_full'));
   assert.equal(r1.status, 'paused', JSON.stringify(r1));
-  assert.equal(r1.reason, 'error', 'the setup site pauses every error with reason "error"');
+  assert.deepEqual([r1.reason, r1.detail], ['error', 'database or disk is full'], 'the setup site pauses every error with reason "error"');
   assert.equal(calls, 1);
   const saved = readPipelineForResume(first.getState().id);
   assert.equal(saved.row.status, 'paused');
@@ -409,11 +394,6 @@ test('finding 3: a failure inside _autoAdopt keeps the accepted proposal on the 
   assert.equal(readPipelineForResume(second.getState().id).row.resume_point, null, 'decided + done: the point is gone');
 });
 
-// _replaySetup re-runs the skills gate on a run that paused BEFORE _setupDone,
-// but it never staged `requiresAssets`. A presentation run that pauses during
-// setup and is resumed therefore reaches deckBuilder with no deck-kit/ in the
-// run folder, and the builder's "copy the kit flat from deck-kit/" instruction
-// has nothing to copy — exactly the path-guessing failure staging removes.
 const DECK = { name: 'Deck', taskKind: 'prompt', stages: [S('deckNarrative'), S('deckSystem'), S('deckBuilder')] };
 
 test('the setup replay stages requiresAssets, not only the skills gate', { timeout: 120000 }, async () => {
@@ -435,10 +415,8 @@ test('the setup replay stages requiresAssets, not only the skills gate', { timeo
   await access(join(second.pipeline.dir, 'deck-kit', 'deck-stage.js'));
 });
 
-// ── Workspace targets ──
 const wsCreated = [];
 after(() => Promise.all(wsCreated.map((d) => rm(d, { recursive: true, force: true }))));
-/** The opts the server builds for a workspace Auto run (as orchestrator-workspace-scan's scanOpts). */
 function wsOpts(name) {
   const dirs = ['a', 'b'].map((l) => { const d = templateRepo(`auto-resume-ws-${l}`, { branch: 'main', user: true, files: { 'seed.txt': 'seed\n' } }); wsCreated.push(d); return d; });
   const id = workspaceKey({ name, projectPaths: dirs });
@@ -447,7 +425,6 @@ function wsOpts(name) {
     .sort((a, b) => (a.projectKey < b.projectKey ? -1 : a.projectKey > b.projectKey ? 1 : 0));
   return { workspace: { id, key: id, name, description: '', projects }, branch: { source: 'main' }, workflowId: 'wf_auto', prompt: 'Change both services.', claude: { mock: true } };
 }
-/** Pin WORCA_RUN_ROOT to detached for one test, restoring it afterwards. */
 async function detached(fn) {
   const prev = process.env.WORCA_RUN_ROOT;
   process.env.WORCA_RUN_ROOT = 'detached';
@@ -466,7 +443,6 @@ test('workspace B4: a pause while the proposal is open resumes INTO the same pro
     assert.equal(saved.resumePoint.manifest.auto.status, 'deciding');
     assert.equal(saved.resumePoint.auto.pending?.shape?.name, 'Quick fix', 'the open proposal rides the point');
     assert.equal(saved.resumePoint.auto.humanInLoop, true);
-    // The second process is opened with the switch OFF: the point's value must win.
     const second = createOrchestrator({ ...ws, humanInLoop: false, resume: saved, classify: async () => { throw new Error('the classifier must not run again'); } });
     const seen = answerer(second, () => ({ decision: 'accept', name: 'Quick fix', nodes: {} }));
     const r2 = await second.resume();
@@ -500,4 +476,22 @@ test('workspace, human out of the loop: a classifier that stays rate-limited fal
       assert.ok(agents.every((n) => n.fanOut === true), 'every workspaceFanOut node fans out');
     });
   } finally { delete process.env.WORCA_RECOVERY_BACKOFF_MS; }
+});
+
+test('a workflow chosen only on the resume keeps its shared sessions', { timeout: 120000 }, async () => {
+  const sid = 's_aaaaaaaa';
+  const shape = { name: 'Build and review', taskKind: 'prompt', stages: [S('implementer'), S('reviewer')] };
+  const { template } = assembleShape(normalizeShape(shape), { registry: loadAgentRegistry() });
+  const nodes = template.nodes.map((n) => (['implementer', 'reviewer'].includes(n.key) ? { ...n, config: { ...n.config, session: sid } } : n));
+  await withEnv({ WORCA_FLAGS: 'sessionGroups' }, async () => {
+    await writeGraphWorkflow({ ...template, nodes, id: 'wf_auto_sessions', name: 'Build and review, one session' });
+    const dir = gitDir('auto-sessions');
+    const first = orchFor(dir, { classify: failing('no reply from the model') });
+    assert.equal((await first.run()).status, 'paused');
+    const second = createOrchestrator({ projectDir: dir, claude: { mock: true }, resume: readPipelineForResume(first.getState().id), classify: shapeOf(shape) });
+    const res = await second.resume();
+    assert.equal(res.status, 'done', res.error);
+    assert.equal(second.getState().stepper.auto.workflowId, 'wf_auto_sessions');
+    assert.deepEqual(Object.keys(second.getState().sessionHosts ?? {}), [sid]);
+  });
 });

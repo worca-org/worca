@@ -1,6 +1,3 @@
-// test/credentials-view.test.mjs
-// Settings › My credentials (ui/public/credentials-view.mjs): status only,
-// a link to the key page, never a key.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -26,11 +23,9 @@ test('credentials view in multi, single, no-person and broker-error states', asy
       assert.equal(a.href, 'https://keys.example.com/');
       assert.equal(a.target, '_blank');
       assert.match(a.className, /btn-primary/, 'a missing key makes Manage keys the primary action');
-      // The hint is its own line, above the button.
       const acts = el.querySelector('.cred-actions');
       assert.deepEqual([...acts.children].map((c) => c.tagName), ['SMALL', 'A']);
       assert.match(acts.firstElementChild.textContent, /Opens the key page in a new tab/);
-      // Without "push as me", no GitHub group and no group titles.
       assert.equal(el.querySelector('.cred-group-title'), null);
     } },
     { name: 'push as me: GitHub in its own group with what connecting does; it never counts as a model key', run: () => {

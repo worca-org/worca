@@ -1,4 +1,3 @@
-// test/parity-visual.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -36,7 +35,7 @@ test('idMasks: one text mask per seeded id that is set', () => {
 test('newPage: a pinned page (the shots) gets reduced motion, a seeded Math.random and frozen intervals; a flow page reduced motion only', async () => {
   const { newPage, SEEDED_RANDOM, FROZEN_INTERVALS } = await import('../tools/parity/flows.mjs');
   const crawl = await import('../tools/parity/crawl.mjs');
-  assert.equal(crawl.SEEDED_RANDOM, SEEDED_RANDOM);              // one pin, shared by the crawler and the shots
+  assert.equal(crawl.SEEDED_RANDOM, SEEDED_RANDOM);
   assert.equal(crawl.FROZEN_INTERVALS, FROZEN_INTERVALS);
   const made = [];
   const browser = { newContext: async (opts) => { const c = { opts, scripts: [] }; made.push(c);
@@ -47,7 +46,7 @@ test('newPage: a pinned page (the shots) gets reduced motion, a seeded Math.rand
   assert.equal(made[0].opts.reducedMotion, 'reduce');
   assert.deepEqual(made[0].scripts, [SEEDED_RANDOM, FROZEN_INTERVALS]);
   assert.equal(made[1].opts.reducedMotion, 'reduce');
-  assert.deepEqual(made[1].scripts, []);                          // the flows wait on real polling (chat home's runs tick)
+  assert.deepEqual(made[1].scripts, []);
 });
 
 test('every visual mask has a reason row in docs/parity-harness.md, and every row is a live mask', () => {
@@ -58,7 +57,6 @@ test('every visual mask has a reason row in docs/parity-harness.md, and every ro
   for (const r of rows) assert.ok(r.why.length > 10, `${r.page} ${r.sel}`);
 });
 
-/** A page that records what is done to it, enough for go() and capture(). */
 function fakePage() {
   const calls = [];
   const page = {
@@ -120,7 +118,6 @@ test('steady in Chrome: the state line\'s facts keep one width, whatever the day
   const browser = await openBrowser();
   t.after(() => browser.close());
   const page = await browser.newPage();
-  // The product's own rule, so the pin is proved against what it overrides.
   const rule = readFileSync(new URL('../ui/public/runs/run-chrome.css', import.meta.url), 'utf8').match(/^\.run-state-facts\{[^}]*\}/m)[0];
   const line = (when) => `<div style="display:flex;width:700px;font:14px sans-serif"><span>Needs you</span><span class="run-state-facts"> · sandbox · started ${when}</span><span>chip</span></div>`;
   await page.setContent(`<style>${rule}</style>${line('12:26')}${line('Yesterday, 23:59')}`);

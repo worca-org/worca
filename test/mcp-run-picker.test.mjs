@@ -1,6 +1,3 @@
-// test/mcp-run-picker.test.mjs — New Pipeline › MCP servers (MCP registry design §6.2, D16,
-// Appendix B 4–5): grouped by set, a tri-state set box over its startable memberships, one row per
-// membership, skipped memberships disabled with their reason and never counted.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -62,13 +59,13 @@ test('New Pipeline MCP picker: label, tri-state set rows, skipped rows, workspac
     { name: 'toggles: a membership box and a set box report the membership keys and the new state', run: () => {
       const calls = [];
       const pop = renderMcpRunsPop(preview, ['billing|manual:postgres-ro'], { doc, onToggle: (keys, on) => calls.push([keys, on]) });
-      doc.body.replaceChildren(pop);                   // change events fire on connected inputs
+      doc.body.replaceChildren(pop);
       const [billingSet] = pop.querySelectorAll('.mcp-runs-set input');
       assert.equal(billingSet.dataset.keys, 'billing|manual:postgres-ro billing|plugin:acme-tools/sentry', 'app.js refocuses a box by its keys and kind');
       assert.deepEqual([...pop.querySelectorAll('input')].map((i) => i.dataset.kind), ['set', 'row', 'row', 'set', 'row'],
         'the Team set has one startable membership: its set box and its row box share keys, not kind');
-      billingSet.click();                               // mixed → every startable membership back on
-      pop.querySelectorAll('.mcp-runs-row input')[1].click();   // sentry_billing off
+      billingSet.click();
+      pop.querySelectorAll('.mcp-runs-row input')[1].click();
       assert.deepEqual(calls, [
         [['billing|manual:postgres-ro', 'billing|plugin:acme-tools/sentry'], true],
         [['billing|plugin:acme-tools/sentry'], false],

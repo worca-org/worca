@@ -1,8 +1,3 @@
-// test/runner-error-surface.test.mjs
-// When claude exits non-zero with EMPTY stderr, the real error is reported as a
-// stream-json `result` event with is_error:true on STDOUT. The runner must
-// surface that text instead of the useless "no stderr" (the bug behind
-// "Pipeline error: claude exited with code 1: no stderr").
 import { test, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, chmod } from 'node:fs/promises';
@@ -24,7 +19,6 @@ after(async () => {
   await Promise.all(tmpDirs.map((d) => rm(d, { recursive: true, force: true })));
 });
 
-// Mock must be OFF so we exercise the real spawn path; guard against leakage.
 let prevMock, prevOrch;
 beforeEach(() => {
   prevMock = process.env.WORCA_MOCK;
@@ -37,7 +31,6 @@ afterEach(() => {
   if (prevOrch === undefined) delete process.env.ORCH_MOCK; else process.env.ORCH_MOCK = prevOrch;
 });
 
-/** Write an executable fake `claude` that mimics a given stdout/stderr/exit. */
 async function fakeBin(dir, { stdout = '', stderr = '', code = 0 } = {}) {
   const path = join(dir, 'fake-claude.sh');
   const lines = ['#!/bin/sh'];
@@ -84,11 +77,6 @@ test('real stderr still takes precedence when present', POSIX_SHIM, async () => 
   );
 });
 
-// ── stderr as a first-class log stream ──────────────────────────────────────
-// Retry/throttle notices (429/529) and subprocess chatter land on stderr even on
-// runs that go on to SUCCEED, where the exit-code path above never reads them.
-
-/** Write a fake `claude` from raw /bin/sh lines (finer control than fakeBin). */
 async function fakeShell(dir, body) {
   const path = join(dir, 'fake-claude-sh.sh');
   await writeFile(path, ['#!/bin/sh', ...body].join('\n') + '\n', 'utf8');
@@ -127,7 +115,6 @@ test('stderr framing: one event per line, blank lines dropped, an unterminated f
     } },
     { name: 'a final stderr line with NO trailing newline is still emitted', run: async () => {
       const dir = await makeTmpDir();
-      // printf without \n: the line only exists in the carry buffer until close.
       const bin = await fakeShell(dir, [`printf '%s' 'no trailing newline' 1>&2`, 'exit 0']);
       const events = [];
       await runClaude({ bin, prompt: 'hi', cwd: dir, onEvent: (e) => events.push(e) });
@@ -147,8 +134,6 @@ test('chunk-split lines and multi-byte characters are reassembled, never torn', 
   await checkRows([
     { name: 'a line split across write boundaries is reassembled, not torn in two', run: async () => {
       const dir = await makeTmpDir();
-      // Two writes, one logical line: the carry buffer must hold "one half " until
-      // the newline arrives with the second write.
       const bin = await fakeShell(dir, [
         `printf '%s' 'one half ' 1>&2`,
         'sleep 0.2',
@@ -161,7 +146,6 @@ test('chunk-split lines and multi-byte characters are reassembled, never torn', 
     } },
     { name: 'a multi-byte UTF-8 character split across write boundaries is not torn into U+FFFD', run: async () => {
       const dir = await makeTmpDir();
-      // '…' is E2 80 A6: write E2 80, then A6 + newline in a second write.
       const bin = await fakeShell(dir, [
         `printf '\\342\\200' 1>&2`,
         'sleep 0.2',
@@ -211,11 +195,8 @@ test('the non-zero-exit error is marked stream:"err" only when stderr fed it', P
 
 test('stderr chatter after an abort is not logged into a paused run', POSIX_SHIM, async () => {
   const dir = await makeTmpDir();
-  // `exec` replaces the shell with sleep, so the runner's SIGTERM hits the
-  // process actually holding the stderr pipe — without it an orphaned sleep
-  // keeps the pipe open and `close` (and this test) stalls the full 5s.
   const bin = await fakeShell(dir, [
-    `printf '%s' 'torn half-line' 1>&2`,   // no newline: only flushed when the stream ends
+    `printf '%s' 'torn half-line' 1>&2`,
     'exec sleep 5',
   ]);
   const ac = new AbortController();
@@ -240,12 +221,6 @@ test('the non-zero-exit detail is tail-capped so err.message stays bounded', POS
     return true;
   });
 });
-
-// ── recovery classification must see the WHOLE stderr stream, not the capped tail ──
-// classifyError is message-based; the tail cap above means a recovery marker
-// printed before hundreds of chatter lines vanishes from err.message. The runner
-// therefore classifies line-by-line as stderr streams (surviving the rolling
-// buffer trim) and stamps err.errorClass; classifyError() returns the stamp.
 
 test('a usage-limit marker that scrolled past the tail cap still classifies', POSIX_SHIM, async () => {
   const dir = await makeTmpDir();
@@ -302,7 +277,7 @@ test('an early auth error is not misrouted to network by connection chatter in t
 
 test('a long stdout is_error detail keeps its class when the marker is capped away', POSIX_SHIM, async () => {
   const dir = await makeTmpDir();
-  const detail = 'Not logged in · Please run /login. ' + 'chatter '.repeat(400); // marker at HEAD, > cap
+  const detail = 'Not logged in · Please run /login. ' + 'chatter '.repeat(400);
   const bin = await fakeBin(dir, {
     code: 1,
     stdout: JSON.stringify({ type: 'result', is_error: true, result: detail }),
@@ -315,9 +290,6 @@ test('a long stdout is_error detail keeps its class when the marker is capped aw
   });
 });
 
-// An unspawnable CLI (not installed / not on PATH) is user-fixable, not a
-// pipeline bug: the spawn failure must carry a recovery class so the
-// orchestrator's gate pauses the run for manual resume instead of hard-failing.
 test('spawn failure (ENOENT) stamps errorClass so the run can pause, not hard-fail', async () => {
   const dir = await makeTmpDir();
   const bin = join(dir, 'no-such-claude');
@@ -329,11 +301,6 @@ test('spawn failure (ENOENT) stamps errorClass so the run can pause, not hard-fa
   });
 });
 
-// ── benign CLI notices on stderr (bridged / endpoint-routed models) ──────────
-// The CLI prints `[claude-code:unrecognized_model] {...}` to stderr on EVERY spawn
-// whose model id it does not know — i.e. every bridged catalog id. It is not a
-// failure; when it fed the exit detail it masked the real cause (a 429 carried on
-// the stdout result), and it classified null so the rate-limit retry never ran.
 const NOTICE = '[claude-code:unrecognized_model] {"model":"local-qwen3-8-27b-free","query_source":"sdk"}';
 const API_429 = 'API Error: Request rejected (429) · openai: rate limited (429) — qwen/qwen3.8-27b:free is temporarily rate-limited upstream';
 
@@ -394,10 +361,6 @@ test('a benign notice alone (no other evidence) is still reported rather than "n
   });
 });
 
-// A bridged spawn whose CLI leaves only the benign notice (no API Error line, no
-// is_error result): the in-process bridge recorded the upstream's reason for this
-// catalog id + tag, and that reason is the detail — the Auto classifier and title
-// calls used to report the notice alone.
 test('a bridged spawn with only the notice reports the bridge failure for its model + tag', POSIX_SHIM, async () => {
   const { recordBridgeError } = await import('../src/core/bridge/telemetry.mjs');
   const dir = await makeTmpDir();
@@ -407,7 +370,6 @@ test('a bridged spawn with only the notice reports the bridge failure for its mo
   const modelEnv = { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9/m/local-inkling-free/r/x%3An_plan%3A1', ANTHROPIC_AUTH_TOKEN: 't', ANTHROPIC_MODEL: 'local-inkling-free' };
   const p = runClaude({ bin, prompt: 'hi', cwd: dir, model: 'local-inkling-free', modelEnv });
   setTimeout(() => {
-    // another tag on the same model, and another model on this tag: both ignored
     recordBridgeError({ tag: 'x:n_other:1', catalogId: 'local-inkling-free', provider: 'openai', status: 500, message: 'openai: not this one' });
     recordBridgeError({ tag: 'x:n_plan:1', catalogId: 'other-model', provider: 'openai', status: 500, message: 'openai: nor this one' });
     recordBridgeError({ tag: 'x:n_plan:1', catalogId: 'local-inkling-free', provider: 'openai', status: 403, message: 'openai: refused (403) — only available on agentic harnesses' });

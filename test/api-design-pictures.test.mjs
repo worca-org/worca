@@ -1,8 +1,3 @@
-// test/api-design-pictures.test.mjs
-// The two picture routes (SPEC §5, D10a) on a bare Express app: a design's picture rows, oldest first, and the bytes
-// of a made picture's kept copy by its row id, whatever later happens to the file in work/. One temp home for the
-// file: every lookup goes by id.
-
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
@@ -28,12 +23,9 @@ after(async () => {
 });
 useDesignEnv(after);
 
-/** `mock: true` keeps every spawn on the mock; nothing here starts a build. */
 const designBuilds = createDesignBuilds({ broadcast: () => {}, deps: { mock: true, staggerMs: 0, retryDelayMs: 0 } });
 registries.push(designBuilds);
 
-/** A bare app with these deps: `call(method, path, body, headers)` -> `{status, json}`, `raw(path)` -> the GET's
- *  `fetch` Response (status, headers and bytes as sent). */
 async function mkApp(deps) {
   const app = express();
   app.use(express.json());

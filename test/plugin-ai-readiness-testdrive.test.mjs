@@ -1,6 +1,3 @@
-// test/plugin-ai-readiness-testdrive.test.mjs — Test-drive drives Claude Code and Codex live, only when
-// selected; every other selected engine gets the final probe's static result with the not-yet reason;
-// an unselected engine gets no line; a missing binary is "not driven"; workspace runs stay static.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -17,12 +14,10 @@ test('the Test-drive prompt drives only claude and codex live', () => {
   assert.match(flat, /Live legs run for `claude` and `codex` only/);
   assert.match(td, /env -u CLAUDECODE claude -p /);
   assert.match(td, /"\$CODEX_BIN" exec --sandbox workspace-write/);
-  // No other engine's CLI is started from the prompt.
   for (const bin of ['copilot', 'cursor-agent', 'gemini', 'qwen', 'goose', 'opencode']) {
     assert.doesNotMatch(td, new RegExp(`\\(cd "\\$WT" && ${bin}\\b`), `${bin} is started live`);
     assert.doesNotMatch(td, new RegExp(`command -v ${bin}\\b`), `${bin} is looked up to be driven`);
   }
-  // The legs follow the selection, not a fixed list.
   assert.match(flat, /only for an engine in the selected tools/);
   assert.match(meta.description, /every selected/);
 });

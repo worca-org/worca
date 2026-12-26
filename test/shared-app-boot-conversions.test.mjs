@@ -1,9 +1,3 @@
-// test/shared-app-boot-conversions.test.mjs — the UI test files moved onto test/helpers/shared-app-boot.mjs: each
-// boots the app through useSharedApp only, keeps its tests, and has left the suite guard's offender list.
-//
-// The proof by running them (each file whole, then each of its tests alone) takes minutes, so it is opt-in:
-//   WORCA_EACH_ALONE=1 node --test test/shared-app-boot-conversions.test.mjs
-// (`node --test`, not tools/test.mjs: the runner stops a file after 300 s.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as acorn from 'acorn';
@@ -14,37 +8,22 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { listTestNames } from '../tools/test-each-alone.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// The speed-up tool owns the sibling rule. Loaded this way so a tool that does not load fails only the tests that need it.
 const speedup = await import('../tools/ui-boot-speedup.mjs').catch((error) => ({ error }));
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const HELPER = './helpers/shared-app-boot.mjs';
 const FIRST = 'test/ui-running-detail.test.mjs';
-// A floor, not an exact count: a file may gain tests without an edit here, it may never lose one.
-// The files converted first (the six largest, then the fallbacks), with the number of tests each had before, plus the
-// tests dev added to them while the conversion was in flight (ui-running-detail +6, ui-one-model +4, ui-chat-run-controls +1,
-// ui-group-page-route +16, ui-history-detail-tabs +1, each checked against dev when the lines were merged). Plan 08, slice 08-6
-// lowered the floors of the files that lost their Shaper cases (ui-chat-run-controls, ui-plan-panel, ui-question-shaping,
-// ui-chat-home-app) to their new counts, and dropped ui-shape-app-wiring with the Shaper's app wiring; 08-7a lowered
-// ui-group-page-route's with the feature page; 08-7b lowered ui-running-detail, ui-history-detail-tabs, ui-history-shipit
-// and ui-plan-panel with the run page's Shaper cases, and dropped run-page-flag-off-golden. M5's integration lowered
-// ui-plan-panel (a later slice's cut) and ui-question-panel (the plain plan approval) to their new counts. The chat flow
-// plan's C18 removed the chat's large run card: ui-chat-run-controls keeps its 20 tests (rewritten for the run's line and
-// the run question card), and its two siblings, which pinned only the large card's group chip and Create PR offer, left
-// with it. Its D17 removed the chat's own run panel: ui-limit-reset lost its two chat-panel siblings with it.
 const BASELINE = {
   [FIRST]: 94,
   'test/ui-history-detail-tabs.test.mjs': 52,
   'test/ui-history-shipit.test.mjs': 55,
-  'test/ui-workflows-app.test.mjs': 114,
+  'test/ui-workflows-app.test.mjs': 118,
   'test/ui-one-model.test.mjs': 40,
   'test/ui-marketplace-marketplaces.test.mjs': 35,
   'test/ui-ask-side-shell.test.mjs': 53,
-  'test/ui-run-artifacts.test.mjs': 43,
+  'test/ui-run-artifacts.test.mjs': 2,
   'test/ui-projects-view.test.mjs': 39,
-  'test/ui-project-add.test.mjs': 37,
-  // The batches' other files: each one's runtime count (`ℹ tests N` of `node tools/test.mjs FILE`) before its batch,
-  // so tests made in a loop, and subtests, count one each.
+  'test/ui-project-add.test.mjs': 43,
   'test/ui-ask-form-panel.test.mjs': 5,
   'test/ui-chat-home-app.test.mjs': 11,
   'test/ui-chat-run-controls.test.mjs': 20,
@@ -74,9 +53,33 @@ const BASELINE = {
   'test/ui-session-step-line.test.mjs': 6,
   'test/ui-skills-run-detail.test.mjs': 3,
   'test/ui-skills-run-picker.test.mjs': 3,
+  'test/newpipeline-config.test.mjs': 28,
+  'test/ui-addons-pages.test.mjs': 15,
+  'test/ui-chat-page-app.test.mjs': 19,
+  'test/ui-diff-comments.test.mjs': 26,
+  'test/ui-history-pr.test.mjs': 9,
+  'test/ui-models-add-app.test.mjs': 27,
+  'test/ui-models-catalogue-app.test.mjs': 35,
+  'test/ui-models-jobs-app.test.mjs': 25,
+  'test/ui-night-mode.test.mjs': 28,
+  'test/ui-report-run.test.mjs': 19,
+  'test/ui-resume-engine.test.mjs': 30,
+  'test/ui-run-presets-form.test.mjs': 22,
+  'test/ui-running-order.test.mjs': 18,
+  'test/ui-running-stop-modal.test.mjs': 12,
+  'test/ui-runs-view.test.mjs': 110,
+  'test/ui-settings-about.test.mjs': 18,
+  'test/ui-settings-tabs.test.mjs': 13,
+  'test/ui-smart-naming.test.mjs': 12,
+  'test/ui-team-policy.test.mjs': 18,
+  'test/ui-topnav-search-app.test.mjs': 17,
+  'test/ui-workspace-wizard.test.mjs': 36,
+  'test/ui-workspaces.test.mjs': 26,
+  'test/ui-onboarding-shell-shared.test.mjs': 10,
+  'test/ui-run-artifacts-shared.test.mjs': 38,
+  'test/ui-run-tabs-more-shared.test.mjs': 16,
 };
 
-// The batches that have landed, each by its helper family. A later batch appends its entry (and its BASELINE counts).
 const BATCHES = {
   'run-page and history families': [
     'test/ui-ask-form-panel.test.mjs',
@@ -110,6 +113,35 @@ const BATCHES = {
     'test/ui-skills-run-detail.test.mjs',
     'test/ui-skills-run-picker.test.mjs',
   ],
+  'settings, workflows, project, chat and runs pages': [
+    'test/newpipeline-config.test.mjs',
+    'test/ui-addons-pages.test.mjs',
+    'test/ui-chat-page-app.test.mjs',
+    'test/ui-diff-comments.test.mjs',
+    'test/ui-history-pr.test.mjs',
+    'test/ui-models-add-app.test.mjs',
+    'test/ui-models-catalogue-app.test.mjs',
+    'test/ui-models-jobs-app.test.mjs',
+    'test/ui-night-mode.test.mjs',
+    'test/ui-onboarding-shell-shared.test.mjs',
+    'test/ui-project-add.test.mjs',
+    'test/ui-report-run.test.mjs',
+    'test/ui-resume-engine.test.mjs',
+    'test/ui-run-artifacts-shared.test.mjs',
+    'test/ui-run-presets-form.test.mjs',
+    'test/ui-run-tabs-more-shared.test.mjs',
+    'test/ui-running-order.test.mjs',
+    'test/ui-running-stop-modal.test.mjs',
+    'test/ui-runs-view.test.mjs',
+    'test/ui-settings-about.test.mjs',
+    'test/ui-settings-tabs.test.mjs',
+    'test/ui-smart-naming.test.mjs',
+    'test/ui-team-policy.test.mjs',
+    'test/ui-topnav-search-app.test.mjs',
+    'test/ui-workflows-app.test.mjs',
+    'test/ui-workspace-wizard.test.mjs',
+    'test/ui-workspaces.test.mjs',
+  ],
 };
 
 const topLevel = readdirSync(join(ROOT, 'test')).filter((f) => f.endsWith('.test.mjs')).sort().map((f) => `test/${f}`);
@@ -133,19 +165,12 @@ function walk(node, visit) {
 
 const offenders = () => JSON.parse(readFileSync(join(ROOT, 'test', 'suite-guard-offenders.json'), 'utf8')).perTestBoot;
 
-// A converted file, and the files its tests moved to when they need other load-time state (test/NAME-WHAT.test.mjs).
-// A sibling boots through the shared helper, is neither one of slice 11's files (read from the committed record, since
-// CI checkouts are shallow) nor a BASELINE key, and belongs only to the longest converted stem it starts with.
 let siblingInputs = null;
-// Files of the committed record that were deleted with the feature they tested (the record's list is sha256-pinned, so
-// it keeps them): plan 08, 08-4 removed the New run Shape link; 08-6 the Shaper's app wiring; 08-7b the run page's
-// flag-off golden; the chat flow plan (D17) the chat's own run panel and its seven test files.
-// The Worca levels removal deleted ui-worca-level-app.
-// The Schedules page plan (12-12-26-schedules-page, task 8) deleted ui-schedules-tabs with the tabs it pinned.
 const RETIRED = new Set(['test/ui-schedules-tabs.test.mjs', 'test/ui-newpipeline-shape-link.test.mjs', 'test/ui-shape-app-wiring.test.mjs',
   'test/run-page-flag-off-golden.test.mjs', 'test/ui-chat-panel.test.mjs', 'test/ui-chat-panel-context.test.mjs',
   'test/ui-chat-panel-handoff.test.mjs', 'test/ui-chat-panel-hops.test.mjs', 'test/ui-chat-panel-keys.test.mjs',
-  'test/ui-chat-panel-saved.test.mjs', 'test/ui-chat-panel-view.test.mjs', 'test/ui-worca-level-app.test.mjs']);
+  'test/ui-chat-panel-saved.test.mjs', 'test/ui-chat-panel-view.test.mjs', 'test/ui-worca-level-app.test.mjs',
+  'test/ui-settings-chat-runs.test.mjs']);
 function siblings(file) {
   if (!siblingInputs) {
     assert.ok(!speedup.error, `tools/ui-boot-speedup.mjs loads: ${speedup.error?.message}`);
@@ -167,10 +192,8 @@ const testCount = (file) => parse(file).body.filter((s) => {
 const convertedCandidates = () => Object.keys(BASELINE).filter(usesHelper);
 const converted = () => topLevel.filter(usesHelper);
 
-// The test/helpers/*-boot.mjs exports that import app.js themselves (boot() too, matched by its helper's name).
 const HELPER_BOOTS = ['bootApp', 'bootDetail', 'bootChat', 'bootGitApp'];
 
-// Every way a file could still boot the app itself, or release the shared window after one of its tests.
 function ownBoots(file) {
   const ast = parse(file);
   const vars = new Map();
@@ -199,9 +222,8 @@ function ownBoots(file) {
     if (n.type !== 'CallExpression') return;
     const callee = n.callee.type === 'Identifier' ? n.callee.name : n.callee.type === 'MemberExpression' ? n.callee.property.name : null;
     const imported = n.callee.type === 'Identifier' ? bootImports.has(callee) : HELPER_BOOTS.includes(callee);
-    // A local function may keep the name boot(); only the helpers' boots are refused.
     if (imported && !(n.callee.type === 'Identifier' && vars.has(callee))) found.push(`calls ${callee}()`);
-    if (callee === 'useDomRelease' && n.arguments[0]?.name === 'afterEach') found.push('calls useDomRelease(afterEach)');
+    if (callee === 'useDomRelease' && n.arguments[0]?.name === 'afterEach') found.push('calls useDomRelease(afterEach), which also stops the timers of the shared app');
   });
   return [...new Set(found)];
 }
@@ -254,16 +276,13 @@ test('every converted file has left the suite guard\'s offender list', () => {
   assert.deepEqual(files.filter((f) => listed.has(f)), []);
 });
 
-// ── the batches ─────────────────────────────────────────────────────────────
 const batchFiles = () => Object.values(BATCHES).flat();
-// The boot names a file imports from a helper (the adapters' own functions are bound to local consts instead).
 const importedBoots = (file) => imports(file).flatMap((i) => i.specifiers
   .filter((s) => HELPER_BOOTS.includes(s.imported?.name) || (s.imported?.name === 'boot' && /-boot\.mjs$/.test(i.source.value)))
   .map((s) => `imports ${s.imported.name} from ${i.source.value}`));
 
-test('batch 1 is the 30 run-page and history files, each with its test count in BASELINE', () => {
-  const batch = BATCHES['run-page and history families'];
-  assert.equal(new Set(batch).size, 30);
+test('the batches are the 30 run-page and history files and the 27 settings, workflows, project, chat and runs files, each with its test count in BASELINE', () => {
+  assert.deepEqual(Object.values(BATCHES).map((batch) => new Set(batch).size), [30, 27]);
   assert.equal(new Set(batchFiles()).size, batchFiles().length, 'no file is in two batches');
   assert.deepEqual(batchFiles().filter((f) => !(f in BASELINE) || !topLevel.includes(f)), []);
 });
@@ -290,7 +309,6 @@ test('R-arch-7: every batch file and sibling imports useSharedApp from the helpe
     if (!imported) problems.push(`${file} does not import useSharedApp from ${HELPER}`);
     let calls = 0;
     walk(parse(file), (n) => { if (n.type === 'CallExpression' && n.callee.name === 'useSharedApp') calls++; });
-    // at module top: `const app = useSharedApp(…)` or a bare `useSharedApp(…)`, never inside a function or a test
     const top = parse(file).body.flatMap((s) => {
       const node = s.type === 'ExportNamedDeclaration' ? s.declaration : s;
       if (node?.type === 'VariableDeclaration') return node.declarations.map((d) => d.init);
@@ -312,10 +330,8 @@ test('every test of a batch file and its siblings is a top-level test with a uni
   assert.deepEqual(problems, []);
 });
 
-// 158 after batch 1, plus test/ui-run-tabs-more.test.mjs: dev added it after the list froze, while the lines were apart.
-// The cleanup slice converts it (it fakes layout and resize observers per window) and takes the cap back to 158.
-test('the offender list holds at most the 159 files left after batch 1 and the one dev added meanwhile', () => {
-  assert.ok(offenders().length <= 159, `${offenders().length} files are still listed`);
+test('the offender list holds at most the 124 files left after the two batches', () => {
+  assert.ok(offenders().length <= 124, `${offenders().length} files are still listed`);
 });
 
 test('a sibling file counts only for the longest converted stem it starts with, and only when it boots through the shared helper', () => {
@@ -334,7 +350,6 @@ test('a sibling file counts only for the longest converted stem it starts with, 
     'the deep-link file counts for ui-history-detail-tabs');
 });
 
-// ── the run proof (opt-in) ──────────────────────────────────────────────────
 const skip = !process.env.WORCA_EACH_ALONE && 'set WORCA_EACH_ALONE=1 to run the converted files whole and test by test';
 const node = (args, extraEnv = {}) => {
   const r = spawnSync(process.execPath, args, {
@@ -344,7 +359,6 @@ const node = (args, extraEnv = {}) => {
   return { status: r.status, out: r.stdout + r.stderr };
 };
 
-// Runs a file whole through the runner, counting every app.js load of its process from outside the helper.
 function runWhole(file) {
   const dir = tmpDir('worca-cc-app-loads-');
   try {
@@ -370,7 +384,6 @@ function runWhole(file) {
   } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 }
 
-// Whole file green with one app boot, then every test of it green on its own. Returns the number of tests proved.
 function prove(file) {
   const whole = runWhole(file);
   assert.equal(whole.status, 0, `${file} whole:\n${whole.out.slice(-4000)}`);

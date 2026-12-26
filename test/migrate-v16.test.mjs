@@ -1,16 +1,3 @@
-// test/migrate-v16.test.mjs
-//
-// v16 backfills the v15 spend ledger from pre-ledger history. v15 created
-// cost_ledger empty and only the live orchestrator writes it, so every run that
-// finished before the upgrade shows $0 in windowed spend (stats week/month,
-// sidebar budget) while History shows its pipelines.total_cost_usd. The step
-// inserts ONE synthetic row per costed pipeline that has NO ledger rows at all
-// (live-recorded runs would double-count), amount = the same fallback-aware
-// figure the stats read (row total, else step sum), ts = the run's start
-// (cohort semantics: same week/month bucket as the run), step_key NULL.
-// Structure mirrors the former migrate-v15 suite (now a row of test/db.test.mjs): seed at current version through
-// the production writers, stamp user_version back to 15, reopen — the ladder
-// runs only the v16 step.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -21,10 +8,10 @@ import { checkRows } from './helpers/rows.mjs';
 
 useTempHome(after);
 
-const A_START = '2026-03-10T12:00:00.000Z'; // row-total pipeline
-const B_START = '2026-03-11T09:00:00.000Z'; // step-sum fallback pipeline
-const D_LEDGER_TS = Date.parse('2026-03-01T12:00:00.000Z'); // pre-existing live row
-const E_UPDATED = '2026-03-12T08:00:00.000Z'; // started_at NULL → updated_at fallback
+const A_START = '2026-03-10T12:00:00.000Z';
+const B_START = '2026-03-11T09:00:00.000Z';
+const D_LEDGER_TS = Date.parse('2026-03-01T12:00:00.000Z');
+const E_UPDATED = '2026-03-12T08:00:00.000Z';
 
 const ids = {};
 
@@ -60,11 +47,9 @@ test('v15 -> v16 backfills cost_ledger from pre-ledger costs, a reopen adds noth
       setTimes.run(A_START, A_START, ids.d);
       setTimes.run(null, E_UPDATED, ids.e);
 
-      // D already has a live-recorded ledger row — backfill must not touch it.
       db.prepare('INSERT INTO cost_ledger (pipeline_id, step_key, amount_usd, ts) VALUES (?, ?, ?, ?)')
         .run(ids.d, 'plan', 5, D_LEDGER_TS);
 
-      // Rewind the stamp: the reopened ladder must run exactly the v16 step.
       db.exec('PRAGMA user_version = 15');
       _resetForTests();
       const db2 = getDb();
@@ -100,7 +85,6 @@ test('v15 -> v16 backfills cost_ledger from pre-ledger costs, a reopen adds noth
       assert.equal(n, 4, 'still exactly A + B + E + D’s pre-existing row');
     } },
     { name: 'windowed stats see the backfilled spend', run: () => {
-      // Local March 2026 window contains every fixture ts for any UTC offset.
       const now = new Date(2026, 2, 20, 12, 0, 0);
       const { totals } = getStats({ range: 'month', now });
       assert.equal(totals.spentUsd, 570.628, 'A 548.2092 + B 3.75 + E 13.6688 + D 5');

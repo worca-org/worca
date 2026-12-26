@@ -1,8 +1,3 @@
-// test/orchestrator-factory-fallback.test.mjs — the factory model defaults on the real orchestrator in mock mode: a
-// signed-out Claude install with Copilot roles starts a saved copy of the old Shaper graph (M5: wf_shape is gone; the
-// copy is test/fixtures/plan-roles-workflow.json) with one warning per dropped factory default; a user-set
-// model that needs the sign-in refuses the start at the engine gate; resume neither re-warns nor refuses.
-// It needs the orchestrator and a git dir (no browser, no server).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync } from 'node:fs';
@@ -22,7 +17,7 @@ const prev = {};
 let home;
 const GW = 'gw-s46';
 const PLAN_ROLES = JSON.parse(readFileSync(new URL('./fixtures/plan-roles-workflow.json', import.meta.url), 'utf8'));
-let SHAPER;   // the saved copy's id (before)
+let SHAPER;
 before(async () => {
   home = tmpDir('worca-factory-orch-home-');
   for (const k of KEYS) prev[k] = process.env[k];
@@ -34,7 +29,6 @@ after(() => {
   for (const k of KEYS) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
   rmSync(home, { recursive: true, force: true });
 });
-/** The user settings file, keeping the routed catalog entry addGlobalModel stored (`models`). */
 function writeUser(obj) {
   mkdirSync(join(home, '.worca-cc'), { recursive: true });
   const file = join(home, '.worca-cc', 'settings.json');
@@ -46,7 +40,6 @@ const ROLES_COPILOT = { modelRoles: { claude: { deep: { model: GW, effort: 'medi
 const authOf = (state) => { const fn = async () => { fn.calls += 1; return { state, source: 'cli', detail: null }; }; fn.calls = 0; return fn; };
 const FACTORY_RE = /needs Claude Code sign-in; using /;
 
-/** A mock run; Clarify answers empty (or `onClarify`), plan asks are approved. */
 function start(opts = {}, onClarify = null) {
   const dir = opts.projectDir || gitDir('factory-orch');
   const orch = createOrchestrator({ projectDir: dir, workflowId: SHAPER, prompt: 'demo', claude: { mock: true }, ...opts });
@@ -68,7 +61,6 @@ test('signed out, Copilot roles: a Shaper run starts and logs exactly one warnin
   const h = start({ claudeAuth: auth });
   const res = await h.done;
   assert.equal(res.status, 'done', res.error);
-  // The Deep thinking role covers Plan Review, so its factory default is never wanted: only the second opinion warns.
   assert.deepEqual(factoryLogs(h), [
     'Second-opinion reviewer: Opus 5.5 needs Claude Code sign-in; using Copilot Claude Sonnet 4.6 · high',
   ]);
@@ -110,7 +102,6 @@ test('a mock run with no injected claudeAuth never probes; the Shaper nodes take
   assert.equal(calls, 0);
   const nc = orch.resolved.nodeCtx.n_roles;
   assert.deepEqual([nc.model, nc.effort], [GW, 'medium'], 'the Deep thinking role beats the factory default');
-  // A saved copy carries no built-in template, so its role pick reads as the default (as the Codex copy below).
   assert.deepEqual(nc.roles.product, { model: 'claude-opus-5-5', effort: 'medium', source: 'default' });
 });
 
@@ -168,8 +159,6 @@ test('resume: a paused fallback run keeps its pairs with no new warning lines; a
   assert.equal(h2.orch.getState().warnings.filter((w) => FACTORY_RE.test(w)).length, 1, 'still in the run warnings');
   assert.equal(h2.orch.resolved.nodeCtx.n_roles.model, GW, 'the manifest pair');
 
-  // A run started before this change: its cell carries the old template pins and resumes on them, signed out or not.
-  // No roles here, so the pin is the factory default the old template carried.
   writeUser({});
   const h3 = start({ projectDir: gitDir('factory-orch-resume-old'), claudeAuth: authOf('signed-in') }, (q, orch) => orch.pause());
   assert.equal((await h3.done).status, 'paused');

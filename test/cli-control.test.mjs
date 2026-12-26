@@ -1,9 +1,3 @@
-// test/cli-control.test.mjs — `worca stop | pause` (issue #513): the control
-// mailbox round trip. The CLI writes a command to pipeline_commands; the run's
-// OWNING process claims and executes it; the CLI reports from the run's ROW —
-// never from the command. Covers the core module's at-most-once claim, the reaper,
-// the live-boundary refusals, the dead-owner pre-check, and the full transport
-// with a simulated owner (the harness's exact contract: claim → act → row status).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -32,7 +26,6 @@ const HOST = hostname();
 
 function run(args, extraEnv = {}) {
   return new Promise((res) => {
-    // HOME too: settings.json resolves under HOME, not WORCA_HOME.
     const env = { ...process.env, WORCA_HOME: home, HOME: home, USERPROFILE: home, ...extraEnv };
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', CLI, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = ''; let stderr = '';
@@ -42,7 +35,6 @@ function run(args, extraEnv = {}) {
   });
 }
 
-/** Seed one pipelines row, with owner columns (the control commands read them). */
 function insertPipeline({ id, title, status, minutesAgo = 1, ownerPid = null, ownerHost = null, heartbeatAt = null }) {
   const iso = (ms) => new Date(ms).toISOString();
   const t = Date.now() - minutesAgo * 60_000;
@@ -56,8 +48,6 @@ function insertPipeline({ id, title, status, minutesAgo = 1, ownerPid = null, ow
   }
 }
 
-/** A paused (or interrupted) row the CLI can stop in-process: registered project, v2 resume
- *  point, no worktree (the harness suite covers the teardown). */
 async function insertParked({ id, title, status = 'paused' }) {
   const dir = gitDir(`cli-${id}`);
   await addProject({ name: `cli-${id}`, path: dir });
@@ -73,8 +63,6 @@ const commandsOf = (pipelineId) => getDb().prepare(
   'SELECT id, action, consumed_at, consumed_by FROM pipeline_commands WHERE pipeline_id = ? ORDER BY id',
 ).all(pipelineId);
 
-// ── the store layer ──────────────────────────────────────────────────────────────
-
 test('migration: the mailbox table and its pending index exist on a fresh store', () => {
   const db = getDb();
   assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='pipeline_commands'").get());
@@ -82,7 +70,7 @@ test('migration: the mailbox table and its pending index exist on a fresh store'
   assert.ok(db.prepare('PRAGMA user_version').get().user_version >= 44);
 });
 
-test('claim is at-most-once and FIFO, carries actor and JSON payload; the losing side of a race gets null', async () => {
+test('claim is at-most-once and FIFO, carries actor and JSON payload; the losing side of a race gets null', async (t) => {
   await checkRows([
     { name: 'claim is at-most-once and FIFO; the losing side of a race gets null', run: async () => {
       insertPipeline({ id: 'ccc10001', title: 'mailbox demo', status: 'running' });
@@ -103,6 +91,17 @@ test('claim is at-most-once and FIFO, carries actor and JSON payload; the losing
       assert.deepEqual(cmd.payload, { choice: 'approve' });
       assert.equal(claimPipelineCommand('ccc10001'), null);
     } },
+    { name: 'a command that another process takes between the look and the claim is left to it', run: async () => {
+      enqueuePipelineCommand('ccc10001', 'stop');
+      let other;
+      const { prepare } = getDb();
+      t.mock.method(getDb(), 'prepare', function (sql) {
+        if (sql.startsWith('UPDATE') && other === undefined) { other = null; other = claimPipelineCommand('ccc10001', { by: 'other' }); }
+        return prepare.call(this, sql);
+      });
+      assert.equal(claimPipelineCommand('ccc10001'), null);
+      assert.deepEqual([other?.action, commandsOf('ccc10001').at(-1).consumed_by], ['stop', 'other']);
+    } },
   ]);
 });
 
@@ -122,9 +121,9 @@ test('reap drops commands of settled runs; discard drops only one pipeline\'s UN
       insertPipeline({ id: 'ccc10004', title: 'discard demo', status: 'running' });
       insertPipeline({ id: 'ccc10005', title: 'bystander', status: 'running' });
       enqueuePipelineCommand('ccc10004', 'stop');
-      claimPipelineCommand('ccc10004');                 // executed: stays as the audit trail
-      enqueuePipelineCommand('ccc10004', 'pause');      // pending: dropped
-      enqueuePipelineCommand('ccc10005', 'stop');       // another run's: untouched
+      claimPipelineCommand('ccc10004');
+      enqueuePipelineCommand('ccc10004', 'pause');
+      enqueuePipelineCommand('ccc10005', 'stop');
       assert.equal(discardPendingPipelineCommands('ccc10004'), 1);
       assert.deepEqual(commandsOf('ccc10004').map((r) => Boolean(r.consumed_at)), [true]);
       assert.equal(commandsOf('ccc10005').length, 1);
@@ -132,10 +131,6 @@ test('reap drops commands of settled runs; discard drops only one pipeline\'s UN
   ]);
 });
 
-// ── the harness: ownership start discards stale commands, then the slot executes ──
-
-/** The harness's control methods on a stand-in `this` — the real prototype code,
- *  without booting a whole run. */
 function fakeOwner(pipelineId) {
   const calls = [];
   return {
@@ -149,8 +144,6 @@ function fakeOwner(pipelineId) {
 }
 
 test('a stop left pending before a resume does NOT stop the resumed run', () => {
-  // `worca stop` timed out unconfirmed, then the run was paused another way: the
-  // command is still pending when `worca resume` re-takes ownership.
   insertPipeline({ id: 'ggg10001', title: 'resumed run', status: 'running' });
   enqueuePipelineCommand('ggg10001', 'stop');
   const owner = fakeOwner('ggg10001');
@@ -159,7 +152,6 @@ test('a stop left pending before a resume does NOT stop the resumed run', () => 
     assert.equal(commandsOf('ggg10001').length, 0, 'the stale stop is discarded on ownership');
     owner._checkControlSlot();
     assert.deepEqual(owner.calls, [], 'nothing executes against the resumed run');
-    // A command written AFTER ownership is the live path: claimed and executed with its actor.
     enqueuePipelineCommand('ggg10001', 'pause', { by: 'alice' });
     owner._checkControlSlot();
     assert.deepEqual(owner.calls, [['pause', 'alice']]);
@@ -169,7 +161,6 @@ test('a stop left pending before a resume does NOT stop the resumed run', () => 
 test("the owner's control timer picks a command up within one poll interval", { timeout: 10000 }, async () => {
   insertPipeline({ id: 'ggg10002', title: 'timer run', status: 'running' });
   const owner = fakeOwner('ggg10002');
-  // The poll period is read when _startHeartbeat arms the timer: 25 ms here, not 1 s.
   const prevControlCheckMs = process.env.WORCA_CONTROL_CHECK_MS;
   process.env.WORCA_CONTROL_CHECK_MS = '25';
   try {
@@ -196,8 +187,6 @@ test('a test try never pauses through the mailbox: the pause is consumed as a no
   owner._checkControlSlot();
   assert.deepEqual(owner.calls, [['stop', 'bob']], 'a stop still stops it');
 });
-
-// ── the CLI: the live boundary, the refusals, the dispatch ───────────────────────
 
 test('pause refuses a test try, and enqueues nothing (workflow tests)', async () => {
   insertPipeline({ id: 'ddd10009', title: 'Test: Bulk · try 1', status: 'running', ownerPid: process.pid, ownerHost: HOST, heartbeatAt: new Date().toISOString() });
@@ -306,7 +295,6 @@ test('stop a PAUSED run: Ctrl+C is held while the stop commits the work, and rel
   let inStop = false;
   let release;
   const gate = new Promise((r) => { release = r; });
-  // Hold the stop after its claim, before its teardown (the window a Ctrl+C must not cut short).
   RunHarness.prototype._recordRunMetrics = async function held(...a) { inStop = true; await gate; return metrics.apply(this, a); };
   const before = process.listenerCount('SIGINT');
   try {
@@ -327,7 +315,6 @@ test('stop a PAUSED run: Ctrl+C is held while the stop commits the work, and rel
 });
 
 test('dead owner: no command is enqueued for a run nobody can execute', async () => {
-  // A pid that cannot exist on this host: kill(pid, 0) answers ESRCH -> dead.
   insertPipeline({ id: 'ddd10004', title: 'orphaned', status: 'running', ownerPid: 999_999_999, ownerHost: HOST, heartbeatAt: new Date().toISOString() });
   const r = await run(['stop', 'ddd10004']);
   assert.equal(r.code, 1, r.stderr);
@@ -336,8 +323,6 @@ test('dead owner: no command is enqueued for a run nobody can execute', async ()
   assert.equal(commandsOf('ddd10004').length, 0, 'never enqueue a command nobody will read');
 });
 
-// The usage refusals (unknown option, missing id, ambiguous prefix) are pinned in-process in
-// test/cli-verbs-inproc.test.mjs; the ambiguous prefix stays here end to end.
 test('an ambiguous prefix fails cleanly and help prints the usage', async () => {
   insertPipeline({ id: 'fff10001', title: 'one', status: 'running' });
   insertPipeline({ id: 'fff10002', title: 'two', status: 'running' });
@@ -349,14 +334,6 @@ test('an ambiguous prefix fails cleanly and help prints the usage', async () => 
   assert.match(help.stdout, /worca stop \| worca pause: control a run from the terminal/);
 });
 
-// ── the transport: owner claims and executes, the CLI reports from the ROW ───────
-
-/**
- * A simulated owner: the harness's exact contract in miniature — poll the
- * control slot, claim one command, apply it to the run's ROW, exit. (A real
- * mock pipeline finishes too fast to race a stop deterministically; this pins
- * the transport. The harness hook itself is exercised by the live smoke.)
- */
 const OWNER_SCRIPT = `
   const { claimPipelineCommand } = await import(${JSON.stringify(resolve(SRC, 'core', 'pipeline-commands.mjs'))});
   const { getDb } = await import(${JSON.stringify(resolve(SRC, 'core', 'db.mjs'))});
@@ -455,8 +432,6 @@ test('a run that settles in another status ends the wait early: "did not apply",
     assert.ok(Date.now() - t0 < 8000, 'no full 10s wait once the run settled');
   } finally { owner.kill(); }
 });
-
-// ── a run that is still PAUSING (issue #1494) ────────────────────────────────────
 
 const LIVE_KEYS = ['id', 'title', 'action', 'commandId', 'outcome', 'status', 'consumed'];
 const liveOwner = () => ({ ownerPid: process.pid, ownerHost: HOST, heartbeatAt: new Date().toISOString() });
@@ -569,8 +544,6 @@ test('a PAUSING run whose owner is gone: stop gets the no-owner message, pause i
     } },
   ]);
 });
-
-// ── a stop that cannot confirm on a still-pausing run says so ────────────────────
 
 const STILL_PAUSING_KEYS = [...LIVE_KEYS, 'error'];
 const pendingStops = (id) => commandsOf(id).filter((x) => !x.consumed_at && x.action === 'stop');

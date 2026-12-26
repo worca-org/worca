@@ -1,7 +1,3 @@
-// test/title-model-settings.test.mjs
-// #422: the two new stored settings (titleModel, hideBuiltinModels), the
-// `hidden` flag composeCatalog puts on UNSHADOWED built-ins, catalogHasModel,
-// and the Ask default that skips hidden built-ins while still validating them.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, rm, readFile } from 'node:fs/promises';
@@ -116,7 +112,6 @@ test('askCatalog: the D8 default skips hidden built-ins → first owned model; a
   assert.equal(cat.models.find((m) => m.id === 'claude-opus-5-5').hidden, true, 'flag shipped to the picker');
   assert.equal(cat.models.find((m) => m.id === 'corp-model').hidden, undefined);
   assert.deepEqual(await validateModelEffort('claude-opus-5-5', 'high'), { ok: true, model: 'claude-opus-5-5', effort: 'high' });
-  // With every entry hidden the default is still SOMETHING (never null on a non-empty catalog).
   const { askCatalog: allHidden } = createAskModels({ listModels: async () => fake.slice(0, 2), pluginModels: () => [] });
   assert.equal((await allHidden()).default.model, 'claude-opus-5-5');
 });

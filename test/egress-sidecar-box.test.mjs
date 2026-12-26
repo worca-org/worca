@@ -1,12 +1,7 @@
-// test/egress-sidecar-box.test.mjs — Worca's box next to the egress sidecar (#1619): it never writes a proxy login,
-// a login an older version saved in the box moves to the sidecar once and is deleted, `worca proxy` acts on the
-// sidecar, the box starts no corporate chain of its own, a box without a sidecar keeps its login with one warning,
-// and the credential broker's model calls get out through a sidecar that logs in. No Docker.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { rmSync, existsSync, chmodSync } from 'node:fs';
-import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { startFakeUpstream } from './helpers/fake-upstream-proxy.mjs';
 import { startFakeUpstream as startFakeModel, GOOD_KEY } from './helpers/fake-model-upstream.mjs';
@@ -45,7 +40,6 @@ test('the box never writes proxy-login.json next to a sidecar', async () => {
     assert.throws(() => saveProxyLoginPlain(LOGIN, { home, env: { WORCA_EGRESS_API_URL: 'http://egress:3129' } }),
       (e) => e instanceof ProxyLoginError && e.field === 'sidecar' && /egress sidecar/.test(e.message));
     assert.equal(existsSync(proxyLoginFile(home)), false);
-    // The native install: unchanged.
     assert.equal((await saveProxyLogin(LOGIN, { home, env: {} })).label, 'Domain\\User');
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
@@ -65,7 +59,6 @@ test('one-time move: a login an older version saved in the box goes to the sidec
     assert.equal(st.body.loginBoundTo, `127.0.0.1:${r.fake.port}`);
     assert.ok(logs.some((l) => /moved the login for Domain\\User/.test(l)));
     await until(async () => /echo:ping/.test(await connectVia(r.s.proxyPort, 'origin.acme.invalid:443')));
-    // Once: nothing left to move.
     assert.equal((await moveBoxLoginToSidecar({ env, home, client: sidecarClient(env) })).reason, 'no login in the box');
   } finally { await r.close(); rmSync(home, { recursive: true, force: true }); }
 });
@@ -82,7 +75,6 @@ test('the move: the sidecar keeps its own login; a box proxy setting goes along 
     assert.equal(existsSync(proxyLoginFile(home)), false);
     assert.equal((await r.s.api('GET', '/v1/status')).body.login.user, 'Other');
   } finally { await r.close(); }
-  // A sidecar with no corporate proxy of its own: the box's networkProxy.upstream comes along, then the login.
   const r2 = await rig({});
   try {
     saveProxyLoginPlain(LOGIN, { home, env: {} });
@@ -93,7 +85,6 @@ test('the move: the sidecar keeps its own login; a box proxy setting goes along 
     const st = (await r2.s.api('GET', '/v1/status')).body;
     assert.equal(st.upstream, `127.0.0.1:${r2.fake.port}`);
     assert.equal(st.settings.fixedPort, undefined);
-    // A box file others can read cannot be moved safely: it is deleted, with a line saying to log in again.
     saveProxyLoginPlain(LOGIN, { home, env: {} });
     chmodSync(proxyLoginFile(home), 0o644);
     const logs = [];
@@ -141,7 +132,6 @@ test('next to a sidecar the box starts no corporate chain, even with networkProx
     const off = await startEgressPolicy({ env: boxed, settings, ...quiet });
     assert.equal(off.status, 'off');
     assert.equal(boxed.HTTPS_PROXY, 'http://egress:3128', 'the children keep the sidecar');
-    // A login in the box's HTTPS_PROXY (an old compose file) would auto-start; next to a sidecar it never does.
     const auto = { HTTPS_PROXY: 'http://jdoe:pw@egress:3128', WORCA_EGRESS_API_URL: 'http://egress:3129' };
     assert.equal((await startEgressPolicy({ env: auto, settings: () => ({}), ...quiet })).status, 'off');
     const nativeEnv = { HTTPS_PROXY: fake.url() };
@@ -194,6 +184,18 @@ test('worca proxy in the box acts on the sidecar: login (stdin), status, test, l
   } finally { await r.close(); rmSync(home, { recursive: true, force: true }); }
 });
 
+test('worca proxy login next to a sidecar deletes the login an older Worca saved in the box', async () => {
+  const r = await rig();
+  const home = boxHome();
+  try {
+    saveProxyLoginPlain(LOGIN, { home, env: {} });
+    const o = io();
+    assert.equal(await cmdProxy(['login'], { ...o, env: boxEnv(r.s), home, input: Readable.from(['Domain\\User\nPassword\n']) }), 0, o.lines.join('\n'));
+    assert.equal(existsSync(proxyLoginFile(home)), false);
+    assert.match(o.lines.join('\n'), /the old login in the box was deleted/);
+  } finally { await r.close(); rmSync(home, { recursive: true, force: true }); }
+});
+
 test('the broker\'s call to a model provider gets out through a sidecar that logs in to an NTLM proxy', { timeout: 30_000 }, async () => {
   const model = await startFakeModel();
   const modelPort = Number(new URL(model.url).port);
@@ -202,7 +204,6 @@ test('the broker\'s call to a model provider gets out through a sidecar that log
   let envProxy = null; let broker = null;
   try {
     assert.equal((await s.api('POST', '/v1/login', LOGIN)).status, 200);
-    // The broker's env from compose.broker.yml with WORCA_BROKER_PROXY=http://egress:3128.
     const sidecarUrl = `http://127.0.0.1:${s.proxyPort}`;
     envProxy = useEnvProxy({ env: { HTTPS_PROXY: sidecarUrl, HTTP_PROXY: sidecarUrl, NO_PROXY: '127.0.0.1,localhost' }, api: {} });
     assert.equal(envProxy.status, 'on');
@@ -210,7 +211,6 @@ test('the broker\'s call to a model provider gets out through a sidecar that log
     const { config, errors } = readBrokerConfig({ WORCA_BROKER_MODE: 'single', WORCA_BROKER_SECRET: BSECRET, WORCA_BROKER_HOST: '127.0.0.1',
       WORCA_BROKER_PORT: '0', WORCA_BROKER_UI_PORT: '1', WORCA_BROKER_KEY_ANTHROPIC: GOOD_KEY });
     assert.deepEqual(errors, []);
-    // A private host only the corporate proxy reaches (the fake tunnels it to the model upstream).
     const slots = mergeSlots(builtinSlots(), [{ id: 'anthropic', upstream: 'http://models.acme.internal' }]);
     broker = await startBroker({ config: { ...config, port: 0 }, slots, log: () => {} });
     const base = `http://127.0.0.1:${broker.ports.private}`;

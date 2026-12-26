@@ -1,8 +1,3 @@
-// test/cli-container-hardened.test.mjs
-// `worca container … --hardened` (src/cli/container-hardened.mjs, docs/hardened-box.md): the preflight, the guided
-// setup that writes .env, the compose file order, the remembered choice, and the posture report. Docker is stubbed
-// (an injected exec, as in cli-container.test.mjs): nothing here starts a container. The compose merge is checked
-// by parsing the YAML, and with `docker compose config` where the CLI is installed (it needs no daemon).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -25,7 +20,6 @@ const KEY = 'sk-ant-api03-SECRETSECRETSECRET';
 const TOKEN = 'github_pat_SECRETTOKEN';
 const FILES = ['-f', 'compose.yml', '-f', 'compose.broker.yml', '-f', 'compose.isolation.yml', '-f', 'compose.egress.yml', '-f', 'compose.hardened.yml', '-f', 'compose.proxy.yml'];
 
-/** A fake Docker: rootful, Compose 2.39, an image with both labels, no volumes, nothing running, unless `over` says so. */
 function fakeDocker(over = {}) {
   const calls = [];
   const exec = (cmd, args, opts = {}) => {
@@ -51,6 +45,7 @@ test('flags: values, booleans, and no secret on the command line', () => {
   const r = parseHardenedFlags(['--git-host', 'azure', '--allow', 'pypi.org', '--yes', '--no-proxy', '--model-key-file', '/k', 'extra']);
   assert.deepEqual(r.flags, { gitHost: 'azure', allow: 'pypi.org', yes: true, noProxy: true, modelKeyFile: '/k' });
   assert.deepEqual(r.rest, ['extra']);
+  assert.deepEqual(parseHardenedFlags(['--git-host=azure', '--proxy=http://p:1/?a=b']).flags, { gitHost: 'azure', proxy: 'http://p:1/?a=b' }, 'the = form, cut at the first =');
   for (const bad of ['--model-key', '--git-token=x', '--password', '--proxy-password']) assert.match(parseHardenedFlags([bad, 'v']).error, /ps shows it/, bad);
   assert.match(parseHardenedFlags(['--proxy']).error, /needs a value/);
   assert.match(parseHardenedFlags(['--proxy', 'p:1', '--no-proxy']).error, /contradict/);
@@ -170,7 +165,6 @@ test('setup with prompts asks only for what is missing, and secrets on the hidde
   assert.equal(normalizeProxy(''), null);
 });
 
-/** A container dir with the setup's values preset, so `up --hardened --yes` needs nothing more. */
 async function readyDir() {
   const dir = tmp();
   await initDir(dir, { projects: '/Users/me/dev', exec: fakeDocker().exec });
@@ -218,6 +212,31 @@ test('up --hardened: checks, writes .env, assembles the files in order, remember
     assert.equal(await cmdContainer(['up', '--plain'], { ...io(), exec, dir, env, ...quiet }), 0);
     assert.equal(JSON.parse(readFileSync(join(dir, '.worca-container.json'), 'utf8')).hardened, false, 'up --plain is the undo');
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+const upArgs = async (argv, { dir }) => {
+  const { exec, calls } = fakeDocker();
+  const o = io();
+  assert.equal(await cmdContainer(['up', ...argv], { ...o, exec, dir, env: { WORCA_BROKER_KEY_ANTHROPIC: KEY }, stdin: notTty, ...quiet }), 0, o.fails.join('\n'));
+  return calls.find((k) => k.args.at(-2) === 'up' && k.args.at(-1) === '-d').args;
+};
+
+test('the first up of the hardened box, in an empty folder, already mounts the corporate CA it was given', async () => {
+  const dir = tmp();
+  try {
+    const ca = join(dir, 'corp.pem');
+    writeFileSync(ca, '-----BEGIN CERTIFICATE-----\nMII\n-----END CERTIFICATE-----\n');
+    assert.ok((await upArgs(['--hardened', '--yes', '--no-proxy', '--ca-file', ca, '--projects', '/srv/dev'], { dir })).includes('compose.ca.yml'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the hardened box keeps its own name and files after a plain up --project', { skip: process.platform === 'win32' && 'POSIX paths' }, async () => {
+  const dir = await readyDir();
+  const project = tmp();
+  try {
+    assert.ok((await upArgs(['--project', project], { dir })).includes('project-mount.yml'));
+    assert.deepEqual(await upArgs(['--hardened', '--yes', '--no-proxy'], { dir }), ['compose', ...FILES, 'up', '-d']);
+  } finally { rmSync(dir, { recursive: true, force: true }); rmSync(project, { recursive: true, force: true }); }
 });
 
 test('up --hardened refuses: --with ssh, a missing key, Podman, an old image, a sign-in left on the volume, a running plain box', async () => {
@@ -286,7 +305,6 @@ test('up --hardened in a terminal with a proxy and no saved login: the sidecar\'
     const o = io();
     const ask = async (q) => { asked.push(q); return ''; };
     try {
-      // `ask` stands in for the terminal; the login itself is cmdContainer's own proxy verb, which reads stdin.
       const { Readable } = await import('node:stream');
       const stdin = Object.assign(Readable.from(['ACME\\jdoe\nS3cret\n']), tty);
       const { hardenedUp } = await import('../src/cli/container-hardened.mjs');
@@ -295,21 +313,17 @@ test('up --hardened in a terminal with a proxy and no saved login: the sidecar\'
       return { code, asked, logins, calls, lines: o.lines };
     } finally { rmSync(dir, { recursive: true, force: true }); }
   };
-  // The proxy answered 407: it asks, and Enter means yes.
   let r = await upWith({ ok: false, results: [{ host: 'github.com', ok: false, status: 407, needsLogin: true }] });
   assert.equal(r.code, null);
   assert.equal(r.asked.length, 1);
   assert.match(r.asked[0], /The proxy http:\/\/proxy\.acme\.example:8080 asks for a login \(it answered 407\)\. Log in now .*\[Y\/n\]/);
   assert.deepEqual(r.logins, ['login']);
   assert.ok(r.calls.some((k) => k.args.join(' ').includes('up -d --no-deps --no-recreate egress')), 'the sidecar is started, never recreated');
-  // The test passed: no question, no login.
   r = await upWith({ ok: true, results: [{ host: 'github.com', ok: true }] });
   assert.equal(r.asked.length, 0); assert.deepEqual(r.logins, []);
   assert.ok(r.lines.some((l) => /let a test through without a login/.test(l)));
-  // The test could not tell (the proxy is down): it asks, and Enter means no.
   r = await upWith({ ok: false, results: [{ host: 'github.com', ok: false, status: 502, error: 'ECONNREFUSED' }] });
   assert.match(r.asked[0], /Does the proxy .* need a login .*\[y\/N\]/); assert.deepEqual(r.logins, []);
-  // For scripts: --no-proxy-login and WORCA_PROXY_NO_LOGIN=1 never ask; WORCA_PROXY_USER logs in.
   r = await upWith({ ok: false, results: [{ needsLogin: true }] }, { flags: ['--no-proxy-login'] });
   assert.equal(r.asked.length, 0); assert.deepEqual(r.logins, []);
   assert.ok(!r.calls.some((k) => k.args.includes('test')), 'nothing probed');
@@ -331,12 +345,10 @@ test('the CLI reads WORCA_PORT and COMPOSE_PROJECT_NAME as compose does (the she
     o = io();
     assert.equal(await cmdContainer(['up', '--yes', '--no-proxy'], { ...o, exec: fakeDocker().exec, dir, env: { ...env, WORCA_PORT: '4521' }, stdin: notTty, ...quiet }), 0);
     assert.ok(o.lines.some((l) => l.includes('http://localhost:4521')), 'the shell wins, as in compose');
-    // A managed proxy login in compose.override.yml: every call names it, after the overlays, so no `up` drops it.
     writeFileSync(join(dir, 'compose.override.yml'), 'services:\n  egress:\n    environment:\n      WORCA_EGRESS_LOGIN_FILE: /run/secrets/worca_proxy_login\n');
     const { exec, calls } = fakeDocker();
     assert.equal(await cmdContainer(['up', '--yes', '--no-proxy'], { ...io(), exec, dir, env, stdin: notTty, ...quiet }), 0);
     assert.deepEqual(calls.find((k) => k.args.at(-2) === 'up' && k.args.at(-1) === '-d').args, ['compose', ...FILES, '-f', 'compose.override.yml', 'up', '-d']);
-    // The posture names the project compose really uses.
     const s = io();
     await cmdContainer(['status', '--json'], { ...s, exec: fakeDocker({ 'ps -a --format json': { stdout: '' } }).exec, dir, env: { COMPOSE_PROJECT_NAME: 'acme-box' }, ...quiet });
     assert.equal(JSON.parse(s.lines.at(-1)).project, 'acme-box');
@@ -347,8 +359,6 @@ test('the CLI reads WORCA_PORT and COMPOSE_PROJECT_NAME as compose does (the she
     assert.equal(hardenedProjectName({ dir, env: { COMPOSE_PROJECT_NAME: 'acme-shell' } }), 'acme-shell');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
-
-// ── Posture ──────────────────────────────────────────────────────────────────────────────────────
 
 const running = { Running: true };
 function box(over = {}) {
@@ -376,12 +386,19 @@ test('posture: every protection on, read from the running box', () => {
   assert.equal(ca.rows.find((r) => r.id === 'no-host-mount').status, 'on', 'the read-only CA file is not a project mount');
   const login = postureRows(box({ sidecar: { state: 'ready', upstream: 'proxy.acme.example:8080', login: { label: 'ACME\\jdoe' }, policy: { mode: 'allowlist', allow: ['github.com'] } } }));
   assert.match(login.rows.find((r) => r.id === 'proxy-login').detail, /sidecar holds the login for proxy\.acme\.example:8080 \(ACME\\jdoe\)/);
-  // The sidecar's 'no-login' means "no login saved" (a real sidecar reports it for a proxy that answers 407 too).
   const none = postureRows(box({ sidecar: { state: 'no-login', upstream: 'proxy.acme.example:8080', policy: { mode: 'allowlist', allow: ['github.com'] } } }));
   const row = none.rows.find((r) => r.id === 'proxy-login');
   assert.equal(row.status, 'on');
   assert.doesNotMatch(row.detail, /needs no login/);
   assert.match(row.detail, /no login is saved for the proxy proxy\.acme\.example:8080.*worca container proxy login/);
+});
+
+test('posture: the last start in the logs counts, not an earlier one', () => {
+  const on = "worca-entrypoint: agents run as worca-agent; they cannot read worca's settings, database or environment\n";
+  const off = 'worca-entrypoint: cannot start commands as worca-agent (sudo refused); agents run as worca instead\n';
+  const agents = (logs) => postureRows(box({ logs })).rows.find((r) => r.id === 'agents').status;
+  assert.equal(agents(on + off), 'off');
+  assert.equal(agents(off + on), 'on');
 });
 
 test('posture: each protection that is off says so and how to fix it', () => {
@@ -393,6 +410,8 @@ test('posture: each protection that is off says so and how to fix it', () => {
   assert.match(off({ worcaEnv: { HTTPS_PROXY: 'http://ACME%5Cjdoe:pw@proxy:8080' } }, 'proxy-login').detail, /with a login in it/);
   assert.match(off({ sidecar: { state: 'needs-login', upstream: 'proxy:8080', policy: { mode: 'allowlist' } } }, 'proxy-login').fix, /worca container proxy login/);
   assert.match(off({ sidecar: { state: 'needs-login', managed: true, upstream: 'proxy:8080', policy: { mode: 'allowlist' } } }, 'proxy-login').fix, /operator manages this login: replace the login file/);
+  assert.match(off({ sidecar: { state: 'error', source: 'env', error: 'the upstream proxy URL is not valid', policy: { mode: 'allowlist' } } }, 'proxy-login').fix, /HTTPS_PROXY in \.env/);
+  assert.match(off({ sidecar: { state: 'error', error: 'proxy-settings.json is not valid JSON', policy: { mode: 'allowlist' } } }, 'proxy-login').fix, /correct that file/);
   assert.match(off({ nets: { 'worca-hardened_default': {} } }, 'allowlist').detail, /route out \(worca-hardened_default\)/);
   assert.match(off({ sidecar: { state: 'not-configured', policy: { mode: 'open' } } }, 'allowlist').detail, /open mode/);
   assert.match(off({ mounts: [{ Type: 'bind', Destination: '/Users/me/dev', RW: true }] }, 'no-host-mount').detail, /\/Users\/me\/dev/);
@@ -428,8 +447,6 @@ test('status on the hardened box: the report, --json, and exit codes', async () 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-// ── The compose merge ────────────────────────────────────────────────────────────────────────────
-
 const tags = [
   { tag: '!override', collection: 'seq', resolve: (v) => ({ override: v.toJSON ? v.toJSON() : v }) },
   { tag: '!reset', collection: 'seq', resolve: () => ({ reset: true }) },
@@ -454,7 +471,6 @@ test('compose.hardened.yml: its own project, the data volume only, the port on t
   assert.equal(load('compose.egress.yml').networks.internal.internal, true);
 });
 
-/** The shell's env (HOME keeps the compose plugin findable) without what compose would interpolate over .env. */
 const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(https?_proxy|no_proxy|WORCA_|GH_TOKEN|ANTHROPIC_|CLAUDE_CODE_)/i.test(k)));
 
 test('docker compose config: the merged hardened box (skipped without the docker CLI; it needs no daemon)', (t) => {

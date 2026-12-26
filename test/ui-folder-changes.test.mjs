@@ -1,16 +1,17 @@
-// test/ui-folder-changes.test.mjs — Projects, any way (P1b): folder-changes.mjs (counts, words, the Apply bar,
-// the Apply to folder dialog, Discard) and run-glance's headline for a finished folder run.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { backdropClick, dragOut, pressEscape } from './helpers/popups.mjs';
 import {
   filesWord, changesCounts, folderDoneWords, applyBarModel, renderCountsNode, renderApplyBar, paintApplyBar,
-  runChangesUrl, openApplyDialog, discardChanges, CHANGE_SIGN, CHANGE_WORD,
+  runChangesUrl, openApplyDialog, discardChanges, hasUnappliedCopy, CHANGE_SIGN, CHANGE_WORD,
 } from '../ui/public/folder-changes.mjs';
-import { glanceCopy } from '../ui/public/run-glance.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { dialogOpen } from '../ui/public/modal-guard.mjs';
+import { doneHeadline } from '../ui/public/run-glance.mjs';
+import { UNREACHABLE_DETAIL, UNREACHABLE_READ } from '../ui/public/action-errors.mjs';
+import { stylePart } from './helpers/style-part.mjs';
 
 const trackDom = useDomRelease(afterEach);
 const COUNTS = { added: 9, modified: 4, deleted: 1 };
@@ -54,28 +55,12 @@ test('counts and words read like the canvas', () => {
   assert.deepEqual([...n.children].map((c) => c.className), ['fc-add', 'fc-upd', 'fc-del']);
 });
 
-test('glanceCopy: a finished folder run is Finished / Applied / Discarded, never a pull request word', () => {
-  const done = { status: 'done', steps: [] };
-  const pick = (c) => [c.lead, c.sub, c.icon];
-  assert.deepEqual(pick(glanceCopy(done, { files: 14, pr: 'PENDING', checks: 0, changes: { state: 'pending' } })), ['Finished', '14 files changed', 'finished']);
-  assert.deepEqual(pick(glanceCopy(done, { files: 14, changes: { state: 'applied' } })), ['Applied', '14 files changed', 'finished']);
-  assert.deepEqual(pick(glanceCopy(done, { files: 14, changes: { state: 'discarded' } })), ['Discarded', '14 files changed', 'finished']);
-  assert.deepEqual(pick(glanceCopy(done, { files: 0, changes: { state: 'discarded' } })), ['Finished', 'No files changed', 'finished'], 'a run that changed nothing');
-  assert.equal(glanceCopy(done, { files: 14, pr: 'NONE', checks: 0 }).lead, 'Ready to ship', 'a git run keeps its words');
-  assert.equal(glanceCopy({ status: 'stopped', steps: [] }, { changes: { state: 'pending' } }).lead, 'Stopped');
-});
-
-test('glanceCopy: a git run while git is missing names no hidden control (gitChrome false)', () => {
-  const done = { status: 'done', steps: [] };
-  const pick = (c) => [c.lead, c.sub];
-  assert.deepEqual(pick(glanceCopy(done, { files: null, pr: 'UNAVAILABLE', gitChrome: false })), ['Finished', '']);
-  assert.deepEqual(pick(glanceCopy(done, { files: 3, pr: 'PENDING', checks: null, gitChrome: false })), ['Finished', '3 files changed']);
-  assert.deepEqual(pick(glanceCopy(done, { files: 0, pr: 'NONE', checks: 0, gitChrome: false })), ['Finished', 'No files changed']);
-  assert.equal(glanceCopy(done, { pr: 'MERGED', gitChrome: false }).lead, 'Merged', 'a PR fact stays a fact');
-  assert.equal(glanceCopy(done, { files: null, pr: 'UNAVAILABLE' }).sub, 'Review the changes in Diff', 'with git it is unchanged');
-  assert.equal(glanceCopy({ status: 'starting', steps: [] }, { workMode: 'folder' }).sub, 'Copying the folder');
-  assert.equal(glanceCopy({ status: 'starting', steps: [] }, { workMode: 'none' }).sub, '');   // S29: P3's 'none' run reads no worktree words
-  assert.equal(glanceCopy({ status: 'starting', steps: [] }, {}).sub, 'Setting up the worktree');
+test('doneHeadline: a finished folder run is Finished / Applied / Discarded, never a pull request word', () => {
+  assert.equal(doneHeadline({ files: 14, pr: 'PENDING', checks: 0, changes: { state: 'pending' } }), 'Finished');
+  assert.equal(doneHeadline({ files: 14, pr: 'MERGED', changes: { state: 'applied' } }), 'Applied');
+  assert.equal(doneHeadline({ files: 14, changes: { state: 'discarded' } }), 'Discarded');
+  assert.equal(doneHeadline({ files: 0, changes: { state: 'discarded' } }), 'Finished', 'a run that changed nothing');
+  assert.equal(doneHeadline({ files: 14, pr: 'NONE', checks: 0 }), 'Ready to ship', 'a git run keeps its words');
 });
 
 test('applyBarModel: a finished run with changes on its copy; only the state word once it is settled', () => {
@@ -86,6 +71,28 @@ test('applyBarModel: a finished run with changes on its copy; only the state wor
   for (const status of ['running', 'starting', 'paused', 'pausing', 'interrupted']) assert.equal(applyBarModel({ status, changes: PENDING }), null, status);
   assert.equal(applyBarModel({ status: 'done', changes: { state: 'pending', counts: { added: 0 } } }), null, 'nothing changed: nothing to apply');
   assert.equal(applyBarModel({ status: 'done', changes: null }), null);
+});
+
+test('whether Archive takes changes nobody applied: the History row says it, and before that row has loaded the run itself', async () => {
+  const br = (state, copyDir = '/r/copy') => ({ workMode: 'folder', copyDir, ...(state ? { changes: { state } } : {}) });
+  const ws = (a, b) => ({ projects: [{ projectKey: 'a', workMode: 'folder' }, { projectKey: 'b', workMode: 'folder' }, { projectKey: 'c' }], branches: { a, b, c: { feature: 'x' } } });
+  await checkRows([
+    ['the row says yes', [{ id: 'p', status: 'done', unappliedCopy: true }, { branch: br('applied') }], true],
+    ['the row of an ended run says nothing, whatever the run says', [{ id: 'p', status: 'done' }, { branch: br('pending') }], false],
+    ['so does the row of an interrupted run', [{ id: 'p', status: 'interrupted' }, { branch: br('pending') }], false],
+    ['a row read while the run was still going knows nothing of its end', [{ id: 'p', status: 'running' }, { branch: br('pending') }], true],
+    ['it is all there is when no run is known', [{ id: 'p', status: 'running' }, null], false],
+    ['no row and no run', [undefined, null], false],
+    ['a Folder run with pending changes', [undefined, { branch: br('pending') }], true],
+    ['a Folder run whose changes were never listed', [undefined, { branch: br(null) }], true],
+    ['applied', [undefined, { branch: br('applied') }], false],
+    ['discarded', [undefined, { branch: br('discarded') }], false],
+    ['a Folder run without a copy', [undefined, { branch: br(null, null) }], false],
+    ['a Git run', [undefined, { branch: { feature: 'x', copyDir: '/r/copy' } }], false],
+    ['the loaded page knows more than the live run', [undefined, { branch: br('pending'), _rdData: { data: { state: { branch: br('applied') } } } }], false],
+    ['one open member of a workspace run', [undefined, { workMode: 'folder', branch: br('applied'), ...ws(br('applied'), br(null)) }], true],
+    ['a workspace run with every member settled', [undefined, ws(br('applied'), br('discarded'))], false],
+  ].map(([name, args, want]) => ({ name, run: () => assert.equal(hasUnappliedCopy(...args), want) })));
 });
 
 test('the Apply bar: Discard · ink Apply to folder as real buttons; a settled run keeps only its line; no rebuild while unchanged', () => {
@@ -169,9 +176,9 @@ test('Apply to folder dialog (board 10): the folder, Add / Update / Delete, the 
 
 test('Apply to folder dialog: keyboard, scrim and every error stay inside the dialog', async () => {
   await checkRows([
-    { name: 'Escape is the dialog\'s alone: a document capture listener (the run pages\' Escape) never sees it', run: async () => {
+    { name: 'one Escape closes the dialog and nothing else: the run pages\' capture listener still sees it open and stands down', run: async () => {
       const win = mkDoc().window; const doc = win.document; const page = [];
-      doc.addEventListener('keydown', (e) => { if (e.key === 'Escape') page.push('back'); }, true);
+      doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dialogOpen(doc)) page.push('back'); }, true);
       const done = openApplyDialog({ doc, fetch: planFetch([]), pipelineId: 'p1' });
       await tick(); await tick();
       keydown(win, doc.querySelector('.fc-cancel'), 'Escape');
@@ -193,11 +200,27 @@ test('Apply to folder dialog: keyboard, scrim and every error stay inside the di
       assert.equal(doc.querySelector('.fc-modal'), null);
       assert.deepEqual(calls.map((c) => c[0]), ['GET']);
     } },
-    { name: 'a scrim click cancels', run: async () => {
+    { name: 'a press and release on the scrim cancels; a selection dragged out of the card does not', run: async () => {
       const win = mkDoc().window; const doc = win.document;
       const done = openApplyDialog({ doc, fetch: planFetch([]), pipelineId: 'p1' });
-      doc.querySelector('.fc-modal').dispatchEvent(new win.Event('click', { bubbles: true }));
+      const modal = doc.querySelector('.fc-modal');
+      dragOut(win, modal.querySelector('.fc-dlg-title'), modal);
+      assert.ok(doc.querySelector('.fc-modal'));
+      backdropClick(win, modal);
       assert.equal(await done, null);
+    } },
+    { name: 'while the files are being written neither Escape nor the scrim closes it', run: async () => {
+      const win = mkDoc().window; const doc = win.document;
+      let answer;
+      const done = openApplyDialog({ doc, pipelineId: 'p1', fetch: planFetch([], { apply: () => new Promise((r) => { answer = r; }) }) });
+      await tick(); await tick();
+      doc.querySelector('.fc-go').click();
+      await tick();
+      pressEscape(win);
+      backdropClick(win, doc.querySelector('.fc-modal'));
+      assert.ok(doc.querySelector('.fc-modal'));
+      answer(json(200, { applied: 13, skipped: [] }));
+      assert.deepEqual(await done, { applied: 13, skipped: [] });
     } },
     { name: 'a refused apply says why inside the dialog and lets the person try again', run: async () => {
       const win = mkDoc().window; const doc = win.document;
@@ -214,6 +237,19 @@ test('Apply to folder dialog: keyboard, scrim and every error stay inside the di
       assert.equal(settled, false, 'the dialog stays open');
       doc.querySelector('.fc-cancel').click();
       assert.equal(await done, null);
+    } },
+    { name: 'an apply whose answer is lost does not say that nothing was changed; a plan that is lost has nothing to check', run: async () => {
+      const win = mkDoc().window; const doc = win.document;
+      openApplyDialog({ doc, pipelineId: 'p1', fetch: planFetch([], { apply: () => Promise.reject(new TypeError('Failed to fetch')) }) });
+      await tick(); await tick();
+      doc.querySelector('.fc-go').click();
+      await tick(); await tick();
+      assert.equal(doc.querySelector('.fc-err').textContent, UNREACHABLE_DETAIL);
+      assert.doesNotMatch(doc.querySelector('.fc-err').textContent, /Nothing/);
+      doc.querySelector('.fc-cancel').click();
+      openApplyDialog({ doc, pipelineId: 'p1', fetch: planFetch([], { plan: () => Promise.reject(new TypeError('Failed to fetch')) }) });
+      await tick(); await tick();
+      assert.equal(doc.querySelector('.fc-err').textContent, UNREACHABLE_READ);
     } },
     { name: 'a refusal a retry cannot fix (already settled, copy gone, changes gone) keeps Apply disabled', run: async () => {
       for (const [code, error] of [['CHANGES_SETTLED', 'These changes were already applied to the folder.'], ['COPY_MISSING', 'The run\'s copy is gone.'],
@@ -235,7 +271,7 @@ test('Apply to folder dialog: keyboard, scrim and every error stay inside the di
         { path: '2026-03/i.pdf', reason: 'failed', message: 'ENOSPC: no space left on device' }] };
       const done = openApplyDialog({ doc, pipelineId: 'p1', fetch: planFetch([], { apply: () => json(200, result) }) });
       await tick(); await tick();
-      doc.querySelector('.fc-go').focus();   // jsdom's click() moves no focus: without this the Close-focus check below could not fail
+      doc.querySelector('.fc-go').focus();
       doc.querySelector('.fc-go').click();
       await tick(); await tick();
       const modal = doc.querySelector('.fc-modal');
@@ -287,13 +323,14 @@ test('discardChanges: POST discard; the server\'s reason when it refuses', async
   assert.deepEqual(seen, [['POST', '/api/runs/fcec04e8/discard']]);
   assert.deepEqual(await discardChanges({ fetch: () => json(409, { error: 'The run has not finished.', code: 'RUN_NOT_FINISHED' }), pipelineId: 'x' }), { error: 'The run has not finished.' });
   assert.deepEqual(await discardChanges({ fetch: () => json(500, {}), pipelineId: 'x' }), { error: 'The server answered 500.' });
-  assert.deepEqual(await discardChanges({ fetch: () => Promise.reject(new Error('offline')), pipelineId: 'x' }), { error: 'offline' });
+  assert.deepEqual(await discardChanges({ fetch: () => Promise.reject(new Error('offline')), pipelineId: 'x' }), { error: UNREACHABLE_DETAIL });
 });
 
 test('folder CSS: the bar and dialog use theme tokens, no amber wash, no accent edge', () => {
-  const css = readStyleCss();
-  const block = css.slice(css.indexOf('/* Folder runs (Projects, any way)'), css.indexOf('/* end Folder runs */'));
-  assert.ok(block.length > 200, 'the block is there');
+  const { text } = stylePart('history/history-detail-meta.css');
+  const [start, end] = [text.indexOf('.fc-counts{'), text.indexOf('#run-form:is(')];
+  assert.ok(start >= 0 && end > start, 'the .fc- rules, up to the New run rule');
+  const block = text.slice(start, end);
   assert.match(block, /\.fc-bar\{[^}]*background:color-mix\(in srgb,var\(--teal-bg\) 60%,var\(--panel\)\)/);
   assert.match(block, /\.confirm-modal \.fc-dlg\{width:min\(520px,100%\)/);
   assert.match(block, /\.fc-skipped\{[^}]*background:var\(--field\)/, 'the skipped list is a field panel, not an amber wash');

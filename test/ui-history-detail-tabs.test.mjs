@@ -1,12 +1,9 @@
-// test/ui-history-detail-tabs.test.mjs
-// History detail: the Overview, Agents, Clarify, Logs, form, glance and bar sections, and the
-// Actions tab. Shared boot and fixtures: helpers/history-detail-boot.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PROJECT, settle, go, KEY, ROW, DETAIL, PAUSED_DETAIL, RESULTS, retainedRow, blockedBudget, ok, okBudget,
   fail, DETAIL_URL, detailHash, historyArms, openDetail, deliverRows, click, secOf, badgeOf, PATCH,
-  diffResults, diffDetail, patchArm, filesOf, paneOf, confirmDialog, proposalFor, TABS_DETAIL,
+  diffResults, diffDetail, filesOf, paneOf, confirmDialog, proposalFor, TABS_DETAIL,
 } from './helpers/history-detail-boot.mjs';
 import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
 import { lastToast } from './helpers/feedback.mjs';
@@ -14,21 +11,13 @@ import { checkRows } from './helpers/rows.mjs';
 import { openTab as openRunTab } from './helpers/run-tabs.mjs';
 import { useAppTimers } from './helpers/app-timers.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
-/** The `careRun` a run started by the old Shaper's Care stored in its manifest (careRunPlan('balanced', { runRoles }),
- *  as feature-record.mjs wrote it before it left in plan 08, 08-12a). */
-const careRunPlan = (position, { runRoles }) => ({ position, testWriter: true, planReviewers: [...runRoles], challenger: false,
-  secondOpinion: null, fixCycles: 2, modelRoles: { deep: 'deep', everyday: 'everyday', quick: 'quick' } });
 
-// One app boot for the file (test/helpers/shared-app-boot.mjs), reset before each test. The boot's own answers are
-// history-detail-boot's: the project list, and a benign default for everything else.
 const app = useSharedApp({ before, beforeEach, after }, {
   fetchHandler: (u) => Promise.resolve(String(u).includes('/api/projects')
     ? { ok: true, status: 200, json: async () => ({ projects: [{ name: 'proj', path: PROJECT, exists: true }] }) }
     : { ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) }),
 });
 
-// history-detail-boot's bootDetail over the shared app: the same mutable `box` and route table (historyArms), a reset
-// instead of a new import. `deepLink` lands on the run's route after the reset, as a reload on that address does.
 const bootDetail = async ({ rows = [ROW], detail = DETAIL, budget = okBudget(), arms = null, deepLink = false } = {}) => {
   const box = { rows, detail, budget };
   const base = historyArms(box);
@@ -36,18 +25,11 @@ const bootDetail = async ({ rows = [ROW], detail = DETAIL, budget = okBudget(), 
   return { window: app.window, calls: app.calls, wsBox: app.wsBox, box };
 };
 
-// Click the action button of the newest toast (Retry | Details).
 const clickToastAction = (window) => {
   const all = window.document.querySelectorAll('#toasts > .toast');
   click(window, all[all.length - 1].querySelector('.toast-act'));
 };
 
-// ---------------------------------------------------------------------------
-// Overview tab
-// ---------------------------------------------------------------------------
-
-// Two steps across two cycles so the DURATION subtitle carries real numbers
-// rather than the shared fixture's empty `steps: []`.
 const OV_DETAIL = {
   ...DETAIL,
   state: {
@@ -57,10 +39,6 @@ const OV_DETAIL = {
   results: RESULTS,
 };
 
-// Persisted results make Diff the default tab, so Overview has to be clicked;
-// a results-null run opens on Overview already and must NOT be re-clicked (that
-// would be a no-op anyway, but asserting the state keeps the intent explicit).
-/** The Result card's verdict row (run page restyle run 08, C7): its one row that opens no tab. */
 const verdictRow = (sec) => sec.querySelector('.rov-result:not([hidden]) > .rov-rows > li > div.rov-row');
 async function openOverview(ctx) {
   await openDetail(ctx);
@@ -77,7 +55,6 @@ test('Overview: clean verdict, no stat cards, no task card (it is the Task tab);
       const ctx = await bootDetail({ detail: OV_DETAIL });
       const sec = await openOverview(ctx);
 
-      // Run page restyle run 08 (C7): the verdict is the Result card's first row; the Overview has no verdict box.
       assert.equal(sec.querySelector('.hd-ov-verdict'), null);
       const verdict = verdictRow(sec);
       assert.ok(verdict, 'the verdict row renders');
@@ -85,27 +62,20 @@ test('Overview: clean verdict, no stat cards, no task card (it is the Task tab);
       assert.equal(verdict.querySelector('.hd-ov-chip').textContent, 'Clean');
       assert.equal(sec.querySelector('ul.issues'), null, 'nothing to list when there are no findings');
 
-      // One level: the stat cards are gone (the card's facts row carries Time · Cost).
       assert.equal(sec.querySelector('.hd-ov-card-duration'), null);
       assert.equal(sec.querySelector('.hd-ov-card-cost'), null);
 
-      // Run page restyle run 08 (C9): the worktree is the Details strip's Worktree cell: its path only while it is on disk.
       assert.equal(sec.querySelector('.hd-ov-wt'), null, 'no worktree box');
       const wt = sec.querySelector('.rov-strip > [data-fact="worktree"] > .rd-kv-v');
       assert.match(wt.firstChild.textContent, /^(Retained|Released)$/);
       if (wt.firstChild.textContent === 'Retained') assert.equal(wt.querySelector('.copy-btn').title, '/tmp/wt');
       else assert.equal(wt.querySelector('.copy-btn'), null, 'a released worktree has no path to show');
 
-      // The task card left Overview for the Task tab.
       assert.equal(sec.querySelector('.hd-ov-task, .run-task, .hd-ov-tag'), null, 'Overview carries no task card or chips');
 
-      // D6: the LLM "Generate overview" UI is gone from History for good.
       assert.equal(sec.querySelector('.results-overview-btn'), null,
         'D6: no Generate-overview button anywhere in the section');
 
-      // Carried over from the retired ui-history-diff-overview suite: the verdict
-      // line is a judgement, never a count restatement. `+A −R` belongs to the header
-      // meta (.hd-diffcounts) and to the Diff tab's file-list head — nowhere else.
       assert.doesNotMatch(verdict.textContent, /[+−]/, 'the verdict carries no raw diff counts');
 
       const taskSec = await openTab(ctx, 'task');
@@ -157,9 +127,6 @@ test('Overview findings: keyThingsToCheck render, workspace findings collected f
       assert.equal(list.querySelector('.issue-origin').textContent, 'review');
     } },
     { name: 'Overview: workspace findings are collected from perProject and prefixed', run: async () => {
-      // A workspace results object has NO top-level keyThingsToCheck — the findings
-      // live under perProject[<key>], and the rollup summary only COUNTS them. Without
-      // the collection every workspace run would falsely read "Clean".
       const results = {
         summary: {
           filesNew: 0, filesChanged: 1, filesDeleted: 0,
@@ -200,8 +167,6 @@ test('rapid selection does not stack two bodies in the pane', async () => {
 @@ -0,0 +1 @@
 +two
 `;
-  // The patch stays in flight until release() so both selections are mid-await
-  // together — the exact race selEpoch exists for.
   let release;
   const gate = new Promise((r) => { release = r; });
   const ctx = await bootDetail({
@@ -226,20 +191,9 @@ test('rapid selection does not stack two bodies in the pane', async () => {
   assert.equal(doc.querySelectorAll('#hist-detail .hd-diff-body').length, 1);
   assert.equal(paneOf(doc).querySelector('.hd-dl-add .hd-dl-code').textContent, '+two',
     'the LAST selection owns the pane');
-  // One fetch for three selections: the promise is memoized, not re-issued.
   assert.equal(ctx.calls.filter((c) => c.url.endsWith('/diff')).length, 1);
 });
 
-// ---------------------------------------------------------------------------
-// Agents tab
-// ---------------------------------------------------------------------------
-
-// Everything the roster has to survive at once: a row whose duration exists only
-// as finishedAt − startedAt, a row whose cost is null, a halted row, one typed
-// row, one graphify user and one skill user. `stepper: null` on purpose —
-// A FROZEN v1 manifest whose 'refine' node IS an 'agents' node, so the step row
-// really does open the group. (There is no built-in legacy default any more:
-// manifestFor(null) is an EMPTY manifest.)
 const AG_STEPPER = {
   version: 1, feedbacks: [],
   steps: [{ kind: 'agents', nodes: [{ id: 'refine', uiPhase: 'refine', label: 'Refine', color: 'green' }] }],
@@ -265,8 +219,6 @@ const AG_DETAIL = {
   },
 };
 
-// results is null on these fixtures, so the screen opens on Overview and the tab
-// under test always has to be clicked.
 async function openTab(ctx, key) {
   await openDetail(ctx);
   const doc = ctx.window.document;
@@ -285,20 +237,17 @@ test('Agents tab groups: duration fallback/blank cost, rolled-up header, v2 name
       const rows = [...sec.querySelectorAll('.hd-ag-row')];
       assert.equal(rows.length, 2);
       assert.match(rows[0].textContent, /Codebase surveyor/);
-      assert.match(rows[0].textContent, /3m/);          // finishedAt − startedAt fallback ('3m 0s')
-      assert.match(rows[0].textContent, /\$1\.5/);      // fmtUsd4 -> '$1.5000'
+      assert.match(rows[0].textContent, /3m/);
+      assert.match(rows[0].textContent, /\$1\.5/);
       assert.ok(rows[0].querySelector('.agent-type-pill'), 'subagentType paints its violet pill');
       assert.equal(rows[0].querySelector('.graphify-pill'), null, 'a null graphifyCount paints nothing');
 
       assert.match(rows[1].textContent, /Risk annotator/);
       assert.equal(rows[1].querySelector('.hd-ag-cost').textContent, '', 'a null costUsd leaves the cell blank');
-      assert.match(rows[1].textContent, /5s/);          // durationMs wins outright
+      assert.match(rows[1].textContent, /5s/);
       assert.ok(rows[1].querySelector('.st.stop'), "subRowStatus('error') === 'stop'");
       assert.ok(rows[1].querySelector('.graphify-pill'));
       assert.equal(rows[1].querySelector('.agent-type-pill'), null, 'an untyped row paints no pill');
-      // skillPillsHtml is emitted LAST, exactly as renderSubsTree does it: the CSS
-      // gives `.hd-ag-row .subs-skills` flex:0 0 100%, so a mid-row pill block would
-      // force-wrap the line and strand the status chip on a row of its own.
       const kids = [...rows[1].children];
       assert.ok(kids[kids.length - 1].classList.contains('subs-skills'), 'the pill row closes the row');
       assert.equal(rows[1].querySelector('.subs-skills .skill-pill').textContent, 'tdd');
@@ -317,18 +266,14 @@ test('Agents tab groups: duration fallback/blank cost, rolled-up header, v2 name
     } },
     { name: 'Agents tab names a v2 group from the ledger (buildHdAgents passes st.steps)', run: async () => {
       const ctx = await bootDetail({ detail: AG_V2_DETAIL });
-      // Seed the catalog so the head's model pill exercises the LABEL arm of
-      // stepModelPillHtml (the raw-id fallback arm is ui-running-detail's).
       ctx.window.__np._setModels([{ id: 'claude-fable-5-1', label: 'Fable 5.1 (1M)', efforts: ['max'] }]);
       const sec = await openTab(ctx, 'agents');
       const heads = [...sec.querySelectorAll('.hd-ag-group .hd-ag-head b')].map((b) => b.textContent);
-      // The OR node wrote a ledger row too and must not become an Agents group.
       assert.deepEqual(heads, ['Implementer #1', 'Implementer #1 · Add schema'],
         'the 4th argument (st.steps) reaches cycleAwareLabel');
       const groups = [...sec.querySelectorAll('.hd-ag-group')];
       assert.equal(groups[1].querySelector('.hd-ag-row .hd-ag-name').textContent, 'Slice worker',
         'the sub-agent row landed in the SLICE group, keyed by its v2 stepKey');
-      // The manifest node's configured model · effort shows on the step title line.
       assert.equal(groups[0].querySelector('.hd-ag-head .sub-model-pill').textContent, 'Fable 5.1 (1M) · max');
       assert.equal(groups[1].querySelector('.hd-ag-head .sub-model-pill').textContent, 'Fable 5.1 (1M) · max');
     } },
@@ -346,7 +291,6 @@ test('Agents tab groups: duration fallback/blank cost, rolled-up header, v2 name
       });
       const sec = await openTab(ctx, 'agents');
       const head = sec.querySelector('.hd-ag-head');
-      // No rows to roll up, so the colour comes from stepStatusByKey, not subGroupStatus.
       assert.ok(head.querySelector('.subs-stat.stop'));
       assert.equal(head.querySelector('.sub-model-pill'), null,
         'a v1 stepper recorded no per-node model — no pill, never a guess');
@@ -357,9 +301,6 @@ test('Agents tab groups: duration fallback/blank cost, rolled-up header, v2 name
   ]);
 });
 
-// P6b Task 14 (C3): the History Agents tab's own call site passes st.steps, so a
-// v2 group is named from the ledger row its key's tail points at. Without the 4th
-// argument every head here reads a bare "Implementer".
 const AG_V2_DETAIL = {
   ...DETAIL,
   state: {
@@ -387,10 +328,6 @@ const AG_V2_DETAIL = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// Clarify tab
-// ---------------------------------------------------------------------------
-
 const CL_DETAIL = {
   ...DETAIL,
   clarify: {
@@ -417,7 +354,6 @@ test('Clarify tab: Q/A cards + step rounds, caption without cycle when the stepK
       assert.match(cards[0].textContent, /sqlite/);
       assert.equal(cards[0].querySelector('.hd-cl-chip.ask').textContent, 'Q');
       assert.equal(cards[0].querySelector('.hd-cl-chip.ans').textContent, 'A');
-      // An unanswered step question keeps its ANS row and says so.
       assert.match(cards[1].textContent, /Keep flag\?/);
       assert.match(cards[1].textContent, /\(none\)/);
       assert.match(sec.querySelector('.hd-cl-caption').textContent, /implementer, round 1 · cycle 2/);
@@ -435,7 +371,6 @@ test('Clarify tab: Q/A cards + step rounds, caption without cycle when the stepK
       });
       const sec = await openTab(ctx, 'clarify');
       assert.equal(sec.querySelector('.hd-cl-caption').textContent, 'plan, round 2');
-      // A whitespace-only choice is not an answer.
       assert.match(sec.querySelector('.hd-cl-card').textContent, /\(none\)/);
     } },
     { name: 'Clarify skips a step round that asked nothing', run: async () => {
@@ -453,28 +388,16 @@ test('Clarify tab: Q/A cards + step rounds, caption without cycle when the stepK
   ]);
 });
 
-// ---------------------------------------------------------------------------
-// Logs tab
-// ---------------------------------------------------------------------------
-
-// Cycle-less first line, then cycle 1, then cycle 2: exactly one boundary, and the
-// leading cycle-less record proves `cycleSeparatorBefore` draws no header above the
-// first cycled line.
 const LOG_NDJSON = [
   '{"source":"orchestrator","level":"system","text":"pipeline start","ts":"2026-08-17T20:54:42Z"}',
   '{"source":"refiner","level":"phase","text":"Refine Plan","ts":"2026-08-17T20:54:43Z","stepIndex":1,"cycle":1}',
   '{"source":"refiner","level":"phase","text":"Refine Plan (re-run)","ts":"2026-08-17T21:04:12Z","stepIndex":1,"cycle":2}',
 ].join('\n');
 
-// The shared DETAIL fixture ships `artifacts: []`, and the Logs tab's `visible`
-// predicate requires a 'live-log' entry. results stays null, so the screen opens on
-// Overview and the Logs tab always has to be clicked.
 const LOGS_DETAIL = { ...DETAIL, artifacts: [{ kind: 'live-log', relPath: 'live-log.ndjson' }] };
 
-// Twin of patchArm: `arms` runs BEFORE the shared base (bootDetail:186), whose own
-// /log arm answers 404.
 const logArm = (body) => (url) => (
-  url.endsWith('/log') ? Promise.resolve({ ok: true, status: 200, text: async () => body }) : null
+  url.split('?')[0].endsWith('/log') ? Promise.resolve({ ok: true, status: 200, text: async () => body }) : null
 );
 
 test('Logs tab: shared filter bar, lines, cycle separator, and filtering through the shared selects', async () => {
@@ -488,10 +411,9 @@ test('Logs tab: shared filter bar, lines, cycle separator, and filtering through
       const seps = sec.querySelectorAll('.log-sep');
       assert.equal(seps.length, 1, 'one separator at the cycle 1 -> 2 boundary');
       assert.equal(seps[0].textContent, 'Cycle 2');
-      // The URL is the same historyLogUrl the list card uses, fetched exactly once.
-      const logCalls = ctx.calls.filter((c) => c.url.endsWith('/log'));
+      const logCalls = ctx.calls.filter((c) => c.url.split('?')[0].endsWith('/log'));
       assert.equal(logCalls.length, 1);
-      assert.equal(logCalls[0].url, `/api/history/${KEY}/${ROW.id}/log`);
+      assert.equal(logCalls[0].url.split('?')[0], `/api/history/${KEY}/${ROW.id}/log`);
     } },
     { name: 'Logs tab filters via the shared selects', run: async () => {
       const ctx = await bootDetail({ detail: LOGS_DETAIL, arms: logArm(LOG_NDJSON) });
@@ -500,8 +422,6 @@ test('Logs tab: shared filter bar, lines, cycle separator, and filtering through
       const cycleSel = sec.querySelector('.log-f-cycle');
       assert.deepEqual([...cycleSel.options].map((o) => o.textContent), ['all cycles', 'cycle 1', 'cycle 2']);
       cycleSel.value = '2';
-      // The change listener is delegated on the BAR, not the select (app.js:9403), so a
-      // non-bubbling event is silently ignored. Same idiom as ui-history-logs.test.mjs:244.
       cycleSel.dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
       assert.equal(sec.querySelectorAll('.log-line').length, 1);
       assert.equal(sec.querySelectorAll('.log-sep').length, 0, 'no orphan separator');
@@ -515,7 +435,7 @@ test('a failed log fetch re-arms the Logs tab for a retry', async () => {
   const ctx = await bootDetail({
     detail: LOGS_DETAIL,
     arms: (url) => {
-      if (!url.endsWith('/log')) return null;
+      if (!url.split('?')[0].endsWith('/log')) return null;
       logCalls += 1;
       return logCalls === 1
         ? fail(500, { error: 'boom' })
@@ -524,8 +444,6 @@ test('a failed log fetch re-arms the Logs tab for a retry', async () => {
   });
   const sec = await openTab(ctx, 'logs');
   assert.match(sec.querySelector('.log').textContent, /Could not load logs: HTTP 500/);
-  // loadLiveLogs clears panel.dataset.loaded on failure — the SAME flag initHdTabs
-  // stamps — which is what re-arms the tab. That composition is the retry contract.
   assert.equal(sec.dataset.loaded, '', 'the failed load un-stamped the section');
 
   const doc = ctx.window.document;
@@ -539,16 +457,8 @@ test('a failed log fetch re-arms the Logs tab for a retry', async () => {
   assert.equal(sec.dataset.loaded, '1');
 });
 
-// ---------------------------------------------------------------------------
-// Retained work, continued — folded in from the retired test/ui-history-delete
-// and test/ui-history-diff-overview suites (the banner and its actions moved
-// from the card accordion onto this screen).
-// ---------------------------------------------------------------------------
-
-// Slice 3 (D13): kept work's Discard is a card head button; the recovery patch is the route's Download patch.
-// Run page restyle run 07 (S16): Discard is the row that needs you's (case 2).
 const DISCARD_KEPT = '#hist-detail .hd-glance .rov-lead > .rov-need[data-need="kept"] [data-act="discard-kept"]';
-const keptLine = (doc) => doc.querySelector('#hist-detail .hd-header > .run-state-line').dataset.text;   // run page restyle run 08: no status block
+const keptLine = (doc) => doc.querySelector('#hist-detail .hd-header > .run-state-line').dataset.text;
 
 test('discard confirms honestly, POSTs the keyed route and shows/links the saved recovery patch', async () => {
   await checkRows([
@@ -659,9 +569,6 @@ test('a failed or refused discard keeps the kept head and Archive block and offe
   ]);
 });
 
-// Ported from the retired test/ui-history-logs suite: the log cap and the
-// copy-on-empty flash cover loadLiveLogs/copyLogToClipboard, both of which the
-// Logs tab reuses unchanged.
 test('Logs copy: huge logs tail-render but copy takes everything; a filtered-empty pane copies nothing and says so', async (t) => {
   await checkRows([
     { name: 'the Logs tab tail-renders huge logs and says so; copy still takes everything', run: async () => {
@@ -696,14 +603,14 @@ test('Logs copy: huge logs tail-render but copy takes everything; a filtered-emp
         const search = sec.querySelector('.log-search');
         search.value = 'zz-no-match-zz';
         search.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
-        await timers.advance(200);   // > LOG_SEARCH_DEBOUNCE_MS (120)
+        await timers.advance(200);
         const copyBtn = sec.querySelector('.log-copy');
         click(ctx.window, copyBtn);
         await timers.settle();
         assert.ok(copyBtn.classList.contains('copy-miss'), 'the × shows');
         assert.equal(copyBtn.title, 'Nothing to copy');
         assert.deepEqual(writes, [], 'clipboard untouched');
-        await timers.advance(1300);   // > the copy button's 1200 ms
+        await timers.advance(1300);
         assert.ok(!copyBtn.classList.contains('copy-miss'));
         assert.equal(copyBtn.title, 'Copy the visible log lines', 'title restored after the flash');
       } finally {
@@ -713,8 +620,6 @@ test('Logs copy: huge logs tail-render but copy takes everything; a filtered-emp
   ]);
 });
 
-// P8a: V24 NULLs a retired v1 resume point, so a run can be paused/interrupted
-// and still not resumable. Offering Resume would 409 (ENGINE_RETIRED).
 test('Resume is hidden when the resume point was retired and offered when one survives', async () => {
   await checkRows([
     { name: 'Resume is hidden for a paused run whose resume point was retired', run: async () => {
@@ -735,8 +640,6 @@ test('Resume is hidden when the resume point was retired and offered when one su
     } },
   ]);
 });
-
-// ── Auto (spec §7.5 / §7.7) ───────────────────────────────────────────────────
 
 test('Auto badge: an Auto run is badged with classifier rows under Preflight, a non-Auto run is not, a run frozen while deciding shows the still line (A24)', async () => {
   await checkRows([
@@ -769,17 +672,7 @@ test('Auto badge: an Auto run is badged with classifier rows under Preflight, a 
   ]);
 });
 
-// A24: a finished run whose manifest is STILL the Auto bootstrap never adopted a
-// workflow. History is frozen, so the placeholder says so and paints no orb — a
-// spinning canvas on a dead run would lie, and would run for the life of the page.
-// The bootstrap manifest exactly as buildGraphManifest() emits it for the empty Auto template.
 const DECIDING_BOOTSTRAP = { version: 2, template: { id: 'wf_auto', name: 'Auto' }, auto: { status: 'deciding', humanInLoop: true }, graph: { nodes: [], wires: [] }, bookends: { preflight: true, done: true }, steps: [{ kind: 'preflight', nodes: [{ id: 'preflight', label: 'Preflight', sub: 'checks' }] }, { kind: 'done', nodes: [{ id: 'done', label: 'Done', sub: 'complete' }] }], feedbacks: [] };
-
-// ---------------------------------------------------------------------------
-// The overflow menu — slice 2: Archive + Report this run live in the bar's one ⋯ (runMoreItems)
-// ---------------------------------------------------------------------------
-// The buttons stay as hidden carriers with their own classes, so every gate, busy-label swap
-// and assertion above still addresses them directly; the ⋯ item clicks them.
 
 const hdMore = (doc) => doc.querySelector('#hist-detail .hd-bar-more');
 const hdMenu = (doc) => doc.querySelector('body > .wfv-menu');
@@ -838,7 +731,6 @@ test('the ⋯ bar menu opens/closes (outside press, Escape, choosing) and lists 
         'and the item still does its job');
     } },
     { name: 'a live run\'s ⋯ lists neither Archive nor Report', run: async () => {
-      // A live run can be neither archived nor reported.
       const live = { ...ROW, status: 'running', survived: false };
       const ctx = await bootDetail({ rows: [live],
         detail: { ...DETAIL, state: { ...DETAIL.state, status: 'running' } } });
@@ -852,8 +744,6 @@ test('the ⋯ bar menu opens/closes (outside press, Escape, choosing) and lists 
       assert.equal(hdItem(doc, 'Archive'), undefined);
       assert.equal(hdItem(doc, 'Report this run'), undefined);
 
-      // The offer is set once per visit (setupHdActions) — refreshHdFromRow re-runs only
-      // the DISABLED gate, so a run going terminal under an open screen offers them on the next visit.
       const done = await bootDetail();
       await openDetail(done);
       click(done.window, hdMore(done.window.document));
@@ -862,11 +752,6 @@ test('the ⋯ bar menu opens/closes (outside press, Escape, choosing) and lists 
     } },
   ]);
 });
-
-// ---------------------------------------------------------------------------
-// Clarify tab — a kind:'form' ask (ask-forms design §9): the SAME renderer, in
-// readonly mode, seeded with the stored values. Legacy rows are untouched.
-// ---------------------------------------------------------------------------
 
 const FORM_ASK = {
   kind: 'form', askId: 'questions-x_1-r1', form: 'review-mockups', version: 1,
@@ -885,8 +770,6 @@ const FORM_ASK = {
   } },
   fileRefs: [{ path: 'data.images[0].file', rel: 'mockups/a.png' }],
   files: [{ index: 0, rel: 'mockups/a.png', name: 'a.png', mime: 'image/png', bytes: 2048, sha256: 'z' }],
-  // X3: the reader merges the stored `values` into `ask` and puts the raw answer in
-  // `formAnswer`; the legacy arrays stay empty for a form round.
   values: { verdict: 'changes', picked: 'a', notes: 'tighten the spacing' },
 };
 const FORM_ANSWER = { kind: 'form', form: 'review-mockups', version: 1, values: FORM_ASK.values };
@@ -909,19 +792,16 @@ test('Clarify: a form ask renders readonly with its stored answer', async () => 
   for (const n of form.querySelectorAll('button, input, textarea, select')) assert.equal(n.disabled, true);
 });
 
-test('Clarify form file URLs use the History twin route (and the /api/workspaces arm for workspace records), never the live run route', async () => {
+test('Clarify form files are read by the run id, for a saved project run and a saved workspace run', async () => {
   await checkRows([
-    { name: 'Clarify: a form file URL uses the History twin, not the live run route', run: async () => {
+    { name: 'Clarify: a saved project run', run: async () => {
       const ctx = await bootDetail({ detail: FORM_DETAIL });
       const sec = await openTab(ctx, 'clarify');
       const img = sec.querySelector('.af-gal-card img');
       assert.equal(img.getAttribute('src'),
-        `/api/history/${encodeURIComponent(KEY)}/${encodeURIComponent(ROW.id)}/ask-files/questions-x_1-r1/0`);
+        `/api/runs/${encodeURIComponent(ROW.id)}/ask-files/questions-x_1-r1/0`);
     } },
-    { name: 'Clarify: a workspace record uses the /api/workspaces arm for ask files', run: async () => {
-      // A workspace row opens at #history/workspaces/<wid>/<id> and its detail comes from
-      // GET /api/workspaces/<wid>/runs/<id> (test/ui-history-workspace.test.mjs pins both),
-      // so this case routes itself instead of openTab's project-keyed hash.
+    { name: 'Clarify: a saved workspace run', run: async () => {
       const wsRow = { ...ROW, target: 'workspace', workspaceName: 'IoT', projectName: 'svc', projectKey: 'workspaces/wk1' };
       const ctx = await bootDetail({ rows: [wsRow], detail: FORM_DETAIL,
         arms: (url) => (new URL(url, 'http://localhost:4317').pathname === `/api/workspaces/wk1/runs/${ROW.id}` ? ok(FORM_DETAIL) : null) });
@@ -933,7 +813,7 @@ test('Clarify form file URLs use the History twin route (and the /api/workspaces
       await settle(ctx.window);
       const sec = secOf(doc, 'clarify');
       assert.equal(sec.querySelector('.af-gal-card img').getAttribute('src'),
-        `/api/workspaces/wk1/runs/${encodeURIComponent(ROW.id)}/ask-files/questions-x_1-r1/0`);
+        `/api/runs/${encodeURIComponent(ROW.id)}/ask-files/questions-x_1-r1/0`);
     } },
   ]);
 });
@@ -967,8 +847,6 @@ test('Clarify badge counts a form ask; legacy-only rows render exactly as before
   ]);
 });
 
-// --- the glance (same two modes as the Running page) ------------------------
-
 const G_MANIFEST = {
   version: 2, template: { id: 'wf', name: 'WF' },
   graph: {
@@ -997,11 +875,8 @@ test('History opens on Overview, one level: page title, status line, facts; the 
   assert.equal(hd.querySelector('.hd-details').hidden, false);
   assert.equal(hd.querySelector('.hd-back').hidden, false);
   assert.ok(doc.querySelector('#hist-detail .hd-tab[data-sec="overview"]').classList.contains('active'), 'the glance route opens Overview');
-  // The run card lives inside the Overview tab section.
   const glance = hd.querySelector('.hd-glance');
   assert.ok(secOf(doc, 'overview').contains(glance), 'the run card is adopted into Overview');
-  // The run's name is the page title; the bar repeats it (shown only once scrolled away),
-  // with no status word and no Details button of its own.
   const name = hd.querySelector('.hd-title').textContent;
   assert.ok(name, 'the run has a name');
   assert.equal(hd.querySelector('.rd-page-title').textContent, name);
@@ -1009,7 +884,6 @@ test('History opens on Overview, one level: page title, status line, facts; the 
   assert.equal(hd.querySelector('.hd-bar-word'), null, 'the state lives in the status line, not the bar');
   assert.equal(hd.querySelector('.rd-to-details'), null, 'no Details button');
   assert.equal(hd.querySelector('.hd-to-run'), null, 'no ‹ Run button: there is no glance to go back to');
-  // A finished run: the state word alone (its own glyph), no trail, the facts as the Progress card's numerals (run 06).
   const st = hd.querySelector('.hd-header > .run-state-line');
   assert.ok(st.dataset.state, 'the state line names the state');
   assert.equal(glance.querySelector('.run-status'), null, 'the card has no status block (run 08, D6)');
@@ -1020,25 +894,20 @@ test('History opens on Overview, one level: page title, status line, facts; the 
     'time · cost · changes');
   assert.equal(hd.querySelector('.hd-result .issues'), null, 'the things to check live below the card, not in its result column');
   assert.equal(hd.querySelector('.rov-now').hidden, true, 'no Now rows on a finished run');
-  // The card no longer lists the tabs as rows (Results / How it ran are gone).
   assert.deepEqual([...hd.querySelectorAll('.hd-result [data-rd-tab]')], [], 'no tab rows on the card');
   assert.ok(![...hd.querySelectorAll('.hd-result .rd-slabel')].some((l) => /Results|How it ran/.test(l.textContent)));
   assert.doesNotMatch(glance.textContent, /\b\d+ of \d+\b/);
 
-  // A tab click rewrites the address; the graph lives in Workflow.
   openRunTab(ctx.window, doc.querySelector('#hist-detail .hd-tab[data-sec="workflow"]'));
   assert.ok(secOf(doc, 'workflow').querySelector('.hd-graph .run-flow'), 'the graph lives in Workflow');
   assert.equal(ctx.window.location.hash, `#${detailHash}/details/workflow`, 'a tab click rewrites the address');
-  // The card shows only while Overview is the active tab.
   assert.equal(secOf(doc, 'overview').hidden, true, 'the Overview section, and the card in it, are hidden');
-  // A deep link to a tab opens that tab.
   await openDetail(ctx, 'details/overview');
   await settle(ctx.window, 4);
   assert.equal(hd.dataset.mode, 'details');
   assert.ok(doc.querySelector('#hist-detail .hd-tab[data-sec="overview"]').classList.contains('active'));
 });
 
-// The Overview draws no graph of its own: the Workflow tab is the one place the saved page shows it.
 test('saved page: the Overview has no workflow card; the graph mounts in the Workflow tab alone', async () => {
   const ctx = await bootDetail({ detail: GLANCE_DETAIL });
   await openDetail(ctx, '');
@@ -1055,15 +924,7 @@ test('saved page: the Overview has no workflow card; the graph mounts in the Wor
   assert.equal(tab.querySelectorAll('.gv-stage').length, 1);
 });
 
-// The saved run's bar controls (.rd-bar-end, moved into the header's title row on the full page: barIntoHeader) are the
-// Running bar's in its order (run page restyle 09, C1: the tool group, Run after, the Resume split, Pause, Stop, then ⋯;
-// run 10 puts the finished run's buttons, .rd-bar-result, between Stop and ⋯).
-// "Resume on <other engine>" lives in the split's menu, never as a button of its own. The Details header keeps only the
-// PR controls (slice 2: its ⋯ joined the bar's), and the glance card carries no run control. Run 3 (D13): the bar ends
-// with its own ⋯ (Save as preset folds into it; CSS hides its carrier). Run after stays a quick button beside Resume
-// and Stop, so ⋯ does not repeat it.
 const HD_BAR_ORDER = ['tool-icons', 'hd-save-preset', 'hd-after', 'rd-actions', 'hd-resume-split', 'hd-pause', 'hd-stop', 'rd-bar-result', 'hd-bar-more', 'run-menu-carriers'];
-// A step in flight: the one run model reads a running run with no step as Starting, which offers no Pause (slice 4).
 const STEPPING = { steps: [{ executionId: 'x:n_impl:1', nodeId: 'n_impl', ordinal: 1, cycle: 1, kind: 'cycle', status: 'start',
   startedAt: '2026-01-01T00:00:00Z' }], active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:1' }] };
 test('History bar per finished/paused status: Run after, Resume split only when resumable, Stop only when paused, no Pause without a live run', async () => {
@@ -1097,16 +958,13 @@ test('History bar per finished/paused status: Run after, Resume split only when 
       assert.equal(end.querySelector('.hd-resume-split').hidden, !resumable);
       assert.equal(end.querySelector('.hd-resume').hidden, !resumable);
       assert.ok(end.querySelector('.hd-resume svg'), 'Resume leads with the play glyph');
-      // Run page restyle 09 (D5): the saved split is only ever Resume, the view's primary (its caret too).
       for (const sel of ['.hd-resume', '.hd-resume-more']) assert.ok(end.querySelector(sel).classList.contains('btn-primary'), `${sel} is the primary`);
       assert.equal(end.querySelector('.hd-resume-more').dataset.levelKeep, undefined, 'no usage limit: the caret stays Advanced');
       assert.equal(end.querySelector('.hd-pause').hidden, true, 'no live run: nothing to pause');
-      // The run model lists Stop for a paused row, which stops through its row; an interrupted one is never stopped (it archives).
       const parked = status === 'paused';
       assert.equal(end.querySelector('.hd-stop').hidden, !parked, parked ? 'the model lists Stop' : 'nothing to stop');
       if (parked) assert.equal(end.querySelector('.hd-stop').disabled, false, 'a paused saved run is stopped through its row');
       const header = hd.querySelector('.hd-header');
-      // The full page puts no controls above the run's title: the bar's controls end the header's title row.
       assert.equal(end.parentElement, hd.querySelector('.hd-row1'), 'the bar\'s controls end the header\'s title row');
       for (const sel of ['.hd-after', '.hd-resume-split', '.hd-resume', '.hd-resume-switch', '.hd-pause', '.hd-stop']) {
         assert.equal(hd.querySelector(`.hd-bar ${sel}`), null, `${sel} left the bar`);
@@ -1123,8 +981,24 @@ test('History bar per finished/paused status: Run after, Resume split only when 
   await checkRows(rows);
 });
 
-// Pause and Stop act on the pipeline's LIVE run (POST /api/pause and /api/stop need its
-// runId); a paused one shows Resume only.
+test('Stop on a paused saved run: the run needs nobody as soon as it is stopped', async () => {
+  let stopped = false;
+  const ctx = await bootDetail({ rows: [{ ...ROW, status: 'paused' }], detail: PAUSED_DETAIL, arms: (url, opts) => {
+    if (url.endsWith('/api/stop') && opts.method === 'POST') { stopped = true; return ok({ ok: true }); }
+    return stopped && url.endsWith('/api/history') ? new Promise(() => {}) : null;
+  } });
+  await openDetail(ctx, '');
+  await settle(ctx.window, 6);
+  const doc = ctx.window.document;
+  const needs = doc.getElementById('nav-needs-count');
+  assert.deepEqual([needs.hidden, needs.textContent], [false, '1'], 'a paused run needs you');
+  click(ctx.window, doc.querySelector('#hist-detail .hd-row1 .rd-bar-end .hd-stop'));
+  click(ctx.window, doc.querySelector('#stop-modal .stop-confirm'));
+  await settle(ctx.window, 6);
+  assert.ok(stopped);
+  assert.equal(needs.hidden, true);
+});
+
 test('History bar of a live pipeline: Pause and Stop act on its live run', async () => {
   const ctx = await bootDetail({ detail: { ...DETAIL, state: { ...DETAIL.state, status: 'running' } }, rows: [{ ...ROW, status: 'running' }] });
   const frame = (msg) => ctx.wsBox.ws.dispatch('message', { data: JSON.stringify(msg) });
@@ -1149,7 +1023,6 @@ test('History bar of a live pipeline: Pause and Stop act on its live run', async
   const pauses = ctx.calls.filter((c) => c.url.endsWith('/api/pause'));
   assert.equal(pauses.length, 1);
   assert.deepEqual(JSON.parse(pauses[0].opts.body), { runId: 'r-live' });
-  // C16: a frame landing before the run flips to `pausing` never re-arms Pause mid-request.
   frame({ type: 'state', runId: 'r-live', id: ROW.id, status: 'running', ...STEPPING });
   await settle(ctx.window, 4);
   assert.equal(pause.disabled, true, 'the pause request still owns the button');
@@ -1162,15 +1035,12 @@ test('History bar of a live pipeline: Pause and Stop act on its live run', async
   assert.equal(modal.classList.contains('hidden'), false, 'Stop confirms first');
   assert.equal(modal.dataset.runId, 'r-live');
   click(ctx.window, modal.querySelector('.stop-cancel'));
-  // The pause lands: the run model reads pausing as parked (slice 4), so Pause goes and its Resume waits, disabled.
   frame({ type: 'state', runId: 'r-live', id: ROW.id, status: 'pausing' });
   await settle(ctx.window, 4);
   assert.equal(pause.hidden, true, 'no second Pause while it pauses');
   const waitResume = end.querySelector('.rd-actions [data-model-action="resume"]');
   assert.equal(waitResume.disabled, true);
   assert.equal(waitResume.title, 'Pausing…');
-  // The run parks: Pause goes, Resume comes, Stop stays (a paused run can still be discarded),
-  // as on the run page, although this screen loaded on a running pipeline.
   frame({ type: 'done', runId: 'r-live', status: 'paused' });
   await settle(ctx.window, 6);
   assert.equal(pause.hidden, true, 'a paused run is not paused again');
@@ -1178,14 +1048,11 @@ test('History bar of a live pipeline: Pause and Stop act on its live run', async
   assert.equal(end.querySelector('.hd-resume').hidden, false);
   assert.equal(stop.hidden, false);
   assert.equal(sic.title, 'Paused');
-  // It ends: neither control is left.
   frame({ type: 'state', runId: 'r-live', id: ROW.id, status: 'stopped' });
   await settle(ctx.window, 6);
   assert.equal(pause.hidden, true);
   assert.equal(stop.hidden, true, 'a finished run cannot be stopped');
   assert.equal(end.querySelector('.hd-resume-split').hidden, true, 'a stopped run is not resumed');
-  // A resume elsewhere mints a new live run: Pause is armed again, and greys out while that
-  // run pauses even though this page sent nothing.
   frame({ type: 'run-created', runId: 'r-live2', title: ROW.title, projectDir: PROJECT, status: 'running', kind: 'run' });
   frame({ type: 'state', runId: 'r-live2', id: ROW.id, status: 'running', ...STEPPING });
   await settle(ctx.window, 4);
@@ -1201,9 +1068,22 @@ test('History bar of a live pipeline: Pause and Stop act on its live run', async
   assert.equal(modal.dataset.runId, 'r-live2', 'Stop reads the live run at click time');
 });
 
-// D23: a resumed pipeline can leave its superseded paused run in the runs map, FIRST in Map
-// order (another tab resumed it, or a scheduled "Resume at…" fired). The bar follows the
-// newest lineage: Pause and Stop target it, and both go once it ends.
+test('History bar: a run that goes on after a pause can be paused again', async () => {
+  const ctx = await bootDetail({ detail: { ...DETAIL, state: { ...DETAIL.state, status: 'running' } }, rows: [{ ...ROW, status: 'running' }] });
+  const says = async (status) => { ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'state', runId: 'r-live', id: ROW.id, status, ...STEPPING }) }); await settle(ctx.window, 4); };
+  ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'hello', runs: [{ runId: 'r-live', title: ROW.title, projectDir: PROJECT, status: 'running', startedAt: '00:00:00', pipelineId: ROW.id }] }) });
+  await says('running');
+  await openDetail(ctx, '');
+  await settle(ctx.window, 6);
+  const pause = ctx.window.document.querySelector('#hist-detail .hd-pause');
+  click(ctx.window, pause);
+  await settle(ctx.window);
+  await says('pausing');
+  assert.deepEqual([pause.hidden, pause.disabled], [true, true]);
+  await says('running');
+  assert.deepEqual([pause.hidden, pause.disabled], [false, false]);
+});
+
 test('History bar of a resumed pipeline: Pause/Stop and the Resume split follow the newest live run, never the superseded one', async () => {
   await checkRows([
     { name: 'History bar of a resumed pipeline: Pause and Stop act on the newest run, never the superseded one', run: async () => {
@@ -1232,16 +1112,12 @@ test('History bar of a resumed pipeline: Pause/Stop and the Resume split follow 
       await settle(ctx.window);
       const pauses = ctx.calls.filter((c) => c.url.endsWith('/api/pause'));
       assert.deepEqual(pauses.map((c) => JSON.parse(c.opts.body)), [{ runId: 'r-new' }]);
-      // The newest run finishes: the stale paused entry does not bring Pause or Stop back.
       frame({ type: 'done', runId: 'r-new', status: 'done' });
       await settle(ctx.window, 6);
       assert.equal(pause.hidden, true, 'a done pipeline cannot be paused');
       assert.equal(stop.hidden, true, 'a done pipeline cannot be stopped');
       assert.equal(end.querySelector('.hd-resume-split').hidden, true, 'nor resumed through its dead entry');
     } },
-    // Resume follows the live run too: a pipeline that pauses after this screen loaded offers it
-    // (with its caret, gated on the run's own pause reason), and one resumed elsewhere stops
-    // offering it beside Pause and Stop.
     { name: 'History bar: the Resume split follows the pipeline\'s live run', run: async () => {
       const posts = [];
       const ctx = await bootDetail({
@@ -1260,7 +1136,6 @@ test('History bar of a resumed pipeline: Pause/Stop and the Resume split follow 
       const end = ctx.window.document.querySelector('#hist-detail .hd-row1 .rd-bar-end');
       const split = end.querySelector('.hd-resume-split');
       assert.equal(split.hidden, true);
-      // It parks on a pipeline cost cap, which no schedule may continue past.
       frame({ type: 'done', runId: 'r-live', status: 'paused', reason: 'cost_pipeline' });
       await settle(ctx.window, 6);
       assert.equal(split.hidden, false, 'paused after load: Resume is offered');
@@ -1278,7 +1153,6 @@ test('History bar of a resumed pipeline: Pause/Stop and the Resume split follow 
   ]);
 });
 
-// The header pip follows the parked copy's Resume as it follows Pause (paintHdLive reads hdPipelineRun).
 test('History detail header: Resume shows Resuming… on the pip until the server answers, and a failure puts Paused back', async () => {
   let release;
   const held = new Promise((r) => { release = r; });
@@ -1307,8 +1181,6 @@ test('History detail header: Resume shows Resuming… on the pip until the serve
   assert.equal(sic.getAttribute('aria-label'), 'Paused');
 });
 
-// The run page logs a failed pause into the run's log, which this page does not show: the
-// saved run says it under its bar. And the stop dialog, a top-level overlay, leaves with it.
 test('History bar failures: a failed pause is said inline, a refused Resume keeps its title and toasts Retry; the stop dialog closes with the screen', async () => {
   await checkRows([
     { name: 'History bar: a failed pause is said inline, and the stop dialog closes with the screen', run: async () => {
@@ -1380,7 +1252,6 @@ test('History bar of a paused pipeline resumed elsewhere: Pause and Stop replace
   assert.equal(split.hidden, false, 'paused: Resume');
   assert.equal(end.querySelector('.hd-pause').hidden, true);
   assert.equal(end.querySelector('.hd-stop').hidden, false, 'paused: Stop through its row');
-  // Its menu is open when another tab resumes the run.
   click(ctx.window, end.querySelector('.hd-resume-more'));
   const frame = (msg) => ctx.wsBox.ws.dispatch('message', { data: JSON.stringify(msg) });
   frame({ type: 'run-created', runId: 'r-2', title: ROW.title, projectDir: PROJECT, status: 'running', kind: 'run' });
@@ -1391,7 +1262,6 @@ test('History bar of a paused pipeline resumed elsewhere: Pause and Stop replace
   assert.equal(end.querySelector('.hd-resume-more').getAttribute('aria-expanded'), 'false');
   assert.equal(end.querySelector('.hd-pause').hidden, false);
   assert.equal(end.querySelector('.hd-stop').hidden, false);
-  // That run finishes: the pipeline is over, so the load-time pause does not bring Resume back.
   frame({ type: 'done', runId: 'r-2', status: 'done' });
   await settle(ctx.window, 6);
   assert.equal(split.hidden, true, 'a done pipeline offers no Resume');
@@ -1399,10 +1269,6 @@ test('History bar of a paused pipeline resumed elsewhere: Pause and Stop replace
   assert.equal(end.querySelector('.hd-stop').hidden, true);
 });
 
-// A restarted server lists none of the old process's runs, but the tab keeps their entries
-// (onHello only upserts). Such an entry is neither the pipeline's live run nor its newest run
-// that ended: the saved run keeps its working Resume, never a Pause or Stop on a runId the new
-// server does not know. A run the new boot starts for the pipeline is live again.
 test("History bar after a server restart: an old boot's running/paused/stopped run is not the pipeline's run; a run the new server lists is still live", async () => {
   const rows = [];
   for (const [stale, saved] of [['running', 'interrupted'], ['paused', 'paused'], ['stopped', 'paused']]) {
@@ -1412,7 +1278,7 @@ test("History bar after a server restart: an old boot's running/paused/stopped r
       const entry = { runId: 'r-old', title: ROW.title, projectDir: PROJECT, status: stale, startedAt: '00:00:00', pipelineId: ROW.id };
       frame({ type: 'hello', bootId: 'b1', runs: [entry] });
       await settle(ctx.window, 4);
-      frame({ type: 'hello', bootId: 'b1', runs: [entry] });   // a reconnect to the same server changes nothing
+      frame({ type: 'hello', bootId: 'b1', runs: [entry] });
       frame({ type: 'hello', bootId: 'b2', runs: [] });
       await settle(ctx.window, 4);
       await openDetail(ctx, '');
@@ -1426,10 +1292,8 @@ test("History bar after a server restart: an old boot's running/paused/stopped r
       assert.equal(resume.hidden, false);
       assert.equal(resume.disabled, false);
       assert.equal(pause.hidden, true, 'no Pause on a run the server lost');
-      // A paused row stops through its row; an interrupted one lists no Stop (it archives).
       assert.equal(stop.hidden, saved !== 'paused', saved === 'paused' ? 'the run model lists Stop for a paused row' : 'no Stop on an interrupted run');
       if (saved === 'paused') assert.equal(stop.disabled, false, 'a paused saved run is stopped through its row');
-      // The new server resumes the pipeline: that run is live.
       frame({ type: 'run-created', runId: 'r-2', title: ROW.title, projectDir: PROJECT, status: 'running', kind: 'run' });
       frame({ type: 'state', runId: 'r-2', id: ROW.id, status: 'running', ...STEPPING });
       await settle(ctx.window, 6);
@@ -1440,13 +1304,11 @@ test("History bar after a server restart: an old boot's running/paused/stopped r
       const modal = doc.getElementById('stop-modal');
       assert.equal(modal.dataset.runId, 'r-2');
       click(ctx.window, modal.querySelector('.stop-cancel'));
-      click(ctx.window, pause);   // no live run when the screen loaded: Pause reads it at click time
+      click(ctx.window, pause);
       await settle(ctx.window);
       assert.deepEqual(ctx.calls.filter((c) => c.url.endsWith('/api/pause')).map((c) => JSON.parse(c.opts.body)), [{ runId: 'r-2' }]);
     } });
   }
-  // The tab can learn of a run before the restarted server's hello (this tab's own resume POST
-  // answered while the socket was down): the hello lists it, so it stays the pipeline's live run.
   rows.push({ name: 'History bar after a server restart: a run the new server lists is still live', run: async () => {
     const ctx = await bootDetail({ detail: PAUSED_DETAIL, rows: [{ ...ROW, status: 'paused' }] });
     const frame = (msg) => ctx.wsBox.ws.dispatch('message', { data: JSON.stringify(msg) });
@@ -1515,7 +1377,6 @@ test('History bar, paused saved run: Stop settles it (and a pre-restart copy in 
         } });
       const send = (m) => ctx.wsBox.ws.dispatch('message', { data: JSON.stringify(m) });
       ctx.wsBox.ws.dispatch('open', {});
-      // A paused run this tab learnt of in the old boot; the new boot (a restart) no longer holds it.
       send({ type: 'hello', bootId: 'b1', runs: [{ runId: 'old1', title: ROW.title, projectDir: ROW.projectDir,
         status: 'paused', startedAt: ROW.startedAt, kind: 'run', pipelineId: ROW.id }] });
       send({ type: 'done', runId: 'old1', status: 'paused' });
@@ -1538,14 +1399,13 @@ test('History bar, paused saved run stopped from elsewhere: the row refresh take
   const end = ctx.window.document.querySelector('#hist-detail .hd-row1 .rd-bar-end');
   assert.equal(end.querySelector('.hd-stop').hidden, false);
   assert.equal(end.querySelector('.hd-resume-split').hidden, false);
-  // Its Stop dialog is open when the run is stopped elsewhere: it closes with the page it was opened on.
   click(ctx.window, end.querySelector('.hd-stop'));
   const modal = ctx.window.document.getElementById('stop-modal');
   assert.equal(modal.classList.contains('hidden'), false);
-  ctx.box.detail = { ...DETAIL, state: { ...DETAIL.state, status: 'stopped' } };   // what the server now holds
-  await deliverRows(ctx, [{ ...ROW, status: 'stopped' }]);   // another tab / the CLI / chat stopped it
+  ctx.box.detail = { ...DETAIL, state: { ...DETAIL.state, status: 'stopped' } };
+  await deliverRows(ctx, [{ ...ROW, status: 'stopped' }]);
   assert.ok(modal.classList.contains('hidden'), 'no dialog left asking to stop a stopped run');
-  const end2 = ctx.window.document.querySelector('#hist-detail .hd-row1 .rd-bar-end');   // the page was re-read
+  const end2 = ctx.window.document.querySelector('#hist-detail .hd-row1 .rd-bar-end');
   assert.equal(end2.querySelector('.hd-stop').hidden, true, 'no Stop on a stopped run');
   assert.equal(end2.querySelector('.hd-resume-split').hidden, true, 'no Resume on a stopped run');
   assert.equal(ctx.window.document.querySelector('#hist-detail .hd-status-word').textContent, 'Stopped', 'the page reads stopped, not Paused');
@@ -1559,7 +1419,6 @@ test('History bar, paused saved run stopped from elsewhere under an open comment
   const fetches = () => ctx.calls.filter((c) => c.url.endsWith(DETAIL_URL)).length;
   const before = fetches();
   ctx.box.detail = { ...DETAIL, state: { ...DETAIL.state, status: 'stopped' } };
-  // A reply draft in a thread, then a new comment's composer: each lives only in the page.
   for (const [cls, key] of [['hd-cmt-thread', 'draft'], ['hd-cmt-block', 'composer']]) {
     const draft = doc.createElement('div');
     draft.className = cls;
@@ -1577,9 +1436,6 @@ test('History bar, paused saved run stopped from elsewhere under an open comment
   assert.ok(fetches() > before, 'with no draft open, the next row refresh re-reads the page');
 });
 
-// An in-flight resume owns its button: neither a run frame (paintHdLive), a budget refresh nor
-// the row landing (refreshHistResumeGating) re-enables it, so a second click cannot land (a
-// disabled button takes no click; jsdom's synthetic one would, so the pin is `disabled`).
 test('History bar: a resume in flight is never re-armed by a frame, a budget refresh or a row', async () => {
   let release;
   const held = new Promise((r) => { release = r; });
@@ -1609,7 +1465,6 @@ test('History bar: a resume in flight is never re-armed by a frame, a budget ref
   assert.equal(ctx.window.location.hash.replace(/^#/, ''), 'running/r-9');
 });
 
-// A run frame can land while the saved run's details are still loading: the bar waits for them.
 test('History bar: a run frame during the detail fetch is painted once the details land', async () => {
   let release;
   const held = new Promise((r) => { release = r; });
@@ -1630,8 +1485,6 @@ test('History bar: a run frame during the detail fetch is painted once the detai
   assert.equal(end.querySelector('.hd-stop').hidden, false);
 });
 
-// Resume is gated on the LIVE run's pause, which the screen never loaded: an error pause's
-// cause rides its title, and a total-budget pause is blocked once the budget runs out.
 test('History bar: a live pause after load (error cause named / total-budget pause blocked)', async () => {
   const rows = [];
   for (const [label, done, check] of [
@@ -1663,8 +1516,6 @@ test('History bar: a live pause after load (error cause named / total-budget pau
   await checkRows(rows);
 });
 
-// Slice 3: the card head holds the PR control at every level: Create PR beside Try it when eligible, View PR │ ▾ for an
-// open or merged PR (its words on the route), and a closed PR is a closed route row with Create PR again.
 test('History glance: the card head\'s Create PR (every level), View PR │ ▾, and a closed PR on the route', async () => {
   const rows = [];
   const url = 'https://github.com/o/r/pull/7';
@@ -1680,14 +1531,13 @@ test('History glance: the card head\'s Create PR (every level), View PR │ ▾,
         arms: (u) => (u.endsWith('/api/history') ? ok({ pipelines: [row], ghAvailable: true }) : null),
       });
       if (level) ctx.window.document.documentElement.dataset.level = level;
-      ctx.window.localStorage.setItem('worca-cc.run.showRoute', '1');   // an end state's rows, not its fold
+      ctx.window.localStorage.setItem('worca-cc.run.showRoute', '1');
       await openDetail(ctx, '');
       await settle(ctx.window, 6);
       ctx.window.localStorage.removeItem('worca-cc.run.showRoute');
       const glance = ctx.window.document.querySelector('#hist-detail .hd-glance');
       const slot = ctx.window.document.querySelector('#hist-detail .hd .rd-pr-slot');
       assert.equal(slot.closest('.hd-result'), null, 'outside the result host paintHdGlance rebuilds');
-      // Run page restyle 10 (C6): the control is the header group's (between Stop and ⋯), never the card's.
       assert.equal(slot.parentElement, ctx.window.document.querySelector('#hist-detail .hd-header .hd-row1 > .rd-bar-end > .rd-bar-result'), 'the control is in the header');
       assert.equal(glance.querySelector('.rd-pr-slot'), null, 'not in the card');
       assert.equal(glance.querySelector('.rd-pr-box'), null, 'no PR bar');
@@ -1727,19 +1577,13 @@ test('History glance: the card head\'s Create PR (every level), View PR │ ▾,
   await checkRows(rows);
 });
 
-// The PR lookup still running: a placeholder in the slot, which then morphs in place.
-// gh's answer for the open run, as the server pushes it (onHistoryPr drops a stale token).
 function prBatch(ctx, items) {
   const token = ctx.calls.filter((c) => c.url.endsWith('/api/history/pr') && c.opts.body)
     .map((c) => JSON.parse(c.opts.body).token).at(-1);
   ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'history-pr', token, done: true, items }) });
 }
-// Longer than the morph and the exit (paintPrCta's PR_CTA_MORPH_MS / PR_CTA_OUT_MS).
 const MORPH_MS = 600;
 async function pendingGlance(shared = ROW, { ghAvailable = true, level = '' } = {}) {
-  // A copy without `pr` (the lookup has not answered): patchHistoryPr writes `pr` into the row
-  // object it is handed, and an earlier test's PR watchdog (finalizeHistoryPr, 15 s) can still
-  // write `pr: null` into the shared ROW during a slow run.
   const { pr: _answered, ...row } = shared;
   const ctx = await bootDetail({
     rows: [row],
@@ -1787,7 +1631,7 @@ test('History glance PR lookup pending: a busy placeholder morphs in place into 
     } },
     { name: 'History glance: a pending lookup that finds no PR morphs into Create, which forwards to the header\'s button', run: async () => {
       const { ctx, slot } = await pendingGlance();
-      // The morph class lives on a real 420 ms timer: a fake clock keeps a loaded shard from outrunning it.
+      // Why: The morph class is gone after 420 ms: on real timers a loaded machine misses it and this flakes.
       const timers = useAppTimers(t);
       try {
         prBatch(ctx, [{ projectKey: KEY, id: ROW.id, pr: null }]);
@@ -1807,7 +1651,6 @@ test('History glance PR lookup pending: a busy placeholder morphs in place into 
   ]);
 });
 
-// s2: the route's branch row copies the branch (D15); the header's state line names the project (run page restyle 09, C4).
 test('History glance: the route\'s branch row copies the branch, none without a branch', async (t) => {
   await checkRows([
     { name: 'History glance: the route\'s branch row carries the feature branch and one copy button', run: async () => {
@@ -1830,7 +1673,6 @@ test('History glance: the route\'s branch row copies the branch, none without a 
       await settle(window, 2);
       assert.deepEqual(writes, [ROW.branch]);
       assert.ok(copy.classList.contains('copied'), 'the copied tick, as in Details');
-      // The row repaints the header (refreshHdFromRow): still one copy button, one copy per click.
       await deliverRows(ctx, [{ ...ROW }]);
       assert.equal(route.querySelectorAll('button.rd-route-copy').length, 1);
       click(window, route.querySelector('button.rd-route-copy'));
@@ -1857,10 +1699,6 @@ test('a deep link to a History Details tab opens it once the run loads', async (
   assert.equal(doc.querySelector('#hist-detail .hd').dataset.mode, 'details');
   assert.ok(doc.querySelector('#hist-detail .hd-tab[data-sec="agents"]').classList.contains('active'));
 });
-
-// ---------------------------------------------------------------------------
-// Actions (issue #529): the tab, the Overview strip and the running-service surfaces
-// ---------------------------------------------------------------------------
 
 const ACT_MODEL = {
   runId: ROW.id, workspace: false, finished: true, enabled: true,
@@ -1912,7 +1750,7 @@ test('no Actions strip on the Overview (one level); the Actions tab follows acti
       await settle(ctx.window, 4);
       const tab = () => secOf(ctx.window.document, 'actions');
       assert.match(tab().textContent, /:4417/);
-      model = { ...running, instances: [{ ...ACT_RUNNING[0], status: 'stopped' }] };   // stopped from the sidebar, or it crashed
+      model = { ...running, instances: [{ ...ACT_RUNNING[0], status: 'stopped' }] };
       ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'actions-changed', action: 'stopped' }) });
       await settle(ctx.window, 4);
       assert.doesNotMatch(tab().textContent, /:4417/);
@@ -1940,7 +1778,6 @@ test('a running service shows in the sidebar, the header pill and the tab dot; S
   assert.equal(stop.opts.method, 'POST');
 });
 
-// Its only pin left with the removed chat run panel's tests (review cycle 3 M2): the header pill opens the Actions tab.
 test('the saved header\'s running-service pill opens the Actions tab on the run\'s address', async () => {
   const ctx = await bootDetail({ arms: actionArms(ACT_RUNNING) });
   await openDetail(ctx, 'details/overview');
@@ -1978,7 +1815,7 @@ test('Running actions on the rail: one tile with the count opens the same rows i
   await settle(ctx.window);
   const stop = ctx.calls.find((c) => c.url.includes('/api/actions/instances/'));
   assert.equal(stop.url, `/api/actions/instances/${encodeURIComponent(ACT_RUNNING[0].instanceId)}/stop`);
-  running.length = 0;                                                    // the server has nothing running any more
+  running.length = 0;
   ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'actions-changed', action: 'stop' }) });
   await settle(ctx.window, 4);
   assert.equal(doc.getElementById('side-actions').hidden, true);
@@ -2005,13 +1842,12 @@ test('Terminal before Check out opens the confirm dialog with the branch and the
   assert.ok(!ctx.calls.some((c) => c.url.includes('/checkout')), 'cancel posts nothing');
 });
 
-// #555: the saved run's Archive, like its Resume, reports its result in a toast.
-test('Archive confirms with a toast; a refused archive raises an error toast with Retry', async () => {
+test('Archive confirms with a toast that names what stayed behind; a refused archive raises an error toast with Retry', async () => {
   let deletes = 0;
   const ctx = await bootDetail({
     arms: (url, opts) => {
       if (!(url.startsWith(`/api/runs/${ROW.id}`) && opts.method === 'DELETE')) return null;
-      return ++deletes === 1 ? fail(500, { error: 'branch is checked out' }) : ok({ ok: true });
+      return ++deletes === 1 ? fail(500, { error: 'branch is checked out' }) : ok({ ok: true, warnings: ['kept worca-cc/x: it has moved', 'plan: left'] });
     },
   });
   await openDetail(ctx);
@@ -2028,18 +1864,13 @@ test('Archive confirms with a toast; a refused archive raises an error toast wit
   doc.querySelector('#confirm-ok').click();
   await settle(ctx.window, 6);
   assert.equal(deletes, 2);
-  assert.equal(lastToast(doc).title, 'Run archived');
-  assert.equal(lastToast(doc).tone, 'ok');
+  const { tone, title, detail } = lastToast(doc);
+  assert.deepEqual({ tone, title, detail }, { tone: 'warn', title: 'Run archived', detail: `${ROW.title}: kept worca-cc/x: it has moved. ${ROW.title}: plan: left.` });
 });
 
-// Uses the file's own bootDetail / openTab / DETAIL. Fixture: one agent execution whose only rows are
-// worca's Away mode reviews (an OLD "Night decider" row + a NEW stopped one), a second execution with an
-// ordinary sub-agent that reported tokens but no cost, and the preflight bookend's two Auto workflow
-// rounds + the run-title row.
 const AW_MANIFEST = {
   version: 2, template: { id: 'wf', name: 'WF' },
   graph: { nodes: [{ id: 'n_impl', kind: 'agent', key: 'implementer', label: 'Implementer', color: 'blue', x: 0, y: 0, ports: { inputs: [], outputs: [], await: true } }], wires: [] },
-  // The bookend cells every v2 manifest carries (buildGraphManifest): the preflight group's label comes from here.
   steps: [{ kind: 'preflight', nodes: [{ id: 'preflight', label: 'Preflight', sub: 'checks' }] }, { kind: 'done', nodes: [{ id: 'done', label: 'Done', sub: 'complete' }] }],
 };
 const AW_DETAIL = {
@@ -2071,24 +1902,18 @@ test("worca's own AI calls: named in the Agents tab (stopped review tokens shown
       assert.doesNotMatch(sec.textContent, /night[ -]decider/i, 'UI never says "night decider" (stored labels and types are mapped)');
       const groups = [...sec.querySelectorAll('.hd-ag-group')];
       const byHead = new Map(groups.map((g) => [g.querySelector('.hd-ag-head b').textContent, g]));
-      // The preflight bookend's group keeps its spec'd caption (Auto spec §7.5/§7.7; the "Preflight" test above).
       assert.deepEqual([...byHead.keys()], ['Implementer #1', 'Implementer #2', 'Preflight #1']);
       const names = (g) => [...g.querySelectorAll('.hd-ag-row .hd-ag-name')].map((n) => n.textContent);
       const pills = (g) => [...g.querySelectorAll('.hd-ag-row .agent-type-pill')].map((n) => n.textContent);
-      // An OLD row ("Night decider (questions)", COALESCE-frozen) reads the new label; the kind survives.
       assert.deepEqual(names(byHead.get('Implementer #1')), ['Away mode review (questions)', 'Away mode review (questions)']);
       assert.deepEqual(pills(byHead.get('Implementer #1')), ['Away mode', 'Away mode']);
-      // The stopped review: no cost (it never reached its result frame) — '—', never a blank — its tokens, the honest state word.
       const stopped = byHead.get('Implementer #1').querySelectorAll('.hd-ag-row')[1];
       assert.equal(stopped.querySelector('.hd-ag-cost').textContent, '—');
       assert.equal(stopped.querySelector('.sub-tok-pill').textContent, '18.4k tok');
       assert.equal(stopped.querySelector('.st').textContent, 'stopped');
-      // ...but a review the user's own answer cut short never rolls the agent's group up to "stopped".
       assert.ok(byHead.get('Implementer #1').querySelector('.hd-ag-head .subs-stat.done'), 'the step finished: the group reads done');
-      // An ordinary sub-agent with tokens and no cost keeps today's row: blank cost, no token pill.
       assert.equal(byHead.get('Implementer #2').querySelector('.sub-tok-pill'), null);
       assert.equal(byHead.get('Implementer #2').querySelector('.hd-ag-cost').textContent, '');
-      // The preflight bookend's rows: one group, each Auto round keeps its own label, the title row, the sum.
       const setup = byHead.get('Preflight #1');
       assert.deepEqual(names(setup), ['Auto workflow (round 1)', 'Auto workflow (round 2)', 'Run title']);
       assert.deepEqual(pills(setup), ['Auto workflow', 'Auto workflow', 'Run title']);
@@ -2097,7 +1922,6 @@ test("worca's own AI calls: named in the Agents tab (stopped review tokens shown
     { name: "Task tab: worca's own AI calls are not counted as the run's sub-agents", run: async () => {
       const ctx = await bootDetail({ detail: AW_DETAIL });
       const sec = await openTab(ctx, 'task');
-      // AW_DETAIL: two Auto workflow rounds, the run title and two Away mode reviews are worca's; one Explore row is the agent's.
       assert.deepEqual([...sec.querySelectorAll('.hd-ov-tag')].map((c) => c.textContent).filter((t) => /sub-agent/.test(t)), ['1 sub-agent']);
     } },
   ]);
@@ -2114,12 +1938,12 @@ test('Running actions on the rail: Stop by keyboard keeps focus in the flyout on
   click(ctx.window, doc.getElementById('side-toggle'));
   const tile = doc.getElementById('side-actions-tile');
   const fly = doc.getElementById('side-actions-fly');
-  tile.dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true, detail: 0 }));   // Enter on the tile
+  tile.dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true, detail: 0 }));
   assert.equal(fly.hidden, false);
   assert.equal(fly.querySelectorAll('.act-srow').length, 2);
   const stop = fly.querySelector('.act-stop');
   stop.focus();
-  running.shift();                                                       // the server stops the first one
+  running.shift();
   stop.dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true, detail: 0 }));
   await settle(ctx.window, 4);
   assert.equal(fly.hidden, false);
@@ -2163,13 +1987,13 @@ test('Running actions: a keyboard Stop in the column keeps focus on the next row
     await settle(ctx.window, 4);
   };
   assert.equal(rows.querySelectorAll('.act-srow').length, 2);
-  running.shift();                                                       // the server stops the first one
+  running.shift();
   await keyStop(rows.querySelector('.act-stop'));
   assert.equal(rows.querySelectorAll('.act-srow').length, 1);
   assert.ok(rows.contains(doc.activeElement), 'focus stays in the rows, not on <body>');
   assert.equal(doc.activeElement.closest('.act-srow').dataset.instanceId, second.instanceId);
   assert.ok(doc.activeElement.classList.contains('act-stop'), 'on the same control');
-  running.shift();                                                       // and the last one
+  running.shift();
   await keyStop(rows.querySelector('.act-stop'));
   assert.equal(doc.getElementById('side-actions').hidden, true);
   assert.notEqual(doc.activeElement, doc.body, 'focus did not fall to the page');
@@ -2185,7 +2009,7 @@ test('Running actions on the rail: a keyboard Stop of the last service in the fl
   const doc = ctx.window.document;
   click(ctx.window, doc.getElementById('side-toggle'));
   const tile = doc.getElementById('side-actions-tile');
-  tile.dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true, detail: 0 }));   // Enter on the tile
+  tile.dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true, detail: 0 }));
   const fly = doc.getElementById('side-actions-fly');
   assert.equal(fly.hidden, false);
   const stop = fly.querySelector('.act-stop');
@@ -2227,8 +2051,6 @@ test('Running actions: when the open page\'s row cannot take focus (not shown), 
   ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'actions-changed', action: 'start' }) });
   await settle(ctx.window, 4);
   const doc = ctx.window.document;
-  // jsdom has no layout: a control that is not shown (the rail toggle on a tablet, a row Simple hides)
-  // is one whose focus() does nothing.
   for (const el of [doc.querySelector('.nav > button.active'), doc.getElementById('side-toggle')]) el.focus = () => {};
   const stop = doc.querySelector('#side-actions-rows .act-stop');
   stop.focus();
@@ -2249,7 +2071,7 @@ test('Running actions: a row whose run loses its saved row keeps keyboard focus 
   const doc = ctx.window.document;
   const rows = doc.getElementById('side-actions-rows');
   rows.querySelectorAll('.act-srow')[1].querySelector('button.act-srow-name').focus();
-  running[1] = { ...second, histKey: null };                             // its run lost its saved row
+  running[1] = { ...second, histKey: null };
   ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'actions-changed', action: 'start' }) });
   await settle(ctx.window, 4);
   assert.equal(rows.querySelectorAll('.act-srow')[1].querySelector('.act-srow-name').tagName, 'SPAN', 'the name is plain text now');
@@ -2268,15 +2090,12 @@ test('History › Overview: the Perspective checklists group is on the saved run
   assert.match(group.textContent, /Review cycle 1 · 1 met · 0 unmet · 0 n\/a/);
 });
 
-// ---------------------------------------------------------------------------
-// Plan 08, 08-7b: the Shaper's saved-page Agents place and run facts left with the old Shaper
-// ---------------------------------------------------------------------------
 const d2Agent = (id, key) => ({ id, kind: 'agent', key, x: 0, y: 0, label: key, ports: { inputs: [], outputs: [] } });
-const d2Manifest = (careRun) => ({ version: 2, template: { id: 'wf_shape_slice_req' },
+const D2_MANIFEST = { version: 2, template: { id: 'wf_shape_slice_req' },
   graph: { nodes: [['n_clarify', 'clarify'], ['n_plan', 'planner'], ['n_refine', 'refiner'], ['n_impl', 'implementer'], ['n_review', 'reviewer'],
-    ['n_roles', 'planReviewer'], ['n_tests', 'testWriter']].map(([id, key]) => d2Agent(id, key)), wires: [] }, ...(careRun ? { careRun } : {}) });
+    ['n_roles', 'planReviewer'], ['n_tests', 'testWriter']].map(([id, key]) => d2Agent(id, key)), wires: [] } };
 const d2Row = (nodeId) => ({ key: `x:${nodeId}:1`, executionId: `x:${nodeId}:1`, nodeId, ordinal: 1, cycle: 1, status: 'done', startedAt: '2026-11-21T10:00:00Z' });
-const D2_CARE_DETAIL = { ...DETAIL, state: { ...DETAIL.state, stepper: d2Manifest(careRunPlan('balanced', { runRoles: ['product'] })),
+const D2_CARE_DETAIL = { ...DETAIL, state: { ...DETAIL.state, stepper: D2_MANIFEST,
   steps: ['n_clarify', 'n_plan', 'n_roles', 'n_refine', 'n_tests', 'n_impl', 'n_review'].map(d2Row),
   subAgents: [{ id: 'a1', label: 'Explore repo', nodeId: 'n_impl', cycle: 1, status: 'finished' }] } };
 const hdAgentsPlaces = (doc) => [...doc.querySelectorAll('#hist-detail .rd-run-agents')].filter((x) => !x.hidden).length
@@ -2294,10 +2113,6 @@ test('08-7b: a saved Care run keeps dev\'s Agents tab and no .rd-run-agents, no 
   assert.deepEqual(ctx.calls.filter((c) => c.url.includes('/api/shape/')), [], 'no Shaper read');
 });
 
-// --- the header state line -------------------------------------------------
-
-// Run page restyle 09 (C4, S17, I16): the saved line names the project and the start (whenLabel's text, its clock, no
-// "started", spec I12); the strip has no Project cell, and the Cost tags cell still gets its control.
 test('run page restyle 09, C4: the saved state line\'s facts say the project and the start; the tag line keeps its Add', async () => {
   const { whenLabel } = await import('../ui/public/runs-list.mjs');
   const ctx = await bootDetail();
@@ -2320,12 +2135,10 @@ test('saved run: the state line says the state on every tab; the card repeats ne
   const line = doc.querySelector('#hist-detail .hd-header > .run-state-line');
   assert.ok(line, 'the state line is a direct child of the header');
   assert.equal(line.previousElementSibling.className, 'hd-row1', 'right under the title row');
-  // Run page restyle run 08 (D6): the card has no status block; the headline says the state once.
   assert.equal(doc.querySelector('#hist-detail .hd-glance .run-status'), null);
   for (const tab of [...doc.querySelectorAll('#hist-detail .hd-tab')]) {
     click(ctx.window, tab);
     await settle(ctx.window);
-    // Run page restyle 09 (C4): data-text is the word and the step on every tab; the facts never join it.
     assert.equal(line.dataset.text, line.querySelector('.run-state-word').textContent + line.querySelector('.run-state-step').textContent, tab.dataset.sec);
     assert.ok(line.textContent.startsWith('Ready'), `${tab.dataset.sec}: ${line.textContent}`);
     assert.equal(line.closest('.hd-sec'), null);
@@ -2333,15 +2146,12 @@ test('saved run: the state line says the state on every tab; the card repeats ne
   assert.equal(line.classList.contains('is-link'), false, 'a saved run has no question to jump to');
   const [head, ...rest] = line.dataset.text.split(' · ');
   assert.equal(line.querySelector('.run-state-word').textContent, head);
-  // Issue 1692: this finished run's card has a route, so the line says the reason too and the Where head is gone.
   assert.equal(line.querySelector('.run-state-step').textContent, rest.length ? ` · ${rest.join(' · ')}` : '');
   assert.equal(doc.querySelector('#hist-detail .hd-glance .rd-sheet-head').classList.contains('is-bare'), true);
-  // The row's refresh repaints the same node.
   await deliverRows(ctx, [{ ...ROW, mtime: 2 }]);
   assert.equal(doc.querySelector('#hist-detail .hd-header > .run-state-line'), line);
 });
 
-// ── Run page restyle 11 (C9): the saved run's Memory tab ───────────────────────────────────────────────────────────
 const MEMORY_DETAIL = { ...TABS_DETAIL, artifacts: [...TABS_DETAIL.artifacts, { kind: 'plan', relPath: 'plans/plan.md' }], memory: { changes: [{ executionId: 'x:n_impl:1', nodeId: 'n_impl', agentKey: 'implementer',
   added: [{ scope: 'global', name: 'testing' }], modified: [{ scope: 'project', name: 'conv' }], deleted: [],
   rejected: [{ scope: 'global', name: 'huge', reason: 'over the 32768-byte cap' }], failed: [] }] } };

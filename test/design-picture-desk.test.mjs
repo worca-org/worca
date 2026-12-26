@@ -1,6 +1,3 @@
-// test/design-picture-desk.test.mjs — Design pictures (P2 Task B3c): a round's picture desk. It polls `work/.pictures/`
-// for the kit command's asks, makes each picture once (3 at once, 40 a round), saves it, books it, records its row,
-// answers with `<name>.done.json` and sends a frame; the ask file is an agent's, never trusted (SPEC D8, §5, §7, §8).
 import { test, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -15,10 +12,10 @@ import { designDir, designWorkDir, ensureDesignFolders, madeDir, picturesDir } f
 import { createPictureDesk, PICTURE_FAILED_ROWS, savePicture } from '../src/core/design/pictures.mjs';
 import { addPicture, listPictures } from '../src/core/design/store.mjs';
 import { ImagesError } from '../src/core/images.mjs';
+import { watchPipeOpens } from './helpers/fs-gate.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-design-picture-desk-');
-// Test 3's folder outside the design: each one made is recorded and removed by its exact path.
 const outs = [];
 const mkdtempSync = (prefix) => { const d = makeTemp(prefix); outs.push(d); return d; };
 after(() => { for (const d of outs) rmSync(d, { recursive: true, force: true }); });
@@ -47,8 +44,6 @@ const ask = (name, fields = {}) => {
   const t = join(picturesDir(D), `.${name}.${process.hrtime.bigint()}.tmp`); writeFileSync(t, JSON.stringify(body)); renameSync(t, join(picturesDir(D), `${name}.ask.json`));
   return body.at;
 };
-/** A call the test opens through `gates` (`open()` is its answer). The desk's abort rejects it, and so does a 10 s
- *  bound, so a failed assertion never leaves afterEach's close() waiting on it for ever. */
 const held = (gates, { signal }, open) => new Promise((res, rej) => {
   const hung = setTimeout(() => rej(new Error('hung')), 10000);
   gates.push(() => { clearTimeout(hung); res(open()); });
@@ -168,7 +163,6 @@ test('9 a remake replaces the file whole; two asks under one name never run at o
   assert.deepEqual(readdirSync(madeDir(D)), ['hero.jpg']);
   assert.deepEqual(r.kept.map((k) => [k.id, k.ext]), [[1, 'png'], [2, 'png'], [3, 'png'], [4, 'jpg']], 'each row keeps its own copy');
 });
-// Beyond the plan's cases: the failed-row bound (LEAD-CALLS), pictures in the making counted in the 40, and the close.
 test('10 failed rows stop at PICTURE_FAILED_ROWS: past them a refusal is answered in its done file only; a failed call still ends its making frame', async () => {
   let on = false;
   const r = rig({ allowed: () => on, generate: async () => { throw new ImagesError('the image service answered 500'); } }); r.desk.start();
@@ -183,7 +177,6 @@ test('10 failed rows stop at PICTURE_FAILED_ROWS: past them a refusal is answere
 });
 test('11 close(): an ask waiting behind its name ends "the round stopped" with no row and no frame; an answer written stays', async () => {
   const gates = [];
-  // A call the abort never reaches ends `hung` after 3 s, so close() is never awaited forever.
   const r = rig({ generate: ({ signal }) => new Promise((res, rej) => {
     const hung = setTimeout(() => rej(new Error('hung')), 3000);
     gates.push(() => { clearTimeout(hung); res(answer()); });
@@ -287,4 +280,28 @@ test('18 each ask is made once: a touched ask, or one written again with the sam
   const t = join(P, '.hero.again.tmp'); writeFileSync(t, readFileSync(f)); renameSync(t, f);
   await sleep(200);
   assert.deepEqual([r.calls.length, r.books.length, r.rows.length, r.kept.length], [1, 1, 1, 1]);
+});
+test('19 an ask swapped for a pipe after it was looked at is dropped, never waited on', { skip: !POSIX }, async () => {
+  const r = rig(); r.desk.start(); const f = join(picturesDir(D), 'hero.ask.json');
+  let swapped = false;
+  const opens = watchPipeOpens((p) => {
+    if (swapped || !p.endsWith('hero.ask.json')) return;
+    swapped = true; rmSync(f); assert.equal(spawnSync('mkfifo', [f]).status, 0);
+  });
+  try { ask('hero'); await until(() => swapped && !lexists(f)); } finally { opens.undo(); }
+  assert.deepEqual([opens.waits, r.calls.length], [[], 0]);
+});
+test('20 a link planted at the name of the answer is replaced, never written through', { skip: !POSIX }, async () => {
+  const r = rig(); r.desk.start(); const done = join(picturesDir(D), 'hero.done.json');
+  const out = join(tmpDir('pic-out-'), 'theirs.json'); writeFileSync(out, 'theirs'); symlinkSync(out, done);
+  const at = ask('hero'); await doneOf('hero', { at });
+  assert.deepEqual([readFileSync(out, 'utf8'), lstatSync(done).isFile()], ['theirs', true]);
+});
+test('21 a picture that comes although the round was stopped is paid: it is booked, saved and answered', async () => {
+  const gates = [];
+  const r = rig({ generate: () => new Promise((res) => { gates.push(() => res(answer())); }) }); r.desk.start();
+  const at = ask('hero'); await until(() => gates.length === 1);
+  const closing = r.desk.close(); gates[0](); await closing;
+  assert.deepEqual([r.books, readdirSync(madeDir(D)), r.rows.map((x) => x.state)], [[{ costUsd: 0.04, model: 'm' }], ['hero.png'], ['made']]);
+  assert.deepEqual(await doneOf('hero'), { v: 1, name: 'hero', at, ok: true, file: 'assets/made/hero.png', w: 384, h: 256 });
 });

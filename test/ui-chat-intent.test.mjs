@@ -1,8 +1,3 @@
-// test/ui-chat-intent.test.mjs — worca Chat P6: the composer's intent chip (a CONTRACT §2 composer add-on). A quick
-// action arms it (icon + label + ✕, the placeholder follows); the chip exists only while an intent is set (P1 hides
-// the empty lead row); Backspace in an empty composer removes it; on send ONE plain sentence goes in front of the
-// text and the intent lasts until the message lands; it never wipes another add-on's placeholder; the home's resting
-// placeholder never rotates.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -14,7 +9,7 @@ import { composerAddons, _resetChatExtensions } from '../ui/public/chat/extensio
 import { INTENT_LEADS } from '../src/shared/intent-leads.mjs';
 
 const trackDom = useDomRelease(afterEach);
-const DEFAULT_PH = 'Ask about any run, agent, or project…';   // P1's resting placeholder (setPlaceholder(null))
+const DEFAULT_PH = 'Ask about any run, agent, or project…';
 
 function setup({ view = 'home', onSend = null } = {}) {
   const dom = trackDom(new JSDOM(`<!doctype html><body><div class="chat-page" data-chat-page data-view="${view}">
@@ -29,7 +24,6 @@ function setup({ view = 'home', onSend = null } = {}) {
   let thread = null;
   const ctx = {
     doc, fetch: null, threadId: () => (thread ? thread.id : null), thread: () => thread, runStore: null,
-    // P1's addonCtx.setPlaceholder: a string shows, null restores the default.
     setPlaceholder: (t) => { ph.push(t); input.placeholder = typeof t === 'string' && t ? t : DEFAULT_PH; },
     focus: () => focus.push(1), announce: (t) => said.push(t),
   };
@@ -113,7 +107,7 @@ test('send: transformSend arms the glide on every Ask send and puts ONE sentence
   s.handle.update({ id: 'ask_00000001', messages: [] });
   assert.equal(s.ctl.current(), 'track', 'no message yet (the send failed or is still posting): kept for a retry');
   assert.equal(s.handle.transformSend('again'), 'Track this run here.\n\nagain', 'a retry carries it again');
-  s.page.dataset.view = 'thread';                                   // P1 moved to the new chat
+  s.page.dataset.view = 'thread';
   s.handle.update({ id: 'ask_00000001', messages: [] });
   assert.equal(s.ctl.current(), 'track', 'a pending send keeps it across the hero → dock switch');
   s.handle.update({ id: 'ask_00000001', messages: [{ role: 'user' }] });
@@ -139,7 +133,7 @@ test('leaving the home without sending drops the intent: a later message in anot
   s.ctl.set('script');
   s.handle.update(null);
   assert.equal(s.ctl.current(), 'script', 'still on the home: kept');
-  s.page.dataset.view = 'thread';                                   // a History pick opened another chat
+  s.page.dataset.view = 'thread';
   s.handle.update({ id: 'ask_00000003', messages: [{}, {}] });
   assert.equal(s.ctl.current(), null);
   assert.equal(s.chip(), null);
@@ -162,7 +156,6 @@ test('placeholder ownership: clearing gives back only a placeholder this add-on 
   const s = setup();
   s.ctl.set('run');
   assert.equal(s.input.placeholder, 'Describe the task…');
-  // P3's direction chip set its own placeholder in the same flush (it registered first, so it painted first).
   s.input.placeholder = 'Tell the run what to change. The next step reads it';
   const n = s.ph.length;
   s.ctl.clear();
@@ -207,7 +200,7 @@ test('destroy stops the Backspace and address listeners and removes the chip', (
   const e = key(s.doc, s.input, 'Backspace');
   assert.equal(e.defaultPrevented, false);
   assert.equal(s.ctl.set('script'), true, 'the controller outlives its mounts');
-  s.handle.transformSend('x');                                      // rides a send; the mount's listeners are gone
+  s.handle.transformSend('x');
   const win = s.doc.defaultView;
   win.dispatchEvent(new win.HashChangeEvent('hashchange', { oldURL: 'http://localhost:4317/#chat/ask_0000000a' }));
   assert.equal(s.ctl.current(), 'script', 'the hashchange listener left with its mount');
@@ -246,11 +239,11 @@ test('New chat drops the intent — set, riding a send in flight, or refused: th
   const s = setup();
   const nb = s.doc.createElement('button');
   nb.type = 'button';
-  nb.setAttribute('data-ask-new-btn', '');                          // P1's head button, inside the page
+  nb.setAttribute('data-ask-new-btn', '');
   s.page.prepend(nb);
   s.ctl.set('run');
   assert.equal(s.handle.transformSend('first task'), 'Propose a pipeline run for this task.\n\nfirst task');
-  nb.click();                                                       // P1: newThread() → update(null) on a fresh home
+  nb.click();
   s.handle.update(null);
   assert.equal(s.ctl.current(), null);
   assert.equal(s.chip(), null);
@@ -266,10 +259,10 @@ test('leaving the chat a send created, by address (the logo, the Chat row, Back)
   leave('#chat/ask_0000000a');
   assert.equal(s.ctl.current(), 'run', 'nothing rode a send: an address change alone keeps the intent on the home');
   assert.equal(s.handle.transformSend('fix it'), 'Propose a pipeline run for this task.\n\nfix it');
-  s.setThread({ id: 'ask_0000000a', messages: [] });                // P1 made the chat; its message POST is still out
+  s.setThread({ id: 'ask_0000000a', messages: [] });
   leave('#chat/ask_0000000a');
   assert.equal(s.ctl.current(), 'run', 'the page still shows that chat: kept');
-  s.setThread(null);                                                // the logo: P1 opened a new chat
+  s.setThread(null);
   leave('#chat/new');
   assert.equal(s.ctl.current(), 'run', 'an address that named no chat: kept');
   leave('#chat/ask_0000000a');
@@ -319,10 +312,8 @@ test('a workflow on any intent but run is ignored', () => {
   assert.equal(s.ctl.workflow(), null);
 });
 
-// The role picker's two hooks: the bubble drops the role line, and the controller tells a subscriber about the pin.
 test('splitIntentLead: the role paragraph after the Shaper lead leaves the bubble and comes back as `role`', () => {
   const lead = INTENT_LEADS.shape;
-  // M5 (Δ52): compliance was a small-runs lead and is no lead any more; product is a plain one.
   assert.deepEqual(splitIntentLead(`${lead}\n\nAsking as: product.\n\nUploads fail`), { intent: 'shape', role: 'product', text: 'Uploads fail' });
   assert.deepEqual(splitIntentLead(`${lead}\n\nAsking as: qa.`), { intent: 'shape', role: 'qa', text: '' });
   assert.deepEqual(splitIntentLead(`${lead}\n\nAsking as: ux.\n\n> From plan.md:\n> x\n\nWhy?`),
@@ -374,7 +365,6 @@ test('onChange also fires when the pin goes by itself: ✕, Backspace, leave(), 
   assert.deepEqual(seen, ['workflow', null, 'workflow', null, 'workflow', null, 'workflow', null]);
 });
 
-// Guide's "never on send": the controller tells a subscriber about every Ask send, with the sending composer's field.
 test('onSend subscribers: each is called once per send with that mount\'s field, after the onSend option; an unsubscribed one is not; a throw blocks nothing', () => {
   const order = [];
   const s = setup({ onSend: () => order.push('option') });

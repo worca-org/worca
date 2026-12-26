@@ -1,11 +1,7 @@
-// test/ui-design-stage-mock.test.mjs: real frames from P2's mock engine, no browser.
-// The stage model (ui/public/design/stage-model.mjs) reduces every frame a real mock build emits, in emit order, and
-// its browser copies of P2's status lists and draft paths are checked against P2's own (src/core/design/*).
-// `recordMockBuild` needs a temp WORCA_HOME: run this file through `node tools/test.mjs`, which mints one per call.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ON_STAGE, LIVE_BUILD, END_BUILD, initialStage, reduceFrame, selectCursors, selectHud, selectPlanRows, draftTarget,
+  ON_STAGE, initialStage, reduceFrame, selectCursors, selectHud, selectPlanRows, draftTarget,
 } from '../ui/public/design/stage-model.mjs';
 import { recordMockBuild } from './helpers/design-fixture.mjs';
 
@@ -31,11 +27,9 @@ test('a real mock build: U3 holds at every frame, revs have no gap, and it ends 
   assert.match(h.text, /^Built by 4 agents in /, 'M6: 1 + 3 sections');
   assert.deepEqual(selectPlanRows(s).rows.map((r) => r.state), ['done', 'done', 'done']);
 });
-test('the status lists the browser copies are P2\'s', async () => {
+test('an agent is on stage in every status that does not end it', async () => {
   const st = await import('../src/core/design/store.mjs');
   assert.deepEqual(ON_STAGE, st.AGENT_STATUSES.filter((s) => !st.TERMINAL_AGENT_STATUSES.includes(s)));
-  assert.deepEqual(LIVE_BUILD, st.OPEN_BUILD_STATUSES.filter((s) => s !== 'paused'));
-  assert.deepEqual(END_BUILD, st.BUILD_STATUSES.filter((s) => !st.OPEN_BUILD_STATUSES.includes(s)));
 });
 test('every path P2 can send, draftTarget reads the same way as classifyDraftPath', async () => {
   const { classifyDraftPath } = await import('../src/core/design/draft.mjs');

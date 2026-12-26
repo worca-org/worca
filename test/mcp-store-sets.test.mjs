@@ -1,11 +1,10 @@
-// test/mcp-store-sets.test.mjs — MCP set operations (design §4.2, §4.5): rename, delete (sets first, then
-// secrets and tests; id retired), duplicate (secrets first, then sets; Team source → user set), project
-// assignments.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { freshHomes, plain, put, disk, recordWrites } from './helpers/mcp-store-fixtures.mjs';
-import { readMcpStore, createSet, renameSet, deleteSet, duplicateSet, setProjectAssignment } from '../src/core/mcp/store.mjs';
+import { freshHomes, plain, put, disk, recordWrites, vaultOn, vaultOf } from './helpers/mcp-store-fixtures.mjs';
+import { readMcpStore, createSet, renameSet, deleteSet, duplicateSet, putMember, setProjectAssignment } from '../src/core/mcp/store.mjs';
+import { validateMcpDefinition } from '../src/core/mcp/definitions.mjs';
 import { teamRecord } from '../src/core/mcp/identity.mjs';
+import { isVaultRef } from '../src/core/secrets/refs.mjs';
 
 freshHomes(after);
 const TEAM = 'team-acme-platform-9333';
@@ -34,7 +33,7 @@ test('renameSet changes only the name; General and Team sets refuse', async () =
   await assert.rejects(renameSet('general', 'All'), { status: 400 });
   await assert.rejects(renameSet(TEAM, 'Mine'), { status: 400 });
   await assert.rejects(renameSet('nope', 'X'), { status: 404 });
-  await renameSet('billing', 'BILLING EU'); // its own name in another case
+  await renameSet('billing', 'BILLING EU');
   assert.equal(disk('sets').sets.billing.name, 'BILLING EU');
   await createSet('Shop');
   await assert.rejects(renameSet('shop', 'billing eu'), { status: 409 });
@@ -81,7 +80,7 @@ test('duplicateSet of a Team set: a user set holding the Team set\'s current mem
   assert.deepEqual(plain(s.secrets[dup.id]), { [GH]: { token: sec('tok') } });
   await assert.rejects(duplicateSet(TEAM, 'Again'), { status: 400 });
   await assert.rejects(duplicateSet(TEAM, 'Again', { team: { home: 'other/home', members: [] } }), { status: 404 });
-  const provisional = teamRecord('other/home').id; // no teams record yet
+  const provisional = teamRecord('other/home').id;
   const fresh = await duplicateSet(provisional, 'Other', { team: { home: 'other/home', members: [GH] } });
   assert.deepEqual(plain((await readMcpStore()).sets[fresh.id].members), [{ server: GH, enabled: false, values: {} }]);
   put('sets', { sets: {}, teams: { 'acme/platform': { id: TEAM, slug: 'team-platfor', name: 'Team · acme/platform',
@@ -101,7 +100,7 @@ test('setProjectAssignment: user sets only, deduplicated; includeGeneral a boole
     await assert.rejects(setProjectAssignment('shop-0badf00d', bad), { status: 400 }, JSON.stringify(bad));
   }
   await assert.rejects(setProjectAssignment('Not A Key', { sets: [], includeGeneral: true }), { status: 400 });
-  const own = JSON.parse('{"sets":[{"toString":1}],"includeGeneral":true}'); // a JSON body: its own toString is no function
+  const own = JSON.parse('{"sets":[{"toString":1}],"includeGeneral":true}');
   await assert.rejects(setProjectAssignment('shop-0badf00d', own), { status: 400 });
 });
 
@@ -114,11 +113,6 @@ test('a Duplicate that crashed after writing secrets: its orphan secrets never a
   assert.deepEqual(disk('secrets').sets, {});
 });
 
-// ── vault on: deleteSet releases its entries; duplicateSet copies into fresh entries ─────────────────────────
-const { vaultOn, vaultOf } = await import('./helpers/mcp-store-fixtures.mjs');
-const { isVaultRef } = await import('../src/core/secrets/refs.mjs');
-const { putMember } = await import('../src/core/mcp/store.mjs');
-const { validateMcpDefinition } = await import('../src/core/mcp/definitions.mjs');
 const VDEF = validateMcpDefinition({ type: 'http', url: 'https://mcp.x.dev/mcp', headers: { Authorization: { field: 'token', prefix: 'Bearer ' } },
   fields: [{ key: 'token', secret: true, required: true }] }, { name: 'sentry', source: 'plugin' }).def;
 const VS = 'plugin:acme-tools/sentry';

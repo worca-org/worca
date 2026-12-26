@@ -1,8 +1,3 @@
-// test/ui-design-library.test.mjs — what library.mjs still owns: a tile's words (tileTime, tileMeta, kindWord), a new
-// design's title (titleFromBrief), the gear's Pictures row and the chat head's More (Rename, Delete). The tiles
-// themselves: test/ui-design-grid.test.mjs; startDesign, which makes a design: test/ui-design-engine-gate.test.mjs.
-// Plain DOM in jsdom, with a fake fetch; nothing here reaches a server.
-
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -24,10 +19,6 @@ function reply(status, body) {
 
 const DESIGN = { id: 'd_000000000001', title: 'Apsida landing page', kind: 'web', status: 'done' };
 
-// rigMore({live}) -> {more, doc, button, calls, confirms, navs, tick}: prompt resolves {title:'New name'}, and confirm records its options and resolves true.
-// calls records {method, url}, plus body only when the request has one.
-// `answers` replaces what confirm and prompt resolve, one per call in order; `deleteAnswers` and `patchAnswers` are the
-// [status, body] replies of DELETE and PATCH, one per call, then 200.
 function rigMore({ live = false, answers = null, prompts: promptAnswers = null, deleteAnswers = [], patchAnswers = [], onDeleted = false } = {}) {
   const dom = trackDom(new JSDOM('<!doctype html><html><body><div class="chat-head"></div></body></html>', { url: 'http://localhost/' }));
   const win = dom.window;
@@ -69,7 +60,7 @@ function rigMore({ live = false, answers = null, prompts: promptAnswers = null, 
   return { more, doc, win, button, calls, confirms, prompted, navs, renamed, forgot, items, tick: flush };
 }
 
-const NOW = new Date(2026, 10, 5, 14, 0).getTime();   // Thursday
+const NOW = new Date(2026, 10, 5, 14, 0).getTime();
 const at = (...a) => new Date(2026, ...a).toISOString();
 test('tileTime reads as the mockup', () => {
   assert.equal(tileTime(new Date(NOW - 20_000).toISOString(), NOW), 'Just now');
@@ -237,7 +228,6 @@ test('titleFromBrief: first line, first sentence, at most 60 chars at a word', a
     ['Q4 roadmap review', 'Q4 roadmap review'], ['  Hiring all-hands\nfor the team', 'Hiring all-hands'], ['A menu. Warm and plain.', 'A menu'],
     ['A landing page for Apsida, ground-station scheduling for small satellite fleets. Dark.', 'A landing page for Apsida, ground-station scheduling for'],
     ['v1.2 launch film', 'v1.2 launch film'], ['x'.repeat(100), 'x'.repeat(60)],
-    // The 60th character is a space after a comma: the cut keeps 60 and drops the comma; a first line ending in a colon.
     ['A landing page for Apsida, ground-station scheduling for us, then more', 'A landing page for Apsida, ground-station scheduling for us'],
     ['Hiring all-hands:\nfor the team', 'Hiring all-hands'], ['  ', ''],
   ].map(([t, want]) => ({ name: t, run: () => assert.equal(titleFromBrief(t), want) })));

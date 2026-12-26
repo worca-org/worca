@@ -1,4 +1,3 @@
-// test/readiness-baseline.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -32,11 +31,13 @@ test('movedByFeature groups route files and parts per feature folder with line c
     { path: 'ui/public/chat/chat-shell.css', lines: 1 }, { path: 'ui/routes/chat/ask-threads.mjs', lines: 1 }, { path: 'ui/routes/chat/ask.mjs', lines: 2 }] }]);
 });
 
-test('codeFiles lists ui/routes recursively: the area files and the indexes', () => {
+test('codeFiles lists ui/server and ui/routes recursively: the server\'s modules, the area files and the indexes', () => {
   const d = tmpDir('rb-code-');
   const put = (p, s) => { mkdirSync(join(d, p, '..'), { recursive: true }); writeFileSync(join(d, p), s); };
   put('ui/server.mjs', 's\n'); put('ui/routes/index.mjs', 'i\n'); put('ui/routes/chat/index.mjs', 'c\n'); put('ui/routes/chat/ask.mjs', 'a\n');
   assert.deepEqual(codeFiles(d).map((f) => f.path), ['ui/server.mjs', 'ui/routes/chat/ask.mjs', 'ui/routes/chat/index.mjs', 'ui/routes/index.mjs']);
+  put('ui/server/previews.mjs', 'p\n'); put('ui/server/notes.md', 'n\n');
+  assert.deepEqual(codeFiles(d).map((f) => f.path), ['ui/server.mjs', 'ui/server/previews.mjs', 'ui/routes/chat/ask.mjs', 'ui/routes/chat/index.mjs', 'ui/routes/index.mjs']);
 });
 
 test('parityTimings maps a/b medians to dev/migrated', () => {

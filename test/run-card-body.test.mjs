@@ -5,7 +5,6 @@ import * as cardRender from '../src/core/chat/card-render.mjs';
 import * as sourceSpec from '../src/core/ask/source-spec.mjs';
 import { PROJECT_CARD, SCHEDULED_CARD, ISSUE_CARD, MODELS_CARD } from './fixtures/run-proposal-card.mjs';
 
-// Card literals with the key set validateProposal returns (as test/chat-card-render.test.mjs).
 const TARGET_NULLS = { projectKey: null, projectName: null, projectDir: null, workspaceId: null, workspaceName: null, members: null };
 const RUN = { target: 'project', ...TARGET_NULLS, projectKey: 'demo-12345678', projectName: 'Demo', projectDir: '/p/demo',
   workflowId: 'wf_default', workflowName: 'Default', guardrailsId: 'normal', memoryScope: null, brief: 'Fix the login bug',
@@ -119,7 +118,6 @@ test('source, tags, pr and memoryScope as today', () => {
   assert.deepEqual(issue.source, { type: 'plugin', plugin: 'github-source', sourceId: 'issues', taskId: '517' });
   assert.deepEqual(runBodyFromCard({ ...RUN, tags: ['kind:spike'] }, opts).tags, ['kind:spike']);
   assert.equal('tags' in runBodyFromCard({ ...RUN, tags: [] }, opts), false);
-  // Plan 08: a stored card's old slices mode is not sent, for a project or a workspace.
   assert.deepEqual(runBodyFromCard({ ...RUN, pr: { open: 'draft', slices: 'each' } }, opts).pr, { open: 'draft' });
   assert.deepEqual(runBodyFromCard({ ...WS, pr: { open: 'none', slices: 'each' } }, opts).pr, { open: 'none' });
   assert.equal('pr' in runBodyFromCard({ ...RUN, pr: { slices: 'one' } }, opts), false, 'slices alone is no pick');
@@ -149,7 +147,6 @@ test('runSourceOf: the POST /api/run source of a card\'s reference', () => {
     { type: 'plugin', plugin: 'p', sourceId: 's', taskId: 't', profile: 'x', inputs: { a: 1 } });
 });
 
-// 03-4 (plan 03 C9): a card's plan reaches POST /api/run as the request's Plan; a plan with no request sends no prompt.
 test('runBodyFromCard sends card.plan through planInputOfCard', () => {
   const RUN_PLAN = { from: 'run', name: 'p1t1-plan.md', run: '3f9a1c2e', runTitle: 'Plan the Copy link button', path: 'p1t1-plan.md', files: [] };
   const run = runBodyFromCard({ ...RUN, brief: '', plan: RUN_PLAN }, opts);

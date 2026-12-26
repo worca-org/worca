@@ -1,4 +1,3 @@
-// test/design-draft.test.mjs — the draft store: tool input turned into text splices, path helpers, layer count (P2 Task 4).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDraftStore, classifyDraftPath, toWorkRel, countLayers } from '../src/core/design/draft.mjs';
@@ -130,7 +129,6 @@ test('countLayers counts start tags, not comments or closing tags', () => {
   assert.equal(countLayers('<section data-section="x"><h1>a</h1><!-- <p> --><br/></section>'), 3);
 });
 
-// Rows beyond the plan's list: the guards the store adds so a draft never corrupts.
 test('untracked paths make no draft, read no disk and land nothing', () => {
   const reads = [];
   const { s, out } = setup({}, { readDisk: (p) => { reads.push(p); return 'disk'; } });

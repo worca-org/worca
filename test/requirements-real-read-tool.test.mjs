@@ -1,6 +1,3 @@
-// test/requirements-real-read-tool.test.mjs — the real-read tool without spending (design §8 "Real reads"):
-// it refuses mock mode, its dry run sends nothing and makes no folder, its fixtures are what they claim, every call gets
-// the budget that is left and the tool stops at the cap, and the probe's verdict is strict.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,15 +14,12 @@ const sandboxNames = () => readdirSync(tmpdir()).filter((n) => n.startsWith('wor
 const sandboxes = () => sandboxNames().length;
 const existing = new Set(sandboxNames());
 const none = () => { throw new Error('no call'); };
-// A home without Claude Code settings, so no test reads this machine's ~/.claude.
 const noClaude = tmpDir('worca-a8-rr-none-');
 after(() => rmSync(noClaude, { recursive: true, force: true }));
-// No managed settings either (a path that does not exist), so no test reads this machine's managed-settings.json.
 const noManaged = [join(noClaude, 'managed-settings.json')];
-// The cap test runs the tool with --yes (a fake runner): its sandbox is this file's to remove.
 after(() => {
   _resetForTests();
-  for (const n of sandboxNames()) if (!existing.has(n)) { try { rmSync(join(tmpdir(), n), { recursive: true, force: true }); } catch { /* best effort */ } }
+  for (const n of sandboxNames()) if (!existing.has(n)) { try { rmSync(join(tmpdir(), n), { recursive: true, force: true }); } catch {} }
 });
 
 test('mock mode is refused first; the dry run lists the probe and six reads, calls nothing and makes no folder', async () => {
@@ -42,10 +36,10 @@ test('mock mode is refused first; the dry run lists the probe and six reads, cal
   assert.match(out.at(-1), /^Dry run: nothing was sent\. Add --yes to read for real \(this costs money; hard cap \$1\.00\)\.$/);
 });
 
-test('a real run refuses a sandbox folder the read deny rules cover (the copies would be refused by a rule, not the guard)', async () => {
+test('a sandbox folder the read deny rules cover is refused, in a dry run already (the copies would be refused by a rule, not the guard)', async () => {
   const out = [];
-  // No runner and no --yes: if the check missed, this would be a dry run (exit 0), never a call.
-  assert.equal(await main(['--sandbox', join(homedir(), 'AppData', 'Local', 'Temp')], { log: (l) => out.push(l), env: {} }), 2);
+  const dryRun = ['--sandbox', join(homedir(), 'AppData', 'Local', 'Temp')];
+  assert.equal(await main(dryRun, { log: (l) => out.push(l), env: {} }), 2);
   assert.match(out.join('\n'), /read deny rules refuse \(Read\(~\/AppData\/\*\*\)\); pass --sandbox <dir> elsewhere/);
 });
 
@@ -102,7 +96,6 @@ test('routing from this shell\'s environment is refused before any call (and bef
     assert.match(out.at(-1), /^Nothing was sent\. Add --allow-routed/);
     assert.equal(sandboxes(), before, 'refused before the sandbox is made');
   }
-  // off values do not route
   const out = [];
   assert.equal(await main([], { log: (l) => out.push(l), env: { CLAUDE_CODE_USE_VERTEX: '0' }, home: noClaude, runner: none }), 0, 'a dry run');
 });
@@ -117,7 +110,6 @@ test('routing in Claude Code\'s user settings env (CLAUDE_CONFIG_DIR, else ~/.cl
     assert.equal(await main(['--yes'], { log: (l) => out.push(l), env: {}, home, managedPaths: noManaged, runner: none }), 2);
     assert.match(out.join('\n'), /routed by Claude Code's user settings \(CLAUDE_CODE_USE_VERTEX, ANTHROPIC_VERTEX_PROJECT_ID\)/);
     assert.doesNotMatch(out.join('\n'), /acme-secret-prj/);
-    // CLAUDE_CONFIG_DIR wins over the home folder: an empty one there means no routing from the settings
     writeFileSync(join(conf, 'settings.json'), JSON.stringify({ env: { ANTHROPIC_MODEL: 'm' } }));
     assert.deepEqual(userSettingsRoutingKeys({ env: { CLAUDE_CONFIG_DIR: conf }, home }), []);
     writeFileSync(join(conf, 'settings.json'), JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'https://gw.example' } }));
@@ -125,7 +117,7 @@ test('routing in Claude Code\'s user settings env (CLAUDE_CONFIG_DIR, else ~/.cl
     writeFileSync(join(conf, 'settings.json'), '{ not json');
     assert.deepEqual(userSettingsRoutingKeys({ env: { CLAUDE_CONFIG_DIR: conf }, home }), ['settings.json (unreadable)'], 'unknown is refused, not guessed');
     assert.deepEqual(userSettingsRoutingKeys({ env: {}, home: noClaude }), [], 'no settings file: nothing routes');
-    // --allow-routed lets it through to the next check (here the fake runner, capped)
+
     const seen = [];
     const runner = async (opts) => { seen.push(opts.maxBudgetUsd); return { text: '{"summary":"S"}' }; };
     await main(['--yes', '--allow-routed', '--probe-only', '--max-usd', '0.1'], { log: () => {}, env: { CLAUDE_CODE_USE_VERTEX: '1' }, home, managedPaths: noManaged, runner, modelEnvOf: () => ({}) });
@@ -146,7 +138,6 @@ test('a user apiKeyHelper and Claude Code\'s managed settings are routing too: r
     assert.equal(await main(['--yes'], { log: (l) => out.push(l), env: {}, home, managedPaths: noManaged, runner: none }), 2);
     assert.match(out.join('\n'), /routed by Claude Code's user settings \(apiKeyHelper\)/);
     assert.doesNotMatch(out.join('\n'), /get-secret-key/);
-    // managed settings: the env block and a helper, from the platform's managed file
     const file = join(managed, 'managed-settings.json');
     writeFileSync(file, JSON.stringify({ env: { ANTHROPIC_BEDROCK_BASE_URL: 'https://br.example', HTTP_PROXY: 'p' }, awsAuthRefresh: 'aws sso login' }));
     out = [];
@@ -159,7 +150,6 @@ test('a user apiKeyHelper and Claude Code\'s managed settings are routing too: r
     writeFileSync(file, JSON.stringify({ apiKeyHelper: '', env: { ANTHROPIC_MODEL: 'm' } }));
     assert.deepEqual(settingsFileRoutingKeys(file), [], 'an empty helper and a model name route nowhere');
     assert.deepEqual(settingsFileRoutingKeys(join(managed, 'none.json')), []);
-    // the platform paths
     assert.deepEqual(managedSettingsPaths('darwin'), ['/Library/Application Support/ClaudeCode/managed-settings.json']);
     assert.deepEqual(managedSettingsPaths('linux'), ['/etc/claude-code/managed-settings.json']);
     assert.deepEqual(managedSettingsPaths('win32'), ['C:\\Program Files\\ClaudeCode\\managed-settings.json', 'C:\\ProgramData\\ClaudeCode\\managed-settings.json']);

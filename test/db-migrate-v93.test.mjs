@@ -1,12 +1,8 @@
-// test/db-migrate-v93.test.mjs — designs.models_json: a design's own lead and builder model picks.
-// First written as v88, then v90; dev took 87 to 91, so the Design tables are v92 and this column is v93.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
-
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-const version = (db) => db.prepare('PRAGMA user_version').get().user_version;
+import { cols, version } from './helpers/db-shape.mjs';
 
 test('a v92 DB gains designs.models_json, keeps its rows (no pick) and is stamped current', () => {
   const db = new DatabaseSync(':memory:');

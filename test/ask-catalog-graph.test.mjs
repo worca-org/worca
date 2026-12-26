@@ -43,8 +43,6 @@ test('a v2 row shapes into the same catalog contract as a v1 row; a v1 row is un
 });
 
 test('a malformed node or wire never throws the whole catalog', () => {
-  // buildCatalog maps EVERY template, so one junk row used to take down the Ask
-  // system prompt and list_workflows for every thread until it was deleted.
   const junk = { ...V2, nodes: [null, 7, ...V2.nodes], wires: [{}, 'junk', ...V2.wires] };
   const s = shapeWorkflow(junk, REG);
   assert.deepEqual(s.steps.map((g) => g.map((n) => n.nodeId)), [['n_plan'], ['n_rev']]);

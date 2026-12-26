@@ -1,5 +1,3 @@
-// test/clone-project.test.mjs — src/core/clone-project.mjs: validation, the allowlist, the clone
-// (fake spawn), cleanup on failure, and the shared plan -> clone -> register path. Offline.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -82,16 +80,13 @@ test('WORCA_CLONE_ALLOW: patterns of any depth, case-insensitive', () => {
   assert.equal(az('gamma', 'shop', 'web'), false);
   assert.equal(az('acmecorp', 'shop', 'x'), false, 'an org prefix is not a match');
   assert.equal(cloneAllowed(allow, { host: 'github.com', owner: 'acme', repo: 'api' }), true);
-  // m9: case-insensitive both ways
   assert.equal(az('Acme', 'SHOP', 'Api'), true, 'upper-case URL vs lower-case pattern');
   assert.equal(cloneAllowed(parseCloneAllow('dev.azure.com/BETA/Shop/*'), { host: 'dev.azure.com', owner: 'beta/shop', repo: 'x' }), true, 'upper-case pattern');
   assert.equal(code(() => plan({ url: 'https://dev.azure.com/Acme/SHOP/_git/Az-Case' }, { WORCA_CLONE_ALLOW: 'dev.azure.com/acme/shop/*' })), 'ok');
   assert.equal(code(() => plan({ url: 'https://dev.azure.com/acme/Other/_git/az-x' }, { WORCA_CLONE_ALLOW: 'dev.azure.com/acme/shop/*' })), 'not-allowed');
-  // percent-encoded patterns match decoded names
   assert.equal(cloneAllowed(parseCloneAllow('dev.azure.com/acme/My%20Project/*'), { host: 'dev.azure.com', owner: 'acme/My Project', repo: 'r' }), true);
 });
 
-/** A fake git: records the call, writes the folder like a clone would, exits with `exit`. */
 function fakeGit({ exit = 0, stderr = '', hang = false } = {}) {
   const calls = [];
   const spawnImpl = (cmd, args, opts) => {
@@ -99,7 +94,7 @@ function fakeGit({ exit = 0, stderr = '', hang = false } = {}) {
     const child = new EventEmitter();
     child.stderr = new EventEmitter();
     child.kill = () => setImmediate(() => child.emit('close', null));
-    mkdirSync(args[args.length - 1], { recursive: true });   // a partial clone left behind
+    mkdirSync(args[args.length - 1], { recursive: true });
     if (!hang) setImmediate(() => { if (stderr) child.stderr.emit('data', Buffer.from(stderr)); child.emit('close', exit); });
     return child;
   };
@@ -113,7 +108,7 @@ test('runClone: partial clone with the read credential for this repo only; the U
   const git = fakeGit();
   const p = plan({ url: 'https://github.com/acme/ok1', branch: 'dev' });
   await runClone(p, { spawnImpl: git, credential: cred(seen) });
-  assert.deepEqual(seen, [{ role: 'read', readAsPerson: true, repo: 'acme/ok1' }]); // a clone reads as the person who asked (push as me)
+  assert.deepEqual(seen, [{ role: 'read', readAsPerson: true, repo: 'acme/ok1' }]);
   assert.deepEqual(git.calls[0].args, ['clone', '--filter=blob:none', '--branch', 'dev', '--', 'https://github.com/acme/ok1.git', p.dir]);
   assert.equal(git.calls[0].env.GH_TOKEN, 'ghs_minted');
   assert.equal(git.calls[0].env.GIT_TERMINAL_PROMPT, '0');
@@ -166,18 +161,13 @@ test('planClone: an allow-listed Bitbucket Server /scm/<project>/<repo> URL is a
   const env = { WORCA_BB_SERVER_HOSTS: 'bbs.example.com' };
   const p = plan({ url: 'https://bbs.example.com/scm/PROJ/bb-server1.git' }, env);
   assert.deepEqual([p.url, p.host, p.owner, p.repo, p.name], ['https://bbs.example.com/scm/PROJ/bb-server1.git', 'bbs.example.com', 'PROJ', 'bb-server1', 'bb-server1']);
-  // a Clone-button-style user@ URL drops the user, like Cloud and Azure
   const p2 = plan({ url: 'https://jdoe@bbs.example.com/scm/proj/bb-server2.git' }, env);
   assert.deepEqual([p2.url, p2.owner, p2.repo], ['https://bbs.example.com/scm/proj/bb-server2.git', 'proj', 'bb-server2']);
-  // a plain (non-/scm/) server URL still works and stays plain
   const p3 = plan({ url: 'https://bbs.example.com/proj/bb-server3.git' }, env);
   assert.equal(p3.url, 'https://bbs.example.com/proj/bb-server3.git');
-  // a password names the server token variable
   assert.throws(() => plan({ url: 'https://jdoe:secret@bbs.example.com/scm/proj/x.git' }, env), /WORCA_BB_SERVER_TOKEN/);
-  // not an allow-listed host (or no allowlist): /scm/ URLs stay rejected — the fix is scoped, not global
   assert.throws(() => plan({ url: 'https://bbs.example.com/scm/proj/x.git' }, {}), /must name one repository/);
   assert.throws(() => plan({ url: 'https://github.com/acme/scm/x.git' }, env), /must name one repository/);
-  // project-slash-repo required after the leading scm
   assert.throws(() => plan({ url: 'https://bbs.example.com/scm/api.git' }, env), /must name one repository/);
 });
 
@@ -209,12 +199,15 @@ test('runClone: failures map to codes and always remove the folder', async () =>
     ['fatal: Authentication failed for ...', 'auth-failed'],
     ['remote: Repository not found.\nfatal: repository ... not found', 'not-found'],
     ['warning: Could not find remote branch x to clone.\nfatal: Remote branch x not found in upstream origin', 'not-found'],
-    ['fatal: unable to access https://x-access-token:ghs_secret@github.com/: Could not resolve host', 'failed'],
+    ['fatal: unable to access https://x-access-token:ghs_secret@github.com/: Could not resolve host', 'failed', 'fatal: unable to access https://***@github.com/: Could not resolve host'],
+    ["Cloning into 'fix'...\nerror: external filter 'lock' failed\nfatal: a.bin: smudge filter lock failed\nwarning: Clone succeeded, but checkout failed.\nYou can inspect what was checked out with 'git status'\nand retry with 'git restore --source=HEAD :/'\n", 'failed', "error: external filter 'lock' failed"],
+    ["Cloning into 'fix'...\ngit@host.test: Permission denied (publickey).\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n", 'failed', 'git@host.test: Permission denied (publickey).'],
   ];
-  for (const [stderr, want] of cases) {
+  for (const [stderr, want, says] of cases) {
     const p = plan({ url: `https://github.com/acme/f${want}${cases.indexOf(cases.find((c) => c[0] === stderr))}` });
     const err = await runClone(p, { spawnImpl: fakeGit({ exit: 128, stderr }), credential: cred() }).catch((e) => e);
     assert.equal(err.code, want, stderr);
+    if (says) assert.equal(err.message, says);
     assert.equal(existsSync(p.dir), false, 'the partial clone is removed');
     assert.ok(!err.message.includes('ghs_secret'), 'a token in git output never reaches the message');
   }

@@ -1,4 +1,3 @@
-// test/project-profile.test.mjs — a stored project profile is a fixed, clipped field set.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -48,7 +47,6 @@ test('case 3: long strings and long lists are clipped', () => {
 test('case 4: a profile above 64 KiB after clipping is rejected', () => {
   const huge = { ...GOOD, conventions: Array(24).fill('c'.repeat(400)), gotchas: Array(24).fill('g'.repeat(400)), entryPoints: Array(24).fill('e'.repeat(400)) };
   const r = sanitizeProfile({ ...huge, recurringTasks: Array(24).fill({ id: 'i'.repeat(80), name: 'n'.repeat(400) }) });
-  // Clipping keeps this under the cap; a forged size check uses PROFILE_MAX_BYTES directly:
   assert.ok(JSON.stringify(r.profile).length <= PROFILE_MAX_BYTES);
   assert.equal(sanitizeProfile('not an object').profile, null);
   assert.equal(sanitizeProfile({ version: 2 }).error, 'unsupported profile version 2');

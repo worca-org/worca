@@ -1,15 +1,12 @@
-// ui/public/team-metrics-view.mjs
-// Team metrics page renderers (team-metrics-design.md §4.10; mockup boards 1–3). Pure DOM:
-// every function takes an aggregate() result (src/shared/team-metrics/aggregate.mjs) and
-// returns detached elements. app.js owns fetch, mounting and delegated events.
 import { niceScale, roundedTopBar, savedMultChip } from './stats-view.mjs';
 import { safeHttpUrl, recordTags } from '../../src/shared/team-metrics/aggregate.mjs';
 import { dimensionLabel } from '../../src/shared/tag-dimensions.mjs';
+import { fmtUsd, relTime } from '../../src/shared/format.mjs';
+import { h, svg as s } from './dom.mjs';
+import { emptyState } from './team-branch-ui.mjs';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-/** Series palette (mockup legend order): blue-ink, amber-ink, violet-ink, green-ink, red-ink, ink-3. */
 export const SERIES_COLORS = ['var(--blue-ink)', 'var(--amber-ink)', 'var(--pink-ink)', 'var(--green-ink)', 'var(--red-ink)', 'var(--ink-3)'];
 const RESULT_STACKS = [
   { key: 'done', label: 'Done', color: 'var(--green-ink)' },
@@ -19,7 +16,7 @@ const RESULT_STACKS = [
 const PREV_WORD = { 'this-month': 'month', 'last-month': 'month', quarter: 'quarter', year: 'year', custom: 'period' };
 
 export const TM_FMT = {
-  usd: (n) => `$${(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+  usd: (n) => fmtUsd(n, { empty: '$0.00' }),
   duration: (ms) => {
     if (ms == null) return '—';
     const s = Math.round(ms / 1000);
@@ -30,18 +27,6 @@ export const TM_FMT = {
   pct: (v) => (v == null ? '—' : `${Math.round(v * 100)}%`),
   day: (iso) => { const d = new Date(iso); return `${MO[d.getUTCMonth()]} ${d.getUTCDate()}`; },
 };
-
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-function s(doc, tag, attrs = {}) {
-  const n = doc.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-  return n;
-}
 
 export function renderScopeOptions(select, scopes, selectedId, { doc = globalThis.document } = {}) {
   select.replaceChildren();
@@ -67,30 +52,12 @@ export function renderScopeOptions(select, scopes, selectedId, { doc = globalThi
   select.value = any ? selectedId : '';
 }
 
-function ago(iso, now) {
-  const ms = now - Date.parse(iso);
-  if (!Number.isFinite(ms)) return null;
-  const m = Math.round(ms / 60_000);
-  if (m < 1) return 'just now';
-  if (m < 60) return `${m} min ago`;
-  const hrs = Math.round(m / 60);
-  return hrs < 48 ? `${hrs} h ago` : `${Math.round(hrs / 24)} d ago`;
-}
-
-/** Topbar right slot: "Synced 2 min ago | 3 runs pending push | Refresh | Push now". */
-/**
- * `busy` (or refresh.pending from a deferred read): a fetch from origin is running after the
- * response — the dot becomes a small spinner, the text leads with "Checking origin…" and Refresh
- * is held, until the fetch's `changed` event reloads the page (docs/team-metrics.md "Loading").
- */
 export function renderSyncChip({ sync = [], stats = {}, refresh = null, fetchError = null }, { doc = globalThis.document, now = Date.now(), busy = false } = {}) {
   const checking = !!busy || !!refresh?.pending;
   const chip = h(doc, 'div', `sync-chip-inner${checking ? ' is-busy' : ''}`);
   const pending = sync.reduce((a, x) => a + (x.pending || 0), 0);
   const lastError = sync.map((x) => x.lastError).find(Boolean) || null;
   const pushHintText = sync.map((x) => x.hint).find(Boolean) || null;
-  // Newest of BOTH stamps: `lastSyncAt || fetchedAt` showed the last push even when a newer fetch
-  // had just run, so the chip could claim "Synced 2 h ago" right after a successful refresh.
   const synced = sync.flatMap((x) => [x.lastSyncAt, x.fetchedAt]).filter(Boolean).sort().pop() || null;
   const tone = lastError || fetchError ? 'red' : pending ? 'amber' : 'green';
   if (checking) { const sp = h(doc, 'span', 'tm-busy-spin'); sp.setAttribute('aria-hidden', 'true'); chip.append(sp); }
@@ -98,34 +65,26 @@ export function renderSyncChip({ sync = [], stats = {}, refresh = null, fetchErr
   const txt = h(doc, 'span', 'sync-text');
   if (checking) chip.setAttribute('aria-busy', 'true');
   if (checking) txt.append(h(doc, 'span', 'tm-checking', 'Checking origin…'), synced ? ' · ' : '');
-  if (checking && !synced) { /* the first fetch: nothing older to date */ }
+  if (checking && !synced) {}
   else txt.append(synced ? (checking ? 'synced ' : 'Synced ') : 'Not synced yet');
-  if (synced) txt.append(h(doc, 'b', null, ago(synced, now)));
+  if (synced) txt.append(h(doc, 'b', null, relTime(synced, { now, style: 'min', empty: null })));
   if (pending) { txt.append(' | '); txt.append(h(doc, 'b', null, String(pending)), ` run${pending === 1 ? '' : 's'} pending push`); }
   if (stats.unknownV) txt.append(` | ${stats.unknownV} records need a newer Worca`);
-  // Only when the throttle actually skipped the fetch: a throttled refresh that still did its
-  // regular 60 s fetch serves fresh data, and "refresh again in N s" would be a lie.
   if (refresh?.limited && !refresh.fetched) txt.append(` | refresh again in ${Math.ceil(refresh.retryInMs / 1000)} s`);
   chip.append(txt);
   const refreshBtn = h(doc, 'button', `btn btn-sm tm-refresh${checking ? ' busy' : ''}`, 'Refresh'); refreshBtn.type = 'button';
   if (checking) refreshBtn.disabled = true;
   chip.append(refreshBtn);
-  // "Push now" exists only while there is something to push: with an empty outbox
-  // the flush is a no-op, and a permanently visible (disabled) button read as an
-  // action that was somehow unavailable rather than one that was not needed.
   if (pending > 0) {
     const pushBtn = h(doc, 'button', 'btn btn-sm tm-push-now', 'Push now'); pushBtn.type = 'button';
     chip.append(pushBtn);
   }
   const err = lastError || fetchError;
   if (err) {
-    // §4.7: the stderr verbatim. <pre> + white-space:pre-wrap, so a multi-line remote: block is
-    // readable instead of collapsed to its first line.
     const e = h(doc, 'pre', 'hint mono tm-sync-error', String(err).trim());
     e.title = String(err);
     chip.append(e);
   }
-  // §4.7 also asks for the "exempt worca-metrics" hint next to the stderr, as on the Projects cell.
   if (pushHintText) chip.append(h(doc, 'small', 'hint tm-sync-hint', pushHintText));
   return chip;
 }
@@ -138,8 +97,6 @@ function deltaChip(doc, text, title) {
 }
 const signedPct = (v) => (v == null ? null : `${v >= 0 ? '+' : '−'}${Math.abs(Math.round(v * 100))}%`);
 
-/** The six mockup tile glyphs, path data verbatim from boards 1–2 (`svg.stat-ico`); `saved` (a money bag
- *  resting on an open hand) is not a board glyph — it is shared with the Stats view. */
 const TILE_ICONS = Object.freeze({
   spend: ['M12 3v18M17 7.5c0-1.9-2.2-3-5-3s-5 1.1-5 3 2.2 2.6 5 3 5 1.1 5 3-2.2 3-5 3-5-1.1-5-3'],
   runs: ['M5 20v-7M12 20V4M19 20v-11'],
@@ -183,10 +140,6 @@ export function renderTmKpiRow(agg, { doc = globalThis.document, now = Date.now(
   const withTitle = (t) => (t && prevTitle ? `${t} ${prevTitle}` : t);
   const row = h(doc, 'div', 'stat-row tm-kpis');
   const month = MONTH_FULL[new Date(now).getUTCMonth()];
-  // spendThisMonthUsd is computed over the current calendar month regardless of the selected
-  // range, so it is only meaningful when "now" actually falls inside that range — e.g. for
-  // range=last-month every record predates the current month and the sub-line would always
-  // read "$0.00 so far in <this month>" under a correct, non-zero Spend headline.
   const nowInRange = (agg.range.startMs == null || now >= agg.range.startMs) && (agg.range.endMs == null || now < agg.range.endMs);
   row.append(tile(doc, {
     icon: 'spend', label: 'Spend', chip: deltaChip(doc, d && withTitle(signedPct(d.spendPct))), value: TM_FMT.usd(k.spendUsd),
@@ -195,9 +148,6 @@ export function renderTmKpiRow(agg, { doc = globalThis.document, now = Date.now(
       : nowInRange ? [{ b: TM_FMT.usd(k.spendThisMonthUsd) }, ` so far in ${month}`] : [],
   }));
 
-  // Saved (money-saved design §10): Σ human hours × the effective rate − spend. Gated like the
-  // Off-policy tile: records pushed before this feature carry no `human`, and a range made only
-  // of those must not print "−$spend".
   if (k.humanRuns > 0) {
     const saved = Number(k.savedUsd || 0);
     const savedTile = tile(doc, {
@@ -207,7 +157,7 @@ export function renderTmKpiRow(agg, { doc = globalThis.document, now = Date.now(
     });
     savedTile.querySelector('.stat-value').classList.toggle('is-neg', saved < 0);
     savedTile.querySelector('.stat-value').classList.toggle('is-pos', saved > 0);
-    const mult = savedMultChip(doc, saved, k.spendUsd);   // "32× spend", right of the delta pill
+    const mult = savedMultChip(doc, saved, k.spendUsd);
     if (mult) savedTile.querySelector('.stat-label').append(mult);
     row.append(savedTile);
   }
@@ -232,7 +182,6 @@ export function renderTmKpiRow(agg, { doc = globalThis.document, now = Date.now(
     value: k.reviewCyclesMean == null ? '—' : String(k.reviewCyclesMean),
     sub: ['mean implement→review loops · ', { b: TM_FMT.pct(k.convergeInOneRate) }, ' converge in one'],
   }));
-  // Team policy (team-policy design §10, board 10): only once a record in range carries a policy.
   if (k.policyRuns > 0) {
     row.append(tile(doc, {
       icon: 'cycles', label: 'Off-policy', value: String(k.offPolicyRuns),
@@ -242,11 +191,6 @@ export function renderTmKpiRow(agg, { doc = globalThis.document, now = Date.now(
   return row;
 }
 
-/**
- * The pooled-budget tile (team-policy design §7, board 10): advisory, never a pause. `spentUsd`
- * is the sum of the records in the budget's current window; the pace line projects it to the
- * window's end. Warn from 80 %, over from 100 %.
- */
 export function renderPooledBudgetTile({ budgetUsd, window: win = 'monthly', spentUsd = 0, windowStartMs, windowEndMs }, { doc = globalThis.document, now = Date.now() } = {}) {
   const ratio = budgetUsd > 0 ? spentUsd / budgetUsd : 0;
   const elapsed = windowEndMs > windowStartMs ? Math.max(0, Math.min(1, (now - windowStartMs) / (windowEndMs - windowStartMs))) : 1;
@@ -268,12 +212,11 @@ export function renderPooledBudgetTile({ budgetUsd, window: win = 'monthly', spe
 const CW = 560, CH = 240, L = 44, R = 12, T = 18, B = 26;
 const PW = CW - L - R, PH = CH - T - B;
 
-/** Stacked weekly column chart. stacks: [{key,label,color}], valueOf(pt,key) → number. */
 export function renderStackedWeekChart({ title, weeks, stacks, valueOf, yFmt, tipFmt = yFmt, legendValue, hint = null, integer = false, headExtra = null }, { doc = globalThis.document } = {}) {
   const card = h(doc, 'section', 'card chart-card');
   const head = h(doc, 'div', 'card-head');
   head.append(h(doc, 'h2', null, title));
-  if (headExtra) head.append(headExtra);   // a control that belongs to THIS chart (e.g. Group by)
+  if (headExtra) head.append(headExtra);
   card.append(head);
   const legend = h(doc, 'div', 'chart-legend');
   for (const st of stacks) {
@@ -291,8 +234,6 @@ export function renderStackedWeekChart({ title, weeks, stacks, valueOf, yFmt, ti
   for (let v = 0; v <= top + 1e-9; v += step) {
     svg.append(s(doc, 'line', { x1: L, y1: yOf(v), x2: CW - R, y2: yOf(v), stroke: v === 0 ? 'var(--line-2)' : 'var(--line)', 'stroke-width': 1 }));
     const t = s(doc, 'text', { x: L - 6, y: yOf(v) + 3.5, 'text-anchor': 'end', 'font-size': 11, fill: 'var(--ink-3)' });
-    // class="ch-ytick" as in stats-view.mjs chartScaffold (:415-455) — the Stats stylesheet already
-    // styles that class, and without it the new charts render their ticks unstyled.
     t.setAttribute('class', 'ch-ytick');
     t.textContent = yFmt(v); svg.append(t);
   }
@@ -300,7 +241,7 @@ export function renderStackedWeekChart({ title, weeks, stacks, valueOf, yFmt, ti
   const every = weeks.length <= 10 ? 1 : Math.ceil(weeks.length / 8);
   weeks.forEach((pt, i) => {
     const bx = L + i * band;
-    const w = Math.max(1, Math.min(24, band - 4));   // band - 4 goes negative past ~126 weeks ("All time")
+    const w = Math.max(1, Math.min(24, band - 4));
     let acc = 0;
     const tipLines = [];
     for (const st of stacks) {
@@ -310,8 +251,6 @@ export function renderStackedWeekChart({ title, weeks, stacks, valueOf, yFmt, ti
       const isTop = stacks.slice(stacks.indexOf(st) + 1).every((o) => !(valueOf(pt, o.key) > 0));
       svg.append(s(doc, 'path', { d: isTop ? roundedTopBar(bx + (band - w) / 2, y0, w, y1 - y0) : `M${bx + (band - w) / 2},${y1} v${y0 - y1} h${w} v${y1 - y0} Z`, fill: st.color }));
       acc += v;
-      // TM_FMT.usd, not yFmt: the axis formatter rounds to whole dollars for tick labels, so a
-      // $4.12 week read "Auto: $4" and anything under $0.50 read "$0". Ticks keep yFmt.
       tipLines.push(`${st.label}: ${tipFmt(v)}`);
     }
     if (i % every === 0 || i === weeks.length - 1) {
@@ -323,9 +262,6 @@ export function renderStackedWeekChart({ title, weeks, stacks, valueOf, yFmt, ti
     svg.append(hit);
   });
   const fig = h(doc, 'figure', 'chart-fig'); fig.append(svg); card.append(fig);
-  // Parity with stats-view.mjs chartScaffold (:415-455): an sr-only table is the accessible
-  // equivalent of the bars. Without it the whole series is unreachable to a screen reader, which
-  // would be a regression against the page this one is modelled on.
   const srt = h(doc, 'table', 'sr-only');
   const srh = h(doc, 'tr');
   for (const c of ['Week', ...stacks.map((st) => st.label)]) srh.append(h(doc, 'th', null, c));
@@ -344,11 +280,7 @@ export function renderStackedWeekChart({ title, weeks, stacks, valueOf, yFmt, ti
 const BREAKDOWN_SPECS = {
   workflow: { title: 'By workflow', sub: 'share of spend', cols: [['label', 'Workflow'], ['runs', 'Runs'], ['usd', 'Spend'], ['perRunUsd', 'Per run'], ['successRate', 'Success'], ['share', '']] },
   source: { title: 'By ticket', sub: 'task source · top 5', limit: 5, cols: [['label', 'Source'], ['runs', 'Runs'], ['usd', 'Spend'], ['perRunUsd', 'Per run'], ['cyclesMean', 'Cycles']] },
-  // `overrides`: team caps continued past or exceeded (team policy §10, board 10); "–" without a policy.
   actor: { title: 'By actor', sub: 'who ran it', cols: [['label', 'Actor'], ['runs', 'Runs'], ['usd', 'Spend'], ['perRunUsd', 'Per run'], ['successRate', 'Success'], ['overrides', 'Overrides']] },
-  // No spend column: a run's cost is not a per-project fact. Runs touched and files changed are;
-  // the bar is the share of runs in range that touched the project. Cost questions go through
-  // the row filter, which narrows every panel to the runs that touched it.
   project: { title: 'By project touched', sub: 'click a project to see only the runs that touched it', cols: [['label', 'Project'], ['runs', 'Runs touched'], ['filesChanged', 'Files changed'], ['runShare', '']] },
   models: { title: 'By model mix', sub: 'models seen in the run', cols: [['label', 'Models'], ['runs', 'Runs'], ['usd', 'Spend'], ['perRunUsd', 'Per run']] },
 };
@@ -397,10 +329,7 @@ export function renderBreakdownTable(dim, rows, { doc = globalThis.document, sor
       const td = h(doc, 'td', key === 'label' ? 'table-main' : 'num mono');
       if (key !== 'label' && colLabel) td.dataset.label = colLabel;
       if (key === 'label') {
-        // An actor may be a full email now (attribution: the person who started the run on a
-        // shared deployment): clipped to the column, the whole name in the tooltip.
         const lab = h(doc, 'span', dim === 'actor' ? 'tm-person' : null, r.label);
-        // The raw key (a `HASH@shared` actor) only when the label differs from it: ids go in tooltips, once.
         if (dim === 'actor' && r.label) lab.title = String(r.key !== r.label && r.key && r.key !== '__none__' ? r.key : r.label);
         td.append(lab);
         if (r.sub) td.append(' ', h(doc, 'small', 'hint', r.sub));
@@ -410,15 +339,12 @@ export function renderBreakdownTable(dim, rows, { doc = globalThis.document, sor
         fill.style.width = `${Math.round((r[key] || 0) * 100)}%`; bar.append(fill); td.append(bar);
         if (key === 'runShare') td.title = `${Math.round((r[key] || 0) * 100)}% of the runs in range touched it`;
       } else td.textContent = cellText(key, r);
-      // Some runs in the row predate per-project file counts: the number covers the others.
       if (key === 'filesChanged' && r.filesUnknown > 0 && r.filesChanged != null) td.title = `${r.filesUnknown} older run${r.filesUnknown === 1 ? '' : 's'} without per-project file counts not included`;
       tr.append(td);
     }
     tbody.append(tr);
   }
   if (!sorted.length) {
-    // `.hint{display:block}` (style.css:355) on a <td> takes the cell out of table layout and the
-    // row collapses. Keep the class on an inner <small>.
     const tr = h(doc, 'tr'); const td = h(doc, 'td'); td.colSpan = spec.cols.length;
     td.append(h(doc, 'small', 'hint', 'No runs in this range')); tr.append(td); tbody.append(tr);
   }
@@ -450,8 +376,6 @@ export function renderRunsTable(runs, { doc = globalThis.document, total = runs.
     tr.append(h(doc, 'td', null, r.workflow ?? '—'));
     const res = h(doc, 'td'); res.append(h(doc, 'span', `badge ${r.result === 'done' ? 'green' : r.result === 'failed' ? 'red' : 'grey'}`, r.result)); tr.append(res);
     tr.append(h(doc, 'td', 'mono num', TM_FMT.usd(r.usd)));
-    // Saved per run (money-saved design §10): hours × rate − cost, coloured like the KPI tile;
-    // "—" for a record pushed without `human`.
     const saved = h(doc, 'td', 'mono num tm-saved');
     if (r.savedUsd == null) saved.textContent = '—';
     else {
@@ -464,7 +388,7 @@ export function renderRunsTable(runs, { doc = globalThis.document, total = runs.
     tr.append(h(doc, 'td', 'mono num', TM_FMT.duration(r.wallMs)));
     tr.append(h(doc, 'td', 'mono num', r.reviewCycles == null ? '—' : String(r.reviewCycles)));
     const pr = h(doc, 'td', 'mono');
-    const href = safeHttpUrl(r.pr?.url); // defence in depth: toRunRow already dropped non-http(s) URLs
+    const href = safeHttpUrl(r.pr?.url);
     if (href) { const a = h(doc, 'a', null, r.pr.number != null ? `#${r.pr.number}` : 'PR'); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; pr.append(a); }
     else pr.textContent = r.pr?.number != null ? `#${r.pr.number}` : '—';
     tr.append(pr);
@@ -485,8 +409,6 @@ export function renderRunsTable(runs, { doc = globalThis.document, total = runs.
   const shown = Math.min(limit, runs.length);
   const foot = h(doc, 'div', 'tm-runs-foot');
   foot.append(h(doc, 'small', 'hint', `Showing ${shown} of ${total} · newest first`));
-  // §4.9 asks for "every record in range". The mockup's first paint is capped for layout, so the
-  // remaining rows must stay REACHABLE on screen, not only through Export CSV.
   if (shown < runs.length) {
     const more = h(doc, 'button', 'btn btn-sm tm-show-all', `Show all ${runs.length} runs`);
     more.type = 'button';
@@ -496,13 +418,6 @@ export function renderRunsTable(runs, { doc = globalThis.document, total = runs.
   return card;
 }
 
-/**
- * "Group by" lives in the Spend per week card head, not the page filter bar: it only
- * changes that chart's stacking (Runs per week always stacks by result, the breakdown
- * tables have fixed dimensions), so next to scope and range it read as a page setting
- * it is not. `project` is offered for workspace scopes only — on a single project it is
- * always one bar.
- */
 export function renderGroupBySelect(groupBy, scopeKind, { doc = globalThis.document, tagKeys = [], dims = [] } = {}) {
   const label = h(doc, 'label', 'tm-group');
   label.append('Group by ');
@@ -510,8 +425,6 @@ export function renderGroupBySelect(groupBy, scopeKind, { doc = globalThis.docum
   const sel = h(doc, 'select', 'select select-sm');
   sel.id = 'tm-group';
   sel.setAttribute('aria-label', 'Stack Spend per week by');
-  // The same three for both scope kinds: spend is never split across the projects a run touched.
-  // Tag keys stack too: a run carries one value per key.
   const opts = ['workflow', 'result', 'actor'].map((v) => [v, v])
     .concat(tagKeys.map((k) => [`tag:${k}`, dimensionLabel(dims, k) || `key: ${k}`]));
   for (const [v, text] of opts) { const o = h(doc, 'option', null, text); o.value = v; o.selected = v === groupBy; sel.append(o); }
@@ -520,7 +433,6 @@ export function renderGroupBySelect(groupBy, scopeKind, { doc = globalThis.docum
   return label;
 }
 
-/** The #tm-tag filter: every distinct tag on the loaded records; hidden when none carries tags. */
 export function renderTagFilterSelect(records, current, { doc = globalThis.document } = {}) {
   const tags = [...new Set(records.flatMap(recordTags))].sort();
   const sel = h(doc, 'select', 'select select-sm');
@@ -529,10 +441,8 @@ export function renderTagFilterSelect(records, current, { doc = globalThis.docum
   return sel;
 }
 
-/** A heat cell's shade step: 0 for no spend, else 1–4 by its share of the largest cell. */
 export const heatLevel = (usd, max) => (!(usd > 0) || !(max > 0) ? 0 : Math.max(1, Math.min(4, Math.ceil((usd / max) * 4))));
 
-/** Team metrics › Cost: person × value for the Allocate by dimension (cost-facts.mjs heatGrid). null grid = Allocate by Person. */
 export function renderHeatGrid(grid, { doc = globalThis.document, fmt = TM_FMT, byLabel = '' } = {}) {
   const card = h(doc, 'section', 'card tm-heat');
   const head = h(doc, 'div', 'card-head');
@@ -569,13 +479,12 @@ export function renderHeatGrid(grid, { doc = globalThis.document, fmt = TM_FMT, 
   const scroll = h(doc, 'div', 'people-scroll');
   scroll.append(table);
   const legend = h(doc, 'div', 'tm-heat-legend hint');
-  legend.setAttribute('aria-hidden', 'true');             // the amounts in the cells carry the same information
+  legend.setAttribute('aria-hidden', 'true');
   legend.append('Less ', ...[1, 2, 3, 4].map((l) => h(doc, 'span', `tm-heat-swatch tm-heat-l${l}`)), ' More');
   card.append(scroll, legend);
   return card;
 }
 
-/** Team metrics › Cost: runs missing a required tag key, per person (cost-facts.mjs missingKeyTodos). null without required keys. */
 export function renderMissingTagsStrip(todo, { doc = globalThis.document, fmt = TM_FMT, dims = [] } = {}) {
   if (!todo || !todo.keys.length) return null;
   const name = (k) => dimensionLabel(dims, k) || k;
@@ -600,7 +509,6 @@ export function renderMissingTagsStrip(todo, { doc = globalThis.document, fmt = 
   return card;
 }
 
-/** #tm-view: Overview · By person · Cost, inside the Overview tab (flag on). Cost replaced By cost tag (labels-cost-tags s4). */
 export function renderTmViewChips(view, { doc = globalThis.document } = {}) {
   const seg = h(doc, 'div', 'seg seg-sm tm-view');
   seg.id = 'tm-view';
@@ -663,12 +571,6 @@ export function renderTeamMetricsBody(agg, { doc = globalThis.document, now = Da
   return wrap;
 }
 
-/**
- * The page's shape while its first payload loads: six KPI tiles, two chart cards, a breakdown
- * grid and the runs card, each filled with shimmer bars instead of "Loading…", so the layout
- * lands once and nothing jumps when the data arrives. Purely decorative (aria-hidden); the
- * live region is #tm-body's aria-busy.
- */
 export function renderTmSkeleton({ doc = globalThis.document, scopeKind = 'project' } = {}) {
   const wrap = h(doc, 'div', 'tm-body tm-skeleton');
   wrap.setAttribute('aria-hidden', 'true');
@@ -706,26 +608,12 @@ export function renderTmSkeleton({ doc = globalThis.document, scopeKind = 'proje
 }
 
 export function renderTmEmptyState({ doc = globalThis.document } = {}) {
-  const grid = h(doc, 'div', 'empty tm-empty');
-  const card = (step, title, body, href, label, primary) => {
-    const c = h(doc, 'section', 'card');
-    c.append(h(doc, 'div', 'tm-step', step), h(doc, 'h3', null, title));
-    const p = h(doc, 'p', 'hint');
-    for (const part of body) p.append(typeof part === 'string' ? part : h(doc, 'code', 'mono', part.code));
-    const a = h(doc, 'a', primary ? 'btn btn-primary btn-sm' : 'btn btn-sm', label); a.href = href;
-    c.append(p, a);
-    return c;
-  };
-  grid.append(
-    card('01 · PROJECT', 'Enable team metrics on a project',
-      ['Creates a ', { code: 'worca-metrics' }, " branch on the project's origin. Every finished run is pushed there as one small file, from every teammate's machine. Nothing is added to your code branches. The project needs a git remote."], '#projects', 'Go to Projects', true),
-    card('02 · WORKSPACE', 'Pick a metrics home for a workspace',
-      ['Workspace runs touch several repositories, so their cost is attributed to the workspace and written to one member you choose. The choice lives on this machine and can be changed on the workspace card.'], '#workspaces', 'Go to Workspaces', false),
-  );
-  const foot = h(doc, 'small', 'hint tm-empty-foot', "Already enabled by a teammate? Worca checks each project's origin for the branch on start and every hour. ");
-  const check = h(doc, 'button', 'linkish tm-check-now', 'Check now'); check.type = 'button';
-  foot.append(check);
-  const out = h(doc, 'div');
-  out.append(grid, foot);
-  return out;
+  return emptyState(doc, {
+    project: { title: 'Enable team metrics on a project',
+      body: ['Creates a ', { code: 'worca-metrics' }, " branch on the project's origin. Every finished run is pushed there as one small file, from every teammate's machine. Nothing is added to your code branches. The project needs a git remote."] },
+    workspace: { title: 'Pick a metrics home for a workspace',
+      body: ['Workspace runs touch several repositories, so their cost is attributed to the workspace and written to one member you choose. The choice lives on this machine and can be changed on the workspace card.'] },
+    foot: "Already enabled by a teammate? Worca checks each project's origin for the branch on start and every hour. ",
+    checkCls: 'linkish tm-check-now',
+  });
 }

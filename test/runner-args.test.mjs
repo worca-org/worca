@@ -1,4 +1,3 @@
-// test/runner-args.test.mjs
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildEffortArgs } from '../src/core/claude-runner.mjs';

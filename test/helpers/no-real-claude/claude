@@ -1,18 +1,5 @@
 #!/bin/sh
-# PATH guard for `npm test` (see package.json "test"). It sits FIRST on PATH so any
-# code path that falls back to a bare `claude` lookup hits this file instead of the
-# developer's real Claude Code binary. Background (2026-08-30): the pipeline title
-# kickoff forwarded neither bin nor mock and spawned the real binary 157x per suite
-# run — live haiku calls, ~/.claude.json bloat, stranded ~/.claude.json.tmp.* files.
-#
-#   --version / --help   answered like a capable modern build: preflight's
-#                        probeClaudeCapabilities reads exactly these, and neither
-#                        writes ~/.claude.json on the real binary either
-#   auth status          answered signed in: the Getting-started checklist and the
-#                        scan endpoints ask it (preflight probeClaudeAuth); it only
-#                        reads the stored credentials on the real binary too
-#   anything else        logged, refused with exit 97; assert-none.mjs turns a
-#                        non-empty log into a red suite
+# Why: first on PATH in tests, so a test that reaches for the real claude is refused and logged.
 case "$1" in
   --version) echo "99.0.0 (Claude Code) [worca test guard]"; exit 0 ;;
   --help)

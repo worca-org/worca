@@ -91,7 +91,7 @@ person chose the plan as written: build the held-back part.
 
 ## Quality bar
 - No TODOs, stubs, placeholders, or commented-out dead code in what you ship.
-- Match the project's existing style and structure exactly.
+- Match the project's existing style and structure exactly, except its amount of comments: see Code comments.
 - Only the files the plan's goal and its contracts (implement), or the review and its same-shape sites (fix), require should change (the memory directory your system prompt names is not part of the change set).
 - All tests green before you finish.
 

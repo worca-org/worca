@@ -1,5 +1,3 @@
-// test/requirements-ticket-import.test.mjs — what Worca takes from a ticket (plans/requirements-a61-design.md D5–D9, D14, §4). Pure:
-// no store, no tracker. Server-local dates: the fixtures use midday UTC so the day is the same in every zone the suite runs in.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LIMITS } from '../src/core/requirements/spec.mjs';
@@ -23,6 +21,11 @@ test('splitCriteria: a heading, a bold line or a line ending in ":" naming the c
     'without a list: the lines up to the next blank line');
   assert.deepEqual(splitCriteria('Intro.\n\n- a list item\n- not criteria').items, [], 'no heading, no section');
   assert.equal(splitCriteria('Note: these are acceptance criteria\n- x').heading, null, 'a line that only mentions them');
+});
+
+test('splitCriteria: a line over 200 characters is never read as a heading: a long run of spaces would take the pattern for ever', () => {
+  const line = (spaces) => `#${' '.repeat(spaces)}Acceptance criteria\n- One`;
+  assert.deepEqual([splitCriteria(line(100)).heading, splitCriteria(line(200)).heading], ['Acceptance criteria', null]);
 });
 
 test('splitCriteria: two sections, the first wins; at most 30 items of at most 500 characters', () => {
@@ -51,6 +54,17 @@ test('redactCounted: a GitHub token and a PEM block are hidden and counted', () 
   assert.ok(!r.text.includes(TOKEN) && !r.text.includes('MIIabc'));
   assert.deepEqual(redactCounted('nothing here'), { text: 'nothing here', hidden: 0 });
   assert.equal(redactCounted('already ghp_<redacted>').hidden, 0, 'a marker that was there is not counted');
+});
+
+test('redactCounted: an npm token and a database login are hidden and counted; ticket prose about passwords stays', () => {
+  const npm = `npm_${'a1B2c3D4e5'.repeat(3)}a1B2c3`;
+  const r = redactCounted(`Password: must be 8 chars\nnpm token ${npm}`);
+  assert.equal(r.text, 'Password: must be 8 chars\nnpm token npm_***');
+  assert.equal(r.hidden, 1);
+  const login = redactCounted(`clone https://x:${TOKEN}@github.com/o/r or postgres://u:pw@db`);
+  assert.equal(login.text, 'clone https://***@github.com/o/r or postgres://***@db');
+  assert.equal(login.hidden, 2, 'a login that held a marked token counts once');
+  assert.equal(redactCounted('rated *** stars').hidden, 0, 'stars that were there are not counted');
 });
 
 test('commentsMarkdown: one file in the ticket order, author and date, the body as Markdown; the file names', () => {
@@ -155,7 +169,6 @@ test('pickDefaults (D5, D9): every criterion, every comment by a person; attachm
   assert.equal(CAP_BYTES, "Picked files are at 100 MB, a new feature's limit. Add more on the feature page.");
 });
 
-// ---- fix round 1: redaction before splitting and clipping, well-formed cuts, tolerant input ----
 const PEM = '-----BEGIN RSA PRIVATE KEY-----\nMIIabc\nMIIdef\n-----END RSA PRIVATE KEY-----';
 
 test('processTicket: a PEM block under "AC:" is hidden whole, not one line per item', () => {
@@ -180,9 +193,15 @@ test('processTicket: the title is redacted too and counted', () => {
   assert.equal(p.redacted, 3);
 });
 
+test('processTicket: a secret that crosses the end of a comment or of the title is hidden, not cut in half', () => {
+  const crossing = (max) => `${'y'.repeat(max - 10)} ${TOKEN}`;
+  const p = processTicket({ ...RAW(), title: crossing(LIMITS.title), comments: [{ id: '1', body: crossing(IMPORT_LIMITS.commentChars) }] }, { tracker: 'Jira' });
+  for (const cut of [p.title, p.comments[0].body]) assert.match(cut, / ghp_<red/);
+});
+
 test('a cut never leaves half of an emoji', () => {
   const emoji = '\u{1F600}';
-  const d = clipDescription(emoji.repeat(LIMITS.description));   // 40,000 UTF-16 units, no paragraph break
+  const d = clipDescription(emoji.repeat(LIMITS.description));
   assert.ok(d.text.isWellFormed());
   const p = processTicket({ ...RAW(), title: `${'a'.repeat(LIMITS.title - 1)}${emoji}`, criteria: null, description: `## AC\n- ${'a'.repeat(LIMITS.item - 1)}${emoji}`,
     comments: [{ id: '1', author: 'Ann Example', created: '2026-10-21T12:00:00.000Z', body: `${'a'.repeat(IMPORT_LIMITS.commentChars - 1)}${emoji}` }] }, { tracker: 'Jira' });

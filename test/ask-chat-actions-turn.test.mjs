@@ -1,5 +1,3 @@
-// test/ask-chat-actions-turn.test.mjs — worca Chat P2 Task 5: a chat-action tool's RESULT reaches the parent (reducer
-// hook → AskTurn._onChatAction → deps.chatAction) and the card or notice it hands back lands in the reply.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -11,7 +9,6 @@ import { checkRows } from './helpers/rows.mjs';
 
 useTempHome(after);
 
-// ── reducer frames: the runner envelope {type, raw} (the builders of test/ask-events.test.mjs) ──
 const SID = 'sess-0001';
 const USAGE_START = { input_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1 };
 const ev = (raw) => ({ type: raw.type, raw });
@@ -51,7 +48,6 @@ test('onChatAction: each chat-action tool reaches the hook with its short name; 
   assert.equal(calls.length, TOOLS.length + 1, 'a read is not an action');
 });
 
-// ── AskTurn over the real store (test/ask-turn.test.mjs's shape) ──
 const RESULT = (over = {}) => ({ type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.05,
   usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
   modelUsage: {}, duration_ms: 40, num_turns: 1, session_id: 'sess-1', permission_denials: [], ...over });
@@ -60,8 +56,6 @@ const callTool = (onEvent, n, name, input, content, isError = false) => {
   push(onEvent, { type: 'assistant', parent_tool_use_id: null, message: { id: `msg_${n}`, content: [{ type: 'tool_use', id: `toolu_${n}`, name, input }] } });
   push(onEvent, { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: `toolu_${n}`, content, ...(isError ? { is_error: true } : {}) }] } });
 };
-/** One turn whose model makes `calls` (main-stream [name, input, result, isError?] rows, or a function that pushes raw events
- *  itself); returns the reply's card and notice blocks as stored. */
 async function runWith(deps, calls, over = {}) {
   const thread = createThread();
   const user = appendMessage(thread.id, { role: 'user', text: 'hello there' });
@@ -197,7 +191,7 @@ test('_onChatAction persists the card at once: a reload mid-turn, or a turn that
   let tid = null; let midTurn = null;
   await runWith({ chatAction: async (_req, ctx) => { tid = ctx.threadId; return { ok: true, block: { state: 'applied', card: RECEIPT } }; } }, async (onEvent) => {
     callTool(onEvent, 1, 'mcp__worca__pause_run', { runId: 'aaaa0001' }, asked('pause'));
-    for (let i = 0; i < 2; i++) await new Promise((r) => setImmediate(r));   // the runner sends its result after 4 ticks
+    for (let i = 0; i < 2; i++) await new Promise((r) => setImmediate(r));
     midTurn = listMessages(tid).filter((m) => m.role === 'assistant').flatMap((m) => m.blocks || []).filter((b) => b.kind === 'card');
   });
   assert.deepEqual(midTurn.map((b) => b.card.kind), ['pause']);

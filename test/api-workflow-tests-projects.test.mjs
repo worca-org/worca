@@ -1,6 +1,3 @@
-// test/api-workflow-tests-projects.test.mjs — workflow tests 3a, Task 8 (mock engine): the routes for examples that work on
-// a project. Projects and branches to pick from; save with a start point (and the uncommitted changes); drift and Start from
-// the latest; the overview's readiness; the plan's disk; a whole project test to its side-by-side page; past project runs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -41,7 +38,7 @@ before(async () => {
   process.env.WORCA_MOCK = '1';
   process.env.WORCA_FLAGS = 'workflowTests';
   const mod = await import('../ui/server.mjs');
-  runs = mod.runs;
+  runs = mod._testing.ctx.runs;
   settled = runSettled({ runs, answerRun: mod._testing.answerRun });
   srv = http.createServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -108,27 +105,20 @@ test('an example with a project: the overview says where it starts; drift; Start
   assert.equal(nullRef.body.example.fingerprint, kept.body.example.fingerprint);
   const repinned = await call('PUT', `${WF}/examples/${ex.id}`, { project: { key, ref: null, repin: true } });
   assert.equal(repinned.body.example.project.startSha, git(real, 'rev-parse', 'HEAD'), 'repin is the explicit "change the start" action');
-  // Review fix 3: the name is stored with the pin and shown when the project is no longer registered, never the key.
   assert.equal(repinned.body.example.project.name, 'tickets');
   const service = await import('../src/core/workflow-tests/service.mjs');
   const gone = await service.projectView(repinned.body.example.project, { projects: [] });
   assert.deepEqual([gone.state, gone.name, gone.behind], ['not-registered', 'tickets', null]);
-  // Review fix 2: one drift count per start point in one page read.
   const memo = new Map();
   const [x1, x2] = await Promise.all([1, 2].map(() => service.projectView(repinned.body.example.project, { behindMemo: memo })));
   assert.deepEqual([x1.behind, x2.behind, memo.size], [0, 0, 1]);
-  // U-T14 (F26): the start's commit subject is read live (read only); a start that cannot be read has none, never an error.
   assert.equal(x1.subject, 'later again');
-  // Fix round 1 (F26): it is read from Worca's copy, where the pinned start is kept, so a project that is no longer
-  // registered still shows it.
   assert.equal(gone.subject, 'later again', 'read from Worca\'s copy, not from the folder');
   assert.equal(await service.projectView({ ...repinned.body.example.project, startSha: 'f'.repeat(40) }).then((v) => v.subject), null, 'an unknown commit: no subject');
   const branches = (await call('GET', `/api/workflow-tests/projects/${key}/branches`)).body.branches;
   assert.equal(branches.find((b) => b.current).subject, 'later again');
   const listed = await service.projectsForTests();
   assert.equal(listed.projects.find((x) => x.key === key).current.subject, 'later again');
-  // Fix round 1 (F26): a commit only the person's folder has (never pinned, so not in Worca's copy): no subject, never a
-  // read of the person's checkout. The folder goes back to where it was; the commit object stays readable there.
   writeFileSync(join(real, 'README.md'), '# t4\n');
   git(real, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-am', 'only in your folder');
   const onlyThere = git(real, 'rev-parse', 'HEAD');
@@ -136,7 +126,6 @@ test('an example with a project: the overview says where it starts; drift; Start
   assert.equal(git(real, 'show', '-s', '--format=%s', onlyThere), 'only in your folder');
   assert.equal((await service.projectView({ ...repinned.body.example.project, startSha: onlyThere })).subject, null, 'not in the copy: no subject');
   assert.equal(await service.subjectOfStart({ key, sha: onlyThere }), null);
-  // Fix round 1 (review minor 3): the read is display only: a short timeout, and one git call per (copy, commit), kept.
   const pc = (await import('../src/core/workflow-tests/project-copy.mjs'))._testing;
   pc.clearSubjects();
   const shows = [];
@@ -147,7 +136,6 @@ test('an example with a project: the overview says where it starts; drift; Start
     assert.deepEqual(views.map((v) => v.subject), Array(6).fill('later again'));
     assert.equal(shows.length, 1, `one read for one commit: ${JSON.stringify(shows)}`);
     assert.ok(shows[0] > 0 && shows[0] <= 3000, `a short timeout: ${shows[0]}`);
-    // A bounded memory: many commits never grow it past its cap.
     const fake = pc.seamGit((dir, args) => (args[0] === 'show' ? { ok: true, code: 0, stdout: 'a subject\n', stderr: '' } : null));
     try {
       for (let i = 0; i < pc.SUBJECTS_MAX + 50; i += 1) await service.subjectOfStart({ key, sha: i.toString(16).padStart(40, '0') });
@@ -168,6 +156,18 @@ test('uncommitted changes are kept with the example; a Folder project and a miss
   const folder = await call('POST', `${WF}/examples`, { name: 'Docs', request: 'r', project: { key: folderKey } });
   assert.equal(folder.status, 422);
   assert.match(folder.body.error, /is a Folder project\. Worca can test examples on Git projects for now\. Pick a Git project\.$/);
+});
+
+test('switching the uncommitted changes of an example off keeps its branch, whatever branch the folder is on by then', async () => {
+  writeFileSync(join(real, 'CHANGELOG.md'), '# Changelog\n\n## Changed\n');
+  const { example } = (await call('POST', `${WF}/examples`, { name: 'Changes off', request: 'r', project: { key, includeChanges: true } })).body;
+  git(real, 'checkout', '-q', '--', 'CHANGELOG.md');
+  git(real, 'checkout', '-q', '-b', 'elsewhere');
+  try {
+    const off = await call('PUT', `${WF}/examples/${example.id}`, { project: { key, includeChanges: false } });
+    assert.equal(off.status, 200, JSON.stringify(off.body));
+    assert.deepEqual([off.body.example.project.changesSha256, off.body.example.project.startRef], [null, 'main']);
+  } finally { git(real, 'checkout', '-q', 'main'); }
 });
 
 test('Task 10 review: the setup is cleared with "", kept with null or left out; a kept pin saves while its folder is missing', async () => {
@@ -199,7 +199,6 @@ test('Task 10 review: the setup is cleared with "", kept with null or left out; 
   assert.match(repin.body.error, /^Worca can't find moving in /);
   const changes = await put({ key: mk, includeChanges: true });
   assert.equal(changes.status, 422, 'switching the changes on pins again: checked');
-  // A pinned project that left the registry: the kept pin saves under its stored name.
   const service = await import('../src/core/workflow-tests/service.mjs');
   const was = { id, project: { ...pinned, key: 'gone-00000000', name: 'moving' } };
   const kept = await service.resolveProjectInput(was, { key: 'gone-00000000' });
@@ -215,7 +214,6 @@ test('a workflow that needs a project: its example without one is left out, and 
   assert.equal(o.needsProject, true);
   const row = o.examples.find((e) => e.id === none.body.example.id);
   assert.deepEqual([row.ready, row.reason, row.readyText], [false, 'pick-project', 'Ticket 497 is left out: pick its project first.']);
-  // P27: the plan says why each example is left out, so the dialog says "pick its project first" only when that is why.
   const plan = await service.testPlan('wf_pt', { b: 'draft', exampleIds: [none.body.example.id], tries: 1 }, { registry: { implementer: { needsRepo: true } } });
   assert.deepEqual([plan.project.leftOut, plan.project.leftOutWhy], [['Ticket 497'], [{ name: 'Ticket 497', reason: 'pick-project' }]]);
   await call('DELETE', `${WF}/examples/${none.body.example.id}`);
@@ -256,7 +254,6 @@ test('a whole project test: the plan\'s disk, the progress phases, then what cha
     'at most the limit, cut at a whole line');
   const t = (await import('../src/core/workflow-tests/store.mjs')).readTry(v.tryId);
   const { existsSync } = await import('node:fs');
-  // worcaHome() is <WORCA_HOME>/.worca-cc (src/core/projects.mjs)
   assert.equal(existsSync(join(homeDir, '.worca-cc', 'runs', t.pipelineId)), false, 'the checkout and run folder are gone after the checks');
 });
 
@@ -264,7 +261,6 @@ test('a past project run: it starts where the run started; a Folder run is refus
   const { _testing } = await import('../ui/server.mjs');
   const out = await _testing.invokeStartRun({ projectDir: real, workflowId: 'wf_pt', prompt: 'Fix: invoice totals', title: 'Fix: invoice totals round wrong' }, null, {});
   assert.equal(out.status, 200, JSON.stringify(out.body));
-  // invokeStartRun answers { runId }: the pipeline id is on the run entry (wf_pt has no clarify gate; runSettled answers any).
   const { pipelineId } = await settled(out.body.runId);
   const past = (await call('GET', `/api/workflow-tests/past-run/${pipelineId}`)).body;
   assert.deepEqual([past.testable, past.project.key, past.project.startRef, past.project.name, past.project.setupCmd], [true, key, 'main', 'tickets', 'node -e "0"']);
@@ -277,7 +273,6 @@ test('a past project run: it starts where the run started; a Folder run is refus
   assert.equal(made.status, 201, JSON.stringify(made.body));
   assert.deepEqual([made.body.example.project.startSha, made.body.example.project.changesBytes, made.body.example.project.setupCmd],
     [past.project.startSha, 0, 'npm ci']);
-  // Fix 1 (P34): '' is "no setup" (stored as null); leaving setupCmd out keeps the project's own.
   const noSetup = await call('POST', `${WF}/examples/from-run`, { pipelineId, name: 'No setup', setupCmd: '' });
   assert.equal(noSetup.status, 201, JSON.stringify(noSetup.body));
   assert.equal(noSetup.body.example.project.setupCmd, null);
@@ -313,7 +308,7 @@ test('progress (board 35): a running project try shows its phase; an example wit
   assert.deepEqual(asked, [tp.id], 'an example without a project is never asked for its phase');
   assert.deepEqual([p.project.phases.exampleName, p.project.phases.phase, p.project.phases.start.ref, p.project.phases.start.short.length,
     p.project.phases.setupCmd, p.project.disk, p.project.setupStop], ['Ticket 600', 'setup', 'main', 7, 'npm ci', null, null]);
-  const st = p.project.phases.start;   // U-T14 (F26): the route fills the subject (an async, read only git call) from the start's key and commit
+  const st = p.project.phases.start;
   assert.equal(await service.subjectOfStart(st), git(real, 'show', '-s', '--format=%s', st.sha));
   assert.equal(await service.subjectOfStart({ key: 'nope-00000000', sha: st.sha }), null, 'a project that is gone: no subject, no error');
   const disk = await service.progressDisk('wf_pt', run, { diskOf: () => ({ freeAtStart: null }) });
@@ -323,11 +318,9 @@ test('progress (board 35): a running project try shows its phase; an example wit
   const q = service.progressOf('wf_pt', run.id);
   assert.deepEqual(q.project.setupStop, { cmd: 'npm ci', tail: 'npm ERR! missing', exampleId: withP.id, exampleName: 'Ticket 600', label: 'Your draft', tryNo: 1, edited: false });
   assert.equal(await service.progressEdited('wf_pt', run, { fingerprintOf: async () => 'fp' }), false, 'nothing changed yet');
-  // P36: once an example of the test is edited, Finish the rest would be refused, so the page says so (edited: true).
   const put = await call('PUT', `${WF}/examples/${withP.id}`, { request: 'a different request' });
   assert.equal(put.status, 200, JSON.stringify(put.body));
   assert.equal(await service.progressEdited('wf_pt', run, { fingerprintOf: async () => 'fp' }), true);
-  // P38: a changed draft or version also means a refusal; only stopped/waiting tries count (a finished try's old example does not).
   const { prepare } = await import('../src/core/db.mjs');
   const setFp = (id, fp) => prepare('UPDATE wf_test_tries SET example_fp = ? WHERE id = ?').run(fp, id);
   const fresh = (await call('GET', `${WF}/examples/${withP.id}`)).body.example;

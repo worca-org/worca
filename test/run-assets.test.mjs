@@ -1,9 +1,3 @@
-// test/run-assets.test.mjs
-// Agents declare `requiresAssets`; the engine stages those folders into the RUN
-// FOLDER before the first node runs. This exists because the deck kit had no
-// staging at all — the builder prompt said "cp from the project checkout" while
-// the kit ships inside worca, so a run whose project was an unrelated repo only
-// found it by globbing the filesystem under permissive guardrails.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
@@ -24,7 +18,7 @@ test('collectRequiredAssets unions across agents, sorted and deduped', () => {
   const registry = {
     a: { requiresAssets: ['deck-kit'] },
     b: { requiresAssets: ['deck-kit', 'brand'] },
-    c: {},                                   // no field at all
+    c: {},
     d: { requiresAssets: [] },
   };
   assert.deepEqual(collectRequiredAssets(registry, ['a', 'b', 'c', 'd']), ['brand', 'deck-kit']);
@@ -102,15 +96,12 @@ test('stageAssets: a missing asset throws (no partial set) naming every place lo
 
 test('the shipped deck agents declare the kit, so a run can never depend on finding it', async () => {
   const reg = JSON.parse(await readFile(new URL('../agents/deckBuilder.meta.json', import.meta.url), 'utf8'));
-  // deck-narration is staged (never copied into a deck) so the optional deckAudio card finds the
-  // Audio Studio engine; only a run that asks for audio ever uses it.
   assert.deepEqual(reg.requiresAssets, ['deck-kit', 'deck-narration']);
   for (const key of ['deckAudit', 'deckExport']) {
     const m = JSON.parse(await readFile(new URL(`../agents/${key}.meta.json`, import.meta.url), 'utf8'));
     assert.deepEqual(m.requiresAssets, ['deck-kit'], `${key} must declare the kit`);
   }
   const sys = JSON.parse(await readFile(new URL('../agents/deckSystem.meta.json', import.meta.url), 'utf8'));
-  // the approve-system gate renders its preview with the staged deck-preview/ script
   assert.deepEqual(sys.requiresAssets, ['deck-preview']);
 });
 
@@ -124,22 +115,16 @@ test('every asset a shipped agent requires exists under assets/ and ships in the
   assert.ok(names.has('deck-preview'));
   for (const name of names) {
     assert.ok(existsSync(new URL(`../assets/${name}/`, import.meta.url)), `assets/${name}/ is missing`);
-    // without it the npm tarball, and the Docker image built from it, throw at setup
     assert.ok(pkg.files.includes(`assets/${name}/`), `package.json "files" lacks assets/${name}/`);
   }
 });
 
-// Plugin layers contribute agents to the registry (agent-registry pluginAgentLayers)
-// and normalizeAgentMeta validates only the NAME of a requiresAssets entry — so a
-// plugin-shipped agent declaring one threw "asset not found at <worca>/assets/<name>"
-// and failed the whole run at setup, with no way for the plugin to satisfy it.
-// Skills already get a plugin layer (pluginSkillDirs); assets now do too.
 test('stageAssets resolves an asset from a plugin layer when worca has none', async () => {
   const root = tmpDir('worca-assets-root-');
   const plug = tmpDir('worca-assets-plug-');
   const target = tmpDir('worca-assets-target-');
   try {
-    await mkdir(join(root, 'assets'), { recursive: true });                 // worca ships nothing
+    await mkdir(join(root, 'assets'), { recursive: true });
     await mkdir(join(plug, 'assets', 'brand-kit'), { recursive: true });
     await writeFile(join(plug, 'assets', 'brand-kit', 'palette.json'), '{"accent":"#f50"}', 'utf8');
 

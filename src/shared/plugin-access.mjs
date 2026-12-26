@@ -1,15 +1,9 @@
-// src/shared/plugin-access.mjs — which changes in a plugin update ask a person for NEW access (Marketplace redesign,
-// CONTRACT §1.5). One table for the update preview (`access`), the Installed rows' `latest` hint and the update review
-// sheet. Pure ESM for node and the browser (served from /src/shared/): no imports, no IO. Removals are never access.
-
-/** The order every list is returned in: the red kinds (secrets, model env) first. */
 export const ACCESS_KINDS = ['secret', 'channelSecret', 'modelSecret', 'modelEnv', 'setup', 'taskSource', 'chatChannel', 'agent', 'model', 'mcp', 'skill'];
 const RED = new Set(['secret', 'channelSecret', 'modelSecret', 'modelEnv']);
 
 const list = (v) => (Array.isArray(v) ? v : []);
 const change = (kind, id) => ({ kind, id, red: RED.has(kind) });
 
-/** AccessChange[] for an update preview's manifestDelta (plugin-repo.mjs assembleManifestDelta). */
 export function accessChanges(manifestDelta) {
   const d = manifestDelta && typeof manifestDelta === 'object' ? manifestDelta : {};
   return [
@@ -27,14 +21,11 @@ export function accessChanges(manifestDelta) {
   ];
 }
 
-/** Secret keys `'<id>.<key>'` of a task-source / chat-channel inventory list. */
 const secretKeys = (rows) => list(rows).flatMap((r) => list(r?.secrets).map((k) => `${r.id}.${k}`));
 const ids = (rows, key = 'id') => list(rows).map((r) => r?.[key]);
 const modelKey = (m) => String(m?.id).toLowerCase();
 const modelEnv = (m) => JSON.stringify([[...list(m?.envKeys)].sort(), m?.baseUrl ?? null]);
 
-/** AccessChange[] a snapshot inventory (`to`, marketplaces.json) adds over the installed one (`from`), both in
- *  buildInstallInventory's shape. A key `to` lacks (a snapshot synced by an older worca) adds nothing. */
 export function inventoryAccessChanges(fromInventory, toInventory) {
   const from = fromInventory && typeof fromInventory === 'object' ? fromInventory : {};
   const to = toInventory && typeof toInventory === 'object' ? toInventory : {};
@@ -68,7 +59,6 @@ export function needsReview(changes) {
   return Array.isArray(changes) && changes.length > 0;
 }
 
-// git-free/github.mjs githubRepoOf's URL forms (no shorthand), copied: this module may not import from src/core.
 const OWNER_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 const REPO_RE = /^[A-Za-z0-9._-]{1,100}$/;
 const URL_RES = [
@@ -79,7 +69,6 @@ const URL_RES = [
 ];
 const SHA_RE = /^[0-9a-f]{7,64}$/i;
 
-/** `https://github.com/<o>/<r>/tree/<sha>[/<subdir>]` for a GitHub repository URL at a commit sha, else null. */
 export function githubWebUrl(repoUrl, sha, subdir = '') {
   if (!SHA_RE.test(String(sha ?? ''))) return null;
   const s = String(repoUrl ?? '').trim();

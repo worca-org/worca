@@ -1,10 +1,9 @@
-// tools/parity/compare.mjs — #919 slice 2: compare two snapshots; the report slice 3 reads.
 import { median, withinBudget, BUDGET_PCT, RUNS, NOISE_FLOOR_MS } from './timing.mjs';
 import { PAGES, FLOWS } from './flows.mjs';
 import { THEMES } from './visual.mjs';
 
-export const EXPECTED_SHOTS = PAGES.length * THEMES.length;   // 18
-export const FLOW_NAMES = FLOWS.map((f) => f.name);           // the 6 flows every snapshot must carry
+export const EXPECTED_SHOTS = PAGES.length * THEMES.length;
+export const FLOW_NAMES = FLOWS.map((f) => f.name);
 const key = (r) => `${r.method} ${r.path}`;
 
 export function compareRoutes(a, b) {
@@ -40,16 +39,13 @@ const counts = (s) => ({ listed: s.routes.signedIn?.length ?? 0, probed: (s.rout
 
 function timing(a, b, gated, floorMs) {
   const ma = median(a); const mb = median(b);
-  if (ma === null || mb === null) return { a: ma, b: mb, deltaPct: null, gated, pass: !gated };   // a snapshot-only dir: no samples
+  if (ma === null || mb === null) return { a: ma, b: mb, deltaPct: null, gated, pass: !gated };
   const { pass, deltaPct } = withinBudget(ma, mb, { floorMs });
   return { a: ma, b: mb, deltaPct, gated, pass: gated ? pass : true };
 }
 
-/** `visual` is the list of {page, theme, pixels, diff?, note?} computed by compareDirs from both snapshots' PNGs. */
 export function compareSnapshots(a, b, { visual, gateTimings = true }) {
   const timingGated = gateTimings && a.kind === 'tree' && b.kind === 'tree' && a.timings.samples >= RUNS && b.timings.samples >= RUNS;
-  // visuals are gated when both sides render in the same kind of environment: neither in a container, or both in one
-  // (docker vs docker). A host side against a container differs in fonts and paths, so that pair is only reported.
   const visualGated = (a.kind === 'docker') === (b.kind === 'docker');
   const routeDiffs = [...compareRoutes(a.routes.signedIn, b.routes.signedIn), ...compareRoutes(
     a.routes.signedOut.map(({ problem, ...r }) => r), b.routes.signedOut.map(({ problem, ...r }) => r))];

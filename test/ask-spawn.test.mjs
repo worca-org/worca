@@ -1,5 +1,3 @@
-// P1/T14: the sandbox recipe (ask-worca-design.md §6.3) — every element asserted,
-// the //-anchoring rule enforced, and the argv proven end to end with a fake bin.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -70,7 +68,7 @@ test('deny rules: spec list, every path rule // or ~/ anchored, the resolved hom
   assert.deepEqual(ASK_DENY_RULES, [
     'Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch', 'Skill',
     'Read(//**/worca-cc.db*)', 'Read(//**/worca.db*)', 'Read(//**/secrets.json)',
-    'Read(//**/worca-vault*)', 'Read(//**/.env*)',
+    'Read(//**/worca-vault*)', 'Read(//**/chat-marks.key)', 'Read(//**/.env*)',
     'Read(//**/.worca-cc/settings.json)', 'Read(//**/.worca-cc/store/**)', 'Read(//**/.worca-cc/runs/**)',
     'Read(//**/.worca-cc/plugins/**)', 'Read(//**/.worca-cc/tmp/**)', 'Read(//**/.worca-cc/logs/**)',
     'Read(//**/.worca-cc/mcp/**)', 'Read(//**/.worca-cc/skills/**)',
@@ -80,7 +78,7 @@ test('deny rules: spec list, every path rule // or ~/ anchored, the resolved hom
   ]);
   for (const rule of o.permissionRules.deny) {
     const m = /^\w+\((.*)\)$/.exec(rule);
-    if (!m) continue;                                             // bare tool name
+    if (!m) continue;
     assert.ok(m[1].startsWith('//') || m[1].startsWith('~/'), `${rule} is anchored (a cwd-relative rule protects nothing — probe F6)`);
     assert.ok(!m[1].includes(FAKE_HOME), `${rule} never interpolates the resolved home`);
   }
@@ -88,22 +86,13 @@ test('deny rules: spec list, every path rule // or ~/ anchored, the resolved hom
   assert.notEqual(o.permissionRules.deny, ASK_DENY_RULES, 'a copy, never the frozen constant');
 });
 
-// ── P4: worktrees under GATE E1 = READ-ONLY-STRICT ───────────────────────────
-// 2026-08-30: the user chose native Read/Grep/Glob for the chat over a worca-side
-// read tool, ACCEPTING the engine's measured limits (gate E1, claude 2.1.241):
-// `unmatched ⇒ allow` makes the grant effectively disk-wide minus the deny list,
-// and Grep was seen to ignore path denies. The blanket home deny is therefore
-// replaced by ENUMERATED denies (db, store, runs, plugins, tmp, settings.json) so
-// the chat's own worktrees under <home>/ask/<thread>/wt/ become readable, and the
-// common credential stores are denied by name.
-
 test('askWorktreeAllowRules names the thread\'s worktree subtree, shape-checks the thread id, never interpolates the home', () => {
   const o = buildAskSpawnOptions(base());
   assert.deepEqual(o.permissionRules.allow, askWorktreeAllowRules('ask_00000001'));
   assert.deepEqual(askWorktreeAllowRules('ask_00000001'), [
     'Read(//**/.worca-cc/ask/ask_00000001/wt/**)',
-    'Read(//**/.worca-cc/ask/ask_00000001/att/**)', // #398: the image/PDF bodies read_attachment points at
-    'Read(//**/.worca-cc/ask/ask_00000001/out/**)', // show_files: what Ask saved in $WORCA_ASK_OUT
+    'Read(//**/.worca-cc/ask/ask_00000001/att/**)',
+    'Read(//**/.worca-cc/ask/ask_00000001/out/**)',
   ], 'the chat may read its own worktrees and its own attachment bodies');
   assert.deepEqual(askWorktreeAllowRules('../etc'), [], 'unminted id ⇒ NO allow rule (never interpolated)');
   assert.deepEqual(askWorktreeAllowRules(undefined), []);
@@ -164,8 +153,6 @@ test('memoryDir: the mount rides --add-dir plus the CLAUDE_CODE_ADDITIONAL_DIREC
   assert.deepEqual(Object.keys(without.modelEnv), ['CLAUDE_CODE_DISABLE_BACKGROUND_TASKS']);
 });
 
-// ONE fake bin dumps both argv and env; one runClaude spawn (with a memoryDir and a caller
-// modelEnv) feeds the argv, env and memory-mount rows.
 test('fake bin: the recipe (with a memoryDir) reaches the spawned argv and env — flags, --add-dir last, sandbox var wins, CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1, WORCA_* scrubbed except WORCA_HOST_PID and WORCA_TEST_CONCURRENCY', POSIX_SHIM, async () => {
   const dir = tmpDir('worca-ask-spawn-');
   const envOut = join(dir, 'env.txt');
@@ -201,8 +188,6 @@ test('fake bin: the recipe (with a memoryDir) reaches the spawned argv and env �
     { name: 'fake bin env dump: the sandbox var reaches the SPAWNED env and every WORCA_* var is scrubbed (probe F1)', run: () => {
       assert.ok(env.includes('CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1'), 'survives buildSpawnEnv + prepareModelEnv and wins over a caller value');
       assert.ok(env.includes('ANTHROPIC_BASE_URL=http://proxy'), 'caller routing env still merged');
-      // Three deliberate WORCA_ vars: the host-guard PID, the test-worker cap (Settings › Runs › Machine load) and the
-      // throwaway home that replaces the host's (agentHome).
       const worcaLeaks = env.filter((l) => l.startsWith('WORCA_') && !l.startsWith('WORCA_HOST_PID=') && !l.startsWith('WORCA_TEST_CONCURRENCY=')
         && l !== `WORCA_HOME=${agentHome()}`);
       assert.equal(worcaLeaks.length, 0, `WORCA_* scrubbed (host-guard PID excepted): ${worcaLeaks}`);
@@ -238,7 +223,6 @@ test('buildMcpConfig: resolved base, argv twins of the env, execPath default', (
   assert.throws(() => buildMcpConfig({ homeBase: '/b', threadId: 't' }), /serverPath/);
   assert.throws(() => buildMcpConfig({ homeBase: '', threadId: 't', serverPath: '/s.mjs' }), /homeBase/, 'an empty base would silently resolve to process.cwd()');
   assert.ok(ASK_MCP_SERVER_PATH.endsWith(join('src', 'core', 'ask', 'mcp-stdio.mjs')) && isAbsolute(ASK_MCP_SERVER_PATH));
-  // v7: the chat's claude is env-scrubbed (envScrub:true above), so the nested classifier's knobs must ride mcpServers.env — only when set.
   const fwd = buildMcpConfig({ homeBase: '/b', threadId: 't', serverPath: '/s.mjs', env: { WORCA_CLAUDE_BIN: '/x/claude.exe', WORCA_AUTO_MODEL: 'claude-sonnet-5', HOME: '/h', WORCA_MOCK: '1' } });
   assert.deepEqual(fwd.mcpServers.worca.env, { WORCA_HOME: resolve('/b'), WORCA_ASK_THREAD_ID: 't', WORCA_CLAUDE_BIN: '/x/claude.exe', WORCA_AUTO_MODEL: 'claude-sonnet-5' }, 'HOME / WORCA_MOCK are not forwarded');
   assert.deepEqual(MCP_FORWARD_ENV, ['WORCA_CLAUDE_BIN', 'ORCH_CLAUDE_BIN', 'WORCA_AUTO_MODEL', 'WORCA_PROJECTS_ROOT', 'WORCA_CLONE_ALLOW', 'WORCA_SETTINGS_FILE', 'WORCA_FLAGS', 'WORCA_BOX',
@@ -300,8 +284,6 @@ test('the search key var rides the env allowlist only when web+search are on, an
       assert.deepEqual(buildAskSpawnOptions({ ...base(), web: { ...web, search: null } }).envAllowlist, ['SSH_AUTH_SOCK']);
       assert.deepEqual(buildAskSpawnOptions({ ...base(), web: { ...web, allowedDomains: [] } }).envAllowlist, ['SSH_AUTH_SOCK', 'BRAVE_API_KEY'], 'on with an empty list is still on (hosts come through cards)');
     } },
-    // The last hop (claude hands its own env to a stdio MCP child, merged with the config's `env`) is
-    // Claude Code behaviour, verified live against 2.1.282; this pins worca's side of the chain.
     { name: 'the search key VALUE reaches the scrubbed claude env only through the web allowlist entry', run: () => {
       process.env.BRAVE_API_KEY = 'sekrit-key-value';
       try {
@@ -324,7 +306,6 @@ test('webKeyVar refuses reserved and malformed key var names defensively (any ca
   assert.deepEqual(Object.keys(webMcpEnv(w('ANTHROPIC_API_KEY'), { ANTHROPIC_API_KEY: 'x' })), ['WORCA_ASK_WEB']);
 });
 
-// ── MCP registry (docs/superpowers/specs/2026-09-29-mcp-registry-design-v2.md §5.5.4, §9.2, §9.3) ──
 import { createHash } from 'node:crypto';
 import { sandboxNote } from '../src/core/ask/spawn.mjs';
 import { keepListNames } from '../src/core/mcp/keep-list.mjs';
@@ -389,7 +370,6 @@ test('§9.2 buildAskSpawnOptions registry: ToolSearch, grants, spawnEnv, redactV
   assert.deepEqual(o.redactValues, ['pg-password-value', 'sntrys_secret_value_1']);
   assert.deepEqual(o.disallowedTools, ['mcp__sentry_billing__a_tool_name_over_the_limit']);
   assert.equal(o.appendSubagentSystemPrompt, sandboxNote({ copies: ['postgres-ro_billing', 'sentry_billing'] }));
-  // unchanged: deny rules, dontAsk, the model env, the scrub — native Bash/Edit/Write stay unavailable
   assert.deepEqual(o.permissionRules, plain.permissionRules);
   assert.equal(o.permissionMode, 'dontAsk');
   assert.deepEqual(o.modelEnv, plain.modelEnv);
@@ -412,7 +392,6 @@ test('§5.5.1 a stdio copy adds the keep-list names present in worca\'s env to e
   process.env.LC_TIME = 'en_GB.UTF-8';
   process.env.REQUESTS_CA_BUNDLE = '/etc/ca.pem';
   const o = buildAskSpawnOptions({ ...base(), registry: REG() });
-  // LC_* is POSIX-only in the keep-list (keep-list.mjs), so Windows checks REQUESTS_CA_BUNDLE alone.
   const posix = process.platform !== 'win32';
   for (const n of [...(posix ? ['LC_TIME'] : []), 'REQUESTS_CA_BUNDLE', ...keepListNames()]) assert.ok(o.envAllowlist.includes(n), n);
   assert.equal(o.envAllowlist[0], 'SSH_AUTH_SOCK');
@@ -435,7 +414,7 @@ test('buildAskSpawnOptions: the command token rides spawnEnv; the sub-agent note
   const o = buildAskSpawnOptions({ thread: { id: 'ask_0000aaaa' }, turn: {}, limits: {}, mcpConfigPath: '/m.json', scratchDir: '/t', commands: { url: 'u', token: 'tok' } });
   assert.equal(o.spawnEnv.ASK_COMMAND_TOKEN, 'tok');
   assert.match(o.appendSubagentSystemPrompt, /never call run_command or stop_command/i);
-  assert.deepEqual(o.permissionRules.deny, [...ASK_DENY_RULES]);          // Edit/Write/Bash still denied
+  assert.deepEqual(o.permissionRules.deny, [...ASK_DENY_RULES]);
 });
 
 test('the corporate proxy bridge: the token rides spawnEnv for every engine, the URL (never the token) rides the mcp env; none ⇒ unchanged', () => {
@@ -479,8 +458,6 @@ test('a locked-down chat (opencode) keeps its server alias stable per thread: se
   const base = { thread: { id: 'ask_0000aaaa', sessionId: null }, turn: { prompt: 'p', systemPrompt: 'S', model: 'aifarm-msp/DeepSeek-V4-Flash-0731' }, limits: {}, mcpConfigPath: '/m.json', scratchDir: '/t' };
   const o = buildAskSpawnOptions({ ...base, engine: 'opencode' });
   assert.equal(o.serverAliasSeed, 'ask_0000aaaa', 'every spawn of the same thread seeds the same opencode server alias, so a resumed session\'s names stay callable');
-  // Claude's own chat handover does not name it (the Claude adapter does not use a server alias).
   assert.equal(buildAskSpawnOptions(base).serverAliasSeed, undefined);
-  // Nor does another locked-down engine's: only an engine whose tool names carry the alias asks for one.
   assert.equal(buildAskSpawnOptions({ ...base, engine: 'codex', turn: { ...base.turn, model: 'gpt-5.5' } }).serverAliasSeed, undefined);
 });

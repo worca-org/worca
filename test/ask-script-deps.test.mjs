@@ -1,8 +1,3 @@
-// test/ask-script-deps.test.mjs
-// The chat's script bundle (scripts-workbench-design.md §9.1, W19/W20) over a fake io:
-// the user-layer save rules, the overwrite argument, cases normalized before any write,
-// the bench request, the stop-on-abort guard and the trimming a model reads.
-// No store, no bench child, no python probe, no claude.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -31,28 +26,28 @@ const BENCH_RESULT = {
 
 function fakeIo(over = {}, { signal = null } = {}) {
   const calls = [];
-  const rows = new Map();                       // key -> { meta, source, cases }
+  const rows = new Map();
   const io = {
     enabled: () => true,
     userScriptsDir: () => '/h/.worca-cc/scripts',
     listScripts: async () => [...rows.values()].map((s) => ({ ...s.meta, caseCount: s.cases.length })),
     readScript: async (key) => (rows.has(key)
-      ? { meta: rows.get(key).meta, source: rows.get(key).source, sourceWin32: '', sourceTruncated: false,
+      ? { meta: rows.get(key).meta, source: rows.get(key).source, sourceWin32: rows.get(key).sourceWin32 ?? '', sourceTruncated: false,
         cases: rows.get(key).cases, userCases: rows.get(key).userCases ?? [], casesWritable: true }
       : null),
-    createScript: async ({ meta, source, sourceWin32, by }) => {
-      calls.push(['createScript', meta, source, sourceWin32, by]);
-      const stored = { meta: { ...meta, origin: 'user', createdBy: by, file: `${meta.key}.sh`, scriptPath: `/h/.worca-cc/scripts/${meta.key}.sh`, portSummary: '' }, source, cases: [] };
+    createScript: async ({ meta, source, sourceWin32, by, cases = [] }) => {
+      calls.push(['createScript', meta, source, sourceWin32, by, cases]);
+      const stored = { meta: { ...meta, origin: 'user', createdBy: by, file: `${meta.key}.sh`, scriptPath: `/h/.worca-cc/scripts/${meta.key}.sh`, portSummary: '' }, source, sourceWin32, cases };
       rows.set(meta.key, stored);
       return { meta: stored.meta, source, sourceWin32 };
     },
-    updateScript: async (key, { meta, source, sourceWin32, by }) => {
-      calls.push(['updateScript', key, meta, source, sourceWin32, by]);
-      const stored = { meta: { ...meta, origin: 'user', updatedBy: by, file: `${key}.sh` }, source, cases: rows.get(key)?.cases ?? [] };
+    updateScript: async (key, { meta, source, sourceWin32, by, cases, check }) => {
+      check(await io.readScript(key));
+      calls.push(['updateScript', key, meta, source, sourceWin32, by, cases]);
+      const stored = { meta: { ...meta, origin: 'user', updatedBy: by, file: `${key}.sh` }, source, sourceWin32, cases: cases ?? rows.get(key).cases };
       rows.set(key, stored);
       return { meta: stored.meta, source, sourceWin32, warnings: ['a saved workflow places this script'] };
     },
-    writeCases: async (key, cases) => { calls.push(['writeCases', key, cases]); rows.get(key).cases = cases; return { cases }; },
     normalizeCases: (raw, meta) => {
       calls.push(['normalizeCases', raw.cases.length, meta.key]);
       return raw.cases.some((c) => !c.name) ? { cases: [], errors: ['case 1: name is required'] } : { cases: raw.cases, errors: [] };
@@ -84,7 +79,7 @@ test('save: a fresh key on the user layer (ask: stamp, computed fields stripped)
         assert.equal(Object.prototype.hasOwnProperty.call(meta, k), false, `${k} never rides into a write`);
       }
     } },
-    { name: 'save: cases are normalized BEFORE the write and saved after it', run: async () => {
+    { name: 'save: cases are normalized BEFORE the write and saved with it', run: async () => {
       const bad = fakeIo();
       assert.deepEqual(await bad.s.save({ key: 'runTests', meta: META(), source: 'npm test\n', cases: [{ id: 'c1' }] }),
         { ok: false, errors: ['case 1: name is required'] });
@@ -92,7 +87,8 @@ test('save: a fresh key on the user layer (ask: stamp, computed fields stripped)
       const ok = fakeIo();
       const out = await ok.s.save({ key: 'runTests', meta: META(), source: 'npm test\n', cases: [{ id: 'c1', name: 'red' }] });
       assert.equal(out.cases, 1);
-      assert.deepEqual(ok.calls.map((c) => c[0]), ['normalizeCases', 'createScript', 'writeCases']);
+      assert.deepEqual(ok.calls.map((c) => c[0]), ['normalizeCases', 'createScript']);
+      assert.deepEqual(ok.calls[1][5], [{ id: 'c1', name: 'red' }]);
       assert.deepEqual(await ok.s.save({ key: 'runTests', meta: META(), source: 'x', cases: 'nope', overwrite: true }),
         { ok: false, errors: ['cases must be an array of case objects'] });
     } },
@@ -118,6 +114,89 @@ test('save: an existing user key needs overwrite: true; built-in and plugin keys
   assert.deepEqual(await plugin.s.save({ key: 'lint', meta: META({ key: 'lint' }), source: 'x', overwrite: true }),
     { ok: false, errors: ['script "lint" is shipped by plugin "acme-tools" — draft your own version under a new key with draft_script instead'] });
   assert.equal(builtin.calls.concat(plugin.calls).some((c) => c[0] === 'createScript' || c[0] === 'updateScript'), false);
+});
+
+test('save: a credential get_script hid is never replaced by the mark it was shown as', async () => {
+  const LOGIN = 'psql postgres://app:Sup3rSecretPw@db.example.test/app';
+  const TOKEN = 'ghp_' + 'A1b2C3d4E5'.repeat(4);
+  const { redactTagged } = await import('../src/core/ask/mark-tags.mjs');
+  const [SHOWN, HIDDEN] = [LOGIN, TOKEN].map(redactTagged);
+  const untagged = (s) => s.replace(/#[0-9a-f]{8}/g, '');
+  const stored = async () => {
+    const f = fakeIo();
+    await f.s.save({ key: 'runTests', meta: META({ description: 'Runs the suite with ghp_' + 'A1b2C3d4E5'.repeat(4) }), source: `set -e\n${LOGIN}\n` });
+    return f;
+  };
+  const written = (f) => f.calls.filter((c) => c[0] === 'updateScript');
+  await checkRows([
+    { name: 'an edit elsewhere keeps the hidden line and the hidden word of the meta', run: async () => {
+      const f = await stored();
+      const out = await f.s.save({ key: 'runTests', meta: META({ description: `Runs the suite with ${HIDDEN}` }), source: `set -eu\nnpm test\n${SHOWN} -c 'select 1'\n`, overwrite: true });
+      assert.equal(out.ok, true, JSON.stringify(out));
+      const [, , meta, source] = written(f)[0];
+      assert.equal(source, `set -eu\nnpm test\n${LOGIN} -c 'select 1'\n`);
+      assert.equal(meta.description, 'Runs the suite with ghp_' + 'A1b2C3d4E5'.repeat(4));
+      assert.equal(JSON.stringify(out).includes('Sup3rSecretPw'), false, 'the answer never carries what was hidden');
+    } },
+    { name: 'a mark without its tag, or cut out of its value, is refused, in the dry run too, and nothing is written', run: async () => {
+      const f = await stored();
+      for (const dryRun of [true, false]) {
+        for (const [source, why] of [[`${untagged(SHOWN)}\n`, 'untagged'], [`echo ${HIDDEN.replace('ghp_', '')}\n`, 'broken']]) {
+          assert.deepEqual(await f.s.save({ key: 'runTests', meta: META(), source, overwrite: true, dryRun }), { ok: false, errors: [SCRIPT_ERRORS.masked[why]] });
+        }
+      }
+      assert.equal(written(f).length, 0);
+    } },
+    { name: 'two lines that read the same, a private key, the Windows variant and the cases keep their values through an edit', run: async () => {
+      const key = `-----BEGIN PRIVATE KEY-----\n${`${'MIIEkeymaterial'.repeat(4)}\n`.repeat(3)}-----END PRIVATE KEY-----`;
+      const source = `RO=postgres://ro:a1@db/app\nRW=1\npsql postgres://ro:a1@db/app\npsql -w\npsql postgres://rw:b2@db/app\ncat <<'K'\n${key}\nK\n`;
+      const win = `psql postgres://win:c3@db/app\r\n${key.replace(/\n/g, '\r\n')}\r\npause\r\n`;
+      const mine = { id: 'mine', name: 'Mine', inputs: { url: { text: 'amqp://me:d4@mq/x' } } };
+      const cases = [{ id: 'ro', name: 'Reader', inputs: { url: { text: 'postgres://ro:a1@db/app' } } }, { id: 'rw', name: 'Writer', inputs: { url: { text: 'postgres://rw:b2@db/app' } } }];
+      const params = [{ id: 'ro', label: 'Reader', default: 'postgres://ro:a1@db/app' }, { id: 'rw', label: 'Writer', default: 'postgres://rw:b2@db/app' }];
+      const shown = (v) => JSON.parse(JSON.stringify(v), (_k, x) => (typeof x === 'string' ? redactTagged(x) : x));
+      const f = fakeIo();
+      await f.s.save({ key: 'runTests', meta: META({ params }), source, sourceWin32: win, cases });
+      f.rows.get('runTests').userCases = [mine];
+      const save = (more) => f.s.save({ key: 'runTests', meta: META({ params: shown(params) }), source: shown(source).replace('RW=1', 'RW=2'), sourceWin32: shown(win), cases: shown(cases), overwrite: true, ...more });
+      const out = await save({ meta: META({ params: shown(params).reverse() }), cases: [...shown(cases).reverse(), shown(mine)] });
+      assert.equal(out.ok, true, JSON.stringify(out));
+      const [, , meta, sent, sentWin] = written(f)[0];
+      assert.equal(sent, source.replace('RW=1', 'RW=2'));
+      assert.equal(sentWin, win);
+      assert.deepEqual(meta.params, [...params].reverse());
+      assert.deepEqual(written(f)[0][6], [...cases.toReversed(), mine]);
+      const lines = shown(source).split('\n');
+      const own = source.split('\n');
+      for (const order of [[4, 3, 2, 1], [4, 1, 0], [2, 4, 4]]) {
+        assert.equal((await save({ source: order.map((i) => lines[i]).join('\n') })).ok, true);
+        assert.equal(written(f).at(-1)[3], order.map((i) => own[i]).join('\n'), 'moved lines take their logins along');
+      }
+    } },
+    { name: 'a login changed on the Scripts page since the chat read the script: refused with "read it again", the new one kept', run: async () => {
+      const f = await stored();
+      f.rows.get('runTests').source = `set -e\n${LOGIN.replace('Sup3rSecretPw', 'R0tatedPw')}\n`;
+      const out = await f.s.save({ key: 'runTests', meta: META(), source: `set -eu\n${SHOWN}\n`, overwrite: true });
+      assert.deepEqual(out, { ok: false, errors: [SCRIPT_ERRORS.masked.unknown] });
+      assert.match(out.errors[0], /changed since you read it.*get_script/);
+      assert.equal(written(f).length, 0);
+    } },
+    { name: 'a mark from another place is refused, for a new script too; one this script holds itself is its own text', run: async () => {
+      const f = await stored();
+      const refused = { ok: false, errors: [SCRIPT_ERRORS.masked.foreign] };
+      for (const [source, why] of [[`${redactTagged('curl https://u:0ther@git.example.test/o/r')}\n`, 'unknown'], ['echo "AKIA***"\n', 'foreign']]) {
+        assert.deepEqual(await f.s.save({ key: 'runTests', meta: META(), source, overwrite: true }), { ok: false, errors: [SCRIPT_ERRORS.masked[why]] });
+        assert.deepEqual(await f.s.save({ key: 'copy', meta: META({ key: 'copy' }), source }), refused, 'nothing to read again');
+      }
+      assert.deepEqual(await f.s.save({ key: 'copy', meta: META({ key: 'copy', description: `Logs in with ${HIDDEN}` }), source: 'x\n', dryRun: true }), refused);
+      assert.equal(written(f).length, 0);
+      assert.equal(f.rows.has('copy'), false);
+      f.rows.get('runTests').source = 'echo "AKIA***"\nnpm test\n';
+      const out = await f.s.save({ key: 'runTests', meta: META(), source: 'echo "AKIA***"\nnpm run all\n', overwrite: true });
+      assert.equal(out.ok, true, JSON.stringify(out));
+      assert.equal(written(f)[0][3], 'echo "AKIA***"\nnpm run all\n');
+    } },
+  ]);
 });
 
 test('save: bad input and coded store refusals come back as errors; an uncoded failure is thrown', async () => {
@@ -146,20 +225,16 @@ test('test: the bench request, the collected lines, and a refusal that names wha
   assert.deepEqual(out.result.fired, ['log', 'fail']);
   assert.equal(out.result.log.text, 'npm test\n3 failing');
   assert.equal(out.result.log.lines, 2);
-  // P1c Task 3's own transport sentences — this bundle passes them through unchanged.
   for (const [msg, code] of [['script not found: ghost', 'NOT_FOUND'],
     ['at most 2 bench runs at once — wait for one to finish', 'BUSY']]) {
     const refused = fakeIo({ runBenchOnce: async () => { throw coded(msg, code); } });
     assert.deepEqual(await refused.s.test({ key: 'runTests', cwd: { kind: 'scratch' } }), { ok: false, errors: [msg] });
   }
-  // An execution failure is a RESULT, not a refusal: the model must read it.
   const errored = fakeIo({ runBenchOnce: async () => ({ ...BENCH_RESULT, status: 'error', exitCode: null, error: { message: 'no package.json in cwd', tail: ['npm ERR!'] } }) });
   const bad = await errored.s.test({ key: 'runTests', cwd: { kind: 'scratch' } });
   assert.equal(bad.ok, true);
   assert.equal(bad.result.status, 'error');
   assert.deepEqual(bad.result.error, { message: 'no package.json in cwd', tail: ['npm ERR!'] });
-  // A bare string or a number where { text } belongs is refused HERE: the bench leaves it unbound and
-  // the program then throws on inputs.<port>.path, which reads as the model's bug, not the call's.
   const shape = fakeIo();
   assert.deepEqual(await shape.s.test({ key: 'runTests', inputs: { plan: '# Plan', done: { fired: true }, n: 7 }, cwd: { kind: 'scratch' } }),
     { ok: false, errors: [SCRIPT_ERRORS.inputShape('plan'), SCRIPT_ERRORS.inputShape('n')] });
@@ -197,8 +272,6 @@ test('test: caseId runs the CASE as saved — its folder must be scratch or the 
   await s.save({ key: 'runTests', meta: META(), source: 'npm test\n' });
   rows.get('runTests').cases = cases;
   rows.get('runTests').userCases = [{ id: 'mine', name: 'user layer', inputs: {}, cwd: { kind: 'scratch' }, timeoutMs: null, expect: null }];
-  // The bench ignores the request's cwd/timeout for a case, so the tool's resolved cwd is NOT what runs:
-  // a case in a project other than the pinned one is refused before the bench sees it.
   assert.deepEqual(await s.test({ key: 'runTests', caseId: 'proj', cwd: { kind: 'scratch' }, timeoutMs: 120000, pinnedProjectKey: null }),
     { ok: false, errors: ['case "proj" runs in project "other-00000000", which is not the project pinned for this chat — pin it, or run the case\'s inputs without caseId'] });
   assert.equal((await s.test({ key: 'runTests', caseId: 'proj', cwd: { kind: 'scratch' }, timeoutMs: 120000, pinnedProjectKey: 'mine-00000000' })).ok, false);
@@ -208,7 +281,6 @@ test('test: caseId runs the CASE as saved — its folder must be scratch or the 
   assert.equal(calls.find((c) => c[0] === 'runBenchOnce')[1].caseId, 'proj', 'the case runs through the bench, so expect is evaluated there');
   assert.equal((await s.test({ key: 'runTests', caseId: 'here', cwd: { kind: 'scratch' }, timeoutMs: 120000 })).ok, true);
   assert.equal((await s.test({ key: 'runTests', caseId: 'mine', cwd: { kind: 'scratch' }, timeoutMs: 120000 })).ok, true, 'user-layer cases count too');
-  // The case's timeout (else the script's) replaces the tool's: past the ceiling it is refused, not run.
   assert.deepEqual(await s.test({ key: 'runTests', caseId: 'slow', cwd: { kind: 'scratch' }, timeoutMs: 120000 }),
     { ok: false, errors: ['case "slow" would run for up to 86400 s (its own or the script\'s timeoutMs) — test_script allows 600; lower that timeoutMs or run the case\'s inputs without caseId'] });
   rows.get('runTests').meta.timeoutMs = 601_000;
@@ -243,6 +315,22 @@ test('trimBenchResult caps the verdict, warnings, diffs, error tail, log tail an
       const small = trimBenchResult(BENCH_RESULT, []);
       assert.deepEqual(small.verdict, { summary: 'suite red', issues: [{ severity: 'major', title: '3 tests failed', detail: '', location: '' }], issueCount: 1 }, 'a small verdict is whole, no truncated flag');
     } },
+    { name: 'trimBenchResult: a secret is redacted before any cap cuts it', run: () => {
+      const TOKEN = 'ghp_A1b2C3d4E5f6G7h8I9j0K1l2';
+      const at = (n) => `${'x'.repeat(n - 11)} ${TOKEN}`;
+      const field = at(ASK_LIMITS.scriptResultFieldMaxChars);
+      const r = trimBenchResult({ ...BENCH_RESULT, summary: field, warnings: [field], verdict: { summary: field, issues: [{ severity: 'major', title: field, detail: field, location: field }] },
+        expect: { pass: false, diffs: [field] }, error: { message: field, tail: [field] }, outputs: { out: { type: 'md', text: at(ASK_LIMITS.scriptOutputMaxBytes) } } },
+      ['first', `${TOKEN} ${'y'.repeat(ASK_LIMITS.scriptLogMaxBytes - 10)}`]);
+      assert.doesNotMatch(JSON.stringify(r), /ghp_A|9j0K|K1l2/);
+      assert.equal(r.log.truncated, true);
+    } },
+    { name: 'trimBenchResult: a private key on the lines of the error tail is masked, also one the tail starts inside', run: () => {
+      const key = ['MIIEvQIBADANBgkq', 'hkiG9w0BAQEFAASC', '-----END PRIVATE KEY-----'];
+      const tailOf = (tail) => trimBenchResult({ ...BENCH_RESULT, error: { message: 'exit 1', tail } }, []).error.tail;
+      assert.deepEqual(tailOf(['a', '-----BEGIN PRIVATE KEY-----', ...key, 'b']), ['a', '<redacted>', '<redacted>', '<redacted>', '<redacted>', 'b']);
+      assert.deepEqual(tailOf([...key, 'b']), ['<redacted>', '<redacted>', '<redacted>', 'b']);
+    } },
     { name: 'trimBenchResult: 200 lines / 16 KiB of log tail, 16 KiB of output head, no host paths', run: () => {
       const lines = Array.from({ length: 260 }, (_, i) => `line ${i}`);
       const big = { ...BENCH_RESULT, outputs: { log: { type: 'md', path: '/tmp/x.md', bytes: 40000, text: 'A'.repeat(40000), truncated: false } } };
@@ -256,7 +344,6 @@ test('trimBenchResult caps the verdict, warnings, diffs, error tail, log tail an
       assert.equal(r.outputs.log.bytes, 40000, 'the real size is still reported');
       assert.equal('path' in r.outputs.log, false);
       for (const k of ['envelopePath', 'benchDir']) assert.equal(k in r, false, `${k} is this machine's business`);
-      // The byte cap on a multi-byte log never cuts inside a character.
       const wide = trimBenchResult(BENCH_RESULT, ['é'.repeat(9000)]);
       assert.ok(Buffer.byteLength(wide.log.text, 'utf8') <= ASK_LIMITS.scriptLogMaxBytes);
       assert.equal(wide.log.text.includes('�'), false);
@@ -264,8 +351,6 @@ test('trimBenchResult caps the verdict, warnings, diffs, error tail, log tail an
       assert.deepEqual(clean.outputs.pass, { type: 'void' });
       assert.deepEqual(clean.log, { text: 'one', lines: 1, truncated: false });
       assert.deepEqual(trimBenchResult(null, []).outputs, {});
-      // A case passes only when its run FINISHES: the engine's evaluateExpect is satisfied by { fired: [] }
-      // on a timeout, a stop or an execution error (probed: status 'timeout' beside expect.pass true).
       for (const status of ['timeout', 'stopped', 'error']) {
         const cut = trimBenchResult({ ...BENCH_RESULT, status, expect: { pass: true, diffs: [] } }, []);
         assert.equal(cut.expect.pass, false, `${status} cannot pass`);

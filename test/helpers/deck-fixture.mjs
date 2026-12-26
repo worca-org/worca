@@ -1,9 +1,3 @@
-// test/helpers/deck-fixture.mjs
-// The Presentation (Deck) workflow: 14 cards, 29 wires, six reviewers whose
-// blocking findings collect in one OR that loops back into Deck Builder — the
-// graph the 2026-10-10 wire-lanes study was measured on. Positions are the
-// hand-placed ones (48px gaps, OR under Deck Audit / Deck Review); autoLayout
-// gives the roomy one.
 import { portsFnFor } from '../../src/shared/graph/ports.mjs';
 
 const md = (id, x = {}) => ({ id, type: 'md', required: true, ...x });

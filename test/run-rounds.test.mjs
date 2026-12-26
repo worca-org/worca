@@ -1,4 +1,3 @@
-// test/shape-rounds.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -23,7 +22,7 @@ test('roundsOf lists each origin\'s rounds in order; roundOrigin is one hop', ()
 test('the round index never blocks a write: a non-JSON branch still saves and is skipped', async () => {
   const { getDb } = await import('../src/core/db.mjs');
   seedPipelineRow({ id: 'aaaa0009', status: 'done' });
-  getDb().prepare('UPDATE pipelines SET branch = ? WHERE id = ?').run('not json', 'aaaa0009');   // throws with an unguarded index
+  getDb().prepare('UPDATE pipelines SET branch = ? WHERE id = ?').run('not json', 'aaaa0009');
   assert.equal(roundOrigin('aaaa0009'), 'aaaa0009');
   assert.equal(roundsOf(['aaaa0009']).size, 0);
 });

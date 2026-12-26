@@ -1,6 +1,3 @@
-// test/team-metrics-timeline.test.mjs
-// Delivery timeline (pure): records → work items, item status from runs + pull requests, and
-// the per-window summary strip.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makeRecord } from './fixtures/team-metrics/records.mjs';
@@ -119,11 +116,11 @@ test('status without a PR: failed last attempt needs attention, stopped, closed,
 test('window summary: shipped in window, in review at the cut, attention, lead time, spend', () => {
   const sep = { startMs: at('2026-09-01T00:00:00Z'), endMs: at('2026-10-01T00:00:00Z'), now: NOW };
   const items = buildWorkItems([
-    rec({ id: 'm1', start: at('2026-09-02T10:00:00Z'), usd: 2 }),                // merged Sep 4
-    rec({ id: 'm2', start: at('2026-08-28T10:00:00Z'), usd: 4 }),                // merged Sep 2, started in Aug
-    rec({ id: 'o1', start: at('2026-09-24T09:00:00Z'), usd: 1 }),                // open, fresh
+    rec({ id: 'm1', start: at('2026-09-02T10:00:00Z'), usd: 2 }),
+    rec({ id: 'm2', start: at('2026-08-28T10:00:00Z'), usd: 4 }),
+    rec({ id: 'o1', start: at('2026-09-24T09:00:00Z'), usd: 1 }),
     rec({ id: 'x1', start: at('2026-09-18T09:00:00Z'), usd: 3, result: 'failed' }),
-    rec({ id: 'old', start: at('2026-07-01T09:00:00Z'), usd: 9 }),               // merged in July
+    rec({ id: 'old', start: at('2026-07-01T09:00:00Z'), usd: 9 }),
   ], {
     now: NOW,
     prs: {
@@ -142,11 +139,9 @@ test('window summary: shipped in window, in review at the cut, attention, lead t
   assert.equal(s.spendUsd, 6, 'runs started in September only');
   assert.equal(s.prKnown, true);
   assert.ok(!s.visible.some((i) => i.runs[0].id === 'old'));
-  // August: m2 was in review at the end of the month.
   const aug = summarizeWindow(items, { startMs: at('2026-08-01T00:00:00Z'), endMs: at('2026-09-01T00:00:00Z'), now: NOW });
   assert.deepEqual(aug.inReview.map((i) => i.runs[0].id), ['m2']);
   assert.equal(aug.shipped.length, 0);
-  // A future window has no "in review" yet.
   assert.equal(summarizeWindow(items, { startMs: at('2026-10-01T00:00:00Z'), endMs: at('2026-11-01T00:00:00Z'), now: NOW }).inReview.length, 0);
 });
 
@@ -182,11 +177,11 @@ test('PRs no run points at become work items outside Worca; attached ones do not
     now: NOW,
     prs: { r2: [merged(20, '2026-09-13T12:00:00Z', '2026-09-14T10:00:00Z')] },
     outside: [
-      ev(10, 'worca/by-branch'),                          // a run's branch → not outside
-      ev(20, 'renamed'),                                  // already attached by number → not outside
-      ev(30, 'hand-made', { title: 'Fix the docs' }),      // outside, merged
+      ev(10, 'worca/by-branch'),
+      ev(20, 'renamed'),
+      ev(30, 'hand-made', { title: 'Fix the docs' }),
       ev(31, 'still-open', { state: 'OPEN', mergedAt: null, createdAt: new Date(NOW - 3 * DAY).toISOString() }),
-      ev(32, 'no-date', { createdAt: null }),             // unusable: no start
+      ev(32, 'no-date', { createdAt: null }),
     ],
   });
   const outside = items.filter((i) => i.kind === 'pr');

@@ -1,12 +1,8 @@
-// test/design-sound-routes.test.mjs — Design sound (P2 Task B8, SPEC §5 "Design routes", §7 "Route refusals" and
-// "Gear errors"): a design's sound state, its files and the gear's ask, on a bare Express app. The files are an agent's
-// to write, so the file route serves only the names `soundTracks` lists, from a handle, never cached. `soundState()`
-// reads settings through HOME, so this file moves HOME and USERPROFILE itself; `useDesignEnv` owns WORCA_HOME.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import express from 'express';
 import { newDesign, useDesignEnv, waitUntil } from './helpers/design-fixture.mjs';
 import { createThread } from '../src/core/ask/store.mjs';
@@ -17,6 +13,7 @@ import { createDesignBuilds } from '../src/core/design/registry.mjs';
 import { registerDesignRoutes } from '../src/core/design/routes.mjs';
 import { makeSound } from '../src/core/design/sound.mjs';
 import { getDesign, updateDesign } from '../src/core/design/store.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const savedHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
@@ -42,12 +39,9 @@ after(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-/** `mock: true` keeps every spawn on the mock; nothing here starts a build. */
 const designBuilds = createDesignBuilds({ broadcast: () => {}, deps: { mock: true, staggerMs: 0, retryDelayMs: 0 } });
 registries.push(designBuilds);
 
-/** A bare app with these deps: `call(method, path, body)` -> `{status, json}`; `raw(path, headers)` -> status, headers
- *  and the body's bytes. */
 async function mkApp(deps) {
   const app = express();
   app.use(express.json());
@@ -71,8 +65,6 @@ async function mkApp(deps) {
   return { call, raw };
 }
 
-/** Part C's `soundCards`, stubbed: `ok` is what `available` answers, `next` what `openFromGear` resolves; both record
- *  their calls. */
 const soundCards = {
   ok: true,
   next: { cardId: 'c1' },
@@ -91,26 +83,21 @@ before(async () => {
 
 const ON_CALM = { on: true, voice: { id: 'mock-voice-1', name: 'Ana' }, music: { kind: 'calm' } };
 
-/** B3's first test's plan: three scenes, two with words. Its scenes have `parts: ['html']`, as `validatePlan` asks, so
- *  the route's `planOf` reads it. */
 const PLAN = {
   v: 1, kind: 'video', title: 'T', canvas: { w: 1920, h: 1080, fps: 60 }, notes: '',
   sections: [['open', 4, 'Meet worca. It plans.'], ['mid', 6], ['close', 3, 'Try it today.']].map(([id, duration, say]) => ({
     id, job: `the ${id} scene`, brief: `Show the ${id} scene.`, parts: ['html'], duration, ...(say === undefined ? {} : { say }),
   })),
 };
-/** P1's `speak`, stubbed: a silent clip as long as B3's first test's (or `ext` bytes that are never sniffed). */
 const speakAs = (ext) => async ({ text }) => {
   const s = { 'Meet worca. It plans.': 4.82, 'Try it today.': 2 }[text] ?? 2;
   const bytes = ext === 'wav' ? silentWav(s) : new Uint8Array([0xff, 0xfb, 0x90, 0x64, ...new Array(300).fill(7)]);
   return { bytes, ext, seconds: s, costUsd: voiceUsd(text.length), model: 'elevenlabs/eleven_multilingual_v2' };
 };
-/** P1's `compose`, stubbed: a silent track of the asked length. */
 async function compose({ seconds }) {
   return { bytes: silentWav(seconds), ext: 'wav', seconds, costUsd: musicUsd(seconds), model: 'elevenlabs/music_v2_5' };
 }
 
-/** A video design with B3's files in `work/`, made by `makeSound`, and a valid `work/plan.json` from its grown plan. */
 async function soundDesign({ ext = 'wav' } = {}) {
   const d = newDesign({ kind: 'video' });
   updateDesign(d.id, { sound: ON_CALM });
@@ -171,6 +158,7 @@ test('GET sound file: a listed file, whole and by one range, never cached', asyn
   const late = await raw(`/api/design/${made.id}/sound/files/voice-open.wav`, { range: `bytes=${bytes.length + 10}-` });
   assert.equal(late.status, 416);
   assert.equal(late.headers.get('content-range'), `bytes */${bytes.length}`);
+  assert.deepEqual(['content-type', 'cache-control', 'x-content-type-options'].map((n) => late.headers.get(n)), [null, 'no-store', 'nosniff']);
 
   const music = await raw(`/api/design/${made.id}/sound/files/music.wav`);
   assert.equal(music.status, 200);
@@ -208,6 +196,23 @@ test('GET sound file: a clip replaced by a link to another file is not served', 
   assert.equal((await raw(`/api/design/${linked.id}/sound/files/voice-close.wav`)).status, 200, 'the other clip still plays');
 });
 
+test('GET sound file: a listed clip swapped for a link before it is opened is not served', async () => {
+  const linked = await soundDesign();
+  const clip = linked.file('voice-open.wav');
+  const other = join(home, 'swapped-in.wav');
+  writeFileSync(other, silentWav(3));
+  let swapped = false;
+  const restore = patchFs('lstatSync', (orig) => (p, ...a) => {
+    const st = orig(p, ...a);
+    if (!swapped && basename(String(p)) === 'voice-open.wav') { swapped = true; unlinkSync(clip); symlinkSync(other, clip); }
+    return st;
+  });
+  try {
+    assert.deepEqual(await call('GET', `/api/design/${linked.id}/sound/files/voice-open.wav`), { status: 404, json: NO_FILE });
+  } finally { restore(); }
+  assert.equal(swapped, true);
+});
+
 test('GET sound file: two ranges are the whole file; a zero-byte listed file is empty, and any range of it is 416', async () => {
   const z = await soundDesign();
   const bytes = readFileSync(z.file('voice-open.wav'));
@@ -216,27 +221,26 @@ test('GET sound file: two ranges are the whole file; a zero-byte listed file is 
   assert.ok(multi.bytes.equals(bytes), 'the whole file, never the first range');
   assert.equal(multi.headers.get('content-range'), null);
   assert.equal(multi.headers.get('content-length'), String(bytes.length));
-  const items = await raw(`/api/design/${z.id}/sound/files/voice-open.wav`, { range: 'items=0-1' });   // a unit other than bytes
+  const items = await raw(`/api/design/${z.id}/sound/files/voice-open.wav`, { range: 'items=0-1' });
   assert.deepEqual([items.status, items.bytes.equals(bytes), items.headers.get('content-range')], [200, true, null]);
-  writeFileSync(z.file('voice-close.wav'), '');                                         // still listed: the listing reads no size
+  writeFileSync(z.file('voice-close.wav'), '');
   const empty = await raw(`/api/design/${z.id}/sound/files/voice-close.wav`);
   assert.equal(empty.status, 200);
   assert.equal(empty.bytes.length, 0);
   assert.equal(empty.headers.get('content-length'), '0');
-  for (const range of ['bytes=0-3', 'bytes=0-', 'bytes=-5', 'bytes']) {                  // 'bytes' is malformed: only the size-0 arm refuses it
+  for (const range of ['bytes=0-3', 'bytes=0-', 'bytes=-5', 'bytes']) {
     const r = await raw(`/api/design/${z.id}/sound/files/voice-close.wav`, { range });
     assert.equal(r.status, 416, range);
     assert.equal(r.headers.get('content-range'), 'bytes */0', range);
   }
 });
 
-/** The open file handles of this process: the server runs in it, so a handle the route leaks is counted here. */
 const openFds = () => readdirSync(process.platform === 'linux' ? '/proc/self/fd' : '/dev/fd').length;
 test('GET sound file: an aborted stream, a HEAD and a 416 each close their file handle', { skip: process.platform === 'win32' ? 'no fd listing' : false }, async () => {
   const z = await soundDesign();
-  writeFileSync(z.file('music.wav'), Buffer.alloc(32 << 20));                            // too big to be buffered before the abort
+  writeFileSync(z.file('music.wav'), Buffer.alloc(32 << 20));
   const port = servers[0].address().port;
-  for (const srv of servers) srv.closeAllConnections?.();                                // fetch's kept-alive sockets close first
+  for (const srv of servers) srv.closeAllConnections?.();
   let prev = -1;
   let same = 0;
   await waitUntil(() => { const n = openFds(); same = n === prev ? same + 1 : 0; prev = n; return same >= 4; });

@@ -1,10 +1,7 @@
-// test/ui-workspace-readiness-route.test.mjs — GET /api/workspaces/:id/readiness and POST /api/workspaces/:id/readiness-run:
-// the workspace's "Evaluate with AI" / "Set up with AI". Available only with the ai-readiness plugin's workflow installed,
-// a member with code and a non-mock server; refused while a scan, another workspace run or a member's project run is live.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { restoreStubEnv } from './helpers/stub-engine-env.mjs';   // FIRST: sets HOME + the stub engine before any bin is read
+import { restoreStubEnv } from './helpers/stub-engine-env.mjs';
 import { homedir } from 'node:os';
 import { getDb } from '../src/core/db.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
@@ -16,6 +13,7 @@ import { READINESS_SETUP_WORKFLOW_ID, READINESS_CHECK_WORKFLOW_ID, isLiveReadine
 const scratchHome = useTempHome(after);
 
 let srv, mod, base, prevMock, prevKill, dirA, dirB, dirC, wsId, ws2Id, projA;
+const runs = () => mod._testing.ctx.runs;
 const JSONH = { 'Content-Type': 'application/json' };
 const call = (method, p, body) => fetch(`${base}${p}`, { method, headers: JSONH, body: body === undefined ? undefined : JSON.stringify(body) });
 const files = { 'README.md': '# hi\n', 'src/index.js': 'export {};\n' };
@@ -35,7 +33,7 @@ before(async () => {
   wsId = (await createWorkspace({ name: 'Readiness ws', projectPaths: [dirA, dirB] })).id;
   dirC = templateRepo('wsrd-c', { branch: 'main', user: true, files });
   await call('POST', '/api/projects', { name: 'wsrd-c', path: dirC });
-  ws2Id = (await createWorkspace({ name: 'Readiness ws 2', projectPaths: [dirA, dirC] })).id;   // shares member A
+  ws2Id = (await createWorkspace({ name: 'Readiness ws 2', projectPaths: [dirA, dirC] })).id;
 });
 after(async () => {
   if (srv) await new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); });
@@ -51,23 +49,17 @@ const installFlow = (id, name) => writeGraphWorkflow({
   wires: [{ id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_plan', port: 'task' } }, { id: 'w2', from: { node: 'n_plan', port: 'plan' }, to: { node: 'n_end', port: 'result' } }],
 });
 const installBoth = async () => { await installFlow(READINESS_SETUP_WORKFLOW_ID, 'AI readiness setup'); await installFlow(READINESS_CHECK_WORKFLOW_ID, 'AI readiness check'); };
-// Stop what a test started and wait until each stop has really ended: a stopped run still writes its own row and
-// settles its entry after stopRun returns, and on a slow runner that came after the clear, so the next test's start
-// met the last test's run (409). Then forget the rows and drop the workspace and readiness entries.
-// Stop every run and wait until none is live in memory, then forget the rows and the readiness entries. A row can
-// outlive its run (a test forces one to 'running', or a stopped run writes its row after the DELETE on a slow
-// runner), so rows are deleted, not waited on, and the check repeats until nothing live is left.
-const liveRuns = () => [...mod.runs.values()].filter((r) => isLiveReadinessStatus(r.status)).map((r) => `run ${r.id} ${r.status}`);
+const liveRuns = () => [...runs().values()].filter((r) => isLiveReadinessStatus(r.status)).map((r) => `run ${r.id} ${r.status}`);
 const liveRows = () => getDb().prepare('SELECT id, status FROM pipelines').all().filter((p) => isLiveReadinessStatus(p.status)).map((p) => `row ${p.id} ${p.status}`);
 const clearRuns = async () => {
-  for (const r of [...mod.runs.values()]) { try { await mod.stopRun(r.id); } catch { /* already over */ } }
+  for (const r of [...runs().values()]) { try { await mod._testing.ctx.stopRun(r.id); } catch {} }
   const readinessFlows = new Set([READINESS_SETUP_WORKFLOW_ID, READINESS_CHECK_WORKFLOW_ID]);
   for (let i = 0; i < 600; i++) {
     if (!liveRuns().length) {
       await new Promise((r) => setTimeout(r, 100));
       getDb().prepare('DELETE FROM pipelines').run();
-      for (const [k, r] of [...mod.runs.entries()]) {
-        if (r.kind === 'workspace-run' || r.workspaceId || readinessFlows.has(r.orch && r.orch.workflowId)) mod.runs.delete(k);
+      for (const [k, r] of [...runs().entries()]) {
+        if (r.kind === 'workspace-run' || r.workspaceId || readinessFlows.has(r.orch && r.orch.workflowId)) runs().delete(k);
       }
       await new Promise((r) => setTimeout(r, 100));
       if (!liveRuns().length && !liveRows().length) return;
@@ -115,11 +107,11 @@ test('starts the workspace setup run', async () => {
 
 test('409 while a scan is live', async () => {
   await clearRuns(); await installBoth();
-  mod.runs.set('scan-x', { id: 'scan-x', kind: 'workspace-run', workspaceId: wsId, status: 'running' });
+  runs().set('scan-x', { id: 'scan-x', kind: 'workspace-run', workspaceId: wsId, status: 'running' });
   try {
     const r = await call('POST', `/api/workspaces/${wsId}/readiness-run`, { kind: 'check', mock: true });
     assert.equal(r.status, 409);
-  } finally { mod.runs.delete('scan-x'); }
+  } finally { runs().delete('scan-x'); }
   const ok = await call('POST', `/api/workspaces/${wsId}/readiness-run`, { kind: 'check', mock: true });
   assert.ok(ok.status === 200 || ok.status === 202, 'answers again once the scan is over');
 });
@@ -128,15 +120,13 @@ test('409 while a member\'s project setup run is live, and while the workspace\'
   await clearRuns(); await installBoth();
   const p = await call('POST', `/api/projects/${projA.key}/readiness-run`, { kind: 'setup', mock: true });
   assert.ok(p.status === 200 || p.status === 202, `${p.status} ${await p.clone().text()}`);
-  // Let the mock run end first: a run still finishing would write 'done' over the forced row below.
   for (let i = 0; i < 400 && liveRuns().length; i++) await new Promise((r) => setTimeout(r, 50));
   await new Promise((r) => setTimeout(r, 200));
   getDb().prepare("UPDATE pipelines SET status = 'running'").run();
   const g = await info();
   assert.ok(g.live, 'the member\'s live run shows as the workspace\'s live');
   for (const kind of ['check', 'setup']) assert.equal((await call('POST', `/api/workspaces/${wsId}/readiness-run`, { kind, mock: true })).status, 409, kind);
-  // The run ends: its row and its live entry (the guard reads both; a slow mock run may still be in the registry).
-  for (const r of [...mod.runs.values()]) { try { await mod.stopRun(r.id); } catch { /* already over */ } }
+  for (const r of [...runs().values()]) { try { await mod._testing.ctx.stopRun(r.id); } catch {} }
   await new Promise((r) => setTimeout(r, 100));
   getDb().prepare("UPDATE pipelines SET status = 'done'").run();
   const ok = await call('POST', `/api/workspaces/${wsId}/readiness-run`, { kind: 'check', mock: true });
@@ -160,7 +150,6 @@ test('a member\'s project readiness run is refused right after the workspace run
   await clearRuns();
 });
 
-// Back to back, nothing awaited between: the second start sees neither a row nor (maybe) a run entry yet. One wins, one is 409.
 const started = (r) => r.status === 200 || r.status === 202;
 const oneWins = async (a, b, label) => {
   const [x, y] = await Promise.all([a(), b()]);
@@ -196,9 +185,9 @@ test('two workspaces sharing a member, back to back: the second is 409', async (
 
 test('a project run just registered (no row yet) refuses a workspace start over that member', async () => {
   await clearRuns(); await installBoth();
-  mod.runs.set('proj-x', { id: 'proj-x', kind: 'run', projectDir: dirA, status: 'starting', orch: { workflowId: READINESS_CHECK_WORKFLOW_ID } });
+  runs().set('proj-x', { id: 'proj-x', kind: 'run', projectDir: dirA, status: 'starting', orch: { workflowId: READINESS_CHECK_WORKFLOW_ID } });
   try {
     assert.equal((await call('POST', `/api/workspaces/${wsId}/readiness-run`, { kind: 'setup', mock: true })).status, 409);
     assert.equal((await call('POST', `/api/projects/${projA.key}/readiness-run`, { kind: 'setup', mock: true })).status, 409);
-  } finally { mod.runs.delete('proj-x'); }
+  } finally { runs().delete('proj-x'); }
 });

@@ -1,5 +1,3 @@
-// test/run-harness-review-stop.test.mjs — a reviewer verdict carrying `stopped` ends the run `stopped`
-// (fresh run and resumed run), keeps the reason on the row and writes the audit line.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -7,31 +5,13 @@ import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { readPipelineForResume, readPipelineStateById } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { okClarifier, outsOf, pausingOnce } from './helpers/orchestrator-runners.mjs';
 
 useTempHome(after);
 
 const REASON = 'The base check failed; the plan says stop.';
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
-const okClarifier = async (ctx) => ({ outputs: outsOf(ctx), verdict: null, summary: '' });
 const stoppingWith = (reason) => async (ctx) => ({ outputs: outsOf(ctx), verdict: { issues: [], summary: '', stopped: { reason } }, summary: '' });
 const stoppingVerifier = stoppingWith(REASON);
-
-function pausingOnce(getOrch, seen) {
-  return async (ctx) => {
-    if (seen.paused) return { outputs: outsOf(ctx), verdict: null, summary: 'ok' };
-    seen.paused = true;
-    queueMicrotask(() => getOrch().pause());
-    return new Promise((_r, rej) => {
-      const onAbort = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
-      if (ctx.signal.aborted) onAbort();
-      else ctx.signal.addEventListener('abort', onAbort, { once: true });
-    });
-  };
-}
 
 function auditOf(id) {
   return getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ?').all(id).map((r) => r.text);
@@ -79,13 +59,13 @@ test('a resumed run whose verifier stops ends stopped through the resume twin', 
   let orch;
   orch = createOrchestrator({
     projectDir: dir, workflowId: 'wf_default', prompt: 'demo', auto: true, claude: { mock: true },
-    runners: { producer: pausingOnce(() => orch, seen), verifier: async (c) => ({ outputs: outsOf(c), verdict: { issues: [], summary: '' }, summary: '' }), clarifier: okClarifier },
+    runners: { producer: pausingOnce(() => orch, seen, { session: false }), verifier: async (c) => ({ outputs: outsOf(c), verdict: { issues: [], summary: '' }, summary: '' }), clarifier: okClarifier },
   });
   assert.equal((await orch.run()).status, 'paused');
   const saved = readPipelineForResume(orch.getState().id);
   const orch2 = createOrchestrator({
     projectDir: dir, workflowId: 'wf_default', auto: true, claude: { mock: true }, resume: saved,
-    runners: { producer: pausingOnce(() => orch2, seen), verifier: stoppingVerifier, clarifier: okClarifier },
+    runners: { producer: pausingOnce(() => orch2, seen, { session: false }), verifier: stoppingVerifier, clarifier: okClarifier },
   });
   const events = [];
   orch2.on('done', (e) => events.push(e));

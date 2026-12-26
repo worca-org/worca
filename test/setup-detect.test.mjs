@@ -1,6 +1,3 @@
-// test/setup-detect.test.mjs
-// GET /api/setup/detect (D18): src/core/setup/detect.mjs with injected probes (no network, no spawn),
-// onboarding's detectClaude (D21), and the route (agent refusal, the probes override).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -9,7 +6,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 
 const home = useTempHome(after);
 const REAL = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-process.env.HOME = home; process.env.USERPROFILE = home;      // settings.json lives under HOME, not WORCA_HOME
+process.env.HOME = home; process.env.USERPROFILE = home;
 
 const { detectSetup, DETECT_CHECKS, defaultProbes } = await import('../src/core/setup/detect.mjs');
 const { _testing: gitInfo } = await import('../src/core/git-info.mjs');
@@ -68,7 +65,6 @@ test('the gh check: not installed, installed and signed out, signed in', async (
     { id: 'gh', label: 'GitHub CLI', state: 'warn', line: 'GitHub CLI is installed but not signed in.', facts: { installed: true, signedIn: false } });
   assert.deepEqual(await at({ installed: true, signedIn: true }),
     { id: 'gh', label: 'GitHub CLI', state: 'ok', line: 'GitHub CLI is installed and signed in.', facts: { installed: true, signedIn: true } });
-  // The default probe: hasGh, then gh auth token only when installed; recheck re-runs gh --version (fresh: true).
   const calls = [];
   const answers = { version: true, token: false };
   gitInfo.setRunner(async (cmd, args) => { calls.push([cmd, ...args]); const ok = args[0] === '--version' ? answers.version : answers.token; return { ok, stdout: '', stderr: '', code: ok ? 0 : 1 }; });
@@ -109,11 +105,17 @@ test('AC-3.1: every check, a state and a line, under 3 s', async () => {
   const env = checks.find((c) => c.id === 'proxyEnv');
   assert.equal(env.state, 'ok');
   assert.equal(env.line, 'Your environment sends traffic through proxy.acme.example:8080.');
-  assert.doesNotMatch(JSON.stringify(env), /secret|jdoe/);           // never echo proxy credentials
+  assert.doesNotMatch(JSON.stringify(env), /secret|jdoe/);
   const h = checks.find((c) => c.id === 'harnesses');
   assert.equal(h.label, 'Engines');
   assert.equal(h.line, '1 of 2 engines are ready.');
   assert.deepEqual(h.facts.engines.map((e) => e.line), ['Ready.', 'Not signed in.']);
+});
+
+test('the proxy row offers the hosts of both no_proxy spellings, as the proxy itself honours them', async () => {
+  const { checks } = await detectSetup({ probes: { ...mockProbes,
+    sourceEnv: () => ({ HTTPS_PROXY: 'http://proxy.acme.example:8080', no_proxy: 'a.acme.example', NO_PROXY: 'b.acme.example, a.acme.example' }) } });
+  assert.equal(checks.find((c) => c.id === 'proxyEnv').facts.noProxy, 'a.acme.example,b.acme.example');
 });
 
 test('a hung probe becomes warn and never holds the answer', async () => {
@@ -171,7 +173,6 @@ test('a long engine reason is cut to 160 characters in its line; facts keep it w
   assert.equal(h.facts.engines[1].reason, reason);
 });
 
-// Table-driven: every check's other states, one row each.
 for (const [name, over, id, state, line] of [
   ['claude missing', { claude: fast({ ready: false, bin: null, hint: null }) }, 'claude', 'no', 'Claude Code was not found on this machine.'],
   ['claude signed out', { claude: fast({ ready: true, auth: 'signed-out' }) }, 'claude', 'no', CLAUDE_SIGNED_OUT_HINT],
@@ -182,10 +183,10 @@ for (const [name, over, id, state, line] of [
   ['git not-probed', { git: fast({ available: false, reason: 'not-probed' }) }, 'git', 'warn', "Git hasn't been checked yet."],
   ['no proxy env', { sourceEnv: () => ({}) }, 'proxyEnv', 'no', 'No proxy is set in your environment.'],
   ['scheme-less proxy env', { sourceEnv: () => ({ HTTPS_PROXY: 'jdoe:secret@proxy.acme.example:8080' }) }, 'proxyEnv', 'ok', 'Your environment sends traffic through proxy.acme.example:8080.'],
+  ['the only proxy is Worca\'s own egress sidecar', { processEnv: () => ({ WORCA_EGRESS_API_URL: 'http://egress:8787' }) }, 'proxyEnv', 'no', 'No proxy is set in your environment.'],
   ['direct ok', { direct: fast(true) }, 'direct', 'ok', 'api.anthropic.com answers directly.'],
   ['no engine ready', { engines: fast([{ name: 'claude', label: 'Claude Code', ready: false, reason: null }]) }, 'harnesses', 'no', 'No engine is ready on this machine.'],
   ['no ollama', { ollama: fast(null) }, 'ollama', 'no', 'No Ollama is running on port 11434.'],
-  // With the corporate proxy on, sourceEnv holds only the proxy variables; the key is read from the full env.
   ['api key set, proxy on', { processEnv: () => ({ ANTHROPIC_API_KEY: 'sk-ant-zzz' }) }, 'apiKey', 'ok', 'ANTHROPIC_API_KEY is set in your environment.'],
   ['api key only in sourceEnv', { sourceEnv: () => ({ ANTHROPIC_API_KEY: 'sk-ant-zzz' }) }, 'apiKey', 'no', 'ANTHROPIC_API_KEY is not set.'],
 ]) {
@@ -197,7 +198,6 @@ for (const [name, over, id, state, line] of [
   });
 }
 
-// ── the route ──
 let srv, base, testing;
 before(async () => {
   process.env.WORCA_MOCK = '1';
@@ -255,7 +255,7 @@ test('GET /api/setup/detect refuses an agent caller', async () => {
   try {
     const r = await fetch(`${base}/api/setup/detect`);
     assert.equal(r.status, 403);
-    assert.equal((await r.json()).code, 'AGENT_CALLER_BLOCKED');   // G1: the global gate answers before the route's own check
+    assert.equal((await r.json()).code, 'AGENT_CALLER_BLOCKED');
   } finally { delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME; }
 });
 
@@ -271,7 +271,6 @@ test('teamSetup: found, missing and refused, in plain words', async () => {
 });
 
 test('GET /api/setup/team and POST /api/setup/team/draft refuse an agent caller', async () => {
-  // The same switch as 'GET /api/setup/detect refuses an agent caller' above: agentMayBeCaller reads these two vars.
   process.env.WORCA_AGENT_USER = 'worca-agent';
   process.env.WORCA_AGENT_HOME = join(home, 'agent');
   try {
@@ -279,7 +278,7 @@ test('GET /api/setup/team and POST /api/setup/team/draft refuse an agent caller'
       ['/api/setup/team/draft', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }]]) {
       const r = await fetch(`${base}${url}`, opts);
       assert.equal(r.status, 403, url);
-      assert.equal((await r.json()).code, 'AGENT_CALLER_BLOCKED', url);   // G1: the global gate answers first
+      assert.equal((await r.json()).code, 'AGENT_CALLER_BLOCKED', url);
     }
   } finally { delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME; }
 });
@@ -287,7 +286,6 @@ test('GET /api/setup/team and POST /api/setup/team/draft refuse an agent caller'
 test('GET /api/setup/team answers { file, homes, savedKeys }; ?homes=1 answers { homes }; the draft carries no proxy or provider', async () => {
   const team = await (await fetch(`${base}/api/setup/team`)).json();
   assert.deepEqual(Object.keys(team).sort(), ['file', 'homes', 'savedKeys']);
-  // savedKeys: the shareable keys settings.json really holds, never a value and never networkProxy (webui-1).
   const { settingsFile } = await import('../src/core/settings.mjs');
   const fs = await import('node:fs');
   const file = settingsFile(); const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;

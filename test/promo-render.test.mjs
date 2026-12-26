@@ -1,8 +1,3 @@
-// test/promo-render.test.mjs
-// The `promoRender` card (promo video workflow, lane B3): the reviewed film becomes
-// video/promo-1080p60.mp4 + captions + YouTube metadata. Narrated films are mixed first and the
-// mix's voice check gates the export; a missing Chrome or ffmpeg is a blocking finding with the
-// install hint for the host OS. Offline: every kit tool is injected.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
@@ -34,7 +29,6 @@ const SILENT = {
 const NARRATED = { ...SILENT, narrated: true, music: true, sfx: true, voiceId: 'VoiceFemaleNarr01' };
 const PRODUCT = '# Acme\n\n> internal note\n\nAcme is a kanban board for small teams.\nIt keeps work moving.\n\n## Features\n\n- boards\n';
 
-/** A pipeline dir holding a finished film, the script and the product facts. */
 function fixture(timeline = SILENT, { film = true } = {}) {
   const p = tmp('worca-promo-render-');
   const promo = join(p, 'promo');
@@ -55,7 +49,6 @@ function fixture(timeline = SILENT, { film = true } = {}) {
   };
 }
 
-/** Every kit tool the card calls, recorded. `over` replaces any of them. */
 function stubTools(over = {}) {
   const calls = [];
   const rec = (name, fn) => (...a) => { calls.push({ name, args: a }); return fn(...a); };
@@ -82,7 +75,6 @@ function stubTools(over = {}) {
 }
 
 const read = (p) => readFileSync(p, 'utf8');
-/** What the kit mix leaves on disk. */
 function writeMix(promoDir) {
   mkdirSync(join(promoDir, 'audio'), { recursive: true });
   for (const ext of ['wav', 'mp3', 'm4a']) writeFileSync(join(promoDir, 'audio', `mix.${ext}`), 'audio');
@@ -145,8 +137,11 @@ test('a narrated film without SFX files mixes the voice and music only (no cues)
   assert.deepEqual(calls.find((c) => c.name === 'mixAudio').args[0].cues, []);
 });
 
-test('the mix voice check fails: blocking, naming the lines, and nothing is exported', async () => {
+test('the mix voice check fails: blocking, naming the lines, nothing is exported, and the video files of the run before are gone', async () => {
   const fx = fixture(NARRATED);
+  mkdirSync(join(fx.p, 'video'));
+  const before = ['promo-1080p60.mp4', 'promo.en.srt', 'youtube.md'].map((f) => join(fx.p, 'video', f));
+  for (const f of before) writeFileSync(f, 'the run before');
   let mixes = 0;
   const { tools, names } = stubTools({
     mixAudio: async ({ promoDir }) => (mixes += 1, {
@@ -162,7 +157,7 @@ test('the mix voice check fails: blocking, naming the lines, and nothing is expo
   assert.match(blocking[0].detail, /v02/);
   assert.doesNotMatch(blocking[0].detail, /v01/);
   assert.ok(!names().includes('exportFilm'));
-  assert.equal(existsSync(join(fx.p, 'video', 'promo-1080p60.mp4')), false);
+  assert.deepEqual(before.filter((f) => existsSync(f)), []);
   assert.match(read(fx.outputs.findings.path), /v02/);
   assert.equal(mixes, 2, 'one automatic retry with harder ducking before blocking');
   assert.match(read(fx.outputs.findings.path), /voice check FAILED on 1 of 2 line/);

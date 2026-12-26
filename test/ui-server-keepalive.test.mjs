@@ -1,5 +1,3 @@
-// The UI server keeps idle connections open for 65 s (Node's 5 s default drops a connection the browser is about to
-// reuse, so each page pays a fresh connect); headersTimeout stays above keepAliveTimeout.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

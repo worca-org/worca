@@ -1,9 +1,7 @@
-// test/ask-recovery-card.test.mjs — the recovery question card (ui/public/ask/recovery-card.mjs), moved out of
-// ui/public/shape/step-card.mjs (plan 08, slice 08-2): Retry beside one give-up button, the error and the network note.
-// Cases cut from test/ui-shape-step-card.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { clockTime } from '../src/shared/format.mjs';
 import { renderRecoveryCard, recoveryTitle } from '../ui/public/ask/recovery-card.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
@@ -55,7 +53,9 @@ test('the recovery card shows Abort when the options name abort, else Pause — 
 
 test('the recovery card keeps the network note', () => {
   const pq = recovery([{ id: 'retry' }, { id: 'pause' }]);
-  pq.recovery.network = { host: 'api.example.com', until: Date.now() + 60_000 };
+  const until = Date.now() + 26 * 3_600_000;
+  pq.recovery.network = { host: 'api.example.com', until };
   const { $ } = mount(renderRecoveryCard, pq);
   assert.match($('.recovery-network').textContent, /api\.example\.com is unreachable/);
+  assert.ok($('.recovery-network').textContent.includes(`(until ${clockTime(until, { now: Date.now() })})`), 'an end on another day names the day');
 });

@@ -1,19 +1,13 @@
-// ui/public/log-drawer.mjs — the step log drawer docked under a run's workflow graph
-// (plans/workflow-log-drawer-design.md). A card click opens one step's log here, so the graph
-// stays in view; another click retargets it; × or Esc closes it. The drawer owns its DOM, the
-// close keys, focus return and its height (dragged or arrow keys on the handle, kept per browser).
-// It knows nothing about runs: the caller fills `body` and sets the header.
 import { iconSvg } from './icons.mjs';
 
 export const HEIGHT_KEY = 'worca-cc.logDrawer.height';
 export const MIN_H = 120;
-export const MAX_FRACTION = 0.7;   // of the viewport
+export const MAX_FRACTION = 0.7;
 const KEY_STEP = 24;
 
 function readStore(storage, key) { try { return storage ? storage.getItem(key) : null; } catch { return null; } }
-function writeStore(storage, key, v) { try { if (storage) storage.setItem(key, v); } catch { /* private mode */ } }
+function writeStore(storage, key, v) { try { if (storage) storage.setItem(key, v); } catch {} }
 
-/** `h` clamped to [MIN_H, 70% of the viewport]; null for a value that is not a number. */
 export function clampHeight(h, viewport) {
   const n = Number(h);
   if (!Number.isFinite(n) || n <= 0) return null;
@@ -21,11 +15,6 @@ export function clampHeight(h, viewport) {
   return Math.round(Math.min(Math.max(n, MIN_H), max));
 }
 
-/**
- * @param {{doc: Document, win?: {innerHeight?: number}, storage?: object,
- *   onClose?: () => void, onOpenInLogs?: () => void, tools?: Element|null}} o
- *   `tools`: an optional head control (the run log's Summaries / Raw switch), placed before "Open in Logs".
- */
 export function createLogDrawer({ doc, win = {}, storage = null, onClose = null, onOpenInLogs = null, tools = null }) {
   const el = doc.createElement('section');
   el.className = 'wf-log-drawer';
@@ -76,7 +65,6 @@ export function createLogDrawer({ doc, win = {}, storage = null, onClose = null,
       setHeight(currentHeight() + (e.key === 'ArrowUp' ? KEY_STEP : -KEY_STEP), { persist: true });
     }
   });
-  // Dragging the top edge up makes the drawer taller.
   handle.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     const startY = e.clientY;
@@ -91,12 +79,11 @@ export function createLogDrawer({ doc, win = {}, storage = null, onClose = null,
     doc.addEventListener('pointerup', up);
   });
 
-  setHeight(readStore(storage, HEIGHT_KEY));   // nothing stored: style.css's default height
+  setHeight(readStore(storage, HEIGHT_KEY));
 
   return {
     el,
     body,
-    /** Show the drawer. `opener` gets focus back on close; `isLive` shows the live mark. */
     open({ label = '', isLive = false, opener = null } = {}) {
       title.textContent = label;
       live.hidden = !isLive;
@@ -104,8 +91,6 @@ export function createLogDrawer({ doc, win = {}, storage = null, onClose = null,
       el.hidden = false;
     },
     setLive(on) { live.hidden = !on; },
-    /** A line under the head (a session member's place, Task 59): an element, or null to remove it. Nothing is added
-     *  to the drawer until a caller hands one. */
     setSub(node) {
       const old = el.querySelector(':scope > .wf-log-sub');
       if (old === node) return;

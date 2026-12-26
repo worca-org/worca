@@ -1,5 +1,3 @@
-// test/ui-run-status-card.test.mjs — the one status block (ui/public/run-status-card.mjs, runs redesign slice 4): the
-// status text, the dot or symbol, the bars per state (D20), the model actions (D4), member rows and ship lines.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -40,13 +38,10 @@ test('statusText: head and detail split the line; text stays the one-line form',
     assert.deepEqual([t.head, t.detail], [head, detail], m.line);
   }
   assert.equal(statusText({ word: 'Ready', line: 'Ready to ship · not in dev yet' }).text, 'Ready to ship · not in dev yet');
-  // 08-7b: no head is held any more, so a line that is the word itself keeps its own first segment, `still` or not.
   assert.equal(statusText({ word: 'Paused', line: 'paused' }).head, 'paused');
   assert.equal(statusText({ word: 'Paused', line: 'paused', still: true }).head, 'paused');
 });
 
-// Run page restyle 09 (C4): the header state line's five children, built once by whichever painter reaches it first
-// (paintStateLine, or a chip painter), so a chip put in before the line's first paint survives it.
 const stagesOf = (label) => ({ mode: 'stages', label, fraction: 0.5, stages: [{ id: label.toLowerCase(), label, state: 'current', agents: [] }] });
 const PAUSED_LINE = { state: 'paused', dot: 'amber', word: 'Paused', line: 'Build · paused · cost limit', progress: stagesOf('Build') };
 
@@ -122,7 +117,6 @@ test('statusText and actions for rounds and a stopped Watch PR: the model\'s wor
   assert.deepEqual(btns.map((b) => [b.textContent, b.disabled]), [['View PR', false], ['Ask for changes', true]]);
   assert.ok(!btns[0].classList.contains('btn-primary'), 'View PR is navigation, never the primary (PR controls)');
   assert.equal(btns[1].title, "Ask for changes from the run's chat");
-  // D8: Ask for changes has a flow now (Shaper): with no host reason it is enabled.
   const open = doc.createElement('div');
   syncActions(open, stopped, { onAction: () => {} });
   assert.equal(open.querySelector('[data-model-action="ask-changes"]').disabled, false);
@@ -134,7 +128,7 @@ test('paintRunStatus: symbol states never paint a plain dot; bars follow D20', a
     const host = doc.createElement('div');
     const m = runModel(run, { now: NOW, timeZone: 'UTC' });
     paintRunStatus(host, m);
-    paintRunStatus(host, m);                                          // idempotent: no second dot
+    paintRunStatus(host, m);
     const dots = host.querySelectorAll('.status-dot');
     assert.equal(dots.length, 1);
     assert.equal(host.dataset.state, state);
@@ -167,7 +161,6 @@ test('paintRunStatus: live role rows under the status line, the Refine line, hid
   paintRunStatus(host, { ...base, roles: null });
   assert.equal(host.querySelector('.run-status-roles').hidden, true, 'roles:null hides the block');
   assert.equal(host.querySelectorAll('.run-status-roles').length, 1, 'made once');
-  // A group model reads its current member's roles.
   const gh = doc.createElement('div');
   const g = groupModel({ kind: 'feature', title: 'F', members: [{ status: 'running' }, { ticket: { status: 'scheduled', after: { index: 1 } } }] }, { now: NOW });
   paintRunStatus(gh, { ...g, current: { ...g.current, roles } });
@@ -226,8 +219,8 @@ test('syncActions: own buttons inside the host (the chat card footer) are kept a
 test('syncActions: pool hides unowned page buttons; covered actions make no button; disable re-enables', () => {
   const doc = dom();
   const slot = doc.createElement('span');
-  const pause = doc.createElement('button');                        // a stale "Pause" the painter left visible
-  const cta = doc.createElement('div');                             // the glance's PR call-to-action
+  const pause = doc.createElement('button');
+  const cta = doc.createElement('div');
   pause.hidden = false;
   syncActions(slot, { actions: ['ship', 'archive'] }, { pool: [pause], covered: { ship: cta } });
   assert.equal(pause.hidden, true, 'an unowned pool button is hidden');
@@ -240,6 +233,16 @@ test('syncActions: pool hides unowned page buttons; covered actions make no butt
   assert.equal(cta.dataset.modelAction, 'ship', 'a covered element is only re-tagged when passed again');
   syncActions(slot, { actions: ['resume', 'stop'] }, { pool: [pause] });
   assert.equal(slot.querySelector('[data-model-action="resume"]').disabled, false, 'the reason went, so did the disabled state');
+});
+
+test('syncActions: painting the same actions again keeps the focus on the button that has it', () => {
+  const doc = dom();
+  const host = doc.body.appendChild(doc.createElement('div'));
+  syncActions(host, { actions: ['answer', 'stop'] });
+  const answer = host.querySelector('[data-model-action="answer"]');
+  answer.focus();
+  syncActions(host, { actions: ['answer', 'stop'] });
+  assert.equal(doc.activeElement, answer);
 });
 
 test('pauseResumeOwn: the button stands for what it reads, never Pause for a parked run', () => {
@@ -268,7 +271,6 @@ test('a growing sequence (chat flow C15): the kind label counts the build runs a
 test('kindLabel for a chain', () => {
   const doc = dom();
   const done = { status: 'done', endReached: true };
-  // (groupModel's planning run left in plan 08, slice 08-7a: the rows are the members alone.)
   const model = groupModel({ kind: 'chain', title: 'Run tags',
     members: [done, { status: 'error' }, { ticket: { status: 'scheduled', after: { index: 2 } } }] }, { now: NOW });
   const row = { kind: 'chain', groupKind: 'chain', title: 'Run tags', model,
@@ -314,10 +316,8 @@ test('paintRunStatus: beside the stage bar a working run reads "Working · STEP"
   assert.equal(host.querySelector('.run-status-word').textContent, 'Working');
   assert.equal(host.dataset.line, m.line, 'the canonical line is unchanged');
   assert.ok(!host.dataset.text.includes(`${m.progress.label} ·`), 'the stage is said once, on the bar');
-  // statusText without a bar keeps the stage.
   assert.equal(statusText(m).line, m.line);
   assert.equal(statusText(m, { stageBar: true }).line, m.barLine);
-  // A model whose bar is hidden (prNeeds) or a non-working state never reads barLine.
   assert.equal(statusText({ ...m, barLine: null }, { stageBar: true }).line, m.line);
 });
 
@@ -332,17 +332,13 @@ test('slice 3: without `hold` (the chat card, the run page) a group between runs
   assert.equal(host.querySelector('.run-status-bar').hidden, true, 'no hold: the waiting group has no bar');
 });
 
-// ── Slice 7 (D7, D10): the reason links to the Ship card; a feature with no chat says "on this page" ─────────────
 const S7_HOLD = 'Needs your confirmation: R-ux-2';
 const S7_HREF = '#feature/feat_1/requirements/ship';
-/** A held group's model as groupModel's hold arm gave it (that arm left in plan 08, slice 08-7a): its ready model with the
- *  reason as its line, word "Needs you" on the amber dot, and no action. */
 const s7Held = () => {
   const done = { status: 'done', endReached: true };
   return { ...groupModel({ kind: 'chain', title: 'F', members: [done, done] }, { now: NOW }),
     word: 'Needs you', dot: 'amber', line: S7_HOLD, actions: [], hold: S7_HOLD };
 };
-/** The text of `node` without its hidden parts. */
 const s7Visible = (node) => { const c = node.cloneNode(true); c.querySelectorAll('[hidden]').forEach((x) => x.remove()); return c.textContent; };
 
 test('s7: with detailHref the status detail is one link, the word is hidden and nothing carries a title', () => {
@@ -377,7 +373,6 @@ test('s7: a paint without detailHref removes the link and leaves the DOM as a pl
   assert.equal(host.innerHTML, plain.innerHTML);
 });
 
-// 08-7b: no head is marked any more, so a step equal to the head is never dropped.
 const s7Model = (over = {}) => ({ state: 'working', word: 'Working', dot: 'peach', pulse: true, symbol: null, actions: [],
   line: 'Review · 2nd pass, fixing 1 issue', barLine: '2nd pass, fixing 1 issue', lineSaysState: false,
   progress: { mode: 'stages', stage: 'review', label: 'Review', fraction: 0.6, tone: 'blue', stages: [], fill: [1, 1, 0.4, 0] }, ...over });

@@ -1,6 +1,3 @@
-// test/ui-run-scope-line.test.mjs — E9 on the run page: every scope notice of a run folds into one list grouped by step,
-// the Details of the row that needs you (run-needs.mjs; run page restyle run 08: the old scope line is gone); a path in
-// another run's folder or another session's scratch is marked; a legacy warning string folds in.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -19,7 +16,6 @@ const MANIFEST = {
 };
 const notice = (nodeId, executionId, notable, extra = {}) => ({ nodeId, executionId, count: notable.length, expectedCount: 9, cross: false, notable, ...extra });
 const decorOf = (over) => decorFromState({ stepper: MANIFEST, status: 'running', steps: [], active: [], warnings: [], ...over }, { live: true, now: 0 });
-/** scopeDetails' fragment in a host, as the row that needs you shows it. */
 const detailsOf = (scope) => { const host = doc.createElement('div'); host.append(scopeDetails(doc, scope)); return host; };
 
 test('E9: the scope\'s Details list', async () => {

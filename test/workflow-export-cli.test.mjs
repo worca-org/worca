@@ -1,7 +1,6 @@
-// test/workflow-export-cli.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm } from 'node:fs/promises';
+import { appendFile, rm } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,7 +45,6 @@ test('workflow export --dry-run writes nothing and shows a plan', async () => {
   const r = await run(['workflow', 'export', 'wf_default', '--target', dest, '--dry-run']);
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /create\t.*SKILL\.md/);
-  // dry-run: nothing wrote
   const r2 = await run(['workflow', 'export', 'wf_default', '--target', dest, '--dry-run']);
   assert.doesNotMatch(r2.stdout, /wrote\t/);
 });
@@ -56,11 +54,20 @@ test('workflow export --on-conflict=overwrite writes the tree; re-export is all 
   const r = await run(['workflow', 'export', 'wf_default', '--target', dest, '--on-conflict=overwrite']);
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /wrote\t.*SKILL\.md/);
-  // Idempotent re-export: everything is no-op (plan) and nothing new is written.
   const r2 = await run(['workflow', 'export', 'wf_default', '--target', dest, '--on-conflict=overwrite']);
   assert.equal(r2.code, 0, r2.stderr);
   assert.match(r2.stdout, /no-op\t.*SKILL\.md/);
   assert.doesNotMatch(r2.stdout, /wrote\t/);
+});
+
+test('workflow export that skips an edited SKILL.md exits 1: the skill on disk may not run', async () => {
+  const dest = await freshDir('worca-cc-wfx-skip-');
+  const first = await run(['workflow', 'export', 'wf_default', '--target', dest]);
+  assert.equal(first.code, 0, first.stderr);
+  await appendFile(/^wrote\t(.*SKILL\.md)$/m.exec(first.stdout)[1], '\nedited by hand\n');
+  const r = await run(['workflow', 'export', 'wf_default', '--target', dest, '--on-conflict=skip']);
+  assert.equal(r.code, 1, r.stderr);
+  assert.match(r.stdout, /skip\t.*SKILL\.md[\s\S]*1 conflict\(s\) left unresolved/);
 });
 
 test('invalid --on-conflict is a usage error (exit 2)', async () => {

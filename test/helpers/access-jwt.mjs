@@ -1,7 +1,3 @@
-// test/helpers/access-jwt.mjs
-// A local stand-in for Cloudflare Access: an RSA key pair, its JWKS as the
-// certs endpoint would serve it, and a signer for Cf-Access-Jwt-Assertion
-// tokens. No network: `certsFetch` is a fetchImpl for createAccessVerifier.
 import { generateKeyPairSync, sign } from 'node:crypto';
 
 export const TEAM = 'acme.cloudflareaccess.com';
@@ -16,7 +12,6 @@ export function makeAccessKey(kid = 'kid-1') {
 
 const b64 = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
 
-/** Sign a token; `claims` override the valid defaults, `header` overrides alg/kid. */
 export function signAccessJwt(key, claims = {}, header = {}) {
   const now = Math.floor(Date.now() / 1000);
   const h = b64({ alg: 'RS256', kid: key.kid, typ: 'JWT', ...header });
@@ -28,7 +23,6 @@ export function signAccessJwt(key, claims = {}, header = {}) {
   return `${h}.${p}.${sig}`;
 }
 
-/** fetchImpl serving `keysRef.keys` (mutable, for rotation) and counting calls. */
 export function certsFetch(keysRef) {
   const f = async (url) => {
     f.calls += 1;

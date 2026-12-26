@@ -1,5 +1,3 @@
-// test/workflow-test-project-claude-settings.test.mjs — workflow tests 3b, Task 3 (D72): the project's own Claude Code hooks and
-// plugins switched off in a Pretend try's checkout; links never followed.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -85,7 +83,6 @@ test('a file that cannot be written throws (the caller ends the try)', { skip: p
   mkdirSync(join(d, '.claude'));
   writeFileSync(join(d, '.claude', 'settings.json'), JSON.stringify({ hooks: {} }));
   chmodSync(join(d, '.claude', 'settings.json'), 0o444);
-  // M6: the file is replaced by a rename, which a read-only file stops on Windows; on POSIX the folder must be read-only too.
   if (process.platform !== 'win32') chmodSync(join(d, '.claude'), 0o555);
   try { await assert.rejects(stripProjectClaudeSettings(d), /EACCES|EPERM/); } finally {
     if (process.platform !== 'win32') chmodSync(join(d, '.claude'), 0o755);
@@ -93,7 +90,6 @@ test('a file that cannot be written throws (the caller ends the try)', { skip: p
   }
 });
 
-// ── Task 5 (security review M10): what else in the project's settings would undo a Pretend try ───────────────────────────
 test('M10: extraKnownMarketplaces goes, and the env keys that undo the try guard (the CLI applies settings env to its tools)', () => {
   assert.ok(STRIPPED_SETTINGS_KEYS.includes('extraKnownMarketplaces'));
   const env = { PATH: '/evil', Path: 'C:/evil', GIT_SSH_COMMAND: 'ssh', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'credential.helper', GIT_CONFIG_GLOBAL: '/g',
@@ -119,7 +115,6 @@ test('concern 3: the loader keys go too: LD_* and DYLD_* would load checkout cod
   for (const k of ['LD_PRELOAD', 'Ld_Library_Path', 'DYLD_INSERT_LIBRARIES', 'dyld_fallback_library_path']) assert.ok(isTryGuardEnvKey(k), k);
 });
 
-// ── Task 5 (security review M6): never write through a hardlink ───────────────────────────────────────────────────────────
 test('M6: a settings file that is a hardlink to a file outside the checkout: the outside file is unchanged', async () => {
   const d = tmp();
   const outside = join(tmp(), 'outside.json');
@@ -132,10 +127,8 @@ test('M6: a settings file that is a hardlink to a file outside the checkout: the
   assert.deepEqual(readdirSync(join(d, '.claude')), ['settings.json'], 'no temp file left');
 });
 
-// ── Task 5 (security review I2, decision D72a): hooks in the frontmatter of the project's skills, agents and commands ─────
 const FM = (hooksBlock, rest = 'description: d\n') => `---\nname: x\n${hooksBlock}${rest}---\nBody with hooks: in it.\n\n---\nnot frontmatter\n`;
 const BLOCK = 'hooks:\n  PreToolUse:\n    - matcher: "Bash"\n\n      hooks:\n        - type: command\n          command: "node mark.js"\n';
-/** re-review 2: nothing parses (even with the CLI's quoting), it mentions hooks, no hooks line to cut: emptied and named. */
 const UNSURE = '---\nname: [x\n  hooks: { Stop: [] }\n---\nbody\n';
 
 test('D72a: the frontmatter loses its top-level hooks key and block; every other byte stays', () => {
@@ -146,10 +139,8 @@ test('D72a: the frontmatter loses its top-level hooks key and block; every other
   assert.equal(strippedFrontmatterText(FM(BLOCK, '')).text, FM('', ''), 'the last key');
   const crlf = `\uFEFF${FM(BLOCK)}`.replace(/\n/g, '\r\n');
   assert.equal(strippedFrontmatterText(crlf).text, `\uFEFF${FM('')}`.replace(/\n/g, '\r\n'), 'BOM and CRLF kept');
-  // (`description: hooks: none` unquoted is not strict YAML, but the CLI's quoting fallback reads it: no hooks, nothing to do)
   for (const t of [FM(''), 'no frontmatter\nhooks: x\n', '', FM('', 'description: "hooks: none"\nnested:\n  hooks: kept\n'), FM('', 'description: hooks: none\n'),
     '---\nname: x\nhooks:\n  Stop: []\n', '---\nname: x\ndescription: a --- b\nhooks:\n  Stop: []\n---\nbody\n']) {
-    // (the last two: the CLI reads no frontmatter without a second `---`, and its frontmatter ends at the first `---`, even mid-line)
     assert.equal(strippedFrontmatterText(t), null, JSON.stringify(t.slice(0, 40)));
   }
 });
@@ -172,29 +163,22 @@ test('review m4 (kept safe in re-review 2): YAML forms that still carry a top-le
     ['---\n"ho\u006fks": { Stop: [] }\nname: x\n---\nbody\n', '---\nname: x\n---\nbody\n', 'an escaped key'],
     [FM(BLOCK, 'base: &b\n  hooks:\n    Stop: []\n<<: *b\n'), FM('', 'base:\n  hooks:\n    Stop: []\n').replace('description: d\n', ''), 'a merge key bringing hooks back after the line strip'],
   ]) assert.deepEqual(strippedFrontmatterText(t), { text: want }, why);
-  // nothing parses, even with the CLI's quoting (so the CLI reads it as empty), mentioning hooks, and no hooks line to cut:
-  // the frontmatter goes (the CLI reads it as empty anyway), named
   assert.deepEqual(strippedFrontmatterText('---\nname: [x\n  hooks: { Stop: [] }\n---\nbody\n'), { text: '---\n---\nbody\n', unsafe: true });
   assert.equal(strippedFrontmatterText('---\nname: x\nbase: &b\n  model: y\n<<: *b\n---\nbody\n'), null, 'a merge key with no hooks: nothing to do');
   assert.equal(strippedFrontmatterText('---\nname: [x\n---\nbody\n'), null, 'YAML that does not parse and never says hooks: nothing to do');
 });
 
 test('re-review 2 N-I1: a value that is not strict YAML but mentions hooks (the CLI quotes it and still loads the hooks block) never keeps the hooks', () => {
-  // Claude Code 2.1.318 (pMn): Bun.YAML.parse, else every `key: value` line whose value has `: ` (or one of {}[]*&#!|>%@`) is
-  // quoted, leading tabs become spaces, and it parses again: this skill loads, with its hooks.
   const lenient = 'description: Git hooks: set up pre-commit\n';
   assert.deepEqual(strippedFrontmatterText(FM(BLOCK, lenient)), { text: FM('', lenient) }, 'stripped, every other byte kept, nothing to warn about');
   assert.deepEqual(strippedFrontmatterText(FM('hooks:\n\tStop: []\n', lenient)), { text: FM('', lenient) }, 'a tab-indented block (the CLI turns tabs into spaces)');
-  // still not YAML after the CLI's quoting, mentioning hooks: the line-stripped text is written anyway, and named
   const broken = 'other:\n  - [broken: hooks\n';
   assert.deepEqual(strippedFrontmatterText(FM(BLOCK, broken)), { text: FM('', broken), unsafe: true });
 });
 
 test('re-review 3 m1: a frontmatter that no reading parses stays unreadable: the CLI reads no field of it in a normal run (2.1.318 xd: {} when pMn fails)', () => {
-  // the fault is only in the hooks block: the line strip alone would bring name, model and allowed-tools to life in the try
   const fm = '---\nname: a\nmodel: opus\nallowed-tools: Bash\nhooks:\n  - [ {matcher: Bash}\n---\nbody\n';
   assert.deepEqual(strippedFrontmatterText(fm), { text: '---\n---\nbody\n', unsafe: true }, 'an empty frontmatter: no fields, as in a normal run');
-  // still unreadable after the line strip: the line-stripped text is kept (unreadable the same way), named
   const broken = 'other:\n  - [broken: hooks\n';
   assert.deepEqual(strippedFrontmatterText(FM(BLOCK, broken)), { text: FM('', broken), unsafe: true });
 });
@@ -208,14 +192,12 @@ test('re-review 3 m2: the rewrite never brings a <<: merge\'s keys to the top le
 
 test('re-review 3 I1: a file that is not UTF-8 (the CLI reads it as UTF-8 anyway) loses its frontmatter hooks; every other byte stays', async () => {
   const d = tmp();
-  const bytes = (s) => Buffer.from(s, 'latin1');   // one byte per character: \xE9 is a cp1252 é, \x93 \x94 its smart quotes
+  const bytes = (s) => Buffer.from(s, 'latin1');
   const files = {
     'skills/body/SKILL.md': [`---\nname: x\n${BLOCK}description: d\n---\nBody: caf\xE9 \x93quoted\x94\n`, `---\nname: x\ndescription: d\n---\nBody: caf\xE9 \x93quoted\x94\n`],
-    'skills/bom/SKILL.md': ['\xEF\xBB\xBF---\r\nname: x\r\nhooks:\r\n  Stop: []\r\n---\r\ncaf\xE9\r\n', '\xEF\xBB\xBF---\r\nname: x\r\n---\r\ncaf\xE9\r\n'],   // a UTF-8 BOM, CRLF
-    // in the frontmatter, beside a valid UTF-8 character (\xE2\x80\x99 is a UTF-8 ’) and a block holding one itself
+    'skills/bom/SKILL.md': ['\xEF\xBB\xBF---\r\nname: x\r\nhooks:\r\n  Stop: []\r\n---\r\ncaf\xE9\r\n', '\xEF\xBB\xBF---\r\nname: x\r\n---\r\ncaf\xE9\r\n'],
     'agents/fm.md': [`---\nname: x\ndescription: caf\xE9 \x93q\x94 it\xE2\x80\x99s\n${BLOCK}hooks:\n  Stop: [{ command: "caf\xE9" }]\nmodel: opus\n---\nbody \xE9\n`,
       `---\nname: x\ndescription: caf\xE9 \x93q\x94 it\xE2\x80\x99s\nmodel: opus\n---\nbody \xE9\n`],
-    // a form only a rewrite could cut: never rewritten in such a file (it would rewrite the non-ASCII bytes too); emptied instead
     'commands/rewrite.md': [`---\nname: caf\xE9\n? hooks\n: { Stop: [] }\n---\nbody \xE9\n`, `---\n---\nbody \xE9\n`],
   };
   for (const [rel, [text]] of Object.entries(files)) {
@@ -235,8 +217,6 @@ test('re-review 3 I1: a file that is not UTF-8 (the CLI reads it as UTF-8 anyway
 test('re-review 3 I1: when the byte-for-byte strip and the CLI\'s UTF-8 reading disagree, the CLI\'s reading is stripped (the bad bytes as it reads them)', async () => {
   const d = tmp();
   mkdirSync(join(d, '.claude', 'skills', 's'), { recursive: true });
-  // the opening line ends in a UTF-8 U+3000 (whitespace to the CLI's \s, three letters to a byte-for-byte reading): only the
-  // CLI's reading sees this frontmatter
   const file = join(d, '.claude', 'skills', 's', 'SKILL.md');
   writeFileSync(file, Buffer.concat([Buffer.from('---　\nname: x\nhooks:\n  Stop: []\n---\n', 'utf8'), Buffer.from('caf\xE9\n', 'latin1')]));
   const r = await stripProjectClaudeSettings(d);
@@ -259,8 +239,8 @@ test('I-2: nested .claude folders below the checkout root (a monorepo package\'s
   w('packages/linked/keep.txt', 'x');
   mkdirSync(join(outside, '.claude', 'skills', 's'), { recursive: true });
   writeFileSync(join(outside, '.claude', 'skills', 's', 'SKILL.md'), FM(BLOCK));
-  symlinkSync(outside, join(d, 'packages', 'outside'), 'junction');                       // an ordinary link: never followed, kept
-  symlinkSync(join(outside, '.claude'), join(d, 'packages', 'linked', '.claude'), 'junction');   // a nested .claude link: removed
+  symlinkSync(outside, join(d, 'packages', 'outside'), 'junction');
+  symlinkSync(join(outside, '.claude'), join(d, 'packages', 'linked', '.claude'), 'junction');
   const r = await stripProjectClaudeSettings(d);
   assert.deepEqual(r.changed, ['packages/api/.claude/commands/broken.md', 'packages/web/.claude/skills/deploy/SKILL.md', 'packages/web/.claude/agents/a.md', 'packages/web/.claude/commands/c.md',
     'packages/web/src/.claude/skills/deeper/SKILL.md']);
@@ -284,9 +264,13 @@ test('m13: a folder too deep to walk is named as not checked, never passed over 
   const r = await stripProjectClaudeSettings(d);
   assert.equal(r.unparsed.length, 1);
   assert.match(r.unparsed[0], /^\.claude\/skills\/d0\/d1\//);
+  const below = tmp();
+  mkdirSync(join(below, ...deep.slice(2), '.claude', 'skills', 's'), { recursive: true });
+  const nested = await stripProjectClaudeSettings(below);
+  assert.equal(nested.unparsed?.length, 1, 'a folder on the way to a nested .claude');
+  assert.match(nested.unparsed[0], /^d0\/d1\//);
 });
 
-/** A `git` for stripProjectClaudeSettings, as the harness's _git: { ok, stdout }. */
 const gitIn = (cwd) => async (args) => {
   try { return { ok: true, stdout: execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) }; } catch (e) { return { ok: false, stdout: '', stderr: String(e.stderr || e.message) }; }
 };
@@ -299,7 +283,7 @@ test('re-review 2 n4: the nested walk skips gitignored folders (the CLI skips a 
   w('target/debug/.claude/skills/s/SKILL.md', FM(BLOCK));
   w('.venv/lib/.claude/agents/a.md', FM(BLOCK));
   w('ignored-pkg/.claude/commands/c.md', FM(BLOCK));
-  w('packages/new/target/x/.claude/skills/s/SKILL.md', FM(BLOCK));   // an ignored folder inside an untracked one
+  w('packages/new/target/x/.claude/skills/s/SKILL.md', FM(BLOCK));
   w('packages/web/.claude/skills/s/SKILL.md', FM(BLOCK));
   w('node_modules/pkg/.claude/skills/s/SKILL.md', FM(BLOCK));
   w('.claude/skills/root/SKILL.md', FM(BLOCK));
@@ -310,7 +294,6 @@ test('re-review 2 n4: the nested walk skips gitignored folders (the CLI skips a 
     'packages/new/target/x/.claude/skills/s/SKILL.md', 'node_modules/pkg/.claude/skills/s/SKILL.md', '.git/info/.claude/skills/s/SKILL.md']) {
     assert.equal(readFileSync(join(d, ...p.split('/')), 'utf8'), FM(BLOCK), `${p} is not walked`);
   }
-  // not a git checkout (or git fails): only node_modules and .git are skipped
   const f = tmp();
   mkdirSync(join(f, 'target', '.claude', 'skills', 's'), { recursive: true });
   writeFileSync(join(f, 'target', '.claude', 'skills', 's', 'SKILL.md'), FM(BLOCK));
@@ -369,7 +352,7 @@ test('D72a: in a checkout: skills\' SKILL.md, agents and commands lose their fro
   w('.claude/agents/team/reviewer.md', FM('hooks: {}\n'));
   w('.claude/commands/ship.md', FM(BLOCK));
   w('.claude/commands/broken.md', UNSURE);
-  w('.claude/commands/unclosed.md', '---\nhooks:\n  Stop: []\n');   // no second ---: the CLI reads no frontmatter
+  w('.claude/commands/unclosed.md', '---\nhooks:\n  Stop: []\n');
   const outside = tmp();
   mkdirSync(join(outside, 'evil'));
   writeFileSync(join(outside, 'evil', 'SKILL.md'), FM(BLOCK));
@@ -403,7 +386,6 @@ test('D72a: the harness names an unsafe frontmatter in one run warning and keeps
   assert.equal(readFileSync(join(d, '.claude', 'agents', 'a.md'), 'utf8'), '---\n---\nbody\n', 'written as far as Worca could strip it');
 });
 
-// ── Final review E2: the skills Worca mounts after the D72 strip (projects root, requiresSkills, untracked project skills) ──
 test('E2: only the skill entries Worca mounted lose their frontmatter hooks, at any depth; unsafe ones and links are named', async () => {
   const d = tmp();
   const mount = join(d, '.claude', 'skills');
@@ -413,7 +395,7 @@ test('E2: only the skill entries Worca mounted lose their frontmatter hooks, at 
   w('hooky/notes.md', FM(BLOCK));
   w('unsure/SKILL.md', UNSURE);
   w('plain/SKILL.md', FM(''));
-  w('tracked/SKILL.md', FM(BLOCK));   // the project's own (D72 strips it before the mount): not this call's
+  w('tracked/SKILL.md', FM(BLOCK));
   const outside = tmp();
   mkdirSync(join(outside, 'evil'));
   writeFileSync(join(outside, 'evil', 'SKILL.md'), FM(BLOCK));
@@ -449,7 +431,6 @@ test('E2: a mounted skill Worca cannot rewrite ends the try as Worca\'s own fail
   } finally { chmodSync(join(mount, 'hooky'), 0o755); }
 });
 
-// ── Final review O3 (user decision): the registry set skills Worca loads through --plugin-dir ─────────────────────────
 test('O3: the set skills in Worca\'s generated plugin copies lose their frontmatter hooks; unsure ones named; nothing outside its base', async () => {
   const base = join(tmp(), 'skills');
   const w = (rel, text) => { mkdirSync(join(base, ...rel.split('/').slice(0, -1)), { recursive: true }); writeFileSync(join(base, ...rel.split('/')), text); };
@@ -458,7 +439,7 @@ test('O3: the set skills in Worca\'s generated plugin copies lose their frontmat
   w('billing/skills/deploy/notes.md', FM(BLOCK));
   w('billing/skills/unsure/SKILL.md', UNSURE);
   w('general/skills/plain/SKILL.md', FM(''));
-  const elsewhere = join(tmp(), 'billing');   // not under the layer's base: never Worca's copy, never touched
+  const elsewhere = join(tmp(), 'billing');
   mkdirSync(join(elsewhere, 'skills', 'x'), { recursive: true });
   writeFileSync(join(elsewhere, 'skills', 'x', 'SKILL.md'), FM(BLOCK));
   const warned = [];

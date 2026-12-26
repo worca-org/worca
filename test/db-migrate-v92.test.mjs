@@ -1,24 +1,15 @@
-// test/db-migrate-v92.test.mjs — Design (SPEC C-9): designs, design_builds, design_agents, design_cost_ledger.
-// First written as v87, then v89: dev's PR-when-done #1156 took 87 and Requirements A6.1 took 88; then dev's 9c, chat labels
-// and cost cap took 89 to 91, so Design is v92.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { FRESH, cols, shape, version } from './helpers/db-shape.mjs';
 
 const TABLES = ['designs', 'design_builds', 'design_agents', 'design_cost_ledger'];
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-const version = (db) => db.prepare('PRAGMA user_version').get().user_version;
 const indexes = (db) => db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all().map((r) => r.name);
 const fresh = () => { const db = new DatabaseSync(':memory:'); migrate(db); return db; };
 
-test('a fresh DB has the C-9 tables and indexes', () => {
+test('a fresh DB has the C-9 indexes', () => {
   const db = fresh();
-  assert.ok(SCHEMA_VERSION >= 92);
-  assert.deepEqual(cols(db, 'designs'), ['id', 'title', 'kind', 'fast', 'project_key', 'thread_id', 'engine', 'status', 'current_build', 'version', 'created_by', 'created_at', 'updated_at', 'models_json', 'pictures', 'sound_json', 'origin_thread_id']);
-  assert.deepEqual(cols(db, 'design_builds'), ['id', 'design_id', 'round', 'kind', 'status', 'brief', 'fast', 'reason', 'sections_json', 'agents_total', 'layers', 'cost_usd', 'started_at', 'ended_at', 'created_by']);
-  assert.deepEqual(cols(db, 'design_agents'), ['id', 'build_id', 'role', 'section_id', 'job', 'engine', 'model', 'effort', 'session_id', 'status', 'cost_usd', 'cost_known', 'tokens', 'asks', 'started_at', 'ended_at', 'error']);
-  assert.deepEqual(cols(db, 'design_cost_ledger'), ['id', 'design_id', 'build_id', 'agent_id', 'amount_usd', 'model', 'ts']);
   for (const i of ['designs_updated', 'design_builds_design', 'design_agents_build', 'design_cost_ledger_ts']) assert.ok(indexes(db).includes(i), i);
 });
 
@@ -28,7 +19,7 @@ test('a v91 DB (dev\'s: no Design table at all) gains them, keeps its rows and i
   db.prepare("INSERT INTO store_meta (key, kind, data) VALUES ('k', 'setting', '1')").run();
   migrate(db);
   assert.equal(version(db), SCHEMA_VERSION);
-  for (const t of [...TABLES, 'design_pictures']) assert.ok(cols(db, t).length, t);
+  assert.deepEqual(shape(db), FRESH);
   for (const c of ['models_json', 'pictures', 'sound_json']) assert.ok(cols(db, 'designs').includes(c), c);
   assert.equal(db.prepare("SELECT data FROM store_meta WHERE key = 'k'").get().data, '1');
 });

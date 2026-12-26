@@ -1,4 +1,3 @@
-// test/wsmap-folder-members.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,7 +16,6 @@ const created = [];
 after(() => { for (const d of created) rmSync(d, { recursive: true, force: true }); });
 
 test('a Folder member is listed by walking, never through an enclosing repository', async () => {
-  // A copy that sits inside some other repository which ignores it (worca home inside a dotfiles repo).
   const outer = templateRepo('wsmapf', { branch: 'main', user: true, files: { '.gitignore': 'copy/\n' } });
   created.push(outer);
   spawnSync('git', ['-C', outer, 'remote', 'add', 'origin', 'https://github.com/acme/dotfiles.git']);
@@ -26,10 +24,8 @@ test('a Folder member is listed by walking, never through an enclosing repositor
   mkdirSync(join(copy, 'src'), { recursive: true });
   mkdirSync(join(copy, 'graphify-out'));
   writeFileSync(join(copy, 'package.json'), '{"name":"notes-app"}\n');
-  // A relative submodule URL: the git-submodules detector would ask git for this member's origin.
   writeFileSync(join(copy, '.gitmodules'), '[submodule "lib"]\n\tpath = lib\n\turl = ../lib.git\n');
   writeFileSync(join(copy, 'src', 'index.js'), "export {};\nexport const w = '/invoices/' + 1;\n");
-  // A graph copied along with the folder, stamped with the enclosing repository's HEAD.
   writeFileSync(join(copy, 'graphify-out', 'graph.json'), JSON.stringify({ nodes: [], links: [], built_at_commit: outerHead }));
   const api = tmpDir('worca-wsmapf-api-');
   created.push(api);
@@ -41,7 +37,6 @@ test('a Folder member is listed by walking, never through an enclosing repositor
       assert.deepEqual((await listMemberFiles(copy)).files, [], 'today\'s git listing honours the outer ignore rule');
     } },
     { name: 'extractWorkspace: a Folder member gets no git-remote alias and no graph head', run: async () => {
-      // Every git spawn of the extraction writes to GIT_TRACE: a Folder member's extraction makes none.
       const trace = join(tmpDir('worca-wsmapf-trace-'), 'git.log');
       created.push(dirname(trace));
       const prev = process.env.GIT_TRACE;

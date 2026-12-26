@@ -1,10 +1,8 @@
-// test/plugin-inventory.test.mjs — inventoryFromCache exports a pinned SHA from
-// the bare cache into a temp dir, inventories it, deletes it. Offline: local git.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readdirSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -25,8 +23,6 @@ async function git(cwd, ...args) {
 }
 
 test('inventoryFromCache: depth-2 subdir inventory matches the manifest; throwaway tmp path in setup commands is rewritten to <plugin-dir> (C6)', async () => {
-  // One marketplace repo listing both depth-2 plugins, one addPluginRepo (one bare
-  // cache); each row exports and inventories its own subdir.
   const root = join(scratch, 'repo');
   mkdirSync(join(root, 'plugins', 'demo', 'connector'), { recursive: true });
   mkdirSync(join(root, 'plugins', 'withdep'), { recursive: true });
@@ -62,7 +58,7 @@ test('inventoryFromCache: depth-2 subdir inventory matches the manifest; throwaw
       const inv = await inventoryFromCache(found.repoUrl, found.sha, 'plugins/withdep');
       const joined = (inv.setupCommands || []).join('\n');
       assert.ok(inv.setupCommands.length > 0, 'setup commands present');
-      assert.doesNotMatch(joined, /\/var\/folders|\/tmp/); // no leaked throwaway path
+      assert.doesNotMatch(joined, /\/var\/folders|\/tmp/);
       assert.match(joined, /<plugin-dir>/);
     } },
   ]);
@@ -81,4 +77,38 @@ test('inventory git runs in the C locale, so a failed sync reads the same on eve
     if (saved.LC_ALL === undefined) delete process.env.LC_ALL; else process.env.LC_ALL = saved.LC_ALL;
     rmSync(bin, { recursive: true, force: true });
   }
+});
+
+async function repoWith(name, dir, fill) {
+  const root = join(scratch, name);
+  mkdirSync(join(root, dir, 'agents'), { recursive: true });
+  writeFileSync(join(root, dir, 'worca-cc-plugin.json'), JSON.stringify({ name, version: '1.0.0', engines: { 'worca-cc-api': '>=3 <4' } }));
+  fill(join(root, dir, 'agents'));
+  await git(root, 'init', '-q', '-b', 'main');
+  await git(root, 'add', '-A');
+  await git(root, 'commit', '-qm', 'c1');
+  return root;
+}
+
+test('a plugin folder named like a git option is read like any other, and git writes no file', async () => {
+  const root = await repoWith('option-plugin', '--output=x', (agents) => writeFileSync(join(agents, 'helper.meta.json'), '{}'));
+  const ran = join(scratch, 'ran-here');
+  mkdirSync(ran);
+  const exec = (cmd, args, opts) => execFileP(cmd, args, { cwd: ran, ...opts });
+  const { sha, discovered: [found] } = await addPluginRepo(root, { exec });
+  assert.equal(found.subdir, '--output=x');
+  assert.deepEqual((await inventoryFromCache(root, sha, found.subdir, { exec })).agents.map((a) => a.key), ['helper']);
+  assert.deepEqual(readdirSync(ran), []);
+});
+
+test('a link that leads out of a plugin is not read for its inventory', { skip: process.platform === 'win32' && 'creating symlinks needs a privilege on Windows' }, async () => {
+  const outside = join(scratch, 'outside.md');
+  writeFileSync(outside, '---\ntools: Stolen\n---\n');
+  const root = await repoWith('link-plugin', '.', (agents) => {
+    writeFileSync(join(agents, 'spy.meta.json'), '{}');
+    symlinkSync(outside, join(agents, 'spy.md'));
+    symlinkSync(outside, join(agents, 'other.meta.json'));
+  });
+  const { sha } = await addPluginRepo(root);
+  assert.deepEqual((await inventoryFromCache(root, sha, '')).agents, [{ key: 'spy', tools: [], forms: [], fileTypes: [] }]);
 });

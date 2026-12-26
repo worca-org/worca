@@ -1,6 +1,3 @@
-// plugins/ai-readiness/scripts/readiness-report.mjs — turns the agents' judgement and the probe
-// into the scorecard (md, json, html) and, as the Gate card, into the Re-score verdict. The
-// agents never compute a score or write HTML.
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { profileOf, scoreCard, mergeMembers, verdictFor, chipGate, copilotCreated, escapeHtml, gapRows, PASS_MARK, CORE_WEIGHTS } from './readiness-lib.mjs';
@@ -8,7 +5,6 @@ import { profileOf, scoreCard, mergeMembers, verdictFor, chipGate, copilotCreate
 const readJson = (p) => { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return null; } };
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-/** The view's engines and labels for one project (a workspace view holds one per member). */
 const viewOf = (view, key) => {
   const v = key !== undefined && isObj(view?.members) ? view.members[key] : view;
   return isObj(v) && Array.isArray(v.engines) ? { engines: v.engines, labels: isObj(v.labels) ? v.labels : {} } : {};
@@ -18,8 +14,6 @@ export function buildCard(judgement, probe, { final, view = null }) {
   const jm = isObj(judgement) && isObj(judgement.members) ? judgement.members : null;
   const pm = isObj(probe) && isObj(probe.members) ? probe.members : null;
   if (jm || pm) {
-    // Every member the probe measured gets a card. A member with no judgement is scored from
-    // null, which is invalid, so it blocks the gate instead of dropping out of the mean.
     const cards = {};
     for (const key of [...new Set([...Object.keys(jm || {}), ...Object.keys(pm || {})])].sort()) {
       cards[key] = scoreCard(jm?.[key] ?? null, pm?.[key], { final, ...viewOf(view, key) });
@@ -31,7 +25,6 @@ export function buildCard(judgement, probe, { final, view = null }) {
 
 const fmt = (v) => (typeof v === 'number' ? `${v}` : '—');
 const invalidMembers = (card) => (card.members ? Object.keys(card.members).filter((k) => !card.members[k].valid) : []);
-/** Why a card has no score; a workspace card names the members whose judgement is missing. */
 const invalidNote = (card) => {
   const bad = invalidMembers(card);
   return bad.length
@@ -39,8 +32,6 @@ const invalidNote = (card) => {
     : 'the judgement JSON was missing or unreadable.';
 };
 const items = (n) => `${n} item${n === 1 ? '' : 's'}`;
-/** The gap rows to render, one list per scope: the card itself, or each workspace member under its
-    own heading (its locations carry the member prefix, as the card JSON's merged gaps do). */
 const gapScopes = (card) => (card.members
   ? Object.entries(card.members).map(([k, m]) => ({ heading: k, rows: gapRows(m.gaps, m.dimensions), loc: (l) => (l ? `${k}/${l}` : '') }))
   : [{ heading: null, rows: gapRows(card.gaps, card.dimensions), loc: (l) => l || '' }]);
@@ -117,7 +108,6 @@ export function renderHtml(card, baseline, claude = null) {
     return `<h3>Tools</h3><div class="grid">${tools || '<p>No tool selected.</p>'}</div>
 <h3>Core ${e(fmt(c.core))}/100</h3><div class="grid">${dims}</div>`;
   };
-  // A workspace card has empty top-level tools and dimensions: one section per member instead.
   const body = card.members
     ? Object.entries(card.members).map(([k, m]) => `<section><h2>${e(k)}: ${m.valid ? `${e(fmt(m.overall))}/100` : 'No score'}</h2>${section(m)}</section>`).join('\n')
     : section(card);
@@ -162,7 +152,6 @@ const claudeOne = (staged, placedEntry) => {
     missingStep: staged > 0 && !e,
   };
 };
-/** The newest readiness-generated*.json in the pipeline dir, parsed (null when there is none). */
 function newestGenerated(dir) {
   let best = null;
   try {
@@ -174,9 +163,6 @@ function newestGenerated(dir) {
   } catch { return null; }
   return best ? readJson(join(dir, best.f)) : null;
 }
-/** What happened to the Claude files Generate staged: `{ staged, placed, ignored, skipped, missingStep }`,
-    or `{ members: { key: {...} } }` on a workspace run. null when nothing was staged and no Place
-    step ran, so the card has no section. */
 export function claudeFilesOf(pipelineDir) {
   const gen = newestGenerated(pipelineDir);
   const placed = readJson(join(pipelineDir, 'readiness-claude-placed.json'));
@@ -228,9 +214,6 @@ function findingsMarkdown(verdict, card) {
   ].join('\n');
 }
 
-/** The chip's rule at Gate time, from the fresh `api.readiness` (not the first step's snapshot):
-    `{ blocking, outside }`, or `{ members: { key: { blocking, outside } } }` on a workspace run. A run
-    without a readiness view gets none (an older worca). */
 export function chipRuleOf(readiness, { map, probe, baselineProbe, memberKeys = [] }) {
   if (!isObj(readiness)) return null;
   const toolsOf = (m, p) => (Array.isArray(map?.tools) ? map.tools : Array.isArray(m?.tools) ? m.tools : Array.isArray(p?.selectedTools) ? p.selectedTools : []);
@@ -254,7 +237,6 @@ export default async function ({ inputs, outputs, ctx, log, readiness }) {
   const judgement = readJson(inputs.judgement?.path);
   const probe = readJson(inputs.probe?.path);
   const map = readJson(inputs.map?.path);
-  // The Gate judges the fresh readiness; the `view` input is only the fallback for engines and labels.
   const chip = gate ? chipRuleOf(readiness, { map, probe, baselineProbe: readJson(join(ctx.pipelineDir || '', 'readiness-probe.json')),
     memberKeys: [...new Set([...Object.keys(judgement?.members || {}), ...Object.keys(probe?.members || {})])] }) : null;
   const card = buildCard(judgement, probe, { final: gate, view: isObj(readiness) ? readiness : readJson(inputs.view?.path) });

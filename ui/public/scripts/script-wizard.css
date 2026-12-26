@@ -1,4 +1,3 @@
-/* ===== Script wizard (script-wizard plan): step 1 and the workspace ===== */
 .wz{display:flex;flex-direction:column;gap:18px;}
 .wz-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
 .wz .sp{flex:1 1 auto;}
@@ -111,7 +110,7 @@
 .wz .bench-cases input.bench-case-name{width:220px;}
 .wz .bench-cases > .btn,.wz .bench-case-actions .btn{width:auto;margin:0;}
 .wz .bench-case-actions{flex-direction:row;margin:0;gap:6px;}
-/* ---------- past-run artifact picker (W2) ---------- */
+
 .apick{display:flex;flex-direction:column;gap:6px;max-height:420px;overflow:auto;}
 .apick-project-name{font-size:12px;font-weight:600;color:var(--ink-2);margin:10px 0 4px;}
 .apick-run,.apick-art{display:flex;align-items:center;gap:10px;width:100%;text-align:left;font-family:inherit;font-size:12px;

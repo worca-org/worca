@@ -1,5 +1,3 @@
-// test/ui-run-rerun.test.mjs — the pure half of Rerun (ui/public/run-rerun.mjs): the menu gate, the prefill the New run
-// form opens with, the notes under it and the "Rerun of …" link model.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rerunGate, rerunPrefill, rerunNotes, rerunLinkModel } from '../ui/public/run-rerun.mjs';
@@ -81,7 +79,6 @@ test('rerunPrefill: a run with no recorded setup gets the workflow and guardrail
   const gone = rerunPrefill({ ...PAYLOAD, setup: null, recovered: { guardrailsId: 'normal' }, lost: ['workflow "Old check"'] }, []);
   assert.equal(gone.workflowId, undefined);
   assert.deepEqual([gone.rerun.restored, gone.rerun.lost], [['guardrail set'], ['workflow "Old check"']]);
-  // A recorded setup wins: a stray recovered block is ignored.
   const full = rerunPrefill({ ...PAYLOAD, recovered: { workflowId: 'wf_other' }, lost: ['x'] }, []);
   assert.deepEqual([full.workflowId, full.rerun.restored, full.rerun.lost], ['wf_default', [], []]);
 });

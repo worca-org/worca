@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// S9 (session-groups plan, Task 9): --forward-subagent-text and depth-2 parent_tool_use_id, on the local CLI and the
-// Docker pin; an owner run also records the sanitized demux golden test/fixtures/session-host/claude-depth2.ndjson.
-// Owner-run: WORCA_ALLOW_LIVE_CLAUDE=1 node tools/spikes/session-host/s9-forwarding.mjs
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +17,6 @@ const DEFS = {
 };
 const PROMPT = 'Call the Agent tool once with subagent_type "s9m" and prompt "go". Then reply with its answer.';
 
-/** The flags worca adds for sub-agent hook telemetry (WORCA_SUBAGENT_HOOKS=1, read by buildClaudeArgs at call time). */
 export function subagentHookArgs() {
   const prev = process.env.WORCA_SUBAGENT_HOOKS;
   process.env.WORCA_SUBAGENT_HOOKS = '1';
@@ -63,8 +59,6 @@ export async function main(args = process.argv.slice(2), { log = console.log } =
       apiRetrySeen: Boolean(retry),
       apiRetryFramePid: retry?.parent_tool_use_id ?? null,
     };
-    // Only a run with the golden's shape (a host Agent call, every depth-2 frame under the investigator) is recorded:
-    // Task 30's golden test runs whenever the file exists (D19).
     if (label === 'local' && facts.depth2ParentIsInvestigator) {
       mkdirSync(dirname(FIXTURE), { recursive: true });
       writeFileSync(FIXTURE, withRun.frames.slice(0, MAX_FIXTURE_LINES).map((f) => `${JSON.stringify(strip(f))}\n`).join(''));

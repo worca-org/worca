@@ -1,6 +1,3 @@
-// test/upgrade-snapshot.test.mjs — spec §5a.1: a recorded dev DB (features, chains, archived runs) upgrades to the
-// current schema and the Runs list shows every run, active under Show = All and archived under Show = Archived.
-// The JSDOM boot is a trimmed copy of test/ui-runs-view.test.mjs's boot() (no shared harness, by convention).
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -26,11 +23,7 @@ before(async () => {
   prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
   _resetForTests();
   loadUpgradeSnapshot();
-  // D3: the dev DB has no schedules; one daily schedule (its first occurrence is materialised by createSchedule)
-  // and one Run-after ticket chained after that occurrence, so nothing is due while the test runs.
-  const projectDir = join(home, 'proj');                // no registered project needed (test/schedule-attribution.test.mjs)
-  // createSchedule calls normalizeRule(rule, { todayLocal: rule.anchor || null }): without an anchor it throws
-  // "rule.anchor must be YYYY-MM-DD" (only the HTTP route seeds today's date), so the rule carries one.
+  const projectDir = join(home, 'proj');
   const { ticket } = createSchedule({ title: 'Nightly deps', projectDir, request: { prompt: 'x', mock: true },
     rule: { freq: 'daily', time: '03:00', tz: 'UTC', anchor: new Date().toISOString().slice(0, 10) } });
   assert.ok(ticket && ticket.id, 'createSchedule materialised the first occurrence');
@@ -64,7 +57,6 @@ test('the server lists every recorded run: active in History, archived in the ar
   const ids = (list) => new Set(list.pipelines.map((p) => p.id));
   assert.deepEqual(recorded(false).filter((id) => !ids(payloads.history).has(id)), []);
   assert.deepEqual(recorded(true).filter((id) => !ids(payloads.archived).has(id)), []);
-  // The old Shaper's features are no run group any more (plan 08, slice 08-8b): their runs list as plain runs above.
   assert.deepEqual(payloads.groups.groups.filter((g) => g.kind === 'feature').map((g) => g.id), [], 'no feature is a group');
 });
 
@@ -76,7 +68,6 @@ async function bootList(view) {
   window.Element.prototype.scrollIntoView = () => {};
   window.WebSocket = class { constructor() { this.readyState = 1; this._l = {}; ws = this; } send() {} close() {} addEventListener(t, fn) { (this._l[t] ||= []).push(fn); } };
   const ok = (b) => Promise.resolve({ ok: true, status: 200, json: async () => b, text: async () => JSON.stringify(b) });
-  // test/ui-runs-view.test.mjs boot()'s router, with these four answered from the real server payloads.
   window.fetch = (u) => {
     const url = String(u);
     if (url.startsWith('/api/history?archived=1')) return ok(payloads.archived);
@@ -88,7 +79,7 @@ async function bootList(view) {
     return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [], pipelines: 0, projects: 0, workspaces: 0 });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   window.localStorage.clear();
   window.localStorage.setItem('worca-cc.runs.view', JSON.stringify({ show: view, groupBy: 'none', person: '' }));
@@ -98,7 +89,6 @@ async function bootList(view) {
   const doc = window.document;
   const settle = () => new Promise((r) => setTimeout(r, 20));
   await settle();
-  // Group by None pages Recent by 20: open every page.
   for (let i = 0; i < 50 && doc.querySelector('.runs-older'); i++) { doc.querySelector('.runs-older').click(); await settle(); }
   return doc;
 }

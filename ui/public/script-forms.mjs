@@ -1,26 +1,13 @@
-// ui/public/script-forms.mjs
-// The two forms a script's ports and params are edited with (scripts-workbench
-// design §5.3, C3): the params form and the port editor. ONE implementation, used
-// by the composer's inspector (a placed card) and the bench's setup (a request). Every function takes the target
-// `document` via opts and returns DETACHED DOM — no fetch, no listeners outside
-// the returned tree (the memory-view.mjs / plugins-view.mjs posture); the host
-// binds ONE delegated listener and routes on data-field / data-port-* / data-pdef-*.
-//
-// The field NAMES are the contract: `param:<id>`, `port:<dir>:<i>:<field>`,
-// `data-port-add`, `data-port-remove` are exactly P1b's, so the composer's
-// routing and its tests hold after the move.
+import { h } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { makeSwitch } from './switch.mjs';
 import { effectiveScriptParams, paramValueError, readConfigPorts } from '../../src/shared/graph/script-meta.mjs';
 import { createCodeEditor } from './code-editor.mjs';
 import { lintShell } from '../../src/shared/shell-lint.mjs';
 
-// ---- DOM primitives (moved out of graph/inspector.mjs; it imports them) -----
-
-export const h = (doc, tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+export { h };
 export const field = (doc, cls, label) => { const w = h(doc, 'div', `ins-f ${cls}`); w.appendChild(h(doc, 'label', 'ins-label', label)); return w; };
 
-// items: {value, text} | {group, items: [{value, text}]}
 export function select(doc, cls, name, label, items, value, { disabled = false, title = '' } = {}) {
   const wrap = field(doc, cls, label);
   if (title) wrap.title = title;
@@ -35,7 +22,6 @@ export function select(doc, cls, name, label, items, value, { disabled = false, 
     return o;
   };
   for (const opt of items) {
-    // `{ group, items }` renders as an <optgroup> (the composer's models by engine, D10).
     if (opt && Array.isArray(opt.items)) {
       const og = doc.createElement('optgroup');
       og.label = opt.group;
@@ -45,7 +31,7 @@ export function select(doc, cls, name, label, items, value, { disabled = false, 
     }
     sel.appendChild(optionEl(opt));
   }
-  const shell = h(doc, 'span', 'ins-select-wrap');   // the product's .select-wrap idea: the chevron is a token-coloured ::after on a wrapper
+  const shell = h(doc, 'span', 'ins-select-wrap');
   shell.appendChild(sel);
   wrap.appendChild(shell);
   return wrap;
@@ -54,7 +40,6 @@ export function select(doc, cls, name, label, items, value, { disabled = false, 
 export function toggle(doc, cls, name, label, hint, { checked = false, disabled = false, title = '' } = {}) {
   const row = h(doc, 'div', `ins-tog ${cls}`);
   if (title) row.title = title;
-  // A disabled switch with a title says why in a visible line; without one it is just off-limits.
   const sw = makeSwitch(doc, { checked, data: { field: name }, locked: disabled && title ? title : null });
   if (disabled) sw.input.disabled = true;
   const body = h(doc, 'span', 'ins-tog-b');
@@ -92,15 +77,8 @@ export function textarea(doc, cls, name, label, value, rows) {
   return wrap;
 }
 
-// ---- params -----------------------------------------------------------------
-
-/** The ONE sentence the Scripts page carries (D23 / spec §5): no other prose. */
 export const PARAMS_CAPTION = "Runs with worca's privileges.";
 
-/** A param's AUTHORING language -> the hljs grammar id the editor loads. It lives
- *  here, not in scripts-view.mjs: that module's EDITOR_LANGUAGE is keyed by
- *  RUNTIME (there is no `js` runtime), and the composer must not import the whole
- *  Scripts page to colour one textarea. */
 export const PARAM_EDITOR_LANGUAGE = Object.freeze({ command: 'bash', js: 'javascript', python: 'python' });
 
 export function paramEditorLanguage(param) {
@@ -108,14 +86,6 @@ export function paramEditorLanguage(param) {
   return PARAM_EDITOR_LANGUAGE[String((param && param.language) || '')] || 'javascript';
 }
 
-/** renderParamsForm's `editorFor`, built once and shared by the composer's
- *  inspector and the bench's setup column so a `code` param looks and behaves the
- *  same in both. Handles are pushed onto `editors`; the CALLER destroys them
- *  before the tree goes (a pending highlight debounce on a detached node is a
- *  leak). No `highlight` means no editor: the plain textarea stays.
- *  Every editor it builds can open a large window; a `command` param also lints as
- *  shell (`onLint(param)` tells the host the warnings changed). `lintDelayMs` is for
- *  tests only. */
 export function paramEditorHook({
   doc = globalThis.document, highlight = null, editors = [], onLint = null, onExpandedChange = null, lintDelayMs,
 } = {}) {
@@ -143,12 +113,6 @@ export function paramEditorHook({
   };
 }
 
-/** One control per sidecar param (base spec §10.3). The EFFECTIVE value (sidecar
- *  default ⊕ card) is what the control shows; a required param with neither is
- *  flagged `.ins-missing` (V22's `incomplete`). `editorFor` lets a host swap the
- *  command/code textarea for a richer editor (Task 12's code-editor.mjs); the
- *  element it returns must carry the data-field control itself. `subject` names the
- *  step in an editor's large-window title; it defaults to the script's display name. */
 export function renderParamsForm(meta, config, {
   doc = globalThis.document, editorFor = null, subject = (meta && (meta.displayName || meta.key)) || '',
 } = {}) {
@@ -165,7 +129,6 @@ export function renderParamsForm(meta, config, {
     const isCode = p.type === 'command' || p.type === 'code';
     let row;
     if (p.type === 'boolean') row = toggle(doc, 'ins-param', name, label, p.description || '', { checked: value === true });
-    // No effective value: a blank first option, so the control never shows a choice the config does not hold.
     else if (p.type === 'enum') row = select(doc, 'ins-param', name, label, [...(value == null ? [{ value: '', text: '' }] : []), ...(p.options || []).map((o) => ({ value: o, text: o }))], value == null ? '' : value);
     else if (p.type === 'number') row = text(doc, 'ins-param', name, label, value, { type: 'number', step: 'any' });
     else if (isCode) row = textarea(doc, 'ins-param ins-param-code', name, label, value, p.type === 'code' ? 8 : 3);
@@ -185,9 +148,6 @@ export function renderParamsForm(meta, config, {
   return frag;
 }
 
-/** Read a rendered params form back. `paramValueError` (V22's own check) is the
- *  authority for a typed value; the required-and-blank sentence below is this
- *  form's instant feedback, and the server's validator stays the gate. */
 export function collectParams(root, meta) {
   const declared = Array.isArray(meta && meta.params) ? meta.params : [];
   const values = {};
@@ -197,10 +157,7 @@ export function collectParams(root, meta) {
     if (!node) continue;
     let v;
     if (p.type === 'boolean') v = Boolean(node.checked);
-    else if (p.type === 'number') { const n = Number(node.value); v = node.value === '' || !Number.isFinite(n) ? undefined : n; }
-    // A command or code value of blanks alone is no value: the runner trims it away,
-    // so this form must see it as missing — exactly the composer's coerceParam rule.
-    else if (p.type === 'command' || p.type === 'code') v = node.value.trim() === '' ? undefined : node.value;
+    else if (p.type === 'number') { const n = Number(node.value); v = node.value === '' || !Number.isFinite(n) ? undefined : n; } else if (p.type === 'command' || p.type === 'code') v = node.value.trim() === '' ? undefined : node.value;
     else v = node.value === '' ? undefined : node.value;
     if (v === undefined) {
       if (p.required && (p.default === undefined || p.default === '')) errors.push(`${p.label || p.id} is required.`);
@@ -213,13 +170,6 @@ export function collectParams(root, meta) {
   return { values, errors };
 }
 
-// ---- ports ------------------------------------------------------------------
-
-/** The port editor for a `ports: "config"` script (D14) and for the Scripts
- *  page's sidecar form: one row per port, the shared reader's errors under it.
- *  `readOnly` OMITS the buttons rather than hiding them — an author `display`
- *  rule beats the `hidden` attribute, and a "disabled" Add nobody can see is
- *  worse than no Add. */
 export function renderPortEditor(rawPorts, { doc = globalThis.document, hasVerdict = false, readOnly = false } = {}) {
   const wrap = h(doc, 'div', 'ins-ports ins-port-editor');
   const raw = rawPorts && typeof rawPorts === 'object' ? rawPorts : { inputs: [], outputs: [] };
@@ -272,8 +222,6 @@ export function renderPortEditor(rawPorts, { doc = globalThis.document, hasVerdi
   return wrap;
 }
 
-/** Read a rendered port editor back, with P1b's storage rules so a round trip
- *  through the UI never changes a stored graph. */
 export function collectPorts(root) {
   const out = { inputs: [], outputs: [] };
   for (const dir of ['inputs', 'outputs']) {
@@ -300,8 +248,6 @@ export function collectPorts(root) {
 
 const nextPortId = (list, base) => { let i = 0; for (;;) { const id = i ? `${base}${i + 1}` : base; if (!list.some((p) => p.id === id)) return id; i += 1; } };
 
-/** Add or remove one port. Pure: a NEW object with one-level-deep clones, so a
- *  commit never mutates the undo ring's copy (the composer's clonePorts rule). */
 export function applyPortEdit(rawPorts, { add = '', remove = '' } = {}) {
   const raw = rawPorts && typeof rawPorts === 'object' ? rawPorts : {};
   const ports = {

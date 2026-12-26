@@ -1,7 +1,3 @@
-// test/metrics-pr-workflow.test.mjs
-// The PR-events GitHub Action (src/core/metrics/pr-events-workflow.yml): its github-script body
-// behaves against a fake GitHub API (no branch, one PR, a race with a teammate's push, a
-// backfill), and `worca metrics pr-workflow` installs it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -23,7 +19,6 @@ const TEMPLATE = readFileSync(join(ROOT, 'src/core/metrics/pr-events-workflow.ym
 const scratch = tmpDir('worca-pr-workflow-');
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** The `script: |` block, de-indented — what actions/github-script runs. */
 function scriptBody(yml) {
   const lines = yml.split('\n');
   const at = lines.findIndex((l) => /^\s+script: \|\s*$/.test(l));
@@ -42,7 +37,7 @@ function fakeGithub({ branch = true, raceOnce = false, pages = [], attribution =
   const state = { tip: 'c0', trees: { c0: 't0' }, files: {}, commits: [], raced: false, notices: [], infos: [] };
   const err = (status) => Object.assign(new Error(`HTTP ${status}`), { status });
   let treeN = 0; let commitN = 0;
-  const pending = new Map();   // tree sha → files it adds
+  const pending = new Map();
   const github = {
     rest: {
       git: {
@@ -76,7 +71,6 @@ function fakeGithub({ branch = true, raceOnce = false, pages = [], attribution =
       },
     },
     paginate: { iterator: async function* () { for (const p of pages) yield { data: p }; } },
-    // Commit authors per PR number (`commits`), answered for every aliased pullRequest(number: N).
     graphql: async (query, vars) => {
       state.graphql = (state.graphql || 0) + 1;
       assert.deepEqual(vars, { owner: 'acme', repo: 'api' });
@@ -100,7 +94,6 @@ const PR = (n, extra = {}) => ({
 
 async function runScript({ github, core }, context) {
   const fn = new AsyncFunction('github', 'context', 'core', 'require', scriptBody(TEMPLATE));
-  // Retries sleep 1 s × attempt; keep the test fast.
   const realSetTimeout = globalThis.setTimeout;
   globalThis.setTimeout = (cb) => realSetTimeout(cb, 0);
   try { await fn(github, { repo: { owner: 'acme', repo: 'api' }, ...context }, core, createRequire(import.meta.url)); } finally { globalThis.setTimeout = realSetTimeout; }
@@ -135,7 +128,6 @@ test('PR events: merged/opened/closed-unmerged states, one JSON line Worca reads
       assert.equal(ev.repo, 'acme/api');
       assert.equal(ev.title, 'PR 474 with a line break');
       assert.ok(text.endsWith('\n') && text.split('\n').length === 2, 'one JSON line');
-      // Re-delivery of the same event changes nothing.
       await runScript(f, { eventName: 'pull_request_target', payload: { pull_request: PR(474) } });
       assert.equal(f.state.commits.length, 1);
     } },
@@ -176,7 +168,6 @@ test('the git author of most commits names the PR (as for runs); machines skippe
   const machine = parsePrEvent(f.state.files['.worca-metrics/prs/31.json']);
   assert.equal(machine.authorName, null, 'only machine commits: no git author');
   assert.equal(machine.authorKey, null);
-  // attribution "none": no author of any kind, and the commits are not even read.
   const none = fakeGithub({ attribution: 'none', commits: { 32: [['X', 'x@example.com']] } });
   await runScript(none, { eventName: 'pull_request_target', payload: { pull_request: PR(32) } });
   const hidden = JSON.parse(none.state.files['.worca-metrics/prs/32.json']);

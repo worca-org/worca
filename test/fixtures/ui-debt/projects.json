@@ -3,13 +3,6 @@
   ".pad-chip": ["background: var(--field)", "border-radius: var(--r-xs)", "color: var(--ink-2)", "font-size: 12px", "font-weight: 600", "height: 22px", "padding: 0 9px"],
   ".pad-chip.warn": ["background: var(--amber-bg)", "color: var(--amber-ink-strong)"]
  },
- "ui/public/projects/confirm-add.css": {
-  ".pal-chip": ["background: var(--panel)", "border-radius: var(--r-xs)", "border: 1px solid var(--line)", "font-size: 11px", "padding: 2px 9px", "text-transform: capitalize"],
-  ".pal-chip.off": ["opacity: .45", "text-decoration: line-through"],
-  ".results-chip": ["background: var(--field)", "border-radius: var(--r-xs)", "border: 1px solid var(--line)", "font-size: 12px", "padding: 2px 10px"],
-  ".results-overview-btn": ["background: var(--surface)", "border-radius: var(--r-sm)", "border: 1px solid var(--line)", "font-size: 12px", "padding: 5px 12px"],
-  ".results-overview-btn:disabled": ["opacity: .6"]
- },
  "ui/public/projects/folder-browser.css": {
   ".folder-list .folder-item": ["background: transparent", "border: 0", "color: var(--ink)", "font-family: inherit", "font-size: 13px", "padding: 7px 12px"],
   ".folder-list .folder-item:hover": ["background: var(--hover-on-field)"]

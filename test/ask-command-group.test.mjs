@@ -1,10 +1,8 @@
-// test/ask-command-group.test.mjs — command summaries (#911): which chat command cards join one card, and the head.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { commandRuns, fmtCmdDur, groupHead, groupHeadParts, groupOpen, isFailed } from '../ui/public/ask-command-group.mjs';
 
 test('commandRuns: consecutive commands with a blank piece between them join; text or a non-command breaks a run', () => {
-  // pieces[i] is the text BEFORE card i (pieces[0] before the first card)
   assert.deepEqual(commandRuns([true, true, true], ['Sync first.', '', '\n\n', '']), [[0, 2]]);
   assert.deepEqual(commandRuns([true, true, true], ['', '', 'Both rendered.', '']), [[0, 1]]);
   assert.deepEqual(commandRuns([true, false, true], ['', '', '', '']), []);

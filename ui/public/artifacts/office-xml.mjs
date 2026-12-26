@@ -1,16 +1,11 @@
-// ui/public/artifacts/office-xml.mjs — the XML helpers the simplified Office preview's readers share. XML is parsed only with
-// the page's DOMParser, and any text holding a DTD is refused first (OOXML and ODF never carry one), which removes the
-// internal-entity expansion vector. Elements and attributes match by localName, so Strict OOXML namespaces work too.
 import { OfficeLiteError } from './office-zip.mjs';
 
 const DTD_RE = /<!DOCTYPE|<!ENTITY/i;
 
-/** Throws UNREADABLE when the text holds a DOCTYPE or an ENTITY declaration. */
 export function assertNoDtd(text) {
   if (DTD_RE.test(String(text))) throw new OfficeLiteError('UNREADABLE', 'dtd');
 }
 
-/** text → an XML Document, through `DOMParserCtor` (the stage window's). A DTD or a parse error is UNREADABLE. */
 export function parseXml(text, DOMParserCtor) {
   assertNoDtd(text);
   const doc = new DOMParserCtor().parseFromString(String(text), 'application/xml');
@@ -20,35 +15,29 @@ export function parseXml(text, DOMParserCtor) {
 
 const elementsOf = (el) => (el ? [...el.childNodes].filter((n) => n.nodeType === 1) : []);
 
-/** The child elements of `el` named `local` (any namespace), in order. */
 export function kids(el, local) {
   return elementsOf(el).filter((c) => c.localName === local);
 }
 
-/** The first child element of `el` named `local`, or null. */
 export function kid(el, local) {
   return elementsOf(el).find((c) => c.localName === local) || null;
 }
 
-/** Every descendant element of `el` named `local`, in document order. */
 export function descendants(el, local) {
   return el ? [...el.getElementsByTagNameNS('*', local)] : [];
 }
 
-/** The value of the attribute whose localName is `local`, or null. */
 export function attr(el, local) {
   if (!el || !el.attributes) return null;
   for (const a of el.attributes) if (a.localName === local) return a.value;
   return null;
 }
 
-/** The r:id of an element: the attribute named id that has a namespace (sheet and sldId also carry a plain id). */
 export function relId(el) {
   for (const a of el && el.attributes ? el.attributes : []) if (a.localName === 'id' && a.namespaceURI) return a.value;
   return null;
 }
 
-/** A relationship target relative to the part that names it → the package path ('../' and a leading '/' handled). */
 export function resolvePart(fromPart, target) {
   const t = String(target || '');
   const base = t.startsWith('/') ? [] : String(fromPart || '').split('/').slice(0, -1);
@@ -60,7 +49,6 @@ export function resolvePart(fromPart, target) {
   return out.join('/');
 }
 
-/** The relationships of a part (`<dir>/_rels/<base>.rels`) → Map<id, {target, type, external}>; empty when there are none. */
 export async function relsOf(zip, partPath, DOMParserCtor) {
   const p = String(partPath || '');
   const cut = p.lastIndexOf('/');
@@ -78,8 +66,6 @@ export async function relsOf(zip, partPath, DOMParserCtor) {
 
 const ODF_SKIP = new Set(['note', 'annotation', 'tracked-changes', 'frame']);
 
-/** An ODF text element's text: `text:s` → c spaces (default 1), `text:tab` → tab, `text:line-break` → newline; notes,
- *  annotations, tracked changes and frames are skipped. */
 export function odfText(el) {
   let s = '';
   for (const n of el ? el.childNodes : []) {
@@ -94,7 +80,6 @@ export function odfText(el) {
   return s;
 }
 
-/** The image type by magic bytes: PNG, JPEG or GIF only (WMF/EMF and anything else → null). */
 export function sniffImageType(bytes) {
   const b = bytes || [];
   if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return 'image/png';

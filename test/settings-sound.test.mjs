@@ -1,8 +1,3 @@
-// test/settings-sound.test.mjs
-// providers.sound (Design sound, ElevenLabs): the default, saving and clearing the key,
-// validation (the 512-character cap; a refused patch writes nothing), siblings surviving each
-// other, saved at the same moment too, never a model-bridge provider, the boot guard naming a
-// left-over key (D19), and the credential-broker refusal.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile } from 'node:fs/promises';

@@ -1,5 +1,3 @@
-// test/api-frame-check-remote.test.mjs — the frame check on a hosted (remote) Worca follows the chat's web policy
-// (issue 1064 §3). A separate file because REMOTE_MODE is fixed when ui/server.mjs is imported.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';

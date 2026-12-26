@@ -1,4 +1,3 @@
-// test/run-group-row-words.test.mjs — the group row's words (group row plan, Task 1 and Task 4).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { groupRowLine, groupPrNumber } from '../src/shared/run-group-row-words.mjs';
@@ -6,7 +5,7 @@ import { groupRow } from '../ui/public/runs-list.mjs';
 import { GROUP_ROW_STATES, ROW_TIME, rowAt, NOW } from './fixtures/group-row-states.mjs';
 import { GROUP_CARD_STATES } from './fixtures/group-card-states.mjs';
 
-const opts = { time: ROW_TIME, at: rowAt };
+const opts = { time: ROW_TIME, at: rowAt, now: NOW };
 
 for (const s of GROUP_ROW_STATES) {
   test(`board ${s.board} ${s.key} (${s.kind}): the line`, () => {
@@ -43,6 +42,7 @@ test('archived, planning, growth stop, not-started', () => {
 
 test('paused for another reason, unknown PR, several PRs', () => {
   const p = state('paused');
+  assert.deepEqual(groupRowLine(p, { ...opts, now: NOW + 100 * 60e3 }), { lead: 'Paused at run 3', rest: ['usage limit'] }, 'the limit has reset: the run did not go on');
   const members = p.members.map((m) => (m.model === p.model.current ? { ...m, run: { ...m.run, pauseReason: 'cost_total' } } : m));
   assert.deepEqual(groupRowLine(clone(p, { members }), opts), { lead: 'Paused at run 3', rest: ['total budget'] });
   const r = state('ready');
@@ -51,10 +51,8 @@ test('paused for another reason, unknown PR, several PRs', () => {
   const prs = [11, 12, 13].map((n, i) => ({ ...rv.members[i % rv.members.length], model: { ...rv.members[i % rv.members.length].model, pr: { id: 'ready', number: n, url: `https://x/pull/${n}` } } }));
   const three = groupRowLine(clone(rv, { model: { ...rv.model, pr: null }, members: prs }), opts);
   assert.deepEqual(three.rest, ['3 PRs in review']);
-  // one merged and one open PR: only the open one counts as "in review"
   const mixed = groupRowLine(clone(rv, { model: { ...rv.model, pr: null }, members: prs.slice(0, 2).map((m, i) => ({ ...m, model: { ...m.model, pr: { ...m.model.pr, id: i ? 'merged' : 'ready' } } })) }), opts);
   assert.deepEqual(mixed.rest, ['PR #11 in review']);
-  // a PR already in its base is no group PR
   const inBase = clone(rv, { model: { ...rv.model, pr: { id: 'ready', number: 5, url: 'https://x/pull/5', inBase: true } } });
   assert.equal(groupPrNumber(clone(inBase, { members: inBase.members.map((m) => ({ ...m, model: { ...m.model, pr: { id: 'ready', number: 5, url: 'https://x/pull/5', inBase: true } } })) })), 5);
 });

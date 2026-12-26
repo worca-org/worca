@@ -1,6 +1,3 @@
-// test/plugin-ai-readiness-probe.test.mjs — the probe measures instruction files, skills,
-// frontmatter, commands and each tool's surface, skips worca's own mounts, and reports any
-// file a probed command left behind.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, chmodSync, symlinkSync, realpathSync } from 'node:fs';
@@ -68,7 +65,6 @@ test('each engine is self-sufficient through the file the chip says it reads', (
   assert.equal(gemini.surface, 'self-sufficient');
   assert.equal(gemini.expected, 'GEMINI.md');
   assert.deepEqual(gemini.files, ['GEMINI.md']);
-  // Claude and Gemini do not read AGENTS.md on their own.
   assert.equal(probe(agents, ['claude']).tools.claude.surface, 'missing');
   assert.equal(probe(agents, ['gemini']).tools.gemini.surface, 'missing');
 });
@@ -217,7 +213,6 @@ test('an already-dirty file a command leaves alone is not listed', () => {
 
 test('a timed-out command takes its whole process group with it', () => {
   const d = repo({ 'README.md': 'r' });
-  // The shell starts a child that would write a file after the timeout; killing only the shell leaves it running.
   const late = `node -e "setTimeout(()=>require('fs').writeFileSync('late.txt','x'),1500)"`;
   const p = probeRepo(d, { map: { tools: [], commands: [{ id: 't', kind: 'test', command: `${late}; true`, verdict: 'correct' }] }, runCommands: true, timeoutMs: 400 });
   assert.equal(p.commands[0].status, 'timeout');
@@ -321,11 +316,10 @@ test('a symlinked parent that leaves the repo is not followed: the path goes to 
 
 test('a path that cannot be removed lands in restoreFailed', () => {
   const d = repo({ 'README.md': 'r' });
-  // A directory the command makes read-only cannot lose its file; restored stays false.
   const cmd = `node -e "const f=require('fs');f.mkdirSync('ro');f.writeFileSync('ro/a.txt','x');f.chmodSync('ro',0o555)"`;
   const p = probeRepo(d, { map: { tools: [], commands: [{ id: 't', kind: 'test', command: cmd, verdict: 'correct' }] }, runCommands: true, timeoutMs: 20000 });
   try {
-    if (process.getuid && process.getuid() === 0) return; // root ignores modes
+    if (process.getuid && process.getuid() === 0) return;
     assert.equal(p.restored, false);
     assert.deepEqual(p.restoreFailed, ['ro/a.txt']);
   } finally { chmodSync(join(d, 'ro'), 0o755); }
@@ -600,7 +594,6 @@ test('default export: a workspace final probe reads each member\'s baseline', as
   assert.equal(p.members.web.commands[0].baselineStatus, 'none');
 });
 
-/** Runs fn with a `git` first on PATH that fails `<sub>` and passes everything else to the real git. */
 function withFailingGit(sub, fn) {
   const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
   const bin = mkdtempSync(join(tmpdir(), 'air-probe-git-'));
@@ -638,7 +631,6 @@ test('realParentInside: a parent that resolves outside the toplevel through a sy
   assert.deepEqual(realParentInside(join(`${top}x`, 'a.txt'), top), { state: 'outside' }, 'a sibling sharing the prefix is outside');
 });
 
-// F1: a failed or timed-out command keeps the end of its output (outputTail).
 const probeCmd = (command, timeoutMs = 60000) => {
   const d = repo({ 'README.md': 'r' });
   return probeRepo(d, { map: { tools: [], commands: [{ id: 'c', kind: 'test', command, verdict: 'correct' }] }, runCommands: true, timeoutMs }).commands[0];
@@ -701,8 +693,6 @@ test('a .qwen skill whose frontmatter does not parse is reported', () => {
   assert.deepEqual(probe(d, ['qwen']).frontmatter.map((f) => f.path).sort(), ['.agents/skills/a/SKILL.md', '.qwen/skills/q/SKILL.md']);
 });
 
-// Item 1: a command Map took from worca memory (it carries an `origin`) runs only when a person answered card A.
-// Who answered comes from the host's readiness view (`api.readiness.cardA.by`); without a view, nothing from memory runs.
 const MEM_CMDS = [
   { id: 'mem', kind: 'test', command: 'node -e "process.exit(0)"', verdict: 'correct', origin: 'memory:notes.md' },
   { id: 'repo', kind: 'test', command: 'node -e "process.exit(0);//repo"', verdict: 'correct' },

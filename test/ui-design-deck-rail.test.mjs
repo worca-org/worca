@@ -1,8 +1,3 @@
-// The finished deck's slide rail (ui/public/design/deck-rail.mjs, through kind-chrome.mjs and
-// test/helpers/design-kind-chrome.mjs): the mockup's rail (`canvas/src/engine.js` `_railRect`, `_renderDeck`) as one
-// sandboxed thumbnail frame of the build doc at one column, with the numbered buttons in the parent (L7.6). It appears
-// only while the frame holds the run doc and nothing is live (M9, L7.22, L7.30), `goto` takes the run doc's own order
-// (L7.8, Review Focus 1), and there is none below a 560 px stage (L7.24).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { railTiles, deckIndexOf } from '../ui/public/design/deck-rail.mjs';
@@ -58,7 +53,6 @@ test('arrow keys move between the slides the deck holds', () => {
   first.dispatchEvent(new first.ownerDocument.defaultView.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
   assert.deepEqual(of('goto'), [{ index: 1 }]);
 });
-// Review M7: the mark moves (one current tile), and the focus moves with an arrow key, so the next key goes on from there.
 test('a new visible slide takes the mark from the last one', () => {
   const { doc, chrome } = atRun();
   chrome.onFrameMessage({ t: 'visible', id: 's1' });
@@ -99,7 +93,6 @@ test('a narrow stage has no rail: the slide fills it, and the stage\'s own tap z
   assert.equal(r.doc.querySelector('.dz-rail'), null); assert.equal(r.rails.length, 0);
 });
 
-// Beyond the plan's list: Step 3's rules the rows above do not reach.
 test('beyond the plan: the rail sits in the well at the mockup\'s numbers, one button over each thumbnail', () => {
   const { doc, wrap, rails } = atRun();
   const rail = doc.querySelector('.dz-rail');

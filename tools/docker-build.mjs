@@ -1,16 +1,4 @@
 #!/usr/bin/env node
-// tools/docker-build.mjs
-// Build the Worca container image locally the way CI does: `npm pack` the
-// package, then `docker build` docker/Dockerfile with that tarball.
-//
-//   npm run docker:build                                  # ghcr.io/worca-org/worca:dev (slim)
-//   npm run docker:build -- --variant full                # ...:dev-full
-//   npm run docker:build -- --tag worca:test --claude-code 2.1.278
-//   npm run docker:build -- --node-base registry.acme.example/base/node:24-bookworm-slim   # a company base
-//   npm run docker:build -- --platform linux/arm64 -- --no-cache   # args after `--` go to docker build
-//
-// The Claude Code version defaults to docker/CLAUDE_CODE_VERSION (one file,
-// bumped by PR). ESM, no external dependencies.
 
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
@@ -50,7 +38,6 @@ function run(cmd, args, opts = {}) {
   return r;
 }
 
-/** `npm pack` into docker/.pack and return the tarball path relative to the repo root. */
 export function packTarball() {
   const dest = join(REPO_ROOT, PACK_DIR);
   rmSync(dest, { recursive: true, force: true });
@@ -81,7 +68,6 @@ function main() {
     '-t', tag,
   ];
   if (a.platform) args.push('--platform', a.platform);
-  // A company base instead of the pinned node image (docker/Dockerfile NODE_BASE_IMAGE).
   if (a.nodeBase) args.push('--build-arg', `NODE_BASE_IMAGE=${a.nodeBase}`);
   args.push(...a.docker, '.');
   run('docker', args);

@@ -1,6 +1,3 @@
-// The `plan` input's shapes and words (plan 03 C1, README S13): the limits, the copy's name, a plan's title and first
-// sentence, the stored PlanRef, the refusal texts word for word, and the one sentence that refuses a workflow that
-// writes its own plan.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -57,9 +54,7 @@ test('parsePlanRef: each of the three shapes; NULL, bad JSON, an unknown from â†
   assert.deepEqual(parsePlanRef(JSON.stringify(run)), run);
   assert.deepEqual(parsePlanRef(JSON.stringify(file)), file);
   assert.deepEqual(parsePlanRef(JSON.stringify(text)), text);
-  // A workspace file keeps its <projectKey>: prefix.
   assert.deepEqual(parsePlanRef(JSON.stringify({ ...file, path: 'wskey:plans/billing-page.md' })), { ...file, path: 'wskey:plans/billing-page.md' });
-  // Keys outside the shape are dropped.
   assert.deepEqual(parsePlanRef(JSON.stringify({ ...text, extra: 1, path: 'x' })), text);
   for (const bad of [
     null, undefined, '', 'not json', '[]', 'null', '"x"', JSON.stringify({ ...run, from: 'tracker' }),
@@ -112,7 +107,6 @@ test('workflowPlanRefusal: Auto and a workflow whose Task step seeds the plan st
   assert.equal(workflowPlanRefusal(seeded), null);
   assert.equal(workflowPlanRefusal({ ...seeded, nodes: GRAPH_LEAN_WORKFLOW.nodes }),
     '"Build it" writes its own plan, so it cannot take one. Pick a workflow that takes a plan, or Auto.');
-  // The id alone never makes Auto.
   assert.equal(workflowPlanRefusal({ id: 'wf_auto', name: 'Auto' }),
     '"Auto" writes its own plan, so it cannot take one. Pick a workflow that takes a plan, or Auto.');
 });

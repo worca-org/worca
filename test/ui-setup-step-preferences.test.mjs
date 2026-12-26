@@ -1,5 +1,3 @@
-// test/ui-setup-step-preferences.test.mjs — the Smart run names switch of the setup guide's Preferences step
-// (ui/public/setup-assistant/step-preferences.mjs): what it shows, what it writes, what Apply sends, and its lock.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

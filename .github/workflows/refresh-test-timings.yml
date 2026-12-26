@@ -1,19 +1,5 @@
 name: Refresh test timings
 
-# Keeps test/timings.json (the weights tools/test.mjs balances the CI shards by) current with no manual step. Weekly,
-# it takes the newest completed, green `dev` push run of ci.yml among the last 30 whose unexpired artifacts include every
-# test-timings-* name ci.yml's test-fast and test-slow matrices upload (tools/timings-refresh.mjs pick), merges them with
-# tools/test-timings-merge.mjs, and opens or updates the one "Refresh test timings" PR from the timings-refresh branch,
-# rebuilt each run as dev HEAD plus one commit.
-#
-# The writes (push, PR create, edit and close) use a short-lived GitHub App token (docs/required-checks.md, "2. Set up
-# the timings PR identity"): a PR opened or pushed with github.token starts no workflows, so its required checks would
-# wait for a person. github.token only reads runs and artifacts here.
-#
-# No pull_request trigger: this workflow never gates a merge (test/ci-trigger-contract.test.mjs). When the merged
-# timings equal dev's byte for byte, the run says so, closes an open refresh PR (its content is stale), pushes nothing
-# and ends green.
-
 on:
   schedule:
     - cron: "0 3 * * 1"
@@ -64,10 +50,10 @@ jobs:
           cp test/timings.json "$RUNNER_TEMP/before.json"
           node tools/test-timings-merge.mjs .test-timings/artifacts
 
+      # Why: a push with github.token starts no workflows, so the pull request's required checks would never run.
       - name: Mint the App token
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        # GitHub accepts the App ID as the token issuer in client-id, so the secret keeps holding the App ID.
         with:
           client-id: ${{ secrets.TIMINGS_APP_ID }}
           private-key: ${{ secrets.TIMINGS_APP_PRIVATE_KEY }}
@@ -79,8 +65,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           RUN_ID: ${{ steps.pick.outputs.id }}
-        # git diff --quiet exits 1 for a change and above 1 for a git error, which must fail the run, not read as a change.
-        # The PR lookups keep same-repo PRs only: a fork can open a PR from a branch named timings-refresh too.
+        # Why: a fork can open a pull request from a branch named timings-refresh too; that one must stay open.
         run: |
           rc=0
           git diff --quiet -- test/timings.json || rc=$?

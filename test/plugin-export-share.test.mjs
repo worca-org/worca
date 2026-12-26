@@ -1,6 +1,3 @@
-// test/plugin-export-share.test.mjs — under agent isolation a new plugin version dir is
-// group read-only after setup (MCP registry spec §14: agents run plugin stdio servers
-// from versions/<sha7>; the server's umask 0007 would leave it group-writable).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -28,9 +25,7 @@ const repo = writeMcpPlugin(join(scratch, 'repo'), {
   },
 });
 
-/** npm as runNpm starts it: `npm` (POSIX), node with npm-cli.js, or one `npm …` command line (Windows). */
 const isNpm = (cmd, args) => cmd === 'npm' || /^npm /.test(cmd) || /npm-cli\.js$/i.test(args?.[0] ?? '');
-/** git/tar/chmod pass through; npm ci is faked (writes node_modules under the current umask). */
 function makeExec() {
   const calls = [];
   const exec = async (cmd, args, opts = {}) => {
@@ -45,7 +40,6 @@ function makeExec() {
   return { calls, exec };
 }
 const groupBits = (p) => (statSync(p).mode & 0o070).toString(8);
-// POSIX modes and groups; as root, agentIdentity() ignores gid 0 and no chgrp would run.
 const POSIX = { skip: process.platform === 'win32' ? 'chmod/chgrp are POSIX' : process.getgid() === 0 ? 'gid 0 is never the agents\' group' : false };
 
 test('agent isolation: install and update share versions/<sha7> read-only in the agents\' group, node_modules included; no isolation: untouched', POSIX, async () => {
@@ -54,7 +48,7 @@ test('agent isolation: install and update share versions/<sha7> read-only in the
   await git('add', '-A');
   await git('commit', '-qm', 'c1');
   const sha = (await git('rev-parse', 'HEAD')).stdout.trim();
-  const prevMask = process.umask(0o007);   // the container server's umask
+  const prevMask = process.umask(0o007);
   const ISO = { WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: join(scratch, 'agent-home'), WORCA_AGENT_GID: String(process.getgid()) };
   const G = ISO.WORCA_AGENT_GID;
   try {
@@ -82,7 +76,7 @@ test('agent isolation: install and update share versions/<sha7> read-only in the
     assert.ok(!plain.calls.some((c) => c[0] === 'chmod' || c[0] === 'chgrp'), 'a local install changes no modes or groups');
     assert.equal(groupBits(join(pluginCurrentDir(NAME), 'node_modules', 'dep')), '70');
 
-    Object.assign(process.env, ISO, { WORCA_AGENT_GID: '' });   // no agents' group known: modes only
+    Object.assign(process.env, ISO, { WORCA_AGENT_GID: '' });
     writeFileSync(join(repo, 'mcp', 'jira.mjs'), '// v2\n');
     await git('commit', '-qam', 'c2');
     const upd = makeExec();

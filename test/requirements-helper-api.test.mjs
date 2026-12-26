@@ -1,4 +1,3 @@
-// test/requirements-helper-api.test.mjs — Feature chat over HTTP in mock mode, behind the flag (plans/requirements-a3-design.md §5, D10–D16, D19).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -35,13 +34,12 @@ after(async () => {
 const call = async (method, path, body) => {
   const r = await fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const text = await r.text();
-  let json = null; try { json = JSON.parse(text); } catch { /* not JSON */ }
+  let json = null; try { json = JSON.parse(text); } catch {}
   return { status: r.status, json, text };
 };
 const waitFor = async (pred, ms = 8000) => { const t0 = Date.now(); while (!(await pred())) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 20)); } };
 const helper = async (seq) => (await call('GET', `/api/requirements/${seq}/helper`)).json;
 const idle = (seq) => waitFor(async () => (await helper(seq)).answering === false);
-/** A feature waiting for round 1's answers (the mock round asks "who" and "when"). */
 async function pendingFeature(title = 'Cancel order') {
   const c = await call('POST', '/api/requirements', { scopeType: 'project', scopeKey: projKey, title, description: 'Before it ships' });
   const seq = c.json.feature.seq;
@@ -52,7 +50,7 @@ async function pendingFeature(title = 'Cancel order') {
 test('the chat in mock mode: send, a draft and a proposal, Accept, a used draft after Submit is not dropped, Clear chat; frames', async () => {
   const ws = new WebSocket(`${base.replace('http', 'ws')}/ws`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const frames = [];
-  ws.on('message', (d) => { try { const m = JSON.parse(String(d)); if (m.type === 'requirements-changed') frames.push(m); } catch { /* other frames */ } });
+  ws.on('message', (d) => { try { const m = JSON.parse(String(d)); if (m.type === 'requirements-changed') frames.push(m); } catch {} });
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   try {
     const { seq, feature } = await pendingFeature();

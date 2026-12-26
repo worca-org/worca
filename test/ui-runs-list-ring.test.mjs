@@ -1,6 +1,3 @@
-// test/ui-runs-list-ring.test.mjs — the list rows with the status ring (the Chats list and the Runs list): the ring in
-// the dot's place, nothing drawn under a row, the real step in a run's line, a group row with its chain mark and its
-// runs on one connector, and the rings repainted in place.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -59,7 +56,6 @@ test('listLine names the real step for each state; the Needs you section does no
   assert.equal(line('live:pause'), 'Paused at Decompose · cost limit');
   assert.equal(line('live:stop', { time: 'Tue' }), 'Stopped at Implementation · Tue');
   assert.equal(line('live:fail', { time: 'Tue' }), 'Failed at Implementation · Tue');
-  // A run with no graph keeps the model's own line.
   const bare = buildRunsModel({ live: [liveIt('bare', { status: 'running', steps: [{ nodeId: 'n1', executionId: 'x:n1:1', status: 'start' }] })], now: NOW });
   assert.equal(listLine(rowOf(bare, 'live:bare')), rowOf(bare, 'live:bare').model.line);
 });
@@ -199,13 +195,11 @@ test('the Chats list: a chat keeps its own icon, its runs wear the ring, and a c
   assert.equal(run.querySelector(':scope > .runs-pick > .status-ring').dataset.form, 'working');
   assert.equal(run.querySelector('.runs-check'), null, 'a run under a chat is never selected there');
   assert.equal(run.querySelector('.runs-row-sub, .runs-stage, .runs-row-prog'), null);
-  // A chat whose run has ended keeps its line; the run's glyph says In review, so no PR icon repeats it.
   const b = itemOf(host, 'chat:b');
   assert.match(subOf(b), /^shop · \$1\.90/);
   const done = b.querySelector('.runs-members > .runs-item');
   assert.equal(done.querySelector('.status-ring').dataset.form, 'in-review');
   assert.equal(done.querySelector('.runs-pr'), null);
-  // Folded, the chat says it follows a run again.
   assert.match(subOf(itemOf(paint(build(new Map([['chat:a', false]]))), 'chat:a')), /Following a run/);
 });
 

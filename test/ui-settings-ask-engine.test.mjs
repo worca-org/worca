@@ -1,14 +1,12 @@
-// test/ui-settings-ask-engine.test.mjs — the Ask card's engine choice and one model picker per engine (D17).
-import { test, afterEach } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { renderAskEngineSection, readAskEngineSection, askPatchToSettingsBody } from '../ui/public/engine-settings-view.mjs';
 import { setEngineLocks } from '../ui/public/engine-locks.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 
-const trackDom = useDomRelease(afterEach);
+const trackDom = useDomRelease(after);
 const CATALOG = [
   { id: 'claude-opus-5-5', label: 'Opus 5.5', engine: 'claude', efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'gpt-5.5', label: 'GPT-5.5', engine: 'codex', efforts: ['minimal', 'low', 'medium', 'high'] },
@@ -24,7 +22,6 @@ test('renderAskEngineSection: the engine row and one model row per engine, each 
   const opts = (id) => [...host.querySelectorAll(`[data-setting="${id}"] .inherit-model option`)].map((o) => o.value).filter(Boolean);
   assert.deepEqual(opts('models.claude.ask'), ['claude-opus-5-5']);
   assert.deepEqual(opts('models.codex.ask'), ['gpt-5.5']);
-  // Value first, and the Model names the model only: the Effort beside it says its own inherited value.
   assert.equal(host.querySelector('[data-setting="models.claude.ask"] .inherit-model option').textContent, 'Opus 5.5 (default)');
   assert.equal(host.querySelector('[data-setting="models.claude.ask"] .inherit-effort option').textContent, 'high (default)');
 });
@@ -82,15 +79,6 @@ test('askPatchToSettingsBody maps the field ids onto the settings keys', () => {
   assert.deepEqual(readAskEngineSection(trackDom(new JSDOM('<div></div>')).window.document.body), {});
 });
 
-test('index.html carries the card; app.js paints and saves it', () => {
-  const html = readIndexHtml();
-  assert.match(html, /id="ask-engine-root"/);
-  assert.match(html, /id="askEngineSave"/);
-  const app = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  assert.match(app, /renderAskEngineSection\(/);
-  assert.match(app, /askPatchToSettingsBody\(readAskEngineSection\(/);
-});
-
 test('renderAskEngineSection: a saved unavailable Chat engine (e.g. gemini) is shown as unavailable without switching by itself', () => {
   const dom = trackDom(new JSDOM('<div id="h"></div>'));
   const host = dom.window.document.getElementById('h');
@@ -101,10 +89,37 @@ test('renderAskEngineSection: a saved unavailable Chat engine (e.g. gemini) is s
   assert.equal(opt.disabled, true);
   assert.equal(opt.textContent, 'Antigravity (AGY) (unavailable)');
   assert.match(host.querySelector('.ask-engine-unavailable').textContent, /Antigravity \(AGY\).*no longer available for Chat/);
-  // Picking another engine (or clicking Use default) marks askEngine dirty for Save.
   sel.value = 'codex';
   sel.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
   assert.deepEqual(askPatchToSettingsBody(readAskEngineSection(host)), { askEngine: 'codex' });
   host.querySelector('[data-setting="askEngine"] .inherit-clear').click();
   assert.deepEqual(askPatchToSettingsBody(readAskEngineSection(host)), { askEngine: null });
+});
+
+const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+let saved;
+const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: (url, opts) => {
+  if (url === '/api/ask/models') return json({ models: CATALOG, defaults: {} });
+  if (url !== '/api/settings') return null;
+  if (opts.method === 'POST') Object.assign(saved, JSON.parse(opts.body));
+  return json(saved);
+} });
+
+test('in the app: the card is painted from the saved settings; Save sends what was changed, and nothing when nothing was', async () => {
+  saved = { chat: {}, askEngine: 'claude' };
+  app.go('settings/ask');
+  await app.settle(8);
+  const select = (setting, cls = '') => app.document.querySelector(`#ask-engine-root [data-setting="${setting}"] select${cls}`);
+  const save = async () => { app.document.getElementById('askEngineSave').click(); await app.settle(6); };
+  const posts = () => app.calls.filter((c) => c.url === '/api/settings' && c.opts.method === 'POST').map((c) => JSON.parse(c.opts.body));
+  const choose = (node, value) => { node.value = value; node.dispatchEvent(new app.window.Event('change', { bubbles: true })); };
+  assert.equal(select('askEngine').value, 'claude');
+  await save();
+  assert.deepEqual([posts(), app.document.getElementById('askEngineMsg').textContent], [[], 'Nothing changed.']);
+  choose(select('askEngine'), 'codex');
+  choose(select('models.codex.ask', '.inherit-model'), 'gpt-5.5');
+  await save();
+  assert.deepEqual(posts(), [{ askEngine: 'codex', askModels: { codex: { model: 'gpt-5.5' } } }]);
+  await save();
+  assert.deepEqual([posts().length, app.document.getElementById('askEngineMsg').textContent], [1, 'Nothing changed.'], 'painted again from the answer: nothing is left to save');
 });

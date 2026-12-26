@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { taskHeader } from '../src/core/phases.mjs'; // now exported
+import { taskHeader } from '../src/core/phases.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { PLAN_ONLY_REQUEST } from '../src/shared/plan-input.mjs';
 
@@ -20,14 +20,13 @@ test('taskHeader includes the request block for userPrompt consumers, refiner/re
       }
     } },
     { name: 'a plan-only run: the header reads PLAN_ONLY_REQUEST (orchestrator _execCtx), never the (no prompt text) fallback', run: () => {
-      // plan 03 C5: _execCtx hands a run with a plan and no request PLAN_ONLY_REQUEST as its taskPrompt.
       const h = taskHeader({ ...base, taskPrompt: PLAN_ONLY_REQUEST, isEntry: true, node: { key: 'implementer' }, inputs: { plan: { path: '/pipe/task.md' } } }, 'Implement');
       assert.ok(h.includes(`## Original request\n\nBuild the plan of record (your plan input) as written.\n`), h);
       assert.ok(!h.includes('(no prompt text)'));
       assert.match(taskHeader({ ...base, taskPrompt: '' }, 'Clarify'), /\(no prompt text\)/, 'the fallback itself is unchanged');
     } },
     { name: 'clarify pre-step (no inputs) still gets the prompt', run: () => {
-      const h = taskHeader({ ...base }, 'Clarify'); // ctx.inputs === undefined, ctx.node === undefined
+      const h = taskHeader({ ...base }, 'Clarify');
       assert.match(h, /## Original request/);
     } },
     { name: 'entry node (isEntry) gets the request block regardless of role', run: () => {

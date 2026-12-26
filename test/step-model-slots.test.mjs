@@ -1,6 +1,3 @@
-// test/step-model-slots.test.mjs — the node model chain per engine (plans/cascading-settings-design.md §4.2, §8 test 4):
-// an engine-owned node pick > the engine's step slot (project > user > team) > the template; a pick of the other
-// engine is skipped whole; resolveStepModels reads the same slots.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -12,6 +9,7 @@ import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { writeGraphWorkflow, resolveGraph } from '../src/core/workflows.mjs';
 import { getDb, prepare } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
+import { okClarifier, outsOf, pausingOnce } from './helpers/orchestrator-runners.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -102,26 +100,14 @@ test('§7: a run names each node model that came from a slot, and where the slot
   assert.deepEqual(slotSourceLines('claude', nodes, { planner: { model: 'gpt-5.5', source: 'team' } }), ['claude model "gpt-5.5" for planner from the team policy (models.claude.steps.planner)']);
 });
 
-// No silent fallbacks (#990 slice 2): a dropped pick is named once in state.warnings, the log and the audit at start;
-// the manifest keeps `wanted` and the resume point the lines, so a resume shows the same warnings without a second log line.
-const outsOf = (ctx) => Object.fromEntries((ctx.ports.outputs || []).map((p) => [p.id, { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type }]));
 function pausingRunners(getOrch, seen) {
-  const done = (ctx, verdict) => ({ outputs: outsOf(ctx), verdict, summary: '' });
   return {
-    clarifier: async (ctx) => done(ctx, null),
-    verifier: async (ctx) => done(ctx, { issues: [], summary: '' }),
-    producer: async (ctx) => {
-      if (seen.paused) return done(ctx, null);
-      seen.paused = true;
-      queueMicrotask(() => getOrch().pause());
-      return new Promise((_r, rej) => {
-        const onAbort = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
-        if (ctx.signal.aborted) onAbort(); else ctx.signal.addEventListener('abort', onAbort, { once: true });
-      });
-    },
+    clarifier: okClarifier,
+    verifier: async (ctx) => ({ outputs: outsOf(ctx), verdict: { issues: [], summary: '' }, summary: '' }),
+    producer: pausingOnce(getOrch, seen, { session: false }),
   };
 }
-const PLAN_DROP = 'Plan: claude-opus-5-5 is not on OpenAI Codex, runs gpt-5.6-sol';   // Worca's Deep thinking default for Codex (#1450)
+const PLAN_DROP = 'Plan: claude-opus-5-5 is not on OpenAI Codex, runs gpt-5.6-sol';
 const auditOf = (id) => getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ?').all(id).map((r) => r.text);
 const warnLines = (logs, line) => logs.filter((l) => l.level === 'warn' && String(l.text || l.message || '').includes(line)).length;
 

@@ -1,6 +1,3 @@
-// test/design-look.test.mjs — the Look kit (assets/design-kit/look.mjs): how a Design lead sees what was built before
-// it judges it. One command shoots every section as it stands (the build page: finished state, no model script) and
-// lists each picture its frame cuts. The geometry and the page are plain Node; the browser cases skip without Chrome.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -18,10 +15,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 const noChrome = findChrome() ? false : 'no Chrome-family browser on this host (set WORCA_CHROME)';
 const SHELL = '<!doctype html><html><head><meta charset="utf-8"><!--worca:head--></head><body><!--worca:sections--><!--worca:foot--></body></html>';
 
-/** A two-slide deck in a temp work folder: `whole` fits its 200×100 picture in a box; `zoomed` shows 2/9 of it.
- *  `extra` adds four slides of a 200×100 picture with `object-fit: cover`: `fill` (made, in a 400×400 box, so cover
- *  alone cuts it), `plain` (the same under assets/), `framed` (made, its 300×150 box past a 100×100 frame) and
- *  `exact` (made, in a box of its own shape, so nothing cuts it). */
 function deck({ extra = false } = {}) {
   const more = extra ? ['fill', 'plain', 'framed', 'exact'] : [];
   const work = join(tmpDir('worca-look-'), 'work');
@@ -144,8 +137,7 @@ test('cropLine: one plain line for a made picture that fills its box', () => {
   assert.equal(cropLine({ src: 'assets/made/bg.png', natural: { w: 200, h: 100 }, shown: 0.5 }), 'cropped: assets/made/bg.png (200×100) fills its box and shows 50% of itself');
 });
 test('look: a made picture that only cover cuts is cropped; the same under assets/ or inside a cutting frame is cut', { skip: noChrome }, async () => {
-  const { work } = deck({ extra: true });   // deck() gains sections `fill` (assets/made/bg.png 200×100 in a 400×400 box, object-fit: cover),
-  // `plain` (the same picture as assets/bg.png), `framed` (assets/made/bg.png inside a 100×100 overflow:hidden frame) and `exact` (cover in its own 200×100 shape)
+  const { work } = deck({ extra: true });
   const out = tmpDir('worca-look-out-');
   try {
     const r = await look({ workDir: work, outDir: out });

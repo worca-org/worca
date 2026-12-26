@@ -30,6 +30,11 @@ An agent may say `"writesProject": false` in its sidecar. A run whose agent step
 step, commits nothing: if a file in the project changed anyway, it is left uncommitted in the kept checkout and the
 run names it. No pull request opens. Split, Plan and Sweep say so: they write plans, not code.
 
+An agent with `"sideEffect": "code"` in its sidecar edits the project's files, as Implementation does. Worca adds a
+section **Code comments** to its prompt, in runs and in exported workflows: no comments unless the task or the
+project's rules ask for them, and the project's own comments stay. An agent that needs another rule, such as one that
+writes docstrings, brings its own `## Code comments` section, and Worca adds nothing.
+
 ### Agents in the Library
 
 **Workflows › Library › Agents** lists every agent with its ports. Built-in agents are read-only. To change one,

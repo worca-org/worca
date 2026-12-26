@@ -1,4 +1,3 @@
-// test/cli-branch-flags.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -12,8 +11,6 @@ import { templateRepo } from './helpers/git-dir.mjs';
 
 const CLI = resolve(fileURLToPath(import.meta.url), '..', '..', 'src', 'cli', 'worca-cc.mjs');
 
-// Isolate store: spawned children inherit process.env, so this temp home
-// reaches the CLI subprocess too (it passes no env / spreads process.env).
 useTempHome(after);
 
 const created = [];
@@ -43,8 +40,6 @@ test('--branch <name> actually reaches the orchestrator (kept on success)', asyn
     { env: { ...process.env, WORCA_MOCK: '1' }, encoding: 'utf8' },
   );
   assert.equal(r.status, 0, `cli failed: ${r.stderr}`);
-  // On done the feature branch is kept (C1 policy), proving the flag plumbed
-  // through to createWorktree.
   const branches = spawnSync('git', ['-C', repo, 'branch', '--format=%(refname:short)']).stdout.toString();
   assert.match(branches, /feat\/cli-plumbed/);
 });

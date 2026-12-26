@@ -1,4 +1,3 @@
-// test/member-prs.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -50,6 +49,13 @@ test('stats count the workspace run once (opened + merged)', () => {
   assert.equal(t.prsMerged, 1);
 });
 
+test('a pull request seen later leaves the date the statistics count the run by', () => {
+  const dated = getDb().prepare('SELECT updated_at FROM pipelines WHERE id = ?');
+  getDb().prepare("UPDATE pipelines SET updated_at = '2026-01-02T00:00:00.000Z' WHERE id = ?").run(runId);
+  persistMemberPrState(runId, 'web-00000002', { url: 'https://github.com/o/web/pull/2', number: 2, state: 'MERGED' });
+  assert.equal(dated.get(runId).updated_at, '2026-01-02T00:00:00.000Z');
+});
+
 test('bad input is a no-op; deleting the run cascades', () => {
   persistMemberPrState(runId, '', { url: 'x' });
   persistMemberPrState(runId, 'api-00000001', { url: '' });
@@ -94,11 +100,9 @@ test('archive refresh: a branch dropped as unchanged (07-3 C14) is never looked 
     return ok('');
   });
   try {
-    // A single run: no lookup at all, no PR attached.
     await refreshFinalPrs({ id: 'dropped01', pr_url: null }, { id: 'dropped01', target: 'project', projectDir: '/r/api', branch: dropped });
     assert.deepEqual(heads, [], 'the dropped name was not looked up');
     assert.equal(readPrState('dropped01'), null);
-    // A workspace run: only the member that kept its branch is looked up.
     const primary = tmpDir('worca-cc-mpr-drop-');
     const { id } = await seedWorkspacePipeline(primary, 'wks-drop-00000003', {
       title: 'Drop', status: 'done', projects: MEMBERS, projectKeys: MEMBERS.map((m) => m.projectKey),

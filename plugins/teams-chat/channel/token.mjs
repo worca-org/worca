@@ -1,18 +1,10 @@
-/**
- * Azure AD client-credentials token for Bot Framework outbound calls
- * (chat-connectivity-design.md §4.9): POST the app id/secret to the tenant's
- * v2 token endpoint with scope https://api.botframework.com/.default; cache
- * until 300s before expiry. Multi-tenant bots use the literal tenant
- * "botframework.com"; single-tenant bots use their Entra tenant GUID.
- */
-
 export function createTokenProvider({
   appId, appPassword, tenantType = 'multi-tenant', tenantId = '',
   fetchFn = globalThis.fetch, now = Date.now,
 }) {
   const tenant = tenantType === 'single-tenant' && tenantId ? tenantId : 'botframework.com';
   const url = `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`;
-  let cached = null; // { token, expiresAt }
+  let cached = null;
 
   return {
     async get() {
@@ -36,7 +28,6 @@ export function createTokenProvider({
       cached = { token: data.access_token, expiresAt: now() + (Number(data.expires_in || 3600) - 300) * 1000 };
       return cached.token;
     },
-    /** Drop the cached token (e.g. after a 401) so the next get() re-fetches. */
     invalidate() { cached = null; },
   };
 }

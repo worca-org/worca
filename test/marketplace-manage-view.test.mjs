@@ -1,4 +1,3 @@
-// test/marketplace-manage-view.test.mjs — the installed plugin sheet's pieces (board 3.3), detached DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -69,7 +68,7 @@ test('health: failures are their own rows and the chip turns red; before a run, 
 
 test('adds: one row per contribution in kind order (P4 addsRows titles), its own tile, kind label and landing link; old shapes count 0', () => {
   const inv = { taskSources: [{ id: 'github', displayName: 'GitHub Issues' }], models: [{ id: 'm1', label: 'Fast' }],
-    agents: [{ key: 'reviewer' }], skills: ['style'], workflows: ['Release notes'] };            // no scripts / mcpServers keys
+    agents: [{ key: 'reviewer' }], skills: ['style'], workflows: ['Release notes'] };
   assert.deepEqual([...renderAdds(doc, inv).querySelectorAll('.mk-add-row')].map((r) => [r.dataset.kind, r.querySelector('.mk-add-name').textContent]),
     [['taskSources', 'GitHub Issues'], ['models', 'Fast'], ['agents', 'reviewer'], ['skills', 'style'], ['workflows', 'Release notes']]);
   const sec = renderAdds(doc, INVENTORY);

@@ -1,4 +1,3 @@
-// tools/split-by-feature/plan.mjs — the feature map (#919): loading, the naming rule and matching.
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { join, basename } from 'node:path';
 
@@ -28,7 +27,6 @@ export function loadMap(root, text = readFileSync(join(root, MAP_REL), 'utf8'), 
     if (!seen.has(k)) problems.push(`docless entry ${k} names no feature (${MAP_REL}:${lineOf(text, `"${k}":`)})`);
     if (typeof why !== 'string' || !why.trim()) problems.push(`docless entry ${k} needs a reason (${MAP_REL}:${lineOf(text, `"${k}":`)})`);
   }
-  // the naming block (tools/split-by-feature/file-names.mjs): types only
   if (map.naming !== undefined) {
     const n = map.naming; const at = `${MAP_REL}:${lineOf(text, '"naming"')}`;
     const obj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -49,10 +47,8 @@ export function loadMap(root, text = readFileSync(join(root, MAP_REL), 'utf8'), 
   return map;
 }
 
-/** The feature whose longest route prefix matches `prefix`, or null. */
 export const featureForRoute = (map, prefix) => routeOwner(map, prefix)?.feature ?? null;
 
-/** The longest route prefix that matches `prefix` and its feature: { feature, prefix }, or null. */
 export function routeOwner(map, prefix) {
   let best = null; let len = -1;
   for (const f of map.features) for (const p of f.routes) {

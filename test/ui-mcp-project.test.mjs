@@ -1,17 +1,12 @@
-// test/ui-mcp-project.test.mjs — the project MCP tab, the workspace overview card and the Ask Worca
-// settings block (spec §8, §9.5): chips and ×, Add set, "Include General in runs", the zero-set text,
-// the resolution table from POST /api/mcp/preview, and the booted #projects/<key>/mcp route.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
-import { renderResolution, mountProjectMcp, paintMcpResolution, paintAskMcpBlock, paintCommittedMcp } from '../ui/public/mcp-view.mjs';
+import { renderResolution, mountProjectMcp, paintMcpResolution, paintCommittedMcp } from '../ui/public/mcp-view.mjs';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
@@ -64,8 +59,6 @@ test('the MCP resolution table (copy · set link · status, skip reasons) for a 
       await paintMcpResolution(host, { target: { workspaceId: 'wks-checkout-1234abcd' }, title: 'MCP servers in runs on checkout', api, doc });
       assert.deepEqual(calls[0], ['POST', '/api/mcp/preview', { target: { workspaceId: 'wks-checkout-1234abcd' } }]);
       assert.equal(host.querySelectorAll('.mcp-res-row').length, 4);
-      const js = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-      assert.match(js, /paintMcpResolution\(mcp, \{ target: \{ workspaceId: id \}/, 'buildWdOverview paints it');
     } },
   ]);
 });
@@ -192,7 +185,6 @@ test('project MCP tab: chips with ×, read-only Team chip, Add set, Include Gene
   ]);
 });
 
-// ── the booted project page ──────────────────────────────────────────────────
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 class WSStub { constructor() { WSStub.last = this; this._l = {}; } send() {} close() {}
   addEventListener(t, fn) { (this._l[t] = this._l[t] || []).push(fn); } _open() { (this._l.open || []).forEach((fn) => fn({})); } }
@@ -253,7 +245,6 @@ test('#projects/<key>/mcp opens the MCP tab (Advanced) and the pill writes that 
   await settle(); await settle();
   assert.deepEqual([...d.querySelectorAll('#ask-mcp-host .chip')].map((c) => c.textContent), ['jira', 'playwright'], 'showSettingsTab paints the Ask block');
 
-  // New run: Antigravity .agents/mcp_config.json approval warning & user ~/.gemini/config/mcp_config.json servers before Start (#1940).
   window.location.hash = 'new';
   await new Promise((r) => setTimeout(r, 220));
   const hint = d.getElementById('engine-mcpjson-hint');

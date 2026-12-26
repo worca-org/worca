@@ -1,6 +1,3 @@
-// test/run-telemetry-run.test.mjs — Run telemetry end to end on a mock run: with the Labs flag on the
-// run writes telemetry.ndjson beside live-log.ndjson; off, it writes none; either way the run is the same.
-// A paused run's harness closes its recorder; the resumed (or stopping) harness appends its own run…end.
 import { test, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, access } from 'node:fs/promises';
@@ -70,7 +67,6 @@ test('flag off: no telemetry file, same outcome', async () => {
 
 const readRecs = async (dir) => (await readFile(join(dir, TELEMETRY_FILE), 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
-/** A mock run in a git project, paused through the real pause path once its first graph node is done. */
 async function pausedMockRun() {
   const projectDir = tmpDir('worca-cc-tel-proj-');
   homes.push(projectDir);
@@ -86,7 +82,6 @@ async function pausedMockRun() {
   });
   const res = await orch.run();
   assert.equal(res.status, 'paused');
-  // The paused harness let its recorder go: closed, its window timer cleared with it.
   assert.ok(orch.telemetry, 'the flag gave the run a recorder');
   assert.equal(orch.telemetry.isClosed(), true, 'the paused harness closed its recorder');
   return { projectDir, id: orch.state.id, pipelineDir: res.pipelineDir };
@@ -123,7 +118,6 @@ test('flag on, pause then resume: each harness records its own run and end, the 
     assert.ok(st.startupMs == null || st.startupMs >= 0);
     assert.ok(st.modelMs >= 0 && st.toolMs >= 0);
   }
-  // Wall time counts running stretches only: never more than the step's first start to last end.
   for (const st of Object.values(s.steps)) {
     const steps = recs.filter((r) => r.t === 'step' && r.step === st.key);
     if (st.wallMs != null) assert.ok(st.wallMs <= steps.at(-1).ts - steps[0].ts, `${st.key} wall within its span`);

@@ -1,5 +1,3 @@
-// test/plugin-ai-readiness-chip.test.mjs — the readinessChip script hands the chip's view of the run
-// (api.readiness) to the next steps as a json file, and fails clearly on a worca without it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';

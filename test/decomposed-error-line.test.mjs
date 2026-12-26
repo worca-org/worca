@@ -1,8 +1,3 @@
-// _logStepFailure is the ONE terminal error line every failed execution logs
-// (attribution + stream passthrough + a TAIL-preserving clip). The three
-// v1-decomposition drivers that used to live here died with the v1 engine; the
-// graph engine's composite slices are covered by test/graph-scheduler and
-// test/orchestrator-graph.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -34,9 +29,6 @@ test('_logStepFailure logs one attributed, clipped line that keeps the head fram
     } },
     { name: '_logStepFailure keeps the TAIL of a long message — the terminal cause — not just the head', run: () => {
       const { orch, logs } = loggedOrch();
-      // Asymmetric on purpose: the symmetric 'x'.repeat(5000) row above cannot
-      // tell a head clip from a tail clip, which is how the head-clip regression
-      // shipped. The runner tail-caps because the cause sits at the END.
       const err = new Error(`claude exited with code 1: ${'x'.repeat(600)} ROOT CAUSE: repo not clean`);
       orch._logStepFailure({ key: 'implementer' }, EXEC, err);
       assert.equal(logs.length, 1);

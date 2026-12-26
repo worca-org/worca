@@ -1,4 +1,3 @@
-// test/ask-scope.test.mjs — P4 chat scope (CONTRACT §4): the pure rules in src/core/ask/scope.mjs.
 import { test, after } from 'node:test';
 import { rmSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -12,14 +11,14 @@ import { createThread, updateThread, appendMessage } from '../src/core/ask/store
 import { defaultToolDeps } from '../src/core/ask/tool-deps.mjs';
 import { buildRestoredPrompt } from '../src/core/ask/prompt.mjs';
 import { addProject, displayPath } from '../src/core/projects.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 const A = { key: 'shop-android-0000aaaa', name: 'Shop Android', path: '/p/shop-android', exists: true, vcs: 'git' };
-const I = { key: 'shop-ios-0000bbbb', name: 'Shop IOS', path: '/p/Shop', exists: true };            // vcs NULL reads as git (CONTRACT §1)
+const I = { key: 'shop-ios-0000bbbb', name: 'Shop IOS', path: '/p/Shop', exists: true };
 const T = { key: 'tax-papers-0000cccc', name: 'Tax papers 2026', path: '/p/tax', exists: true, vcs: 'none' };
 const G = { key: 'gone-0000dddd', name: 'Gone', path: '/p/gone', exists: false, vcs: 'git' };
 const WS = 'wks-shop-0000abcd';

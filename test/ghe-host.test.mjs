@@ -1,4 +1,3 @@
-// test/ghe-host.test.mjs — the pure GHE.com (data residency) host helpers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

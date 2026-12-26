@@ -1,8 +1,3 @@
-// test/bridge-responses-request.test.mjs
-// The pure Messages → OpenAI Responses request mapper
-// (2026-09-23-bridge-openai-responses-design.md §7): top-level fields, the
-// input-item mapping and its ordering, reasoning replay through the marker,
-// tools, tool_choice, sampling and effort.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { toResponsesRequest } from '../src/core/bridge/translate/responses-request.mjs';

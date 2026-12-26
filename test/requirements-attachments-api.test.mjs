@@ -1,4 +1,3 @@
-// test/requirements-attachments-api.test.mjs — files over HTTP in mock mode, behind the flag (plans/requirements-a8-design.md §5, D10, D18).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -41,7 +40,7 @@ after(async () => {
 const call = async (method, path, body, headers = {}) => {
   const r = await fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json', ...headers }, ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }) });
   const buf = Buffer.from(await r.arrayBuffer());
-  let json = null; try { json = JSON.parse(buf.toString('utf8')); } catch { /* a body */ }
+  let json = null; try { json = JSON.parse(buf.toString('utf8')); } catch {}
   return { status: r.status, json, buf, headers: r.headers };
 };
 const waitFor = async (pred, ms = 8000) => { const t0 = Date.now(); while (!(await pred())) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 20)); } };
@@ -70,6 +69,14 @@ test('create with two files: stored, read before round 1, round 1 names the firs
   assert.deepEqual(f.unaskedFiles, []);
   assert.equal(f.resetPeriod, 'monthly');
   assert.ok(f.interview && f.interview.label);
+});
+
+test('a create whose files are refused makes no feature', async () => {
+  const { listFeatures } = await import('../src/core/requirements/store.mjs');
+  const before = listFeatures({ archived: true }).length;
+  const c = await create([up('a.md', 'the same text'), up('b.md', 'the same text')], 'Same file twice');
+  assert.deepEqual([c.status, c.json.error], [400, 'b.md is already attached as a.md.']);
+  assert.equal(listFeatures({ archived: true }).length, before);
 });
 
 test('add, download, edit, switch, remove; the refusals of D7 and D9', async () => {
@@ -177,7 +184,7 @@ test('flag off: an upload is answered 404 by the gate, unparsed; boot: reads lef
   mkdirSync(old, { recursive: true });
   const t = (Date.now() - 2 * 3600_000) / 1000;
   utimesSync(old, t, t);
-  const summary = await mod.bootMaintenance({ log: () => {} });
+  const summary = await (await import('../ui/server/boot-maintenance.mjs')).createBootMaintenance(mod._testing.ctx).bootMaintenance({ log: () => {} });
   assert.ok(summary.recoveredAttachmentReads >= 1);
   assert.equal(store.getAttachment(left.id).error.code, 'INTERRUPTED');
   assert.equal(existsSync(old), false);
@@ -189,7 +196,6 @@ test('a download refuses a version that could not be stored, and a body it canno
   const [s, dd] = (await view(seq)).attachments;
   const store = await import('../src/core/requirements/store.mjs');
   const { attachmentFile } = await import('../src/core/requirements/attachment-job.mjs');
-  // a Windows lock can leave the old body in place: the row decides, not the disk
   store.updateAttachment(s.id, { status: 'failed', error: { code: 'STORE_FAILED', message: 'Worca could not store the new version. Replace it again.', at: new Date().toISOString() } });
   assert.equal(existsSync(attachmentFile(store.getAttachment(s.id))), true);
   const r = await call('GET', s.href);
@@ -197,7 +203,7 @@ test('a download refuses a version that could not be stored, and a body it canno
   assert.equal(r.headers.get('content-disposition'), null);
   const body = attachmentFile(store.getAttachment(dd.id));
   await rm(body, { force: true });
-  mkdirSync(body);   // a body the server cannot read
+  mkdirSync(body);
   const logged = [];
   const err = console.error;
   console.error = (...a) => logged.push(a.join(' '));
@@ -227,8 +233,6 @@ test('a start in flight refuses the file routes; downloads take no lock', async 
   } finally { unmarkStarting(seq); }
 });
 
-// A bare app with the requirements routes and injected deps (as requirements-start.test.mjs): the same process, database
-// and file queue as the server above, so a body write or the spend read can be made to fail.
 async function bareApp(deps) {
   const { registerRequirementsRoutes } = await import('../src/core/requirements/routes.mjs');
   const app = express();
@@ -294,7 +298,6 @@ test("a file route's unexpected failure answers the fallback copy; a list whose 
 
 test('at most two uploads in flight: a third answers 409; a slot frees on an aborted request and on an error', async () => {
   const { port } = srv.address();
-  // a request whose body never ends holds its slot
   const hold = () => {
     const req = httpRequest({ host: '127.0.0.1', port, method: 'POST', path: '/api/requirements/1/attachments',
       headers: { 'content-type': 'application/json', 'content-length': '1000000' } });

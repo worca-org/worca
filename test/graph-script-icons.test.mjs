@@ -1,4 +1,3 @@
-// test/graph-script-icons.test.mjs — the fixed icon set a script picks from (script-wizard plan S9).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { SCRIPT_ICONS, SCRIPT_GLYPH, iconNameOf, iconSvgOf } from '../src/shared/graph/script-icons.mjs';

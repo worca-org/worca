@@ -1,8 +1,3 @@
-// ui/public/artifacts/office-lite.mjs — the simplified in-browser Office preview, used only when the server has no converter
-// (the PDF probe answered 501) and the caller opted in with deps.loadOfficeLite. The ONLY lazy entry of the office-* family:
-// stage.mjs never imports it, app.js loads it with one dynamic import. JSZip (and docx-preview, for .docx only) are
-// vendored UMD scripts on same-origin /vendor routes, loaded on demand. It never throws: a refusal is the caller's info
-// view (with Download), a stale render never mounts, and every blob: URL a render made is revoked when it is replaced.
 import { OFFICE_LITE_LIMITS, officeLiteFormatFor } from '../../../src/shared/artifact-kinds.mjs';
 import { baseName, formatBytes } from './common.mjs';
 import { NO_PREVIEW, OFFICE_NEEDS_LIBREOFFICE, errorText } from './stage.mjs';
@@ -12,6 +7,7 @@ import { colName, readOds, readXlsx } from './office-sheet.mjs';
 import { readOdp, readPptx } from './office-slides.mjs';
 import { readOdt } from './office-text.mjs';
 import { renderDocx } from './office-docx.mjs';
+import { h as el } from '../dom.mjs';
 
 export const LITE_NOTE = 'Simplified preview: install LibreOffice for full fidelity';
 export const LITE_VENDOR = Object.freeze({ jszip: '/vendor/jszip/jszip.min.js', docx: '/vendor/docx-preview/docx-preview.min.js' });
@@ -20,12 +16,6 @@ const STALE = Object.freeze({ state: 'stale' });
 const info = (reason) => ({ state: 'info', reason });
 const libsByWindow = new WeakMap();
 
-/** Load JSZip (and docx-preview) into `win`, one after the other, never in parallel. docx-preview's UMD reads
- *  `globalThis.JSZip` once, when it is evaluated, and a browser never evaluates a cached module again: so the memoised
- *  JSZip is put back on the window around docx-preview's import, and both globals are deleted after capture. Each
- *  library is ONE promise per window, so renders that load at the same time share the load in flight (a second render
- *  never reads a global the first already deleted, nor deletes JSZip while docx-preview evaluates). A rejected promise
- *  is dropped (the next open retries). Any failure → LOAD_FAILED. */
 export async function loadOfficeLibs(win, { importer, docx = false } = {}) {
   const load = typeof importer === 'function' ? importer : (u) => import(u);
   let memo = libsByWindow.get(win);
@@ -68,7 +58,6 @@ export async function loadOfficeLibs(win, { importer, docx = false } = {}) {
   }
 }
 
-/** The info text for a refusal. */
 export function liteReason(err, limits) {
   switch (err && err.code) {
     case 'TOO_LARGE': return `Too large for the simplified preview (over ${formatBytes(limits.maxBytes)}). Install LibreOffice to preview it.`;
@@ -79,9 +68,8 @@ export function liteReason(err, limits) {
   }
 }
 
-/** Blob URLs per stage (D15): {win, urls}. A new render revokes those of every disconnected stage and of its own. */
 const blobsByStage = new Map();
-const revoke = (win, urls) => { for (const u of urls) { try { win.URL.revokeObjectURL(u); } catch { /* already gone */ } } };
+const revoke = (win, urls) => { for (const u of urls) { try { win.URL.revokeObjectURL(u); } catch {} } };
 function sweep(stage) {
   for (const [s, rec] of blobsByStage) {
     if (s === stage || !s.isConnected) { revoke(rec.win, rec.urls); blobsByStage.delete(s); }
@@ -89,13 +77,6 @@ function sweep(stage) {
 }
 
 let panelSeq = 0;
-
-function el(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
 
 function cutNote(sheet, limits) {
   const rows = `${limits.maxRows.toLocaleString('en-US')} rows`;
@@ -218,11 +199,6 @@ function banner(doc, { name, downloadUrl, fetch: fetchFn }) {
   return box;
 }
 
-/**
- * Render an Office file's simplified preview into `stage` (mounted only at the end, with replaceChildren).
- * @returns {Promise<{state:'shown', media:null, preview:'office-lite', format:string} | {state:'info', reason:string}
- *   | {state:'error', message:string} | {state:'stale'}>}  never rejects
- */
 export async function renderOfficeLite({ name, stage, url, downloadUrl, fetch: fetchFn, deps = {}, live = () => true, limits = OFFICE_LITE_LIMITS }) {
   const format = officeLiteFormatFor(name);
   if (!format) return info(NO_PREVIEW);

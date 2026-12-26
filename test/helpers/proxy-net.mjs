@@ -1,20 +1,10 @@
-// test/helpers/proxy-net.mjs — the real-fetch proxy case of test/env-proxy.test.mjs, for a
-// spawned child: a local proxy that records what it was asked for, direct loopback servers,
-// and the proxy variables set in this process so scrubbedEnv() hands them to the child.
 import assert from 'node:assert/strict';
 import http from 'node:http';
 
 const PROXY_NAMES = ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy'];
 
-/** The host a test lists in NO_PROXY: a direct fetch of it fails in DNS, never at the proxy. */
 export const NO_PROXY_HOST = 'nop.invalid';
 
-/**
- * Start the proxy and the direct servers. The proxy records each absolute-form GET or CONNECT
- * target in `seen`, then refuses with 502. `targets` are the URLs the child fetches, in order:
- * an outside https host (through the proxy), the NO_PROXY host, loopback v4 and, when this
- * host has it, v6 (both direct, so their servers answer).
- */
 export async function startProxyNet() {
   const seen = [];
   const proxy = http.createServer((req, res) => { seen.push(req.url); res.writeHead(502).end(); });
@@ -38,7 +28,6 @@ export async function startProxyNet() {
   };
 }
 
-/** Set exactly `vars` among the six proxy variables (the rest unset); returns the restore. */
 export function setProxyEnv(vars) {
   const saved = Object.fromEntries(PROXY_NAMES.map((k) => [k, process.env[k]]));
   for (const k of PROXY_NAMES) delete process.env[k];
@@ -51,10 +40,6 @@ export function setProxyEnv(vars) {
   };
 }
 
-/**
- * The routing a child's fetch() must show for `net.targets`. `results` are its outcomes in the
- * same order: { url, status, body } for a response, { url, error } for a failed fetch.
- */
 export function assertProxyRouting(net, results) {
   const seen = JSON.stringify(net.seen);
   assert.ok(net.seen.some((u) => u.startsWith('upstream.invalid')), `the outside host must reach the proxy; it saw: ${seen}`);

@@ -1,5 +1,3 @@
-// test/ask-away-proposal.test.mjs — propose_away_mode_change: the validator builds the confirm card
-// (before/after summary lines, one line per changed field) and never writes anything.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAwayChangeValidator } from '../src/core/ask/away-proposal.mjs';

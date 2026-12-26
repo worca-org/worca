@@ -7,6 +7,7 @@ import { mountDirs, mountMemory, baselineKey, validateMemoryScope, MEMORY_SCOPES
 import { MEMORY_DEFRAG_WORKFLOW_ID } from '../src/core/graph/builtin-workflows.mjs';
 import { writeMemory, GLOBAL_SCOPE, projectScope, hashText, listMemoryDir } from '../src/core/memory-store.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { withUnopenable } from './helpers/fs-gate.mjs';
 
 const CAPS = { softBytesPerFile: 8192, hardBytesPerFile: 32768, maxFilesPerScope: 50, hookMaxChars: 160 };
 const NOW = '2026-09-09T10:00:00.000Z';
@@ -40,7 +41,6 @@ test('mountMemory: copies scope files with a hash baseline, a remount clears sta
       assert.equal(tText, await readFile(join(root, 'global', 'testing.md'), 'utf8'));
       assert.deepEqual(Object.keys(m.baseline).sort(), ['global/testing.md', 'project/conv.md']);
       assert.equal(m.baseline[baselineKey('global', 'testing')], hashText(tText));
-      // A stale file in the mount (from a previous segment) is gone after a remount.
       await writeFile(join(mount, 'project', 'stale.md'), 'x');
       const m2 = await mountMemory({ root, mount, dirs: d });
       assert.equal(existsSync(join(mount, 'project', 'stale.md')), false);
@@ -141,10 +141,6 @@ test('syncBack: rejections — invalid name, over the hard cap, case twin, scope
   const { root, mount, sync } = await fixture();
   await writeFile(join(mount, 'global', 'bad name.md'), 'x');
   await writeFile(join(mount, 'global', 'huge.md'), 'h'.repeat(CAPS.hardBytesPerFile + 1));
-  // A case twin can NOT be built inside one directory on a case-insensitive FS
-  // (macOS/APFS and Windows fold a capitalised twin into the existing lower-case
-  // file and overwrite it). Build it the way it really happens instead: the run
-  // creates `traps` in the mount while an Ask write lands `Traps` in the store.
   await writeFile(join(mount, 'project', 'traps.md'), 'The build needs npm ci.\n');
   await writeMemory(root, projectScope('beta-2222bbbb'), 'Traps', 'T', { source: 'ask:t9', now: NOW, caps: CAPS });
   const r = await sync();
@@ -156,7 +152,6 @@ test('syncBack: rejections — invalid name, over the hard cap, case twin, scope
   assert.deepEqual((await listMemory(root, projectScope('beta-2222bbbb'))).map((e) => e.name), ['Traps', 'conv']);
   assert.equal(r.total, 0);
   assert.ok(r.baseline['global/huge.md'], 'a rejected file is baselined so it is reported once, not on every sync');
-  // scope full
   const small = { ...CAPS, maxFilesPerScope: 2 };
   await writeFile(join(mount, 'global', 'one.md'), '1');
   await writeFile(join(mount, 'global', 'two.md'), '2');
@@ -185,7 +180,7 @@ test('syncBack: a rejected file is retried when its text or the cap changes, and
 
 test('syncBack: a store-side write failure rejects that file only; the rest of the sync proceeds', async () => {
   const { root, mount, sync } = await fixture();
-  await mkdir(join(root, 'global', 'blocked.md'), { recursive: true });   // the store path is a DIRECTORY: every write to it fails
+  await mkdir(join(root, 'global', 'blocked.md'), { recursive: true });
   await writeFile(join(mount, 'global', 'blocked.md'), 'Blocked.\n');
   await writeFile(join(mount, 'global', 'zlater.md'), 'Later.\n');
   const r = await sync();
@@ -220,8 +215,6 @@ test('syncBack: a mount dir that no longer exists is skipped — never read as "
 
 test('syncBack: junk in the STORE scope never blocks an agent write; the snapshot covers the files the scope serves', async () => {
   const { root, mount, warns, sync } = await fixture();
-  // A user-dropped file whose name is not a memory name. It is not a memory file, so it
-  // is neither served nor snapshotted — and it must not make the scope unwritable.
   await writeFile(join(root, 'global', 'my notes.md'), 'Dropped in by hand.\n');
   await writeFile(join(mount, 'global', 'lesson.md'), 'Run npm ci first.\n');
   const r = await sync();
@@ -254,7 +247,7 @@ test('validateMemoryScope: the §7.3 matrix, one reason per refusal', () => {
 
 test('marker: a rejected overwrite remembers the STORE hash, so a later mount deletion still mirrors (spec §5 step 5)', async () => {
   const root = await tmp('worca-mem-root-'); const mount = await tmp('worca-mem-mount-');
-  const dirs = mountDirs({ members: [] });                                  // global only
+  const dirs = mountDirs({ members: [] });
   await writeMemory(root, GLOBAL_SCOPE, 'a', 'Rule A.\n', { source: 'user', now: NOW, caps: CAPS });
   const storeHash = (await listMemory(root, GLOBAL_SCOPE))[0].hash;
   const { baseline } = await mountMemory({ root, mount, dirs });
@@ -289,7 +282,6 @@ test('marker: the store changed between the rejection and the deletion ⇒ kept 
   assert.deepEqual(s2.deleted, []);
   assert.ok(await readMemory(root, GLOBAL_SCOPE, 'a'), 'the user edit survives');
   assert.ok(warnings.some((w) => /changed in the store since this run mounted it; kept/.test(w)), warnings.join('\n'));
-  // Legacy: a P1 ledger marker without the store hash — the store never vouched for anything.
   const legacy = { 'global/a.md': 'rejected:deadbeefdeadbeefdeadbeefdeadbeefdeadbeef' };
   const w3 = [];
   const s3 = await syncBack({ root, mount, dirs, baseline: legacy, source: 'run:p1', now: NOW, caps: CAPS, onWarn: (w) => w3.push(w) });
@@ -321,7 +313,6 @@ test('B19: an EMPTIED mount file is a deletion (store unchanged ⇒ removed; sto
 });
 
 test('B19 runs BEFORE the scope-full pre-check: a new EMPTY mount file in a full scope is ignored, not rejected', async () => {
-  // The pre-check must not see a file the run emptied: reading comes first, then B19, then the cap.
   const root = await tmp('worca-mem-root-'); const mount = await tmp('worca-mem-mount-');
   const mdirs = mountDirs({ members: [] });
   const small = { ...CAPS, maxFilesPerScope: 2 };
@@ -338,8 +329,6 @@ test('B19 runs BEFORE the scope-full pre-check: a new EMPTY mount file in a full
 });
 
 test('a file rejected, then accepted after a store edit, still warns that the run\'s version wins', async () => {
-  // The conflict warning compares the STORE hash the baseline vouches for — not the raw baseline
-  // value — so it still fires for a key whose last sync was a rejection (spec §5 step 5).
   const root = await tmp('worca-mem-root-'); const mount = await tmp('worca-mem-mount-');
   const mdirs = mountDirs({ members: [] });
   await writeMemory(root, GLOBAL_SCOPE, 'a', 'Rule A.\n', { source: 'user', now: NOW, caps: CAPS });
@@ -379,9 +368,6 @@ test('mountMemory at <wt>/.claude/rules/worca: a remount clears only the worca s
   assert.equal(existsSync(join(mount, 'project', 'stale.md')), false);
   assert.equal(await readFile(join(wt, '.claude', 'rules', 'own.md'), 'utf8'), 'the project\'s committed rule\n', 'the sibling is untouched');
   assert.equal(await readFile(join(mount, 'global', 'testing.md'), 'utf8'), await readFile(join(root, 'global', 'testing.md'), 'utf8'), 'byte-identical copy (no path rewrite)');
-  // The sentinel: an agent's own `git add -A`, a staging hook and the reviewer's `git status`
-  // all skip the mount. `.claude/rules/own.md` is the project's own untracked file, so stage it
-  // away first — what must be empty is everything UNDER the mount.
   assert.equal(await readFile(join(mount, '.gitignore'), 'utf8'), '*\n');
   spawnSync('git', ['-C', wt, 'add', join('.claude', 'rules', 'own.md')]);
   spawnSync('git', ['-C', wt, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'own rule']);
@@ -389,8 +375,6 @@ test('mountMemory at <wt>/.claude/rules/worca: a remount clears only the worca s
   assert.equal(porcelain, '', `the mount is invisible to git: ${JSON.stringify(porcelain)}`);
   assert.equal(spawnSync('git', ['-C', wt, 'add', '-A']).status, 0);
   assert.equal(spawnSync('git', ['-C', wt, 'diff', '--cached', '--name-only']).stdout.toString(), '', 'git add -A stages nothing from the mount');
-  // The sentinel is not a memory file: listMemoryDir lists *.md only, so a sync over the fresh
-  // mount reports no change and never a rejection.
   const warns = [];
   const r = await syncBack({ root, mount, dirs: d, baseline: m2.baseline, source: 'run:p1', now: NOW, caps: CAPS, onWarn: (w) => warns.push(w) });
   assert.deepEqual({ added: r.added, modified: r.modified, deleted: r.deleted, rejected: r.rejected }, { added: [], modified: [], deleted: [], rejected: [] });
@@ -412,9 +396,6 @@ test('refreshMount: the non-destructive twin — files written by name, stale on
   assert.equal(existsSync(join(mount, 'sentinel.txt')), true, 'never an rm of the mount');
   assert.equal(existsSync(join(mount, 'global', 'other.md.tmp-1-2')), true, 'an in-flight temp is not ours');
   assert.equal(existsSync(join(mount, '.gitignore')), false, 'the Ask mount is not in a checkout — no sentinel');
-  // A store entry that vanishes BETWEEN the listing and the read is NOT kept: its stale mount copy
-  // is swept on THIS call. (`d.scope` is read once by the listing and once per entry read, so
-  // deleting the store file as the first entry is read reproduces that race deterministically.)
   await writeMemory(root, GLOBAL_SCOPE, 'gone', 'G', { source: 'user', now: NOW, caps: CAPS });
   await writeFile(join(mount, 'global', 'gone.md'), 'the stale mount copy of a file that vanishes');
   let hits = 0;
@@ -437,7 +418,6 @@ test('refreshMount: one unwritable target fails alone — the previous copy is k
   await writeMemory(root, GLOBAL_SCOPE, 'b', 'B', { source: 'user', now: NOW, caps: CAPS });
   const d = mountDirs({ members: [], isWorkspace: false });
   assert.deepEqual(await refreshMount({ root, mount, dirs: d }), { files: 2, failed: [] });
-  // b.md becomes a DIRECTORY: the rename onto it fails (EISDIR/ENOTDIR on POSIX, EPERM on Windows).
   await rm(join(mount, 'global', 'b.md'));
   await mkdir(join(mount, 'global', 'b.md'));
   await writeMemory(root, GLOBAL_SCOPE, 'a', 'A refreshed', { source: 'user', now: NOW, caps: CAPS });
@@ -454,8 +434,6 @@ test('mountMemory writes the .gitignore sentinel FIRST: a mount that dies half w
   const wt = await tmp('worca-mem-wt-');
   await writeMemory(root, GLOBAL_SCOPE, 'testing', 'T', { source: 'user', now: NOW, caps: CAPS });
   const mount = memoryRulesPath(wt);
-  // The second dir's mkdir lands UNDER the file the first dir just copied (ENOTDIR on POSIX,
-  // EEXIST/ENOTDIR on Windows): a mount that fails after some files were already written.
   const d = [
     { scope: GLOBAL_SCOPE, rel: 'global', label: 'Global' },
     { scope: GLOBAL_SCOPE, rel: join('global', 'testing.md', 'nested'), label: 'Broken' },
@@ -469,19 +447,18 @@ test('a hook already longer than the cap (a teammate\'s, kept by a team follow) 
   const root = await tmp('worca-mem-root-');
   const mount = join(await tmp(), 'memory');
   const scope = projectScope('beta-2222bbbb');
-  // The kept-hook rule is an opted-in project's only (D1: off is the behaviour before team memory — the next test).
   const { writeProjectSettings } = await import('../src/core/settings-cascade.mjs');
   writeProjectSettings({ projectKey: 'beta-2222bbbb' }, { 'memory.team': true });
   t.after(() => writeProjectSettings({ projectKey: 'beta-2222bbbb' }, { 'memory.team': null }));
   const hook = `Read first: ${'a long teammate hook, '.repeat(10)}end.`;
   assert.ok(hook.length > CAPS.hookMaxChars);
   await writeMemory(root, scope, 'conv', `---\nname: conv\ndescription: ${hook}\n---\nBody.\n`, { source: 'team', now: NOW, caps: { ...CAPS, hookMaxChars: 300 } });
-  await writeMemory(root, scope, 'conv', (await readMemory(root, scope, 'conv')).text, { source: 'user', now: NOW, caps: CAPS });   // a Save without an edit
+  await writeMemory(root, scope, 'conv', (await readMemory(root, scope, 'conv')).text, { source: 'user', now: NOW, caps: CAPS });
   assert.equal((await readMemory(root, scope, 'conv')).meta.description, hook, 'kept whole');
   const d = mountDirs({ members: [MEMBERS[0]], isWorkspace: false });
   const m = await mountMemory({ root, mount, dirs: d });
   const p = join(mount, 'project', 'conv.md');
-  await writeFile(p, (await readFile(p, 'utf8')).replace('Body.', 'Body, edited by the run.'));   // the agent keeps the hook
+  await writeFile(p, (await readFile(p, 'utf8')).replace('Body.', 'Body, edited by the run.'));
   const warns = [];
   const sync = (baseline) => syncBack({ root, mount, dirs: d, baseline, source: 'run:p1', now: '2026-09-09T11:00:00.000Z', caps: CAPS, onWarn: (w) => warns.push(w) });
   const r1 = await sync(m.baseline);
@@ -489,7 +466,7 @@ test('a hook already longer than the cap (a teammate\'s, kept by a team follow) 
   assert.equal((await readMemory(root, scope, 'conv')).meta.description, hook);
   assert.equal(r1.baseline[baselineKey('project', 'conv')], `stored:${hashText(await readFile(p, 'utf8'))}:${hashText((await readMemory(root, scope, 'conv')).text)}`,
     'the baseline remembers the run\'s bytes and what the store holds');
-  await rm(p);                                                                     // the run then deletes it
+  await rm(p);
   assert.deepEqual(refs((await sync(r1.baseline)).deleted), ['project/conv'], 'the store copy is the one it synced: the deletion goes through');
   assert.deepEqual(warns, []);
 });
@@ -497,7 +474,7 @@ test('a hook already longer than the cap (a teammate\'s, kept by a team follow) 
 test('off (D1): a write that leaves an over-cap hook as it is still clips it, as before team memory — the store and a sync-back alike', async () => {
   const root = await tmp('worca-mem-root-');
   const mount = join(await tmp(), 'memory');
-  const scope = projectScope('beta-2222bbbb');                       // never opted in
+  const scope = projectScope('beta-2222bbbb');
   const hook = `Read first: ${'a long hand-edited hook, '.repeat(10)}end.`;
   await writeMemory(root, scope, 'conv', `---\nname: conv\ndescription: ${hook}\n---\nBody.\n`, { source: 'user', now: NOW, caps: { ...CAPS, hookMaxChars: 300 } });
   const d = mountDirs({ members: [MEMBERS[0]], isWorkspace: false });
@@ -520,10 +497,10 @@ test('team memory\'s `team:` line is no change to a run\'s sync (worca writes it
   for (const name of ['shared', 'edited']) await writeMemory(root, scope, name, `---\nname: ${name}\ndescription: About ${name}\n---\nBody.\n`, { source: 'user', now: NOW, caps: CAPS });
   const d = mountDirs({ members: [MEMBERS[0]], isWorkspace: false });
   const m = await mountMemory({ root, mount, dirs: d });
-  for (const name of ['shared', 'edited']) assert.equal(await setMemoryExtra(root, scope, name, 'team', 'a'.repeat(40)), true);   // a push lands under the run
-  await writeFile(join(mount, 'project', 'shared.md'), '');                                                    // the run deletes one (B19)…
+  for (const name of ['shared', 'edited']) assert.equal(await setMemoryExtra(root, scope, name, 'team', 'a'.repeat(40)), true);
+  await writeFile(join(mount, 'project', 'shared.md'), '');
   const p = join(mount, 'project', 'edited.md');
-  await writeFile(p, (await readFile(p, 'utf8')).replace('Body.', 'Body, edited by the run.'));                // …and edits the other
+  await writeFile(p, (await readFile(p, 'utf8')).replace('Body.', 'Body, edited by the run.'));
   const warns = [];
   const r = await syncBack({ root, mount, dirs: d, baseline: m.baseline, source: 'run:p1', now: '2026-09-09T11:00:00.000Z', caps: CAPS, onWarn: (w) => warns.push(w) });
   assert.deepEqual([refs(r.deleted), refs(r.modified)], [['project/shared'], ['project/edited']], 'the deletion mirrors: the store copy is the one the run synced');
@@ -537,7 +514,7 @@ test('team memory\'s `team:` line is no change to a run\'s sync (worca writes it
 import { symlink, lstat } from 'node:fs/promises';
 
 test('syncBack: a mount scope folder swapped for a link is skipped like a missing one: nothing imported, nothing deleted', async () => {
-  if (process.platform === 'win32') return;                               // a symlink needs a privilege there
+  if (process.platform === 'win32') return;
   const { root, mount, m, warns, sync } = await fixture();
   const elsewhere = await tmp('worca-mem-elsewhere-');
   await writeFile(join(elsewhere, 'x.md'), 'Planted outside the mount.\n');
@@ -551,6 +528,14 @@ test('syncBack: a mount scope folder swapped for a link is skipped like a missin
   assert.deepEqual(warns, ['memory: mount dir project is missing; skipped this sync (nothing deleted)']);
 });
 
+test('syncBack: a mount scope folder that cannot be opened is skipped, and the warning does not call it missing', async () => {
+  const { root, m, warns, sync } = await fixture();
+  const r = await withUnopenable((n) => n === 'project', () => sync());
+  assert.deepEqual([r.deleted, r.baseline['project/conv.md']], [[], m.baseline['project/conv.md']]);
+  assert.ok(await readMemory(root, projectScope('beta-2222bbbb'), 'conv'), 'nothing deleted');
+  assert.deepEqual(warns, ['memory: mount dir project could not be read (EMFILE); skipped this sync (nothing deleted)']);
+});
+
 const C7 = (key) => `memory: ${key} is already in the store and was not mounted by this run; the run's version wins (the store's version is kept in .history)`;
 
 test('C7: a changed file whose name the store holds while the baseline vouches for no store hash: the run wins, reported modified, warned by name, the store\'s text in the snapshot', async () => {
@@ -562,7 +547,7 @@ test('C7: a changed file whose name the store holds while the baseline vouches f
       const chat = (await readMemory(root, scope, 'fresh')).text;
       assert.equal('project/fresh.md' in m.baseline, false, 'the baseline has no key for it');
       await writeFile(join(mount, 'project', 'fresh.md'), 'Written by the run.\n');
-      const before = (await listSnapshots(root, scope)).map((s) => s.id);   // the Chat write took its own
+      const before = (await listSnapshots(root, scope)).map((s) => s.id);
       const r = await sync();
       assert.deepEqual([refs(r.added), refs(r.modified)], [[], ['project/fresh']]);
       assert.match((await readMemory(root, scope, 'fresh')).body, /Written by the run\./, 'the run\'s version wins');
@@ -602,7 +587,7 @@ test('C7: a changed file whose name the store holds while the baseline vouches f
     } },
     { name: 'an edit lands in a full scope: a new note is refused, the edit of a stored note in the same sync is not', run: async () => {
       const { root, mount, warns, sync } = await fixture();
-      const full = { ...CAPS, maxFilesPerScope: 1 };                     // the project scope holds exactly its one note, conv
+      const full = { ...CAPS, maxFilesPerScope: 1 };
       await writeFile(join(mount, 'project', 'new.md'), 'A new note.\n');
       const p = join(mount, 'project', 'conv.md');
       await writeFile(p, (await readFile(p, 'utf8')).replace(/C1\n$/, 'C2\n'));
@@ -618,7 +603,6 @@ test('C7: a changed file whose name the store holds while the baseline vouches f
 
 import { readFrozenSet, writeFrozenCopies, restoreRulesCopy } from '../src/core/memory-sync.mjs';
 
-/** A frozen set with an always-on note, a role note, a paths note, a second project note and a team note. */
 async function frozenEntries() {
   const dir = join(await tmp('worca-mem-frozen-'), 'memory-loaded');
   const put = async (rel, text) => { await mkdir(join(dir, ...rel.split('/').slice(0, -1)), { recursive: true }); await writeFile(join(dir, ...rel.split('/')), text); };
@@ -635,7 +619,6 @@ async function rulesCopy(entries) {
   await writeFrozenCopies({ entries, mount: null, rules, dirs: RULE_DIRS });
   return rules;
 }
-/** Every non-folder entry below `dir` (a link or other entry by its kind, never followed) and every folder. */
 async function treeOf(dir) {
   const files = {}; const folders = [];
   const walk = async (rel) => {
@@ -649,11 +632,8 @@ async function treeOf(dir) {
   return { files, folders: folders.sort() };
 }
 const putBack = (list) => list.map((x) => `${x.rel}|${x.name}|${x.kind}`).sort();
-/** The cwd a rules copy `<cwd>/.claude/rules/worca` belongs to. */
 const cwdOf = (rules) => dirname(dirname(dirname(rules)));
-/** Linux: memory-sync acts through `/proc/self/fd/<fd>` (Folder), elsewhere through the path (the path walk). */
 const VIA_FD = process.platform === 'linux';
-/** Whether an fs call's path `p` names `target`: the same string, or (Linux) a `/proc/self/fd` path to the same entry. */
 const resolvesTo = (p, target) => {
   const t = String(p);
   if (t === target) return true;
@@ -681,7 +661,6 @@ test('restoreRulesCopy: a changed, a missing and an added note are put back and 
   assert.equal(existsSync(join(rules, 'global', 'r.md')), false, 'the role note stays out');
   assert.equal(await readFile(join(rules, '.gitignore'), 'utf8'), '*\n');
   assert.deepEqual(await restoreRulesCopy({ entries, cwd: cwdOf(rules) }), [], 'a second call has nothing to put back');
-  // A changed .gitignore comes back too, never listed (it is no note).
   await writeFile(join(rules, '.gitignore'), '!*\n');
   assert.deepEqual(await restoreRulesCopy({ entries, cwd: cwdOf(rules) }), []);
   assert.equal(await readFile(join(rules, '.gitignore'), 'utf8'), '*\n');
@@ -700,13 +679,13 @@ test('restoreRulesCopy: an untouched copy answers [] and writes nothing; each fo
 });
 
 test('restoreRulesCopy: a link where a note belongs becomes a regular file (changed); a link elsewhere, a folder swapped for a link, are unlinked; nothing outside the copy is touched', async () => {
-  if (process.platform === 'win32') return;                               // a symlink needs a privilege there
+  if (process.platform === 'win32') return;
   const entries = await frozenEntries();
   const rules = await rulesCopy(entries);
   const fresh = await rulesCopy(entries);
   const outside = await tmp('worca-mem-outside-');
   const aText = entries.find((e) => e.path === 'global/a.md').text;
-  await writeFile(join(outside, 'a.md'), aText);                           // the same bytes: a link is still a change
+  await writeFile(join(outside, 'a.md'), aText);
   await rm(join(rules, 'global', 'a.md'));
   await symlink(join(outside, 'a.md'), join(rules, 'global', 'a.md'));
   await writeFile(join(outside, 'loot.md'), 'Outside.\n');
@@ -734,7 +713,7 @@ test('restoreRulesCopy: a folder from the cwd down to the copy that is no real f
   for (const linked of [['.claude', 'rules'], ['.claude']]) {
     const cwd = await tmp('worca-mem-cwd-');
     const target = await tmp('worca-mem-victim-');
-    const copy = join(target, ...['.claude', 'rules', 'worca'].slice(linked.length));   // where the link makes the copy
+    const copy = join(target, ...['.claude', 'rules', 'worca'].slice(linked.length));
     await mkdir(join(copy, 'global'), { recursive: true });
     await writeFile(join(copy, 'keep.md'), 'A server-only file.\n');
     await writeFile(join(copy, 'settings.json'), '{}\n');
@@ -744,6 +723,19 @@ test('restoreRulesCopy: a folder from the cwd down to the copy that is no real f
     await symlink(target, join(cwd, ...linked));
     await assert.rejects(restoreRulesCopy({ entries, cwd }), { code: 'ENOTDIR' }, linked.join('/'));
     assert.deepEqual(await treeOf(target), before, `${linked.join('/')} a link: nothing under its target is unlinked or written`);
+  }
+  for (const swapped of [['r1'], ['r1', 'repos'], ['r1', 'repos', 'app']]) {
+    const runs = join(await tmp('worca-mem-home-'), 'runs');
+    const cwd = join(runs, 'r1', 'repos', 'app');
+    const target = await tmp('worca-mem-victim-');
+    const copy = join(target, ...['r1', 'repos', 'app'].slice(swapped.length), '.claude', 'rules', 'worca');
+    await mkdir(copy, { recursive: true });
+    await writeFile(join(copy, 'mine.md'), 'A rule of another project.\n');
+    const before = await treeOf(target);
+    await mkdir(join(runs, ...swapped.slice(0, -1)), { recursive: true });
+    await symlink(target, join(runs, ...swapped));
+    await assert.rejects(restoreRulesCopy({ entries, cwd }), { code: 'ENOTDIR' }, swapped.join('/'));
+    assert.deepEqual(await treeOf(target), before, `${swapped.join('/')} a link: nothing under its target is unlinked or written`);
   }
 });
 
@@ -760,24 +752,122 @@ test('restoreRulesCopy: two calls on one copy run one after the other: the first
   assert.deepEqual((await treeOf(rules)).files, (await treeOf(fresh)).files);
 });
 
-// ── links, a refused write-back and a failed deletion (review of cycle 1) ───
 import fs, { readFileSync, realpathSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { rename, chmod } from 'node:fs/promises';
-import { dirname, sep } from 'node:path';
+import { basename, dirname, sep } from 'node:path';
 import { tmpDir } from './helpers/tmp.mjs';
 
-/** Run `fn` with `fs.promises[name]` replaced by `wrap(real)`: the modules' named imports of node:fs/promises follow the
- *  CommonJS object after syncBuiltinESMExports. Put back in every case. */
 async function withFsHook(name, wrap, fn) {
-  const real = fs.promises[name];
-  fs.promises[name] = wrap(real);
+  const mod = name.endsWith('Sync') ? fs : fs.promises;
+  const real = mod[name];
+  mod[name] = wrap(real);
   syncBuiltinESMExports();
-  try { return await fn(); } finally { fs.promises[name] = real; syncBuiltinESMExports(); }
+  try { return await fn(); } finally { mod[name] = real; syncBuiltinESMExports(); }
 }
-const noLinks = process.platform === 'win32';                                // a symlink needs a privilege there
-const noModes = process.platform === 'win32' || process.getuid?.() === 0;    // root and Windows ignore a folder's mode
+const noLinks = process.platform === 'win32';
+const noModes = process.platform === 'win32' || process.getuid?.() === 0;
 const missingDir = (rel) => `memory: mount dir ${rel} is missing; skipped this sync (nothing deleted)`;
+
+test('a note in a copy that an agent may be reading keeps its old text until the new one is renamed over it: restoreRulesCopy and refreshMount', async () => {
+  const textAtRename = async (name, write) => {
+    const seen = [];
+    await withFsHook('rename', (real) => async function (src, dst, ...a) {
+      if (basename(String(dst)) === name) seen.push(await readFile(dst, 'utf8').catch(() => 'gone'));
+      return real.call(this, src, dst, ...a);
+    }, write);
+    return seen;
+  };
+  const entries = await frozenEntries();
+  const rules = await rulesCopy(entries);
+  await writeFile(join(rules, 'global', 'a.md'), 'Edited by an engine.\n');
+  assert.deepEqual(await textAtRename('a.md', () => restoreRulesCopy({ entries, cwd: cwdOf(rules) })), ['Edited by an engine.\n']);
+  const { root, mount, d } = await fixture();
+  const old = await readFile(join(mount, 'global', 'testing.md'), 'utf8');
+  await writeMemory(root, GLOBAL_SCOPE, 'testing', 'T2', { source: 'user', now: NOW, caps: CAPS });
+  assert.deepEqual(await textAtRename('testing.md', () => refreshMount({ root, mount, dirs: d })), [old]);
+});
+
+test('refreshMount: a note that cannot be written because the disk is full keeps its old copy in the mount', async () => {
+  const { root, mount, d } = await fixture();
+  const old = await readFile(join(mount, 'global', 'testing.md'), 'utf8');
+  await writeMemory(root, GLOBAL_SCOPE, 'testing', 'T2', { source: 'user', now: NOW, caps: CAPS });
+  const r = await withFsHook('writeFile', (real) => async function (p, ...a) {
+    if (basename(String(p)).startsWith('testing.md')) throw Object.assign(new Error('ENOSPC: injected'), { code: 'ENOSPC' });
+    return real.call(this, p, ...a);
+  }, () => refreshMount({ root, mount, dirs: d }));
+  assert.deepEqual(r, { files: 2, failed: ['testing'] });
+  assert.equal(await readFile(join(mount, 'global', 'testing.md'), 'utf8'), old);
+});
+
+test('writeFrozenCopies: a rules copy that breaks off half way has its .gitignore already, so git never sees the notes in it', async () => {
+  const entries = await frozenEntries();
+  const rules = join(await tmp('worca-mem-cwd-'), '.claude', 'rules', 'worca');
+  const broken = { ...entries[0], rel: 'global/a.md/deeper' };
+  await assert.rejects(writeFrozenCopies({ entries: [entries[0], broken], mount: null, rules, dirs: RULE_DIRS }));
+  assert.deepEqual((await treeOf(rules)).files, { '.gitignore': '*\n', 'global/a.md': entries[0].text });
+});
+
+test('mountMemory and writeFrozenCopies: a folder of the old copy swapped for a link while the copy is removed: nothing behind the link is deleted', async () => {
+  if (noLinks) return;
+  const { root, mount, d } = await fixture();
+  const entries = await frozenEntries();
+  const rules = await rulesCopy(entries);
+  for (const [copy, note, make] of [
+    [mount, 'conv.md', () => mountMemory({ root, mount, dirs: d })],
+    [rules, 'p.md', () => writeFrozenCopies({ entries, mount: null, rules, dirs: RULE_DIRS })],
+  ]) {
+    const [victim, away, folder] = [await tmp('worca-mem-victim-'), await tmp('worca-mem-away-'), join(copy, 'project')];
+    await writeFile(join(victim, note), 'A server-only file.\n');
+    let swapped = false;
+    await withFsHook('readdir', (real) => async function (p, ...a) {
+      const out = await real.call(this, p, ...a);
+      if (!swapped && resolvesTo(p, folder)) { swapped = true; fs.renameSync(folder, join(away, 'project')); fs.symlinkSync(victim, folder); }
+      return out;
+    }, make).catch(() => {});
+    assert.ok(swapped, 'the removal walks the folders it has opened: an rm by path goes past this hook and would follow the link');
+    assert.deepEqual((await treeOf(victim)).files, { [note]: 'A server-only file.\n' });
+  }
+});
+
+test('mountMemory and writeFrozenCopies: a link planted at a note\'s name while the copy is made is never written through', async () => {
+  if (noLinks) return;
+  const { root, mount, d } = await fixture();
+  const entries = await frozenEntries();
+  const rules = await rulesCopy(entries);
+  for (const [call, destAt, note, make] of [
+    ['copyFile', 1, 'testing.md', () => mountMemory({ root, mount, dirs: d })],
+    ['writeFile', 0, 'a.md', () => writeFrozenCopies({ entries, mount: null, rules, dirs: RULE_DIRS })],
+  ]) {
+    const canary = join(await tmp('worca-mem-canary-'), 'secret.md');
+    await writeFile(canary, 'A server-only file.\n');
+    const err = await withFsHook(call, (real) => async function (...a) {
+      if (basename(String(a[destAt])) === note) fs.symlinkSync(canary, String(a[destAt]));
+      return real.call(this, ...a);
+    }, make).catch((e) => e);
+    assert.equal(await readFile(canary, 'utf8'), 'A server-only file.\n', call);
+    assert.equal(err?.code, 'EEXIST', call);
+  }
+});
+
+test('restoreRulesCopy: a note swapped for a pipe right after it was looked at holds nothing up, and the note is put back', async () => {
+  if (noLinks) return;
+  const entries = await frozenEntries();
+  const rules = await rulesCopy(entries);
+  const p = join(rules, 'global', 'a.md');
+  let swapped = false;
+  const run = withFsHook('lstat', (real) => async function (file, ...a) {
+    const st = await real.call(this, file, ...a);
+    if (!swapped && basename(String(file)) === 'a.md') { swapped = true; fs.rmSync(p); assert.equal(spawnSync('mkfifo', [p]).status, 0, 'mkfifo'); }
+    return st;
+  }, () => restoreRulesCopy({ entries, cwd: cwdOf(rules) }));
+  let timer;
+  const first = await Promise.race([run, new Promise((r) => { timer = setTimeout(r, 20_000, null); })]);
+  clearTimeout(timer);
+  if (!first) { await writeFile(p, ''); await run.catch(() => {}); }
+  assert.ok(first, 'it waited on the pipe');
+  assert.deepEqual(putBack(first), ['global|a|changed']);
+});
 
 test('syncBack C8: the writable copy, or a folder above a scope folder, swapped for a link is skipped: nothing imported through it, nothing deleted, the link target untouched', async () => {
   if (noLinks) return;
@@ -785,7 +875,7 @@ test('syncBack C8: the writable copy, or a folder above a scope folder, swapped 
     { name: 'the writable copy itself is a link', run: async () => {
       const { root, mount, m, warns, sync } = await fixture();
       const elsewhere = await tmp('worca-mem-elsewhere-');
-      await rename(mount, join(elsewhere, 'memory'));                         // the real copy, moved: its folders are real
+      await rename(mount, join(elsewhere, 'memory'));
       await writeFile(join(elsewhere, 'memory', 'global', 'planted.md'), 'Another folder\'s note.\n');
       await rm(join(elsewhere, 'memory', 'project', 'conv.md'));
       await symlink(join(elsewhere, 'memory'), mount);
@@ -825,7 +915,37 @@ test('syncBack: a writable copy the server cannot look into is skipped like a mi
   assert.deepEqual([r.added, r.modified, r.deleted, r.rejected], [[], [], [], []]);
   assert.ok(await readMemory(root, projectScope('beta-2222bbbb'), 'conv'), 'nothing deleted');
   assert.deepEqual(r.baseline, m.baseline);
-  assert.deepEqual(warns, [missingDir('global'), missingDir('project')]);
+  assert.deepEqual(warns, ['global', 'project'].map((rel) => `memory: mount dir ${rel} could not be read (EACCES); skipped this sync (nothing deleted)`));
+});
+
+test('syncBack: a note that is there but cannot be read is no deletion: the store keeps it, and the next sync that can read it takes the edit', async () => {
+  const note = (mount) => join(mount, 'project', 'conv.md');
+  const aside = (mount) => join(mount, '..', 'conv-aside.md');
+  await checkRows([
+    { name: 'no read permission', skip: noModes, hide: (m) => chmod(note(m), 0o000), back: (m) => chmod(note(m), 0o644) },
+    { name: 'its folder cannot be listed', skip: noModes, hide: (m) => chmod(join(m, 'project'), 0o300), back: (m) => chmod(join(m, 'project'), 0o755) },
+    { name: 'a folder at its name', hide: async (m) => { await rename(note(m), aside(m)); await mkdir(note(m)); },
+      back: async (m) => { await rm(note(m), { recursive: true }); await rename(aside(m), note(m)); } },
+    { name: 'a link at its name', skip: noLinks, hide: async (m) => { await rename(note(m), aside(m)); await symlink(aside(m), note(m)); },
+      back: async (m) => { await rm(note(m)); await rename(aside(m), note(m)); } },
+  ].filter((r) => !r.skip).map(({ name, hide, back }) => ({ name, run: async () => {
+    const { root, mount, m, warns, sync } = await fixture();
+    const SCOPE = projectScope('beta-2222bbbb');
+    await writeFile(note(mount), (await readFile(note(mount), 'utf8')).replace(/C1\n$/, 'C2\n'));
+    await writeFile(join(mount, 'project', 'new.md'), 'N1\n');
+    let r;
+    await hide(mount);
+    try { r = await sync(); } finally { await back(mount); }
+    assert.deepEqual([r.modified, r.deleted], [[], []]);
+    assert.match((await readMemory(root, SCOPE, 'conv')).body, /C1/, 'the store keeps the note');
+    assert.equal(r.baseline['project/conv.md'], m.baseline['project/conv.md'], 'and the baseline still names it');
+    assert.equal(warns.filter((w) => /project.*(counts? as deleted|nothing deleted)/.test(w)).length, 1, `said once in the run's log: ${warns}`);
+    const again = await sync({ baseline: r.baseline });
+    assert.deepEqual([refs(again.modified), again.deleted], [['project/conv'], []]);
+    assert.match((await readMemory(root, SCOPE, 'conv')).body, /C2/);
+    await rm(note(mount));
+    assert.deepEqual(refs((await sync({ baseline: again.baseline })).deleted), ['project/conv'], 'a note that is gone is a deletion as ever');
+  } })));
 });
 
 test('syncBack C8: a note swapped for a link or a FIFO after the listing is never read through (a FIFO with a writer never holds the sync); a note rewritten after the listing waits for the next sync', async () => {
@@ -861,7 +981,7 @@ test('syncBack C8: a note swapped for a link or a FIFO after the listing is neve
         if (fd === null && resolvesTo(file, p)) {
           await rm(p);
           assert.equal(spawnSync('mkfifo', [p]).status, 0, 'mkfifo');
-          fd = fs.openSync(p, fs.constants.O_RDWR | fs.constants.O_NONBLOCK);   // a writer: a plain read of it would wait
+          fd = fs.openSync(p, fs.constants.O_RDWR | fs.constants.O_NONBLOCK);
         }
         return out;
       }, () => sync()).finally(() => { settled = true; });
@@ -900,7 +1020,6 @@ test('syncBack C8: a note swapped for a link or a FIFO after the listing is neve
 test('syncBack C8: a scope folder swapped for a link mid-sync — just before its listing, or right after the store took a note — is never imported from, reported, written into or read as deleted; the next scope still syncs', async () => {
   if (noLinks) return;
   const swappedDir = (rel) => `memory: mount dir ${rel} changed while it was synced; the rest of it waits for the next sync (nothing deleted)`;
-  /** Move `<mount>/<rel>` to a new folder and put a link to `victim` in its place; answers the moved folder. */
   const swap = async (mount, rel, victim) => {
     const away = join(await tmp('worca-mem-away-'), rel);
     await rename(join(mount, rel), away);
@@ -927,6 +1046,22 @@ test('syncBack C8: a scope folder swapped for a link mid-sync — just before it
       assert.deepEqual(await treeOf(victim), before);
       assert.deepEqual(warns, [swappedDir('project')]);
     } },
+    { name: 'just before it is looked at again for a note that could not be read', run: async () => {
+      if (noModes) return;
+      const { root, mount, m, warns, sync } = await fixture();
+      const victim = await tmp('worca-mem-victim-');
+      await chmod(join(mount, 'project', 'conv.md'), 0o000);
+      let listings = 0;
+      const r = await withFsHook('readdir', (real) => async function (p, ...a) {
+        if (resolvesTo(p, join(mount, 'project')) && ++listings === 2) await swap(mount, 'project', victim);
+        return real.call(this, p, ...a);
+      }, () => sync());
+      assert.equal(listings, 2, 'precondition: the folder was listed again');
+      assert.deepEqual(r.deleted, []);
+      assert.ok(await readMemory(root, projectScope('beta-2222bbbb'), 'conv'), 'the note stays in the store');
+      assert.equal(r.baseline['project/conv.md'], m.baseline['project/conv.md']);
+      assert.deepEqual(warns.filter((w) => /counts as deleted/.test(w)), ['memory: project changed while it was listed; no note in it counts as deleted this time']);
+    } },
     { name: 'right after the store took a note (the write-back the review of cycle 2 probed)', run: async () => {
       const { root, mount, warns, sync } = await fixture();
       const victim = await tmp('worca-mem-victim-');
@@ -945,7 +1080,7 @@ test('syncBack C8: a scope folder swapped for a link mid-sync — just before it
       assert.ok(await readMemory(root, GLOBAL_SCOPE, 'testing'), 'the note after it in the swapped folder stays in the store');
       assert.deepEqual(await treeOf(victim), before, 'nothing written into the link target');
       assert.deepEqual(warns, []);
-      await rm(join(mount, 'global'));                                       // the link; the real folder comes back
+      await rm(join(mount, 'global'));
       await rename(away, join(mount, 'global'));
       const stored = (await readMemory(root, GLOBAL_SCOPE, 'CLAUDE')).text;
       const r2 = await sync({ baseline: r1.baseline, now: '2026-09-09T12:00:00.000Z' });
@@ -953,26 +1088,27 @@ test('syncBack C8: a scope folder swapped for a link mid-sync — just before it
       assert.equal((await readMemory(root, GLOBAL_SCOPE, 'CLAUDE')).text, stored);
     } },
     { name: 'linked for the listing and the reads, real only while its chain is checked (Linux: read through the handle)', run: async () => {
-      if (!VIA_FD) return;                                                 // the path walk is accepted off Linux (no agent isolation there)
+      if (!VIA_FD) return;
       const { root, mount, m, warns, sync } = await fixture();
       const victim = await tmp('worca-mem-victim-');
       await writeFile(join(victim, 'planted.md'), 'Another folder\'s note.\n');
       const dir = join(mount, 'project');
       const away = join(await tmp('worca-mem-away-'), 'project');
-      // Sync fs calls: the hooks below wrap fs.promises only, so the swaps never re-enter them.
-      const toLink = async () => { fs.renameSync(dir, away); fs.symlinkSync(victim, dir); };
-      const toReal = async () => { fs.unlinkSync(dir); fs.renameSync(away, dir); };
+      const toLink = () => { fs.renameSync(dir, away); fs.symlinkSync(victim, dir); };
+      const toReal = () => { fs.unlinkSync(dir); fs.renameSync(away, dir); };
       let linked = false;
+      let checked = 0;
       const r = await withFsHook('readdir', (realDir) => async function (p, ...a) {
-        if (!linked && resolvesTo(p, dir)) { linked = true; await toLink(); }
+        if (!linked && resolvesTo(p, dir)) { linked = true; toLink(); }
         return realDir.call(this, p, ...a);
-      }, () => withFsHook('lstat', (realLstat) => async function (p, ...a) {
+      }, () => withFsHook('lstatSync', (realLstat) => function (p, ...a) {
         if (!linked || String(p) !== dir) return realLstat.call(this, p, ...a);
-        await toReal();                                                    // the chain check sees the real folder
-        try { return await realLstat.call(this, p, ...a); } finally { await toLink(); }
+        checked += 1;
+        toReal();
+        try { return realLstat.call(this, p, ...a); } finally { toLink(); }
       }, () => sync()));
-      if (linked) await toReal();
-      assert.ok(linked, 'precondition: the listing ran');
+      if (linked) toReal();
+      assert.ok(linked && checked, 'precondition: the listing ran, and the chain was checked after it');
       assert.deepEqual([r.added, r.modified, r.deleted, r.rejected], [[], [], [], []], 'nothing imported or deleted');
       assert.equal(await readMemory(root, projectScope('beta-2222bbbb'), 'planted'), null);
       assert.equal(r.baseline['project/conv.md'], m.baseline['project/conv.md']);
@@ -984,7 +1120,7 @@ test('syncBack C8: a scope folder swapped for a link mid-sync — just before it
 test('syncBack never writes into the writable copy: a note the store repaired keeps the run\'s bytes there, baselined stored:<mountHash>:<storeHash>; a later sync writes nothing; a later edit lands unwarned; an emptied note mirrors', async () => {
   const { root, mount, warns, sync } = await fixture();
   const p = join(mount, 'global', 'plain.md');
-  await writeFile(p, 'Written by the agent.\n');                           // no frontmatter: the store repairs it
+  await writeFile(p, 'Written by the agent.\n');
   const ino = (await lstat(p)).ino;
   const r1 = await sync();
   assert.deepEqual([refs(r1.added), r1.rejected], [['global/plain'], []]);
@@ -1005,7 +1141,7 @@ test('syncBack never writes into the writable copy: a note the store repaired ke
   assert.deepEqual(refs(r3.modified), ['global/plain']);
   assert.match((await readMemory(root, GLOBAL_SCOPE, 'plain')).body, /Edited by the agent\./);
   assert.deepEqual(warns, [], 'the marker vouches for the store\'s copy: no "changed in the store" warning');
-  await writeFile(p, '');                                                  // emptied: a deletion (B19)
+  await writeFile(p, '');
   const r4 = await sync({ baseline: r3.baseline, now: '2026-09-09T14:00:00.000Z' });
   assert.deepEqual(refs(r4.deleted), ['global/plain'], 'the store holds what the run wrote: its deletion mirrors');
 });
@@ -1016,7 +1152,7 @@ test('syncBack: a store deletion that fails is warned and tried again by the nex
   for (const n of ['a', 'b']) await writeMemory(root, GLOBAL_SCOPE, n, `Note ${n}.\n`, { source: 'user', now: NOW, caps: CAPS });
   const d = mountDirs({ members: [MEMBERS[0]], isWorkspace: false });
   const m = await mountMemory({ root, mount, dirs: d });
-  for (const n of ['a', 'b']) await writeFile(join(mount, 'global', `${n}.md`), '');   // both emptied: two deletions (B19)
+  for (const n of ['a', 'b']) await writeFile(join(mount, 'global', `${n}.md`), '');
   await writeFile(join(mount, 'project', 'new.md'), 'Added in the same execution.\n');
   const textB = (await readMemory(root, GLOBAL_SCOPE, 'b')).text;
   const warns = [];
@@ -1041,7 +1177,6 @@ test('syncBack: a store deletion that fails is warned and tried again by the nex
 
 test('restoreRulesCopy: a folder swapped for a link during the walk: nothing under the link target is unlinked or written; the next call puts the copy back', async () => {
   if (noLinks) return;
-  /** Swap the copy's `project` folder for a link to a victim folder right after `listed` is listed. */
   const swapRow = (listedRel, expectErrors) => async () => {
     const entries = await frozenEntries();
     const rules = await rulesCopy(entries);
@@ -1075,7 +1210,6 @@ test('restoreRulesCopy: a folder swapped for a link during the walk: nothing und
   };
   await checkRows([
     { name: 'swapped after the copy\'s root is listed: the folder is never entered', run: swapRow('', (rules) => [join(rules, 'project')]) },
-    // Linux reads the notes through the folder's own handle (still intact), elsewhere through the path (the victim's).
     { name: 'swapped after the folder itself is listed: nothing is unlinked or written through it', run: swapRow('project', (rules) => [join(rules, 'project', 'stray.md'),
       ...(VIA_FD ? [] : [join(rules, 'project', 'p.md'), join(rules, 'project', 'q.md')])]) },
   ]);
@@ -1083,7 +1217,6 @@ test('restoreRulesCopy: a folder swapped for a link during the walk: nothing und
 
 test('restoreRulesCopy: .claude/rules swapped for a link after the copy was reached, or a folder swapped while a folder in a note\'s place is removed, while a missing folder is made, or a link planted at a temp name: nothing outside the copy is unlinked, made or written', async () => {
   if (noLinks) return;
-  /** A target that looks like a copy, to be put where `.claude/rules` was: a stray, server files, a changed note. */
   const victimRules = async () => {
     const v = await tmp('worca-mem-victim-');
     await mkdir(join(v, 'worca', '.worca-cc'), { recursive: true });
@@ -1094,7 +1227,6 @@ test('restoreRulesCopy: .claude/rules swapped for a link after the copy was reac
     await writeFile(join(v, 'worca', 'global', 'a.md'), 'Not the frozen text.\n');
     return v;
   };
-  /** Move `<cwd>/.claude/rules` aside and link `victim` in its place; answers the function that puts it back. */
   const linkRules = (rules, victim, away) => {
     const at = dirname(rules);
     fs.renameSync(at, away); fs.symlinkSync(victim, at);
@@ -1122,7 +1254,7 @@ test('restoreRulesCopy: .claude/rules swapped for a link after the copy was reac
       assert.deepEqual(putBack(await restoreRulesCopy({ entries, cwd: cwdOf(rules) })), ['project|stray|added'], 'the next call puts the copy back');
     } },
     { name: '.claude/rules linked for the listing and each unlink, real only while its chain is checked (Linux: the handle)', run: async () => {
-      if (!VIA_FD) return;                                                 // the path walk is accepted off Linux (no agent isolation there)
+      if (!VIA_FD) return;
       const entries = await frozenEntries();
       const rules = await rulesCopy(entries);
       await writeFile(join(rules, 'project', 'stray.md'), 'Added in the read-only copy.\n');
@@ -1150,7 +1282,7 @@ test('restoreRulesCopy: .claude/rules swapped for a link after the copy was reac
       await rm(join(rules, 'global', 'a.md'));
       await mkdir(join(rules, 'global', 'a.md'));
       if (withFile) await writeFile(join(rules, 'global', 'a.md', 'x.md'), 'Inside the folder.\n');
-      const victim = await tmp('worca-mem-victim-');                        // what the link makes `global`
+      const victim = await tmp('worca-mem-victim-');
       await mkdir(join(victim, 'a.md'));
       if (withFile) await writeFile(join(victim, 'a.md', 'x.md'), 'A server-only file.\n');
       const before = await treeOf(victim);
@@ -1171,7 +1303,7 @@ test('restoreRulesCopy: .claude/rules swapped for a link after the copy was reac
       assert.deepEqual(errors, [`${join(rules, 'global', 'a.md')}: ENOTDIR`]);
     } })),
     { name: '.claude/rules swapped while a missing folder is made (the path walk)', run: async () => {
-      if (VIA_FD) return;                                                  // Linux makes a folder through its parent's handle
+      if (VIA_FD) return;
       const entries = await frozenEntries();
       const rules = await rulesCopy(entries);
       await rm(join(rules, 'team'), { recursive: true });
@@ -1228,7 +1360,7 @@ test('restoreRulesCopy: a folder where a frozen note belongs is replaced by the 
       const entries = await frozenEntries();
       const rules = await rulesCopy(entries);
       const fresh = await rulesCopy(entries);
-      await rm(dirname(dirname(rules)), { recursive: true });                // the whole .claude folder
+      await rm(dirname(dirname(rules)), { recursive: true });
       assert.deepEqual(putBack(await restoreRulesCopy({ entries, cwd: cwdOf(rules) })), ['global|a|missing', 'project|p|missing', 'project|q|missing', 'team|t|missing']);
       assert.deepEqual(await treeOf(rules), await treeOf(fresh));
     } },

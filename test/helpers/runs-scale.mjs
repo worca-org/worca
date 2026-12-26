@@ -1,6 +1,3 @@
-// test/helpers/runs-scale.mjs — spec §5a.8: 300 runs in 20 groups, built from the recorded §2.1 states
-// (test/helpers/run-states.mjs). 200 single runs cycle the states (live ones as live items); 20 features of 5
-// members each, the last member waiting.
 import { RUN_STATE_ROWS, NOW } from './run-states.mjs';
 
 const LIVE = new Set(['starting', 'working', 'needs-you', 'paused']);

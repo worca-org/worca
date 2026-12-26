@@ -1,5 +1,3 @@
-// test/sources.test.mjs — the task-source seam (spec §7.3): one resolution path
-// for prompt | markdown | plugin, plus source_type/source_ref persistence.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync, existsSync, readdirSync } from 'node:fs';
@@ -18,8 +16,6 @@ useTempHome(after);
 
 const tmp = () => tmpDir('worca-cc-sources-');
 
-// ── resolveTaskInput ────────────────────────────────────────────────────────────
-
 test('resolveTaskInput: prompt passthrough; markdown promptFile with resolveAgainst + promptText fallback', async () => {
   await checkRows([
     { name: 'prompt source: verbatim passthrough, no file, no meta', run: async () => {
@@ -31,16 +27,12 @@ test('resolveTaskInput: prompt passthrough; markdown promptFile with resolveAgai
       mkdirSync(join(projectDir, 'notes'));
       const raw = '# Task\r\nCRLF body line\r\ntrailing spaces, no final newline  ';
       writeFileSync(join(projectDir, 'notes', 'task.md'), raw);
-      // relative path resolves against projectDir (same as today's createPipeline read)
       const viaFile = await resolveTaskInput({ type: 'markdown', promptFile: 'notes/task.md' }, { projectDir });
       assert.equal(viaFile.promptText, raw);
       assert.equal(viaFile.promptFile, 'notes/task.md');
       assert.equal(viaFile.sourceMeta, null);
-      // pasted markdown (no file)
       const viaText = await resolveTaskInput({ type: 'markdown', promptText: '# pasted' }, { projectDir });
       assert.deepEqual(viaText, { promptText: '# pasted', promptFile: null, sourceMeta: null });
-      // MAJ-9: a NAMED file that cannot be read is an error, never an empty prompt —
-      // the empty-string fallback is only meaningful when no file was named.
       await assert.rejects(
         () => resolveTaskInput({ type: 'markdown', promptFile: 'notes/absent.md' }, { projectDir }),
         (err) => {
@@ -78,17 +70,12 @@ test('plugin source: getTask -> "# title\\n\\nbody" + fenced json meta + sourceM
       url: 'https://tracker.test/T-9', title: 'Fix login',
     });
 
-    // A multi-profile source pins WHICH configuration the task came from, so
-    // write-back later reports to that instance even if the project has since
-    // been re-bound to another one. The source-panel inputs are pinned for the
-    // same reason: a per-run choice (e.g. writeBack) gates THIS run's report.
     const bound = await resolveTaskInput(
       { type: 'plugin', plugin: 'gh', sourceId: 'issues', taskId: 'T-9', profile: 'client', inputs: { writeBack: 'yes' } },
       { projectDir: tmp() },
     );
     assert.equal(bound.sourceMeta.profile, 'client');
     assert.deepEqual(bound.sourceMeta.inputs, { writeBack: 'yes' });
-    // empty meta => no fence; null task => throws
     setMockSourceResponses({ getTask: { id: 'T-1', title: 'T', state: 'open', updatedAt: 'x', body: 'b', meta: {} } });
     const bare = await resolveTaskInput({ type: 'plugin', plugin: 'gh', sourceId: 'issues', taskId: 'T-1' }, { projectDir: tmp() });
     assert.equal(bare.promptText, '# T\n\nb');
@@ -104,7 +91,6 @@ test('plugin source: getTask -> "# title\\n\\nbody" + fenced json meta + sourceM
 });
 
 test('Ticket updates (D6): getTask\'s meta.project is pinned as sourceMeta.project; anything else leaves no key', async () => {
-  // The flag is off here: the project is pinned regardless (decided 2026-10-30).
   process.env.WORCA_MOCK = '1';
   const task = (meta) => ({ getTask: (args) => ({ id: args.id, title: 'T', url: 'https://tracker.test/SHOP-7', state: 'open', updatedAt: 'x', body: 'b', meta }) });
   try {
@@ -141,7 +127,7 @@ test('plugin source: getTask\'s attachments come back normalised beside the prom
       { name: 'no-id.txt', bytes: -5 },
       { id: '', bytes: Number.NaN },
       { id: Number.NaN, name: '../up.md' },
-      { id: 'odd', name: { toString: 1 }, bytes: { toString: 1, valueOf: 1 } },   // JSON that String() and Number() throw on
+      { id: 'odd', name: { toString: 1 }, bytes: { toString: 1, valueOf: 1 } },
     ] }));
     const got = await read();
     assert.deepEqual(got.attachments, [
@@ -152,7 +138,6 @@ test('plugin source: getTask\'s attachments come back normalised beside the prom
       { id: null, name: '../up.md', mime: '', bytes: 0 },
       { id: 'odd', name: '', mime: '', bytes: 0 },
     ]);
-    // The list changes nothing else: the same prompt and the same sourceMeta (which becomes the row's source_ref).
     assert.equal(got.promptText, bare.promptText);
     assert.deepEqual(got.sourceMeta, bare.sourceMeta);
     assert.equal('attachments' in got.sourceMeta, false);
@@ -182,8 +167,6 @@ test('ticketRunTitle: "[ref] title", the ref after the last "/"; null without a 
     { name: 'placeholder', run: () => assert.equal(sourcePlaceholderTitle({ plugin: 'jira-source', taskId: 'TECH-104' }), 'jira-source: TECH-104') },
   ]);
 });
-
-// ── persistence through createPipeline ─────────────────────────────────────────
 
 test('plugin source persists source_type=plugin + source_ref JSON round-trip', async () => {
   const meta = { plugin: 'gh', sourceId: 'issues', taskId: 'T-9', url: 'https://tracker.test/T-9', title: 'Fix login' };
@@ -216,8 +199,6 @@ test('markdown file is still copied VERBATIM into prompt.md (not re-serialized)'
   assert.equal(row.source_ref, null);
 });
 
-// ── listTaskSources ────────────────────────────────────────────────────────────
-
 test('listTaskSources lists enabled plugin sources with inputs; skips disabled + broken', () => {
   const manifest = (name, displayName) => JSON.stringify({
     name,
@@ -233,8 +214,8 @@ test('listTaskSources lists enabled plugin sources with inputs; skips disabled +
   const entry = (enabled) => ({ repo: 'r', subdir: null, pinnedSha: 'a'.repeat(40), version: null, enabled, installedAt: 't' });
   writePluginsLock({
     'alpha-src': entry(true),
-    'beta-src': entry(false),          // disabled -> hidden
-    'gamma-src': entry(true),          // enabled but current/ missing -> skipped, never throws
+    'beta-src': entry(false),
+    'gamma-src': entry(true),
   });
   const plug = listTaskSources().filter((s) => s.type === 'plugin');
   assert.equal(plug.length, 1);
@@ -244,7 +225,24 @@ test('listTaskSources lists enabled plugin sources with inputs; skips disabled +
   assert.ok(plug[0].inputs.some((i) => i.type === 'task-browser'), 'inputs schema passed through');
 });
 
-// ── MAJ-9: a named-but-unreadable prompt file must never run an empty prompt ────
+test('createPipeline: an inline prompt wins over a precomputed one, and both win over the named file, which is still copied to prompt.md', async () => {
+  const projectDir = tmp();
+  writeFileSync(join(projectDir, 'task.md'), '# From the file\r\n');
+  const file = { promptFile: 'task.md' };
+  for (const [given, text, seeded, title] of [
+    [{ prompt: 'inline', promptText: 'precomputed' }, 'inline', 'inline', 'inline'],
+    [{ prompt: 'inline', promptText: 'precomputed', ...file }, 'inline', '# From the file\r\n', 'inline'],
+    [{ prompt: '', promptText: 'precomputed', ...file }, 'precomputed', '# From the file\r\n', 'precomputed'],
+    [{ prompt: 7, promptText: 'precomputed' }, 'precomputed', 'precomputed', 'precomputed'],
+    [{ prompt: '', promptText: '', ...file }, '# From the file\r\n', '# From the file\r\n', 'From the file'],
+    [{ prompt: 'inline', ...file }, 'inline', '# From the file\r\n', 'inline'],
+    [{ promptText: null }, '', '', 'orchestration'],
+  ]) {
+    const p = await createPipeline(projectDir, given);
+    const row = getDb().prepare('SELECT prompt, title FROM pipelines WHERE id = ?').get(p.id);
+    assert.deepEqual([p.promptText, row.prompt, await readFile(join(p.dir, 'prompt.md'), 'utf8'), row.title], [text, text, seeded, title], JSON.stringify(given));
+  }
+});
 
 test('MAJ-9: createPipeline throws PROMPT_FILE_UNREADABLE instead of seeding a 0-byte prompt.md', async () => {
   const projectDir = tmp();
@@ -258,8 +256,6 @@ test('MAJ-9: createPipeline throws PROMPT_FILE_UNREADABLE instead of seeding a 0
     },
   );
   assert.equal(getDb().prepare('SELECT COUNT(*) n FROM pipelines').get().n, before, 'no row was inserted');
-  // The refusal happens BEFORE anything is created — not half-way through, with a
-  // pipeline directory already mkdir'd and only the prompt.md copy failing.
   assert.equal(
     existsSync(artifactPaths(projectDir).pipelines)
       ? readdirSync(artifactPaths(projectDir).pipelines).length : 0,
@@ -269,10 +265,6 @@ test('MAJ-9: createPipeline throws PROMPT_FILE_UNREADABLE instead of seeding a 0
 });
 
 test('MAJ-9: the copyFile fallback no longer masks a vanished file (inline prompt + bad promptFile)', async () => {
-  // run-harness passes `promptFile: input.promptFile ?? this.opts.promptFile`, so a
-  // caller with BOTH an inline prompt and a promptFile reaches createPipeline's
-  // copyFile with a path resolveTaskInput never read. Before the fix that catch
-  // silently substituted the inline text for the file the user named.
   const projectDir = tmp();
   await assert.rejects(
     () => createPipeline(projectDir, { prompt: 'inline wins the text', promptFile: 'gone.md' }),
@@ -282,6 +274,7 @@ test('MAJ-9: the copyFile fallback no longer masks a vanished file (inline promp
       return true;
     },
   );
+  assert.deepEqual(readdirSync(artifactPaths(projectDir).pipelines), [], 'the file is checked before a run folder is created');
 });
 
 test('MAJ-9: an unnamed file still degrades to the empty prompt (no file, no error)', async () => {

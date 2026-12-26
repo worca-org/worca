@@ -1,31 +1,22 @@
-// test/agy-merge.test.mjs — merging the catalogue's Antigravity effort-variant entries into one base model.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// Sandbox BEFORE src/core loads: settings.json lives under HOME, the DB under WORCA_HOME.
-const home = tmpDir('worca-cc-agy-merge-home-');
-const whome = tmpDir('worca-cc-agy-merge-whome-');
-const dirs = [home, whome];
-const prevEnv = {
-  HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME,
-  WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK,
-};
-process.env.HOME = home; process.env.USERPROFILE = home;
-process.env.WORCA_HOME = whome;
+const home = useTempHome(after, 'worca-cc-agy-merge-home-');
+const dirs = [];
+const prevFallback = process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
 process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 
 const { agyVariantGroups, mergeAgyVariants } = await import('../src/core/agy-merge.mjs');
 const { setNodeModel, projectModelPicks } = await import('../src/core/config.mjs');
 const { settingsFile, addGlobalModel, listGlobalModels } = await import('../src/core/settings.mjs');
 const { addProject } = await import('../src/core/projects.mjs');
-const { _resetForTests } = await import('../src/core/db.mjs');
 
 after(() => {
-  _resetForTests();
-  for (const [k, v] of Object.entries(prevEnv)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  if (prevFallback === undefined) delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; else process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = prevFallback;
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
 
@@ -77,6 +68,27 @@ test('agyVariantGroups ignores single models and other harnesses', async () => {
   await addGlobalModel({ id: 'claude-x-low', label: 'X Low' });
   await addGlobalModel({ id: 'lone-high', label: 'Lone (High) (AGY)', engine: 'gemini' });
   assert.deepEqual(agyVariantGroups(), []);
+});
+
+test('no merge is offered onto a base id that another harness\'s model holds', async () => {
+  writeSettings({});
+  await variant('gemini-4-radon-low', 'Low');
+  await variant('gemini-4-radon-high', 'High');
+  await addGlobalModel({ id: 'gemini-4-radon', label: 'Radon through Codex', engine: 'codex' });
+  assert.deepEqual(agyVariantGroups(), []);
+});
+
+test('a merge that fails at its first removal leaves every pick on a model that is there', async () => {
+  writeSettings({ askModels: { gemini: { model: 'gemini-4-boron-high' } } });
+  await variant('gemini-4-boron-low', 'Low');
+  await variant('gemini-4-boron-high', 'High');
+  const dir = tmpDir('worca-cc-agy-merge-boron-');
+  dirs.push(dir);
+  await addProject({ name: 'boron', path: dir });
+  await setNodeModel(dir, 'wf_b', 'n1', { model: 'gemini-4-boron-low' });
+  await assert.rejects(mergeAgyVariants('gemini-4-boron', { remove: async () => { throw new Error('stopped'); } }), /stopped/);
+  assert.deepEqual(readBack().askModels.gemini, { model: 'gemini-4-boron', effort: 'high' });
+  assert.deepEqual(projectModelPicks().filter((p) => p.workflowId === 'wf_b').map((p) => p.model), ['gemini-4-boron']);
 });
 
 test('mergeAgyVariants refuses an unknown base', async () => {
@@ -138,7 +150,7 @@ test('a pick saved on a variant while another is being removed is rewritten by t
   let first = true;
   const remove = async (id) => {
     await removeGlobalModel(id);
-    if (first) { first = false; writeSettings({ askModels: { gemini: { model: 'gemini-4-kryp-high' } } }); }   // saved while -high still exists
+    if (first) { first = false; writeSettings({ askModels: { gemini: { model: 'gemini-4-kryp-high' } } }); }
   };
   await mergeAgyVariants('gemini-4-kryp', { remove });
   assert.deepEqual(readBack().askModels.gemini, { model: 'gemini-4-kryp', effort: 'high' });

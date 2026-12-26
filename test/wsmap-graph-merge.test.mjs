@@ -1,15 +1,14 @@
-// test/wsmap-graph-merge.test.mjs — the merged cross-repo graph: viability, bridges, stubs,
-// neighbourhood, streaming, and the enrich hook through joinMap (wsmap P7).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { existsSync, readdirSync } from 'node:fs';
+import { mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import { loadMemberGraph, mergeWorkspaceGraph, pruneWorkspaceGraph, workspaceGraphEnricher } from '../src/core/workspace-map/graph.mjs';
 import { joinMap } from '../src/core/workspace-map/join.mjs';
 import { LIMITS } from '../src/shared/workspace-map/limits.mjs';
 import { entryId } from '../src/shared/workspace-map/ids.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { edge, makeGraphWorkspace } from './helpers/wsmap-graphs.mjs';
 import { git, makeRepos, writeFiles } from './helpers/wsmap-p1-repos.mjs';
 
@@ -17,6 +16,7 @@ const fx = await makeGraphWorkspace();
 after(() => fx.ws.cleanup());
 const { dir, members, E1, E2, E4, mapOf, out } = fx;
 const readJson = async (p) => JSON.parse(await readFile(p, 'utf8'));
+const temps = () => readdirSync(dirname(out('x'))).filter((f) => f.endsWith('.tmp'));
 
 test('full merge: graphify-compatible JSON, every link endpoint a node, one bridge per non-rejected edge (killer: bridges)', async () => {
   const map = mapOf();
@@ -78,8 +78,7 @@ test('none: no fresh graph, no edges, or an empty neighbourhood — and nothing 
   const noSymbols = [edge('a', 'c', 'pkg', 'pkg:npm:c', [{ file: 'package.json', line: 1, match: 'x' }], [])];
   assert.equal((await mergeWorkspaceGraph(mapOf(noSymbols), { members, outPath: out('n3.json'), limits: { ...LIMITS, GRAPH_FULL_MAX_NODES: 1 } })).mode, 'none');
   await assert.rejects(stat(out('n3.json')));
-  await assert.rejects(stat(out('n3.json.tmp')), 'the temp file is removed');
-  await assert.rejects(stat(out('n3.json.links.tmp')), 'the links side file is removed');
+  assert.deepEqual(temps(), [], 'the temp file and the links side file are removed');
 });
 
 test('mergeWorkspaceGraph loads member graphs one at a time, in key order (killer: memory bound)', async () => {
@@ -106,18 +105,72 @@ test('an unwritable output → mode none with an error, never a throw', async ()
   assert.ok(leaky.error.includes('password=***') && !leaky.error.includes('hunter2x'), `error text is redacted, then clipped (killer: redacted errors): ${leaky.error}`);
 });
 
+test('a token that crosses the end of a clipped error text leaves no part of itself there', async () => {
+  const token = ['ghp', 'Ab1'.repeat(12)].join('_');
+  const loader = async () => { throw new Error(`${'x'.repeat(280)} ${token}`); };
+  const { error } = await mergeWorkspaceGraph(mapOf(), { members, outPath: out('clipped.json'), loader });
+  assert.match(error, /^x{280} /);
+  assert.doesNotMatch(error, /Ab1/);
+});
+
 test('a failure inside the writer\'s own setup leaves no temp file (killer: writer cleanup)', async () => {
   const outPath = out('blocked.json');
-  await mkdir(`${outPath}.links.tmp`); // the links side file cannot be opened
-  const r = await mergeWorkspaceGraph(mapOf(), { members, outPath });
+  const tmpNames = { nodes: `${outPath}.nodes.tmp`, links: `${outPath}.links.tmp` };
+  await mkdir(tmpNames.links);
+  const r = await mergeWorkspaceGraph(mapOf(), { members, outPath, tmpNames });
   assert.equal(r.mode, 'none');
   assert.match(r.error, /E[A-Z]+/);
-  await assert.rejects(stat(`${outPath}.tmp`), 'the node temp file is removed');
+  await rm(tmpNames.links, { recursive: true });
+  assert.deepEqual(temps(), [], 'the node temp file is removed');
   await assert.rejects(stat(outPath));
 });
 
-/** Two members built the way graphify writes them: p has all its code under src/, so graphify's
- *  source_file is relative to src/ ("api.ts"); q has code at the top level. */
+test('a link planted at either temp name is refused, never written through', { skip: process.platform === 'win32' ? 'symlinks need privileges on Windows' : false }, async () => {
+  const outPath = out('planted.json');
+  const victim = out('victim.txt');
+  const tmpNames = { nodes: `${outPath}.nodes.tmp`, links: `${outPath}.links.tmp` };
+  await writeFile(victim, 'mine');
+  for (const planted of Object.values(tmpNames)) {
+    await symlink(victim, planted);
+    const r = await mergeWorkspaceGraph(mapOf(), { members, outPath, tmpNames });
+    assert.equal(r.mode, 'none', planted);
+    assert.match(r.error, /EEXIST/, planted);
+    assert.equal(await readFile(victim, 'utf8'), 'mine', planted);
+    assert.deepEqual(temps().map((f) => join(dirname(outPath), f)), [planted], 'only what was planted is left');
+    await rm(planted);
+  }
+});
+
+test('a file swapped for a link while the graph is written never ends up in the graph', { skip: process.platform === 'win32' ? 'symlinks need privileges on Windows' : false }, async () => {
+  const outPath = out('swapped.json');
+  const secret = out('secret.txt');
+  const tmpNames = { nodes: `${outPath}.nodes.tmp`, links: `${outPath}.links.tmp` };
+  await writeFile(secret, '"canary"');
+  const restore = patchFs('open', (orig) => async (path, ...rest) => {
+    const handle = await orig(path, ...rest);
+    if (String(path) === tmpNames.links) { await rm(tmpNames.links); await symlink(secret, tmpNames.links); }
+    return handle;
+  });
+  let r;
+  try { r = await mergeWorkspaceGraph(mapOf(), { members, outPath, tmpNames }); } finally { restore(); }
+  assert.equal(r.mode, 'full', r.error);
+  const doc = await readJson(outPath);
+  assert.ok(doc.links.some((l) => l.relation === 'cross_repo_uses'), 'the graph holds the links that were written');
+  assert.ok(!(await readFile(outPath, 'utf8')).includes('canary'));
+  assert.deepEqual(temps(), []);
+
+  const stored = out('stored.json');
+  await writeFile(stored, await readFile(outPath, 'utf8'));
+  const elsewhere = out('elsewhere.json');
+  await writeFile(elsewhere, JSON.stringify({ graph: {}, nodes: [{ id: 'a::x', repo: 'a', label: 'canary' }], links: [] }));
+  const undo = patchFs('lstat', (orig) => async (path, ...rest) => {
+    const st = await orig(path, ...rest);
+    if (String(path) === stored) { await rm(stored); await symlink(elsewhere, stored); }
+    return st;
+  });
+  try { assert.equal(await pruneWorkspaceGraph(stored, { keep: ['a'], outPath: out('stored-out.json') }), null); } finally { undo(); }
+});
+
 async function rootedPair(extraNodes = [], extraLinks = []) {
   const w = await makeRepos({ p: { 'src/api.ts': 'x\n', 'src/page.ts': 'x\n', 'package.json': '{}\n' }, q: { 'routes.ts': 'x\n', 'main.ts': 'x\n' } });
   const [p, q] = w.members;
@@ -125,7 +178,6 @@ async function rootedPair(extraNodes = [], extraLinks = []) {
   const doc = (d, nodes, links = []) => JSON.stringify({ directed: false, multigraph: false, graph: {}, nodes, links, hyperedges: [], built_at_commit: git(d, 'rev-parse', 'HEAD') });
   await writeFiles(p.dir, { 'graphify-out/graph.json': doc(p.dir, [n('api_ts', 'api.ts', 'api.ts', 'L1'), n('api_load', 'loadInvoice()', 'api.ts', 'L2'), n('page_ts', 'page.ts', 'page.ts', 'L1'), ...extraNodes], extraLinks) });
   await writeFiles(q.dir, { 'graphify-out/graph.json': doc(q.dir, [n('routes_ts', 'routes.ts', 'routes.ts', 'L1'), n('routes_get', 'getInvoice()', 'routes.ts', 'L2'), n('main_ts', 'main.ts', 'main.ts', 'L1')]) });
-  // The consumer cites package.json first: its end resolves through the second item (so does the bridge's location).
   const e = edge('p', 'q', 'http', 'http:GET /invoices/{}', [{ file: 'package.json', line: 1, match: 'x' }, { file: 'src/api.ts', line: 3, match: 'x' }], [{ file: 'routes.ts', line: 2, match: 'x' }]);
   const map = { version: 1, workspace: { name: 'Shop' }, scannedAt: 't', members: [{ key: 'p', name: 'P', coverage: {} }, { key: 'q', name: 'Q', coverage: {} }],
     edges: [e], graph: { mode: 'none', file: null, nodes: 0, bridges: 0 }, errors: [] };
@@ -152,7 +204,7 @@ test('graphify paths relative to the common code dir still resolve: context and 
 });
 
 test('the merged graph and the edge context carry no raw secret from node text (killer: D21 redaction)', async () => {
-  const GHP = 'ghp_0123456789abcdefghijklmnopqrstuvwxyz'; // graphify slugs document text into ids
+  const GHP = 'ghp_0123456789abcdefghijklmnopqrstuvwxyz';
   const secretNodes = [{ id: 'api_why', label: 'Connect with password=hunter2', file_type: 'rationale', source_file: 'api.ts', source_location: 'L3' },
     { id: 'api_tok', label: 'withToken(token: abc123def)', file_type: 'code', source_file: 'api.ts', source_location: 'L3' },
     { id: 'api_boot', label: 'boot(password=hunter2x)', file_type: 'code', source_file: 'page.ts', source_location: 'L1' },
@@ -242,8 +294,6 @@ test('pruneWorkspaceGraph returns null and writes nothing for a missing, garbage
   await writeFile(out('only-c.json'), JSON.stringify({ directed: false, multigraph: false, graph: { members: ['c'] }, nodes: [{ id: 'c::1', repo: 'c' }], links: [] }));
   assert.equal(await pruneWorkspaceGraph(out('only-c.json'), { keep: ['a'], outPath: out('o3.json') }), null);
   assert.equal(await pruneWorkspaceGraph(out('only-c.json'), { keep: ['c'], outPath: out('o4.json'), maxBytes: 10 }), null);
-  for (const o of ['o1.json', 'o2.json', 'o3.json', 'o4.json']) {
-    assert.equal(existsSync(out(o)), false, `${o} not left behind`);
-    assert.equal(existsSync(`${out(o)}.tmp`), false, `${o}.tmp not left behind`);
-  }
+  for (const o of ['o1.json', 'o2.json', 'o3.json', 'o4.json']) assert.equal(existsSync(out(o)), false, `${o} not left behind`);
+  assert.deepEqual(temps(), [], 'no temp file either');
 });

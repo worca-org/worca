@@ -1,4 +1,3 @@
-// test/run-setup-overlay.test.mjs — the requirements run setup overlay: its pure helpers, and its DOM in jsdom with fake loads.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -14,7 +13,6 @@ const {
   NOTE_LABEL, CHECKING_TEXT, CONFLICT_TITLE, RUN_IN_PROGRESS_TEXT,
 } = await import('../ui/public/run-setup-overlay.mjs');
 
-// ---- pure helpers ----
 test('computeOverlay: every agent row with a model, preset toggles and roles carried, v2 wires only, empty is null', () => {
   const rows = [{ nodeId: 'n_a', model: 'claude-opus-5-5', effort: 'high' }, { nodeId: 'n_b', model: '', effort: '' },
     { nodeId: 'n_c', model: 'claude-haiku-5-5', effort: '' }];
@@ -41,7 +39,6 @@ test('presetsFor: this workflow only; any-project presets and this scope\'s, nev
   assert.deepEqual(presetsFor(null, 'wf_x', { kind: 'project', ref: 'shop-1' }), []);
 });
 
-// ---- DOM ----
 const AGENTS = [
   { key: 'planner', displayName: 'Plan', inputs: [{ id: 'task', type: 'md', required: true }], outputs: [{ id: 'plan', type: 'md', when: 'always' }] },
   { key: 'implementer', displayName: 'Implement', inputs: [{ id: 'fix', type: 'md', required: false, loop: true }, { id: 'plan', type: 'md', required: true }],
@@ -123,6 +120,21 @@ test('the workflow is a text label with no select; the rows show the project con
   assertRunIcon(o.q('[data-ui="runsetup-go"]'), 'Start run');
   assertNoRunIcon(o.q('[data-ui="runsetup-cancel"]'));
   assert.equal(o.q('[data-ui="runsetup-go"]').disabled, false);
+});
+
+test('the project\'s picks per role fill the rows of the Default workflow only', async () => {
+  const config = async () => ({ config: { steps: { planner: { model: 'claude-opus-5-5', effort: 'high' } } }, models: MODELS });
+  for (const [workflowId, model, effort] of [['wf_default', 'claude-opus-5-5', 'high'], ['wf_g', '', '']]) {
+    const o = await open({ config, workflow: async () => ({ ...WF, id: workflowId }) }, { workflowId });
+    assert.deepEqual([o.q('[data-ui="model-n_plan"]').value, o.q('[data-ui="effort-n_plan"]').value], [model, effort], workflowId);
+    o.handle.close();
+  }
+});
+
+test('a workflow with no name shows its id', async () => {
+  const o = await open({ workflow: async () => ({ ...WF, name: '' }) }, { workflowName: '' });
+  assert.equal(o.q('[data-ui="runsetup-workflow"]').textContent, 'wf_g');
+  o.handle.close();
 });
 
 test('edits: a model change resets an effort the new model lacks; a loop input is bounded; confirm sends exactly what is shown', async () => {
@@ -246,7 +258,7 @@ test('Start run waits for the loads; Cancel and Escape call onCancel and send no
   assert.deepEqual([o.events.cancels, o.events.confirms.length, o.modal.closes], [1, 0, [true]]);
 
   const e = await open();
-  e.modal.opts.onClose();   // the page's Escape closes its dialog, which reports here
+  e.modal.opts.onClose();
   assert.deepEqual([e.events.cancels, e.events.confirms.length], [1, 0]);
 });
 
@@ -306,7 +318,6 @@ test('the overlay never writes config or presets: its only requests are reads', 
   assert.equal(modal.card.querySelectorAll('.req-runsetup-row').length, 3);
 });
 
-// ---- note, checker, Auto mode, copy ----
 const GO = '[data-ui="runsetup-go"]';
 const NOTE = '[data-ui="runsetup-note"]';
 const noteCalls = () => {
@@ -378,7 +389,7 @@ test('a conflict swaps the footer for an alert naming it; nothing is confirmed u
   assert.equal(o.q('.req-runsetup-conflicts'), null);
   assert.equal(o.q(NOTE).value, 'skip the tests');
   assert.equal(document.activeElement, o.q(NOTE));
-  assertRunIcon(o.q(GO), 'Start run');   // after the check settled: a textContent write would have dropped the icon
+  assertRunIcon(o.q(GO), 'Start run');
   assert.equal(o.q(GO).disabled, false);
   assert.equal(c.confirms.length, 0);
 });
@@ -493,7 +504,7 @@ test('a pick in the picker sets the row\'s model and harness; inherit sends no p
   const o = await open({ config: async () => ({ config: { workflows: { wf_g: { nodes: { n_review: { model: 'claude-opus-5-5', effort: 'high' } } } } }, models: [...MODELS, GPT] }) });
   o.q('[data-ui="model-n_plan"]').click();
   assert.equal(document.querySelector('.mdl-cols-pop .mdl-cols-hint').textContent, 'project or workflow default');
-  opt('harness', 'cursor').click();   // no models: the empty column, with no Add model in this dialog
+  opt('harness', 'cursor').click();
   assert.deepEqual([!!document.querySelector('.mdl-cols-pop .mdl-cols-empty'), document.querySelector('.mdl-cols-pop .mdl-cols-add')], [true, null]);
   opt('harness', 'codex').click();
   opt('model', 'gpt-5.5').click();
@@ -507,14 +518,12 @@ test('a pick in the picker sets the row\'s model and harness; inherit sends no p
 });
 test('a pick keeps the row\'s effort when the model offers it on the picked harness, else clears it', async () => {
   const pinned = { config: async () => ({ config: { workflows: { wf_g: { nodes: { n_review: { model: 'gpt-5.5', effort: 'low', engine: 'codex' } } } } }, models: [...MODELS, GPT] }) };
-  // GPT-5.5 offers low on Codex; on the run's harness (Claude) it would not, so judging there would clear it
   const kept = await open(pinned);
   kept.q('[data-ui="model-n_review"]').click();
   opt('model', 'gpt-5.5').click();
   assert.equal(kept.q('[data-ui="effort-n_review"]').value, 'low', 'Codex offers low: kept');
   kept.q('[data-ui="runsetup-go"]').click(); await settle();
   assert.deepEqual(kept.events.confirms[0].nodes.n_review, { model: 'gpt-5.5', effort: 'low', engine: 'codex' });
-  // Opus 5.5 on Claude has no low: cleared
   const cleared = await open(pinned);
   cleared.q('[data-ui="model-n_review"]').click();
   opt('harness', 'claude').click();

@@ -1,4 +1,3 @@
-// test/design-store-builds.test.mjs — the Design store: builds and agents (plan Task 8).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -6,8 +5,9 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { prepare } from '../src/core/db.mjs';
 import { DesignError, BUILD_ID_RE, AGENT_ID_RE } from '../src/core/design/ids.mjs';
 import { designDir } from '../src/core/design/paths.mjs';
+import { LIVE_BUILD_STATUSES, END_BUILD_STATUSES } from '../src/shared/design-names.mjs';
 import {
-  OPEN_BUILD_STATUSES, createDesign, getDesign, updateDesign, deleteDesign,
+  BUILD_STATUSES, OPEN_BUILD_STATUSES, CONTINUABLE_BUILD_STATUSES, createDesign, getDesign, updateDesign, deleteDesign,
   createBuild, getBuild, latestBuild, listBuilds, listOpenBuilds, updateBuild,
   createAgent, getAgent, listAgents, updateAgent,
 } from '../src/core/design/store.mjs';
@@ -87,6 +87,13 @@ test('deleteDesign refuses an open build; once closed it removes builds and agen
   assert.equal(deleteDesign(d.id), true);
   assert.equal(getBuild(b.id), null);
   assert.equal(getAgent(a.id), null);
+});
+
+test('the build status lists the server and the page share: live, end, continuable', () => {
+  assert.deepEqual([...LIVE_BUILD_STATUSES], ['planning', 'building', 'integrating'], 'agents at work');
+  assert.deepEqual([...END_BUILD_STATUSES], ['done', 'stopped', 'error', 'interrupted'], 'the round is over');
+  assert.deepEqual([...CONTINUABLE_BUILD_STATUSES], ['paused', 'interrupted', 'stopped', 'error'], 'a Continue picks it up');
+  assert.deepEqual([...OPEN_BUILD_STATUSES, ...END_BUILD_STATUSES], [...BUILD_STATUSES], 'a build is open or over, never both or neither');
 });
 
 test('every open status blocks a new round and the delete; an open build that is not the current one still blocks the delete', () => {

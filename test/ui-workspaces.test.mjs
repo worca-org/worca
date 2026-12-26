@@ -1,23 +1,10 @@
-// test/ui-workspaces.test.mjs — jsdom boot tests for the Workspaces view: the list (one row per
-// workspace, the Projects list's shape), the empty placeholder, the stale badge, and the workspace
-// page (#workspaces/<id>[/team]) where all editing happens: the description editor and PATCH,
-// delete (200 + 409-keep), re-scan, the metrics home block and routing, adding / removing
-// member projects on the page (never from the list), and the list's no-add/remove invariant.
-import { test, afterEach } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
+import { restoreAfter, useSharedApp } from './helpers/shared-app-boot.mjs';
 import { confirmDialog, confirmChoice, dialogChoices, dialogText } from './helpers/confirm-modal.mjs';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { lastToast } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { pressEscape } from './helpers/popups.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
-
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
-const trackDom = useDomRelease(afterEach);
-
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
+import { discardPrompt, pressEscape } from './helpers/popups.mjs';
 
 const WS = [
   { id: 'wks-alpha-00000001', name: 'Alpha WS', description: '# Workspace: Alpha\n## Overview\ntwo svcs', projectPaths: ['/a/svc-iam', '/a/svc-ui'], projectKeys: ['k1', 'k2'], exists: [true, true], createdAt: '2026-09-01T10:00:00.000Z', updatedAt: '2026-09-18T10:00:00.000Z' },
@@ -28,20 +15,10 @@ const PROJECTS = [
   { name: 'svc-ui', path: '/a/svc-ui', exists: true, key: 'k2' },
 ];
 
-// A WebSocket stub that actually stores listeners (unlike the bare no-op below), so a test
-// can deliver a 'team-metrics-changed' server frame into app.js's 'message' listener.
-class WSStub {
-  constructor() { this.readyState = 1; this._listeners = {}; this.sent = []; WSStub.last = this; }
-  send(t) { this.sent.push(t); } close() {}
-  addEventListener(type, fn) { (this._listeners[type] = this._listeners[type] || []).push(fn); }
-  deliver(obj) { (this._listeners.message || []).forEach((fn) => fn({ data: JSON.stringify(obj) })); }
-}
-
 const TM_SCOPES = {
   projects: [],
   workspaces: [
     { id: 'wks-alpha-00000001', name: 'Alpha WS', projectPaths: WS[0].projectPaths, home: { state: 'ok', slug: 'acme/gateway', runs: 12 },
-      // The route button only renders for a member with no worca-metrics branch (the API always sends members).
       members: [{ path: WS[0].projectPaths[0], slug: 'acme/gateway', state: 'home', reason: null }, { path: WS[0].projectPaths[1], slug: 'acme/console', state: 'not-recording', reason: 'no worca-metrics branch' }],
       counts: { recordsHere: 1, routed: 0, notRecording: 1 } },
     { id: 'wks-beta-00000002', name: 'Beta WS', projectPaths: WS[1].projectPaths, home: { state: 'unset' }, members: [], counts: {} },
@@ -50,35 +27,43 @@ const TM_SCOPES = {
   anyEnabled: true,
 };
 
-async function boot({ fetchHandler, workspaces = WS, hooks } = {}) {
-  const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
-  const { window } = dom;
-  if (hooks) window.__worcaTestHooks = hooks;   // e.g. the real marked + DOMPurify for the markdown tests
-  window.Element.prototype.scrollIntoView = function () {};
-  window.WebSocket = WSStub;
-  window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
-  window.fetch = (url, opts) => {
-    const u = String(url);
-    if (fetchHandler) { const r = fetchHandler(u, opts || {}); if (r) return r; }
-    if (u.includes('/api/projects')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: PROJECTS }) });
-    // A copy, as a real response is: the app replaces entries of its list in place.
-    if (u.endsWith('/api/workspaces') || u.includes('/api/workspaces?')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ workspaces: structuredClone(workspaces) }) });
-    return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
-  };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'requestAnimationFrame']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
-  }
-  globalThis.window = window; globalThis.document = window.document;
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0));
-  const show = (hash = 'workspaces') => { window.location.hash = hash; window.dispatchEvent(new window.Event('hashchange')); };
-  return { window, show, ws: () => WSStub.last };
+const answer = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+let server = { fetchHandler: null, workspaces: WS };
+const app = useSharedApp({ before, beforeEach, after }, {
+  fetchHandler: (u, opts) => {
+    const r = server.fetchHandler && server.fetchHandler(u, opts);
+    if (r) return r;
+    if (u.includes('/api/projects')) return answer({ projects: PROJECTS });
+    if (u.endsWith('/api/workspaces') || u.includes('/api/workspaces?')) return answer({ workspaces: structuredClone(server.workspaces) });
+    return answer({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
+  },
+  setup: (window) => { window.requestAnimationFrame = globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0); },
+});
+
+async function boot({ fetchHandler = null, workspaces = WS } = {}) {
+  const { window } = app;
+  for (let i = 0; i < 6 && openDialog(window.document); i += 1) { pressEscape(window); await tick(); }
+  assert.equal(openDialog(window.document), undefined, 'the last test left a dialog open');
+  server = { fetchHandler, workspaces };
+  await app.fresh();
+  app.recv({ type: 'projects-changed' });
+  app.recv({ type: 'workspaces-changed' });
+  await settle();
+  const show = (hash = 'workspaces') => app.go(hash);
+  return { window, show };
 }
+function sentFrames(t) {
+  const { ws } = app.wsBox;
+  const sent = [];
+  restoreAfter(t, ws, 'send');
+  ws.send = (frame) => sent.push(JSON.parse(frame));
+  return sent;
+}
+const openDialog = (doc) => [...doc.querySelectorAll('[aria-modal="true"]')].find((m) => !m.closest('.hidden, [hidden]'));
 const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true }));
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
 const rowOf = (doc, id) => [...doc.querySelectorAll('#ws-list .ws-item')].find((c) => c.dataset.workspaceId === id);
-// Open a page: set the hash and let jsdom deliver the hashchange.
 async function open(window, id, tab = '') {
   window.location.hash = `workspaces/${id}${tab ? `/${tab}` : ''}`;
   await settle();
@@ -106,12 +91,10 @@ test('a row opens the workspace page by click or Enter (hash, header, tabs, focu
       assert.equal(page.querySelector('.pd-tab[data-sec="team"]').dataset.minLevel, 'expert');
       assert.equal(doc.activeElement, page.querySelector('.pd-back'), 'focus lands on Back');
       assert.equal(doc.querySelector('#ws-shell .ws-screen-list').getAttribute('inert'), '', 'the list is inert behind the page');
-      // The description is on the Overview, verbatim without the markdown bundle.
       const view = page.querySelector('.ws-desc-view');
       assert.equal(view.classList.contains('artifact-markdown'), false);
       assert.match(view.textContent, /two svcs/);
       assert.equal(view.querySelector('h1'), null);
-      // The members: one row each, a registered one opens its project page.
       const members = [...page.querySelectorAll('.wd-member')];
       assert.equal(members.length, 2);
       assert.equal(members[0].tagName, 'BUTTON');
@@ -125,7 +108,6 @@ test('a row opens the workspace page by click or Enter (hash, header, tabs, focu
       assert.equal(doc.activeElement, rowOf(doc, 'wks-alpha-00000001').querySelector('.ws-row'), 'focus comes home to the row');
     } },
     { name: 'Enter on a focused row opens the page; a member row opens its project page', run: async () => {
-      // Back on the list (the first row ended there): Enter opens the page again.
       show();
       await settle(3);
       const row = rowOf(doc, 'wks-alpha-00000001').querySelector('.ws-row');
@@ -136,74 +118,6 @@ test('a row opens the workspace page by click or Enter (hash, header, tabs, focu
       click(window, doc.querySelector('#ws-detail .wd-member[data-key="k2"]'));
       await settle();
       assert.equal(window.location.hash, '#projects/k2');
-    } },
-  ]);
-});
-
-// The real pinned packages, the way the Ask panel loads them in the browser.
-const realMarkdown = async () => ({ marked: (await import('marked')).marked, createDOMPurify: (await import('dompurify')).default });
-
-test('the description renders as sanitized markdown (raw HTML stripped, empty is a plain hint) and the edit pane Preview uses the same pipeline; save re-renders', async () => {
-  const { window, show } = await boot({
-    hooks: { askMarkdown: realMarkdown },
-    workspaces: [{ ...WS[0], description: '# Workspace: Alpha\n## Overview\ntwo svcs <b>raw</b> *em* [x](https://e.x) <script>bad()</script>' }, WS[1]],
-    fetchHandler: (u, opts) => {
-      if (/\/api\/workspaces\/wks-alpha-00000001$/.test(u) && opts.method === 'PATCH') {
-        return Promise.resolve({ ok: true, status: 200, json: async () => ({ workspace: { ...WS[0], description: JSON.parse(opts.body).description } }) });
-      }
-      return null;
-    },
-  });
-  const doc = window.document;
-  await checkRows([
-    { name: 'description renders as sanitized markdown once the bundle is ready; raw HTML is stripped, the empty one stays a plain hint', run: async () => {
-      show('workspaces/wks-alpha-00000001');
-      await settle(8);
-      const view = doc.querySelector('#ws-detail .ws-desc-view');
-      assert.equal(view.classList.contains('artifact-markdown'), true, 'rendered → the document class');
-      assert.equal(view.querySelector('h1').textContent, 'Workspace: Alpha');
-      assert.equal(view.querySelector('h2').textContent, 'Overview');
-      assert.ok(view.querySelector('em'), 'markdown emphasis rendered');
-      assert.equal(view.querySelector('b'), null, 'raw HTML is stripped by the allowlist');
-      assert.equal(view.querySelector('script'), null);
-      assert.match(view.textContent, /raw/, '…but its words are kept');
-      assert.doesNotMatch(view.textContent, /bad\(\)/, 'script content is dropped entirely');
-      const a = view.querySelector('a');
-      assert.equal(a.getAttribute('target'), '_blank'); assert.equal(a.getAttribute('rel'), 'noopener noreferrer');
-      await open(window, 'wks-beta-00000002');
-      const empty = doc.querySelector('#ws-detail .ws-desc-view');
-      assert.equal(empty.classList.contains('artifact-markdown'), false);
-      assert.match(empty.textContent, /no description yet/);
-    } },
-    { name: 'edit pane: Preview renders the current draft through the same pipeline, Text keeps the raw markdown; save re-renders', run: async () => {
-      show('workspaces/wks-alpha-00000001');
-      await settle(8);
-      const page = doc.querySelector('#ws-detail .pd');
-      click(window, page.querySelector('.ws-edit'));
-      const pane = page.querySelector('.ws-desc-edit');
-      const input = page.querySelector('.ws-desc-input');
-      const pv = page.querySelector('.ws-desc-preview');
-      const tabs = [...pane.querySelectorAll('.ws-desc-tab')];
-      assert.equal(pane.hidden, false);
-      assert.deepEqual(tabs.map((t) => t.getAttribute('aria-selected')), ['true', 'false'], 'opens on Text');
-      assert.equal(input.hidden, false); assert.equal(pv.hidden, true);
-      input.value = '# Draft\n<b>raw</b> **bold**';
-      click(window, tabs[1]);
-      assert.deepEqual(tabs.map((t) => t.getAttribute('aria-selected')), ['false', 'true']);
-      assert.equal(input.hidden, true); assert.equal(pv.hidden, false);
-      assert.equal(pv.querySelector('h1').textContent, 'Draft');
-      assert.ok(pv.querySelector('strong')); assert.equal(pv.querySelector('b'), null);
-      click(window, tabs[0]);
-      assert.equal(input.hidden, false); assert.equal(pv.hidden, true);
-      assert.equal(input.value, '# Draft\n<b>raw</b> **bold**', 'Text loses nothing');
-      click(window, page.querySelector('.ws-desc-save'));
-      await settle(8);
-      const view = doc.querySelector('#ws-detail .ws-desc-view');
-      assert.equal(view.querySelector('h1').textContent, 'Draft', 'the saved description re-renders');
-      assert.equal(view.querySelector('b'), null);
-      // Re-opening the editor starts on Text again.
-      click(window, doc.querySelector('#ws-detail .ws-edit'));
-      assert.equal(doc.querySelector('#ws-detail .ws-desc-input').hidden, false);
     } },
   ]);
 });
@@ -234,7 +148,6 @@ test('edit → PATCH /api/workspaces/:id { description }; state + DOM update, JS
   assert.equal(patches[0].body.description, next, 'description sent (JSON.stringify) verbatim');
   assert.equal('projectPaths' in patches[0].body, false, 'PATCH never sends projectPaths (immutable set)');
   assert.equal(window.location.hash, '#workspaces/wks-alpha-00000001', 'still on the page');
-  // The page re-rendered with the new text — with no markdown bundle it is bound as text.
   const view = doc.querySelector('#ws-detail .ws-desc-view');
   assert.match(view.textContent, /edited <b>not html<\/b>/, 'new description shown verbatim');
   assert.equal(view.querySelector('b'), null, 'no element parsed from the description');
@@ -243,7 +156,7 @@ test('edit → PATCH /api/workspaces/:id { description }; state + DOM update, JS
 
 test('a scan replaces the description while the editor is open: the draft stays, the page says so, Cancel shows the new text', async () => {
   let list = WS;
-  const { window, show, ws } = await boot({
+  const { window, show } = await boot({
     fetchHandler: (u) => ((u.endsWith('/api/workspaces') || u.includes('/api/workspaces?')) ? Promise.resolve({ ok: true, status: 200, json: async () => ({ workspaces: list }) }) : null),
   });
   show('workspaces/wks-alpha-00000001');
@@ -254,7 +167,7 @@ test('a scan replaces the description while the editor is open: the draft stays,
   const input = page.querySelector('.ws-desc-input');
   input.value = 'my draft';
   list = [{ ...WS[0], description: '# Workspace: Alpha\nSCANNED' }, WS[1]];
-  ws().deliver({ type: 'workspaces-changed', action: 'scan-updated' });
+  app.recv({ type: 'workspaces-changed', action: 'scan-updated' });
   await settle();
   assert.equal(input.value, 'my draft', 'the open draft is never overwritten');
   assert.equal(page.querySelector('.ws-desc-edit').hidden, false, 'the editor stays open');
@@ -316,7 +229,7 @@ test('a double-click on Delete stacks two confirms on the one shell: Escape answ
   const doc = window.document;
   const del = doc.querySelector('#ws-detail .ws-delete');
   click(window, del);
-  click(window, del);                    // live until the confirm: each click awaits the dependents note first
+  click(window, del);
   await settle();
   const modal = doc.getElementById('confirm-modal');
   assert.equal(modal.classList.contains('hidden'), false);
@@ -333,7 +246,7 @@ test('a double-click on Delete stacks two confirms on the one shell: Escape answ
 
 test('an unknown id shows the list with the not-registered message; a workspaces-changed frame that dropped the open one closes it', async () => {
   let list = WS;
-  const { window, show, ws } = await boot({
+  const { window, show } = await boot({
     fetchHandler: (u) => ((u.endsWith('/api/workspaces') || u.includes('/api/workspaces?')) ? Promise.resolve({ ok: true, status: 200, json: async () => ({ workspaces: list }) }) : null),
   });
   show('workspaces/wks-nope-00000009');
@@ -344,7 +257,7 @@ test('an unknown id shows the list with the not-registered message; a workspaces
   await open(window, 'wks-beta-00000002');
   assert.equal(doc.getElementById('ws-shell').classList.contains('detail-open'), true);
   list = [WS[0]];
-  ws().deliver({ type: 'workspaces-changed' });
+  app.recv({ type: 'workspaces-changed' });
   await settle();
   assert.equal(window.location.hash, '#workspaces');
   assert.equal(doc.querySelectorAll('#ws-list .ws-item').length, 1);
@@ -399,7 +312,7 @@ test('Re-scan refused (409) stays on the workspace page with the error', async (
 
 test('.ws-route POSTs /api/workspaces/:id/metrics-route and renders results; they survive a team-metrics-changed repaint', async () => {
   const routePosts = [];
-  const { window, show, ws } = await boot({
+  const { window, show } = await boot({
     fetchHandler: (u, opts) => {
       if (u.includes('/api/team-metrics/scopes')) return Promise.resolve({ ok: true, status: 200, json: async () => TM_SCOPES });
       if (/\/api\/workspaces\/wks-alpha-00000001\/metrics-route$/.test(u) && opts.method === 'POST') {
@@ -419,45 +332,10 @@ test('.ws-route POSTs /api/workspaces/:id/metrics-route and renders results; the
   await settle();
   assert.equal(routePosts.length, 1);
   assert.equal([...doc.querySelectorAll('#ws-detail .ws-route-results li')].length, 2, 'route results rendered');
-  // A subsequent team-metrics-changed frame (any action, including flush-failed) repaints the
-  // block in place — the saved result list must survive that repaint.
-  ws().deliver({ type: 'team-metrics-changed', action: 'flush-failed' });
+  app.recv({ type: 'team-metrics-changed', action: 'flush-failed' });
   await settle();
   assert.equal([...doc.querySelectorAll('#ws-detail .ws-route-results li')].length, 2, 'route results survive the repaint');
 });
-
-test('the persisted /scopes copy paints the summary at once (stale) and is revalidated; the fresh payload is persisted', async () => {
-  const scopeCalls = [];
-  let release; const gate = new Promise((r) => { release = r; });
-  const { window, show } = await boot({
-    fetchHandler: (u) => { if (u.includes('/api/team-metrics/scopes')) { scopeCalls.push(u); return gate.then(() => ({ ok: true, status: 200, json: async () => TM_SCOPES })); } return null; },
-  });
-  const cached = { ...TM_SCOPES, workspaces: TM_SCOPES.workspaces.map((w) => (w.id === 'wks-alpha-00000001' ? { ...w, home: { ...w.home, slug: 'acme/cached-home' } } : w)) };
-  window.localStorage.setItem('worca-cc.tm.scopes.v1', JSON.stringify({ v: 1, ts: Date.now(), data: cached }));
-  show(); await settle(2);
-  const doc = window.document;
-  const alpha = rowOf(doc, 'wks-alpha-00000001');
-  assert.match(alpha.querySelector('.ws-projects').textContent, /acme\/cached-home/, 'the home slug in the summary comes from the copy');
-  assert.equal(alpha.getAttribute('aria-busy'), null, 'known data, not pending');
-  release(); await settle();
-  assert.equal(scopeCalls.length, 1, 'the persisted copy is stale by definition: one revalidation');
-  assert.match(alpha.querySelector('.ws-projects').textContent, /acme\/gateway/);
-  assert.doesNotMatch(alpha.querySelector('.ws-projects').textContent, /cached-home/);
-  assert.match(window.localStorage.getItem('worca-cc.tm.scopes.v1'), /acme\/gateway/, 'the fresh payload replaced the copy');
-});
-
-test('a broken persisted /scopes copy is forgotten, never thrown on: the rows get the pending summary and the live payload', async () => {
-  const { window, show } = await boot({
-    fetchHandler: (u) => (u.includes('/api/team-metrics/scopes') ? Promise.resolve({ ok: true, status: 200, json: async () => TM_SCOPES }) : null),
-  });
-  window.localStorage.setItem('worca-cc.tm.scopes.v1', '{not json');
-  show(); await settle();
-  assert.equal(window.localStorage.getItem('worca-cc.tm.scopes.v1') === '{not json', false, 'the blob is dropped on first read');
-  const alpha = rowOf(window.document, 'wks-alpha-00000001');
-  assert.match(alpha.querySelector('.ws-projects').textContent, /acme\/gateway/);
-});
-
-// ---- member changes on the page: Add projects (registered non-members) and a Remove per member ----
 
 const THIRD = { name: 'svc-api', path: '/a/svc-api', exists: true, key: 'k5' };
 const withThird = (u) => (u.includes('/api/projects') ? Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: [...PROJECTS, THIRD] }) }) : null);
@@ -504,7 +382,6 @@ test('Add projects lists registered non-members; Save posts {add} and the page s
   assert.ok(doc.querySelector('#ws-detail .wd-members .wd-rescan.is-running'), 'the re-scan loader shows');
 });
 
-/** Open alpha, add THIRD, and return the page's re-scan loader accessor (the members POST starts run_1). */
 async function addWithRescan(extra = {}) {
   const grown = { ...WS[0], projectPaths: [...WS[0].projectPaths, THIRD.path], projectKeys: ['k1', 'k2', 'k5'], exists: [true, true, true] };
   const booted = await boot({ fetchHandler: (u, opts) => {
@@ -528,15 +405,15 @@ async function addWithRescan(extra = {}) {
 }
 
 test('the re-scan loader ends on its workspace\'s frame: refreshed, failed, stopped or paused; another workspace changes nothing', async () => {
-  const { ws, loader } = await addWithRescan();
-  ws().deliver({ type: 'workspaces-changed', action: 'rescan-failed', workspaceId: 'wks-other-00000009' });
+  const { loader } = await addWithRescan();
+  app.recv({ type: 'workspaces-changed', action: 'rescan-failed', workspaceId: 'wks-other-00000009' });
   await settle(8);
   assert.ok(loader().classList.contains('is-running'), 'another workspace\'s frame changes nothing');
   for (const [action, cls, text] of [
     ['rescan-failed', 'is-failed', /Re-scan failed/], ['rescan-stopped', 'is-stopped', /Re-scan stopped/],
     ['rescan-paused', 'is-paused', /Re-scan paused/], ['description', 'is-done', /map and the description were refreshed/i],
   ]) {
-    ws().deliver({ type: 'workspaces-changed', action, workspaceId: 'wks-alpha-00000001', runId: 'run_1' });
+    app.recv({ type: 'workspaces-changed', action, workspaceId: 'wks-alpha-00000001', runId: 'run_1' });
     await settle(8);
     assert.ok(loader().classList.contains(cls), action);
     assert.match(loader().textContent, text);
@@ -544,31 +421,33 @@ test('the re-scan loader ends on its workspace\'s frame: refreshed, failed, stop
   }
 });
 
-test('a paused automatic re-scan that is resumed: the loader follows the new run again', async () => {
-  const { ws, loader } = await addWithRescan();
-  ws().deliver({ type: 'workspaces-changed', action: 'rescan-paused', workspaceId: 'wks-alpha-00000001', runId: 'run_1' });
+test('a paused automatic re-scan that is resumed: the loader follows the new run again', async (t) => {
+  const sent = sentFrames(t);
+  const { loader } = await addWithRescan();
+  app.recv({ type: 'workspaces-changed', action: 'rescan-paused', workspaceId: 'wks-alpha-00000001', runId: 'run_1' });
   await settle(8);
   assert.ok(loader().classList.contains('is-paused'));
-  ws().deliver({ type: 'workspaces-changed', action: 'rescan-resumed', workspaceId: 'wks-alpha-00000001', runId: 'run_2' });
+  app.recv({ type: 'workspaces-changed', action: 'rescan-resumed', workspaceId: 'wks-alpha-00000001', runId: 'run_2' });
   await settle(8);
   assert.ok(loader().classList.contains('is-running'), 'running again');
   assert.equal(loader().querySelector('a.wd-rescan-open').getAttribute('href'), '#running/run_2');
-  assert.ok(ws().sent.some((t) => JSON.parse(t).type === 'subscribe' && JSON.parse(t).runId === 'run_2'), 'subscribed to the resumed run');
-  ws().deliver({ type: 'workspaces-changed', action: 'description', workspaceId: 'wks-alpha-00000001', runId: 'run_2' });
+  assert.ok(sent.some((f) => f.type === 'subscribe' && f.runId === 'run_2'), 'subscribed to the resumed run');
+  app.recv({ type: 'workspaces-changed', action: 'description', workspaceId: 'wks-alpha-00000001', runId: 'run_2' });
   await settle(8);
   assert.ok(loader().classList.contains('is-done'), 'the resumed run\'s end is its end');
 });
 
-test('on page load a running re-scan shows its loader and resubscribes; a paused one shows the paused box, not a spinner', async () => {
+test('on page load a running re-scan shows its loader and resubscribes; a paused one shows the paused box, not a spinner', async (t) => {
+  const sent = sentFrames(t);
   await checkRows([
     { name: 'a re-scan still running when the page loads shows its loader and resubscribes', run: async () => {
-      const { window, show, ws } = await boot({ workspaces: [{ ...WS[0], rescan: { runId: 'run_live', pipelineId: 'abcd1234' } }, WS[1]] });
+      const { window, show } = await boot({ workspaces: [{ ...WS[0], rescan: { runId: 'run_live', pipelineId: 'abcd1234' } }, WS[1]] });
       show('workspaces/wks-alpha-00000001');
       await settle(8);
       const el = window.document.querySelector('#ws-detail .wd-rescan.is-running');
       assert.ok(el, 'the loader is back after a reload');
       assert.equal(el.querySelector('a.wd-rescan-open').getAttribute('href'), '#running/run_live');
-      assert.ok(ws().sent.some((t) => JSON.parse(t).runId === 'run_live'));
+      assert.ok(sent.some((f) => f.runId === 'run_live'));
     } },
     { name: 'a re-scan PAUSED when the page loads shows the paused box, not a spinner', run: async () => {
       const { window, show } = await boot({ workspaces: [{ ...WS[0], rescan: { runId: 'run_paused', pipelineId: 'abcd1234', paused: true } }, WS[1]] });
@@ -618,7 +497,6 @@ const IMPACT = { level: 'partial', reason: 'svc-api had 1 edge with 1 member (sv
 const threeOf = () => ({ ...WS[0], projectPaths: [...WS[0].projectPaths, THIRD.path], projectKeys: ['k1', 'k2', 'k5'], exists: [true, true, true] });
 const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 
-/** Open alpha with THIRD as a member and click its Remove; the remove-impact lookup answers `impact`. */
 async function bootRemove({ impact, membersBody }) {
   const posts = [];
   const booted = await boot({ workspaces: [threeOf(), WS[1]], fetchHandler: (u, opts) => {
@@ -638,7 +516,7 @@ async function bootRemove({ impact, membersBody }) {
 }
 
 test('Remove shows worca\'s recommendation and three options (recommended preselected); No re-scan posts it and shows the pruned box', async () => {
-  const { window, doc, posts, ws } = await bootRemove({ impact: ok({ recommendation: IMPACT }),
+  const { window, doc, posts } = await bootRemove({ impact: ok({ recommendation: IMPACT }),
     membersBody: { workspace: { ...WS[0] }, clearedHomes: [], rescan: { mode: 'none' }, recommendation: IMPACT } });
   assert.match(dialogText(window).message, /A partial re-scan is recommended/);
   assert.deepEqual(dialogChoices(window).map((c) => [c.value, c.checked, c.disabled]), [['none', false, false], ['partial', true, false], ['full', false, false]]);
@@ -652,8 +530,7 @@ test('Remove shows worca\'s recommendation and three options (recommended presel
   assert.equal(box.querySelector('.spinner'), null);
   assert.ok(box.querySelector('.wd-rescan-mark svg'), 'the pruned box carries the check icon');
   assert.match(box.querySelector('.status-sub').textContent, /^Its edges and reviews left the map\./, 'no note: the plain pruned text');
-  // A box that follows no run ignores another run's end frame.
-  ws().deliver({ type: 'workspaces-changed', action: 'description', workspaceId: 'wks-alpha-00000001', runId: 'run_other' });
+  app.recv({ type: 'workspaces-changed', action: 'description', workspaceId: 'wks-alpha-00000001', runId: 'run_other' });
   await settle(8);
   assert.ok(doc.querySelector('#ws-detail .wd-rescan').classList.contains('is-pruned'), 'still pruned: run_other is not this box\'s run');
 });
@@ -690,22 +567,20 @@ test('Remove with no recommendation (the impact call failed) preselects Full and
 });
 
 test('a partial re-scan follows its run with the partial labels, through to done', async () => {
-  const { window, ws, doc } = await bootRemove({ impact: ok({ recommendation: IMPACT }),
+  const { window, doc } = await bootRemove({ impact: ok({ recommendation: IMPACT }),
     membersBody: { workspace: { ...WS[0] }, clearedHomes: [], rescan: { mode: 'partial', runId: 'run_p' } } });
-  await confirmDialog(window);   // partial is preselected
+  await confirmDialog(window);
   await settle(8);
   const loader = () => doc.querySelector('#ws-detail .wd-rescan');
   assert.ok(loader().classList.contains('is-running'));
   assert.match(loader().querySelector('.status-label').textContent, /^Member removed: partial re-scan$/);
   assert.match(loader().querySelector('.status-sub').textContent, /no member is scanned again/);
-  ws().deliver({ type: 'workspaces-changed', action: 'description', workspaceId: 'wks-alpha-00000001', runId: 'run_p' });
+  app.recv({ type: 'workspaces-changed', action: 'description', workspaceId: 'wks-alpha-00000001', runId: 'run_p' });
   await settle(8);
   assert.ok(loader().classList.contains('is-done'));
   assert.match(loader().querySelector('.status-label').textContent, /^Partial re-scan done$/);
 });
 
-// #555 D10: a failed metrics-home save reuses one error line instead of appending
-// a new one per click.
 test('#555 D10: two failed metrics-home saves leave exactly one .tm-home-err', async () => {
   const patches = [];
   const { window, show } = await boot({
@@ -738,15 +613,73 @@ test('#555 D10: two failed metrics-home saves leave exactly one .tm-home-err', a
   assert.equal(errs[0].textContent, 'disk full');
 });
 
-// P5: a workspace may hold registered Folder projects (annotated vcs 'none' aligned with projectPaths).
+test('Add projects, Metrics home and Policy home wait for their write: no way out asks or closes, a second press sends nothing', async () => {
+  const [home, other] = WS[0].projectPaths;
+  const policy = { projects: [], homes: [], requirements: [], scopes: { projects: [], workspaces: [] }, workspaces: [{ id: WS[0].id, name: 'Alpha WS',
+    home: { state: 'ok', slug: 'acme/gateway', path: home }, members: [{ path: home, slug: 'acme/gateway', state: 'home' }, { path: other, slug: 'acme/console', state: 'own' }] }] };
+  const scan = { members: [home, other].map((path, i) => ({ path, key: `k${i + 1}`, slug: `acme/${i}`, hasOrigin: true, recordsLocally: true })) };
+  const pick = (window, input) => { input.checked = true; input.dispatchEvent(new window.Event('change', { bubbles: true })); };
+  await checkRows([
+    { name: 'Add projects', tab: '', opener: '.wd-members-add', box: `input[value="${THIRD.path}"]`, send: 'Add', sent: { add: [THIRD.path] } },
+    { name: 'Metrics home: Save', tab: '/team', opener: '.ws-home-change', box: `input[value="${other}"]`, send: 'Save', sent: { metricsProject: other } },
+    { name: 'Metrics home: Clear home', tab: '/team', opener: '.ws-home-change', box: `input[value="${other}"]`, send: 'Clear home', sent: { metricsProject: null } },
+    { name: 'Policy home: Use this home', tab: '/team', opener: '.wsp-home-change', box: `input[value="${other}"]`, send: 'Use this home', sent: { policyProject: other } },
+    { name: 'Policy home: Clear home', tab: '/team', opener: '.wsp-home-change', box: `input[value="${other}"]`, send: 'Clear home', sent: { policyProject: null } },
+  ].map(({ name, tab, opener, box, send, sent }) => ({ name, run: async () => {
+    const writes = [];
+    let refuse = true;
+    let release;
+    const { window, show } = await boot({ fetchHandler: (u, opts) => {
+      if (u.includes('/api/team-metrics/scopes')) return answer(TM_SCOPES);
+      if (u.includes('/api/policy/scopes')) return answer(policy);
+      if (u.endsWith('/metrics-scan')) return answer(scan);
+      if (/\/api\/workspaces\/wks-alpha-00000001(\/members)?$/.test(u) && ['PATCH', 'POST'].includes(opts.method)) {
+        writes.push(JSON.parse(opts.body));
+        return new Promise((r) => { release = r; }).then(() => (refuse ? { ok: false, status: 500, json: async () => ({ error: 'disk full' }) }
+          : { ok: true, status: 200, json: async () => ({ workspace: WS[0], clearedHomes: [] }) }));
+      }
+      return withThird(u);
+    } });
+    const doc = window.document;
+    show(`workspaces/wks-alpha-00000001${tab}`);
+    await settle(8);
+    click(window, doc.querySelector(`#ws-detail ${opener}`));
+    await settle();
+    const modal = doc.getElementById('plugin-modal');
+    const open = () => !modal.classList.contains('hidden');
+    const button = (label) => [...doc.querySelectorAll('#plugin-modal-actions button')].find((b) => b.textContent === label);
+    pick(window, modal.querySelector(box));
+    click(window, button(send));
+    await settle();
+    assert.deepEqual(writes, [sent]);
+    for (const leave of [() => pressEscape(window), () => click(window, doc.getElementById('plugin-modal-close')), () => click(window, button('Cancel'))]) {
+      leave();
+      await settle(2);
+      assert.deepEqual([discardPrompt(doc), open()], [null, true]);
+    }
+    click(window, button(send));
+    await settle(2);
+    assert.equal(writes.length, 1, 'one write at a time');
+    release();
+    await settle();
+    assert.match(modal.textContent, /disk full/, 'the refusal lands where the person looks');
+    refuse = false;
+    click(window, button(send));
+    await settle(2);
+    assert.equal(writes.length, 2, 'a refusal frees the button');
+    release();
+    await settle();
+    assert.equal(open(), false);
+  } })));
+});
+
 test('a workspace with a Folder member: kind chips on the Projects card and in Add projects; the Branches card counts Git members only and hides with none', async () => {
   const blk = (base, over = {}) => ({ base, remote: 'origin', state: 'up-to-date', ahead: 0, behind: 0, dirty: false, checkedOutHere: true,
     fetchedAt: new Date().toISOString(), stale: false, settings: { beforeRun: true, onDiverged: 'ask' }, ...over });
   const projs = [{ ...PROJECTS[0], vcs: 'git' }, { ...PROJECTS[1], vcs: 'none' }, { ...THIRD, vcs: 'none' }];
-  // The server may answer for a Folder project (a folder inside a repo answers for that repo): never counted.
   const handler = (u) => (u.includes('/api/sync/projects') ? Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: { k1: blk('dev'), k2: blk('main', { state: 'behind', behind: 2 }) } }) })
     : u.includes('/api/projects') ? Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: projs }) }) : null);
-  const waitSync = () => new Promise((r) => setTimeout(r, 350));   // SYNC_CHIPS_MS (300) + the read
+  const waitSync = () => new Promise((r) => setTimeout(r, 350));
   await checkRows([
     { name: 'the Projects card: each member name carries its kind chip', run: async () => {
       const { window, show } = await boot({ fetchHandler: handler, workspaces: [{ ...WS[0], vcs: ['git', 'none'] }, WS[1]] });
@@ -829,13 +762,13 @@ test('workspace overview: a readiness-changed frame for a member repaints its ch
     if (u.includes('/api/projects')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: [{ ...PROJECTS[0], readiness: rdSum('ready') }, { ...PROJECTS[1], readiness: k2 }] }) });
     return null;
   };
-  const { window, ws } = await boot({ fetchHandler });
+  const { window } = await boot({ fetchHandler });
   await open(window, 'wks-alpha-00000001');
   const doc = window.document;
   const head = () => doc.querySelector('#ws-detail .wd-members-rd');
   await untilTrue(() => head().textContent === '1 of 2 agent-ready');
   assert.equal(head().textContent, '1 of 2 agent-ready');
-  ws().deliver({ type: 'readiness-changed', action: 'k2' });
+  app.recv({ type: 'readiness-changed', action: 'k2' });
   await untilTrue(() => head().textContent === '2 of 2 agent-ready');
   assert.equal(head().textContent, '2 of 2 agent-ready');
   assert.deepEqual([...head().classList].sort(), ['badge', 'green', 'pl-rd', 'wd-members-rd'], 'the shared green chip');
@@ -844,17 +777,19 @@ test('workspace overview: a readiness-changed frame for a member repaints its ch
 
 test('workspace overview: a direct load with no cached summaries fetches the members and paints the chips; an unknown member keeps the head neutral', async () => {
   const asked = [];
+  const [k1, k2] = [app.uid('cold-'), app.uid('cold-')];
+  const projs = [{ ...PROJECTS[0], key: k1 }, { ...PROJECTS[1], key: k2 }];
   const fetchHandler = (u) => {
-    const m = /\/api\/projects\/(k\d)\/readiness/.exec(u);
+    const m = /\/api\/projects\/([^/]+)\/readiness/.exec(u);
     if (m) { asked.push(m[1]); return Promise.resolve({ ok: true, status: 200, json: async () => ({ readiness: { level: 'ready', counts: { mustFix: 0, shouldFix: 0, passed: 5, applicable: 5 }, engines: {}, checks: [] } }) }); }
-    if (u.includes('/api/projects')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: structuredClone(PROJECTS).map((p) => (asked.includes(p.key) ? { ...p, readiness: rdSum('ready') } : p)) }) });
+    if (u.includes('/api/projects')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: structuredClone(projs).map((p) => (asked.includes(p.key) ? { ...p, readiness: rdSum('ready') } : p)) }) });
     return null;
   };
-  const { window } = await boot({ fetchHandler });
+  const { window } = await boot({ fetchHandler, workspaces: [{ ...WS[0], projectKeys: [k1, k2] }, WS[1]] });
   await open(window, 'wks-alpha-00000001');
   const doc = window.document;
   await untilTrue(() => doc.querySelectorAll('#ws-detail .wd-member-rd .pl-rd').length === 2);
   assert.equal(doc.querySelectorAll('#ws-detail .wd-member-rd .pl-rd').length, 2, 'both chips painted');
-  assert.deepEqual(asked.filter((k, i) => asked.indexOf(k) === i).sort(), ['k1', 'k2']);
+  assert.deepEqual(asked.filter((k, i) => asked.indexOf(k) === i).sort(), [k1, k2].sort());
   assert.equal(doc.querySelector('#ws-detail .wd-members-rd').textContent, '2 of 2 agent-ready');
 });

@@ -1,5 +1,3 @@
-// test/ui-theme-fixture.test.mjs — the theme proof draws the library's own kit page (tools/kit, plan Step 3b), not a
-// hand-kept fixture, so a class the proof shows is a class style.css really styles and the proof cannot rot silently.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -14,10 +12,9 @@ import { SPECIMENS } from '../tools/kit/specimens.mjs';
 const root = (p) => fileURLToPath(new URL(`../${p}`, import.meta.url));
 const css = readStyleCss();
 const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
-// The fragment the proof injects: no pseudo-state mirrors, they need the pane's script (tools/verify-theme-cdp.mjs).
 const doc = new JSDOM(`<body>${renderKit({ components: COMPONENTS, specimens: SPECIMENS, pseudo: [] })}</body>`).window.document;
-const classes = new Set([...doc.querySelectorAll('[class]')].flatMap((e) => [...e.classList]).filter((c) => !c.startsWith('kit-')));   // kit-* is tools/kit/kit.css's
-const styled = (c) => new RegExp('\\.' + c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![-\\w])').test(bare);   // .on must not pass via .online
+const classes = new Set([...doc.querySelectorAll('[class]')].flatMap((e) => [...e.classList]).filter((c) => !c.startsWith('kit-')));
+const styled = (c) => new RegExp('\\.' + c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![-\\w])').test(bare);
 
 test('the theme proof draws the kit fragment: the old kitchen-sink fixture is gone, every class the fragment uses is styled by style.css, and it covers every log level, status family and diff/syntax class', async () => {
   await checkRows([
@@ -31,9 +28,9 @@ test('the theme proof draws the kit fragment: the old kitchen-sink fixture is go
     } },
     { name: 'the fragment covers every log level, status family and the diff/syntax classes (as class tokens, not substrings)', run: () => {
       for (const c of ['lvl-phase', 'lvl-artifact', 'lvl-error', 'lvl-warn', 'lvl-system', 'sub-agent',
-        'n-amber', 'n-grey', 'rc-sic', 'rc-status-word', 'rd-ov-chip', 'st-green', 'st-peach', 'st-red', 'st-blue', 'st-violet', 'st-amber',
+        'n-amber', 'n-grey', 'rd-ov-chip', 'st-green', 'st-peach', 'st-red', 'st-blue', 'st-amber',
         'hd-dl-add', 'hd-dl-del', 'hd-dl-hunk', 'hljs-comment', 'hljs-keyword', 'hljs-type', 'hljs-string', 'hljs-literal', 'hljs-title',
-        'qpanel', 'qopt', 'sel', 'ask-md', 'ask-answer', 'results-trunc', 'rd-route', 'run-warn', 'viewer', 'info-bubble', 'chart-tip',
+        'qpanel', 'qopt', 'sel', 'ask-md', 'ask-answer', 'rd-route', 'run-warn', 'viewer', 'info-bubble', 'chart-tip',
         'switch', 'seg', 'h-blue', 'h-green', 'h-peach', 'h-flow', 'dot', 'void', 'any', 'gdot'])
         assert.ok(classes.has(c), `fragment lacks .${c}`);
     } },
@@ -52,7 +49,7 @@ test('the theme proof draws the kit fragment: the old kitchen-sink fixture is go
       assert.match(proof, /import\(`\.\/kit\/\$\{m\}\.mjs`\)/);
       assert.match(proof, /<section id="theme-kitchen" class="card">/);
       assert.doesNotMatch(proof, /theme-kitchen-sink/);
-      assert.match(proof, /let failed = cappedStates\.filter\(\(s\) => s\.startsWith\('kitchen\/'\)\)/);
+      assert.match(proof, /proof\.check\([^\n]*!cappedStates\.some\(\(s\) => s\.startsWith\('kitchen\/'\)\)/);
     } },
   ]);
 });

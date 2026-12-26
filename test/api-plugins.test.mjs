@@ -1,20 +1,13 @@
-// test/api-plugins.test.mjs — /api/plugins* lifecycle surface. Boots the real
-// express app (imported => no port bind; harness = test/api-workflows.test.mjs)
-// against a sandboxed WORCA_HOME. The fixture plugin is a REAL local git repo
-// built with execFile('git'): addPluginRepo/installPlugin clone from a
-// filesystem path, so everything stays offline. WORCA_MOCK=1 so any connector
-// op a doctor check performs is canned by plugin-shim.mjs (no child spawn).
-// No /api/run here -> no async orchestrator work -> the single useTempHome()
-// home is sufficient isolation (no late-write hazard).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { pluginDir, pluginDataDir } from '../src/core/plugins-lock.mjs';
+import { marketplacesFile } from '../src/core/marketplaces.mjs';
+import { pluginDir, pluginDataDir, pluginsLockFile } from '../src/core/plugins-lock.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -31,10 +24,6 @@ const del = (p, b) => fetch(`${base}${p}`, {
   method: 'DELETE', ...(b ? { headers: JSONH, body: JSON.stringify(b) } : {}),
 });
 
-// One plugin, manifest at repo root (depth-0 discovery -> subdir ''). Ships a
-// task source (one secret config key, one optionsFrom input, the mandatory
-// task-browser input) + one agent pair so the uninstall guard has a key to
-// trip on. No workflows/, no setup facts -> install runs no npm/uv.
 const MANIFEST = {
   name: 'local-src',
   version: '0.1.0',
@@ -80,7 +69,7 @@ async function makeFixtureRepo() {
   await writeFile(join(dir, 'agents', 'localHelper.md'), '# Agent: Local Helper\n\nYou help locally.\n');
   await writeFile(join(dir, 'agents', 'localHelper.meta.json'), JSON.stringify(AGENT_META, null, 2));
   const git = (...args) => run('git', ['-C', dir, ...args]);
-  await run('git', ['init', '-q', '-b', 'main', dir]); // -b main: no default-branch warning
+  await run('git', ['init', '-q', '-b', 'main', dir]);
   await git('config', 'user.email', 't@t');
   await git('config', 'user.name', 't');
   await git('add', '-A');
@@ -92,7 +81,7 @@ async function makeFixtureRepo() {
 before(async () => {
   process.env.WORCA_MOCK = '1';
   ({ dir: repoDir, sha: repoSha } = await makeFixtureRepo());
-  const { app } = await import('../ui/server.mjs'); // imported => no port bind
+  const { app } = await import('../ui/server.mjs');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -145,6 +134,27 @@ test('POST /api/plugins/install -> { ok, inventory }; plugin then lists', async 
   assert.equal(p.pinnedSha, repoSha);
 });
 
+test('over a damaged list of plugins or marketplaces every route says so, never "not found", and leaves it alone', async () => {
+  const { marketplaces } = await (await get('/api/marketplaces')).json();
+  const market = `/api/marketplaces/${encodeURIComponent(marketplaces.find((m) => m.url === repoDir).id)}`;
+  for (const [file, name, calls] of [
+    [pluginsLockFile(), 'plugins.lock.json', [() => get('/api/plugins/local-src/config'), () => post('/api/plugins/local-src/enable', { enabled: false }), () => del('/api/plugins/local-src')]],
+    [marketplacesFile(), 'marketplaces.json', [() => post(`${market}/refresh`, {}), () => del(market)]],
+  ]) {
+    const good = await readFile(file, 'utf8');
+    const bad = good.slice(0, -4);
+    await writeFile(file, bad);
+    for (const call of calls) {
+      const r = await call();
+      const { error } = await r.json();
+      assert.equal(r.status, 409, `${call}: ${error}`);
+      assert.ok(error.includes(`${name} is not valid JSON`), error);
+    }
+    assert.equal(await readFile(file, 'utf8'), bad);
+    await writeFile(file, good);
+  }
+});
+
 test('POST /api/plugins/install refuses a sha that is not a full commit id, and the store survives (G8)', async () => {
   const lock = join(pluginDir('local-src'), '..', 'plugins.lock.json');
   assert.equal(existsSync(lock), true, 'the earlier install wrote the lock');
@@ -168,7 +178,7 @@ test('update confirm installs the previewed commit and refuses when the source m
   const reviewed = await commit(2);
   const pre = await (await post('/api/plugins/local-src/update', {})).json();
   assert.equal(pre.preview.candidateSha, reviewed);
-  const moved = await commit(3);   // the source moves between review and confirm
+  const moved = await commit(3);
   let r = await post('/api/plugins/local-src/update', { confirm: true });
   assert.equal(r.status, 400, 'a confirm names the commit it previewed');
   r = await post('/api/plugins/local-src/update', { confirm: true, candidateSha: '../../.' });
@@ -195,7 +205,7 @@ test('POST /api/plugins/:name/enable toggles; 404/400 guards hold', async () => 
   let list = await (await get('/api/plugins')).json();
   assert.equal(list.plugins.find((x) => x.name === 'local-src').enabled, false);
 
-  r = await post('/api/plugins/local-src/enable', { enabled: true }); // re-enable for later tests
+  r = await post('/api/plugins/local-src/enable', { enabled: true });
   assert.equal(r.status, 200);
   list = await (await get('/api/plugins')).json();
   assert.equal(list.plugins.find((x) => x.name === 'local-src').enabled, true);
@@ -224,7 +234,6 @@ test('config: PUT stores, GET redacts secrets to { set: true }; value never echo
   assert.equal((await put('/api/plugins/local-src/config', { sourceId: 'main' })).status, 400, 'missing values -> 400');
   assert.equal((await put('/api/plugins/local-src/config', { sourceId: 'bogus', values: {} })).status, 400, 'unknown sourceId -> 400');
 
-  // An fs failure writing secrets.json answers its code only: never the home path.
   if (process.platform !== 'win32' && process.getuid?.() !== 0) {
     const { chmodSync } = await import('node:fs');
     chmodSync(pluginDataDir('local-src'), 0o500);
@@ -247,12 +256,9 @@ test('POST /api/plugins/:name/doctor -> { ok, checks }', async () => {
   assert.equal((await post('/api/plugins/nope/doctor', {})).status, 404);
 });
 
-// --- orphan data: list + purge routes ---
-
 test('GET /api/plugins reports orphan data dirs; DELETE :name/data purges them, and answers 409 installed / 404 unknown / 404 bad name', async () => {
   await checkRows([
     { name: 'GET /api/plugins reports orphan data dirs; DELETE :name/data purges them', run: async () => {
-      // fabricate an orphan (past uninstall leftover): data/ dir, no lock entry
       await mkdir(join(pluginDataDir('ghost-src')), { recursive: true });
       await writeFile(join(pluginDataDir('ghost-src'), 'secrets.json'), '{"token":"x"}');
 
@@ -273,7 +279,7 @@ test('GET /api/plugins reports orphan data dirs; DELETE :name/data purges them, 
       assert.ok(!body.orphans.some((o) => o.name === 'ghost-src'), 'orphan gone from list');
     } },
     { name: 'DELETE :name/data: 409 installed, 404 unknown, 404 bad name', run: async () => {
-      const installed = await del('/api/plugins/local-src/data'); // fixture is installed
+      const installed = await del('/api/plugins/local-src/data');
       assert.equal(installed.status, 409);
 
       const unknown = await del('/api/plugins/never-was/data');
@@ -286,11 +292,6 @@ test('GET /api/plugins reports orphan data dirs; DELETE :name/data purges them, 
 });
 
 test('DELETE /api/plugins/:name is guarded when a user workflow references a plugin agent (409 + references)', async () => {
-  // Registry layer 3 (Task 6) serves localHelper while the plugin is enabled,
-  // so POST /api/workflows (the production writer) accepts it — the simplest
-  // way to seed a REAL referencing row.
-  // POST /api/workflows takes ONLY a v2 graph now. localHelper consumes `task`
-  // and produces `plan`, so it stands between the Task card and End on its own.
   const wf = await post('/api/workflows', {
     version: 2, name: 'Uses Local Helper', domain: 'coding',
     nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 0, config: {} },
@@ -308,7 +309,6 @@ test('DELETE /api/plugins/:name is guarded when a user workflow references a plu
   assert.ok(j.error, '409 carries an error message');
   assert.ok(Array.isArray(j.references) && j.references.length >= 1, '409 carries the referencing list');
 
-  // Unblock, then uninstall (with purge) succeeds and the plugin vanishes.
   assert.equal((await fetch(`${base}/api/workflows/${wfId}`, { method: 'DELETE' })).status, 200);
   const ok = await del('/api/plugins/local-src', { purge: true });
   assert.equal(ok.status, 200);
@@ -322,8 +322,6 @@ test('GET /api/plugins: a plugin shipping a python script is flagged when the pr
   const { linkPlugin } = await import('../src/core/plugin-store.mjs');
   const { resetPythonProbe } = await import('../src/core/graph/python-probe.mjs');
   const dev = tmpDir('worca-cc-api-pyplugin-');
-  // Removed when the FILE ends, not here: the plugin stays linked, and a linked dir
-  // that vanished mid-file would turn the row `broken` for any test added below.
   after(() => rm(dev, { recursive: true, force: true, maxRetries: 3 }));
   await mkdir(join(dev, 'scripts'), { recursive: true });
   await writeFile(join(dev, 'worca-cc-plugin.json'), JSON.stringify({ name: 'py-notice-plugin', version: '0.1.0', engines: { 'worca-cc-api': '>=3 <4' } }));
@@ -334,7 +332,7 @@ test('GET /api/plugins: a plugin shipping a python script is flagged when the pr
   await linkPlugin('py-notice-plugin', dev);
   const prev = process.env.WORCA_PYTHON;
   process.env.WORCA_PYTHON = join(dev, 'no-such-python');
-  resetPythonProbe();                                    // the bare probe is cached 60 s per process
+  resetPythonProbe();
   try {
     const { plugins } = await (await get('/api/plugins')).json();
     const row = plugins.find((p) => p.name === 'py-notice-plugin');

@@ -1,4 +1,3 @@
-// test/marketplace-index.test.mjs — mountMarketplace: the three tabs and a provider for every page action (marketplace P3).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
@@ -57,7 +56,7 @@ test('the head ends in the How it works slot: on every tab, with no marketplace,
     assert.deepEqual([...head.children].map((n) => n.className), ['tabs mk-tabs', 'mk-head-actions', 'howto-slot']);
     const slot = head.lastElementChild;
     assert.ok(slot.matches('span[data-howto-slot="marketplace"][data-howto-size="md"]'), 'the controller fills it with the 32px button');
-    const btn = slot.appendChild(doc.createElement('button'));   // what how-it-works.mjs's mount() does
+    const btn = slot.appendChild(doc.createElement('button'));
     await page.load();
     for (const tab of ['installed', 'marketplaces', 'browse']) {
       page.setTab(tab);

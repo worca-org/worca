@@ -1,13 +1,7 @@
-// test/speech-g2p.test.mjs
-// English text → Kokoro phonemes without eSpeak (src/shared/speech-g2p.mjs):
-// number reading, dictionary lookup (gold before silver, case variants, DEFAULT
-// readings), misaki's -s / -ed / -ing rules, acronym spelling, the British
-// fallback dictionary, the/ði, punctuation, and the letter-to-sound last resort.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createG2P, normalizeText, numberToWords, ordinalToWords } from '../src/shared/speech-g2p.mjs';
 
-// A slice of misaki's us_gold / us_silver, entries as they appear there.
 const GOLD = {
   the: 'ði', pipeline: 'pˈIplˌIn', finish: 'fˈɪnɪʃ', and: 'ænd', all: 'ˈɔl', test: 'tˈɛst', pass: 'pˈæs',
   wait: 'wˈAt', review: 'ɹəvjˈu', read: { DEFAULT: 'ɹˈid', VBD: 'ɹˈɛd' }, apple: 'ˈæpᵊl', work: 'wˈɜɹk', tree: 'tɹˈi',
@@ -35,7 +29,7 @@ test('dictionary words, DEFAULT readings, case variants; the/ði by the next sou
   assert.equal(g2p.word('read'), 'ɹˈid');
   assert.equal(g2p.word('Hello'), 'həlˈO');
   assert.equal(g2p.word('HELLO'), 'həlˈO');
-  assert.equal(g2p.word('Orchestra'), 'ˈɔɹkəstɹə');           // silver
+  assert.equal(g2p.word('Orchestra'), 'ˈɔɹkəstɹə');
   assert.equal(g2p.phonemize('a test'), 'ɐ tˈɛst');
 });
 
@@ -53,8 +47,8 @@ test("misaki's suffix rules: -s, -ed, -ing, possessive", () => {
 test('acronyms are spelled; camelCase and kebab parts; compounds; letter-to-sound as the last resort', () => {
   assert.equal(g2p.word('NPM'), 'ˌɛnpˌiˈɛm');
   assert.equal(g2p.word('npm'), 'ˌɛnpˌiˈɛm');
-  assert.equal(g2p.word('GitHub'), 'ɡˈɪthˌʌb');              // known as a whole
-  assert.equal(g2p.word('GitBox'), 'ɡˈɪt bˈɑks');              // not known: split at the case change
+  assert.equal(g2p.word('GitHub'), 'ɡˈɪthˌʌb');
+  assert.equal(g2p.word('GitBox'), 'ɡˈɪt bˈɑks');
   assert.equal(g2p.word('work-tree'), 'wˈɜɹk tɹˈi');
   assert.equal(g2p.word('worktree'), 'wˈɜɹktɹˌi');
   assert.equal(g2p.word('worca'), 'wˈɔɹkə');

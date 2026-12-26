@@ -1,6 +1,3 @@
-// test/promo-kit-capture.test.mjs
-// The promo kit's capture library: real-UI "plates" (transparent PNG of one component), the sandboxed
-// app runner (temp HOME, own port, tree kill) and the leak guard. Browser cases skip without Chrome.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -25,7 +22,6 @@ test('decodePNG keeps the alpha channel; encodePNG round-trips RGB', () => {
 
 test('leakGuard throws on the user name or home path, quietly passes demo text', () => {
   const name = userInfo().username;
-  // the default list holds the OS user name unless it is a service account (root, node, runner…)
   const deny = defaultDeny().includes(name) ? undefined : [name, homedir()];
   assert.throws(() => leakGuard(`Signed in as ${name}`, deny), /leak guard/);
   assert.ok(!['root', 'node', 'runner', 'app'].some((u) => defaultDeny().includes(u)));
@@ -33,7 +29,6 @@ test('leakGuard throws on the user name or home path, quietly passes demo text',
   assert.throws(() => leakGuard('owner: Pat', ['pat']), /leak guard/);
   assert.doesNotThrow(() => leakGuard('Acme dashboard · 24 runs · Sam Lee', ['pat']));
   assert.doesNotThrow(() => leakGuard('compatible pattern', ['pat']), 'whole words only');
-  // the error never echoes the matched identity
   assert.throws(() => leakGuard(`hi ${name}`, [name]), (e) => !e.message.includes(name));
 });
 
@@ -61,7 +56,6 @@ test('startApp runs the app on its own port with a temp HOME, and stop() frees t
     assert.equal(body.home, body.up, 'USERPROFILE matches HOME');
     assert.ok(body.home.includes('promo-app-home-'), body.home);
   } finally { await app.stop(); }
-  // the port is free again
   await new Promise((res, rej) => { const s = createServer(); s.once('error', rej); s.listen(port, '127.0.0.1', () => s.close(res)); });
   assert.equal(existsSync(app.home), false, 'temp HOME removed');
 });
@@ -114,7 +108,6 @@ test('Plate.begin(...).shot() writes a transparent PNG of one component and merg
     assert.equal(m.version, 1);
     assert.deepEqual(m.plates['hook-card'].states.default, { file: 'plates/hook-card/default.png', w: 340, h: 200 });
     assert.ok(m.plates['hook-card'].anchors.go.w > 0);
-    // a second plate merges into the same manifest
     const q = await Plate.begin(page, 'hook-title', { target: '.title', pad: 8 });
     await q.shot('default'); q.save();
     assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(promo, 'plates', 'manifest.json'), 'utf8')).plates).sort(), ['hook-card', 'hook-title']);

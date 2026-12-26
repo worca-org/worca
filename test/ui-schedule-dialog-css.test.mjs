@@ -1,7 +1,3 @@
-// test/ui-schedule-dialog-css.test.mjs — the New schedule dialog's own part (new schedule dialog plan, 2026-12-12,
-// Task 4): the boards' values (boards 6-8) mapped to the app's tokens (docs/design-system.md › Schedules page › New
-// schedule dialog), the 560 px phone layout, the rules that must beat the global field and dialog rules, no colour
-// literal and no [hidden] rule of its own, and its place in parts.json.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -18,12 +14,10 @@ const body = (sel, media = '') => {
   assert.ok(r, `${sel} ${media}`);
   return r.body;
 };
-/** Each `prop:value` is a whole declaration of the rule's body. */
 const has = (sel, decls, media = '') => {
   const b = body(sel, media);
   for (const d of decls) assert.match(b, new RegExp(`(?:^|;)${d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:;|$)`), `${sel} ${media}: ${d}`);
 };
-/** A library part's rules: the dialog's look moved there in 4.4 (docs/design-system.md › Schedules page › New schedule dialog). */
 const lib = (file) => cssRules(readFileSync(`ui/public/design-system/${file}`, 'utf8'));
 const libHas = (rules, sel, decls, media = '') => {
   const r = rules.find((x) => x.sel === sel && x.media === media);
@@ -39,7 +33,6 @@ const splitTop = (sel) => {
   }
   return [...out, cur.trim()];
 };
-/** [ids, classes/attributes/pseudo-classes, types] of one simple selector list part (enough for these rules). */
 const specificity = (s) => {
   const ids = (s.match(/#[\w-]+/g) || []).length;
   const cls = (s.match(/\.[\w-]+|\[[^\]]+\]|:(?!:)[\w-]+/g) || []).length;
@@ -56,7 +49,6 @@ test('the part keeps layout only: the card\'s width, the title, the steps and th
   has('.sx-ns .sx-ns-num', ['width:24px', 'height:24px', 'border-radius:var(--r-pill)', 'background:var(--ink)', 'color:var(--on-ink)', 'font-size:var(--fs-meta)']);
   has('.sx-ns-pick', ['display:flex', 'flex-wrap:wrap', 'gap:12px', 'margin-top:10px']);
   has('.sx-ns-lab', ['flex:1 1 180px', 'min-width:0', 'font-size:var(--fs-meta)', 'color:var(--ink-2)']);
-  // A scoped workflow's Memory row (Memory defragment): layout only, the chips are the library's Filter chips.
   has('.sx-ns-scope', ['margin-top:12px', 'display:flex', 'flex-direction:column', 'gap:6px']);
   has('.sx-ns-scope-lab', ['font-size:var(--fs-meta)', 'font-weight:500', 'color:var(--ink-2)']);
   has('.sx-ns-scopes', ['display:flex', 'flex-wrap:wrap', 'gap:6px']);
@@ -77,9 +69,7 @@ test('the part keeps layout only: the card\'s width, the title, the steps and th
   has('.sx-ns-warn', ['padding:10px 13px', 'border-radius:var(--r-sm)', 'background:var(--amber-wash)', 'border:1px solid var(--amber-line)']);
   has('.sx-ns-err', ['margin:0', 'color:var(--red-ink)']);
   has('.sx-ns-opt:has(> input:focus-visible)', ['outline:2px solid var(--ink)', 'outline-offset:2px']);
-  // Cancel is the library's .btn-pill whole; Schedule is a plain primary pill: only the phone flex is the dialog's.
   for (const gone of ['.sx-ns .sx-ns-cancel', '.sx-ns .sx-ns-ok']) assert.equal(RULES.some((r) => r.sel === gone && r.media === ''), false, `${gone} has no rule off the phone`);
-  // 4.4: the looks that were local are gone from this part: task field, chips, days, text buttons, pills, regions, input sizes.
   assert.deepEqual(RULES.filter((r) => /sx-ns-(?:task|chip|day|more|change|tz-change|retry|pill)\b|#sx-ns|dlg-(?:head|body|foot)|sx-ns-(?:opt|branch) > input/.test(r.sel)
     && !/^\.sx-ns-(?:more|opt:has)/.test(r.sel)).map((r) => r.sel), [], 'no local look on a library component');
 });
@@ -101,11 +91,9 @@ test('the library draws the sheet, its chips, text buttons, task field and time 
   libHas(badges, '.time-pill', ['padding:4px 12px', 'border-radius:var(--r-pill)', 'background:var(--bg)', 'color:var(--ink)', 'font-size:var(--fs-meta)', 'font-weight:500']);
   libHas(badges, '.time-pill.on-field', ['background:var(--panel)']);
   libHas(badges, '.time-pill.is-next', ['background:var(--ink)', 'color:var(--on-ink)']);
-  // After the base rules they refine, at the same specificity: the textarea's min-height, the chip, the on-field fill.
   const order = (rules, a, b) => assert.ok(rules.findIndex((r) => r.sel === a) < rules.findIndex((r) => r.sel === b), `${a} before ${b}`);
   order(fields, '.textarea,textarea', '.textarea-lg');
   order(badges, '.time-pill.on-field', '.time-pill.is-next');
-  assert.equal(part.split('\n')[0], '/* New schedule dialog (docs/scheduled-runs.md): the dialog\'s own .sx-ns- rules. */');
   assert.ok(part.endsWith('}\n'), 'the part ends with a newline: parts are joined with nothing between them');
 });
 
@@ -142,9 +130,7 @@ test('parts.json lists the part right after scheduled-runs/schedules-page.css', 
 test('the task field is the library\'s .textarea-lg: its min-height beats the global one by order, its focus look is the field\'s own', () => {
   const all = cssRules(readStyleCss());
   const at = (sel) => all.findIndex((r) => !r.media && r.sel === sel);
-  // `.textarea,textarea{min-height:120px}` and `.textarea-lg{min-height:84px}` are both (0,1,0): the later one wins.
   assert.ok(at('.textarea,textarea') >= 0 && at('.textarea-lg') > at('.textarea,textarea'), '.textarea-lg follows the global textarea rule');
-  // The focus rule (0,2,0) outranks .textarea-lg (0,1,0), so the ink edge stays without a restated focus look.
   const focus = all.find((r) => !r.media && splitTop(r.sel).includes('.textarea:focus'));
   assert.ok(focus && /border-color:var\(--ink\)/.test(focus.body), 'the field focus look');
   assert.ok(beats(specificity('.textarea:focus'), specificity('.textarea-lg')));
@@ -160,7 +146,6 @@ test('the time range wraps: the box takes its own line, the times keep 7.5em', (
 
 test('at 560 px and below the sheet fills the screen', () => {
   has('.sx-ns-modal', ['padding:0'], PHONE);
-  // The sheet's phone rule is the library's: (0,3,0) after the short-window `.viewer-modal .card.dlg{max-height:…}`, so it wins by order.
   const anatomy = readFileSync('ui/public/design-system/dialog-anatomy.css', 'utf8');
   const lib = cssRules(anatomy);
   const card = '.viewer-modal .card.dlg-sheet';
@@ -172,7 +157,6 @@ test('at 560 px and below the sheet fills the screen', () => {
   for (const [sel, pad] of [['.dlg-sheet > .dlg-head', '16px 16px 4px'], ['.dlg-sheet > .dlg-body', '12px 16px 20px'], ['.dlg-sheet > .dlg-foot', '12px 16px 16px']]) {
     assert.ok(lib.some((r) => r.sel === sel && r.media === PHONE && r.body.split(';').includes(`padding:${pad}`)), `${sel} ${pad}`);
   }
-  // Equal paddings, so the flex:1 1 0 buttons share the foot (the 390 px proof read 170 and 178 px with 20/24).
   has('.sx-ns .sx-ns-cancel', ['flex:1 1 0'], PHONE);
   has('.sx-ns .sx-ns-ok', ['flex:1 1 0'], PHONE);
   assert.deepEqual([...new Set(RULES.map((r) => r.media).filter(Boolean))].sort(), [PHONE], 'the dialog\'s phone line, 560');

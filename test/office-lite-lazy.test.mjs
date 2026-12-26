@@ -1,6 +1,3 @@
-// test/office-lite-lazy.test.mjs — the simplified Office preview stays lazy: no static path reaches its modules (I7), the vendor
-// libraries load only when a fallback render needs them (docx-preview only for .docx), once per window, and docx-preview
-// always finds JSZip whatever format opened first, leaving no global behind (I10).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -17,24 +14,26 @@ const PUBLIC = path.join(ROOT, 'ui/public');
 const walk = (d, out = []) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); e.isDirectory() ? walk(p, out) : /\.(mjs|js)$/.test(e.name) && out.push(p); } return out; };
 const OFFICE_FAMILY = /office-(?:lite|zip|xml|sheet|slides|text|docx)\.mjs/;
 const STATIC_IMPORT_RE = /\b(?:import|export)\b[^;'"()]*?\bfrom\s*['"]([^'"]+)['"]|\bimport\s+['"]([^'"]+)['"]/g;
+const DYNAMIC_IMPORT_RE = /\bimport\(\s*['"]([^'"]+)['"]\s*\)/g;
 const MD = { marked: (await import('marked')).marked, createDOMPurify: (await import('dompurify')).default };
 
-test('T-L1 static scan: only the office-* family imports itself; app.js has the one dynamic import; vendor URLs live in office-lite.mjs', () => {
+test('T-L1 static scan: only the office-* family imports itself; the app has the one dynamic import; vendor URLs live in office-lite.mjs', () => {
   const files = walk(PUBLIC);
   const family = files.filter((f) => /^office-[a-z]+\.mjs$/.test(path.basename(f)) && path.dirname(f) === path.join(PUBLIC, 'artifacts'));
   assert.equal(family.length, 7, 'the seven office modules exist');
+  const dynamic = [];
   for (const f of files) {
     if (family.includes(f)) continue;
     const src = readFileSync(f, 'utf8');
     for (const m of src.matchAll(STATIC_IMPORT_RE)) assert.ok(!OFFICE_FAMILY.test(m[1] || m[2]), `${path.relative(ROOT, f)} statically imports ${m[1] || m[2]}`);
+    for (const m of src.matchAll(DYNAMIC_IMPORT_RE)) if (OFFICE_FAMILY.test(m[1])) dynamic.push(`${path.relative(ROOT, f)}: ${m[1]}`);
     for (const url of Object.values(LITE_VENDOR)) assert.ok(!src.includes(url) || f.endsWith('office-lite.mjs'), `${path.relative(ROOT, f)} names ${url}`);
   }
   for (const f of family.filter((x) => !x.endsWith('office-lite.mjs'))) {
     for (const url of Object.values(LITE_VENDOR)) assert.ok(!readFileSync(f, 'utf8').includes(url), `${path.basename(f)} names ${url}`);
   }
-  assert.ok(!readFileSync(path.join(PUBLIC, 'artifacts/stage.mjs'), 'utf8').includes('office-lite.mjs'));
-  const app = readFileSync(path.join(PUBLIC, 'app.js'), 'utf8');
-  assert.equal(app.split("import('./artifacts/office-lite.mjs')").length - 1, 1);
+  assert.equal(dynamic.length, 1, `one dynamic import, whatever file holds it: ${dynamic.join(', ')}`);
+  assert.match(dynamic[0], /office-lite\.mjs$/);
   assert.ok(!readIndexHtml().includes('office-'), 'the page never loads an office module');
   assert.deepEqual(Object.keys(VENDOR_FILES).sort(), Object.values(LITE_VENDOR).sort(), 'the test vendor maps the same URLs');
 });

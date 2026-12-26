@@ -1,7 +1,4 @@
-        <!-- ===== VIEW: WORKSPACES ===== -->
         <section class="view hidden" data-view="workspaces">
-          <!-- Two-screen slide track, twin of the Projects #proj-shell: the list and the workspace
-               page (#workspaces/<id>[/team]) are sibling screens; .detail-open slides. -->
           <div class="ws-shell" id="ws-shell">
             <div class="ws-screen ws-screen-list">
               <div class="topbar">
@@ -13,7 +10,6 @@
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>
                     Create workspace
                   </button>
-                  <!-- How workspaces work: the page's quiet ? (how-it-works/howto-button.mjs's shape), after the main button. app.js opens the walkthrough. -->
                   <button type="button" id="ws-howto-btn" class="btn btn-quiet btn-icon btn-sm page-howto" title="How workspaces work" aria-label="How workspaces work" data-howto-label="How workspaces work">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.8 9a3.2 3.2 0 1 1 5 2.7c-1.2.8-1.8 1.4-1.8 2.8"></path><path d="M12 18.5h.01"></path></svg>
                     <span class="howto-new" aria-hidden="true" hidden></span>
@@ -26,9 +22,6 @@
             <div class="ws-screen ws-screen-detail" id="ws-detail" aria-hidden="true"></div>
           </div>
 
-          <!-- clone target for the workspace page (#workspaces/<id>). A SCREEN inside this
-               section, never a routed view of its own: the page's view count is pinned. It rides
-               the project page's pd- classes so the two pages are laid out the same way. -->
           <template id="ws-detail-tpl">
             <div class="pd wd">
               <header class="pd-header">
@@ -40,8 +33,6 @@
                   <h1 class="pd-title ws-name"></h1>
                   <span class="ws-stale badge red" hidden>missing projects</span>
                 </div>
-                <!-- One row under the title: the summary on the left, the actions on the right. This
-                     page configures and tracks a workspace; runs start from New run. -->
                 <div class="wd-row2">
                 <div class="pd-meta"><small class="ws-projects"></small></div>
                 <div class="pd-actions">
@@ -62,7 +53,6 @@
                   </button>
                 </div>
                 </div>
-                <!-- On the HEADER (like .pd-error): a delete failure must not sit below a long tab. -->
                 <div class="pd-error" hidden></div>
               </header>
               <div class="pd-body">
@@ -72,5 +62,3 @@
             </div>
           </template>
         </section>
-        <!-- /view workspaces -->
-

@@ -1,4 +1,3 @@
-// test/protocol-review-stopped.test.mjs — normalizeReview and the optional `stopped` field.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeReview } from '../src/core/protocol.mjs';

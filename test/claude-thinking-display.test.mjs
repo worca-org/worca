@@ -1,15 +1,14 @@
-// The run log's Thinking rows on Claude Code: a pipeline spawn asks for the reasoning's text with --thinking-display, and
-// only on a CLI that takes the flag (2.1.142+, by version: it is hidden from --help). Every other spawn is byte-identical.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, chmodSync, rmSync } from 'node:fs';
+import { writeFileSync, chmodSync, rmSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildClaudeArgs } from '../src/core/claude-runner.mjs';
+import { buildClaudeArgs, runClaude } from '../src/core/claude-runner.mjs';
 import { probeClaudeCapabilities, CLAUDE_THINKING_DISPLAY_MIN } from '../src/core/preflight.mjs';
 import { _runOptsForTests as runOpts } from '../src/core/phases.mjs';
 import { hostSpawnOpts } from '../src/core/engines/session-dispatch.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const home = useTempHome(after);
 const dirs = [];
@@ -22,6 +21,17 @@ test('argv: --thinking-display <value> for a known value; absent or unknown ⇒ 
   assert.deepEqual(a.slice(a.indexOf('--thinking-display'), a.indexOf('--thinking-display') + 2), ['--thinking-display', 'summarized']);
   assert.equal(a.filter((x) => x === '--thinking-display').length, 1);
   for (const v of [undefined, null, '', 'verbose', true]) assert.deepEqual(buildClaudeArgs({ ...BASE, thinkingDisplay: v }), buildClaudeArgs(BASE), String(v));
+});
+
+test('runClaude hands thinkingDisplay on: the flag reaches the spawned Claude Code', { skip: process.platform === 'win32' ? 'POSIX fake claude' : false }, async () => {
+  const dir = tmpDir('worca-thinking-display-'); dirs.push(dir);
+  const argvFile = join(dir, 'argv.txt');
+  const bin = join(dir, 'claude');
+  writeFileSync(bin, `#!/bin/sh\nfor a in "$@"; do printf '%s\\0' "$a" >> '${argvFile}'; done\n`);
+  chmodSync(bin, 0o755);
+  await withEnv({ WORCA_MOCK: undefined }, () => runClaude({ ...BASE, cwd: dir, bin, thinkingDisplay: 'summarized' }));
+  const argv = readFileSync(argvFile, 'utf8').split('\0');
+  assert.equal(argv[argv.indexOf('--thinking-display') + 1], 'summarized');
 });
 
 test('probe: thinkingDisplay from 2.1.142 on, by version; an older or unreadable CLI is no', { skip: process.platform === 'win32' ? 'POSIX fake claude' : false }, async () => {

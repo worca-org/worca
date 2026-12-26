@@ -1,16 +1,24 @@
-// src/core/project-profile.mjs — what a readiness run learned about a project, stored per project
-// (project_config.extra.projectProfile) for worca's chat and agent wizard. Written from an agent's
-// artifact, so every field is copied from a fixed list and clipped; nothing else is kept.
-import { readProjectProfileRaw, writeProjectProfileRaw } from './config.mjs';
+import { assertProjectKey, readExtraKey, writeExtraKey } from './config.mjs';
+import { isObj } from '../shared/is.mjs';
 import { DECLARED_ENGINES as TOOLS } from './repo-readiness/engines.mjs';
 import { redactAskText } from './ask/redact.mjs';
 
 export const PROFILE_MAX_BYTES = 64 * 1024;
 const LIST_MAX = 24;
-// Every stored string is agent-written: redact secrets before clipping, so nothing a run printed lands in the store.
 const str = (v, n) => (typeof v === 'string' ? redactAskText(v).slice(0, n) : '');
 const list = (v, n) => (Array.isArray(v) ? v.slice(0, LIST_MAX).map((x) => str(x, n)).filter(Boolean) : []);
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : null);
+
+const PROJECT_PROFILE_KEY = 'projectProfile';
+
+function readProjectProfileRaw(key) {
+  const v = readExtraKey(assertProjectKey(key), PROJECT_PROFILE_KEY);
+  return isObj(v) ? v : null;
+}
+
+export function writeProjectProfileRaw(key, value) {
+  writeExtraKey(assertProjectKey(key), PROJECT_PROFILE_KEY, value);
+}
 
 export function sanitizeProfile(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { profile: null, error: 'profile is not an object' };
@@ -52,7 +60,6 @@ export function readProjectProfile(key) {
   return readProjectProfileRaw(key);
 }
 
-/** A short markdown block for a prompt; '' when there is no profile. */
 export function profileSummary(p, { maxChars = 2000 } = {}) {
   if (!p) return '';
   const L = ['## Project profile', '', p.summary];

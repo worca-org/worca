@@ -1,4 +1,3 @@
-// test/ui-agents-view.test.mjs — jsdom tests for the Agents management view.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -9,7 +8,6 @@ import { lastToast } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -42,7 +40,7 @@ async function boot({ fetchHandler } = {}) {
   const { window } = dom;
   window.Element.prototype.scrollIntoView = function () {};
   window.WebSocket = WSStub;
-  window.requestAnimationFrame = (fn) => setTimeout(fn, 0); // composer paints via rAF (same stub as ui-composer.test.mjs)
+  window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
   window.fetch = (url, opts) => {
     const u = String(url);
     if (fetchHandler) { const r = fetchHandler(u, opts || {}); if (r) return r; }
@@ -58,7 +56,7 @@ async function boot({ fetchHandler } = {}) {
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
   await new Promise((r) => setTimeout(r, 0));
   if (WSStub.last) WSStub.last._open();
-  return { window, ws: () => WSStub.last }; // ws accessor: Task 7's wizard tests destructure it
+  return { window, ws: () => WSStub.last };
 }
 const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true }));
 const goAgents = async (window, key) => {
@@ -81,8 +79,6 @@ test('the agent sheet shows ONE card: origin badge, typed/void port pills, port-
       const inPills = [...planner.querySelectorAll('.agent-chips-in .agent-chip')].map((p) => p.textContent);
       assert.deepEqual(inPills, ['task \u00b7 md', '\u21ba revise \u00b7 md']);
       assert.deepEqual([...planner.querySelectorAll('.agent-chips-out .agent-chip')].map((p) => p.textContent), ['plan \u00b7 md']);
-      // The io block stays in the always-visible header, one labelled row per side.
-      // (Rescued from the deleted channel-pill test — nothing else pins this.)
       assert.ok(planner.querySelector('.agent-head .agent-io'), 'io block is inside .agent-head');
       assert.equal(planner.querySelector('.agent-io-in .agent-io-label').textContent, 'Input');
       assert.equal(planner.querySelector('.agent-io-out .agent-io-label').textContent, 'Output');

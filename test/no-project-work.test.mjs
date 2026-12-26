@@ -1,4 +1,3 @@
-// test/no-project-work.test.mjs — P3: a run's work/ folder moves into its pipeline dir and lists what to index.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile, symlink, rm, rename } from 'node:fs/promises';
@@ -9,6 +8,7 @@ import { join } from 'node:path';
 import { harvestWork, WORK_INDEX_MAX } from '../src/core/no-project-work.mjs';
 import { RUN_ROOT_KNOWN_SET, RETAIN_REASONS, scanStrayEntries, writeRunManifest } from '../src/core/run-manifest.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 
 async function fixture() {
   const base = tmpDir('worca-np-work-');
@@ -18,8 +18,8 @@ async function fixture() {
   await mkdir(join(workDir, 'node_modules', 'x'), { recursive: true });
   await mkdir(join(workDir, '.claude', 'rules', 'worca'), { recursive: true });
   await mkdir(pipelineDir, { recursive: true });
-  await writeFile(join(workDir, 'deck.html'), '<html></html>');            // 13 bytes
-  await writeFile(join(workDir, 'charts', 'headcount.svg'), '<svg/>');    // 6 bytes
+  await writeFile(join(workDir, 'deck.html'), '<html></html>');
+  await writeFile(join(workDir, 'charts', 'headcount.svg'), '<svg/>');
   await writeFile(join(workDir, 'node_modules', 'x', 'i.js'), 'x');
   await writeFile(join(workDir, '.claude', 'rules', 'worca', 'r.md'), 'r');
   return { base, workDir, pipelineDir };
@@ -55,10 +55,20 @@ test('a rename that fails across volumes (or on a held handle) falls back to a c
 
 test('a FIFO (or socket) in work/ never fails the copy fallback', { skip: process.platform === 'win32' }, async () => {
   const { base, workDir, pipelineDir } = await fixture();
-  execFileSync('mkfifo', [join(workDir, 'dev.pipe')]);   // a dev server's pipe; fs.cp throws "Cannot copy a FIFO pipe" on it
+  execFileSync('mkfifo', [join(workDir, 'dev.pipe')]);
   const h = await harvestWork({ workDir, pipelineDir }, { rename: async () => { throw Object.assign(new Error('x'), { code: 'EXDEV' }); } });
   assert.deepEqual([h.ok, h.files], [true, ['work/charts/headcount.svg', 'work/deck.html']]);
   await rm(base, { recursive: true, force: true });
+});
+
+test('a work/, or a file in it, that cannot be looked at: nothing says that it was moved, and it stays', async () => {
+  const { workDir, pipelineDir } = await fixture();
+  const fail = (p) => patchFs('lstat', (orig) => async (q, ...a) => { if (String(q) === p) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return orig(q, ...a); });
+  let undo = fail(workDir);
+  try { assert.equal((await harvestWork({ workDir, pipelineDir })).ok, false); } finally { undo(); }
+  undo = fail(join(workDir, 'deck.html'));
+  try { assert.equal((await harvestWork({ workDir, pipelineDir }, { rename: async () => { throw Object.assign(new Error('x'), { code: 'EXDEV' }); } })).ok, false); } finally { undo(); }
+  assert.ok(existsSync(join(workDir, 'deck.html')));
 });
 
 test('a runs/<id> that is a link is not the run\'s own folder: nothing moves, nothing is indexed (P3-D13)', async () => {
@@ -75,7 +85,7 @@ test('a runs/<id> that is a link is not the run\'s own folder: nothing moves, no
 
 test('symlinks are never indexed; the cap counts what it leaves out; a missing folder is fine', async () => {
   const { base, workDir, pipelineDir } = await fixture();
-  try { await symlink(tmpdir(), join(workDir, 'leak')); } catch (e) { if (e.code !== 'EPERM') throw e; }   // Windows without the privilege: skip that half
+  try { await symlink(tmpdir(), join(workDir, 'leak')); } catch (e) { if (e.code !== 'EPERM') throw e; }
   const h = await harvestWork({ workDir, pipelineDir }, { max: 1 });
   assert.deepEqual([h.files, h.unindexed, h.bytes], [['work/charts/headcount.svg'], 1, 6], 'bytes count indexed files only');
   assert.equal(WORK_INDEX_MAX, 2000);
@@ -85,7 +95,7 @@ test('symlinks are never indexed; the cap counts what it leaves out; a missing f
 
 test('a harvest that moved work/ but died before indexing it: the next harvest lists what already landed', async () => {
   const { base, workDir, pipelineDir } = await fixture();
-  await rename(workDir, join(pipelineDir, 'work'));   // the move happened; the index rows and the run.json stamp did not
+  await rename(workDir, join(pipelineDir, 'work'));
   assert.deepEqual(await harvestWork({ workDir, pipelineDir }), { ok: true, moved: false, files: ['work/charts/headcount.svg', 'work/deck.html'], bytes: 19, unindexed: 0 });
   await rm(base, { recursive: true, force: true });
 });
@@ -117,7 +127,7 @@ test('a work/ the agent swapped for a link is never moved or indexed: the root i
   await mkdir(outside, { recursive: true });
   await writeFile(join(outside, 'canary.txt'), 'secret');
   await rm(workDir, { recursive: true, force: true });
-  try { await symlink(outside, workDir, 'dir'); } catch (e) { if (e.code === 'EPERM') { await rm(base, { recursive: true, force: true }); return; } throw e; }   // Windows without the privilege
+  try { await symlink(outside, workDir, 'dir'); } catch (e) { if (e.code === 'EPERM') { await rm(base, { recursive: true, force: true }); return; } throw e; }
   const h = await harvestWork({ workDir, pipelineDir });
   assert.deepEqual([h.ok, h.moved, h.error], [false, false, 'work/ is not the run\'s own folder']);
   assert.equal(existsSync(join(pipelineDir, 'work')), false, 'nothing moved into the pipeline folder');
@@ -131,11 +141,11 @@ test('the copy fallback never recreates a link (EPERM on Windows without the pri
     await symlink('missing-target', join(workDir, 'dangling'));
     await symlink(join(workDir, 'charts'), join(workDir, 'latest'), 'junction');
   } catch (e) { if (e.code === 'EPERM') { await rm(base, { recursive: true, force: true }); return; } throw e; }
-  const held = { rename: async () => { throw Object.assign(new Error('x'), { code: 'EPERM' }); } };   // a shell's cwd in work/ on Windows
+  const held = { rename: async () => { throw Object.assign(new Error('x'), { code: 'EPERM' }); } };
   const h = await harvestWork({ workDir, pipelineDir }, held);
   assert.deepEqual([h.ok, h.moved, h.files], [true, false, ['work/charts/headcount.svg', 'work/deck.html']]);
   for (const l of ['dangling', 'latest']) assert.equal(lstatSync(join(pipelineDir, 'work', l), { throwIfNoEntry: false }), undefined, l);
-  const again = await harvestWork({ workDir, pipelineDir });   // the copy landed, the workHarvested stamp did not: the sweep copies again
+  const again = await harvestWork({ workDir, pipelineDir });
   assert.deepEqual([again.ok, again.files], [true, ['work/charts/headcount.svg', 'work/deck.html']], again.error);
   await rm(base, { recursive: true, force: true });
 });

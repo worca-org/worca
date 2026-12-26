@@ -1,8 +1,7 @@
-// test/ask-project-profile.test.mjs — the Workflows chat reads the stored project profile
-// (get_project_profile): the pinned project by default, null when none, allowed in composer mode.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAskTools, PROFILE_DATA_NOTE } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
+import { PROFILE_DATA_NOTE } from '../src/core/ask/profile-tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
 

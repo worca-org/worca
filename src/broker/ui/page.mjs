@@ -1,5 +1,3 @@
-// The key page's script (src/broker/ui-server.mjs serves it). No framework, no
-// third-party code: everything on this page talks only to this origin.
 const $ = (sel) => document.querySelector(sel);
 let csrf = '';
 let me = null;
@@ -37,7 +35,7 @@ async function api(method, path, body) {
     credentials: 'same-origin',
   });
   let data = {};
-  try { data = await res.json(); } catch { /* empty */ }
+  try { data = await res.json(); } catch {}
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
 }
@@ -54,13 +52,10 @@ function slotCard(slot) {
   const say = (text, ok) => { msg.textContent = text; msg.className = `msg ${ok ? 'ok' : 'err'}`; msg.hidden = !text; };
   const kindText = slot.kind === 'subscription' ? ' · Claude subscription' : '';
   const chipText = (slot.state === 'set' && slot.suffix ? `Set ••••${slot.suffix}` : STATE_TEXT[slot.state] || slot.state) + (slot.state === 'set' ? kindText : '');
-  // GitHub ("push as me"): a pasted fine-grained token, and a GitHub sign-in too when the
-  // operator set up an app for it (the slot then has signIn).
   const isGithub = slot.id === 'github' || slot.protocol === 'github';
   const pasteToo = isGithub && slot.signIn === 'github-device';
 
   const metaParts = [];
-  // A plugin's slot (its label names the plugin): the only host the key is sent to.
   if (slot.plugin) metaParts.push(`sent only to ${slot.host}`);
   if (slot.updatedAt) metaParts.push(`added ${when(slot.updatedAt)}`);
   if (slot.lastUsedAt) metaParts.push(`used ${when(slot.lastUsedAt)}`);
@@ -109,8 +104,6 @@ function slotCard(slot) {
       } }, 'Delete key'),
       el('button', { type: 'button', onclick: () => { confirmRow.hidden = true; actions.hidden = false; } }, 'Keep it'));
     del.addEventListener('click', () => { confirmRow.hidden = false; actions.hidden = true; say('', true); });
-    // GitHub: the sign-in box above already has "Sign in again" and "Sign out"; here only
-    // pasting a token is offered (always shown when nothing is set yet).
     if (pasteToo) {
       actions.append(replace);
       actions.hidden = false;
@@ -140,7 +133,6 @@ function slotCard(slot) {
   return { card, say };
 }
 
-/** Copilot: GitHub's device sign-in, run by the broker. The page only shows the code. */
 function githubSignIn(slot, say) {
   const box = el('div', {});
   const signedIn = slot.state === 'set' || slot.state === 'invalid';

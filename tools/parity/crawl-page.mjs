@@ -1,9 +1,5 @@
-// tools/parity/crawl-page.mjs — in-page helpers for the differential crawler. Each function is self-contained (no
-// closure over module scope) so crawl.mjs can run it with page.evaluate(`(${fn})(document, window)`); tests run it in jsdom.
 export const CRAWL_TEXT = 'parity crawl 919';
 
-/** Every interactive element under `doc` (a document or an overlay element). `opt.keep` stashes the elements in
- *  window.__crawlEls, index-aligned with the result. */
 export function enumerateIn(doc, win, opt = {}) {
   const SEL = 'a[href], button, input:not([type=hidden]), textarea, select, summary, [role=button], [role=switch], [role=tab], '
     + '[role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=checkbox], [role=radio], [role=option], '
@@ -39,19 +35,16 @@ export function enumerateIn(doc, win, opt = {}) {
     const first = out.find((o) => o.dupBase === dupBase && o.list === list && list);
     out.push({ key, dupBase, list, kind: kindOf(el), tag: el.tagName.toLowerCase(), role: el.getAttribute('role'), cls: el.className || '',
       href: el.getAttribute('href'), disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
-      chrome: !!el.closest('#side-rail, aside.sidebar, #topnav'), dupOf: first ? first.key : null });   // the app has no #sidebar
+      chrome: !!el.closest('#side-rail, aside.sidebar, #topnav'), dupOf: first ? first.key : null });
     kept.push(el);
   }
-  if (opt.keep) win.__crawlEls = kept;   // the crawler acts on element i through window.__crawlEls[i] (no DOM attribute)
+  if (opt.keep) win.__crawlEls = kept;
   return out.map(({ list, dupBase, ...e }) => e);
 }
 
-/** One line per visible element: `path\t<tag attrs>text`. Paths are the index chain from body, so a mask can name one. */
 export function serializeDom(doc, win, opt = {}) {
   const visible = opt.visible ?? ((el) => { const s = win.getComputedStyle(el); return s.display !== 'none' && s.visibility !== 'hidden'; });
   const KEEP = /^(id|class|role|name|type|href|value|checked|disabled|hidden|open|selected|tabindex|title|placeholder|aria-.+|data-.+)$/;
-  // entrance-animation markers: whether a row is marked depends on which of two channels (the send's reply, a WebSocket
-  // frame) lands first, and with reduced motion they animate nothing
   const MOTION = ['data-ask-enter'];
   const lines = [];
   const walk = (el, path) => {
@@ -72,6 +65,6 @@ export function actionsFor(e) {
     case 'select': return [['selectNext'], ['press', 'Escape']];
     case 'toggle': return [['click'], ['click']];
     case 'tip': return [['hover']];
-    default: return [['click'], ['press', 'Escape']];   // button, link, tab, menu item, disclosure: open, then close
+    default: return [['click'], ['press', 'Escape']];
   }
 }

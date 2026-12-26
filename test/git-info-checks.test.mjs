@@ -1,7 +1,3 @@
-// The run page's PR status line: gh's statusCheckRollup folded into passing / pending /
-// failing / none, and ghPrChecks reading it with mergeability in one gh call.
-// Every command goes through the stubbed runner; no gh is spawned.
-
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { _testing as gitInfo, rollupChecks, latestChecks, baseChecks, ghPrChecks, prVerdictOf, findPrForBranch } from '../src/core/git-info.mjs';
@@ -22,7 +18,6 @@ test('rollupChecks: any failure wins, then anything still running, then passing;
     { state: 'failing', total: 4, failed: 3, pending: 1, skipped: 0, inherited: 0 });
   assert.equal(rollupChecks([run('COMPLETED', 'CANCELLED')]).state, 'failing');
   assert.equal(rollupChecks([ctx('EXPECTED')]).state, 'pending');
-  // GitHub lists skipped checks apart (PR #658: 9 passed, 1 skipped), so they are not in `total`.
   assert.deepEqual(rollupChecks([...Array(9)].map(() => run('COMPLETED', 'SUCCESS')).concat(run('COMPLETED', 'SKIPPED'))),
     { state: 'passing', total: 9, failed: 0, pending: 0, skipped: 1, inherited: 0 });
   assert.equal(rollupChecks([run('COMPLETED', 'SKIPPED')]).state, 'none', 'only skipped: nothing ran');
@@ -83,7 +78,6 @@ test('rollupChecks: a failure that also fails on the base branch head is inherit
     .concat(named('mine', 'FAILURE'), named('ui proofs', 'FAILURE'), { __typename: 'StatusContext', context: 'ci/legacy', state: 'ERROR' });
   assert.deepEqual(rollupChecks(items, { baseFailing: ['ui proofs', 'ci/legacy', 'not here'] }),
     { state: 'failing', total: 11, failed: 1, pending: 0, skipped: 0, inherited: 2 });
-  // Only inherited failures: the PR's own checks passed.
   assert.equal(rollupChecks(items.filter((c) => c.name !== 'mine'), { baseFailing: ['ui proofs', 'ci/legacy'] }).state, 'passing');
 });
 
@@ -122,7 +116,6 @@ test('ghPrChecks reads the base head\'s failing checks with the watch snapshot\'
   const q = calls.find((c) => c.args[0] === 'api').args.join(' ');
   assert.match(q, /baseRefName baseRef\{target\{oid \.\.\. on Commit\{statusCheckRollup/);
 
-  // The base read failing only drops the split: every failure counts as the PR's.
   gitInfo.setRunner(async (cmd, args) => (args[0] === 'api' ? { ok: false, code: 1, stdout: '', stderr: 'boom' }
     : ok(JSON.stringify({ mergeable: 'MERGEABLE', statusCheckRollup: [{ __typename: 'CheckRun', name: 'ui proofs', status: 'COMPLETED', conclusion: 'FAILURE' }] }))));
   const r2 = await ghPrChecks({ projectDir: '/p', prUrl: PR });
@@ -149,7 +142,6 @@ test('findPrForBranch: the verdict is opt-in (withVerdict), read only for an OPE
     calls.push([cmd, ...args]);
     if (cmd === 'gh' && args[0] === '--version') return ok('gh 2.x');
     if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'view' && args[4] === 'number,state,url,isDraft,mergeable') return ok(JSON.stringify({ number: 781, state, url: URL }));
-    // A recorded URL read with the verdict: one view with both field sets.
     if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'view' && args[4] === 'number,state,url,isDraft,mergeable,reviewDecision,statusCheckRollup') {
       return ok(JSON.stringify({ number: 781, state, url: URL, isDraft: false, reviewDecision: null, mergeable: 'MERGEABLE',
         statusCheckRollup: [run('COMPLETED', 'FAILURE'), run('COMPLETED', 'FAILURE'), run('COMPLETED', 'FAILURE'), run('COMPLETED', 'SUCCESS')] }));
@@ -244,7 +236,6 @@ test('prBaseOf: one gh pr view names the branch a GitHub PR merges into; a failu
   const gh = calls.filter((c) => c.cmd === 'gh' && c.args[0] === 'pr');
   assert.deepEqual(gh.map((c) => c.args), [['pr', 'view', PR, '--json', 'baseRefName', '-q', '.baseRefName']]);
   assert.equal(gh[0].opts.cwd, '/p');
-  // No project folder: the URL is enough.
   calls.length = 0;
   assert.deepEqual(await prBaseOf({ prUrl: PR }), { ok: true, base: 'feat/chat-flow' });
   assert.equal(calls.filter((c) => c.cmd === 'gh' && c.args[0] === 'pr')[0].opts.cwd, undefined);

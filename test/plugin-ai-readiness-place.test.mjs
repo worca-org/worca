@@ -1,5 +1,3 @@
-// test/plugin-ai-readiness-place.test.mjs — the Place Claude files step copies only allowlisted,
-// approved files from the run folder into the checkout's .claude/.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync, rmSync } from 'node:fs';
@@ -182,7 +180,7 @@ test('a leaf symlink already in the checkout is refused and its target is untouc
   writeFileSync(join(outside, 'target.md'), 'ORIGINAL');
   mkdirSync(join(r, '.claude/rules'), { recursive: true });
   symlinkSync(join(outside, 'target.md'), join(r, '.claude/rules/a.md'));
-  symlinkSync(join(outside, 'missing.md'), join(r, '.claude/rules/b.md')); // dangling
+  symlinkSync(join(outside, 'missing.md'), join(r, '.claude/rules/b.md'));
   const out = placeClaudeFiles({ stageDir: stage({ 'rules/a.md': 'NEW', 'rules/b.md': 'NEW' }), repoDir: r, approved: approved('.claude/rules/a.md', '.claude/rules/b.md') });
   assert.equal(out.placed.length, 0);
   assert.equal(out.skipped.length, 2);

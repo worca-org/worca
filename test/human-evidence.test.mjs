@@ -1,7 +1,3 @@
-// The per-step evidence collector (money-saved design §3): cumulative numstat over the
-// members (after intent-to-add staging — a new file is invisible to `git diff` otherwise),
-// per-step delta, produced md/json outputs, verifier reads, and the serial queue that keeps
-// concurrent terminals from crediting one delta twice. Uses real git repos.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, mkdirSync, rmSync } from 'node:fs';
@@ -16,7 +12,6 @@ const scratch = [];
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true }); });
 const head = (dir) => execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir }).toString().trim();
 const lines = (n, prefix = 'line') => Array.from({ length: n }, (_, i) => `${prefix} ${i}`).join('\n') + '\n';
-/** The harness's _stageWorkingTree: intent-to-add, so `git diff <checkpoint>` sees new files. */
 const stageAll = (dirs) => () => { for (const d of dirs) execFileSync('git', ['add', '-A', '-N'], { cwd: d }); };
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -66,7 +61,6 @@ test('withoutMembers: a member whose diff base moved counts from zero, the other
   assert.deepEqual(withoutMembers(cur, new Set(['pa'])), { files: 2, insertions: 7, deletions: 2, byKey: { pb: { files: 2, insertions: 7, deletions: 2 } } });
   assert.deepEqual(withoutMembers(cur, new Set(['pa', 'pb'])), { files: 0, insertions: 0, deletions: 0, byKey: {} });
   assert.equal(withoutMembers({ files: 3, insertions: 17, deletions: 0 }, new Set(['pa'])), null, 'a cursor saved before byKey: from zero');
-  // A workspace step: pb moved to a smaller base, pa kept working.
   const now = { files: 3, insertions: 15, deletions: 0, byKey: { pa: { files: 1, insertions: 14, deletions: 0 }, pb: { files: 2, insertions: 1, deletions: 0 } } };
   assert.deepEqual(codeDelta(now, withoutMembers(cur, new Set(['pb']))), { files: 2, insertions: 5, deletions: 0 });
 });
@@ -103,11 +97,10 @@ test('collectStepEvidence: md outputs count prose words, {vsuffix} -vN paths and
   assert.deepEqual(e.agent, { runnerType: 'producer', sideEffect: undefined, humanEffort: undefined });
   assert.equal(e.cycle, 1);
   assert.equal(e.code, null);
-  assert.deepEqual(e.outputs, [{ type: 'md', words: 4, revision: false }, { type: 'json', items: 3 }]);  // one path → one output
+  assert.deepEqual(e.outputs, [{ type: 'md', words: 4, revision: false }, { type: 'json', items: 3 }]);
   assert.equal(e.reads, null);
   const rev = await collectStepEvidence({ ctx: fakeCtx({ ports: { inputs: [], outputs: [{ id: 'plan', type: 'md', filename: '{base}{vsuffix}.md' }] }, outputs: { plan: { path: planV2 } } }), cursorPrev: null, cursorNow: null });
   assert.deepEqual(rev.outputs, [{ type: 'md', words: 2, revision: true }]);
-  // A base name that happens to end in -v2 is NOT a revision when the template carries no {vsuffix}.
   const named = await collectStepEvidence({ ctx: fakeCtx({ ports: { inputs: [], outputs: [{ id: 'plan', type: 'md', filename: '{base}.md' }] }, outputs: { plan: { path: planV2 } } }), cursorPrev: null, cursorNow: null });
   assert.deepEqual(named.outputs, [{ type: 'md', words: 2, revision: false }]);
   const c2 = await collectStepEvidence({ ctx: fakeCtx({ ordinal: 2, ports: { inputs: [], outputs: [{ id: 'plan', type: 'md', filename: '{base}.md' }] }, outputs: { plan: { path: plan } } }), cursorPrev: null, cursorNow: null });

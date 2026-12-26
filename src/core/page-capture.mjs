@@ -1,12 +1,5 @@
-// src/core/page-capture.mjs — headless Chrome for the chat's tab tools and the Browser tab's Pick element (issue 1064
-// slice 3). ONE capture path for screenshot_tab, read_tab and Pick: a fresh, cookie-less context loads the address,
-// every request and every redirect hop passes `allow(url, isTopNavigation)` (src/core/tab-tools.mjs builds it), and the
-// answer is a screenshot (the viewport, or clipped to a selector), the page's text and its console errors. Why the
-// server and not the panel's iframe: a proxied preview runs in an opaque origin (CSP sandbox) whose pixels and DOM the
-// panel cannot read, another site is cross-origin, and the chat tools must work with no Worca page open (a Discord or
-// CLI chat). The browser is the system Chrome the promo kit finds (WORCA_CHROME, PATH, the install folders), driven by
-// playwright-core; one browser, started on the first capture and closed after a minute idle; one capture at a time.
 import { loadFindTools } from './graph/media-preflight.mjs';
+import { CUT_AHEAD, redactHead } from './ask/redact.mjs';
 
 const CDP_URL = new URL('../../assets/promo-kit/tools/cdp.mjs', import.meta.url);
 
@@ -19,9 +12,8 @@ export const NO_CHROME = 'Worca found no Chrome or Chromium on this machine for 
 export class CaptureError extends Error {
   constructor(message, code = 'CAPTURE_FAILED') { super(message); this.name = 'CaptureError'; this.code = code; }
 }
-const firstLine = (e) => String(e?.message || e).split('\n')[0].slice(0, 300);
+const firstLine = (e) => redactHead(String(e?.message || e).split('\n')[0], 300);
 
-/** A picked element's clip: its box padded, kept inside the viewport; null when too small to see. */
 export function padClip(box, viewport, pad = CAPTURE_LIMITS.clipPad, min = CAPTURE_LIMITS.minSide) {
   if (!box || ![box.x, box.y, box.width, box.height].every(Number.isFinite)) return null;
   const x = Math.max(0, Math.floor(box.x - pad));
@@ -31,8 +23,6 @@ export function padClip(box, viewport, pad = CAPTURE_LIMITS.clipPad, min = CAPTU
   return width >= min && height >= min ? { x, y, width, height } : null;
 }
 
-// ── run inside the page (playwright serialises these) ──
-/** Whether the page shows anything: visible text, or one element with a visible box in the viewport. */
 function paintedInPage(max) {
   if (((document.body && document.body.innerText) || '').trim()) return true;
   const vw = innerWidth; const vh = innerHeight;
@@ -45,7 +35,6 @@ function paintedInPage(max) {
   }
   return false;
 }
-/** The element `sel` names, scrolled into view: its box, or null. A selector the page cannot parse throws. */
 function boxInPage(sel) {
   const el = document.querySelector(sel);
   if (!el) return null;
@@ -55,39 +44,25 @@ function boxInPage(sel) {
 }
 function textInPage(max) { return ((document.body && document.body.innerText) || '').slice(0, max); }
 
-/**
- * The system Chrome under playwright-core: keychain-safe flags and the real HOME. Worca's corporate proxy goes in as raw
- * flags: playwright's own `proxy` option adds `<-loopback>` to the bypass list, which would send the capture's own
- * 127.0.0.1 preview load through the proxy. playwright's signal handlers stay off: its SIGINT handler ends in
- * process.exit(130), which would cut Worca's own shutdown short (playwright still kills Chrome when the process exits).
- */
 export async function defaultLaunch({ env = process.env } = {}) {
   const [{ findChrome }, cdp] = await Promise.all([loadFindTools(), import(CDP_URL.href)]);
   const exe = findChrome({ env });
   if (!exe) throw new CaptureError(NO_CHROME, 'NO_CHROME');
   const { chromium } = await import('playwright-core');
   return chromium.launch({ executablePath: exe, headless: true, env: cdp.chromeEnv(env),
+    // Why: playwright's SIGINT handler exits Worca mid-shutdown; its `proxy` option proxies 127.0.0.1 too.
     handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
     args: ['--hide-scrollbars', '--mute-audio', '--disable-extensions', '--no-first-run', '--force-color-profile=srgb',
       ...cdp.chromeProxyArgs(env), ...cdp.CHROME_SAFE_ARGS] });
 }
 
-/** Whether `req` navigates the page's top frame (a service worker's request has no frame: not top). */
 function isTop(page, req) {
   try { return req.isNavigationRequest() && req.frame() === page.mainFrame(); } catch { return false; }
 }
-/** `allow` answers a boolean or a Promise of one; anything else, and a throw, is a refusal. */
 async function allowed(allow, url, top) {
   try { return (await allow(url, top)) === true; } catch { return false; }
 }
 
-/**
- * `capture({ url, allow, viewport, shot?, text?, selector?, scale? })` →
- * `{ note, status, title, console, painted, text?, truncated?, png?, width?, height?, missing? }`. `note`: the preview
- * proxy's own page answered (its x-worca-preview-note code) and nothing else was read. `missing`: `selector` named
- * nothing on this load. `width`/`height` are CSS px (the PNG is `scale` times that). Throws CaptureError (NO_CHROME,
- * BUSY, CLOSED, LOAD_FAILED, REFUSED: a redirect hop failed `allow`, CAPTURE_FAILED).
- */
 export function createPageCapture({ launch = defaultLaunch, limits = CAPTURE_LIMITS, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   let browser = null;
   let starting = null;
@@ -114,20 +89,17 @@ export function createPageCapture({ launch = defaultLaunch, limits = CAPTURE_LIM
   }
 
   async function once({ url, allow, viewport, shot = false, text = false, selector = null, scale = 1 }) {
-    if (closed) throw new CaptureError('Worca is shutting down.', 'CLOSED');   // queued before close(): never relaunch
-    clearTimer(idle);                                                           // the last capture's idle close must not fire mid-capture
+    if (closed) throw new CaptureError('Worca is shutting down.', 'CLOSED');
+    clearTimer(idle);
     const b = await getBrowser();
     const ctx = await b.newContext({ viewport, deviceScaleFactor: scale, serviceWorkers: 'block', acceptDownloads: false });
     try {
       const page = await ctx.newPage();
       page.setDefaultTimeout(limits.timeoutMs);
       const lines = [];
-      const keep = (s) => { if (lines.length < limits.consoleMax) lines.push(String(s).slice(0, limits.consoleLineChars)); };
+      const keep = (s) => { if (lines.length < limits.consoleMax) lines.push(redactHead(s, limits.consoleLineChars)); };
       page.on('console', (m) => { if (m.type() === 'error') keep(m.text()); });
       page.on('pageerror', (e) => keep(e?.message || e));
-      // route() never sees a redirect hop (playwright: "only called for the first url if the response is a redirect"),
-      // so every hop is checked here. The hop's request has gone out by then; the capture is refused, so nothing it
-      // answered reaches the image or the text.
       const hops = [];
       let escaped = null;
       ctx.on('request', (req) => {
@@ -137,7 +109,7 @@ export function createPageCapture({ launch = defaultLaunch, limits = CAPTURE_LIM
       });
       const checkHops = async () => {
         await Promise.all(hops);
-        if (escaped) throw new CaptureError(`the page was redirected to an address this chat may not reach (${escaped.slice(0, 200)}), so nothing was captured`, 'REFUSED');
+        if (escaped) throw new CaptureError(`the page was redirected to an address this chat may not reach (${redactHead(escaped, 200)}), so nothing was captured`, 'REFUSED');
       };
       await ctx.route('**/*', async (route) => {
         const req = route.request();
@@ -155,9 +127,9 @@ export function createPageCapture({ launch = defaultLaunch, limits = CAPTURE_LIM
       const out = { note: null, status: res ? res.status() : 0, title: await page.title().catch(() => ''), console: lines.slice(),
         painted: await page.evaluate(paintedInPage, limits.scanElements) };
       if (text) {
-        const t = String(await page.evaluate(textInPage, limits.textChars + 1));
-        out.text = t.slice(0, limits.textChars);
+        const t = String(await page.evaluate(textInPage, limits.textChars + CUT_AHEAD + 1));
         out.truncated = t.length > limits.textChars;
+        out.text = redactHead(t, limits.textChars);
       }
       if (selector) {
         let box;
@@ -170,7 +142,7 @@ export function createPageCapture({ launch = defaultLaunch, limits = CAPTURE_LIM
         out.png = await page.screenshot({ type: 'png' });
         Object.assign(out, { width: viewport.width, height: viewport.height });
       }
-      await checkHops();   // a late redirect (a frame navigating during the screenshot) still refuses the capture
+      await checkHops();
       return out;
     } catch (e) {
       if (e instanceof CaptureError) throw e;

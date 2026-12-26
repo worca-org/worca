@@ -1,11 +1,3 @@
-// test/wsmap-order-overrides.test.mjs
-// M15 (wsmap fix wave): "Suggested change order" and its cycles follow the EFFECTIVE edges — a rejected
-// edge (or a confirmed one the scan no longer finds) orders nothing, a manual edge orders its provider
-// first — on every render (D8 re-renders included); the synthesizer's order notes show only while that
-// order is the one stored with the map, and a stored coordination note naming both members of a pair a
-// review emptied is dropped. A re-scan builds its stored order and its synth brief from the overrides the
-// run froze at start: the run harness reads them (null on a first scan), the script envelope's
-// ctx.workspace carries them, the join card applies them and the render card renders with them.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, readFile, mkdir } from 'node:fs/promises';
@@ -37,7 +29,6 @@ import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// A card runs for real whatever the mock flag says; the scan below turns the mock on for its agents only.
 delete process.env.WORCA_MOCK;
 delete process.env.ORCH_MOCK;
 const prevRunRoot = process.env.WORCA_RUN_ROOT;
@@ -48,7 +39,6 @@ after(() => Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, ma
 const tmp = async (p = 'worca-cc-order-') => { const d = tmpDir(p); dirs.push(d); return d; };
 const AT = '2026-09-27T10:00:00.000Z';
 
-// ── the review's scenario: web uses billing; a spurious heuristic edge back makes a cycle ─────────────
 const KEYS = ['billing', 'queue-lib', 'web', 'worker'];
 const edge = (from, to, kind, norm, display, confidence = 'exact') => ({ id: edgeId(from, to, kind, norm), from, to, kind, norm, display,
   label: null, detail: null, confidence, sources: ['static'], evidence: { from: [], to: [] } });
@@ -60,7 +50,6 @@ const shop = () => ({ version: 1, workspace: { name: 'Shop' }, members: KEYS.map
 const NOTES = 'Ship billing and web together.';
 const SYN = { version: 1, overview: 'A shop.', roles: {}, coordination: [], orderNotes: NOTES };
 const render = (map, overrides = null, synthesis = SYN) => renderWorkspaceDescription({ name: 'Shop', map, synthesis, overrides, budget: 300 });
-/** The "Suggested change order" lines. */
 const orderOf = (text) => text.split('\n## Suggested change order\n\n')[1].split('\n\n')[0];
 const rejectBack = () => setEdgeState(emptyOverrides(), BACK, 'rejected', AT);
 const manual = (ov, from, to, kind, display) => addManualEdge(ov, { from, to, kind, display }, AT).overrides;
@@ -71,7 +60,6 @@ test('render: a rejected edge orders and cycles nothing; a manual edge orders it
   assert.equal(orderOf(render(map, rejectBack())), '1. billing, queue-lib, worker\n2. web');
   const both = manual(rejectBack(), 'worker', 'queue-lib', 'pkg', '@acme/queue-lib');
   assert.equal(orderOf(render(map, both)), '1. billing, queue-lib\n2. web, worker');
-  // a confirmed edge this scan no longer finds would make worker <-> queue-lib a cycle if it counted
   const gone = setEdgeState(both, edge('queue-lib', 'worker', 'topic', 'topic:jobs', 'jobs'), 'confirmed', AT);
   assert.equal(orderOf(render(map, gone)), '1. billing, queue-lib\n2. web, worker');
 });
@@ -84,7 +72,6 @@ test('render: the order notes show only while the effective order and cycles are
   assert.equal(shows(setEdgeState(rejectBack(), BACK, null, AT)), true, 'cleared again: the stored order');
   assert.equal(shows(manual(emptyOverrides(), 'worker', 'queue-lib', 'pkg', '@acme/queue-lib')), false, 'a manual edge that moves a member');
   assert.equal(shows(manual(emptyOverrides(), 'web', 'billing', 'topic', 'orders')), true, 'a manual edge that changes no layer');
-  // same layers, other cycles: two members stored with no edge between them, joined both ways by hand
   const pair = { version: 1, members: [member('a'), member('b')], edges: [], order: [['a', 'b']], cycles: [], graph: { mode: 'none' } };
   const loop = manual(manual(emptyOverrides(), 'a', 'b', 'other', 'shared bucket'), 'b', 'a', 'other', 'shared queue');
   const text = render(pair, loop);
@@ -92,7 +79,6 @@ test('render: the order notes show only while the effective order and cycles are
   assert.equal(text.split('\n').includes(NOTES), false, 'the order matches, the cycles do not');
 });
 
-// ── stored coordination notes that restate a relation a review emptied ───────────────────────────────
 const W = 'web-11111111';
 const B = 'billing-22222222';
 const Q = 'queue-lib-33333333';
@@ -115,16 +101,16 @@ const notesOf = (map, overrides, coordination, budget = 300) => {
 
 test('render: a stored coordination note naming both members of a pair a review emptied is dropped; every other note stays', () => {
   const NOTES = [
-    'Web polls Billing health before checkout.',            // web + billing, labels in another case: dropped
-    'web-11111111 calls billing on every order.',            // web by its key, billing by its label: dropped
-    'The website and the web app both call billing.',       // web named at its second occurrence: dropped
-    'Release queue-lib before worker.',                      // a live pair: kept
-    'The website team owns the billing banner.',             // website is not web; website -> billing is live: kept
-    'The web-app shell reads billing receipts.',             // web-app is not web: kept
-    'The sub-web proxy fronts billing.',                     // sub-web is not web: kept
-    'The web2 shell and the web_ui both read billing.',      // web2 and web_ui are not web: kept
-    'Web renders the storefront.',                           // one member of the pair only: kept
-    'Keep the staging database in sync.',                    // no member at all: kept
+    'Web polls Billing health before checkout.',
+    'web-11111111 calls billing on every order.',
+    'The website and the web app both call billing.',
+    'Release queue-lib before worker.',
+    'The website team owns the billing banner.',
+    'The web-app shell reads billing receipts.',
+    'The sub-web proxy fronts billing.',
+    'The web2 shell and the web_ui both read billing.',
+    'Web renders the storefront.',
+    'Keep the staging database in sync.',
   ];
   assert.deepEqual(notesOf(notesMap(), null, NOTES), NOTES, 'no review: every note');
   const ov = setEdgeState(emptyOverrides(), WEB_BILLING, 'rejected', AT);
@@ -136,7 +122,6 @@ test('render: a pair with a rejected and a live edge keeps its note; a rejected 
   const kept = (ov) => render(shop(), ov, { ...SYN, coordination: [note] }).split('\n').includes(`- ${note}`);
   assert.equal(kept(rejectBack()), true, 'web -> billing is still live');
   assert.equal(kept(setEdgeState(rejectBack(), USES, 'rejected', AT)), false, 'both directions rejected');
-  // A rejection whose edge the scan no longer has is a stale review: it empties its pair too.
   const ledger = 'Ledger (EU) settles with billing nightly.';
   const gone = edge(L, B, 'topic', 'topic:ledger.settled', 'ledger.settled');
   const map = notesMap();
@@ -166,7 +151,6 @@ test('render: a 1 MiB member name in an emptied pair never makes it throw — no
   assert.ok(performance.now() - t0 < 2000, `${Math.round(performance.now() - t0)} ms`);
 });
 
-// ── D8: a review change re-renders the stored description (workspaces.mjs renderFor) ──────────────────
 function freshRepo() {
   const dir = templateRepo('order-repo', { branch: 'main', user: true, files: { 'README.md': '# repo\n' } });
   dirs.push(dir);
@@ -211,7 +195,6 @@ test('run harness: a manual edge a person typed a credential into reaches the sc
   assert.equal((await readWorkspaceMap(ws.id)).overrides.manual[0].display, 'postgres://admin:hunter2secret@db.internal:5432/app', 'the stored doc keeps what was typed');
 });
 
-// ── the join: stored order and synth brief over the effective edges ──────────────────────────────────
 const ENTRY = (m, norm, display) => ({ id: entryId(m, 'http', norm), member: m, kind: 'http', norm, display, terms: [],
   evidence: [{ file: 'src/routes.ts', line: 1, match: 'route' }], sources: ['static'] });
 const INVOICES = ENTRY('billing', 'http:GET /invoices/{}', 'GET /invoices/{id}');
@@ -260,7 +243,6 @@ test('join: a rejection whose edge an agent reworded this scan is moved first (r
   const reworded = fresh.edges.find((e) => e.from === 'worker' && e.to === 'queue-lib');
   assert.ok(reworded && reworded.kind === 'other' && reworded.agentKeyed === true, JSON.stringify(fresh.edges));
   assert.deepEqual(fresh.order, [['billing', 'queue-lib', 'web'], ['worker']]);
-  // The person rejected it on the previous scan, when its id hashed the agent's other wording.
   const oldId = edgeId('worker', 'queue-lib', 'other', normKey('other', 'reads invoices from the shared S3 client'));
   assert.notEqual(oldId, reworded.id);
   const frozen = setEdgeState(emptyOverrides(), { id: oldId, from: 'worker', to: 'queue-lib', kind: 'other', display: 'shared S3 bucket' }, 'rejected', AT);
@@ -287,7 +269,6 @@ test('synth brief: a manual edge a person typed a credential into reaches the sy
   assert.ok(brief.split('\n').some((l) => l.startsWith('- a -> b: shared DB 1 (postgres://***@db.internal:5432/app) [manual 1]')), brief);
 });
 
-// ── the join card: the envelope's ctx.workspace.overrides reach joinMap and synthBrief ────────────────
 const REG = loadScriptRegistry({ scriptsDir: DEFAULT_SCRIPTS_DIR, userScriptsDir: null, includePlugins: false, agentKeys: realAgentMetas().map((m) => m.key) });
 const tok = (type, path) => ({ seq: 1, type, path });
 function joinCtx(pipelineDir, workspace, signal) {
@@ -322,7 +303,6 @@ test('the join card applies the overrides its envelope carries; without them it 
   }
 });
 
-// ── the render card: the run folder's description applies the same overrides ─────────────────────────
 function renderCtx(pipelineDir, workspace, signal) {
   const meta = REG.workspaceMapRender;
   const outputs = Object.fromEntries(meta.outputs.map((p) => [p.id, { path: join(pipelineDir, p.filename), store: 'run' }]));
@@ -337,7 +317,6 @@ function renderCtx(pipelineDir, workspace, signal) {
 }
 
 test('the render card renders with the overrides its envelope carries: the run folder\'s description keeps the stored order and its notes', async (t) => {
-  // The map as a re-scan stores it (M15): its order over the edges a review left standing (billing -> web rejected).
   const map = { ...shop(), ...changeOrder(KEYS, [USES]) };
   for (const [overrides, order, notes] of [
     [rejectBack(), '1. billing, queue-lib, worker\n2. web', true],
@@ -364,7 +343,6 @@ test('the render card moves the frozen overrides as the join did: a rejection wh
   const pipelineDir = await tmp('worca-cc-order-rekey-');
   const catalog = catalogFor((k) => join(pipelineDir, k));
   catalog.consumes.worker = [described('reads invoices through the shared S3 client')];
-  // The person rejected it on the previous scan, when its id hashed the agent's other wording.
   const oldId = edgeId('worker', 'queue-lib', 'other', normKey('other', 'reads invoices from the shared S3 client'));
   const frozen = setEdgeState(emptyOverrides(), { id: oldId, from: 'worker', to: 'queue-lib', kind: 'other', display: 'shared S3 bucket' }, 'rejected', AT);
   const map = await joinMap({ catalog, usage: USAGE, overrides: frozen });
@@ -382,7 +360,6 @@ test('the render card moves the frozen overrides as the join did: a rejection wh
   assert.equal(text.includes('worker -> queue-lib'), false, 'the rejected relation, reworded, is not listed');
 });
 
-// ── the run harness: a re-scan freezes the stored overrides at start; a first scan has none ──────────
 const LIB_PKG = `${JSON.stringify({ name: '@wsmap/lib', version: '1.0.0' }, null, 2)}\n`;
 const APP_PKG = `${JSON.stringify({ name: '@wsmap/app', version: '1.0.0', dependencies: { '@wsmap/lib': '^1.0.0' } }, null, 2)}\n`;
 async function pkgRepo(label, files) {
@@ -414,12 +391,8 @@ test('run harness: a re-scan hands the join the overrides stored at run start (r
   const app = await pkgRepo('app', { 'package.json': APP_PKG });
   const lib = await pkgRepo('lib', { 'package.json': LIB_PKG });
   const [appKey, libKey] = [projectKey(app), projectKey(lib)];
-  // A first scan runs before its workspace row exists: the harness reads no overrides, and a channel
-  // without them builds an envelope without them (the join card test above).
   const firstScan = { _isWorkspaceScan: () => true, workspace: { id: checkNewWorkspace({ name: 'Order Scan', projectPaths: [app, lib] }).id } };
   assert.equal(await RunHarness.prototype._scanOverrides.call(firstScan), null, 'a first scan: no workspace, no overrides');
-  // Seeded with createWorkspace, not a first scan: the review rejects the dependency before any scan,
-  // by the id a scan gives app -> lib (@wsmap/lib), recomputed here.
   const ws = await createWorkspace({ name: 'Order Scan', projectPaths: [app, lib] });
   const dep = edge(appKey, libKey, 'pkg', normPkg('npm', '@wsmap/lib'), '@wsmap/lib');
   await updateWorkspaceOverrides(ws.id, setEdgeState(emptyOverrides(), dep, 'rejected', AT));
@@ -432,7 +405,6 @@ test('run harness: a re-scan hands the join the overrides stored at run start (r
   assert.deepEqual(rescan.map.order, [[appKey, libKey].sort()], 'the rejected dependency orders nothing');
   assert.equal(rescan.brief.includes(`- ${appKey} -> ${libKey}`), false, 'the synth brief leaves the rejected pair out');
 
-  // A re-scan paused before its join reads them again when it resumes: a change made while it was parked counts.
   await updateWorkspaceOverrides(ws.id, emptyOverrides());
   const orch = createOrchestrator(scanOpts(ws));
   const onExec = (p) => { if (p.nodeId === 'n_scan' && p.status === 'start') { orch.off('exec', onExec); orch.pause(); } };

@@ -1,10 +1,7 @@
-// test/secrets-store-vault.test.mjs — the MCP, plugin and proxy stores' seal and release (store-vault.mjs), in
-// process over the file-backed OS-store fake (the vault on). Each case gets its own Worca home and fake state file,
-// passed through the `env` option, so one home's primed key never answers for another.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createFakeOsStore, fileFakeOsStore, readFakeCalls, writeFakeState } from './helpers/os-store-fake.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -31,7 +28,6 @@ const { osItemName } = await import('../src/core/secrets/os-store.mjs');
 const { resolveVaultRefSync } = await import('../src/core/secrets/settings-resolver.mjs');
 
 let n = 0;
-/** A fresh Worca home with its own fake state file; `state` the fake's state. */
 function fresh(state = 'available') {
   const dir = mkdtempSync(join(ROOT, `case${++n}-`));
   const home = join(dir, 'worca');
@@ -105,7 +101,6 @@ test('a reference in the store file refuses the plain fallback', async () => {
 
 test('a refusal outside the availability codes never falls back, even with nothing vaulted', async () => {
   const c = fresh();
-  // A seal inside a vault transaction is refused lock-nested: not a store-availability code.
   await c.vault().transaction(async () => {
     await assert.rejects(sealStoreSecrets('mcp', [{ field: 'a/b', value: 'v-0002', current: undefined }], { home: c.home, env: c.env }),
       (err) => err.code === 'VAULT_UNREACHABLE' && err.reason === 'lock-nested');
@@ -144,7 +139,7 @@ test('a lockless release (graceMs) marks a dropped entry, unmarks it when writte
   assert.deepEqual(await release([{ ref: r1, field: F }]), { removed: 0, kept: 0, marked: 1 });
   assert.deepEqual(await marks(), { [r1]: t, [other]: null });
   assert.deepEqual(resolveVaultRefSync(r1, { store: 'proxy', field: F }), { value: 'h1-0001' }, 'a marked entry still resolves');
-  held = new Set([r1]);   // a stale writer wrote r1 back: the next release of the field clears the mark
+  held = new Set([r1]);
   const { values: [r2] } = await sealStoreSecrets('proxy', [{ field: F, value: 'h2-0003' }], { home: c.home, env: c.env });
   t += 1000;
   assert.deepEqual(await release([{ ref: r2, field: F }]), { removed: 0, kept: 1, marked: 1 });
@@ -161,20 +156,21 @@ test('a lockless release (graceMs) marks a dropped entry, unmarks it when writte
   assert.deepEqual(await marks(), { [r3]: null, [other]: null }, 'an entry of another field is never touched');
 });
 
-test('a scoped lockless release settles a marked entry of a deleted owner on another field, past the grace', async () => {
+test('a scoped lockless release settles a marked entry of a deleted owner on another field, past the grace, never one out of its scope', async () => {
   const c = fresh();
   const { values: [gone, live, other] } = await sealStoreSecrets('plugin',
     [{ field: 'p/old/k', value: 'g-0001' }, { field: 'p/default/k', value: 'l-0002' }, { field: 'q/default/k', value: 'o-0003' }], { home: c.home, env: c.env });
   let t = 1_000_000;
-  const held = new Set([live, other]);
+  const held = new Set([live]);
   const release = (dropped) => releaseStoreRefs('plugin', dropped, { home: c.home, env: c.env, graceMs: 600_000, now: () => t,
     stillReferenced: (ref) => held.has(ref), scope: (field) => field.startsWith('p/') });
   assert.deepEqual(await release([{ ref: gone, field: 'p/old/k' }]), { removed: 0, kept: 0, marked: 1 });
   const { values: [next] } = await sealStoreSecrets('plugin', [{ field: 'p/default/k', value: 'l-0004' }], { home: c.home, env: c.env });
   held.delete(live); held.add(next);
+  assert.deepEqual(await release([{ ref: other, field: 'q/default/k' }]), { removed: 0, kept: 0, marked: 1 });
   t += 600_000;
   assert.deepEqual(await release([{ ref: live, field: 'p/default/k' }]), { removed: 1, kept: 0, marked: 1 });
-  assert.deepEqual((await entries(c)).map((e) => e.ref).sort(), [live, next, other].sort(), 'the deleted owner has no entry left; q is out of scope');
+  assert.deepEqual((await entries(c)).map((e) => e.ref).sort(), [live, next, other].sort(), 'the deleted owner has no entry left; the marked one of q is out of scope');
 });
 
 test('settleDroppedOnPrime removes a past-grace marked entry no file holds and unmarks a held one, once per home', async () => {
@@ -192,8 +188,34 @@ test('settleDroppedOnPrime removes a past-grace marked entry no file holds and u
   assert.equal(await settleDroppedOnPrime({ home: c.home, env: c.env }), null, 'once per home and process');
 });
 
-/** A home whose vault (made through the direct fake, so this process never primed it) holds one proxy entry marked
- * past the grace; `setState(state)` switches the fake and keeps its items. */
+test('settleDroppedOnPrime leaves the entries of a store whose file cannot be read: it cannot say which it still names', async () => {
+  const { settleDroppedOnPrime } = await import('../src/core/secrets/store-vault.mjs');
+  const { pluginDataDir } = await import('../src/core/plugins-lock.mjs');
+  const worca = join(process.env.HOME, '.worca-cc');
+  const t = 1_000_000;
+  for (const [store, field, fileOf, textOf, other] of [
+    ['settings', 'providers.openai.apiKey', () => join(worca, 'settings.json'), (ref) => `{ "providers": { "openai": { "apiKey": "${ref}" }, } }`, ['proxy', 'login.ntHash']],
+    ['proxy', 'login.ntHash', (c) => join(c.home, 'proxy-login.json'), (ref) => `{ "v": 1, "user": "u", "ntHash": "${ref}", }`, ['settings', 'providers.openai.apiKey']],
+    ['plugin', 'p/default/k', () => join(pluginDataDir('p'), 'secrets.json'), (ref) => `{ "profiles": { "default": { "k": "${ref}", } } }`, ['proxy', 'login.ntHash']],
+  ]) {
+    const c = fresh();
+    const seal = async (st, f) => {
+      const { values: [ref] } = await sealStoreSecrets(st, [{ field: f, value: `value-of-${st}` }], { home: c.home, env: c.env });
+      await releaseStoreRefs(st, [{ ref, field: f }], { home: c.home, env: c.env, graceMs: 600_000, now: () => t });
+      return ref;
+    };
+    const ref = await seal(store, field);
+    await seal(...other);
+    const file = fileOf(c);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, textOf(ref));
+    try {
+      assert.deepEqual(await settleDroppedOnPrime({ home: c.home, env: c.env, now: () => t + 600_000 }), { removed: 1, kept: 0 }, store);
+      assert.deepEqual((await entries(c)).map((e) => e.ref), [ref], store);
+    } finally { rmSync(file); }
+  }
+});
+
 async function pendingCase() {
   const c = fresh();
   const owner = { store: 'proxy', field: 'login.ntHash' };

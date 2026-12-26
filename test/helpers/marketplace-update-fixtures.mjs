@@ -1,6 +1,3 @@
-// test/helpers/marketplace-update-fixtures.mjs — the board 3.2 pair (atlassian-mcp: no new access; github-source:
-// a new secret + changed setup) as Installed rows (P1 §1.1) and update previews (P1 §1.4), for P6's tests. A row's
-// `latest.sha` is its marketplace's lastSync sha (src/core/plugin-latest.mjs), never the preview's candidateSha.
 export const EMPTY_DELTA = { newSecrets: [], newTaskSources: [], newAgents: [], setupChanged: false, newModels: [],
   removedModels: [], envChangedModels: [], newModelSecrets: [], newMcpServers: [], removedMcpServers: [],
   changedMcpServers: [], mcpLines: [], newSkills: [], removedSkills: [], changedSkills: [], skillLines: [],

@@ -1,8 +1,3 @@
-// test/design-gate-card-route.test.mjs — the design-gate card: a chat's start_design refused on a gated engine posts a
-// card, and the cards route's `design-gate` branch re-runs the start from the card's STORED fields (consent bound to the
-// engine shown), through the same create path. One in-process server on the mock engine with the design flag on; the
-// run engine is set to codex so the gate answers (copy of the gated fixture of api-design-engine.test.mjs). The G1
-// trap: send x-worca-ui-token, or every request answers 403 AGENT_CALLER_BLOCKED when agent isolation is set.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootDesignChat } from './helpers/design-chat-boot.mjs';
@@ -32,7 +27,6 @@ const tabs = (b, op, input) => call('POST', '/api/ask/tabs', { op, input }, { 'x
 const cardsOf = (tid) => store.listMessages(tid).flatMap((m) => m.blocks || []).filter((x) => x.kind === 'card' && x.card?.type === 'design-gate');
 const act = (tid, cardId, body) => call('POST', `/api/ask/threads/${tid}/cards/${cardId}`, body, TOKEN());
 
-/** A fresh plain chat with a posted gate card (the tool path: the refusal posts it). */
 async function gated(brief = BRIEF) {
   const tid = store.createThread({ title: 'gate' }).id;
   const b = bridgeFor(tid);
@@ -78,7 +72,7 @@ test('1: allow with the card\'s engine makes the design on THIS chat, flips the 
   assert.equal(designs.getDesign(r.body.designId).engine, 'codex');
   assert.equal(mod._testing.askJobs.has(tid), false, 'no chat model turn');
   assert.equal(store.listMessages(tid).some((m) => m.role === 'user'), false);
-  await mod.designBuilds.settled();
+  await mod._testing.ctx.designBuilds.settled();
 });
 
 test('2: allow with another engine is refused (ENGINE_CHANGED) and makes nothing', async () => {
@@ -105,7 +99,7 @@ test('4: claude builds on claude; a claude card refuses it; a bad decision is a 
   const other = await gated();
   store.updateCardBlock(other.tid, other.block.id, { card: { engine: 'claude' } });
   assert.equal((await act(other.tid, other.block.id, { decision: 'claude' })).status, 400);
-  await mod.designBuilds.settled();
+  await mod._testing.ctx.designBuilds.settled();
 });
 
 test('4b: a decision outside allow, claude and cancel is a 400 on a non-claude card', async () => {
@@ -125,10 +119,10 @@ test('5: cancel flips to canceled; a second post is 409 card is canceled', async
 
 test('6: two concurrent allows make exactly one design (the first is held inside create)', async () => {
   const { tid, block } = await gated();
-  const real = mod.designApi.create;
+  const real = mod._testing.ctx.designApi.create;
   let release; const held = new Promise((r) => { release = r; });
   let entered; const inside = new Promise((r) => { entered = r; });
-  mod.designApi.create = async (...a) => { entered(); await held; return real(...a); };
+  mod._testing.ctx.designApi.create = async (...a) => { entered(); await held; return real(...a); };
   try {
     const first = act(tid, block.id, { decision: 'allow', engine: 'codex' });
     await inside;
@@ -136,9 +130,9 @@ test('6: two concurrent allows make exactly one design (the first is held inside
     assert.deepEqual([second.status, second.body.error], [409, 'card is being applied']);
     release();
     assert.equal((await first).status, 200);
-  } finally { mod.designApi.create = real; release(); }
+  } finally { mod._testing.ctx.designApi.create = real; release(); }
   assert.equal(designsOf(tid).length, 1);
-  await mod.designBuilds.settled();
+  await mod._testing.ctx.designBuilds.settled();
 });
 
 test('6b: a chat-platform Allow is refused (CHAT_REMOTE_REFUSED) and makes nothing', async () => {
@@ -151,10 +145,10 @@ test('6b: a chat-platform Allow is refused (CHAT_REMOTE_REFUSED) and makes nothi
 
 test('6c: an Allow whose build does not begin posts the notice and answers started:false', async () => {
   const { tid, block } = await gated();
-  const real = mod.designChatActions.apply;
-  mod.designChatActions.apply = async () => ({ ok: false, notice: 'A build could not start: no room.' });
+  const real = mod._testing.ctx.designChatActions.apply;
+  mod._testing.ctx.designChatActions.apply = async () => ({ ok: false, notice: 'A build could not start: no room.' });
   let r;
-  try { r = await act(tid, block.id, { decision: 'allow', engine: 'codex' }); } finally { mod.designChatActions.apply = real; }
+  try { r = await act(tid, block.id, { decision: 'allow', engine: 'codex' }); } finally { mod._testing.ctx.designChatActions.apply = real; }
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual([r.body.started, r.body.notice], [false, 'A build could not start: no room.']);
   assert.ok(store.listMessages(tid).some((m) => JSON.stringify(m).includes('A build could not start: no room.')), 'the notice is in the chat');
@@ -162,10 +156,10 @@ test('6c: an Allow whose build does not begin posts the notice and answers start
 
 test('6d: a card replaced while its Allow awaits stays replaced', async () => {
   const { tid, block } = await gated();
-  const real = mod.designApi.create;
+  const real = mod._testing.ctx.designApi.create;
   let release; const held = new Promise((r) => { release = r; });
   let entered; const inside = new Promise((r) => { entered = r; });
-  mod.designApi.create = async (...a) => { entered(); await held; return real(...a); };
+  mod._testing.ctx.designApi.create = async (...a) => { entered(); await held; return real(...a); };
   let first;
   try {
     first = act(tid, block.id, { decision: 'allow', engine: 'codex' });
@@ -173,9 +167,9 @@ test('6d: a card replaced while its Allow awaits stays replaced', async () => {
     store.updateCardBlock(tid, block.id, { state: 'replaced' });
     release();
     assert.equal((await first).status, 409);
-  } finally { mod.designApi.create = real; release(); }
+  } finally { mod._testing.ctx.designApi.create = real; release(); }
   assert.equal(cardsOf(tid)[0].state, 'replaced');
-  await mod.designBuilds.settled();
+  await mod._testing.ctx.designBuilds.settled();
 });
 
 test('6e: an Allow in a chat that already has a finished design still makes a new one (decided)', async () => {
@@ -185,7 +179,7 @@ test('6e: an Allow in a chat that already has a finished design still makes a ne
   const r = await act(tid, block.id, { decision: 'allow', engine: 'codex' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(designsOf(tid).length, 2);
-  await mod.designBuilds.settled();
+  await mod._testing.ctx.designBuilds.settled();
 });
 
 test('7: a body carrying brief, kind and projectKey is ignored: the stored card wins', async () => {
@@ -194,7 +188,7 @@ test('7: a body carrying brief, kind and projectKey is ignored: the stored card 
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const d = designs.getDesign(r.body.designId);
   assert.deepEqual([d.kind, d.title], ['web', 'A monkey illustration']);
-  await mod.designBuilds.settled();
+  await mod._testing.ctx.designBuilds.settled();
 });
 
 test('9: flag off answers 404', async () => {
@@ -220,7 +214,6 @@ test('10: a build already running in the chat refuses with the one-build text an
 
 test('11: a gate that changed answers the new gate body and updates the card fields; the card stays gated', async () => {
   const { tid, block } = await gated();
-  // A document on goose is refused even with consent (api-design-engine.test.mjs): the stored card says it can be allowed.
   store.updateCardBlock(tid, block.id, { card: { kind: 'document', engine: 'goose', label: 'Old label', overridable: true, reasons: ['old'] } });
   const r = await act(tid, block.id, { decision: 'allow', engine: 'goose' });
   assert.deepEqual([r.status, r.body.code, r.body.engine], [409, 'engine-refused', 'goose']);

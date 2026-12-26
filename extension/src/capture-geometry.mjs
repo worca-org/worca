@@ -1,11 +1,9 @@
-// extension/src/capture-geometry.mjs — the area capture's geometry. Pure (test/extension-capture-geometry.test.mjs).
-export const MIN_SIDE = 4;          // CSS px: a smaller drag is a click, not a capture
-export const MAX_OUT_SIDE = 2048;   // D6: the PNG's longest side
+export const MIN_SIDE = 4;
+export const MAX_OUT_SIDE = 2048;
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const num = (v) => (Number.isFinite(v) ? v : 0);
 
-/** Two drag points → a rectangle inside the viewport (CSS px), whatever the drag direction. */
 export function normalizeRect(a, b, viewport) {
   const W = num(viewport && viewport.width); const H = num(viewport && viewport.height);
   const x1 = clamp(Math.min(num(a.x), num(b.x)), 0, W); const x2 = clamp(Math.max(num(a.x), num(b.x)), 0, W);
@@ -13,12 +11,6 @@ export function normalizeRect(a, b, viewport) {
   return { x: Math.round(x1), y: Math.round(y1), width: Math.round(x2 - x1), height: Math.round(y2 - y1) };
 }
 
-/**
- * The source rectangle in captured-image pixels and the output size, or null for a too-small/invalid capture.
- * Scale = image width / viewport CSS width (== devicePixelRatio at 100 % zoom, and right under zoom too, D5);
- * falls back to viewport.dpr when the viewport width is unknown.
- * @param {{rect:{x,y,width,height}, viewport:{width,height,dpr?}, image:{width,height}, maxSide?:number}} o
- */
 export function cropPlan({ rect, viewport, image, maxSide = MAX_OUT_SIDE }) {
   if (!rect || !image || !(image.width > 0) || !(image.height > 0)) return null;
   if (!(rect.width >= MIN_SIDE) || !(rect.height >= MIN_SIDE)) return null;

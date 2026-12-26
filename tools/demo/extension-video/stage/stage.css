@@ -1,9 +1,5 @@
-/* tools/demo/extension-video/stage/stage.css — the demo stage overlay (lib/stage.mjs). Worca tokens only: stageCss()
-   prepends the real :root tokens rewritten for a shadow root (tools/extension-css.mjs) and the embedded Poppins. */
 :host { all: initial; }
 * { box-sizing: border-box; font-family: 'Stage Poppins', var(--sans); }
-/* The HUD (captions, keycaps) rides on the virtual camera's crop (lib/stage.mjs moves it every frame), so it comes out
-   of the post-production zoom at its own size; --cap-x is in output pixels. */
 .hud { position: absolute; left: 0; top: 0; width: 100vw; height: 100vh; transform-origin: 0 0; }
 .cap { position: absolute; bottom: 40px; left: var(--cap-x, 50vw); transform: translate(-50%, 14px); opacity: 0;
   display: grid; gap: 4px; min-width: 520px; max-width: 760px; padding: 18px 26px 20px; border-radius: var(--r-card);

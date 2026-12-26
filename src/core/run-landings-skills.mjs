@@ -1,8 +1,3 @@
-// src/core/run-landings-skills.mjs — recurring-task skills a readiness setup routed to worca land in
-// one library set per project ("AI readiness: <name>") assigned to that project. A skill is only
-// ever replaced when it is already a member of that set; a name used by any other library skill is
-// never overwritten: the skill lands as <name>-<last 8 of the project key>, or is skipped when that
-// name is taken too.
 import { realpathSync, readFileSync, writeFileSync, readdirSync, lstatSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { redactAskText } from './ask/redact.mjs';
@@ -15,8 +10,6 @@ import { readMcpStore, createSet, deleteSet, putSkillMember, setProjectAssignmen
 const PREFIX = 'AI readiness: ';
 const clip = (v, n = 80) => String(v ?? '').slice(0, n);
 
-// A skill folder is agent-written and lands in the shared library: refuse one holding a value the
-// secret redaction would mask. Bounded walk; symlinks and binary files are not read.
 const SCAN_MAX_FILES = 200;
 const SCAN_MAX_BYTES = 1024 * 1024;
 function secretFileIn(dir) {
@@ -36,13 +29,10 @@ function secretFileIn(dir) {
   }
   return null;
 }
-// checkSetName allows 40 characters: the prefix leaves 26 for the project name.
 const setName = (projectName) => `${PREFIX}${clip(projectName, 40 - PREFIX.length)}`.trim();
-// Used when another project's set already has the plain name: a shorter clip plus the end of the project key.
 const altSetName = (projectName, projectKey) => `${PREFIX}${clip(projectName, 17)} ${String(projectKey).slice(-8)}`;
 const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
 
-// The readiness set of one project: found only among the sets assigned to that project key, never another project's.
 async function ensureSet(projectKey, projectName) {
   const store = await readMcpStore();
   const mine = (store.projects?.[projectKey]?.sets || []).filter((id) => store.sets?.[id]);
@@ -58,14 +48,11 @@ async function ensureSet(projectKey, projectName) {
   }
 }
 
-// The name a skill lands under when its plain name is taken outside this project's set: the task id clipped so
-// that "-<last 8 of the project key>" fits the 64-character skill-name limit.
 function suffixedName(name, projectKey) {
   const suffix = `-${String(projectKey).slice(-8).toLowerCase().replace(/[^a-z0-9]/g, '')}`;
   return `${String(name).slice(0, SKILL_NAME_MAX - suffix.length).replace(/-+$/, '')}${suffix}`;
 }
 
-// Set the frontmatter `name` of the staged SKILL.md (never the run's own folder) to the name the skill lands under.
 function renameStaged(stageDir, name) {
   const file = join(stageDir, 'SKILL.md');
   const text = readFileSync(file, 'utf8');
@@ -88,7 +75,6 @@ export async function landSkills({ projectKey, projectName, pipelineDir, skills 
     skipped.push(`skills: ${clip(err.message)}`);
     return { landed, skipped };
   }
-  // A set's skills are a list of { skill, enabled }.
   const members = new Set(((await readMcpStore()).sets?.[set.id]?.skills || []).map((k) => k.skill));
   const idOf = (n) => skillIdOf({ source: 'library', name: n });
   const taken = 'name taken by a library skill outside this project\'s set';
@@ -100,8 +86,6 @@ export async function landSkills({ projectKey, projectName, pipelineDir, skills 
     let leak = null;
     try { leak = secretFileIn(dir); } catch (err) { skipped.push(`skill ${name}: ${clip(err.message)}`); continue; }
     if (leak) { skipped.push(`skill ${name}: holds a secret-looking value (${clip(leak)}), so it was not added to the library`); continue; }
-    // The library is global by name: a plain name used outside this project's set lands as <name>-<key end>.
-    // A re-landing replaces whichever of the two names is already in this project's set.
     const alt = suffixedName(name, projectKey);
     const library = readSkillLibrary().skills;
     let target;
@@ -118,7 +102,6 @@ export async function landSkills({ projectKey, projectName, pipelineDir, skills 
       staged = await stageImport({ kind: 'dir', path: dir }, replace ? { update: target } : {});
       if (target !== name) renameStaged(staged.dir, target);
       if (replace) {
-        // An update swaps the folder in one step: a failed update keeps the old version.
         await applyUpdate(target, staged.dir);
       } else {
         try {
@@ -134,7 +117,6 @@ export async function landSkills({ projectKey, projectName, pipelineDir, skills 
         if (!entry) throw new Error('the skill is not in the catalog');
         await putSkillMember(set.id, id, { enabled: true }, { entry });
       } catch (err) {
-        // A skill worca just created must not stay behind looking like someone else's.
         if (fresh) await removeLibrarySkill(target).catch(() => {});
         throw err;
       }
@@ -143,7 +125,7 @@ export async function landSkills({ projectKey, projectName, pipelineDir, skills 
     } catch (err) {
       skipped.push(`skill ${name}: ${clip(err.message)}`);
     } finally {
-      if (staged?.stage) { try { discardStage(staged.stage); } catch { /* already committed or gone */ } }
+      if (staged?.stage) { try { discardStage(staged.stage); } catch {} }
     }
   }
   if (landed.length) {
@@ -155,7 +137,6 @@ export async function landSkills({ projectKey, projectName, pipelineDir, skills 
       skipped.push(`skills: the set could not be assigned: ${clip(err.message)}`);
     }
   }
-  // A set this call created that ended up holding nothing is not left behind.
   if (!landed.length && set.created) await deleteSet(set.id).catch(() => {});
   return { landed, skipped };
 }

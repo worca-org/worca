@@ -1,16 +1,16 @@
-// test/broker-booking.test.mjs — the broker's shared body budget and its booking, attacked (PR #854 review
-// V6–V8, V12): a declared Content-Length that never arrives gives the budget back at a deadline; a client that
-// stops reading a stream is booked in full, not $0; an over-cap JSON answer, a stream flag that is not `true`
-// and a background Responses call cannot dodge the booking; a keyless slot is never priced.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
+import { PassThrough } from 'node:stream';
 import { readBrokerConfig } from '../src/broker/config.mjs';
 import { builtinSlots, mergeSlots } from '../src/broker/slots.mjs';
+import { openStore } from '../src/broker/store.mjs';
 import { startBroker } from '../src/broker/main.mjs';
+import { BODY_IDLE_MS, BODY_TOTAL_MS } from '../src/broker/service.mjs';
 import { createUsageTap, priceUsage, requestWithUsage } from '../src/broker/usage.mjs';
 import { startFakeUpstream, GOOD_KEY } from './helpers/fake-model-upstream.mjs';
+import { sleep, waitFor } from './helpers/wait.mjs';
 
 const SECRET = 's'.repeat(48);
 const closers = [];
@@ -36,7 +36,7 @@ async function broker(extra = {}, { upstream, slots: extraSlots = [], env = {} }
     return { token, spawnId };
   };
   const usage = async (spawnId) => (await internal('GET', `/internal/usage?spawnId=${spawnId}`)).rows;
-  return { port, mint, usage };
+  return { port, mint, usage, service: b.service };
 }
 
 const BODY = JSON.stringify({ model: 'claude-sonnet-5', max_tokens: 10, messages: [{ role: 'user', content: 'x'.repeat(300) }] });
@@ -49,17 +49,36 @@ function rawPost(port, token, headers, path = '/p/anthropic/v1/messages') {
   });
   return { req, response };
 }
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 test('V6: a declared body that never arrives gives the shared budget back at the body deadline', async () => {
   const { port, mint } = await broker({ inflightBodyBytes: 1000, bodyIdleMs: 300, bodyTotalMs: 5000 });
   const stalled = [];
   for (let i = 0; i < 2; i++) { const s = rawPost(port, (await mint()).token, { 'content-length': '480' }); s.req.flushHeaders(); stalled.push(s); }
-  await wait(800);
+  let answered = 0;
+  for (const s of stalled) s.response.then(() => { answered += 1; });
+  await waitFor(() => answered === 2, { timeout: 3000 });
   const victim = rawPost(port, (await mint()).token, { 'content-length': String(Buffer.byteLength(BODY)) });
   victim.req.end(BODY);
   assert.equal((await victim.response).status, 200, 'another token is served once the stalled bodies time out');
   for (const s of stalled) assert.equal((await s.response).status, 408);
+});
+
+test('a body that comes in byte by byte is refused once its total time is over, though it never pauses for long', async (t) => {
+  const { service, mint } = await broker();
+  const { token } = await mint();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const turn = () => new Promise((r) => { setImmediate(r); });
+  const req = Object.assign(new PassThrough(), { method: 'POST', url: '/p/anthropic/v1/messages', headers: { authorization: `Bearer ${token}` } });
+  const res = new http.ServerResponse(req);
+  service.handlePrivate(req, res);
+  for (let waited = 0; waited < BODY_TOTAL_MS; waited += BODY_IDLE_MS / 2) {
+    assert.equal(res.headersSent, false, `still reading after ${waited} ms`);
+    req.write(' ');
+    await turn();
+    t.mock.timers.tick(BODY_IDLE_MS / 2);
+  }
+  await turn();
+  assert.deepEqual([res.headersSent, res.statusCode], [true, 408]);
 });
 
 test('V7: a client that stops reading a stream is booked in full once it counts as gone', async () => {
@@ -70,7 +89,7 @@ test('V7: a client that stops reading a stream is booked in full once it counts 
       const ev = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
       ev('message_start', { message: { id: 'm', type: 'message', role: 'assistant', model: 'claude-sonnet-4-5', content: [], usage: { input_tokens: 100000, output_tokens: 1 } } });
       const pad = 'y'.repeat(16 << 10);
-      for (let i = 0; i < 512; i++) ev('content_block_delta', { index: 0, delta: { type: 'text_delta', text: pad } });   // 8 MiB
+      for (let i = 0; i < 512; i++) ev('content_block_delta', { index: 0, delta: { type: 'text_delta', text: pad } });
       ev('message_delta', { delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 50000 } });
       ev('message_stop', {});
       res.end();
@@ -83,10 +102,10 @@ test('V7: a client that stops reading a stream is booked in full once it counts 
   const body = JSON.stringify({ model: 'claude-sonnet-4-5', max_tokens: 10, stream: true, messages: [{ role: 'user', content: 'hi' }] });
   const sock = net.connect(port, '127.0.0.1');
   await new Promise((r) => sock.once('connect', r));
-  sock.pause();   // reads nothing, never hangs up
+  sock.pause();
   sock.write(`POST /p/anthropic/v1/messages HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\nanthropic-version: 2023-06-01\r\nauthorization: Bearer ${token}\r\ncontent-length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
   let rows = [];
-  for (let i = 0; i < 50 && !rows.length; i++) { await wait(100); rows = await usage(spawnId); }
+  for (let i = 0; i < 50 && !rows.length; i++) { await sleep(100); rows = await usage(spawnId); }
   sock.destroy();
   assert.equal(rows.length, 1);
   assert.deepEqual([rows[0].status, rows[0].inputTokens, rows[0].outputTokens], [200, 100000, 50000]);
@@ -124,8 +143,6 @@ test('V12: a slot that sends no key is keyless and never priced, whatever its cr
   assert.equal(rows[0].usd, 0);
 });
 
-// An upstream that reads the whole body, then waits `headerDelayMs` before its SSE headers and holds the
-// stream open until the test ends. A Copilot token exchange is served on the same origin.
 async function slowUpstream({ headerDelayMs = 400, failFirst = 0 } = {}) {
   let release;
   const gate = new Promise((r) => { release = r; });
@@ -154,7 +171,6 @@ async function slowUpstream({ headerDelayMs = 400, failFirst = 0 } = {}) {
   closers.push(() => new Promise((r) => { release(); server.closeAllConnections?.(); server.close(r); }));
   return { url, bodies, release };
 }
-// Posts BODY and resolves with the status as soon as the response headers arrive.
 function postStatus(port, token, path = '/p/anthropic/v1/messages') {
   return new Promise((resolveP) => {
     const req = http.request({ host: '127.0.0.1', port, method: 'POST', path,
@@ -169,7 +185,7 @@ test('V13: the shared body budget is given back once the body is forwarded, befo
   const up = await slowUpstream({ headerDelayMs: 600 });
   const { port, mint } = await broker({ inflightBodyBytes: 500 }, { upstream: { url: up.url } });
   const first = postStatus(port, (await mint()).token);
-  await wait(200);   // the first body is forwarded; its answer has not started
+  await sleep(200);
   assert.equal(await postStatus(port, (await mint()).token), 200, 'a forwarded body no longer holds the budget');
   assert.equal(await first, 200);
 });
@@ -181,7 +197,7 @@ test('V13: a Copilot body stays in the budget until its answer arrives, then is 
     { upstream: { url: up.url }, slots: [copilot], env: { WORCA_BROKER_KEY_COPILOT: 'gho_test' } });
   const path = '/p/copilot/v1/messages';
   const first = postStatus(port, (await mint(['copilot'])).token, path);
-  await wait(200);
+  await sleep(200);
   assert.equal(await postStatus(port, (await mint(['copilot'])).token, path), 503,
     'Copilot may resend after a 401, so its body still holds the budget');
   assert.equal(await first, 200);
@@ -197,4 +213,65 @@ test('V13: a Copilot 401 retry still sends the whole body', { timeout: 10_000 },
   assert.equal(up.bodies.length, 2);
   assert.ok(up.bodies[0].length > 0);
   assert.deepEqual(up.bodies[1], up.bodies[0], 'the retry carries the same body');
+});
+
+test('a store that is full or locked during the hourly clean-up does not end the broker', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const store = openStore();
+  let tried = 0;
+  store.deleteExpiredTokens = () => { tried += 1; throw new Error('database or disk is full'); };
+  const { config } = readBrokerConfig({ WORCA_BROKER_MODE: 'single', WORCA_BROKER_SECRET: SECRET, WORCA_BROKER_HOST: '127.0.0.1' });
+  const b = await startBroker({ config: { ...config, port: 0, uiEnabled: false }, slots: builtinSlots(), store, log: () => {} });
+  closers.push(async () => { await b.close(); store.close(); });
+  t.mock.timers.tick(3_600_000);
+  assert.equal(tried, 1);
+  assert.equal((await fetch(`http://127.0.0.1:${b.ports.private}/healthz`)).status, 200);
+});
+
+const COPILOT_TOKEN = 'tid=4f1c9a7e20;exp=1799999999;sku=monthly';
+async function upstreamThat(answer) {
+  const server = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      if (req.url !== '/copilot_internal/v2/token') { answer(req, res); return; }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ token: COPILOT_TOKEN, expires_at: Math.floor(Date.now() / 1000) + 1800 }));
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  closers.push(() => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const b = await broker({}, { upstream: { url }, slots: [{ id: 'copilot', exchangeUrl: `${url}/copilot_internal/v2/token` }], env: { WORCA_BROKER_KEY_COPILOT: 'gho_test' } });
+  const ask = async (slot) => {
+    const { token, spawnId } = await b.mint([slot]);
+    const r = rawPost(b.port, token, { 'content-length': String(Buffer.byteLength(BODY)) }, `/p/${slot}/v1/messages`);
+    r.req.end(BODY);
+    return { ...r, rows: () => b.usage(spawnId) };
+  };
+  return ask;
+}
+const START = `event: message_start\ndata: ${JSON.stringify({ type: 'message_start', message: { type: 'message', model: 'claude-sonnet-4-5', usage: { input_tokens: 1000, output_tokens: 1 } } })}\n\n`;
+
+test('a Copilot answer in the Messages format is booked with its model and its input tokens', async () => {
+  const ask = await upstreamThat((req, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(START); });
+  const { response, rows } = await ask('copilot');
+  assert.equal((await response).status, 200);
+  const [row] = await rows();
+  assert.deepEqual([row.model, row.inputTokens], ['claude-sonnet-4-5', 1000]);
+});
+
+test('a stream that the provider breaks off is booked with the tokens it reported until then', async () => {
+  const ask = await upstreamThat((req, res) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.write(START, () => res.destroy()); });
+  const { req, rows } = await ask('anthropic');
+  await new Promise((r) => { req.on('error', r); req.on('response', (res) => { res.on('error', r); res.resume(); }); });
+  const [row] = await rows();
+  assert.deepEqual([row.status, row.model, row.inputTokens], [200, 'claude-sonnet-4-5', 1000]);
+  assert.ok(row.usd > 0);
+});
+
+test('an error that echoes the Copilot token reaches the agent without it', async () => {
+  const ask = await upstreamThat((req, res) => { res.writeHead(400, { 'content-type': 'text/plain' }); res.end(`bad header: ${req.headers.authorization}`); });
+  const { status, text } = await (await ask('copilot')).response;
+  assert.equal(status, 400);
+  assert.equal(text, 'bad header: Bearer [removed by worca broker]');
 });

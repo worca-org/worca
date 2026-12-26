@@ -1,6 +1,3 @@
-// test/ui-design-stage-model.test.mjs — the Design stage model's core (ui/public/design/stage-model.mjs): one cursor
-// per agent on stage (U3), crew colours, leaving, rounds and a stale build's frames. Frames come from
-// test/helpers/design-stage-frames.mjs, shaped as P2 sends them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -89,8 +86,6 @@ test('colours: lead is ink; 12 running builders are all different and on worca h
   assert.equal(selectCursors(t).find((c) => c.agentId === 'a_99999999').crew, crews[3]);
 });
 
-// Beyond the plan's list: the rules of Task 3 that the cases above do not reach.
-
 test('a builder that comes back keeps its colour while it is free, and takes the next free one once it is held', () => {
   const a = run(S0(), [build(), agent(A1, 'writing'), agent(A1, 'done'), agent(A2, 'writing', { sectionId: 'price', job: 'Price' }), agent(A1, 'writing')]).state;
   const crew = (s, id) => selectCursors(s).find((c) => c.agentId === id).crew;
@@ -104,7 +99,6 @@ test('a builder that comes back keeps its colour while it is free, and takes the
 });
 test('L4.34: a design-build still building between the stopped agents keeps the person\'s quick exits; a Resume clears a left-over Stop', () => {
   const live = run(S0(), [build(), agent(A1, 'waiting'), agent(A2, 'writing', { sectionId: 'price', job: 'Price' })]).state;
-  // P2's `_endAgent` -> `_waitingChanged` sends `design-build` (still `building`) as a waiting agent is stopped.
   const mine = run(live, [{ user: { type: 'stopping', on: true } }, agent(A1, 'stopped'), build('building', { waiting: 0 }), agent(A2, 'stopped'), build('stopped')]);
   assert.deepEqual(mine.effects.filter((e) => e.type === 'leave').map((e) => [e.agentId, e.quick]), [[A1, true], [A2, true]]);
   const paused = run(S0(), [build(), agent(A1, 'writing'), build('paused'), { user: { type: 'stopping', on: true } }]).state;

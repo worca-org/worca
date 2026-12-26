@@ -1,6 +1,3 @@
-// test/opencode-adapter.test.mjs — the OpenCode CLI adapter: argv, the `--format json` normalizer against the
-// captured fixtures (test/fixtures/opencode, opencode 1.18.23), the rule plan, the inline config, error classes,
-// preflight and the spawn path.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, rmSync, writeFileSync, realpathSync, existsSync, chmodSync } from 'node:fs';
@@ -15,7 +12,7 @@ import { EVENT_TYPES, isNormalized } from '../src/core/engines/events.mjs';
 import { CAPABILITY_KEYS } from '../src/core/engines/capabilities.mjs';
 import { fakeOpencode, opencodeReplyLines } from './helpers/fake-opencode.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const FIX = new URL('./fixtures/opencode/', import.meta.url);
 const text = (name) => readFileSync(new URL(name, FIX), 'utf8');
@@ -65,10 +62,9 @@ test('version: read again once it is stale, and by every run-start check — an 
   resetOpencodeVersions();
   const { bin } = fakeOpencode(dir, 'ok', { version: '1.19.4' });
   assert.equal((await opencodeVersion(bin)).major, 1);
-  fakeOpencode(dir, 'ok', { version: '2.3.2', authText: '[]' });   // the same path, upgraded in place
+  fakeOpencode(dir, 'ok', { version: '2.3.2', authText: '[]' });
   assert.equal((await opencodeVersion(bin)).major, 1, 'a fresh reading is kept');
   assert.equal((await opencodeVersion(bin, { maxAgeMs: 0 })).major, 2, 'a stale one is read again');
-  // The run-start check asks the binary its version anyway: what it hears is what the next spawn branches on.
   fakeOpencode(dir, 'ok', { version: '1.19.4' });
   await opencodePreflight({ bin, defaultModel: false });
   assert.equal((await opencodeVersion(bin)).major, 1);
@@ -79,15 +75,12 @@ test('version: read again once it is stale, and by every run-start check — an 
 });
 
 test('argv: OpenCode Zen free models (`opencode/*`) take no variant — an effort never reaches the spawn, on 1.x and 2.x', () => {
-  // OpenCode 2.3.1+ refuses a variant these models do not offer (`Variant unavailable for opencode/big-pickle: low`);
-  // 1.x ignored it. Both must drop the effort entirely so the model runs at its default.
   assert.deepEqual(buildOpencodeArgs({ model: 'opencode/big-pickle', effort: 'low', major: 2 }),
     ['run', '--format', 'json', '--auto', '--standalone', '--thinking', '-m', 'opencode/big-pickle']);
   assert.deepEqual(buildOpencodeArgs({ agent: 'worca-node', model: 'opencode/big-pickle', effort: 'high', sessionId: 'ses_1', major: 2 }),
     ['run', '--format', 'json', '--auto', '--standalone', '--thinking', '--agent', 'worca-node', '-m', 'opencode/big-pickle', '-s', 'ses_1']);
   assert.deepEqual(buildOpencodeArgs({ model: 'opencode/big-pickle', effort: 'low' }),
     ['run', '--format', 'json', '--auto', '--pure', '--print-logs', '--log-level', 'ERROR', '-m', 'opencode/big-pickle']);
-  // A model of another provider keeps its variant.
   assert.deepEqual(buildOpencodeArgs({ model: 'openrouter/x/free', effort: 'low', major: 2 }),
     ['run', '--format', 'json', '--auto', '--standalone', '--thinking', '-m', 'openrouter/x/free#low']);
 });
@@ -137,7 +130,6 @@ test('normalizer (captured): an MCP tool is named mcp__server__tool by the attac
   const read = events.filter((e) => e.type === 'toolResult').flatMap((e) => e.results)[1];
   assert.equal(read.isError, true);
   assert.match(read.text, /File not found/);
-  // A server worca did not attach (the user's own) keeps OpenCode's name.
   const own = replay('mcp-and-failed-read.jsonl').events.filter((e) => e.type === 'tool').flatMap((e) => e.calls)[0];
   assert.equal(own.name, 'spike_magic_number');
 });
@@ -258,10 +250,8 @@ test('rule plan: tools removed are held; command and path rules are partial; Web
   const p = opencodeRulePlan({ deny: ['Bash(git push)', 'Bash(git push:*)', 'Bash(curl)', 'Read(.env*)', 'Read(//**/.worca-cc/settings.json)',
     'Edit(/src/gen/**)', 'Edit(//etc/**)', 'Read(~/.ssh/**)', 'WebFetch', 'WebSearch', 'mcp__github__delete_repo', 'mcp__slack', 'Agent'] }, { cwd, home: '/home/u' });
   assert.deepEqual(p.permission.bash, { 'git push': 'deny', 'git push *': 'deny', curl: 'deny' });
-  // A path outside the cwd in both forms: OpenCode 1 matches `../…`, OpenCode 2 only the absolute path.
   assert.deepEqual(p.permission.read, { '.env*': 'deny', '*/.env*': 'deny', '.worca-cc/settings.json': 'deny', '*/.worca-cc/settings.json': 'deny', '../../home/u/.ssh/**': 'deny', '/home/u/.ssh/**': 'deny' });
   assert.deepEqual(p.permission.edit, { 'src/gen/**': 'deny', '../../etc/**': 'deny', '/etc/**': 'deny' });
-  // Inside the cwd: the relative form only (both majors match it).
   assert.deepEqual(opencodeRulePlan({ deny: ['Read(~/repo/secret.txt)', 'Edit(//work/repo/gen/**)'] }, { cwd, home: '/work' }).permission,
     { read: { 'secret.txt': 'deny' }, edit: { 'gen/**': 'deny' } });
   assert.equal(p.permission.webfetch, 'deny');
@@ -271,7 +261,6 @@ test('rule plan: tools removed are held; command and path rules are partial; Web
   assert.deepEqual(p.enforced, ['WebSearch', 'mcp__github__delete_repo', 'mcp__slack']);
   assert.deepEqual(p.partial, ['Bash(git push)', 'Bash(git push:*)', 'Bash(curl)', 'Read(.env*)', 'Read(//**/.worca-cc/settings.json)', 'Edit(/src/gen/**)', 'Edit(//etc/**)', 'Read(~/.ssh/**)']);
   assert.deepEqual(p.unenforced, ['WebFetch', 'Agent']);
-  // A bare Bash takes the shell away: held, and with WebSearch denied too, WebFetch is held.
   const q = opencodeRulePlan({ deny: ['Bash', 'WebSearch', 'WebFetch', 'Edit'] }, { cwd, home: '/h' });
   assert.equal(q.permission.bash, 'deny');
   assert.equal(q.permission.edit, 'deny');
@@ -308,7 +297,6 @@ test('2.x auth list: the JSON document\'s connections are credentials and env va
   assert.equal(parseOpencodeAuth('{"nope":1}'), null);
 });
 
-/** Run `fn` with worca's env changed by `vars` (undefined deletes), then restore it. */
 async function withEnv(vars, fn) {
   const keep = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
   for (const [k, v] of Object.entries(vars)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
@@ -322,7 +310,6 @@ test('preflight: missing binary refuses; no credentials warns (only Zen\'s free 
     assert.match((await opencodePreflight({ bin: join(tmp(), 'nope') })).refusal, /WORCA_OPENCODE_BIN/);
     assert.equal((await opencodePreflight({ bin: join(tmp(), 'nope') })).cause, 'missing');
     const none = fakeOpencode(tmp(), 'x', { providersText: NO_CREDENTIALS }).bin;
-    // The readiness check knows no model: a run naming a Zen model (opencode/…) starts, so the harness is ready.
     const readiness = await opencodePreflight({ bin: none });
     assert.equal(readiness.refusal, undefined, 'readiness: no refusal');
     assert.match(readiness.warning, /no provider credentials.*OpenCode Zen.*opencode auth login/);
@@ -369,9 +356,7 @@ test('spawn: no model refuses before anything starts, unless the user opted in',
 });
 
 test('preflight: 1.x reads providers list, 2.x reads auth list; both pass with credentials and warn without', POSIX, async () => {
-  // 1.x: the providers list decides.
   for (const version of ['1.19.3', '0.0.0-dev-202610130450']) assert.deepEqual(await opencodePreflight({ bin: fakeOpencode(tmp(), 'x', { version }).bin }), {}, version);
-  // 2.x: auth list --standalone --format json decides; an unparseable document warns.
   assert.deepEqual(await opencodePreflight({ bin: fakeOpencode(tmp(), 'x', { version: '2.3.2', authText: '[{"id":"a","connections":[{"type":"env","name":"ANTHROPIC_API_KEY"}]}]' }).bin }), {});
   const noCreds = await opencodePreflight({ bin: fakeOpencode(tmp(), 'x', { version: '2.3.2', authText: '[]' }).bin });
   assert.match(noCreds.warning, /no provider credentials.*OpenCode Zen/, 'no opt-in: still only a warning');
@@ -388,7 +373,7 @@ test('spawn: prompt on stdin; system prompt, rules and MCP ride OPENCODE_CONFIG_
   writeFileSync(mcp, JSON.stringify({ mcpServers: { gh: { command: 'gh-mcp', args: [], env: { GITHUB_TOKEN: '${MCPSECRET_GH}' } } } }));
   const events = [];
   const r = await runOpencodeProcess({ cwd, bin: fake.bin, prompt: 'go', systemPrompt: 'Be terse.', model: 'anthropic/x', effort: 'high', mcpConfigPath: mcp,
-    permissionRules: { deny: ['Bash(curl)'] }, spawnEnv: { MCPSECRET_GH: 's3cret' }, onEvent: (e) => events.push(e) });
+    permissionRules: { deny: ['Bash(curl)'] }, spawnEnv: { MCPSECRET_GH: 's3cret', MCPSECRET_DB: 'other' }, onEvent: (e) => events.push(e) });
   assert.equal(r.text, 'done');
   const rec = fake.record();
   assert.equal(rec.stdin, 'go');
@@ -397,6 +382,7 @@ test('spawn: prompt on stdin; system prompt, rules and MCP ride OPENCODE_CONFIG_
   assert.equal(rec.env.PWD, cwd, 'OpenCode takes its project folder from PWD, not the process cwd');
   assert.equal(rec.env.OPENCODE_DISABLE_AUTOUPDATE, '1');
   assert.equal(rec.env.MCPSECRET_GH, 's3cret');
+  assert.equal(rec.env.MCPSECRET_DB, undefined, 'a run secret that no attached server names stays away from the agent\'s shell');
   const cfg = fake.config();
   assert.deepEqual(cfg.permission, { bash: { curl: 'deny' } });
   assert.deepEqual(cfg.mcp.gh.environment, { GITHUB_TOKEN: '{env:MCPSECRET_GH}' }, 'no secret value in the config');
@@ -406,7 +392,6 @@ test('spawn: prompt on stdin; system prompt, rules and MCP ride OPENCODE_CONFIG_
   assert.ok(!existsSync(prompt), 'the prompt file is removed after the spawn');
   assert.equal(cfg.agent['worca-node'].mode, 'primary');
   assert.equal(cfg.agent['worca-node'].steps, undefined, 'no turn cap, no step limit');
-  // No fan-out: no sub-agent at all — OpenCode's built-in ones are removed and the task tool is denied.
   assert.deepEqual(cfg.agent['worca-node'].permission, { task: 'deny', execute: 'deny' }, 'no Code Mode: its session_move would leave the cwd-relative rules behind');
   assert.deepEqual(cfg.agent.general, { disable: true });
   assert.deepEqual(cfg.agent.explore, { disable: true });
@@ -429,7 +414,7 @@ test('spawn: the investigator\'s read allow repeats the run\'s read rules after 
     const p = fake.config().agent['worca-investigator'].permission;
     assert.deepEqual(p.read, want, `${deny}: the run's read rules still hold for the investigator`);
     assert.deepEqual(Object.keys(p.read === 'deny' ? {} : p.read)[0], p.read === 'deny' ? undefined : '*', 'the allow comes first, so the denies after it win');
-    assert.equal(p['*'], 'deny');
+    assert.deepEqual(Object.entries(p)[0], ['*', 'deny'], 'the last rule that matches wins: the deny of all stands before what is allowed');
   }
 });
 
@@ -442,12 +427,10 @@ test('spawn: a fan-out node gets the investigator sub-agent; its spend joins the
   const cfg = fake.config();
   assert.equal(cfg.agent['worca-investigator'].mode, 'subagent');
   assert.match(cfg.agent['worca-investigator'].prompt, /^\{file:/);
-  // The node reaches worca's investigator only; the investigator only reads and searches: every other tool is denied.
   assert.deepEqual(cfg.agent['worca-node'].permission, { task: { '*': 'deny', 'worca-investigator': 'allow' }, execute: 'deny' });
   assert.deepEqual(cfg.agent['worca-investigator'].permission, { '*': 'deny', read: { '*': 'allow' }, glob: 'allow', grep: 'allow', list: 'allow', external_directory: 'allow' });
   assert.deepEqual(cfg.agent.general, { disable: true });
   assert.deepEqual(fake.exported(), ['ses_ee2c6ffe4ffe2lbboOzQjzEkHc']);
-  // What the sub-agent did reaches the audit, under its task call.
   const subTools = events.filter((e) => e.type === 'tool' && e.parentId === 'call_5cc0884d58254297af7ea85e');
   assert.deepEqual(subTools.map((e) => e.calls[0].toolUseId), ['c0ab08be-bf93-469b-b8dc-0c2991ac3ac1']);
   const result = events.find((e) => e.type === 'result');
@@ -458,7 +441,8 @@ test('spawn: an error event rejects with its class; the stderr cause is in the m
   const fake = fakeOpencode(tmp(), null, { lines: frames('error-auth.jsonl'), exit: 1 });
   await assert.rejects(runOpencodeProcess({ cwd: tmp(), bin: fake.bin, prompt: 'x', model: 'anthropic/x' }), (err) => err.errorClass === 'auth' && /API key is missing/.test(err.message));
   const unknown = fakeOpencode(tmp(), null, { lines: frames('error-unknown.jsonl'), exit: 1, stderr: text('stderr-model-not-found.txt') });
-  await assert.rejects(runOpencodeProcess({ cwd: tmp(), bin: unknown.bin, prompt: 'x', model: 'anthropic/x' }), /Model not found: anthropic\/claude-sonnet-4-5/);
+  await assert.rejects(runOpencodeProcess({ cwd: tmp(), bin: unknown.bin, prompt: 'x', model: 'anthropic/x' }),
+    (err) => /Model not found: anthropic\/claude-sonnet-4-5/.test(err.message) && !/Unexpected server error/.test(err.message));
 });
 
 test('spawn on OpenCode 2: a private server, the variant on the model, no --pure; a sub-agent\'s export reads its spend and closes the row', POSIX, async () => {
@@ -500,7 +484,6 @@ test('spawn on OpenCode 2: a private server, the variant on the model, no --pure
   assert.deepEqual(fake.exported(), ['ses_v2child0000000000000000001'], '2.x exports through `session export`');
   const mains = events.filter((e) => e.type === 'tool' && e.parentId === null).flatMap((e) => e.calls);
   assert.deepEqual(mains.map((c) => [c.name, c.input.command, c.toolUseId]), [['Bash', 'echo one', 'call_main1']], 'the call id comes from part.id');
-  // 2.x returns from `subagent` at once: the stream spawns the row, the export closes it under the same call.
   const subs = events.filter((e) => e.type === 'subagent');
   assert.deepEqual(subs.map((e) => [e.event, e.toolUseId, e.subagentType]), [['spawn', 'call_sub', 'worca-investigator'], ['finish', 'call_sub', undefined]]);
   const under = events.filter((e) => e.parentId === 'call_sub');
@@ -511,7 +494,6 @@ test('spawn on OpenCode 2: a private server, the variant on the model, no --pure
   assert.equal(r.text, 'DONE');
 });
 
-/** A 2.x run whose only tool call is one background `subagent` (`child`: its session, or null when the call names none). */
 const v2SubagentRun = (child, { status = 'completed', error = undefined } = {}) => {
   const sid = 'ses_v2main0000000000000000002';
   const line = (o) => ({ timestamp: 1, sessionID: sid, ...o });
@@ -546,7 +528,6 @@ test('normalizer (OpenCode 2): a background sub-agent row the stream left open i
   const n = createOpencodeNormalizer({ backgroundSubagents: true });
   for (const f of v2SubagentRun(null, { status: 'error', error: 'no such agent' })) n.push(f);
   assert.deepEqual(n.finish().openSubagents, [{ toolUseId: 'call_sub', isError: true, errorText: 'no such agent' }]);
-  // 1.x closes the row in-stream: none is left open.
   const one = createOpencodeNormalizer();
   for (const f of v2SubagentRun('ses_child')) one.push(f);
   assert.deepEqual(one.finish().openSubagents, []);
@@ -635,10 +616,23 @@ test('a foreign stored session starts fresh and says so; an opencode: session re
   assert.equal(a[a.indexOf('-s') + 1], 'ses_abc');
 });
 
+test('a session OpenCode no longer knows: its line is flagged as a gone session', POSIX, async () => {
+  const dir = tmp();
+  const fake = fakeOpencode(dir, 'ok');
+  const wrapper = join(dir, 'opencode-wrap');
+  writeFileSync(wrapper, `#!/bin/sh\ncase " $* " in *" -s "*) printf 'Error: Session not found\\n' >&2; exit 1;; esac\nexec ${JSON.stringify(fake.bin)} "$@"\n`, { mode: 0o755 });
+  const events = [];
+  const r = await runOpencodeProcess({ cwd: tmp(), bin: wrapper, prompt: 'x', model: 'anthropic/x', resumeSessionId: 'opencode:ses_gone0123456789abc', onEvent: (e) => events.push(e) });
+  assert.equal(r.text, 'ok');
+  const flagged = events.filter((e) => e.sessionGone === true);
+  assert.equal(flagged.length, 1, 'one gone-session line, flagged');
+  assert.equal(flagged[0].type, 'stderr');
+  assert.equal(flagged[0].text, "[worca] opencode: session ses_gone01234567… is gone; starting a fresh one");
+});
+
 test('a session OpenCode no longer knows starts fresh once', POSIX, async () => {
   const dir = tmp();
   const fake = fakeOpencode(dir, 'ok');
-  // The first run (with -s) fails with "Session not found"; a wrapper answers so only when -s is passed.
   const wrapper = join(dir, 'opencode-wrap');
   writeFileSync(wrapper, `#!/bin/sh\ncase " $* " in *" -s "*) printf 'Error: Session not found\\n' >&2; exit 1;; esac\nexec ${JSON.stringify(fake.bin)} "$@"\n`, { mode: 0o755 });
   const events = [];
@@ -648,14 +642,9 @@ test('a session OpenCode no longer knows starts fresh once', POSIX, async () => 
 });
 
 test('a variant a model does not offer is retried without it once (OpenCode 2.3.1+ refuses a phantom #variant)', POSIX, async () => {
-  // ernie (a free openrouter model) advertises the full effort vocabulary but only `high` works; `medium`/`low` come
-  // back as provider.no-route "Variant unavailable …". The catalog cannot know a model's real variants ahead of time,
-  // so the spawn retries ONCE without the variant — the model runs at its own default. `variant` is falsy after the
-  // retry, so a second refusal (a genuinely bad model) is a real error, never a loop.
   const dir = tmp();
   const fake = fakeOpencode(dir, 'ok', { version: '2.3.2' });
   const spawns = join(dir, 'spawns.txt');
-  // Record every argv (including the --version probe), then fail the call that carries `#medium` — the retry must drop it.
   const wrapper = join(dir, 'opencode-wrap');
   writeFileSync(wrapper, `#!/bin/sh\nprintf '%s\\n' "$*" >> ${JSON.stringify(spawns)}\n` +
     `case " $* " in *"#medium"*) printf 'Error: Variant unavailable for openrouter/baidu/ernie-5.5-flash-preview:free: medium\\n' >&2; exit 1;; esac\n` +
@@ -677,7 +666,6 @@ test('argv: a Zen model id that names its own #variant spawns without it on 2.x'
     ['run', '--format', 'json', '--auto', '--standalone', '--thinking', '-m', 'opencode/big-pickle']);
 });
 
-/** A 2.3.2 fake behind a wrapper that logs every model spawn and refuses the ones `refuses` matches. */
 function refusingOpencode(refuses) {
   const dir = tmp();
   const fake = fakeOpencode(dir, 'ok', { version: '2.3.2' });
@@ -706,8 +694,6 @@ test('a second "Variant unavailable" is an error: one retry, never a loop', POSI
 });
 
 test('a refused variant is remembered: the next spawn on that model goes without it, so a resumed chat never resends its prompt', POSIX, async () => {
-  // OpenCode keeps the refused turn's prompt in the session; a retry on that session sends it again. Remembering the
-  // refusal keeps every later turn from being refused (and doubled) in the first place.
   const oc = refusingOpencode('*"#low"*');
   const events = [];
   await runOpencodeProcess({ cwd: tmp(), bin: oc.bin, prompt: 'x', model: 'openrouter/vendor/remembered', effort: 'low' });
@@ -760,4 +746,15 @@ test('normalizer (OpenCode 2, --thinking): a reasoning line is a thinking event;
   assert.deepEqual(evs[1], { type: 'thinking', text: 'Check a.txt.', parentId: null, messageId: 'msg_1' });
   assert.deepEqual(n.push({ type: 'reasoning', sessionID: 'ses_1', part: { type: 'reasoning', text: '' } }), []);
   assert.equal(n.finish().text, '', 'reasoning is never the answer');
+});
+
+test('spawn: a path rule holds when the project or the rule is typed in another spelling', { skip: POSIX.skip || RESPELLED.skip }, async () => {
+  const { disk, typed } = respelledTmpDir('worca-opencode-typed-');
+  for (const { how, path } of typed) {
+    const fake = fakeOpencode(tmp(), 'done');
+    await runOpencodeProcess({ cwd: path, bin: fake.bin, prompt: 'go', model: 'anthropic/x', allowedTools: ['Read'], permissionRules: { deny: [`Read(/${disk}/a.txt)`, `Edit(/${path}/b/**)`] } });
+    const p = fake.config().permission;
+    assert.equal(p.read['a.txt'], 'deny', `${how}: a rule as the disk has it`);
+    assert.equal(p.edit['b/**'], 'deny', `${how}: a rule typed like the project`);
+  }
 });

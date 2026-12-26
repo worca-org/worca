@@ -1,32 +1,23 @@
-// ui/public/workflows/card-views.mjs
-// The DOM of a drafted agent / script card and of a proposed whole workflow, shared by the Workflows chat
-// (chat-cards.mjs: canvas buttons) and Ask Worca (ask-composer-cards.mjs: no canvas). Pure DOM: the host passes the
-// state to show, the callbacks and any extra buttons; nothing here posts, saves or touches a canvas.
+import { button as makeButton, h as make } from '../dom.mjs';
 import { icon } from '../icons.mjs';
+import { plural } from '../../../src/shared/text.mjs';
 
-/** The green saved/applied chip: a check icon, then the words. */
 export function okChip(h, text) {
   const s = h('span', 'wfc-chip-ok');
   s.append(icon(s.ownerDocument, 'check', 12), ` ${text}`);
   return s;
 }
-export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const RUNNER_SIDE = { code: 'code: edits the worktree (implementer tool set)', memory: 'memory: edits worca memory only (no Bash)' };
 
-/** `h` builds an element. `button` runs its click handler once at a time — in flight: aria-disabled + a flag, never
- *  `disabled`: Chrome moves the focus of a button that turns disabled to <body>, where the canvas owns the keys (the next
- *  Backspace deletes the selected card, an arrow nudges it) — and calls onChange when it settles. */
 export function cardKit(doc, { onChange = () => {} } = {}) {
-  const h = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const h = (tag, cls, text) => make(doc, tag, cls, text);
   const button = (text, cls, onClick) => {
-    const b = h('button', cls || 'btn btn-sm', text);
-    b.type = 'button';
     let busy = false;
-    b.addEventListener('click', async () => {
+    const b = makeButton(doc, text, { cls: cls || 'btn btn-sm', onClick: async () => {
       if (b.disabled || busy) return;
       busy = true; b.setAttribute('aria-disabled', 'true');
       try { await onClick(); } finally { busy = false; b.removeAttribute('aria-disabled'); onChange(); }
-    });
+    } });
     return b;
   };
   return { h, button };
@@ -44,10 +35,6 @@ function portList(h, label, list, script) {
   return box;
 }
 
-/** A drafted agent / script. `state` is the state to SHOW (Ask shows a key the library holds as saved, and an older
- *  proposed card of a re-drafted key as 'superseded': Decline only); `notAdded` is
- *  the "not added to the canvas" reason a saved card shows; `savedExtra(row)` / `proposedExtra(row)` append the host's
- *  canvas buttons. */
 export function draftCardView(b, { h, button, state = b.state, notAdded = '', onEdit, onDecline, onSave, savedExtra = null, proposedExtra = null }) {
   const c = b.card;
   const d = c.draft || {};
@@ -86,7 +73,7 @@ export function draftCardView(b, { h, button, state = b.state, notAdded = '', on
   else if (state === 'added') row.appendChild(okChip(h, 'Saved and added'));
   else if (state === 'superseded') row.append(h('span', 'wfc-muted', 'Replaced by a newer draft'), h('span', 'wfc-spacer'), button('Decline', 'btn btn-sm', () => onDecline()));
   else if (state === 'saved') {
-    if (notAdded) el.appendChild(h('p', 'wfc-err', `Not added to the canvas: ${notAdded}`));   // above the actions row
+    if (notAdded) el.appendChild(h('p', 'wfc-err', `Not added to the canvas: ${notAdded}`));
     row.appendChild(okChip(h, `Saved to your ${isAgent ? 'agents' : 'scripts'}`));
     if (savedExtra) savedExtra(row);
   } else {
@@ -102,8 +89,6 @@ export function draftCardView(b, { h, button, state = b.state, notAdded = '', on
   return el;
 }
 
-/** A proposed whole workflow: name, reasoning, an optional graph (Ask draws one; the Workflows chat's canvas is its
- *  preview), loops, the drafts it brings, counts. Declined and failed are one line; `actions(row)` fills the rest. */
 export function buildCardView(b, { h, graph = null, title = 'Proposed workflow', actions }) {
   const c = b.card;
   const el = h('div', `wfc-card wfc-plan is-${b.state}`);
@@ -134,13 +119,10 @@ export function buildCardView(b, { h, graph = null, title = 'Proposed workflow',
   return el;
 }
 
-/** G6 (src/core/ask/script-approval.mjs): the chat asks before it runs a draft script or replaces a saved one. The
- *  program is shown open — it is exactly what the click runs or saves. `onAnswer(body)` posts the card's verb and
- *  resolves to '' or the refusal to show. */
 export function scriptApprovalCardView(b, { h, button, onAnswer }) {
   const c = b.card || {};
   const isSave = c.kind === 'save';
-  const isSaved = !isSave && !c.draft && !!c.saved;   // a saved script run by its key (built-in, plugin, or a command/code param set)
+  const isSaved = !isSave && !c.draft && !!c.saved;
   const p = (isSave ? c.save : c.draft || c.saved) || {};
   const m = p.meta || {};
   const el = h('div', `wfc-card wfc-draft wfc-approval is-${b.state}`);
@@ -162,7 +144,6 @@ export function scriptApprovalCardView(b, { h, button, onAnswer }) {
       ? 'Saving replaces the program your workflows and schedules run with this one.'
       : `It runs on this machine with your access and no sandbox, in ${r.cwd === 'project' ? `the checkout of ${r.projectKey}` : 'an empty scratch folder'}, for up to ${r.timeoutSec || 120} s.`));
   }
-  // Every value that decides what runs, open: a command/code param or meta.command replaces or drives the program.
   for (const v of Array.isArray(c.values) ? c.values : []) {
     const vd = h('details', 'wfc-src');
     vd.open = b.state === 'proposed';
@@ -182,8 +163,6 @@ export function scriptApprovalCardView(b, { h, button, onAnswer }) {
     win.appendChild(h('pre', 'mono', p.sourceWin32));
     el.appendChild(win);
   }
-  // Which exit codes count as clean or blocking, and the saved test cases, change what a check reports: show them too.
-  // A save that removes them (exitCodes null, no cases) says so: an absent section would read as "unchanged".
   const codes = m.exitCodes && typeof m.exitCodes === 'object' ? m.exitCodes : null;
   const codesRemoved = isSave && m.exitCodes === null;
   if (codes || codesRemoved) {

@@ -1,7 +1,3 @@
-// test/api-workflow-defaults.test.mjs — the two endpoints the New-Pipeline
-// accordion's header actions call (newpipeline-ux-design.md §4.4/§4.5):
-//   PATCH  /api/workflows/:id/defaults  -> "Save as workflow defaults"
-//   DELETE /api/config/workflow         -> "Reset"
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -20,7 +16,7 @@ const JSONH = { 'Content-Type': 'application/json' };
 before(async () => {
   homeDir = tmpDir('worca-cc-wfdefapi-');
   projectDir = tmpDir('worca-cc-wfdefproj-');
-  await mkdir(join(projectDir, '.git'), { recursive: true }); // look like a repo
+  await mkdir(join(projectDir, '.git'), { recursive: true });
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
@@ -41,9 +37,6 @@ after(async () => {
 const post = (path, body) => fetch(`${base}${path}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
 const patch = (path, body) => fetch(`${base}${path}`, { method: 'PATCH', headers: JSONH, body: JSON.stringify(body) });
 
-// POST /api/workflows takes ONLY a v2 graph after the break. V2 pins node ids to
-// /^n_[a-z0-9]{1,32}$/, so the old n0/n1 become n_a/n_b, and a node's per-node
-// defaults ARE its `config` block (§4) rather than a `defaults` key inside steps.
 async function makeWorkflow(name) {
   const r = await post('/api/workflows', {
     version: 2, name, domain: 'coding',
@@ -59,10 +52,7 @@ async function makeWorkflow(name) {
   return (await r.json()).workflow.id;
 }
 
-/** A saved graph's per-node block, as GET /api/workflows/:id serves it. */
 const nodeConfig = (tpl, id) => tpl.nodes.find((n) => n.id === id).config;
-
-// ── PATCH /api/workflows/:id/defaults ───────────────────────────────────────
 
 test('PATCH .../defaults stores per-node defaults and echoes the flattened map', async () => {
   const id = await makeWorkflow('Defaults Happy');
@@ -75,13 +65,12 @@ test('PATCH .../defaults stores per-node defaults and echoes the flattened map',
     n_a: { model: 'claude-opus-4-8', effort: 'high', fanOut: true },
     n_b: { fanOut: false },
   });
-  // GET reflects it, so a reload paints the same rows.
   const got = await (await fetch(`${base}/api/workflows/${id}`)).json();
   assert.deepEqual(nodeConfig(got, 'n_a'), { model: 'claude-opus-4-8', effort: 'high', fanOut: true });
 });
 
 test('PATCH .../defaults rejects an unknown model, a bad effort, an effort with no model, a non-object body (400), an unknown id (404) and the built-in default (400)', async () => {
-  const id = await makeWorkflow('Defaults Validation');   // one workflow fixture for every refused body
+  const id = await makeWorkflow('Defaults Validation');
   await checkRows([
     { name: 'PATCH .../defaults rejects an unknown model, a bad effort, and an effort with no model', run: async () => {
       for (const [defaults, re] of [
@@ -93,7 +82,6 @@ test('PATCH .../defaults rejects an unknown model, a bad effort, an effort with 
         assert.equal(r.status, 400, JSON.stringify(defaults));
         assert.match((await r.json()).error, re);
       }
-      // Nothing partial was written.
       const got = await (await fetch(`${base}/api/workflows/${id}`)).json();
       assert.deepEqual(nodeConfig(got, 'n_a'), {}, 'an untouched node keeps an EMPTY config, never a defaults key');
     } },
@@ -106,8 +94,6 @@ test('PATCH .../defaults rejects an unknown model, a bad effort, an effort with 
     } },
   ]);
 });
-
-// ── DELETE /api/config/workflow ─────────────────────────────────────────────
 
 const readConfigApi = async () =>
   (await (await fetch(`${base}/api/config?projectDir=${encodeURIComponent(projectDir)}`)).json()).config;

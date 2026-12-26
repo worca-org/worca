@@ -1,5 +1,3 @@
-// test/ui-group-progress-replay.test.mjs — spec §5.4 (group card plan): a group page shows the card's line of runs; over the recorded replay the group fraction never goes down. (The chat's large run card,
-// which drew the same bars, left in chat flow plan C18: the chat shows a run as one line.)
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -22,7 +20,7 @@ test('§5.4 group replay: the line of runs and the Runs tab follow the replay, a
   let last = { group: -1 };
   let frames = 0;
   for (const [i, f] of REPLAY_FRAMES.entries()) {
-    if (f.status !== 'running') continue;                        // the running frames: the member is the current run
+    if (f.status !== 'running') continue;
     const model = groupModel({ kind: 'chain', title: 'Run tags', members: [done, { ...f, memo }, waiting], memo: gmemo }, { now: NOW });
     row = { kind: 'chain', groupKind: 'chain', groupId: 'g_1', title: 'Run tags', model, count: model.count.text,
       members: model.members.map((m, k) => ({ position: k + 1, title: `Slice ${k + 1}`, href: '#runs', model: m })) };

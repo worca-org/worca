@@ -1,12 +1,10 @@
-// test/artifact-open-under.test.mjs — V9 (G11): an artifact is read from the file the link check passed, never
-// reopened by path. openArtifactUnder opens first (O_NOFOLLOW, O_NONBLOCK), then checks that `<base>/<rel>` has no
-// link anywhere below the base AND that the open file is that same file (dev/ino), so a swap in either order fails.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { openArtifactUnder } from '../src/core/artifacts.mjs';
+import { swappedWhileOpened } from './helpers/folder-flipper.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = { skip: process.platform === 'win32' ? 'symlinks and FIFOs' : false };
@@ -32,4 +30,12 @@ test('a link as the file, or as a folder on the way, never opens', POSIX, async 
 test('a FIFO is refused at once, never a request held open', POSIX, async () => {
   execFileSync('mkfifo', [join(base, 'work', 'pipe.md')]);
   assert.equal(await read('work/pipe.md'), null);
+});
+
+test('a folder that is a link only while its file is opened: the file behind the link is refused', POSIX, async () => {
+  const folder = join(base, 'swapped'); const target = join(root, 'behind-the-link');
+  for (const dir of [folder, target]) mkdirSync(dir);
+  writeFileSync(join(folder, 'plan.md'), 'mine'); writeFileSync(join(target, 'plan.md'), 'outside');
+  assert.deepEqual(await swappedWhileOpened({ folder, target }, () => read('swapped/plan.md')), { result: null, flips: 1 });
+  assert.equal(await read('swapped/plan.md'), 'mine');
 });

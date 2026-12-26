@@ -1,6 +1,3 @@
-// test/cost-aux-booking.test.mjs — _recordCost's aux share + unknown-key fallback, a stopped call's
-// lower bound kept apart, the exec_meta round-trip of step.auxCosts (no migration: it rides the JSON
-// column), and the total of a resumed run.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -20,7 +17,7 @@ after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true, ma
 
 function orchWithSteps() {
   const orch = createOrchestrator({ projectDir: join(tmpdir(), 'worca-aux-cost'), claude: { mock: true } });
-  orch._persist = async () => {};                       // state only; the round-trip test covers the DB
+  orch._persist = async () => {};
   orch.state.steps.push(
     { key: 'x:preflight:1', executionId: 'x:preflight:1', nodeId: 'preflight', costUsd: 0 },
     { key: 'n_impl:1', executionId: 'n_impl:1', nodeId: 'n_impl', costUsd: 0 },
@@ -73,22 +70,18 @@ test('with no step rows at all, the cost says once that it is outside the run to
 test('a stopped call is counted with its lower bound apart — never costUsd or the total', () => {
   const orch = orchWithSteps();
   orch._recordAuxStopped('n_impl:1', 'away', 0.0189);
-  orch._recordAuxStopped('n_impl:1', 'away', null);        // no list price: counted, not priced
-  orch._recordAuxStopped('n_impl:1', 'away', undefined);   // never NaN
+  orch._recordAuxStopped('n_impl:1', 'away', null);
+  orch._recordAuxStopped('n_impl:1', 'away', undefined);
   orch._recordAuxStopped('n_impl:1', 'away', NaN);
   const s = orch.state.steps[1];
   assert.equal(s.costUsd, 0);
   assert.equal(orch.state.totalCostUsd, 0);
   assert.deepEqual(s.auxCosts, { away: { usd: 0, calls: 0, floorUsd: 0.0189, stopped: 4 } });
   const free = orchWithSteps();
-  free._recordAuxStopped('n_impl:1', 'away', 0);           // a {free} model: the floor is a real $0
+  free._recordAuxStopped('n_impl:1', 'away', 0);
   assert.deepEqual(free.state.steps[1].auxCosts, { away: { usd: 0, calls: 0, floorUsd: 0, stopped: 1 } });
 });
 
-// ── exec_meta round-trip (real DB under the temp WORCA_HOME) ──────────────────────────────
-// Writes through the harness's own _persist → writeState and reads back the way resume() does.
-// The preflight bookend carries NO other exec_meta field: it is the hasMeta-gate case
-// (without `|| st.auxCosts != null` its auxCosts would never reach the JSON column).
 test('auxCosts survive _persist → readPipelineForResume, on a meta-less bookend row too; ledger = total', async () => {
   const dir = tmpDir('worca-aux-rt-');
   try {
@@ -97,13 +90,13 @@ test('auxCosts survive _persist → readPipelineForResume, on a meta-less booken
     orch.pipeline = pipeline;
     orch.state.id = pipeline.id;
     orch.state.steps.push(
-      { key: 'x:preflight:1', executionId: 'x:preflight:1', nodeId: 'preflight', costUsd: 0 },   // no other meta
+      { key: 'x:preflight:1', executionId: 'x:preflight:1', nodeId: 'preflight', costUsd: 0 },
       { key: 'n_impl:1', executionId: 'n_impl:1', nodeId: 'n_impl', nodeKey: 'implement', costUsd: 0 },
     );
     orch._recordCost(1.84, 'n_impl:1');
     orch._recordCost(0.0712, 'n_impl:1', { aux: 'away' });
     orch._recordCost(0.0021, 'x:preflight:1', { aux: 'title' });
-    orch._recordCost(0.004, 'gone:3');                    // unknown key → the bookend, ledger keyed to it
+    orch._recordCost(0.004, 'gone:3');
     orch._recordAuxStopped('n_impl:1', 'away', 0.0189);
     await orch._persist();
     const { row, steps } = readPipelineForResume(pipeline.id);
@@ -120,7 +113,6 @@ test('auxCosts survive _persist → readPipelineForResume, on a meta-less booken
   }
 });
 
-// ── resume: the total is rehydrated with the steps (I2 for a resumed run) ──────────────────
 test('a resumed run that books nothing new keeps the total it paused with (I2)', async () => {
   const dir = tmpDir('worca-resume-total-');
   dirs.push(dir);
@@ -178,7 +170,6 @@ test('an Auto workflow round a pause or stop cuts is recorded as stopped, not fi
     'a cut round that was billed is booked, and still says it was cut');
   assert.deepEqual(await cutRound(Object.assign(new Error('no shape'), { name: 'ClassifierError', costUsd: 0.02, usage })), [['finished', 0.02]],
     'a round that ran to its end and failed is not a stopped one');
-  // A pause during the 429 backoff: withRecoveryRetry rethrows the earlier attempt's ClassifierError.
   assert.deepEqual(await cutRound(Object.assign(new Error('rate limited'), { name: 'ClassifierError', costUsd: 0.02, usage }), { abortFirst: true }),
     [['stopped', 0.02]], 'the run\'s pause cut it, whatever error the retry rethrew');
 });

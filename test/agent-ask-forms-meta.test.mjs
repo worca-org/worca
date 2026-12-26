@@ -1,9 +1,3 @@
-// test/agent-ask-forms-meta.test.mjs
-// Spec §3: the sidecar `ask` block rides the EXISTING builtin > user > plugin
-// layering and onDrop diagnostics. normalizeAgentMeta returns a FIXED key set, so
-// `ask` has to be added in BOTH twins (src/shared/graph/agent-meta.mjs and
-// src/core/agent-registry.mjs) or it is silently dropped on the next save.
-// Gate 1 itself is P1's; here we pin the WIRING: survive, drop, report, round-trip.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -16,8 +10,6 @@ const scratch = [];
 function tmp(prefix) { const d = tmpDir(prefix); scratch.push(d); return d; }
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true, maxRetries: 3 }); });
 
-/** A form that passes gate 1: schemas inside the dialect, every field reachable,
- *  a mandatory `example` that validates against `data`. */
 const GOOD_FORM = {
   version: 1,
   title: 'Review mockups',
@@ -31,7 +23,6 @@ const GOOD_FORM = {
   example: { summary: 'Two directions.' },
 };
 
-/** Fails gate 1: `widget: 'hologram'` is in no catalog and carries no fallback. */
 const BAD_FORM = { ...GOOD_FORM, layout: [{ widget: 'hologram', field: 'verdict' }] };
 
 const BASE = {
@@ -103,7 +94,6 @@ test('`surface` rides through untouched — P2 stores it, P3/P4 branch on it (E1
     'the DEFAULT is applied at ask time (prepareFormAsk), not baked into the sidecar');
 });
 
-/** Write one agent layer entry: <key>.md + <key>.meta.json, the shape every write path uses. */
 function writeAgent(dir, key, extra = {}) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `${key}.md`), `# ${key}\n\nYou are the ${key} agent.\n`);
