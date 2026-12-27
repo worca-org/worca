@@ -50,3 +50,23 @@ export function autoAnswerPayload(q) {
     default: return { decision: 'continue' };
   }
 }
+
+export function normalizeClarifyAnswer(payload, questions) {
+  if (payload && typeof payload === 'object' && typeof payload.form === 'string' && payload.values) return [];
+  const arr = Array.isArray(payload?.answers)
+    ? payload.answers
+    : Array.isArray(payload)
+      ? payload
+      : [];
+  const byId = new Map();
+  for (const a of arr) {
+    if (a && a.id != null) byId.set(String(a.id), String(a.choice ?? ''));
+  }
+  return (questions || []).map((q) => ({
+    id: q.id,
+    choice: byId.has(q.id)
+      ? byId.get(q.id)
+      : (q.options && q.options.find((o) => o && o.trim())) || '',
+    ...(byId.has(q.id) ? {} : { defaulted: true }),
+  }));
+}

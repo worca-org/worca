@@ -182,6 +182,7 @@ import * as codeGraph from './run-code-graph.mjs';
 import * as mergeBases from './run-merge-bases.mjs';
 import * as gitSetup from './run-git-setup.mjs';
 import * as runTeardown from './run-teardown.mjs';
+export { normalizeClarifyAnswer } from './run-text.mjs';
 export { WORKTREE_STAGE, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload };
 
 const PERSIST_FAILURE_PAUSE = 3;
@@ -465,25 +466,6 @@ export function scrubErrorRows(snapshot) {
     return { ...rest, status: 'paused' };
   });
   return { ...snapshot, execs };
-}
-
-export function normalizeClarifyAnswer(payload, questions) {
-  if (payload && typeof payload === 'object' && typeof payload.form === 'string' && payload.values) return [];
-  const arr = Array.isArray(payload?.answers)
-    ? payload.answers
-    : Array.isArray(payload)
-      ? payload
-      : [];
-  const byId = new Map();
-  for (const a of arr) {
-    if (a && a.id != null) byId.set(String(a.id), String(a.choice ?? ''));
-  }
-  return (questions || []).map((q) => ({
-    id: q.id,
-    choice: byId.has(q.id)
-      ? byId.get(q.id)
-      : (q.options && q.options.find((o) => o && o.trim())) || '',
-  }));
 }
 
 const HARNESS_GIT_TIMEOUT_MS = 120_000;

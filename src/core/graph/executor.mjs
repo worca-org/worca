@@ -12,6 +12,7 @@ import { writeStepQuestions, writeClarify, appendAuditById } from '../runs/run-r
 import { byActor } from '../identity.mjs';
 import { readAskFile, safeParseJson } from '../protocol.mjs';
 import { prepareFormWithRepair, formAnswerValidator, splitSecretAnswers } from '../ask-forms.mjs';
+import { normalizeClarifyAnswer } from '../run-text.mjs';
 import {
   taskHeader, buildSystemPrompt, resolveAgentBody, mockMarkers, runOpts,
   fanOutDirective, ctxParentModel, ctxFanOut, ctxSubagentModel, ctxSubagentEffort, ctxEndpointRouted, workspaceFanOutDirective, workspaceDiffInstruction,
@@ -643,15 +644,8 @@ export async function runAgentExecution(ctx) {
 }
 
 function normalizeAnswers(payload, questions) {
-  if (payload && typeof payload === 'object' && typeof payload.form === 'string' && payload.values) return [];
-  const arr = Array.isArray(payload?.answers) ? payload.answers : Array.isArray(payload) ? payload : [];
-  const byId = new Map();
-  for (const a of arr) if (a && a.id != null) byId.set(String(a.id), String(a.choice ?? ''));
-  return (questions || []).map((q) => ({
-    id: q.id,
-    question: q.question || '',
-    choice: byId.has(q.id) ? byId.get(q.id) : (q.options && q.options.find((o) => o && o.trim())) || '',
-  }));
+  const asked = new Map(questions.map((q) => [q.id, q.question || '']));
+  return normalizeClarifyAnswer(payload, questions).map((a) => ({ ...a, question: asked.get(a.id) }));
 }
 
 async function prepareClarifierForm({ full, meta, node, ordinal, answersPath, payload, warnings, spawn, sessionId: first = null }) {

@@ -110,6 +110,6 @@ test('normalizeClarifyAnswer NEVER touches a form answer (spec §5)', () => {
   const questions = [{ id: 'q1', question: 'Pick?', options: ['A', 'B'] }];
   assert.deepEqual(normalizeClarifyAnswer({ form: 'f', version: 1, values: { verdict: 'approve' } }, questions), [],
     'the "fill with the first option" fallback is legacy-kind only');
-  assert.deepEqual(normalizeClarifyAnswer({ answers: [] }, questions), [{ id: 'q1', choice: 'A' }],
+  assert.deepEqual(normalizeClarifyAnswer({ answers: [] }, questions), [{ id: 'q1', choice: 'A', defaulted: true }],
     'the legacy fallback is unchanged');
 });

@@ -106,10 +106,32 @@ test('collectRunAnswers: other steps only, answered only, in order, labelled, Aw
   assert.deepEqual(got[0].answers, [{ id: 'q1', question: 'Engine?', choice: 'Postgres' }]);
   assert.equal(got[0].form, null);
   assert.deepEqual(got[4].answers, []);
-  assert.deepEqual(got[4].form, { form: 'f', version: 2, values: { k: '[secret]' } });
+  assert.deepEqual(got[4].form, { form: 'f', version: 2, values: { k: '[secret]' }, title: '' });
   assert.equal(collectRunAnswers([row({ nodeId: 'n_z' })])[0].label, 'planner');
   assert.deepEqual(collectRunAnswers([], {}), []);
   assert.deepEqual(collectRunAnswers(undefined), []);
+});
+
+test('collectRunAnswers: only the latest round of a form or question of one step counts', () => {
+  const form = (over, values) => row({ nodeId: 'n_sys', answers: [], ask: { title: 'Approve the visual system' }, formAnswer: { form: 'approve-system', version: 1, values }, ...over });
+  const got = collectRunAnswers([
+    form({}, { decision: 'changes', notes: 'make the accent red' }),
+    form({ nodeId: 'n_other' }, { decision: 'changes' }),
+    row({ answers: [{ id: 'q1', question: 'Engine?', choice: 'Redis' }, { id: 'q2', question: 'Platform?', choice: 'iOS' }] }),
+    row({}),
+    form({}, { decision: 'approve' }),
+  ], { nodeId: 'n_self' });
+  assert.deepEqual(got.map((e) => [e.nodeId, e.form ? e.form.values.decision : e.answers.map((a) => a.choice)]),
+    [['n_other', 'changes'], ['n_a', ['iOS']], ['n_a', ['Postgres']], ['n_sys', 'approve']]);
+  const block = runAnswersPromptBlock({ runAnswers: got });
+  assert.equal(block.includes('make the accent red'), false);
+  assert.match(block, /Form `approve-system` \(version 1\): Approve the visual system\n/);
+  assert.match(block, /an approval of another step's work does not approve yours/);
+});
+
+test('runAnswersPromptBlock: an answer nobody gave is marked as not settled', () => {
+  const block = runAnswersPromptBlock({ runAnswers: [entry({ answers: [{ id: 'q1', question: 'Engine?', choice: 'Postgres', defaulted: true }] })] });
+  assert.match(block, /\*\*A:\*\* Postgres _\(not answered: the first option was used, so this is not settled\)_$/m);
 });
 
 const entry = (over) => ({ nodeId: 'n_a', label: 'Split', answers: [{ id: 'q1', question: 'Engine?', choice: 'Postgres' }], form: null, auto: false, ...over });

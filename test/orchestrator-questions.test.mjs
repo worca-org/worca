@@ -455,6 +455,22 @@ for (const kind of ['questions', 'form']) {
   });
 }
 
+test('a question left out of the reply reaches later steps marked as not answered', { timeout: 60000 }, async () => {
+  let block = null;
+  const orch = await orchFor(SHARE_SEQ('wf_share_default', false), {
+    tag: 'share-default',
+    producer: async (ctx) => {
+      if (ctx.nodeId === 'n_a' && !ctx.questionsAnswered.length) await writeQuestions(ctx.questionsFile, QUESTION('q1', 'Which storage?'));
+      if (ctx.nodeId === 'n_b') block = runAnswersPromptBlock(ctx);
+      return { outputs: outsOf(ctx), verdict: null, summary: 'x' };
+    },
+  });
+  orch.on('question', (q) => setImmediate(() => orch.answer(q.id, { answers: [] })));
+  const res = await orch.run();
+  assert.equal(res.status, 'done', res.error);
+  assert.match(block, /Which storage\? — \*\*A:\*\* .+ _\(not answered: the first option was used/);
+});
+
 test('a run where nobody asks gives every step an empty runAnswers', { timeout: 60000 }, async () => {
   const lists = [];
   const orch = await orchFor(SHARE_SEQ('wf_share_quiet', true), {

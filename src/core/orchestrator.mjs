@@ -1869,7 +1869,7 @@ export class GraphOrchestrator extends RunHarness {
       this._checkAbort();
       const answers = normalizeClarifyAnswer(payload, questions);
       const byId = new Map(questions.map((q) => [q.id, q]));
-      const enriched = answers.map((a) => ({ id: a.id, question: byId.get(a.id)?.question || '', choice: a.choice }));
+      const enriched = answers.map((a) => ({ id: a.id, question: byId.get(a.id)?.question || '', choice: a.choice, ...(a.defaulted ? { defaulted: true } : {}) }));
       const answerBy = this.answeredBy(`questions-${stepKey}-r${round}`);
       const answerNight = this.nightDecision(`questions-${stepKey}-r${round}`);
       await writeStepQuestions(this.pipeline.id, stepKey, round, {
