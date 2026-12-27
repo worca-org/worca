@@ -12,6 +12,7 @@ import { writeStepQuestions, writeClarify, appendAuditById } from '../runs/run-r
 import { byActor } from '../identity.mjs';
 import { readAskFile, safeParseJson } from '../protocol.mjs';
 import { prepareFormWithRepair, formAnswerValidator, splitSecretAnswers } from '../ask-forms.mjs';
+import { normalizeClarifyAnswer, answerSourceOf } from '../run-text.mjs';
 import {
   taskHeader, buildSystemPrompt, resolveAgentBody, mockMarkers, runOpts,
   fanOutDirective, ctxParentModel, ctxFanOut, ctxSubagentModel, ctxSubagentEffort, ctxEndpointRouted, workspaceFanOutDirective, workspaceDiffInstruction,
@@ -26,6 +27,9 @@ import { roleChecklistOf, genericRoleBrief, roleTargetOf } from '../../shared/gr
 import { requirementConcernBlock } from '../../shared/review/plan-concern.mjs';
 import { criterionIds } from '../../shared/review/coverage.mjs';
 import { runScriptExecution } from './script-runner.mjs';
+import { applyLockdown, lockdownFor } from './agent-lockdown.mjs';
+import { worcaHome } from '../projects.mjs';
+import { cleanText } from '../../shared/graph/assemble.mjs';
 import { BUSY_PROBE_MS, treeBusy, watchSpawns } from '../agent-tree.mjs';
 import { SIDELOAD_REFUSAL_RE as SIDELOAD_REFUSED_RE } from '../skills-registry/host.mjs';
 import { initVerdict } from '../model-guard.mjs';
@@ -315,7 +319,36 @@ function substituteHints(raw, ctx) {
   return hints
     .replace(/\{pipelineDir\}/g, String(ctx.runCtx?.pipelineDir || ctx.pipelineDir || ''))
     .replace(/\{cycle\}/g, String(ctx.ordinal ?? ctx.cycle ?? 1))
-    .replace(/\{diffInstruction\}/g, () => changesInstruction(ctx));
+    .replace(/\{diffInstruction\}/g, () => changesInstruction(ctx))
+    .replace(/\{workflowSteps\}/g, () => workflowStepsText(ctx.workflowSteps, ctx.node?.id));
+}
+
+const INLINE_SCRIPT_KEYS = new Set(['shell', 'js', 'py']);
+
+export function workflowStepsOf(resolved) {
+  const cells = resolved?.nodeCtx || resolved?.nodes || {};
+  return (resolved?.template?.nodes || [])
+    .filter((n) => n && (n.kind === 'agent' || n.kind === 'script'))
+    .map((n) => {
+      const m = (Object.hasOwn(cells, n.id) && cells[n.id]?.meta) || {};
+      return {
+        id: n.id,
+        kind: n.kind,
+        key: n.key || '',
+        name: m.displayName || n.key || n.id,
+        description: typeof m.description === 'string' ? m.description : '',
+        source: n.kind === 'script' && INLINE_SCRIPT_KEYS.has(n.key) ? null : (m.agentPath || m.scriptPath || null),
+      };
+    });
+}
+
+export function workflowStepsText(steps, selfId) {
+  if (!Array.isArray(steps) || !steps.length) return '(the steps of this run\'s workflow are not available; work from the request alone)';
+  return steps.map((s) => {
+    const about = s.description ? `: ${cleanText(s.description, 300)}` : '';
+    const src = s.source ? ` Definition: \`${s.source}\`.` : '';
+    return `- \`${s.id}\` ${s.kind} \`${s.key}\` · ${cleanText(s.name, 80)}${s.id === selfId ? ' (this step)' : ''}${about}${src}`;
+  }).join('\n');
 }
 
 const joinHints = (a, b) => [a, b].map((s) => String(s || '').trim()).filter(Boolean).join('\n\n');
@@ -389,7 +422,7 @@ export function buildAgentPrompt(ctx) {
   const roleBrief = ctx.role ? roleBriefFor(ctx) : '';
   const siblings = ctx.slice && !ctx.role ? siblingsBlock(ctx.slice.siblings, { code: meta.sideEffect === 'code' }) : '';
   const answersBlock = (ports.inputs || []).some((p) => p?.as === 'answers')
-    ? '## Clarifications already answered\n\n' + renderAnswers(ctx.priorAnswers || []) + '\n'
+    ? '## Clarifications already answered\n\n' + renderAnswers(ctx.priorAnswers || [], { markUnanswered: true }) + '\n'
     : '';
 
   return (
@@ -436,6 +469,8 @@ async function readPriorAnswers(ports, bindings = {}) {
 }
 
 export function toolsForMeta(meta) {
+  const lock = lockdownFor(meta?.key);
+  if (lock) return [...lock.tools];
   if (meta?.sideEffect === 'code') return IMPLEMENTER_TOOLS;
   if (meta?.sideEffect === 'memory') return MEMORY_TOOLS;
   return READ_WRITE_TOOLS;
@@ -486,7 +521,7 @@ export function memberInfo(full) {
 }
 
 async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools }) {
-  const opts = runOpts(full, { role, prompt, systemPrompt, allowedTools });
+  const opts = applyLockdown(runOpts(full, { role, prompt, systemPrompt, allowedTools }), full, { worcaHome: lockdownFor(full?.meta?.key) ? worcaHome() : null });
   let sessionId = null;
   let sawInit = false;
   const said = [];
@@ -643,15 +678,8 @@ export async function runAgentExecution(ctx) {
 }
 
 function normalizeAnswers(payload, questions) {
-  if (payload && typeof payload === 'object' && typeof payload.form === 'string' && payload.values) return [];
-  const arr = Array.isArray(payload?.answers) ? payload.answers : Array.isArray(payload) ? payload : [];
-  const byId = new Map();
-  for (const a of arr) if (a && a.id != null) byId.set(String(a.id), String(a.choice ?? ''));
-  return (questions || []).map((q) => ({
-    id: q.id,
-    question: q.question || '',
-    choice: byId.has(q.id) ? byId.get(q.id) : (q.options && q.options.find((o) => o && o.trim())) || '',
-  }));
+  const asked = new Map(questions.map((q) => [q.id, q.question || '']));
+  return normalizeClarifyAnswer(payload, questions).map((a) => ({ ...a, question: asked.get(a.id) }));
 }
 
 async function prepareClarifierForm({ full, meta, node, ordinal, answersPath, payload, warnings, spawn, sessionId: first = null }) {
@@ -719,7 +747,7 @@ export async function runClarifierExecution(ctx) {
         await writeClarify(ctx.pipelineId, { questions: gate.ask });
         const formBy = clarifyAnswerer(ctx, `${CLARIFY_ASK_KIND}-${node.id}-${ordinal}`);
         const formNight = clarifyNightDecision(ctx, `${CLARIFY_ASK_KIND}-${node.id}-${ordinal}`);
-        const answerRow = { kind: 'form', form: gate.ask.form, version: gate.ask.version, values, ...(formBy ? { answeredBy: formBy } : {}), ...(formNight ? { night: formNight } : {}) };
+        const answerRow = { kind: 'form', form: gate.ask.form, version: gate.ask.version, values, ...(formBy ? { answeredBy: formBy } : {}), ...(formNight ? { night: formNight } : {}), ...answerSourceOf(answered) };
         auditClarify(ctx, meta, node, formBy);
         await writeStepQuestions(ctx.pipelineId, ctx.executionId, ordinal, {
           agentKey: node?.key, nodeId: node?.id, answers: answerRow,
@@ -761,7 +789,7 @@ export async function runClarifierExecution(ctx) {
     if (ctx.pipelineId) {
       const by = clarifyAnswerer(ctx, `${CLARIFY_ASK_KIND}-${node.id}-${ordinal}`);
       const night = clarifyNightDecision(ctx, `${CLARIFY_ASK_KIND}-${node.id}-${ordinal}`);
-      const row = { answers, ...(by ? { answeredBy: by } : {}), ...(night ? { night } : {}) };
+      const row = { answers, ...(by ? { answeredBy: by } : {}), ...(night ? { night } : {}), ...answerSourceOf(answerPayload) };
       await writeStepQuestions(ctx.pipelineId, ctx.executionId, ordinal, {
         agentKey: node?.key, nodeId: node?.id, answers: row,
       });

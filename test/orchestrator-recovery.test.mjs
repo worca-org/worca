@@ -788,6 +788,28 @@ test('interactive + ambient address down: the question names the variable, never
   } finally { if (keep === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = keep; }
 }));
 
+test('a codex step with the ambient address down: no address finding, the variable is not named', withNetEnv(async () => {
+  const keep = process.env.ANTHROPIC_BASE_URL;
+  process.env.ANTHROPIC_BASE_URL = 'http://127.0.0.1:9/secret-path';
+  try {
+    const dir = gitDir(); let asked = null;
+    const orch = createOrchestrator({ projectDir: dir, prompt: 'demo', claude: { mock: true, engine: 'codex', allowUnguardedEngine: true },
+      networkClock: fakeNetClock(), networkProbe: async () => false,
+      runners: { producer: async () => { throw NET_ERR(); }, verifier: okVerifier } });
+    const logs = []; orch.on('log', (l) => logs.push(l.text));
+    orch.on('question', (q) => {
+      if (q.kind === 'recovery') { asked = q; setImmediate(() => orch.answer(q.id, { decision: 'pause' })); }
+      else setImmediate(() => orch.answer(q.id, q.kind === 'gate' ? { decision: 'continue' } : { answers: [] }));
+    });
+    const res = await orch.run();
+    assert.equal(res.status, 'paused', res.error);
+    assert.ok(asked, 'a recovery question was asked');
+    assert.equal(asked.recovery.finding, undefined);
+    assert.equal(asked.recovery.network, undefined);
+    assert.ok(!JSON.stringify(asked).includes('ANTHROPIC_BASE_URL') && !logs.some((t) => t.includes('ANTHROPIC_BASE_URL')));
+  } finally { if (keep === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = keep; }
+}));
+
 test('an unclassified step failure starts one shell check, the run does not wait; known failures start none', async () => {
   const run = async (err, extra = {}) => {
     const dir = gitDir(); let started = 0;

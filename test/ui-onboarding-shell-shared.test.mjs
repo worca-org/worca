@@ -21,6 +21,12 @@ const status = (done = [], flags = {}) => ({
 
 const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 const refuse = (error) => Promise.resolve({ ok: false, status: 500, json: async () => ({ error }) });
+const authOf = (setup) => (setup?.finding?.state === 'signin' ? 'signed-out' : setup?.ready ? 'signed-in' : undefined);
+const onboardingAnswer = (ob, url) => {
+  if (!ob.current.claude || !(ob.setupCalls.length > 0 || url.includes('recheck'))) return ob.current;
+  const auth = ob.auth ?? authOf(ob.setup);
+  return auth === undefined ? ob.current : { ...ob.current, claude: { ...ob.current.claude, auth } };
+};
 const server = (ob, { projects = [], level = null, settingsError = null } = {}) => (url, init) => {
   const post = init.method === 'POST';
   if (url.includes('/api/engines/claude/setup')) {
@@ -39,7 +45,7 @@ const server = (ob, { projects = [], level = null, settingsError = null } = {}) 
     }
     ob.gets += 1;
     if (ob.down) return Promise.reject(new TypeError(ob.down));
-    const answer = () => (ob.fail ? refuse(ob.fail) : json(ob.current));
+    const answer = () => (ob.fail ? refuse(ob.fail) : json(onboardingAnswer(ob, url)));
     return ob.hold ? ob.hold.then(answer) : answer();
   }
   if (settingsError && post && url.includes('/api/settings')) return refuse(settingsError);
@@ -50,8 +56,7 @@ const server = (ob, { projects = [], level = null, settingsError = null } = {}) 
 const SETUP_READY = { name: 'claude', bin: 'claude', installed: true, ready: true, reason: null, finding: null, uses: [], shell: null };
 const SETUP_SIGNED_OUT = { ...SETUP_READY, ready: false, finding: { engine: 'claude', state: 'signin', reason: 'signed-out' } };
 const SETUP_MISSING = { ...SETUP_READY, installed: false, ready: false, finding: { engine: 'claude', state: 'missing', reason: 'not-found' } };
-const signedIn = (current) => ({ ...current, claude: { ...current.claude, auth: 'signed-in' } });
-const onboardingOf = (current) => ({ current, posts: [], gets: 0, hold: null, fail: null, down: null, setup: SETUP_READY, setupCalls: [] });
+const onboardingOf = (current) => ({ current, posts: [], gets: 0, hold: null, fail: null, down: null, setup: SETUP_READY, setupCalls: [], auth: null });
 
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: server(onboardingOf(status([], { welcomeSeen: true }))) });
 
@@ -150,7 +155,6 @@ test('Connect Claude Code reads its setup route on open: a page that loaded whil
   const signedOut = status([], { welcomeSeen: true, claude: { bin: 'claude', hint: null, auth: 'signed-out' } });
   const { doc, window, ob } = await boot({ onboarding: signedOut });
   ob.setup = SETUP_READY;
-  ob.current = signedIn(ob.current);
   click(window, doc.querySelector('.gs-pill'));
   await settle();
   click(window, doc.querySelector('.gs-tile[data-step="claude"]'));
@@ -200,7 +204,6 @@ test('Connect Claude Code › Check again: busy while it asks, one POST for two 
   assert.equal(doc.getElementById('engine-setup-state').textContent, 'Not found');
   assert.equal(checked(), 'Checked just now: still not found.');
   ob.setup = SETUP_READY;
-  ob.current = signedIn(ob.current);
   const before = ob.gets;
   click(window, btn);
   await settle();
@@ -212,6 +215,29 @@ test('Connect Claude Code › Check again: busy while it asks, one POST for two 
   click(window, doc.querySelector('.gs-tile[data-step="claude"]'));
   await settle();
   assert.equal(checked(), undefined, 'opened again: no stale "Checked just now" line');
+});
+
+test('Connect Claude Code › Check again shows the answer of its own check, whatever the onboarding answer says', async () => {
+  const { doc, window, ob } = await boot({ onboarding: status([], { welcomeSeen: true, claude: { bin: 'claude', hint: null, auth: 'signed-out' } }) });
+  ob.setup = SETUP_SIGNED_OUT;
+  click(window, doc.querySelector('.gs-pill'));
+  await settle();
+  click(window, doc.querySelector('.gs-tile[data-step="claude"]'));
+  await settle();
+  const state = () => doc.getElementById('engine-setup-state').textContent;
+  const checked = () => doc.querySelector('#engine-setup-status .ob-setup-checked')?.textContent;
+  assert.equal(state(), 'Not signed in');
+  ob.setup = SETUP_READY;
+  ob.auth = 'signed-out';
+  click(window, doc.getElementById('engine-setup-check'));
+  await settle();
+  assert.equal(state(), 'Ready');
+  assert.equal(checked(), 'Checked just now: ready.');
+  ob.setup = SETUP_SIGNED_OUT;
+  ob.auth = 'signed-in';
+  click(window, doc.getElementById('engine-setup-check'));
+  await settle();
+  assert.equal(state(), 'Not signed in');
 });
 
 test('F12: a done Connect a model tile opens the dialog and it says Ready; a Check again with no finding drops the closed-notice key', async () => {

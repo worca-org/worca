@@ -90,6 +90,39 @@ test('a slow file is silent within the limit, group and folder gone', { skip }, 
   rmSync(home, { recursive: true, force: true });
 });
 
+test('an aborted shell file test stops its shell group and removes its folder', { skip }, async () => {
+  const { env, home } = setup("git() { false; }\nsh -c 'echo $$ > \"$HOME/bg.pid\"; exec sleep 47.35' &\nsleep 47.34\n");
+  const before = new Set(readdirSync(tmpdir()).filter((n) => n.startsWith('worca-shell-')));
+  const ctrl = new AbortController();
+  const t0 = Date.now();
+  const pending = testShellFile({ env, timeoutMs: 20000, signal: ctrl.signal });
+  for (let i = 0; i < 100 && !existsSync(join(home, 'bg.pid')); i += 1) await new Promise((res) => setTimeout(res, 50));
+  ctrl.abort();
+  await pending;
+  assert.ok(Date.now() - t0 < 6000);
+  assert.equal(spawnSync('pgrep', ['-f', 'sleep 47.3']).stdout.toString().trim(), '');
+  const pid = Number(readFileSync(join(home, 'bg.pid'), 'utf8'));
+  let alive = true;
+  for (let i = 0; i < 50 && alive; i += 1) {
+    try { process.kill(pid, 0); await new Promise((res) => setTimeout(res, 100)); } catch { alive = false; }
+  }
+  assert.equal(alive, false);
+  assert.deepEqual(readdirSync(tmpdir()).filter((n) => n.startsWith('worca-shell-') && !before.has(n)), []);
+  rmSync(home, { recursive: true, force: true });
+});
+
+test('an already aborted signal starts no shell and makes no folder', { skip }, async () => {
+  const { env, home } = setup('git() { false; }\n');
+  const before = new Set(readdirSync(tmpdir()).filter((n) => n.startsWith('worca-shell-')));
+  let calls = 0;
+  const ctrl = new AbortController();
+  ctrl.abort();
+  assert.equal(await testShellFile({ env, signal: ctrl.signal, spawnImpl: () => { calls++; throw new Error('no'); } }), null);
+  assert.equal(calls, 0);
+  assert.deepEqual(readdirSync(tmpdir()).filter((n) => n.startsWith('worca-shell-') && !before.has(n)), []);
+  rmSync(home, { recursive: true, force: true });
+});
+
 test('argv holds only the fixed scripts; stdio is ignored; single flight', { skip }, async () => {
   const { env } = setup('git() { command git "$@"; }\n');
   const seen = [];

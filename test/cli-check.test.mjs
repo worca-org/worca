@@ -450,3 +450,40 @@ test('a Worca that exits ends its running start test', POSIX, async () => {
   assert.ok(pid > 1, r.stderr);
   try { assert.ok(await deadSoon(pid), `start test ${pid} was killed`); } finally { try { process.kill(pid, 'SIGKILL'); } catch {} }
 });
+
+const crashDetail = async (name, body, env) => {
+  const bin = script(name, body);
+  const f = await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: bin, ...env }) });
+  assert.equal(f.reason, 'other');
+  return f.detail ?? '';
+};
+
+test('a crash line shows a secret env value as its variable name', async () => {
+  const detail = await crashDetail('crash-secret', 'echo "bad $MY_API_TOKEN and $ANTHROPIC_CUSTOM_HEADERS and $WORCA_FOO today" >&2\nexit 3',
+    { MY_API_TOKEN: 'abcdef123', ANTHROPIC_CUSTOM_HEADERS: 'x-k: zzzzzz', WORCA_FOO: 'qwerty9' });
+  for (const name of ['MY_API_TOKEN', 'ANTHROPIC_CUSTOM_HEADERS', 'WORCA_FOO']) assert.ok(detail.includes(name), detail);
+  for (const value of ['abcdef123', 'zzzzzz', 'qwerty9']) assert.ok(!detail.includes(value), 'a value leaked');
+});
+
+test('a value shorter than 6 characters or under another name is kept', async () => {
+  const detail = await crashDetail('crash-kept', 'echo "bad $MY_API_TOKEN and $OTHER_THING today" >&2\nexit 3',
+    { MY_API_TOKEN: 'abc12', OTHER_THING: 'plainvalue' });
+  assert.ok(detail.includes('abc12') && detail.includes('plainvalue'), detail);
+});
+
+test('user:password@ before a host is removed, with and without a scheme', async () => {
+  const withScheme = await crashDetail('crash-userinfo-a', 'echo "refused by ftp://someone:hunter22@files today" >&2\nexit 3');
+  const bare = await crashDetail('crash-userinfo-b', 'echo "refused by someone:hunter22@files today" >&2\nexit 3');
+  for (const d of [withScheme, bare]) assert.ok(!d.includes('hunter22') && !d.includes('someone'), d);
+});
+
+test('the CLI output kept is at most 2,000 characters', async () => {
+  const detail = await crashDetail('crash-cap', 'i=0\nwhile [ $i -lt 2500 ]; do echo; i=$((i+1)); done >&2\necho "boom happened" >&2\nexit 3');
+  assert.ok(!detail.includes('boom happened'), detail);
+});
+
+test('a first line longer than 2,000 characters is cut before redaction', async () => {
+  const detail = await crashDetail('crash-long', 'i=0\nl=""\nwhile [ $i -lt 2100 ]; do l="${l}a"; i=$((i+1)); done\necho "$l $MY_API_TOKEN" >&2\nexit 3',
+    { MY_API_TOKEN: 'abcdef123' });
+  assert.ok(!detail.includes('abcdef123') && !detail.includes('MY_API_TOKEN'), 'the cut line never reaches the value');
+});

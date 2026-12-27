@@ -608,6 +608,51 @@ test('ask-panel-stream: a suggestion replaces the default placeholder; Tab accep
   assert.equal(input.hasAttribute('aria-describedby'), false);
 });
 
+test('ask-panel-stream: a long suggestion grows the input to show every line, saves no draft, and the height follows typing', async () => {
+  const ctx = await finishedTurn();
+  const input = ctx.doc.querySelector('textarea.ask-input');
+  Object.defineProperty(input, 'scrollHeight', { get: () => 24 * Math.ceil((input.value.length || 1) / 40) });
+  let inputEvents = 0;
+  input.addEventListener('input', () => { inputEvents += 1; });
+  const text = 'Are the Vitosha cable car and Aleko lifts running on Sunday, and what time do they open?';
+  suggest(ctx, text);
+  assert.equal(input.placeholder, text);
+  assert.equal(input.value, '');
+  assert.equal(input.style.height, '72px');
+  assert.equal(inputEvents, 0);
+  input.value = 'x';
+  input.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
+  assert.equal(input.style.height, '24px');
+  assert.equal(input.placeholder, 'Ask about any run, agent, or project…');
+});
+
+test('ask-panel-stream: turning the suggestions setting off hides the one on screen and on brings it back', async () => {
+  const ctx = await finishedTurn();
+  const input = ctx.doc.querySelector('textarea.ask-input');
+  Object.defineProperty(input, 'scrollHeight', { get: () => 24 * Math.ceil(((input.value || input.placeholder).length || 1) / 40) });
+  const text = 'Are the Vitosha cable car and Aleko lifts running on Sunday, and what time do they open?';
+  suggest(ctx, text);
+  assert.equal(input.placeholder, text);
+  ctx.panel.setSuggestionsOn(false);
+  assert.equal(input.placeholder, 'Ask about any run, agent, or project…');
+  assert.equal(input.classList.contains('is-suggesting'), false);
+  ctx.panel.setSuggestionsOn(true);
+  assert.equal(input.placeholder, text);
+});
+
+test('sizeInputForPlaceholder: measures the text as the value, then restores an empty value; leaves a typed value alone', async () => {
+  const { sizeInputForPlaceholder } = await import('../ui/public/ask/composer-parts.mjs');
+  const seen = [];
+  const input = { value: '', style: {}, get scrollHeight() { seen.push(this.value); return 48; } };
+  sizeInputForPlaceholder(input, 'long text');
+  assert.equal(input.value, '');
+  assert.deepEqual(seen, ['long text']);
+  assert.equal(input.style.height, '48px');
+  input.value = 'typed';
+  sizeInputForPlaceholder(input, 'long text');
+  assert.equal(input.value, 'typed');
+});
+
 test('ask-panel-stream: typing hides the suggestion for good; Tab without one keeps focus behaviour', async () => {
   const ctx = await finishedTurn();
   const input = ctx.doc.querySelector('textarea.ask-input');
@@ -650,4 +695,52 @@ test('ask-panel-stream: a run question posted as its own card is announced; a fl
   ctx.panel.pushServerFrame({ type: 'ask-message', threadId: TID, message: { id: 'askm_n0000001', threadId: TID, seq: 3, role: 'system', text: 'Run "x" is waiting for your answer (clarify)', blocks: [] } });
   ctx.flush();
   assert.equal(live(), 'run needs an answer', 'the notice of an uncarded run still announces');
+});
+
+test('ask-panel-stream: a stored suggestion comes back after a chat switch, a page reload and a reconnect; never after a later message or a card action, nor after a dismissal in the same chat', async () => {
+  const ASSISTANT = { id: MID, threadId: TID, seq: 2, role: 'assistant', text: 'Shall I plan it?', blocks: [], status: 'done', reason: null, model: 'm', effort: null, usage: null, costUsd: 0, durationMs: 1, createdAt: 't' };
+  const withSuggestion = (over = {}) => {
+    const b = snapBody();
+    b.messages.push({ ...ASSISTANT, suggestion: 'Yes, plan it', ...over });
+    return b;
+  };
+  const DEFAULT = 'Ask about any run, agent, or project…';
+  const input = (ctx) => ctx.doc.querySelector('textarea.ask-input');
+  const ref = { body: withSuggestion() };
+  const ctx = await openWith(ref);
+  assert.equal(input(ctx).placeholder, 'Yes, plan it', 'shown on open');
+  assert.equal(key(ctx.window, input(ctx), 'Tab').defaultPrevented, true);
+  assert.equal(input(ctx).value, 'Yes, plan it');
+  input(ctx).value = '';
+  input(ctx).dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
+
+  const other = await openWith(ref);
+  other.panel.open({ threadId: 'ask_00000002' });
+  await other.tick(); await other.tick(); other.flush();
+  await openChat(other, TID);
+  assert.equal(input(other).placeholder, 'Yes, plan it', 'back from another chat');
+
+  const reload = await openWith({ body: withSuggestion() });
+  assert.equal(input(reload).placeholder, 'Yes, plan it', 'a fresh boot');
+  reload.panel.onHello([]);
+  await reload.tick(); await reload.tick(); reload.flush();
+  assert.equal(input(reload).placeholder, 'Yes, plan it', 'a same-chat resync');
+
+  input(reload).value = 'x';
+  input(reload).dispatchEvent(new reload.window.Event('input', { bubbles: true }));
+  input(reload).value = '';
+  input(reload).dispatchEvent(new reload.window.Event('input', { bubbles: true }));
+  reload.panel.onHello([]);
+  await reload.tick(); await reload.tick(); reload.flush();
+  assert.equal(input(reload).placeholder, DEFAULT, 'a dismissal survives a resync');
+
+  const later = withSuggestion();
+  later.messages.push({ id: 'askm_u0000002', threadId: TID, seq: 3, role: 'user', text: 'ok', blocks: [], status: null, reason: null, model: null, effort: null, usage: null, costUsd: null, durationMs: null, createdAt: 't' });
+  assert.equal(input(await openWith({ body: later })).placeholder, DEFAULT, 'a later row');
+  assert.equal(input(await openWith({ body: withSuggestion({ suggestion: null }) })).placeholder, DEFAULT, 'spent by a card action');
+
+  const live = await openWith({ body: withSuggestion() });
+  live.panel.pushServerFrame({ type: 'ask-message', threadId: TID, message: { ...ASSISTANT, blocks: [{ kind: 'card', id: 'card_00000001', state: 'started' }] } });
+  live.flush();
+  assert.equal(input(live).placeholder, DEFAULT, 'a re-send of the reply');
 });

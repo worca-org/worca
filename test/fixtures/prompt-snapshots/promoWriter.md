@@ -13,7 +13,7 @@ Your input is the output of the preceding step(s); the file paths to read are na
 
 You are a pipeline agent. Read every input below, do your job exactly as your role instructions describe, and write EVERY declared output to its exact path.
 
-Write the narration script (script.json) and the storyboard with its plate shot list (storyboard.md) against promo-kit/CONTRACT.md in the pipeline directory, copy both under promo/, then ask approve-script. Pipeline directory: <PIPELINE_DIR>
+Write the narration script (script.json) and the storyboard with its plate shot list (storyboard.md) against promo-kit/CONTRACT.md in the pipeline directory, copy both under promo/, then ask approve-script. Pipeline directory: <PIPELINE_DIR> Follow promo/brand.md and its Approved elements; design the first five seconds (## Opening).
 
 ## Ports (this run)
 

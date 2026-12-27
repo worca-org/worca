@@ -19,7 +19,7 @@ import { withTryGuardEnv } from '../workflow-tests/try-guard-env.mjs';
 import { withoutProxyLogin } from '../env-proxy.mjs';
 import { testWorkerCap } from '../settings.mjs';
 import { redactTail } from '../ask/redact.mjs';
-import { findingFromSpawnError } from '../cli-check.mjs';
+import { findingFromSpawnError } from '../cli-spawn-finding.mjs';
 
 // Why: Claude Code saves ~/.claude.json while it stops: a SIGKILL inside a save leaves a large temp file behind.
 export const DEFAULT_SIGKILL_GRACE_MS = 5000;

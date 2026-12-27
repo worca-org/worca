@@ -54,10 +54,8 @@ import { effectiveTimeZone } from './schedule-spec.mjs';
 import { scheduleDefaults, chatPrefs } from '../settings.mjs';
 import { ASK_ENGINES } from '../model-env.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
-import { chatLine } from '../../shared/cli-finding.mjs';
-import { cliChecksApply, checkAddress, checkCli, withCommandNames } from '../cli-check.mjs';
-import { remoteModeOf } from '../remote-access.mjs';
-import { shellCheckApplies, testShellFile, shellFinding, shellTestEnv } from '../shell-file-check.mjs';
+import { withCommandNames } from '../cli-check.mjs';
+import { humanErrorText, replyCliChecks, replyStartTest, diagnoseReplyFailure, errorNoticeBlock, lateShellWanted, lateShellNotice } from './reply-failure.mjs';
 import { ENDED_SET } from '../../shared/run-status.mjs';
 import { revalidateWorkflowProposal } from './workflow-deps.mjs';
 import { SURFACES, onSurfaceResult } from './surfaces.mjs';
@@ -73,10 +71,10 @@ import { toolReadsOutside, runReaderIds } from '../../shared/chat-run-start.mjs'
 import { runFromOutside } from './outside-runs.mjs';
 import {
   newAskId, finishMessage, setMessageBlocks, getMessage, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment, listMessages, ASK_ID_RE, claimThreadDir,
-  findCard, updateCardBlock, markReadOutside,
+  findCard, updateCardBlock, markReadOutside, storeSuggestion,
 } from './store.mjs';
 import { budgetStatus, recordAskCostDelta } from '../cost-budget.mjs';
-import { generateSuggestion, suggestionModel, claimSuggestion, releaseSuggestion, cancelSuggestion, SUGGESTION_TIMEOUT_MS } from './suggest.mjs';
+import { deliverSuggestion, generateSuggestion, suggestionDropLine, suggestionModel, claimSuggestion, releaseSuggestion, cancelSuggestion, SUGGESTION_TIMEOUT_MS } from './suggest.mjs';
 import { setPendingCardComments, clearPendingCardComments } from '../diff-comments.mjs';
 import { recordClaudeLimit } from '../usage-limits.mjs';
 
@@ -136,22 +134,9 @@ const MCP_UNAVAILABLE = Object.freeze({
 
 const SKILLS_REFUSED_NOTICE = 'skills from sets not loaded (Claude Code refuses --plugin-dir here)';
 const SKILLS_MOUNT_FAILED_NOTICE = 'skills from sets not loaded (they could not be copied for this turn)';
-const URL_TOKEN_RE = /[a-z][\w+.-]*:\/\/\S+/gi;
-const PATH_TOKEN_RE = /(?:[A-Za-z]:)?(?:[\\/][\w.@~-]+)*[\\/]([\w.@-]+)/g;
 const MESSAGE_FOLDER_RE = /^askm_[0-9a-f]{8}$/;
 
-export function humanErrorText(errorClass) {
-  switch (errorClass) {
-    case 'model': return "This model isn't available in your environment. Claude Code couldn't use it. Try another model, or add your custom model under Models › Catalogue (Expert mode).";
-    case 'auth': return 'Authentication failed; check the credentials behind this model.';
-    case 'usage_limit': return 'A usage limit was reached; wait for it to reset.';
-    case 'rate_limit': return 'The endpoint is rate-limiting; try again shortly.';
-    case 'quota': return 'A quota/billing problem was reported; check the account behind this model.';
-    case 'network': return 'The endpoint was unreachable; check your connection and retry.';
-    case 'cli': return "The CLI can't run.";
-    default: return null;
-  }
-}
+export { humanErrorText };
 
 class AskTurn extends EventEmitter {
   constructor({
@@ -250,7 +235,7 @@ class AskTurn extends EventEmitter {
       removeSkillMount: deps.removeSkillMount ?? ((base) => removeFolderTree(join((deps.worcaHome ?? worcaHome)(), 'ask'), base)),
       store: {
         finishMessage, setMessageBlocks, getMessage, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment,
-        findCard, updateCardBlock,
+        findCard, updateCardBlock, storeSuggestion,
         ...(deps.store || {}),
       },
       claudeAuthState: deps.claudeAuthState ?? proposalClaudeAuth,
@@ -290,6 +275,7 @@ class AskTurn extends EventEmitter {
       resolveMentions: deps.resolveMentions ?? null,
       generateTitle: deps.generateTitle ?? generateTitle,
       generateSuggestion: deps.generateSuggestion ?? generateSuggestion,
+      logSuggestionDrop: deps.logSuggestionDrop ?? ((t, r) => console.warn(suggestionDropLine(t, r))),
       summariseCommand: deps.summariseCommand ?? null,
       suggestionModel: deps.suggestionModel ?? suggestionModel,
       suggestionsEnabled: deps.suggestionsEnabled ?? (() => chatPrefs().suggestions !== false),
@@ -345,6 +331,7 @@ class AskTurn extends EventEmitter {
     this.titlePromise = Promise.resolve();
     this._titleKicked = false;
     this._completed = false;
+    this._ending = false;
     this._sealed = false;
     this._readOutside = false;
     this._startTries = 0;
@@ -393,7 +380,7 @@ class AskTurn extends EventEmitter {
     if (r && r.ok) {
       let start = {};
       if (childOk === true && typeof d.startVerdict === 'function' && typeof d.autoStart === 'function'
-        && !this._completed && !this.abort.signal.aborted) {
+        && !this._completed && !this._ending && !this.abort.signal.aborted) {
         let v = null;
         try { v = d.startVerdict({ card: r.card, input: raw, readOutside: this._readOutside, tries: this._startTries }); } catch { v = null; }
         if (v && v.start === 'now') { startNow = true; this._startTries += 1; start = { starting: true }; }
@@ -815,23 +802,6 @@ class AskTurn extends EventEmitter {
     this._persistBlocks();
   }
 
-  _lateShellNotice() {
-    const d = this.deps;
-    const id = this.assistantMessageId;
-    Promise.resolve()
-      .then(() => (d.shellFileTest ?? testShellFile)({ env: shellTestEnv() }))
-      .then((result) => {
-        const finding = shellFinding(result);
-        if (!finding) return;
-        const stored = d.store.getMessage(id);
-        if (!stored) return;
-        const text = chatLine(finding);
-        const message = d.store.setMessageBlocks(id, [...(Array.isArray(stored.blocks) ? stored.blocks : []), { kind: 'notice', text, finding }]);
-        if (message) d.onOutOfTurn({ type: 'ask-message', message });
-      })
-      .catch(() => {});
-  }
-
   async _mcpClosingNotices(kind, message) {
     if (this.mcp && kind === 'error') {
       const text = [message, this.reducer.snapshot().cliErrorText].filter((t) => typeof t === 'string').map((t) => t.slice(0, 4096)).join(' ');
@@ -863,19 +833,9 @@ class AskTurn extends EventEmitter {
       if (b && b.kind === 'card' && b.state === 'building') this.reducer.updateBlock(b.id, { state: 'failed', error: 'the reply ended before the proposal was ready' });
     }
     if (kind === 'error' && errorClass) {
-      const cli = withCommandNames(this.reducer.snapshot().cliErrorText);
-      const extra = cli && message && !String(message).includes(cli) ? cli : null;
-      const joined = [message, extra].filter((s) => s && String(s).trim()).join('\n');
-      const unlinked = cliFinding?.reason === 'address' ? joined.replace(URL_TOKEN_RE, 'ANTHROPIC_BASE_URL') : joined;
-      const detail = cliFinding ? unlinked.replace(PATH_TOKEN_RE, (_m, name) => name) : joined;
-      const setup = cliFinding ? (cliFinding.state === 'missing' || cliFinding.state === 'signin') : !!notInstalled;
-      this.reducer.addBlock({
-        kind: 'notice',
-        text: cliFinding ? chatLine(cliFinding) : notInstalled || humanErrorText(errorClass),
-        ...(setup && (cliFinding || notInstalled) ? { claudeSetup: true, setupEngine: cliFinding?.engine || this.engine } : {}),
-        errorClass,
-        detail: detail ? clean(detail).slice(-ERROR_DETAIL_MAX) : null,
-      });
+      this.reducer.addBlock(errorNoticeBlock({
+        message, cliErrorText: this.reducer.snapshot().cliErrorText, errorClass, cliFinding, notInstalled, engine: this.engine, clean, max: ERROR_DETAIL_MAX,
+      }));
     }
     this._sealed = true;
     const summary = this.reducer.finish();
@@ -918,8 +878,9 @@ class AskTurn extends EventEmitter {
         ...(code ? { code } : signedOut ? { code: CLAUDE_SIGNED_OUT_CODE } : {}),
       });
       this._emit('error', { message: message ? clean(message) : 'unknown error' });
-      if (shellCheck && !errorClass && !cliFinding && !notInstalled && !signedOut && code !== CLAUDE_SIGNED_OUT_CODE && !this.timedOut
-        && this.engine === 'claude' && !this.mock && (d.shellFileTest || (this.relay ? shellCheckApplies() : cliChecksApply({ remoteMode: remoteModeOf() })))) this._lateShellNotice();
+      if (lateShellWanted({ shellCheck, errorClass, cliFinding, notInstalled, signedOut, code, timedOut: this.timedOut, engine: this.engine, mock: this.mock, relay: this.relay, injected: d.shellFileTest })) {
+        lateShellNotice({ messageId: this.assistantMessageId, store: d.store, onOutOfTurn: d.onOutOfTurn, shellFileTest: d.shellFileTest });
+      }
     } else {
       this._frame({
         type: 'ask-done', text: summary.text, blocks: summary.blocks, usage: summary.usage,
@@ -1155,8 +1116,9 @@ class AskTurn extends EventEmitter {
         if (this._trippedMessage()) return await this._complete({ kind: 'error', message: this._trippedMessage() });
         const s = this.reducer.snapshot();
         if (/max_turns|max_budget/.test(s.resultSubtype ?? '')) this._limitNotice(s.reason, limitsNow);
-        if (this.engine === 'claude' && !s.sawInit && !s.sawAssistant && !s.sawResult && !s.reason && this._cliChecks()) {
-          const noAnswer = await this._startTest();
+        if (this.engine === 'claude' && !s.sawInit && !s.sawAssistant && !s.sawResult && !s.reason && replyCliChecks({ mock: this.mock, relay: this.relay, injected: this.deps.cliCheck })) {
+          this._ending = true;
+          const noAnswer = await replyStartTest(this.engine, this.deps.cliCheck);
           if (this.abort.signal.aborted && !this.timedOut) return await this._complete({ kind: 'done', status: 'stopped', reason: 'user' });
           if (noAnswer) return await this._complete({ kind: 'error', message: null, errorClass: 'cli', cliFinding: noAnswer, signedOut: false });
         }
@@ -1197,37 +1159,13 @@ class AskTurn extends EventEmitter {
         if (isRetry) {
           try { d.store.updateThread(this.threadId, { sessionId: null }); } catch {}
         }
-        const cli = err?.errorClass === 'cli' && err.cliFinding ? err.cliFinding : null;
-        const addr = !cli && err?.errorClass === 'network' && this.engine === 'claude' && !this.mock && (d.checkAddress || cliChecksApply())
-          ? await (d.checkAddress ?? checkAddress)(this.model) : null;
-        const notInstalled = (err && typeof err.notInstalled === 'string' && err.notInstalled) || null;
-        let signedOut;
-        let found = null;
-        if (!cli && !addr && !err?.errorClass && !notInstalled && !this.timedOut && this._cliChecks()) {
-          signedOut = this.engine === 'claude' ? await d.failedBecauseSignedOut({ message: err?.message || String(err), model: this.model }).catch(() => false) : false;
-          if (!signedOut) found = await this._startTest();
-          if (this.abort.signal.aborted && !this.timedOut) return await this._complete({ kind: 'done', status: 'stopped', reason: 'user' });
-        }
-        return await this._complete({
-          kind: 'error',
-          message: err?.message || String(err),
-          errorClass: found ? 'cli' : (err?.errorClass ?? undefined),
-          notInstalled,
-          cliFinding: cli ?? addr ?? found,
-          shellCheck: true,
-          signedOut,
-        });
+        this._ending = true;
+        const diagnosis = await diagnoseReplyFailure({ err, engine: this.engine, model: this.model, mock: this.mock, relay: this.relay, timedOut: this.timedOut, deps: d });
+        if (diagnosis.probed && this.abort.signal.aborted && !this.timedOut) return await this._complete({ kind: 'done', status: 'stopped', reason: 'user' });
+        return await this._complete({ kind: 'error', message: err?.message || String(err), ...diagnosis, shellCheck: true });
       }
     }
     return { status: this.status };
-  }
-
-  _cliChecks() {
-    return !this.mock && (!!this.deps.cliCheck || (this.relay ? shellCheckApplies() : cliChecksApply({ remoteMode: remoteModeOf() })));
-  }
-
-  _startTest() {
-    return (this.deps.cliCheck ?? checkCli)(this.engine, { force: true }).catch(() => null);
   }
 
   _kickoffTitle() {
@@ -1299,12 +1237,9 @@ class AskTurn extends EventEmitter {
             });
           } catch {}
         },
-        onError: (err) => console.warn(`[worca-ask] thread ${this.threadId}: suggestion failed (model ${model}): ${err?.message || err}; the default placeholder stays`),
+        onDrop: (r) => d.logSuggestionDrop(this.threadId, r),
       }))
-      .then((text) => {
-        if (!text || ctl.signal.aborted) return;
-        try { d.onOutOfTurn({ type: 'ask-suggestion', messageId: this.assistantMessageId, text }); } catch {}
-      })
+      .then((text) => { if (text && !ctl.signal.aborted) deliverSuggestion(d, this.threadId, this.assistantMessageId, text); })
       .catch(() => {})
       .finally(() => { try { d.releaseSuggestion(this.threadId, ctl); } catch {} aux.done(); });
   }

@@ -15,10 +15,18 @@ cannot start; it pauses with the cause and fix, and a fix that needs a restart d
 A configured path is shown as the command name in chat errors and paused runs. An earlier answer is shown at once while a
 new check runs, and opening the Claude dialog checks the sign-in again.
 
+When the model list could not be read as the page opened, the next look asks again instead of showing no state for a
+minute, and after Check again the Claude dialog shows that check's answer.
+
 A run or chat that fails for no known reason now also checks, in the background, whether your `~/.zshrc` or `~/.bashrc`
 replaces `git`, `node`, `npm` or `gh` with a function that fails inside Claude Code, and says so. A network wait names
 `ANTHROPIC_BASE_URL` (also when it is set in `~/.claude/settings.json`) instead of the host. `worca "<task>"` and
 `worca resume` print `worca: warning:` on stderr when a CLI cannot start.
+
+A failed chat reply never starts a proposed run. Each CLI names its own sign-in command, and only Claude Code says
+`/login`. The setup dialog says "installed" when the sign-in is not confirmed, and shows why. The recovery card says
+until when Worca retries by itself. Ctrl+C or SIGTERM during the shell file test leaves no shell and no folder behind.
+An error line shows the name of a secret variable, never its value.
 
 One slow CLI no longer slows the page, and only the CLIs in use are started. Check again tests its own CLI. Nothing is
 checked on a shared install. Claude's own address is not reported as custom. Tests end with Worca, a sandbox start error

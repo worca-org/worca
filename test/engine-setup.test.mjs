@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
-import { ENGINE_SETUP, MODELS_DOCS, engineSetup, engineSetupDocs } from '../src/shared/engine-setup.mjs';
+import { ENGINE_SETUP, MODELS_DOCS, engineSetup, engineSetupDocs, signInCommand } from '../src/shared/engine-setup.mjs';
 import { CHAT_ENGINE_NAMES } from '../src/shared/engine-switch.mjs';
 import { ENGINE_CLIS } from '../src/core/engines/cli-specs.mjs';
 import { chatDescriptor } from '../src/core/engines/chat.mjs';
@@ -285,4 +285,30 @@ test('withSignInAnswer: signed-out makes a Sign in finding, signed-in clears one
   ]) assert.equal(withSignInAnswer(status, out), status);
   for (const o of [{ claude: { auth: null } }, { claude: { auth: 'unknown' } }, null, undefined]) assert.equal(withSignInAnswer(ready, o), ready);
   assert.equal(withSignInAnswer(null, out), null);
+});
+
+test('signInCommand reads the setup entry, then the CLI-only list', () => {
+  assert.equal(signInCommand('codex'), 'codex login');
+  assert.equal(signInCommand('claude'), 'claude');
+  assert.equal(signInCommand('cursor'), 'cursor-agent login');
+  assert.equal(signInCommand('gemini'), 'agy login');
+  assert.equal(signInCommand('nope'), null);
+  assert.equal(signInCommand(undefined), null);
+});
+
+test('a ready status with a reason says is installed and shows the reason as the first note', () => {
+  const m = setupDialogModel('opencode', ready({ bin: 'opencode', uses: ['OPENCODE_X'], reason: "no provider credentials in the agent's environment." }));
+  assert.equal(m.readyLine, '`opencode` is installed.');
+  assert.equal(m.notes[0], "No provider credentials in the agent's environment.");
+  assert.equal(m.notes[1], 'Uses `OPENCODE_X`.');
+});
+
+test('a ready status whose sign-in could not be checked says is installed', () => {
+  const m = setupDialogModel('codex', ready({ bin: 'codex', reason: 'could not check the sign-in' }));
+  assert.equal(m.readyLine, '`codex` is installed.');
+  assert.deepEqual(m.notes, ['Could not check the sign-in.']);
+});
+
+test('no readiness row says is installed', () => {
+  assert.equal(setupDialogModel('codex', ready({ bin: 'codex', ready: null })).readyLine, '`codex` is installed.');
 });

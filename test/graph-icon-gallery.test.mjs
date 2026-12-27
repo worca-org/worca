@@ -30,7 +30,7 @@ test('buildGallery: every built-in icon is a tile, the shared deck icon once, id
   const builtin = g.filter((e) => e.kind === 'builtin');
   const distinct = new Set(agents.map((a) => a.icon).filter(Boolean));
   assert.equal(builtin.length, distinct.size);
-  assert.equal(builtin.length, 35);
+  assert.equal(builtin.length, 37);
   for (const icon of distinct) assert.equal(builtin.filter((e) => e.svg === icon).length, 1);
   const deck = agents.find((a) => a.key === 'deckClarify');
   assert.equal(builtin.filter((e) => e.svg === deck.icon).length, 1);

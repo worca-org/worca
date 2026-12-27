@@ -35,6 +35,10 @@ export function clipMiddle(text, n) {
   return redactHead(s, head) + '…' + redactTail(s, n - 1 - head);
 }
 
+const ANSWER_SOURCE = Symbol('answer source');
+export const answersFrom = (source, payload) => Object.defineProperty({ ...payload }, ANSWER_SOURCE, { value: source });
+export const answerSourceOf = (payload) => (payload?.[ANSWER_SOURCE] ? { source: payload[ANSWER_SOURCE] } : {});
+
 export function autoChoice(q) {
   const opts = (q && Array.isArray(q.options) ? q.options : []).filter((o) => typeof o === 'string' && o.trim());
   if (typeof q?.recommended === 'string' && opts.includes(q.recommended)) return q.recommended;
@@ -49,4 +53,24 @@ export function autoAnswerPayload(q) {
     case 'workflow': return { decision: 'accept', name: q.workflow?.name, nodes: {} };
     default: return { decision: 'continue' };
   }
+}
+
+export function normalizeClarifyAnswer(payload, questions) {
+  if (payload && typeof payload === 'object' && typeof payload.form === 'string' && payload.values) return [];
+  const arr = Array.isArray(payload?.answers)
+    ? payload.answers
+    : Array.isArray(payload)
+      ? payload
+      : [];
+  const byId = new Map();
+  for (const a of arr) {
+    if (a && a.id != null) byId.set(String(a.id), String(a.choice ?? ''));
+  }
+  return (questions || []).map((q) => ({
+    id: q.id,
+    choice: byId.has(q.id)
+      ? byId.get(q.id)
+      : (q.options && q.options.find((o) => o && o.trim())) || '',
+    ...(byId.has(q.id) ? {} : { defaulted: true }),
+  }));
 }

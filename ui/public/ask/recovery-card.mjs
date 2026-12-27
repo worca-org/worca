@@ -8,8 +8,8 @@ export function recoveryTitle(who = '', recovery = null) {
   return who ? `${who} failed` : 'A step failed';
 }
 
-function appendFindingBody(doc, panel, rec) {
-  const t = recoveryText(rec.finding, { waiting: !!rec.network });
+function appendFindingBody(doc, panel, rec, now) {
+  const t = recoveryText(rec.finding, { until: rec.network?.until ?? null, now: now() });
   const box = doc.createElement('div');
   box.className = 'finding-text recovery-finding';
   const line = (cls, text) => box.appendChild(appendInline(doc, doc.createElement('p'), text)).classList.add(cls);
@@ -47,7 +47,7 @@ export function renderRecoveryCard(panel, pq, deps) {
   const { doc } = deps;
   const rec = pq.recovery || {};
   panel.appendChild(cardHead(doc, rec.finding ? recoveryTitle('', rec) : deps.title, deps.chip));
-  if (rec.finding) appendFindingBody(doc, panel, rec);
+  if (rec.finding) appendFindingBody(doc, panel, rec, deps.now ?? Date.now);
   else appendRecoveryBody(doc, panel, rec);
   const giveUp = (Array.isArray(rec.options) && rec.options.find((o) => o && o.id !== 'retry')) || { id: 'pause' };
   const abort = giveUp.id === 'abort';

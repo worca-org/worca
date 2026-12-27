@@ -412,3 +412,41 @@ test('a reply that ends in an error while the proposal is checked stores a plain
   const [card] = cards(s);
   assert.deepEqual([card.state, card.starting, card.held], ['proposed', undefined, undefined]);
 });
+
+const failingReplyRig = async ({ throwing, extra, silent = false }) => {
+  const s = seed();
+  const r = rig(s);
+  let release;
+  const gate = new Promise((res) => { release = res; });
+  const turn = makeTurn(s, r, async ({ onEvent }) => {
+    if (!silent) propose(onEvent);
+    setTimeout(release, 5);
+    if (throwing) throw throwing;
+    return { text: '', exitCode: 0 };
+  }, { validateProposal: async (input) => { await gate; return { ok: true, card: { ...CARD, brief: input.brief } }; }, shellFileTest: async () => null, ...extra });
+  const out = await turn.run();
+  await settle();
+  return { s, r, out };
+};
+const slow = (value) => () => new Promise((res) => setTimeout(() => res(value), 40));
+
+test('a reply that ends in an error while the start test runs longer than the proposal check starts nothing', async () => {
+  const { s, r } = await failingReplyRig({ throwing: new Error('the CLI crashed'), extra: { cliCheck: slow(null) } });
+  assert.equal(r.started.length, 0);
+  const [card] = cards(s);
+  assert.deepEqual([card.state, card.starting], ['proposed', undefined]);
+});
+
+test('a reply that ends in an error while the address check runs longer than the proposal check starts nothing', async () => {
+  const err = Object.assign(new Error('fetch failed'), { errorClass: 'network' });
+  const { s, r } = await failingReplyRig({ throwing: err, extra: { checkAddress: slow(null), cliCheck: slow(null) } });
+  assert.equal(r.started.length, 0);
+  const [card] = cards(s);
+  assert.deepEqual([card.state, card.starting], ['proposed', undefined]);
+});
+
+test('a reply that ends with no answer while the start test runs starts nothing', async () => {
+  const { s, r } = await failingReplyRig({ silent: true, extra: { cliCheck: slow(null) } });
+  assert.equal(r.started.length, 0);
+  assert.equal(cards(s).length, 0);
+});
