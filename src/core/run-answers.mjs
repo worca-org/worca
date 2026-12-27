@@ -2,23 +2,26 @@ import { NIGHT_ACTOR } from './night/config.mjs';
 import { readStepQuestions } from './runs/run-record.mjs';
 import { renderAnswers } from './phases.mjs';
 
-const NOT_ANSWERED = ' _(not answered: the first option was used, so this is not settled)_';
+const EARLIER_ROUND = ' _(an earlier round of this form: what it asks for still stands, unless the later answer says otherwise)_';
 
-function latestOnly(entries) {
+function markEarlierRounds(entries) {
   const seen = new Set();
   const first = (...parts) => {
     const key = JSON.stringify(parts);
     return !seen.has(key) && !!seen.add(key);
   };
   return entries.reverse().flatMap((e) => {
-    if (e.form) return first(e.nodeId, 'form', e.form.form) ? [e] : [];
+    if (e.form) {
+      const latest = first(e.nodeId, 'form', e.form.form);
+      return first(e.nodeId, 'values', e.form.form, e.form.values) ? [latest ? e : { ...e, earlier: true }] : [];
+    }
     const answers = e.answers.filter((a) => first(e.nodeId, 'question', String(a.question || a.id || '').trim()));
     return answers.length ? [{ ...e, answers }] : [];
   }).reverse();
 }
 
 export function collectRunAnswers(rows, { nodeId, labelOf } = {}) {
-  return latestOnly((rows || [])
+  return markEarlierRounds((rows || [])
     .filter((r) => r.nodeId !== nodeId && (r.answers?.length || r.formAnswer))
     .map((r) => ({
       nodeId: r.nodeId || '',
@@ -41,6 +44,7 @@ export function runAnswersPromptBlock(ctx) {
   if (!entries.length) return '';
   return '\n\n## Answered at other steps of this run — DO NOT ask these again\n\n'
     + 'These are settled, unless one is marked as not answered. Build on them; do not ask them again, not even in other words. '
+    + 'Where two of them disagree, the one further down is later and counts, also when it is a note in a form. '
     + 'A form settles only what it was shown for: an approval of another step\'s work does not approve yours, so still ask for your own.\n' + renderRunAnswers(entries);
 }
 
@@ -53,9 +57,9 @@ export function renderRunAnswers(entries) {
     const mark = e.auto ? ' _(chosen automatically by Away mode)_' : '';
     if (e.form) {
       const { form, version, values, title } = e.form;
-      out += `Form \`${form}\` (version ${version})${title ? `: ${title}` : ''}${mark}\n\`\`\`json\n${JSON.stringify(values, null, 2)}\n\`\`\`\n`;
+      out += `Form \`${form}\` (version ${version})${title ? `: ${title}` : ''}${mark}${e.earlier ? EARLIER_ROUND : ''}\n\`\`\`json\n${JSON.stringify(values, null, 2)}\n\`\`\`\n`;
     } else {
-      out += e.answers.map((a) => renderAnswers([a]).trimEnd() + (a.defaulted ? NOT_ANSWERED : mark) + '\n').join('');
+      out += e.answers.map((a) => renderAnswers([a], { markUnanswered: true }).trimEnd() + (a.defaulted ? '' : mark) + '\n').join('');
     }
   }
   return out;

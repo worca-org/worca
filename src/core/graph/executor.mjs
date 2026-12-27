@@ -390,7 +390,7 @@ export function buildAgentPrompt(ctx) {
   const roleBrief = ctx.role ? roleBriefFor(ctx) : '';
   const siblings = ctx.slice && !ctx.role ? siblingsBlock(ctx.slice.siblings, { code: meta.sideEffect === 'code' }) : '';
   const answersBlock = (ports.inputs || []).some((p) => p?.as === 'answers')
-    ? '## Clarifications already answered\n\n' + renderAnswers(ctx.priorAnswers || []) + '\n'
+    ? '## Clarifications already answered\n\n' + renderAnswers(ctx.priorAnswers || [], { markUnanswered: true }) + '\n'
     : '';
 
   return (

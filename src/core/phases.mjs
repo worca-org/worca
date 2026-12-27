@@ -957,15 +957,15 @@ function joinPipeline(pipelineDir, name) {
   return join(String(pipelineDir || '').replace(/[\\/]+$/, ''), name);
 }
 
-export function renderAnswers(answers) {
+const NOT_ANSWERED = ' _(not answered: the first option was used, so this is not settled)_';
+
+export function renderAnswers(answers, { markUnanswered = false } = {}) {
   if (!Array.isArray(answers) || answers.length === 0) {
     return '_No clarifying questions were asked._\n';
   }
-  return (
-    answers
-      .map((a) => `- **Q:** ${String(a.question || '').trim()} — **A:** ${String(a.choice || '').trim()}`)
-      .join('\n') + '\n'
-  );
+  return answers
+    .map((a) => `- **Q:** ${String(a.question || '').trim()} — **A:** ${String(a.choice || '').trim()}${markUnanswered && a.defaulted ? NOT_ANSWERED : ''}\n`)
+    .join('');
 }
 
 export function renderAttachmentsBlock(extras = []) {

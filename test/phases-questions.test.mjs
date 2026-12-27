@@ -112,7 +112,7 @@ test('collectRunAnswers: other steps only, answered only, in order, labelled, Aw
   assert.deepEqual(collectRunAnswers(undefined), []);
 });
 
-test('collectRunAnswers: only the latest round of a form or question of one step counts', () => {
+test('collectRunAnswers: an earlier round of a form is kept and marked, a question keeps only its latest answer', () => {
   const form = (over, values) => row({ nodeId: 'n_sys', answers: [], ask: { title: 'Approve the visual system' }, formAnswer: { form: 'approve-system', version: 1, values }, ...over });
   const got = collectRunAnswers([
     form({}, { decision: 'changes', notes: 'make the accent red' }),
@@ -120,12 +120,14 @@ test('collectRunAnswers: only the latest round of a form or question of one step
     row({ answers: [{ id: 'q1', question: 'Engine?', choice: 'Redis' }, { id: 'q2', question: 'Platform?', choice: 'iOS' }] }),
     row({}),
     form({}, { decision: 'approve' }),
+    form({}, { decision: 'approve' }),
   ], { nodeId: 'n_self' });
-  assert.deepEqual(got.map((e) => [e.nodeId, e.form ? e.form.values.decision : e.answers.map((a) => a.choice)]),
-    [['n_other', 'changes'], ['n_a', ['iOS']], ['n_a', ['Postgres']], ['n_sys', 'approve']]);
+  assert.deepEqual(got.map((e) => [e.nodeId, e.form ? e.form.values.decision : e.answers.map((a) => a.choice), !!e.earlier]),
+    [['n_sys', 'changes', true], ['n_other', 'changes', false], ['n_a', ['iOS'], false], ['n_a', ['Postgres'], false], ['n_sys', 'approve', false]]);
   const block = runAnswersPromptBlock({ runAnswers: got });
-  assert.equal(block.includes('make the accent red'), false);
-  assert.match(block, /Form `approve-system` \(version 1\): Approve the visual system\n/);
+  assert.match(block, /Approve the visual system _\(an earlier round of this form: [^)]+\)_\n```json\n\{\n  "decision": "changes",\n  "notes": "make the accent red"/);
+  assert.match(block, /Form `approve-system` \(version 1\): Approve the visual system\n```json\n\{\n  "decision": "approve"/);
+  assert.match(block, /Where two of them disagree, the one further down is later and counts, also when it is a note in a form/);
   assert.match(block, /an approval of another step's work does not approve yours/);
 });
 
