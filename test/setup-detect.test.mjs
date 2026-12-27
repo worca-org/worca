@@ -301,3 +301,14 @@ test('GET /api/setup/team answers { file, homes, savedKeys }; ?homes=1 answers {
   assert.ok(Array.isArray(draft.warnings));
   assert.doesNotMatch(draft.text, /networkProxy|providers|apiKey|token/i);
 });
+
+test('the engines facts keep finding, and carry no key when it is null', async () => {
+  const finding = { engine: 'codex', state: 'missing', reason: 'not-found' };
+  const { checks } = await detectSetup({ probes: { ...mockProbes, engines: fast([
+    { name: 'claude', label: 'Claude Code', ready: true, reason: null },
+    { name: 'codex', label: 'Codex', ready: false, reason: 'x', cause: 'missing', finding },
+  ]) } });
+  const [ready, missing] = checks.find((c) => c.id === 'harnesses').facts.engines;
+  assert.deepEqual(missing.finding, finding);
+  assert.ok(!('finding' in ready));
+});

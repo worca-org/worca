@@ -6,6 +6,7 @@ import { isMockEnv } from './model-env.mjs';
 import { detectDeployment } from './deployment.mjs';
 import { isSharedInstall } from './update-eligibility.mjs';
 import { resolveCliCommand } from './cli-resolve.mjs';
+import { probeTargetForModel, probeReachable } from './upstream-probe.mjs';
 import { composeSpawnEnv } from './engines/spawn.mjs';
 import { killTree } from './graph/script-runner.mjs';
 import { redactAskText } from './ask/redact.mjs';
@@ -97,6 +98,19 @@ export function checkCli(engine, { force = false, env, ...rest } = {}) {
   const p = startTest(engine, { env, ...rest }).then((f) => { found.set(engine, f); return f; }).finally(() => flights.delete(engine));
   flights.set(engine, p);
   return p;
+}
+
+export function addressFinding(target) {
+  if (!target || target.via !== 'ambient') return null;
+  return { engine: 'claude', state: 'network', reason: 'address', variable: target.variable || 'ANTHROPIC_BASE_URL', ...(target.file ? { file: target.file } : {}) };
+}
+
+export async function checkAddress(model, { target = probeTargetForModel, probe = probeReachable } = {}) {
+  try {
+    const t = target(model);
+    if (!t || t.via !== 'ambient') return null;
+    return (await probe(t.origin)) ? null : addressFinding(t);
+  } catch { return null; }
 }
 
 export function enginesInUse() {

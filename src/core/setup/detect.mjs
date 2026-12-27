@@ -111,9 +111,9 @@ export const DETECT_CHECKS = Object.freeze([
   { id: 'harnesses', label: 'Engines', budgetFactor: ENGINES_BUDGET_FACTOR, run: (p) => p.engines(), read: (list) => {
     const ready = list.filter((e) => e.ready);
     const why = (r) => { const t = userLine(r, 'Engines'); return t.length > 160 ? `${t.slice(0, 159).trimEnd()}…` : t; };
-    const facts = { engines: list.map(({ name, label, ready: r, reason, cause, broker }) =>
+    const facts = { engines: list.map(({ name, label, ready: r, reason, cause, broker, finding }) =>
       ({ name, label, ready: r, reason, line: reason ? why(reason) : r ? 'Ready.' : 'Not ready.',
-        ...(cause ? { cause } : {}), ...(broker ? { broker: true } : {}) })) };
+        ...(cause ? { cause } : {}), ...(broker ? { broker: true } : {}), ...(finding ? { finding } : {}) })) };
     if (!ready.length) return ['no', 'No engine is ready on this machine.', facts];
     if (ready.length === list.length) return ['ok', `All ${list.length} engines are ready.`, facts];
     return ['warn', `${ready.length} of ${list.length} engines are ready.`, facts];

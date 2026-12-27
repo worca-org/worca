@@ -1454,7 +1454,7 @@ is installed but not signed in stays offered: the chat says what to fix when you
 OpenAI Codex**, **Connect Goose**, … **Connect Claude Code**): the install command and sign-in step from that engine's section below, its
 `WORCA_<ENGINE>_BIN`, a link to the section, and **Check again**. Check again asks the server whether the program is
 installed (the same look as the picker's) and, once it is, whether the engine is ready, as Models › Jobs reports it
-(`GET /api/engines/<engine>/setup`). When no engine is installed, the model button says **Set up a harness**, and its
+(`GET /api/engines/<engine>/setup`; Check again is `POST /api/engines/<engine>/setup`, which also tests your shell file for Claude Code). When no engine is installed, the model button says **Set up a harness**, and its
 menu lists the engines to set up. A Claude chat sent while it is missing says "Claude Code is not installed" with the path it looked
 for, and its **Set up…** link opens the same dialog. On every engine but Claude, a chat has no shell and no
 file tools of its own, reads through worca's `read_file`, `grep` and `glob`, and stops with an error the moment the engine

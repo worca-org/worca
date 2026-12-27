@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, existsSync, readdirSync, chmodSync, mkdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { scanShellText, readShellFile, testShellFile, shellFileFor, shellCheckApplies, shellFinding } from '../src/core/shell-file-check.mjs';
+import { noticeLine } from '../src/shared/cli-finding.mjs';
+
+const skip = process.platform === 'win32' || !existsSync('/bin/bash');
+
+function setup(rc, { fakeBin = true } = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'wsf-'));
+  writeFileSync(join(home, '.bashrc'), rc);
+  const bin = join(home, 'bin');
+  mkdirSync(bin);
+  if (fakeBin) {
+    writeFileSync(join(bin, 'git'), '#!/bin/sh\nexit 0\n');
+    chmodSync(join(bin, 'git'), 0o755);
+  }
+  const env = { ...process.env, SHELL: '/bin/bash', HOME: home, PATH: `${bin}:${process.env.PATH}` };
+  return { home, env };
+}
+
+test('scan: function forms, alias, comments, unrelated', () => {
+  assert.deepEqual(scanShellText('git() {\n :\n}'), ['git']);
+  assert.deepEqual(scanShellText('git () { :; }\nfunction node { :; }\nalias npm=foo\nalias gh="x"'), ['git', 'node', 'npm', 'gh']);
+  assert.deepEqual(scanShellText('# git() { :; }\n  # alias npm=x\nmygit() { :; }\n_git() { :; }'), []);
+});
+
+test('shellFileFor: fish and unset give no file', () => {
+  assert.equal(shellFileFor({ SHELL: '/usr/bin/fish' }), null);
+  assert.equal(shellFileFor({}), null);
+  assert.equal(shellFileFor({ SHELL: '/bin/bash', HOME: '/x' }, { platform: 'win32' }), null);
+});
+
+test('readShellFile spawns nothing and never returns a path', { skip }, () => {
+  const { env, home } = setup('git() { false; }\n');
+  const r = readShellFile({ env });
+  assert.deepEqual(r, { file: '~/.bashrc', replaces: ['git'], tested: false, fails: [] });
+  assert.ok(!JSON.stringify(r).includes(home));
+  assert.equal(readShellFile({ env: { ...env, HOME: mkdtempSync(join(tmpdir(), 'wsf-')) } }), null);
+});
+
+test('a failing function is reported and named by file', { skip }, async () => {
+  const { env } = setup('git() { return 3; }\n');
+  const r = await testShellFile({ env });
+  assert.equal(r.tested, true);
+  assert.deepEqual(r.fails, ['git']);
+  assert.match(noticeLine(shellFinding(r)), /~\/\.bashrc/);
+});
+
+test('a function calling a _helper fails; a working wrapper is silent', { skip }, async () => {
+  const bad = await testShellFile({ env: setup('_wrap() { command "$@"; }\ngit() { _wrap git "$@"; }\n').env });
+  assert.deepEqual(bad.fails, ['git']);
+  const good = await testShellFile({ env: setup('git() { command git "$@"; }\n').env });
+  assert.equal(good.tested, true);
+  assert.deepEqual(good.fails, []);
+  assert.equal(shellFinding(good), null);
+});
+
+test('an alias to a missing command fails', { skip }, async () => {
+  const r = await testShellFile({ env: setup('alias git=no_such_cmd_xyz\n').env });
+  assert.deepEqual(r.fails, ['git']);
+});
+
+test('a function in a sourced file: no finding, no spawn', { skip }, async () => {
+  const { env } = setup('source ~/other.sh\n');
+  let calls = 0;
+  assert.equal(await testShellFile({ env, spawnImpl: () => { calls++; throw new Error('no'); } }), null);
+  assert.equal(calls, 0);
+});
+
+test('a slow file is silent within the limit, group and folder gone', { skip }, async () => {
+  const { env, home } = setup('git() { false; }\nsleep 47.31 &\nsleep 47.32\n');
+  const before = new Set(readdirSync(tmpdir()).filter((n) => n.startsWith('worca-shell-')));
+  const t0 = Date.now();
+  const r = await testShellFile({ env, timeoutMs: 1500 });
+  assert.ok(Date.now() - t0 < 4000);
+  assert.equal(spawnSync('pgrep', ['-f', 'sleep 47.3']).stdout.toString().trim(), '');
+  assert.equal(r.tested, false);
+  assert.deepEqual(r.fails, []);
+  assert.deepEqual(readdirSync(tmpdir()).filter((n) => n.startsWith('worca-shell-') && !before.has(n)), []);
+  rmSync(home, { recursive: true, force: true });
+});
+
+test('argv holds only the fixed scripts; stdio is ignored; single flight', { skip }, async () => {
+  const { env } = setup('git() { command git "$@"; }\n');
+  const seen = [];
+  const { spawn } = await import('node:child_process');
+  const spy = (file, args, o) => { seen.push({ file, args, stdio: o.stdio }); return spawn(file, args, o); };
+  const [a, b] = await Promise.all([testShellFile({ env, spawnImpl: spy }), testShellFile({ env, spawnImpl: spy })]);
+  assert.equal(a, b);
+  assert.ok(seen.length >= 3);
+  for (const s of seen) assert.equal(s.stdio, 'ignore');
+  assert.deepEqual(seen[0].args.slice(0, 2), ['-c', '-l']);
+  assert.ok(seen.some((s) => s.file === 'git' && s.args.join() === '--version'));
+});
+
+test('a wrapper relying on the rc file PATH is silent', { skip }, async () => {
+  const { env, home } = setup(`export PATH="${tmpdir()}/wsf-none:$PATH"\ngit() { command git "$@"; }\n`);
+  const r = await testShellFile({ env });
+  assert.deepEqual(r.fails, []);
+  rmSync(home, { recursive: true, force: true });
+});
+
+test('shellCheckApplies is false under agent isolation, mock and shared install', () => {
+  assert.equal(shellCheckApplies({ env: {}, agentOf: () => null }), true);
+  assert.equal(shellCheckApplies({ env: {}, agentOf: () => ({ user: 'a' }) }), false);
+  assert.equal(shellCheckApplies({ env: {}, agentOf: () => { throw new Error('x'); } }), false);
+  assert.equal(shellCheckApplies({ env: { WORCA_MOCK: '1' }, agentOf: () => null }), false);
+  assert.equal(shellCheckApplies({ env: { WORCA_IDENTITY_HEADER: 'x' }, agentOf: () => null }), false);
+});

@@ -6,7 +6,7 @@ import { ENGINE_SETUP, MODELS_DOCS, engineSetup, engineSetupDocs } from '../src/
 import { CHAT_ENGINE_NAMES } from '../src/shared/engine-switch.mjs';
 import { ENGINE_CLIS } from '../src/core/engines/cli-specs.mjs';
 import { chatDescriptor } from '../src/core/engines/chat.mjs';
-import { engineSetupStatus } from '../src/core/engines/readiness.mjs';
+import { engineSetupStatus, engineCheckAgain } from '../src/core/engines/readiness.mjs';
 import { inlineParts, renderEngineSetup, paintSetupDocsLink, setupTitle, setupStatusLine, setupCheckedLine } from '../ui/public/engine-setup.mjs';
 
 const MODELS_MD = readFileSync(new URL('../docs/models.md', import.meta.url), 'utf8');
@@ -121,19 +121,38 @@ test('the status line: asking, not installed, installed but not ready, a broker 
   assert.equal(setupCheckedLine({ installed: true, ready: true }), 'Checked just now: ready.');
 });
 
-test('engineSetupStatus: a chat engine only; a missing CLI is said without a readiness check; else its readiness row', async () => {
+test('engineSetupStatus: a chat engine only; a missing CLI is said without a readiness check, path-free; else its readiness row', async () => {
   const asked = [];
-  const readiness = async (o) => { asked.push(o); return [{ name: 'codex', ready: false, reason: 'not signed in' }, { name: 'goose', ready: false, reason: 'off', broker: true }]; };
-  const seams = (missing) => ({ notInstalled: (e) => (e === missing ? `${e} is not installed.` : null), binOf: (e) => `/bin/${e}`, readiness });
+  const finding = { engine: 'codex', state: 'missing', reason: 'not-found' };
+  const readiness = async (o) => { asked.push(o); return [{ name: 'codex', ready: false, reason: 'not signed in' }, { name: 'goose', ready: false, reason: 'off', broker: true },
+    { name: 'claude', ready: false, reason: 'x', cause: 'signin' }]; };
+  const seams = (missing) => ({ notInstalled: (e) => (e === missing ? `${e} is not installed.` : null), readiness, env: { WORCA_CODEX_BIN: '/secret/dir/codex' },
+    cliCheck: async () => finding, shellApplies: () => false });
   assert.equal(await engineSetupStatus('cursor', seams(null)), null, 'not a chat engine');
   assert.equal(await engineSetupStatus('nope', seams(null)), null);
-  assert.deepEqual(await engineSetupStatus('codex', seams('codex')),
-    { name: 'codex', bin: '/bin/codex', installed: false, missing: 'codex is not installed.', ready: false, reason: null });
+  const gone = await engineSetupStatus('codex', seams('codex'));
+  assert.deepEqual([gone.bin, gone.installed, gone.ready, gone.finding, gone.uses, gone.shell], ['codex', false, false, finding, ['WORCA_CODEX_BIN'], null]);
+  assert.match(gone.missing, /wasn't found/);
+  assert.ok(!JSON.stringify(gone).includes('/secret'), 'no path');
   assert.deepEqual(asked, [], 'nothing spawned for a CLI that is not there');
-  assert.deepEqual(await engineSetupStatus('codex', { ...seams(null), force: true }),
-    { name: 'codex', bin: '/bin/codex', installed: true, missing: null, ready: false, reason: 'not signed in' });
+  const off = await engineSetupStatus('codex', { ...seams(null), force: true });
+  assert.deepEqual([off.installed, off.ready, off.reason, off.finding], [true, false, 'not signed in', null]);
   assert.deepEqual(asked, [{ force: true }], 'Check again skips the readiness cache');
-  assert.deepEqual(await engineSetupStatus('goose', seams(null)),
-    { name: 'goose', bin: '/bin/goose', installed: true, missing: null, ready: false, reason: 'off', broker: true });
+  const broker = await engineSetupStatus('goose', seams(null));
+  assert.deepEqual([broker.broker, broker.ready], [true, false]);
   assert.equal((await engineSetupStatus('qwen', seams(null))).ready, null, 'no readiness row: unknown, not ready');
+  assert.deepEqual((await engineSetupStatus('claude', seams(null))).finding, { engine: 'claude', state: 'signin', reason: 'signed-out' });
+});
+
+test('engineSetupStatus: shell only for Claude when it applies; engineCheckAgain tests it and names the finding', async () => {
+  const readiness = async () => [{ name: 'claude', ready: true, reason: null }, { name: 'codex', ready: true, reason: null }];
+  const shellRead = () => ({ file: '~/.zshrc', replaces: ['git'], tested: false, fails: [] });
+  const base = { notInstalled: () => null, readiness, shellRead, env: {} };
+  assert.equal((await engineSetupStatus('claude', { ...base, shellApplies: () => false })).shell, null, 'hosted, container, identity header or isolation');
+  assert.equal((await engineSetupStatus('codex', { ...base, shellApplies: () => true })).shell, null);
+  assert.equal((await engineSetupStatus('claude', { ...base, shellApplies: () => true })).shell.tested, false);
+  const again = await engineCheckAgain('claude', { ...base, shellApplies: () => true, shellTest: async () => ({ file: '~/.zshrc', replaces: ['git'], tested: true, fails: ['git'] }) });
+  assert.deepEqual(again.shell.fails, ['git']);
+  assert.deepEqual(again.finding, { engine: 'claude', state: 'shell', reason: 'shell-file', command: 'git', file: '~/.zshrc' });
+  assert.equal((await engineCheckAgain('claude', { ...base, shellApplies: () => false, shellTest: async () => { throw new Error('ran'); } })).shell, null);
 });

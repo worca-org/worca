@@ -160,3 +160,15 @@ test('cliWarnings: one terminal line per missing or cli finding, no variable val
     "Goose wasn't found: goose isn't on the PATH Worca started with. Install it, or start Worca from a terminal where goose works.",
   ]);
 });
+
+test('addressFinding: only for an ambient target; checkAddress: reachable gives null, never rejects', async () => {
+  const { addressFinding, checkAddress } = await import('../src/core/cli-check.mjs');
+  assert.equal(addressFinding({ via: 'default', origin: 'x' }), null);
+  assert.deepEqual(addressFinding({ via: 'ambient', variable: 'ANTHROPIC_BASE_URL', file: '~/.claude/settings.json', origin: 'https://h' }),
+    { engine: 'claude', state: 'network', reason: 'address', variable: 'ANTHROPIC_BASE_URL', file: '~/.claude/settings.json' });
+  const target = () => ({ via: 'ambient', variable: 'ANTHROPIC_BASE_URL', origin: 'https://h' });
+  assert.equal(await checkAddress('m', { target, probe: async () => true }), null);
+  assert.equal((await checkAddress('m', { target, probe: async () => false })).reason, 'address');
+  assert.equal(await checkAddress('m', { target: () => ({ via: 'default' }), probe: async () => false }), null);
+  assert.equal(await checkAddress('m', { target, probe: async () => { throw new Error('x'); } }), null);
+});

@@ -12,6 +12,11 @@ each get one sentence for the cause and one for the fix, with the same words in 
 run and a failed chat. The sentence names the variable, never its value. An automatic run no longer retries a CLI that
 cannot start; it pauses with the cause and fix, and a fix that needs a restart does not offer Retry.
 
+A run or chat that fails for no known reason now also checks, in the background, whether your `~/.zshrc` or `~/.bashrc`
+replaces `git`, `node`, `npm` or `gh` with a function that fails inside Claude Code, and says so. A network wait names
+`ANTHROPIC_BASE_URL` (also when it is set in `~/.claude/settings.json`) instead of the host. `worca "<task>"` and
+`worca resume` print `worca: warning:` on stderr when a CLI cannot start.
+
 Chips: Models · Runs · Chat
 
 Pull requests (add each number when it opens):

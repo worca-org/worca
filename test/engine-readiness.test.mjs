@@ -118,3 +118,15 @@ test('a CLI that was not found is cause missing, not cli', async () => {
     env: {}, cliCheck: async (name) => (name === 'claude' ? finding : null) });
   assert.equal(list.find((e) => e.name === 'claude').cause, 'missing');
 });
+
+test('claude gets { force } and other engines get {}: a forced readiness asks again', async () => {
+  resetEngineReadiness();
+  const seen = {};
+  const preflights = { claude: async (o) => { (seen.claude ||= []).push(o); return {}; }, codex: async (o) => { (seen.codex ||= []).push(o); return {}; } };
+  const opts = { preflights, mock: false, cliCheck: async () => null, backends: () => [] };
+  await engineReadiness({ ...opts, force: true });
+  await engineReadiness({ ...opts, force: true });
+  assert.deepEqual(seen.claude, [{ force: true }, { force: true }]);
+  assert.deepEqual(seen.codex, [{}, {}]);
+  resetEngineReadiness();
+});

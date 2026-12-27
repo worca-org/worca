@@ -2983,3 +2983,46 @@ test('an image note opens the reply as a notice line', async () => {
   assert.deepEqual(await run({ imageNote: note }), [note]);
   assert.deepEqual(await run({}), []);
 });
+
+test('a network failure with an ambient address that does not answer: the notice names ANTHROPIC_BASE_URL, no value', async () => {
+  const s = seed();
+  const finding = { engine: 'claude', state: 'network', reason: 'address', variable: 'ANTHROPIC_BASE_URL' };
+  const { turn } = makeTurn(s, {}, {
+    checkAddress: async () => finding,
+    runClaudeImpl: async () => { throw Object.assign(new Error('request to http://10.1.2.3:8080/v1/messages failed'), { errorClass: 'network' }); },
+  });
+  await turn.run();
+  const notice = getMessage(s.asst.id).blocks.find((b) => b.kind === 'notice');
+  assert.match(notice.text, /ANTHROPIC_BASE_URL/);
+  assert.ok(!notice.detail.includes('10.1.2.3'));
+  assert.ok(!JSON.stringify(notice).includes('://'));
+});
+
+test('chat: shell check only for an unclassified Claude failure; the notice block is added late with ask-message', async () => {
+  const run = async (err, deps = {}) => {
+    const s = seed();
+    let started = 0;
+    const { turn, outOfTurn } = makeTurn(s, {}, {
+      shellFileTest: async () => { started++; return { file: '~/.zshrc', replaces: ['git'], tested: true, fails: ['git'] }; },
+      runClaudeImpl: async () => { throw err; }, ...deps,
+    });
+    await turn.run();
+    await new Promise((r) => setTimeout(r, 30));
+    return { s, started, outOfTurn };
+  };
+  const odd = await run(new Error('claude exited with code 1: boom'));
+  assert.equal(odd.started, 1);
+  const msg = odd.outOfTurn.find((f) => f.type === 'ask-message').message;
+  const block = msg.blocks.find((b) => b.kind === 'notice');
+  assert.equal(block.finding.reason, 'shell-file');
+  assert.match(block.text, /~\/\.zshrc/);
+  assert.equal(getMessage(odd.s.asst.id).blocks.filter((b) => b.kind === 'notice').length, 1);
+  assert.equal((await run(Object.assign(new Error('x'), { errorClass: 'auth' }))).started, 0);
+  assert.equal((await run(new Error('x'), { failedBecauseSignedOut: async () => true })).started, 0);
+  assert.equal((await run(new Error('x'), { limits: { ...ASK_LIMITS, turnTimeoutMs: 5 }, runClaudeImpl: (o) => new Promise((_, rej) => o.signal.addEventListener('abort', () => rej(new Error('claude exited with code 1: boom')))) })).started, 0, 'the turn timeout');
+  const other = seed(); let startedOther = 0;
+  const { turn: codexTurn } = makeTurn(other, { engine: 'codex' }, { shellFileTest: async () => { startedOther++; return null; }, runCodexImpl: async () => { throw new Error('boom'); }, runClaudeImpl: async () => { throw new Error('boom'); } });
+  await codexTurn.run();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(startedOther, 0, 'a non-Claude turn');
+});

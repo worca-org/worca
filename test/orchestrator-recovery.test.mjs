@@ -633,6 +633,21 @@ test('auto + network never back: past the max wait the run pauses as today (reco
   assert.equal(typeof rp.network.since, 'string');
 }));
 
+test('a resumed network wait keeps the saved label, not the host', withNetEnv(async () => {
+  const dir = gitDir();
+  const first = createOrchestrator({ projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true },
+    networkClock: fakeNetClock(), networkProbe: async () => false,
+    runners: { producer: async () => { throw NET_ERR(); }, verifier: okVerifier } });
+  await first.run();
+  const saved = readPipelineForResume(first.getState().id);
+  saved.resumePoint.network.label = 'ANTHROPIC_BASE_URL in ~/.zshrc';
+  let seen;
+  const orch2 = createOrchestrator({ projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true }, resume: saved,
+    runners: { producer: async () => { seen ??= orch2._net?.label; return { status: 'ok', summary: '' }; }, verifier: okVerifier } });
+  await orch2.resume();
+  assert.equal(seen, 'ANTHROPIC_BASE_URL in ~/.zshrc');
+}));
+
 test('auto: a pause during the wait unwinds at once as the user\'s pause', withNetEnv(async () => {
   const dir = gitDir(); let probes = 0;
   let orch;
@@ -747,3 +762,47 @@ for (const [name, finding, offered, decision] of [['var-no-file', VAR_NO_FILE, [
     assert.deepEqual(asked[0].options.map((o) => o.id), offered);
   });
 }
+
+test('interactive + ambient address down: the question names the variable, never the value', withNetEnv(async () => {
+  const keep = process.env.ANTHROPIC_BASE_URL;
+  process.env.ANTHROPIC_BASE_URL = 'http://127.0.0.1:9/secret-path';
+  try {
+    const dir = gitDir(); let calls = 0; let probes = 0; let asked = null;
+    const orch = createOrchestrator({ projectDir: dir, prompt: 'demo', claude: { mock: true },
+      networkClock: fakeNetClock(), networkProbe: async () => ++probes >= 3,
+      runners: { producer: async (ctx) => { calls++; if (calls === 1) throw NET_ERR(); return okProducer(ctx); }, verifier: okVerifier } });
+    const logs = []; orch.on('log', (l) => logs.push(l.text));
+    orch.on('question', (q) => {
+      if (q.kind === 'recovery') asked = q;
+      else setImmediate(() => orch.answer(q.id, q.kind === 'gate' ? { decision: 'continue' } : { answers: [] }));
+    });
+    const res = await orch.run();
+    assert.equal(res.status, 'done', res.error);
+    assert.equal(asked.recovery.network.host, 'ANTHROPIC_BASE_URL');
+    assert.equal(asked.recovery.finding.reason, 'address');
+    assert.match(asked.recovery.message, /ANTHROPIC_BASE_URL/);
+    assert.ok(asked.recovery.options.some((o) => o.id === 'retry'));
+    assert.ok(!JSON.stringify(asked).includes('127.0.0.1') && !logs.some((t) => t.includes('secret-path')));
+    assert.ok(logs.some((t) => /waiting for network… ANTHROPIC_BASE_URL is unreachable/.test(t)));
+  } finally { if (keep === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = keep; }
+}));
+
+test('an unclassified step failure starts one shell check, the run does not wait; known failures start none', async () => {
+  const run = async (err, extra = {}) => {
+    const dir = gitDir(); let started = 0;
+    const orch = createOrchestrator({ projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true },
+      shellFileTest: () => { started++; return new Promise(() => {}); }, ...extra,
+      runners: { producer: async () => { throw err; }, verifier: okVerifier } });
+    const res = await orch.run();
+    return { res, started };
+  };
+  const odd = await run(new Error('something odd happened'));
+  assert.equal(odd.res.status, 'paused');
+  assert.equal(odd.started, 1);
+  assert.equal((await run(AUTH_ERR())).started, 0);
+  assert.equal((await run(Object.assign(new Error('x'), { code: 'VERDICT_MISSING', errorClass: null }))).started, 0);
+  assert.equal((await run(Object.assign(new Error('x'), { engineRefused: true, errorClass: null }))).started, 0);
+  for (const code of ['OUTPUT_MISSING', 'BAD_DECOMPOSITION']) assert.equal((await run(Object.assign(new Error('x'), { code, errorClass: null }))).started, 0, code);
+  assert.equal((await run(LIMIT_ERR())).started, 0, 'a usage limit');
+  assert.equal((await run(new Error('something odd happened'), { claude: { mock: true, engine: 'codex' } })).started, 0, 'a non-Claude step');
+});

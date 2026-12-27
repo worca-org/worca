@@ -55,7 +55,8 @@ import { scheduleDefaults, chatPrefs } from '../settings.mjs';
 import { ASK_ENGINES } from '../model-env.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
 import { noticeLine } from '../../shared/cli-finding.mjs';
-import { cliTarget } from '../cli-check.mjs';
+import { cliTarget, cliChecksApply, checkAddress } from '../cli-check.mjs';
+import { shellCheckApplies, testShellFile, shellFinding } from '../shell-file-check.mjs';
 import { ENDED_SET } from '../../shared/run-status.mjs';
 import { revalidateWorkflowProposal } from './workflow-deps.mjs';
 import { SURFACES, onSurfaceResult } from './surfaces.mjs';
@@ -70,7 +71,7 @@ import { mentionedRefs } from './contexts.mjs';
 import { toolReadsOutside, runReaderIds } from '../../shared/chat-run-start.mjs';
 import { runFromOutside } from './outside-runs.mjs';
 import {
-  newAskId, finishMessage, setMessageBlocks, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment, listMessages, ASK_ID_RE, claimThreadDir,
+  newAskId, finishMessage, setMessageBlocks, getMessage, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment, listMessages, ASK_ID_RE, claimThreadDir,
   findCard, updateCardBlock, markReadOutside,
 } from './store.mjs';
 import { budgetStatus, recordAskCostDelta } from '../cost-budget.mjs';
@@ -134,6 +135,7 @@ const MCP_UNAVAILABLE = Object.freeze({
 
 const SKILLS_REFUSED_NOTICE = 'skills from sets not loaded (Claude Code refuses --plugin-dir here)';
 const SKILLS_MOUNT_FAILED_NOTICE = 'skills from sets not loaded (they could not be copied for this turn)';
+const URL_TOKEN_RE = /[a-z][\w+.-]*:\/\/\S+/gi;
 const PATH_TOKEN_RE = /(?:[A-Za-z]:)?(?:[\\/][\w.@~-]+)*[\\/]([\w.@-]+)/g;
 const MESSAGE_FOLDER_RE = /^askm_[0-9a-f]{8}$/;
 
@@ -246,7 +248,7 @@ class AskTurn extends EventEmitter {
       materializeSkillMount: deps.materializeSkillMount ?? materializeSkillMount,
       removeSkillMount: deps.removeSkillMount ?? ((base) => removeFolderTree(join((deps.worcaHome ?? worcaHome)(), 'ask'), base)),
       store: {
-        finishMessage, setMessageBlocks, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment,
+        finishMessage, setMessageBlocks, getMessage, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment,
         findCard, updateCardBlock,
         ...(deps.store || {}),
       },
@@ -318,6 +320,8 @@ class AskTurn extends EventEmitter {
       fs: deps.fs ?? { mkdir, writeFile, unlink },
       onFrame: deps.onFrame ?? (() => {}),
       onOutOfTurn: deps.onOutOfTurn ?? (() => {}),
+      shellFileTest: deps.shellFileTest ?? null,
+      checkAddress: deps.checkAddress ?? null,
       onCommentMutation: deps.onCommentMutation ?? (() => {}),
       onWorktreeMutation: deps.onWorktreeMutation ?? (() => {}),
       mcpJoinNotice: deps.mcpJoinNotice ?? null,
@@ -809,6 +813,23 @@ class AskTurn extends EventEmitter {
     this._persistBlocks();
   }
 
+  _lateShellNotice() {
+    const d = this.deps;
+    const id = this.assistantMessageId;
+    Promise.resolve()
+      .then(() => (d.shellFileTest ?? testShellFile)({ env: process.env }))
+      .then((result) => {
+        const finding = shellFinding(result);
+        if (!finding) return;
+        const stored = d.store.getMessage(id);
+        if (!stored) return;
+        const text = noticeLine(finding, { label: engineLabel('claude'), command: cliTarget('claude').command, surface: 'notice' });
+        const message = d.store.setMessageBlocks(id, [...(Array.isArray(stored.blocks) ? stored.blocks : []), { kind: 'notice', text, finding }]);
+        if (message) d.onOutOfTurn({ type: 'ask-message', message });
+      })
+      .catch(() => {});
+  }
+
   async _mcpClosingNotices(kind, message) {
     if (this.mcp && kind === 'error') {
       const text = [message, this.reducer.snapshot().cliErrorText].filter((t) => typeof t === 'string').map((t) => t.slice(0, 4096)).join(' ');
@@ -827,7 +848,7 @@ class AskTurn extends EventEmitter {
     if (text) this.reducer.addBlock({ kind: 'notice', text, mcp: true });
   }
 
-  async _complete({ kind, status, reason = null, message = null, errorClass = undefined, code = undefined, notInstalled = null, cliFinding = null }) {
+  async _complete({ kind, status, reason = null, message = null, errorClass = undefined, code = undefined, notInstalled = null, cliFinding = null, shellCheck = false }) {
     if (this._completed) return { status: this.status };
     this._completed = true;
     const d = this.deps;
@@ -841,7 +862,8 @@ class AskTurn extends EventEmitter {
       const cli = this.reducer.snapshot().cliErrorText;
       const extra = cli && message && !String(message).includes(cli) ? cli : null;
       const joined = [message, extra].filter((s) => s && String(s).trim()).join('\n');
-      const detail = cliFinding ? joined.replace(PATH_TOKEN_RE, (_m, name) => name) : joined;
+      const unlinked = cliFinding?.reason === 'address' ? joined.replace(URL_TOKEN_RE, 'ANTHROPIC_BASE_URL') : joined;
+      const detail = cliFinding ? unlinked.replace(PATH_TOKEN_RE, (_m, name) => name) : joined;
       const setup = cliFinding ? (cliFinding.state === 'missing' || cliFinding.state === 'signin') : !!notInstalled;
       this.reducer.addBlock({
         kind: 'notice',
@@ -891,6 +913,8 @@ class AskTurn extends EventEmitter {
         ...(code ? { code } : signedOut ? { code: CLAUDE_SIGNED_OUT_CODE } : {}),
       });
       this._emit('error', { message: message ? clean(message) : 'unknown error' });
+      if (shellCheck && !errorClass && !cliFinding && !notInstalled && !signedOut && code !== CLAUDE_SIGNED_OUT_CODE && !this.timedOut
+        && this.engine === 'claude' && !this.mock && (d.shellFileTest || (this.relay ? shellCheckApplies() : cliChecksApply()))) this._lateShellNotice();
     } else {
       this._frame({
         type: 'ask-done', text: summary.text, blocks: summary.blocks, usage: summary.usage,
@@ -1163,12 +1187,16 @@ class AskTurn extends EventEmitter {
         if (isRetry) {
           try { d.store.updateThread(this.threadId, { sessionId: null }); } catch {}
         }
+        const cli = err?.errorClass === 'cli' && err.cliFinding ? err.cliFinding : null;
+        const addr = !cli && err?.errorClass === 'network' && this.engine === 'claude' && !this.mock && (d.checkAddress || cliChecksApply())
+          ? await (d.checkAddress ?? checkAddress)(this.model) : null;
         return await this._complete({
           kind: 'error',
           message: err?.message || String(err),
           errorClass: err?.errorClass ?? undefined,
           notInstalled: (err && typeof err.notInstalled === 'string' && err.notInstalled) || null,
-          cliFinding: err?.errorClass === 'cli' && err.cliFinding ? err.cliFinding : null,
+          cliFinding: cli ?? addr,
+          shellCheck: true,
         });
       }
     }

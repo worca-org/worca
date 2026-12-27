@@ -464,6 +464,7 @@ export async function bareRun(argv, { out, c, fail }) {
         out(c('bold', `orchestrator, project: ${projectDir}`));
         if (flags.mock) out(c('yellow', 'mock mode: no claude will be spawned'));
         const exit = await attachAndDrive(o, flags, () => o.run(), { out, c, fail });
+        await o.backgroundChecks?.();
         const st = o.state || {};
         return { code: exit, status: st.status || (exit === 0 ? 'done' : 'error'), pipelineId: st.id || null, reason: st.status === 'paused' ? (st.pauseReason || 'paused') : null, limitEngine: st.status === 'paused' ? (st.limitEngine || null) : null };
       },
@@ -479,6 +480,7 @@ export async function bareRun(argv, { out, c, fail }) {
     if (flags.mock) out(c('yellow', 'mock mode: no claude will be spawned'));
 
     code = await attachAndDrive(orch, flags, () => orch.run(), { out, c, fail });
+    await orch.backgroundChecks?.();
   } finally {
     if (planRun) await (await import('node:fs/promises')).rm(planRun.dir, { recursive: true, force: true }).catch(() => {});
   }

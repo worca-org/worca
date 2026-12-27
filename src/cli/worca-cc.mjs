@@ -740,6 +740,7 @@ async function cmdResume(argv) {
   let code;
   try {
     code = await attachAndDrive(orch, { auto }, () => orch.resume(), { out, c, fail });
+    await orch.backgroundChecks?.();
   } catch (err) {
     if (err?.code !== 'RESUME_CLAIM_LOST') throw err;
     process.stderr.write(err.rowStatus === 'running'

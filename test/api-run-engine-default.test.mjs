@@ -134,8 +134,10 @@ test('GET /api/engines/:name/setup: a chat engine only; a CLI not found is said 
     const r = await get('/api/engines/goose/setup?recheck=1');
     assert.equal(r.status, 200);
     assert.equal(r.body.installed, false);
-    assert.equal(r.body.bin, process.env.WORCA_GOOSE_BIN);
-    assert.match(r.body.missing, /^Goose is not installed: .*no-such-goose was not found\. Install it, or set WORCA_GOOSE_BIN to its path\.$/);
+    assert.equal(r.body.bin, 'goose');
+    assert.ok(r.body.missing && !JSON.stringify(r.body).includes(sandboxHome), 'no path leaves the core');
+    assert.deepEqual(r.body.uses, ['WORCA_GOOSE_BIN']);
+    assert.equal(r.body.shell, null);
   } finally {
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   }

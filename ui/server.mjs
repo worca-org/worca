@@ -1011,7 +1011,7 @@ function networkWatch() {
         mock: serverMockMode(),
       });
       const since = new Date(r.resumePoint.network.since);
-      appendAuditById(r.id, `Network back: ${hostOf(r.resumePoint.network.origin)} answers again. Run resumed${byActor(NETWORK_ACTOR)} (waiting since ${since.toISOString().slice(11, 16)} UTC).`, { actor: NETWORK_ACTOR });
+      appendAuditById(r.id, `Network back: ${r.resumePoint.network.label ?? hostOf(r.resumePoint.network.origin)} answers again. Run resumed${byActor(NETWORK_ACTOR)} (waiting since ${since.toISOString().slice(11, 16)} UTC).`, { actor: NETWORK_ACTOR });
       return out;
     },
     log: (m) => console.warn(`[worca-ui] network watch: ${m}`),

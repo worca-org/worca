@@ -221,6 +221,7 @@ function wireRun(entry) {
       if (name === 'log' && payload && payload.level === 'debug' && payload.executionId && String(payload.text || '').startsWith('→ ')) noteActivity(entry, payload);
       if (name === 'state' && payload && typeof payload === 'object') {
         if (payload.status) entry.status = payload.status;
+        if (entry.status === 'paused' && typeof payload.pauseDetail === 'string') entry.pauseDetail = payload.pauseDetail;
         if (typeof payload.id === 'string' && payload.id) {
           const first = !entry.pipelineId;
           entry.pipelineId = payload.id;

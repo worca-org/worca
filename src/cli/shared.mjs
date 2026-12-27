@@ -10,6 +10,7 @@ import { fmtUsd } from '../shared/format.mjs';
 import { compactLogText } from '../shared/log-line.mjs';
 import { pauseExitCode, describePauseReason, promptOptions, REASON } from '../core/failure-policy.mjs';
 import { sigtermGraceMs } from '../core/drain.mjs';
+import { cliChecksApply, startBootCheck, cliWarnings } from '../core/cli-check.mjs';
 
 export const argsWith = (fail) => (argv, valueFlags = [], boolFlags = [], repeatFlags = []) =>
   flagArgs(argv, { value: valueFlags, bool: boolFlags, repeat: repeatFlags }, ({ kind, flag }) =>
@@ -199,7 +200,18 @@ function stdinCanAnswer() {
   }
 }
 
-export async function attachAndDrive(orch, flags, start, { out, c, fail }) {
+let warned = false;
+
+export async function warnCliProblems({ mock = false, write = (s) => process.stderr.write(s), apply = cliChecksApply, check = startBootCheck } = {}) {
+  try {
+    if (mock || warned || !apply()) return;
+    warned = true;
+    for (const line of cliWarnings(await check())) write(`worca: warning: ${line}\n`);
+  } catch {}
+}
+
+export async function attachAndDrive(orch, flags, start, { out, c, fail, warnCli = warnCliProblems }) {
+  void warnCli({ mock: !!orch.claude?.mock });
   const { askForm } = createFormAsker({ out, c, question });
   if (!flags.auto && !stdinCanAnswer()) {
     const hint = flags.humanInLoop === false

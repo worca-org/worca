@@ -71,6 +71,7 @@ import { readAskFile } from './protocol.mjs';
 import { prepareFormWithRepair, formAnswerValidator, splitSecretAnswers } from './ask-forms.mjs';
 import { classifyError } from './recoverable-error.mjs';
 import { cliChecksApply, checkCli } from './cli-check.mjs';
+import { shellCheckApplies } from './shell-file-check.mjs';
 import { noticeLine } from '../shared/cli-finding.mjs';
 import { withRecoveryRetry, RETRYABLE_CLASSES, HELPER_RETRY_ATTEMPTS } from './recovery-backoff.mjs';
 import { resolveFailure, markTerminal, isTerminal } from './failure-policy.mjs';
@@ -91,6 +92,8 @@ const sumUsage = (a, b) => ({
 export function createOrchestrator(opts = {}) {
   return new GraphOrchestrator(opts);
 }
+
+const KNOWN_NULL_CODES = new Set(['VERDICT_MISSING', 'OUTPUT_MISSING', 'BAD_DECOMPOSITION']);
 
 export class GraphOrchestrator extends RunHarness {
   constructor(opts) {
@@ -1563,13 +1566,18 @@ export class GraphOrchestrator extends RunHarness {
           const finding = await checkCli(this._stepEngine(nc, ctx.role), { force: true }).catch(() => null);
           if (finding) { cls = 'cli'; err.cliFinding = finding; }
         }
+        if (cls == null && !err.shellChecked && !err.engineRefused && !KNOWN_NULL_CODES.has(err.code) && !this.execEnv
+          && this._stepEngine(nc, ctx.role) === 'claude' && (this.opts.shellFileTest || (!this.claude.mock && shellCheckApplies()))) {
+          err.shellChecked = true;
+          this.startShellCheck();
+        }
         const verdict = await this._recover({ node: { key: nc.key || ctx.nodeId }, cls, err, attempt,
           model: nc.kind === 'agent' ? (ctx.claudeOpts?.model ?? null) : null });
         if (this.pauseRequested) throw pauseErr();
         if (this.abort.signal.aborted || this.state.status === 'stopped') throw err;
         if (verdict.outcome === 'retry') { if (verdict.reset) attempt = 0; this._execStep(ctx, 'start'); continue; }
         if (verdict.outcome === 'pause') {
-          const detail = cls === 'cli' && err.cliFinding ? noticeLine(err.cliFinding, this._cliTextOpts(err.cliFinding)) : null;
+          const detail = err.cliFinding && (cls === 'cli' || cls === 'network') ? noticeLine(err.cliFinding, this._cliTextOpts(err.cliFinding)) : null;
           this._pauseFor(verdict.reason, err, { nc, ctx, cls, detail });
           throw pauseErr();
         }

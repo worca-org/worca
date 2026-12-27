@@ -1,8 +1,10 @@
 import { listEngines } from './index.mjs';
 import { engineLabel, CHAT_ENGINE_NAMES } from '../../shared/engine-switch.mjs';
 import { noticeLine } from '../../shared/cli-finding.mjs';
-import { cliChecksApply, checkCli, inFlightCheck, cliTarget } from '../cli-check.mjs';
-import { chatEngineBin, chatEngineNotInstalled } from './chat.mjs';
+import { cliChecksApply, checkCli, inFlightCheck, cliTarget, usesOf, findingFromSpawnError } from '../cli-check.mjs';
+import { chatEngineNotInstalled } from './chat.mjs';
+import { readShellFile, testShellFile, shellCheckApplies, shellFinding } from '../shell-file-check.mjs';
+import { composeSpawnEnv } from './spawn.mjs';
 import { envFlag } from '../model-env.mjs';
 import { cachedReadiness, storeReadiness } from './ready-cache.mjs';
 import { probeClaudeAuth } from '../preflight.mjs';
@@ -13,11 +15,11 @@ import { listExecBackends } from '../exec-env/registry.mjs';
 import { engineCredential } from '../exec-env/policy.mjs';
 import { REMOTE_ENGINES } from '../../shared/exec-env.mjs';
 
-async function claudeSignIn() {
+async function claudeSignIn({ force = false } = {}) {
   const bin = configuredClaudeBin();
   const hint = explainUnspawnableCli(bin, CLAUDE_CLI);
   if (hint) return { refusal: hint, cause: 'cli' };
-  const a = await probeClaudeAuth({ bin });
+  const a = await probeClaudeAuth({ bin, force });
   return a.state === 'signed-out' ? { refusal: 'Claude Code is not signed in; run claude, then /login', cause: 'signin' } : {};
 }
 
@@ -53,7 +55,7 @@ export async function engineReadiness({ force = false, now = Date.now(), mock = 
       }
     }
     let r;
-    try { r = await check({}); } catch (err) { r = { warning: String(err?.message || err) }; }
+    try { r = await check(e.name === 'claude' ? { force } : {}); } catch (err) { r = { warning: String(err?.message || err) }; }
     const sandbox = sandboxSignIn(e.name, { backends, env });
     return { name: e.name, label: engineLabel(e.name), ready: !r?.refusal, reason: r?.refusal || r?.warning || null,
       ...(r?.refusal && r.cause ? { cause: r.cause } : {}), ...(sandbox ? { sandbox } : {}) };
@@ -62,11 +64,29 @@ export async function engineReadiness({ force = false, now = Date.now(), mock = 
   return list;
 }
 
-export async function engineSetupStatus(name, { force = false, notInstalled = chatEngineNotInstalled, binOf = chatEngineBin, readiness = engineReadiness } = {}) {
+export async function engineSetupStatus(name, { force = false, remoteMode = false, notInstalled = chatEngineNotInstalled, readiness = engineReadiness,
+  cliCheck = checkCli, env = process.env, shellRead = readShellFile, shellApplies = shellCheckApplies } = {}) {
   if (!CHAT_ENGINE_NAMES.includes(name)) return null;
-  const bin = binOf(name);
-  const missing = notInstalled(name);
-  if (missing) return { name, bin, installed: false, missing, ready: false, reason: null };
+  const { command } = cliTarget(name, env);
+  const uses = usesOf(name, env);
+  const shell = name === 'claude' && shellApplies({ env, remoteMode }) ? shellRead({ env }) : null;
+  if (notInstalled(name)) {
+    const found = cliChecksApply({ env, remoteMode }) ? await cliCheck(name, { force, env }).catch(() => null) : null;
+    const finding = found || findingFromSpawnError(name, { code: 'ENOENT' }, { env });
+    const missing = noticeLine(finding, { label: engineLabel(name), command, surface: 'notice' });
+    return { name, bin: command, installed: false, missing, ready: false, reason: null, finding, uses, shell };
+  }
   const row = (await readiness({ force })).find((e) => e.name === name) || null;
-  return { name, bin, installed: true, missing: null, ready: row ? row.ready === true : null, reason: row?.reason || null, ...(row?.broker ? { broker: true } : {}) };
+  const finding = row?.finding ?? (name === 'claude' && row?.cause === 'signin' ? { engine: name, state: 'signin', reason: 'signed-out' } : null);
+  return { name, bin: command, installed: true, missing: null, ready: row ? row.ready === true : null, reason: row?.reason || null,
+    ...(row?.broker ? { broker: true } : {}), finding, uses, shell };
+}
+
+export async function engineCheckAgain(name, { shellTest = testShellFile, ...opts } = {}) {
+  const status = await engineSetupStatus(name, { ...opts, force: true });
+  if (!status || !status.shell) return status;
+  const env = opts.env ?? composeSpawnEnv({}).env;
+  const result = await shellTest({ env });
+  const shell = result ? { file: result.file, replaces: result.replaces, tested: result.tested, fails: result.fails } : status.shell;
+  return { ...status, shell, finding: status.finding ?? shellFinding(result) };
 }
