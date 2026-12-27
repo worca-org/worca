@@ -2,7 +2,7 @@
 name: git-pathspec-traps
 description: Read before you hand file names or excludes to git (add, rm --cached, diff, clean, ls-tree), above all names that came from git itself, or `:(icase)` marks like
 paths: src/core/worktree.mjs, src/core/run-teardown.mjs, src/core/run-harness.mjs, src/core/run-only-files.mjs
-updated: 2026-12-26T23:36:52.157Z
+updated: 2026-12-27T00:13:37.996Z
 author: Denislav Prinov
 ---
 Checked 2026-12-27 with git on macOS, by probe, while splitting `worcatmp` files into the project's own and the run's.
@@ -15,6 +15,11 @@ Checked 2026-12-27 with git on macOS, by probe, while splitting `worcatmp` files
   with the mark alone, then take out again.
 - **`git add -A -- <mark>` ends with 128 when nothing matches**, also when the only match was already taken out by `git rm`: ask `ls-files -co
   --exclude-standard -z` first. One file it cannot read makes it stage nothing at all; `git add -u -- <mark>` still stages the tracked ones.
+- **In a sparse checkout `git add -A -- <mark>` and `git add -u -- <mark>` both end with 1** when every match lies outside the cone, while
+  `ls-files -co` lists those files: "listed, so stage them" then refuses every commit of that project for good (a run's worktree inherits
+  the cone; plain `git add -A -- .` is fine). `--sparse` ends with 128. Before a failed `add` stops a commit, ask whether a listed file
+  really has an unstaged change. Probe: `git sparse-checkout set src` with the marked file in `out/`.
+- **`:(exclude,literal)<file>` also covers everything below that name**: a file replaced by a folder hides the folder's new files too.
 - **`git ls-tree` refuses `:(icase)`** ("pathspec magic not supported"): list the names and filter in JS.
 - **The diff base of a run (`checkpointRefs[key]`) can be a synthetic merge commit** whose ref is dropped at teardown: after a `gc` it
   may be gone. Whoever stores its sha needs an answer for "git cannot read it" (`markedProjectFiles` adds HEAD's names).
