@@ -98,8 +98,6 @@ export function defaultMemoryDeps({ threadId }) {
         const shown = team || (only && !only.has(asked) ? teamNote : null);
         const { body, description } = await keepHidden(scope, shown || local, { body: sent, description: sentHook }, source);
         const name = team ? team.name : asked;
-        // Never the team's transport extras (`author`, `teamFormat`), but its `roles`: they are the note's, and without
-        // them the share would unscope it.
         const existing = local || (team ? { meta: { ...team.meta, extra: team.meta.extra?.roles ? { roles: team.meta.extra.roles } : {} }, body: team.body } : null);
         const meta = {
           name,

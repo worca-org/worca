@@ -455,7 +455,6 @@ test('renderRoleNotes: the bodies of the notes kept for one role, for that role 
   assert.equal(renderRoleNotes(entries, 'implementer'), '');
   assert.equal(renderRoleNotes(entries, null), '');
   assert.equal(renderRoleNotes([], 'reviewer'), '');
-  // no team note among them: the wording before team notes could carry roles, byte for byte
   assert.ok(block.includes('\n\nNotes kept for this role only (they are in the writable copy too, to edit).\n\n'), block);
 });
 

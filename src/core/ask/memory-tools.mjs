@@ -29,8 +29,6 @@ export function memoryToolFamily({ deps, SCHEMA, str, AskToolError, hasChat, pin
     if (WRITE && hasChat) throw new AskToolError(`${tool}: ${scopeRefusalText(null)}`);
     throw new AskToolError(`${tool}: which project? pass projectKey (see list_projects) or pin a project for this chat`);
   }
-  // `roles`: the agent keys a note loads for (`ask` = this chat), [] = every agent — memory-store's rolesOf, kept here
-  // because this module imports nothing.
   const rolesOfMeta = (meta) => String(meta?.extra?.roles ?? '').split(',').map((r) => r.trim().toLowerCase()).filter(Boolean);
   const taggedRoles = (roles) => (Array.isArray(roles) ? roles : []).map((r) => tagged(r));
   const shapeMemoryFile = (e) => ({ name: e.name, description: tagged(e.description), paths: e.paths, roles: taggedRoles(e.roles), source: e.source, updated: e.updated, bytes: e.bytes });

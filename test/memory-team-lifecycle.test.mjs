@@ -16,7 +16,7 @@ import { memoryCaps } from '../src/core/settings.mjs';
 import { _testing as teamGit } from '../src/core/team-branch.mjs';
 import {
   queueTeamChanges, flushTeamMemory, refreshTeamLayer, teamMemoryStatus, teamMemorySettingChanged, deleteTeamNote, readTeamSnapshot,
-  switchTeamMemoryOn, teamClientText, teamChangesFromSync, contentHash, changedNoteNames, TEAM_MEMORY_BRANCH, TEAM_NOTES_REL, TEAM_MARKER_KEY, _testing,
+  switchTeamMemoryOn, teamClientText, teamChangesFromSync, contentHash, contentIds, changedNoteNames, TEAM_MEMORY_BRANCH, TEAM_NOTES_REL, TEAM_MARKER_KEY, _testing,
 } from '../src/core/memory-team.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -818,7 +818,6 @@ test('a store from before roles counted (an old marker, an old branch file): no 
   const text = `---\nname: pre-roles\ndescription: Read before planning\nroles: planner\n---\nPlan the migration first.\n`;
   await writeA('pre-roles', text);
   assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
-  // What an older Worca left: a branch file without roles or a format key, a marker and records that ignored roles.
   const tmp = mkdtempSync(join(root, 'old-'));
   git(tmp, 'clone', '-q', '-b', TEAM_MEMORY_BRANCH, bare, 'w');
   const w = join(tmp, 'w');
@@ -826,17 +825,16 @@ test('a store from before roles counted (an old marker, an old branch file): no 
   git(w, '-c', 'user.name=old', '-c', 'user.email=old@t', 'commit', '-qam', 'memory: update pre-roles');
   git(w, 'push', '-q', 'origin', `HEAD:refs/heads/${TEAM_MEMORY_BRANCH}`);
   const f = await localA('pre-roles');
-  const legacy = _testing.legacyContentHash({ ...f.meta, name: 'pre-roles' }, f.body);
+  const legacy = contentIds({ ...f.meta, name: 'pre-roles' }, f.body).legacy;
   await setMemoryExtra(memoryRoot(), projectScope(keyA), 'pre-roles', TEAM_MARKER_KEY, legacy);
   _testing.markShared(keyA, 'pre-roles', legacy);
-  rmSync(_testing.paths(keyA).legacyIds, { force: true });   // this version has never looked at that store
+  rmSync(_testing.paths(keyA).legacyIds, { force: true });
   const before = (await localA('pre-roles')).text;
   const r = await refreshTeamLayer(keyA, { maxAgeMs: 0 });
   assert.deepEqual([r.followed, r.adopted], [[], []]);
   assert.equal((await localA('pre-roles')).text, before, 'the note file is untouched');
   assert.equal((await rowA('pre-roles')).state, 'shared');
   assert.ok(!(await _testing.queuedNames(keyA)).has('pre-roles'), 'nothing queued');
-  // The next save, unchanged: the team still holds what this machine synced, so the roles go now.
   await writeMemory(memoryRoot(), projectScope(keyA), 'pre-roles', await teamClientText(projectScope(keyA), 'pre-roles', before), { source: 'user', now: LATER });
   assert.deepEqual((await queueTeamChanges(keyA, ['pre-roles'], { flush: false })).queued, ['pre-roles']);
   assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
@@ -852,19 +850,19 @@ test('an old marker re-saved after a teammate pushed (no fetch here since): the 
   const tmp = mkdtempSync(join(root, 'old-'));
   git(tmp, 'clone', '-q', '-b', TEAM_MEMORY_BRANCH, bare, 'w');
   const w = join(tmp, 'w');
-  const pushLegacy = (body, who) => {   // what an older Worca pushes: no roles, no format key
+  const pushLegacy = (body, who) => {
     writeFileSync(join(w, TEAM_NOTES_REL, 'mid-roles.md'), `---\nname: mid-roles\ndescription: Read before planning\nupdated: ${NOW}\nauthor: ${who}\n---\n${body}\n`);
     git(w, '-c', `user.name=${who}`, '-c', `user.email=${who}@t`, 'commit', '-qam', 'memory: update mid-roles');
     git(w, 'push', '-q', 'origin', `HEAD:refs/heads/${TEAM_MEMORY_BRANCH}`);
   };
   pushLegacy('Old body.', 'old');
   const f = await localA('mid-roles');
-  const legacy = _testing.legacyContentHash({ ...f.meta, name: 'mid-roles' }, f.body);
+  const legacy = contentIds({ ...f.meta, name: 'mid-roles' }, f.body).legacy;
   await setMemoryExtra(memoryRoot(), projectScope(keyA), 'mid-roles', TEAM_MARKER_KEY, legacy);
   _testing.markShared(keyA, 'mid-roles', legacy);
-  rmSync(_testing.paths(keyA).legacyIds, { force: true });   // a store an older Worca left
-  await refreshTeamLayer(keyA, { maxAgeMs: 0 });                // the upgrade: the team holds what this machine synced
-  pushLegacy('A newer body from a teammate.', 'mate');          // after this machine's last fetch
+  rmSync(_testing.paths(keyA).legacyIds, { force: true });
+  await refreshTeamLayer(keyA, { maxAgeMs: 0 });
+  pushLegacy('A newer body from a teammate.', 'mate');
   const before = (await localA('mid-roles')).text;
   await writeMemory(memoryRoot(), projectScope(keyA), 'mid-roles', await teamClientText(projectScope(keyA), 'mid-roles', before), { source: 'user', now: LATER });
   assert.deepEqual((await queueTeamChanges(keyA, ['mid-roles'], { flush: false })).queued, ['mid-roles'], 'the snapshot still holds the marker');
@@ -886,24 +884,24 @@ test('a branch that refuses every push, with a roles-only share the teammate mov
   const tmp = mkdtempSync(join(root, 'old-'));
   git(tmp, 'clone', '-q', '-b', TEAM_MEMORY_BRANCH, bare, 'w');
   const w = join(tmp, 'w');
-  const pushLegacy = (body, who) => {   // what an older Worca pushes: no roles, no format key
+  const pushLegacy = (body, who) => {
     writeFileSync(join(w, TEAM_NOTES_REL, 'b1-leg.md'), `---\nname: b1-leg\ndescription: Read before planning\nupdated: ${NOW}\nauthor: ${who}\n---\n${body}\n`);
     git(w, '-c', `user.name=${who}`, '-c', `user.email=${who}@t`, 'commit', '-qam', 'memory: update b1-leg');
     git(w, 'push', '-q', 'origin', `HEAD:refs/heads/${TEAM_MEMORY_BRANCH}`);
   };
   pushLegacy('Old body.', 'old');
   const f = await localA('b1-leg');
-  const legacy = _testing.legacyContentHash({ ...f.meta, name: 'b1-leg' }, f.body);
+  const legacy = contentIds({ ...f.meta, name: 'b1-leg' }, f.body).legacy;
   await setMemoryExtra(memoryRoot(), projectScope(keyA), 'b1-leg', TEAM_MARKER_KEY, legacy);
   _testing.markShared(keyA, 'b1-leg', legacy);
-  rmSync(_testing.paths(keyA).legacyIds, { force: true });   // a store an older Worca left
-  await refreshTeamLayer(keyA, { maxAgeMs: 0 });                // the upgrade lists b1-leg as legacy-synced
+  rmSync(_testing.paths(keyA).legacyIds, { force: true });
+  await refreshTeamLayer(keyA, { maxAgeMs: 0 });
   const before = (await localA('b1-leg')).text;
   await writeMemory(memoryRoot(), projectScope(keyA), 'b1-leg', await teamClientText(projectScope(keyA), 'b1-leg', before), { source: 'user', now: LATER });
   assert.deepEqual((await queueTeamChanges(keyA, ['b1-leg'], { flush: false })).queued, ['b1-leg'], 'queued with `base`');
-  pushLegacy('A newer body from a teammate.', 'mate');          // the branch moves past it: its share is skipped
+  pushLegacy('A newer body from a teammate.', 'mate');
   await writeA('b1-other', note('Read first', 'An innocent note.'));
-  rejectAllPushes(bare);                                         // branch protection: every push refused
+  rejectAllPushes(bare);
   try {
     const r = await flushTeamMemory(keyA, noSleep);
     assert.equal(r.code, 'PUSH_REJECTED', JSON.stringify(r));
@@ -929,7 +927,6 @@ test('roles ADDED (no queue call) while an edit is pushed: the roles stay local,
   await queueTeamChanges(keyA, ['b2-roles'], { flush: false });
   const r = await flushTeamMemory(keyA, { ...noSleep, hooks: { beforePush: async ({ attempt }) => {
     if (attempt !== 1) return;
-    // A write that queues nothing (a defragment run's sync-back, a lost notification) adds roles while Two is pushed.
     await writeMemory(memoryRoot(), scope, 'b2-roles', v2.replace('description: Read first\n', 'description: Read first\nroles: planner\n'), { source: 'user', now: LATER });
   } } });
   assert.equal(r.ok, true, JSON.stringify(r));

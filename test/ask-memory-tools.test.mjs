@@ -420,7 +420,6 @@ test('team memory, the REAL bundle: the Ask mount carries an opted-in project\'s
   assert.equal(changed.meta.extra.author, undefined, 'never the team\'s extras');
   assert.equal(changed.meta.extra.teamFormat, undefined, 'never the team\'s format key');
   assert.equal(changed.meta.extra.roles, 'ask, reviewer', 'the team\'s roles are the note\'s: kept, or the write would share it unscoped');
-  // a local note keeps its own roles through a remember
   await writeMemory(memoryRoot(), projectScope(p.key), 'mine', '---\nname: mine\ndescription: Mine\nroles: planner\n---\nMine.\n', { source: 'user' });
   await tools.call('remember', { scope: 'project', projectKey: p.key, name: 'mine', mode: 'append', body: 'More.' });
   assert.equal((await readMemory(memoryRoot(), projectScope(p.key), 'mine')).meta.extra.roles, 'planner');

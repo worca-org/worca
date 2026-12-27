@@ -386,9 +386,7 @@ test('a host refusal that names no note: the batch is pushed by halves, the refu
   assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
 });
 
-// ── roles travel with the team copy ──────────────────────────────────────────────────────────────────────────
 const roled = (description, body, roles) => `---\nname: x\ndescription: ${description}\n${roles ? `roles: ${roles}\n` : ''}---\n${body}\n`;
-/** A save of an edited text the way a client's is stored (the Memory page, a run's sync-back): the stored marker rides along. */
 const editA = async (name, text) => {
   await writeMemory(memoryRoot(), projectScope(keyA), name, await teamClientText(projectScope(keyA), name, text), { source: 'user', now: NOW });
   return queueTeamChanges(keyA, [name], { flush: false });
@@ -400,19 +398,16 @@ test('roles travel: a role-only edit on A reaches B; B removes them and A follow
   assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
   assert.match(branchText('roled'), /^roles: planner\nteamFormat: 2$/m);
   assert.equal((await child({ op: 'write', dir: dirB, note: 'roled', text: roled('Read before reviewing', 'Check the migration order.', 'planner') })).ok, true, 'B holds a tracked copy');
-  // A role-only edit: detected, shared
   assert.deepEqual((await editA('roled', roled('Read before reviewing', 'Check the migration order.', 'Reviewer, planner'))).queued, ['roled']);
   assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
   assert.match(branchText('roled'), /^roles: planner, reviewer$/m);
   await child({ op: 'refresh', dir: dirB });
   assert.deepEqual((await child({ op: 'local', dir: dirB })).roled.roles, 'planner, reviewer', 'B\'s local copy gets the roles');
-  // B removes the roles: A follows, and A's roles are gone
   assert.equal((await child({ op: 'write', dir: dirB, note: 'roled', text: roled('Read before reviewing', 'Check the migration order.', '') })).ok, true);
   assert.doesNotMatch(branchText('roled'), /^roles:/m);
   assert.match(branchText('roled'), /^teamFormat: 2$/m);
   await refreshTeamLayer(keyA, { maxAgeMs: 0 });
   assert.equal((await localA('roled')).meta.extra.roles, undefined, 'a roles-aware copy without roles: for every agent');
-  // a teammate on an older Worca (a plain-git push, no roles and no format key) never removes A's roles
   assert.deepEqual((await editA('roled', roled('Read before reviewing', 'Check the migration order.', 'ask'))).queued, ['roled']);
   assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
   const hand = cloneAs(root, 'machineOld', bare, 'shop');
@@ -424,7 +419,6 @@ test('roles travel: a role-only edit on A reaches B; B removes them and A follow
   const a = await localA('roled');
   assert.deepEqual([a.body.trim(), a.meta.extra.roles], ['Check the migration order, then the seeds.', 'ask']);
   assert.equal((await teamMemoryStatus(keyA)).notes.find((n) => n.name === 'roled').state, 'shared', 'still following');
-  // body and roles together
   assert.deepEqual((await editA('roled', roled('Read before reviewing', 'Seeds first.', 'planner'))).queued, ['roled']);
   assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
   await child({ op: 'refresh', dir: dirB });
