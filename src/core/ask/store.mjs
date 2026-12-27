@@ -96,6 +96,7 @@ function rowToMessage(r) {
     model: r.model ?? null, effort: r.effort ?? null, engine: r.engine ?? null, usage: parse(r.usage, null),
     costUsd: r.cost_usd ?? null, durationMs: r.duration_ms ?? null, createdAt: r.created_at,
     supersededBy: r.superseded_by ?? null,
+    suggestion: r.suggestion ? r.suggestion : null,
   };
 }
 function rowToAttachment(r) {
@@ -655,9 +656,10 @@ export function listMessages(threadId) {
 
 export function finishMessage(id, { text, blocks, status, reason = null, usage = null, costUsd = null, durationMs = null } = {}) {
   getDb();
-  const info = prepare(`UPDATE ask_messages SET text = ?, blocks = ?, status = ?, reason = ?, usage = ?, cost_usd = ?, duration_ms = ?
+  const info = prepare(`UPDATE ask_messages SET text = ?, blocks = ?, status = ?, reason = ?, usage = ?, cost_usd = ?, duration_ms = ?,
+                          suggestion = ?
                         WHERE id = ?`)
-    .run(String(text ?? ''), str(blocks), status ?? null, reason, str(usage), costUsd, durationMs, id);
+    .run(String(text ?? ''), str(blocks), status ?? null, reason, str(usage), costUsd, durationMs, status === 'done' ? '' : null, id);
   if (!info.changes) return null;
   const m = getMessage(id);
   prepare('UPDATE ask_threads SET updated_at = ? WHERE id = ?').run(now(), m.threadId);
@@ -666,8 +668,18 @@ export function finishMessage(id, { text, blocks, status, reason = null, usage =
 
 export function setMessageBlocks(id, blocks) {
   getDb();
-  const info = prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(str(blocks), id);
+  const info = prepare('UPDATE ask_messages SET blocks = ?, suggestion = NULL WHERE id = ?').run(str(blocks), id);
   return info.changes ? getMessage(id) : null;
+}
+
+export function storeSuggestion(threadId, messageId, text) {
+  if (typeof text !== 'string' || !text) return false;
+  getDb();
+  const info = prepare(`UPDATE ask_messages SET suggestion = ?
+                        WHERE id = ? AND thread_id = ? AND status = 'done' AND suggestion = ''
+                          AND seq = (SELECT MAX(seq) FROM ask_messages WHERE thread_id = ?)`)
+    .run(text, messageId, threadId, threadId);
+  return info.changes > 0;
 }
 
 export function findCard(threadId, cardId) {
@@ -730,7 +742,7 @@ export function updateCardBlock(threadId, cardId, patch = {}) {
       if (!(b && b.kind === 'card' && b.id === cardId)) return b;
       return { ...b, ...allowed, ...(sub && takesCardPatch(b.card) ? { card: { ...b.card, ...sub } } : {}) };
     });
-    prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), found.message.id);
+    prepare('UPDATE ask_messages SET blocks = ?, suggestion = NULL WHERE id = ?').run(JSON.stringify(blocks), found.message.id);
     return blocks.find((b) => b && b.kind === 'card' && b.id === cardId);
   });
 }
@@ -747,7 +759,7 @@ function sweepCards(likeNeedle, mapBlock) {
         if (next !== b) n += 1;
         return next;
       });
-      if (n > before) prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), r.id);
+      if (n > before) prepare('UPDATE ask_messages SET blocks = ?, suggestion = NULL WHERE id = ?').run(JSON.stringify(blocks), r.id);
     }
     return n;
   });
@@ -790,7 +802,7 @@ export function sweepStreamingMessages({ text = 'interrupted by restart' } = {})
       const blocks = (Array.isArray(prev) ? prev : [])
         .map((b) => (b && b.kind === 'card' && b.state === 'building' ? { ...b, state: 'failed', error: text } : b));
       blocks.push({ kind: 'notice', text });
-      prepare("UPDATE ask_messages SET status = 'error', blocks = ? WHERE id = ?").run(JSON.stringify(blocks), r.id);
+      prepare("UPDATE ask_messages SET status = 'error', blocks = ?, suggestion = NULL WHERE id = ?").run(JSON.stringify(blocks), r.id);
     }
     return rows.length;
   });

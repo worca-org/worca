@@ -172,7 +172,7 @@ export function findDisabledPluginFor(key, subdir = 'agents') {
 }
 
 import { WORKTREE_STAGE } from './setup-stages.mjs';
-import { ERR_STREAM, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload } from './run-text.mjs';
+import { ERR_STREAM, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload, answersFrom, answerSourceOf } from './run-text.mjs';
 import { reviewReasonSentence } from '../shared/reviewer-stop-words.mjs';
 import { nightDeskOf } from './night/harness-night.mjs';
 import * as harnessExec from './exec-env/harness-exec.mjs';
@@ -183,7 +183,8 @@ import * as codeGraph from './run-code-graph.mjs';
 import * as mergeBases from './run-merge-bases.mjs';
 import * as gitSetup from './run-git-setup.mjs';
 import * as runTeardown from './run-teardown.mjs';
-export { WORKTREE_STAGE, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload };
+export { normalizeClarifyAnswer } from './run-text.mjs';
+export { WORKTREE_STAGE, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload, answersFrom, answerSourceOf };
 
 const PERSIST_FAILURE_PAUSE = 3;
 
@@ -466,25 +467,6 @@ export function scrubErrorRows(snapshot) {
     return { ...rest, status: 'paused' };
   });
   return { ...snapshot, execs };
-}
-
-export function normalizeClarifyAnswer(payload, questions) {
-  if (payload && typeof payload === 'object' && typeof payload.form === 'string' && payload.values) return [];
-  const arr = Array.isArray(payload?.answers)
-    ? payload.answers
-    : Array.isArray(payload)
-      ? payload
-      : [];
-  const byId = new Map();
-  for (const a of arr) {
-    if (a && a.id != null) byId.set(String(a.id), String(a.choice ?? ''));
-  }
-  return (questions || []).map((q) => ({
-    id: q.id,
-    choice: byId.has(q.id)
-      ? byId.get(q.id)
-      : (q.options && q.options.find((o) => o && o.trim())) || '',
-  }));
 }
 
 const HARNESS_GIT_TIMEOUT_MS = 120_000;
@@ -2956,11 +2938,11 @@ export class RunHarness extends EventEmitter {
         }
         if (kind === 'form') {
           this._log('orchestrator', 'info', `auto-answering form ${id} (${form})`);
-          return { form, version, values: autoValues && typeof autoValues === 'object' ? autoValues : {} };
+          return answersFrom('auto', { form, version, values: autoValues && typeof autoValues === 'object' ? autoValues : {} });
         }
         if (kind === 'clarify' || kind === 'questions') {
           this._log('orchestrator', 'info', `auto-answering ${kind} ${id}`);
-          return { answers: (questions || []).map((q) => ({ id: q.id, choice: autoChoice(q) })) };
+          return answersFrom('auto', { answers: (questions || []).map((q) => ({ id: q.id, choice: autoChoice(q) })) });
         }
         this._log('orchestrator', 'info', `auto-answering gate ${id} -> continue`);
         return { decision: 'continue' };

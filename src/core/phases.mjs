@@ -1,6 +1,7 @@
 import { resolveModelEnv, bridgedModelInfo } from './config.mjs';
 import { SUBAGENT_AUTO, SUBAGENT_INHERIT, SUBAGENT_MODELS, EFFORTS, effectiveSubagentModel } from './model-env.mjs';
 import { renderDirectionsBlock } from './directions.mjs';
+import { runAnswersPromptBlock } from './run-answers.mjs';
 import { PASS_COMMENT_RULE_ON } from './comment-rule.mjs';
 import { basename, dirname, join } from 'node:path';
 import { runScratchDir, playwrightSocketsDir } from './run-manifest.mjs';
@@ -617,8 +618,7 @@ export function runOpts(ctx, { role, prompt, systemPrompt, allowedTools }) {
   return {
     cwd: ctx.projectDir,
     systemPrompt,
-    prompt: promptHeaderFor(ctx) + prompt
-      + questionsPromptBlock(ctx) + formRepairBlock(ctx) + directionsPromptBlock(ctx),
+    prompt: promptHeaderFor(ctx) + prompt + runAnswersPromptBlock(ctx) + questionsPromptBlock(ctx) + formRepairBlock(ctx) + directionsPromptBlock(ctx),
     resumeSessionId: ctx.resumeSessionId,
     allowedTools: allowed,
     tools: builtinToolsFor(allowed),
@@ -957,15 +957,15 @@ function joinPipeline(pipelineDir, name) {
   return join(String(pipelineDir || '').replace(/[\\/]+$/, ''), name);
 }
 
-export function renderAnswers(answers) {
+const NOT_ANSWERED = ' _(not answered: the first option was used, so this is not settled)_';
+
+export function renderAnswers(answers, { markUnanswered = false } = {}) {
   if (!Array.isArray(answers) || answers.length === 0) {
     return '_No clarifying questions were asked._\n';
   }
-  return (
-    answers
-      .map((a) => `- **Q:** ${String(a.question || '').trim()} — **A:** ${String(a.choice || '').trim()}`)
-      .join('\n') + '\n'
-  );
+  return answers
+    .map((a) => `- **Q:** ${String(a.question || '').trim()} — **A:** ${String(a.choice || '').trim()}${markUnanswered && a.defaulted ? NOT_ANSWERED : ''}\n`)
+    .join('');
 }
 
 export function renderAttachmentsBlock(extras = []) {

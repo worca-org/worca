@@ -27,6 +27,7 @@ import path from 'node:path';
 import { currentBranch } from '../../../src/core/worktree.mjs';
 import { tabScope } from '../../../src/core/tool-tabs-mirror.mjs';
 import { badRequest, optStr, sendError } from '../http.mjs';
+import { chatPrefs } from '../../../src/core/settings.mjs';
 
 function scheduleRunIds(threadId, limit) {
   return getDb().prepare(`SELECT id FROM pipelines WHERE schedule_id IN (SELECT id FROM schedules WHERE ask_thread_id = ?)
@@ -187,7 +188,7 @@ app.get('/api/ask/threads/:id', (req, res) => {
   const job = ctx.askInFlight(id);
   res.json({
     thread: threadView(id, thread),
-    messages: askListMessages(id),
+    messages: chatPrefs().suggestions === false ? askListMessages(id).map((m) => ({ ...m, suggestion: null })) : askListMessages(id),
     attachments: askListAttachments(id).filter((a) => a.messageId != null),
     runLinks: askListRunLinks(id),
     worktrees: ctx.askWorktreesEnvelope(id),

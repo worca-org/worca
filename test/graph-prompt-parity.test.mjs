@@ -201,6 +201,11 @@ test('planner keeps its instruction, the REVISE arm and the inline answers block
   });
   assert.ok(answered.includes('- **Q:** Fail fast? — **A:** Yes'));
   assert.ok(answered.includes(V2_ANSWERS_ARM), 'and the answers port renders its own arm');
+  const skipped = buildAgentPrompt({
+    ...ctxFor('planner', { only: ['task', 'answers'] }),
+    priorAnswers: [{ id: 'q1', question: 'Fail fast?', choice: 'Yes', defaulted: true }],
+  });
+  assert.match(skipped, /\*\*Q:\*\* Fail fast\? — \*\*A:\*\* Yes _\(not answered: [^)]*not settled\)_$/m);
 });
 
 test('refiner, reviewer, planReviewer and workspaceReviewer keep their v1 instructions', () => {
