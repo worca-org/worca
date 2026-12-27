@@ -17,7 +17,7 @@ import {
   attachmentPath, attachmentSourcePath, attachmentSourceOrigin, threadFolder,
   linkRun, updateRunLink, listRunLinks, getRunLink, RUN_LINK_ORIGINS, linkStartedByChat,
   listThreadsPage, setArchived, setPinned, THREAD_SORTS, switchThreadEngine,
-  supersedeRefusal, appendSupersedingMessage, firstUserText, SUPERSEDE_MAX_AGE_MS, setActiveDesign,
+  supersedeRefusal, appendSupersedingMessage, firstUserText, SUPERSEDE_MAX_AGE_MS, setActiveDesign, storeSuggestion,
 } from '../src/core/ask/store.mjs';
 import { createDesign } from '../src/core/design/store.mjs';
 
@@ -1215,4 +1215,60 @@ test('cards: a design-gate card takes a card sub-patch (the gate fields and desi
   assert.deepEqual([gate.state, gate.card.engine, gate.card.overridable, gate.card.label], ['gated', 'gemini', false, 'OpenAI Codex']);
   const started = updateCardBlock(t.id, 'card_0000aa01', { state: 'started', card: { designId: 'd_000000000001' } });
   assert.deepEqual([started.state, started.card.designId, started.card.type], ['started', 'd_000000000001', 'design-gate']);
+});
+
+test('suggestion column: finish opens it, storeSuggestion fills only the newest unspent done reply, any blocks write spends it', () => {
+  const card = { kind: 'card', id: 'card_0000e001', state: 'cloning', card: { type: 'clone', url: 'u' } };
+  const reply = (t, status = 'done') => {
+    const m = appendMessage(t.id, { role: 'assistant', status: 'streaming' });
+    finishMessage(m.id, { text: 'a', blocks: [card], status });
+    return m;
+  };
+  const t = createThread();
+  const m = reply(t);
+  assert.equal(getMessage(m.id).suggestion, null);
+  assert.equal(storeSuggestion(t.id, m.id, ''), false);
+  assert.equal(storeSuggestion(t.id, m.id, 'Yes, plan it'), true);
+  assert.equal(getMessage(m.id).suggestion, 'Yes, plan it');
+  assert.equal(storeSuggestion(t.id, m.id, 'Again'), false, 'a stored text is not replaced');
+  assert.equal(storeSuggestion(createThread().id, m.id, 'x'), false, 'wrong thread');
+  assert.equal(storeSuggestion(t.id, 'askm_ffffffff', 'x'), false);
+
+  for (const status of ['error', 'stopped']) {
+    const u = createThread();
+    assert.equal(storeSuggestion(u.id, reply(u, status).id, 'x'), false, status);
+  }
+
+  const writers = {
+    setMessageBlocks: (u, r) => setMessageBlocks(r.id, [{ kind: 'notice', text: 'n' }]),
+    updateCardBlock: (u) => updateCardBlock(u.id, 'card_0000e001', { state: 'started' }),
+    sweepCloningCards: () => sweepCloningCards({ text: 'cut' }),
+    sweepStreamingMessages: (u, r) => {
+      getDb().prepare("UPDATE ask_messages SET status = 'streaming' WHERE id = ?").run(r.id);
+      sweepStreamingMessages();
+    },
+  };
+  for (const [name, write] of Object.entries(writers)) {
+    const u = createThread();
+    const r = reply(u);
+    write(u, r);
+    assert.equal(storeSuggestion(u.id, r.id, 'x'), false, `${name} before the write lands`);
+    const v = createThread();
+    const r2 = reply(v);
+    assert.equal(storeSuggestion(v.id, r2.id, 'Keep'), true);
+    write(v, r2);
+    assert.equal(getMessage(r2.id).suggestion, null, `${name} spends a stored text`);
+  }
+
+  const u = createThread();
+  const r = reply(u);
+  appendMessage(u.id, { role: 'user', text: 'next' });
+  assert.equal(storeSuggestion(u.id, r.id, 'x'), false, 'a later row');
+
+  const w = createThread();
+  const older = reply(w);
+  const newest = reply(w);
+  assert.equal(storeSuggestion(w.id, newest.id, 'Keep'), true);
+  setMessageBlocks(older.id, []);
+  assert.equal(getMessage(newest.id).suggestion, 'Keep', 'a write on an older row leaves it');
 });

@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "empty",
+      "name": "a list with no requirements passes",
+      "params": {
+        "network": false
+      },
+      "inputs": {
+        "requirements": {
+          "text": "{\"version\":1,\"requirements\":[]}"
+        }
+      },
+      "cwd": {
+        "kind": "scratch"
+      },
+      "expect": {
+        "verdict": "clean",
+        "summaryIncludes": "nothing to check"
+      }
+    },
+    {
+      "id": "softMissing",
+      "name": "a missing optional file warns and the run continues",
+      "params": {
+        "network": false
+      },
+      "inputs": {
+        "requirements": {
+          "text": "{\"version\":1,\"requirements\":[{\"id\":\"guide\",\"kind\":\"file\",\"path\":\"no-such-guide.pdf\",\"hard\":false,\"fix\":\"Attach the guide\"}]}"
+        }
+      },
+      "cwd": {
+        "kind": "scratch"
+      },
+      "expect": {
+        "verdict": "clean",
+        "summaryIncludes": "warn"
+      }
+    },
+    {
+      "id": "hardMissing",
+      "name": "a missing hard file stops the run",
+      "params": {
+        "network": false
+      },
+      "inputs": {
+        "requirements": {
+          "text": "{\"version\":1,\"requirements\":[{\"id\":\"guide\",\"kind\":\"file\",\"path\":\"no-such-guide.pdf\",\"hard\":true,\"fix\":\"Attach the guide\"}]}"
+        }
+      },
+      "cwd": {
+        "kind": "scratch"
+      },
+      "expect": {
+        "verdict": "error"
+      }
+    }
+  ]
+}

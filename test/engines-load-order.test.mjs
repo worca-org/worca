@@ -15,6 +15,9 @@ const modules = () => [
   'src/core/shell-file-check.mjs',
   'src/core/upstream-probe.mjs',
   'src/core/run-harness.mjs',
+  'src/core/ask/reply-failure.mjs',
+  'src/core/run-cli-findings.mjs',
+  'src/core/run-step-failure.mjs',
 ];
 
 const loadFirst = (file, home) => new Promise((done) => {

@@ -69,3 +69,12 @@ test('backgroundChecks settles when the test rejects', async () => {
   assert.equal(res.status, 'paused');
   assert.deepEqual((await orch.backgroundChecks()).map((r) => r.status), ['fulfilled']);
 });
+
+test('stopBackgroundChecks aborts the shell check\'s signal', async () => {
+  const seen = [];
+  const { orch } = await pausedRun(async (o) => { seen.push(o.signal); return null; });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].aborted, false);
+  orch.stopBackgroundChecks();
+  assert.equal(seen[0].aborted, true);
+});

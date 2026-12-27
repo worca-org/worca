@@ -225,6 +225,18 @@ test('buildClaudeArgs: permissionRules emit a single --settings with permissions
   assert.ok(!('hooks' in settings), 'no hook settings when WORCA_SUBAGENT_HOOKS is off');
 });
 
+test('buildSettingsArgs: a locked step\'s writeGuard (allowedFiles + readRoots) adds the write entry and a Read|Glob entry, hooks on', () => {
+  const settingsOf = (wg) => JSON.parse(buildSettingsArgs({ deny: ['Bash'] }, null, { writeGuard: wg })[1]);
+  const both = settingsOf({ allowedFiles: ['/p/run/promo-brand.md'], readRoots: ['/p/run'] });
+  assert.deepEqual(both.hooks.PreToolUse.map((h) => h.matcher), ['Write|Edit|MultiEdit|NotebookEdit', 'Read|Glob']);
+  assert.match(both.hooks.PreToolUse[0].hooks[0].command, /"--file" "\/p\/run\/promo-brand\.md" \|\| exit 2$/);
+  assert.match(both.hooks.PreToolUse[1].hooks[0].command, /"--roots" "\/p\/run" \|\| exit 2$/);
+  assert.equal(both.disableAllHooks, false);
+  const files = settingsOf({ allowedFiles: ['/p/run/needs.json'] });
+  assert.deepEqual(files.hooks.PreToolUse.map((h) => h.matcher), ['Write|Edit|MultiEdit|NotebookEdit'], 'no readRoots: no read entry');
+  assert.throws(() => settingsOf({ allowedFiles: ['/p/run/x.md'], readRoots: [] }), /readRootsHookEntry/, 'an empty list never means no read guard');
+});
+
 test('buildSettingsArgs: telemetry hooks + permissions merge into ONE --settings json', () => {
   const prev = process.env.WORCA_SUBAGENT_HOOKS;
   process.env.WORCA_SUBAGENT_HOOKS = '1';

@@ -23,7 +23,7 @@ function graphSteps(tpl, portsFn) {
   return [...byRank.keys()].sort((a, b) => a - b).map((r) => byRank.get(r));
 }
 import { loadAgentRegistry as realLoadAgentRegistry } from '../agent-registry.mjs';
-import { agentVocabulary } from '../auto/classify.mjs';
+import { agentVocabulary, autoAgentVocabulary } from '../auto/classify.mjs';
 
 export function shapeAgents(registry, { all = false } = {}) {
   const loops = (m) => {
@@ -33,7 +33,7 @@ export function shapeAgents(registry, { all = false } = {}) {
     const ins = Array.isArray(m?.inputs) ? m.inputs.filter((p) => p && p.loop) : [];
     return ins.some((i) => i.type === 'any' || i.type === blocking.type);
   };
-  return agentVocabulary(registry, all ? { limit: Infinity } : { domain: 'coding' })
+  return (all ? agentVocabulary(registry, { limit: Infinity }) : autoAgentVocabulary(registry, { domain: 'coding' }))
     .map((c) => ({
       key: c.key, displayName: c.displayName, purpose: c.purpose, inputs: c.inputs, outputs: c.outputs,
       verifier: c.verifier, clarifier: c.clarifier, selfLoop: loops(registry[c.key]), fanOut: c.fanOut, asksQuestions: c.asksQuestions,

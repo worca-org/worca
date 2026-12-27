@@ -35,3 +35,15 @@ test('stamped current without it: healed on open, the stamp untouched', () => {
   assert.ok(cols(db, 'ask_messages').includes('superseded_by'));
   assert.equal(version(db), SCHEMA_VERSION);
 });
+
+test('ask_messages.suggestion: a DB without it gains it on open, keeps its rows, and they read null', () => {
+  const db = new DatabaseSync(':memory:');
+  migrate(db);
+  db.exec("INSERT INTO ask_threads (id, created_at, updated_at) VALUES ('ask_00000001', 't', 't')");
+  db.exec("INSERT INTO ask_messages (id, thread_id, seq, role, text, created_at) VALUES ('askm_00000001', 'ask_00000001', 1, 'assistant', 'a', 't')");
+  db.exec('ALTER TABLE ask_messages DROP COLUMN suggestion');
+  migrate(db);
+  assert.ok(cols(db, 'ask_messages').includes('suggestion'));
+  assert.equal(db.prepare('SELECT text, suggestion FROM ask_messages').get().suggestion, null);
+  assert.equal(db.prepare('SELECT text FROM ask_messages').get().text, 'a');
+});

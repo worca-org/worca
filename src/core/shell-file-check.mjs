@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, openSync, readSync, closeSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, openSync, readSync, closeSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import { SHELL_COMMANDS } from '../shared/cli-finding.mjs';
@@ -76,7 +76,8 @@ export function shellFinding(result, engine = 'claude') {
   return { engine, state: 'shell', reason: 'shell-file', command: result.fails[0], file: result.file };
 }
 
-async function run({ env = process.env, timeoutMs = 8000, spawnImpl = spawn, platform = process.platform } = {}) {
+async function run({ env = process.env, timeoutMs = 8000, spawnImpl = spawn, platform = process.platform, signal } = {}) {
+  if (signal?.aborted) return null;
   const info = shellFileFor(env, { platform });
   const read = info && readShellFile({ env });
   if (!info || !read) return null;
@@ -86,7 +87,10 @@ async function run({ env = process.env, timeoutMs = 8000, spawnImpl = spawn, pla
   const children = new Set();
   let expired = false;
   const wakers = new Set();
-  const timer = setTimeout(() => { expired = true; for (const c of children) killTree(c); for (const w of [...wakers]) w(); }, timeoutMs);
+  const expire = () => { expired = true; for (const c of children) killTree(c); for (const w of [...wakers]) w(); };
+  const timer = setTimeout(expire, timeoutMs);
+  const abort = () => { expire(); try { rmSync(dir, { recursive: true, force: true }); } catch {} };
+  signal?.addEventListener('abort', abort, { once: true });
   const exec = (file, args, extraEnv) => new Promise((resolve) => {
     if (expired) { resolve(null); return; }
     let child;
@@ -114,6 +118,7 @@ async function run({ env = process.env, timeoutMs = 8000, spawnImpl = spawn, pla
     return { ...read, tested: true, fails };
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
     for (const c of children) killTree(c);
     try { rmSync(dir, { recursive: true, force: true }); } catch {}
   }

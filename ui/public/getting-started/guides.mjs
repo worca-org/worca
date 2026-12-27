@@ -1,4 +1,3 @@
-import { h } from '../dom.mjs';
 import { jsonResult, refusalText } from '../http.mjs';
 import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from '../../../src/shared/workflow-capabilities.mjs';
 import { paintSetupDocsLink, renderEngineSetup, setupDialogModel, withSignInAnswer } from '../engine-setup.mjs';

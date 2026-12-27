@@ -2,7 +2,7 @@ import { ROLE_LABELS, MODEL_ROLES, ROLE_HARNESSES, isCliDecides, decidesLabel } 
 import { CHAT_ENGINE_NAMES, engineLabel } from '../../../src/shared/engine-switch.mjs';
 import { GHE_COM_ACCOUNT_TYPE, normalizeGheHost, copilotBlockHost } from '../../../src/shared/ghe-host.mjs';
 import { runsOn } from '../../../src/shared/connections.mjs';
-import { engineSetup } from '../../../src/shared/engine-setup.mjs';
+import { engineSetup, signInCommand } from '../../../src/shared/engine-setup.mjs';
 import { findingText } from '../../../src/shared/cli-finding.mjs';
 import { LEVEL_INFO } from '../ui-level.mjs';
 import { EXEC_ENV_CHOICES } from './step-preferences.mjs';
@@ -90,13 +90,10 @@ export function modelsTab(answers, tab = null, { saved = null, copilotAsked = fa
   if (added) tabs.unshift('claude');
   return { tabs, tab: tabs.includes(tab) ? tab : added ? 'claude' : tabs.includes(run) ? run : tabs[0], added };
 }
-export function signInCommand(name) {
-  if (Object.hasOwn(CLI_ONLY, name)) return CLI_ONLY[name].signIn;
-  return engineSetup(name)?.signIn?.commands?.[0] || null;
-}
+export { signInCommand };
 const CLI_ONLY = Object.freeze({
-  cursor: Object.freeze({ install: 'Install the Cursor CLI (cursor-agent).', signIn: 'cursor-agent login' }),
-  gemini: Object.freeze({ install: 'Install the Antigravity CLI (agy).', signIn: 'agy login' }),
+  cursor: Object.freeze({ install: 'Install the Cursor CLI (cursor-agent).' }),
+  gemini: Object.freeze({ install: 'Install the Antigravity CLI (agy).' }),
 });
 const GATED_HARNESSES = Object.freeze(['claude', 'codex', 'copilot']);
 

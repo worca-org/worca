@@ -1174,3 +1174,43 @@ test('DELETE /api/ask/threads on a shared sign-in deletes that person\'s chats o
   const { threadIds } = frames.find((f) => f.type === 'ask-history-cleared');
   assert.deepEqual([threadIds?.includes(bob), threadIds?.includes(ada)], [true, false]);
 });
+
+test('GET one thread returns the stored suggestion on its reply, raw; with suggestions off it reads null', async () => {
+  const store = await import('../src/core/ask/store.mjs');
+  const settings = await import('../src/core/settings.mjs');
+  const { thread } = await (await post('/api/ask/threads', {})).json();
+  store.appendMessage(thread.id, { role: 'user', text: 'plan it' });
+  const reply = store.appendMessage(thread.id, { role: 'assistant', status: 'streaming' });
+  store.finishMessage(reply.id, { text: 'Shall I plan it?', blocks: [], status: 'done' });
+  assert.equal(store.storeSuggestion(thread.id, reply.id, 'Yes, plan it'), true);
+  const last = async () => (await (await fetch(`${base}/api/ask/threads/${thread.id}`)).json()).messages.at(-1);
+  assert.equal((await last()).suggestion, 'Yes, plan it');
+  store.appendMessage(thread.id, { role: 'system', text: 'Run started' });
+  const msgs = (await (await fetch(`${base}/api/ask/threads/${thread.id}`)).json()).messages;
+  assert.equal(msgs.find((m) => m.id === reply.id).suggestion, 'Yes, plan it', 'raw: the client decides');
+  const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  const home = tmpDir('worca-cc-askthreads-home-');
+  process.env.HOME = home; process.env.USERPROFILE = home;
+  try {
+    await settings.setChatPrefs({ suggestions: false });
+    const off = (await (await fetch(`${base}/api/ask/threads/${thread.id}`)).json()).messages;
+    assert.deepEqual(off.map((m) => m.suggestion), off.map(() => null));
+  } finally {
+    for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('a card of the reply dismissed with Not now clears the reply\'s stored suggestion for good', async () => {
+  const store = await import('../src/core/ask/store.mjs');
+  const { thread } = await (await post('/api/ask/threads', {})).json();
+  store.appendMessage(thread.id, { role: 'user', text: 'plan it' });
+  const reply = store.appendMessage(thread.id, { role: 'assistant', status: 'streaming' });
+  store.finishMessage(reply.id, { text: 'Shall I plan it?', status: 'done', blocks: [{ kind: 'card', id: 'card_a0000001', state: 'proposed', card: { type: 'run-sequence' } }] });
+  assert.equal(store.storeSuggestion(thread.id, reply.id, 'Yes, plan it'), true);
+  const last = async () => (await (await fetch(`${base}/api/ask/threads/${thread.id}`)).json()).messages.find((m) => m.id === reply.id);
+  assert.equal((await last()).suggestion, 'Yes, plan it');
+  const r = await post(`/api/ask/threads/${thread.id}/cards/card_a0000001`, { state: 'dismissed' });
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+  assert.equal((await last()).suggestion, null);
+});

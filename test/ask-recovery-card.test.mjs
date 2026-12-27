@@ -91,10 +91,17 @@ test('address while waiting: VPN fix, retries by itself, grey wrong-address line
   const m = mount(renderRecoveryCard, pq);
   assert.match(m.panel.textContent, /^Claude Code can't connect/);
   assert.equal(m.$('.finding-cause').textContent, "The address in ANTHROPIC_BASE_URL didn't answer.");
-  assert.equal(m.$('.finding-fix').textContent, 'Check your VPN. Worca retries by itself when it answers.');
+  assert.match(m.$('.finding-fix').textContent, /^Check your VPN\. Worca retries by itself when it answers \(until .+\)\.$/);
   assert.equal(m.$('.finding-hint').textContent, 'Wrong address? Pause, correct it, then restart Worca.');
   assert.deepEqual(buttons(m), ['Pause', 'Retry']);
   assert.equal(m.$('.recovery-network'), null);
+});
+
+test('address after its deadline promises no retry by itself', () => {
+  const pq = withFinding(ADDR, [{ id: 'retry' }, { id: 'pause' }], { network: { host: 'ANTHROPIC_BASE_URL', until: Date.now() - 60000 } });
+  const m = mount(renderRecoveryCard, pq);
+  assert.doesNotMatch(m.$('.finding-fix').textContent, /by itself/);
+  assert.equal(m.$('.finding-hint'), null);
 });
 
 test('an address from the settings file names the file, not a restart', () => {

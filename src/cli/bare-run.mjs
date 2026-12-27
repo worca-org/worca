@@ -16,7 +16,7 @@ import { AUTO_WORKFLOW_ID, DEFAULT_WORKFLOW_ID, capabilitiesOf } from '../shared
 import { HELP, SUBCOMMANDS } from './commands.mjs';
 import { planFromFlags } from './run-plan-flags.mjs';
 import { SCHEDULE_VALUE_FLAGS, wantsSchedule, readScheduleFlags, createFromFlags, waitAndRun, resolveAfterId, assertExtrasReadable } from './schedule.mjs';
-import { attachAndDrive, budgetRefusalDetail, drainTeamPushes } from './shared.mjs';
+import { attachAndDrive, awaitBackgroundChecks, signalExitCode, budgetRefusalDetail, drainTeamPushes } from './shared.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -464,9 +464,9 @@ export async function bareRun(argv, { out, c, fail, warnCli }) {
         out(c('bold', `orchestrator, project: ${projectDir}`));
         if (flags.mock) out(c('yellow', 'mock mode: no claude will be spawned'));
         const exit = await attachAndDrive(o, flags, () => o.run(), { out, c, fail, ...(warnCli ? { warnCli } : {}) });
-        await o.backgroundChecks?.();
+        const interrupted = await awaitBackgroundChecks(o);
         const st = o.state || {};
-        return { code: exit, status: st.status || (exit === 0 ? 'done' : 'error'), pipelineId: st.id || null, reason: st.status === 'paused' ? (st.pauseReason || 'paused') : null, limitEngine: st.status === 'paused' ? (st.limitEngine || null) : null };
+        return { code: signalExitCode(interrupted, exit), status: st.status || (exit === 0 ? 'done' : 'error'), pipelineId: st.id || null, reason: st.status === 'paused' ? (st.pauseReason || 'paused') : null, limitEngine: st.status === 'paused' ? (st.limitEngine || null) : null };
       },
     });
     await drainTeamPushes();
@@ -480,7 +480,7 @@ export async function bareRun(argv, { out, c, fail, warnCli }) {
     if (flags.mock) out(c('yellow', 'mock mode: no claude will be spawned'));
 
     code = await attachAndDrive(orch, flags, () => orch.run(), { out, c, fail, ...(warnCli ? { warnCli } : {}) });
-    await orch.backgroundChecks?.();
+    code = signalExitCode(await awaitBackgroundChecks(orch), code);
   } finally {
     if (planRun) await (await import('node:fs/promises')).rm(planRun.dir, { recursive: true, force: true }).catch(() => {});
   }

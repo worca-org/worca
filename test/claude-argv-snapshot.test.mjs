@@ -214,12 +214,12 @@ async function spawnNode(key, opts = {}) {
   return { rec, prompt: buildAgentPrompt(ctx), systemPrompt };
 }
 
-test('the pin covers exactly the 36 shipped builtins', () => {
+test('the pin covers exactly the 38 shipped builtins', () => {
   assert.deepEqual(BUILTIN_KEYS, [
     'architect', 'architectSetup', 'clarify', 'deckAudit', 'deckBuilder', 'deckClarify', 'deckExport', 'deckNarrative', 'deckOutputs',
     'deckReviewer', 'deckSystem', 'decomposer', 'implementer', 'manualTestsChecklist', 'manualWebUiTesting',
-    'memoryDefragmenter', 'planReviewer', 'planSizer', 'planSweep', 'planWriter', 'planner',
-    'promoCapture', 'promoExplorer', 'promoMascot', 'promoReview', 'promoScenes', 'promoSetup', 'promoVoice', 'promoWriter',
+    'memoryDefragmenter', 'planReviewer', 'planSizer', 'planSweep', 'planWriter', 'planner', 'prerequisites',
+    'promoBrand', 'promoCapture', 'promoExplorer', 'promoMascot', 'promoReview', 'promoScenes', 'promoSetup', 'promoVoice', 'promoWriter',
     'refiner', 'reviewer', 'testWriter', 'workspaceReviewer', 'workspaceScanner',
     'workspaceSynthesizer', 'workspaceUsageMapper',
   ]);

@@ -28,6 +28,25 @@ export function sizeInput(input) {
   input.style.height = `${Math.min(input.scrollHeight || 0, INPUT_MAX_PX)}px`;
 }
 
+export function sizeInputForPlaceholder(input, text) {
+  if (text && !input.value) {
+    // Why: browsers disagree on whether a placeholder counts towards scrollHeight; the value always does.
+    input.value = text;
+    sizeInput(input);
+    input.value = '';
+  } else sizeInput(input);
+}
+
+export function paintSuggestion(input, hint, { text, placeholder }) {
+  const was = input.classList.contains('is-suggesting');
+  input.placeholder = placeholder;
+  input.classList.toggle('is-suggesting', !!text);
+  hint.textContent = text ? `Suggestion: ${text}. Press Tab to use it.` : '';
+  if (text) input.setAttribute('aria-describedby', hint.id);
+  else input.removeAttribute('aria-describedby');
+  if (text || was) sizeInputForPlaceholder(input, text);
+}
+
 export function appendDraftText(cur, add) {
   const a = String(add ?? '').trim();
   const c = String(cur ?? '');

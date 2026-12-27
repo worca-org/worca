@@ -462,7 +462,7 @@ test('ask-model: an agent ask-block bumps totals().agents live and marks meters 
   assert.equal(m.totals().live, null);
 });
 
-test('ask-model: ask-suggestion is kept only for the newest finished reply; ask-start, a local echo and load clear it', async () => {
+test("ask-model: ask-suggestion is kept only for the newest finished reply; ask-start and a local echo clear it; load restores only the newest unspent reply's", async () => {
   await checkRows([
     { name: 'stored for the newest done reply; stale or mid-turn frames are dropped', run: async () => {
       const m = createThreadModel({ threadId: TID });
@@ -511,11 +511,48 @@ test('ask-model: ask-suggestion is kept only for the newest finished reply; ask-
       assert.deepEqual(m.apply({ type: 'ask-suggestion', threadId: TID, messageId: MID, text: 'Open a PR' }), { dropped: 'stale' },
         'the card was approved while the suggestion was still being written');
     } },
-    { name: 'load clears it', run: async () => {
+    { name: 'load without a stored suggestion clears a live one', run: async () => {
       const m = createThreadModel({ threadId: TID });
       m.load(snapshot({ messages: [doneRow(MID, 2, 'b')] }));
       m.apply({ type: 'ask-suggestion', threadId: TID, messageId: MID, text: 'Start the run' });
       m.load(snapshot({ messages: [doneRow(MID, 2, 'b')] }));
+      assert.equal(m.suggestion(), null);
+    } },
+    { name: 'load restores the stored suggestion of the newest done reply', run: async () => {
+      const m = createThreadModel({ threadId: TID });
+      m.load(snapshot({ messages: [doneRow('askm_old', 1, 'a'), { ...doneRow(MID, 3, 'b'), suggestion: ' Yes, plan it ' }] }));
+      assert.deepEqual(m.suggestion(), { messageId: MID, text: 'Yes, plan it' });
+      assert.equal(m.takeDirty().suggestion, true);
+    } },
+    { name: 'load does not restore it when a later row exists, the reply is not done, inFlight is set, or the text is blank', run: async () => {
+      const notice = { id: 'askm_sys1', threadId: TID, seq: 3, role: 'system', text: 'x', blocks: [], status: null };
+      const withText = (o) => ({ ...doneRow(MID, 2, 'b'), suggestion: 'Yes', ...o });
+      const cases = [
+        snapshot({ messages: [withText({}), notice] }),
+        snapshot({ messages: [withText({ status: 'stopped' })] }),
+        snapshot({ messages: [withText({})], inFlight: { messageId: 'askm_x' } }),
+        snapshot({ messages: [withText({ suggestion: '  ' })] }),
+        snapshot({ messages: [withText({ suggestion: null })] }),
+      ];
+      for (const snap of cases) {
+        const m = createThreadModel({ threadId: TID });
+        m.load(snap);
+        assert.equal(m.suggestion(), null);
+      }
+    } },
+    { name: 'an ask-message re-send of the restored reply (a card acted on) clears it, and a reload whose snapshot has suggestion null keeps it cleared', run: async () => {
+      const m = createThreadModel({ threadId: TID });
+      const row = { ...doneRow(MID, 2, 'b'), suggestion: 'Yes, plan it' };
+      m.load(snapshot({ messages: [row] }));
+      m.apply({ type: 'ask-message', threadId: TID, message: { ...row, blocks: [{ kind: 'card', id: 'c1', state: 'started' }] } });
+      assert.equal(m.suggestion(), null);
+      m.load(snapshot({ messages: [{ ...row, suggestion: null }] }));
+      assert.equal(m.suggestion(), null);
+    } },
+    { name: 'an ask-message carrying a suggestion field never restores one', run: async () => {
+      const m = createThreadModel({ threadId: TID });
+      m.load(snapshot({ messages: [doneRow(MID, 2, 'b')] }));
+      m.apply({ type: 'ask-message', threadId: TID, message: { ...doneRow(MID, 2, 'b'), suggestion: 'Yes, plan it' } });
       assert.equal(m.suggestion(), null);
     } },
   ]);

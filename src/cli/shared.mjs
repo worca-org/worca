@@ -211,6 +211,24 @@ export async function warnCliProblems({ mock = false, write = (s) => process.std
   } catch {}
 }
 
+const SIGNAL_EXIT = { SIGINT: 130, SIGTERM: 143 };
+
+export const signalExitCode = (signal, code) => SIGNAL_EXIT[signal] ?? code;
+
+export async function awaitBackgroundChecks(orch, { proc = process } = {}) {
+  let received = null;
+  const on = (signal) => () => { received ||= signal; orch.stopBackgroundChecks?.(); };
+  const onInt = on('SIGINT');
+  const onTerm = on('SIGTERM');
+  proc.on('SIGINT', onInt);
+  proc.on('SIGTERM', onTerm);
+  try { await orch.backgroundChecks?.(); } finally {
+    proc.off('SIGINT', onInt);
+    proc.off('SIGTERM', onTerm);
+  }
+  return received;
+}
+
 export async function attachAndDrive(orch, flags, start, { out, c, fail, warnCli = warnCliProblems }) {
   void warnCli({ mock: !!orch.claude?.mock });
   const { askForm } = createFormAsker({ out, c, question });
@@ -377,6 +395,7 @@ export async function attachAndDrive(orch, flags, start, { out, c, fail, warnCli
       orch.stop();
       return;
     }
+    orch.stopBackgroundChecks?.();
     process.exit(130);
   };
   process.on('SIGINT', onSigint);
@@ -388,6 +407,7 @@ export async function attachAndDrive(orch, flags, start, { out, c, fail, warnCli
     const graceMs = sigtermGraceMs();
     setTimeout(() => {
       process.stderr.write(`worca: the run did not pause within ${Math.round(graceMs / 1000)} s of SIGTERM; exiting\n`);
+      orch.stopBackgroundChecks?.();
       process.exit(143);
     }, graceMs).unref();
     out(c('yellow', '\nSIGTERM received; pausing the run…'));

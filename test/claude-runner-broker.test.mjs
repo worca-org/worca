@@ -304,3 +304,23 @@ process.stdout.write(JSON.stringify({ type: 'result', result: JSON.stringify(see
   assert.equal(seen.bg, '1');
   assert.deepEqual(seen.agents, agents, '--agents survives the broker path');
 });
+
+test('a locked-down step on the broker path still carries its write and read guards in the settings', POSIX, async () => {
+  useBroker(single);
+  const probe = join(dir, 'claude-settings-probe.mjs');
+  await writeFile(probe, `#!/usr/bin/env node
+import { readFileSync } from 'node:fs';
+const i = process.argv.indexOf('--settings');
+const raw = i >= 0 ? process.argv[i + 1] : '';
+const text = raw.trim().startsWith('{') ? raw : (raw ? readFileSync(raw, 'utf8') : '');
+process.stdout.write(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's1' }) + '\\n');
+process.stdout.write(JSON.stringify({ type: 'result', result: text, total_cost_usd: 0 }) + '\\n');
+`, 'utf8');
+  await chmod(probe, 0o755);
+  const out = join(dir, 'brand.md');
+  const r = await runClaude({ bin: probe, prompt: 'hi', model: 'claude-sonnet-5', writeGuard: { allowedFiles: [out], readRoots: [dir] } });
+  const hooks = JSON.parse(r.text).hooks?.PreToolUse || [];
+  const cmds = hooks.flatMap((h) => (h.hooks || []).map((x) => `${h.matcher} ${x.command}`));
+  assert.ok(cmds.some((c) => /write-guard-cli\.mjs/.test(c) && c.includes('--file')), `write guard with --file: ${cmds.join(' | ')}`);
+  assert.ok(cmds.some((c) => /^Read\|Glob /.test(c) && c.includes('--roots')), `read-roots guard: ${cmds.join(' | ')}`);
+});

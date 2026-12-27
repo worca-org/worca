@@ -16,8 +16,9 @@ const ORDERS = {
     'Manual web UI testing'],
   wf_presentation: ['Deck Clarify', 'Deck Outputs', 'Narrative Spine', 'Visual System', 'Deck Builder', 'Deck Audit',
     'Deck Review', 'Deck PDF', 'Deck audio', 'Deck bundle', 'Deck Export'],
-  wf_promo_video: ['Promo: setup', 'Promo: explore', 'Promo: voices', 'Promo: script', 'Promo: voice', 'Promo: narrate',
-    'Promo: capture', 'Promo: mascot', 'Promo: scenes', 'Promo: review', 'Promo: render'],
+  wf_promo_video: ['Promo: setup', 'Prerequisites', 'Promo: brand references', 'Prerequisites check', 'Promo: explore',
+    'Promo: voices', 'Promo: voice', 'Promo: brand', 'Promo: script', 'Promo: narrate', 'Promo: capture', 'Promo: mascot',
+    'Promo: scenes', 'Promo: review', 'Promo: render'],
 };
 
 const handGraph = (extraNodes, extraWires) => {
@@ -46,7 +47,7 @@ test('stepOrder: the shipped workflows, in their own order', () => {
 
 test('stepOrder: steps that run side by side share a column', () => {
   assert.deepEqual(colsOf(shipped('wf_presentation')), [0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
-  assert.deepEqual(colsOf(shipped('wf_promo_video')), [0, 1, 1, 2, 2, 3, 3, 4, 5, 6, 7]);
+  assert.deepEqual(colsOf(shipped('wf_promo_video')), [0, 1, 1, 2, 3, 3, 4, 4, 5, 6, 6, 7, 8, 9, 10]);
 });
 
 test('stepOrder: every shipped graph lists each agent and script once and no helper card', () => {

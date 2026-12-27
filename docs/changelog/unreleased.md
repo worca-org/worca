@@ -23,6 +23,11 @@ replaces `git`, `node`, `npm` or `gh` with a function that fails inside Claude C
 `ANTHROPIC_BASE_URL` (also when it is set in `~/.claude/settings.json`) instead of the host. `worca "<task>"` and
 `worca resume` print `worca: warning:` on stderr when a CLI cannot start.
 
+A failed chat reply never starts a proposed run. Each CLI names its own sign-in command, and only Claude Code says
+`/login`. The setup dialog says "installed" when the sign-in is not confirmed, and shows why. The recovery card says
+until when Worca retries by itself. Ctrl+C or SIGTERM during the shell file test leaves no shell and no folder behind.
+An error line shows the name of a secret variable, never its value.
+
 One slow CLI no longer slows the page, and only the CLIs in use are started. Check again tests its own CLI. Nothing is
 checked on a shared install. Claude's own address is not reported as custom. Tests end with Worca, a sandbox start error
 is not blamed on the local CLI, and opening the dialog refreshes the Sign in hints.

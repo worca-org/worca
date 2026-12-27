@@ -13,11 +13,15 @@ import { killTree, trackChild } from './graph/script-runner.mjs';
 import { redactAskText } from './ask/redact.mjs';
 import { runEngineSetting, askEngineSetting } from './settings.mjs';
 import { modelUses } from './model-uses.mjs';
+import { startQuietly } from './boot-steps.mjs';
 import { SPECS, setVariables, cliTarget, findingFromSpawnError } from './cli-spawn-finding.mjs';
 
 export { cliTarget, findingFromSpawnError };
 
 const DETAIL_MAX = 200;
+const OUTPUT_MAX = 2000;
+const SECRET_NAME = /TOKEN|KEY|SECRET|PASSWORD|AUTH|HEADERS|^(?:ANTHROPIC_|CLAUDE_|WORCA_)/;
+const USERINFO = /([a-z][\w+.-]*:\/\/)?[^\s@:/'"]{1,256}:[^\s@/'"]{1,256}@(?=[\w.[-])/gi;
 
 const found = new Map();
 const flights = new Map();
@@ -62,8 +66,19 @@ export function withoutConfiguredPaths(text, env = process.env, { dropPaths = fa
   return out.replace(/\s+/g, ' ').trim();
 }
 
+const withSecretNames = (text, env) => {
+  const secrets = Object.entries(env ?? {})
+    .filter(([name, value]) => SECRET_NAME.test(name.toUpperCase()) && typeof value === 'string' && value.trim().length >= 6)
+    .map(([name, value]) => ({ name, value: value.trim() }))
+    .sort((a, b) => b.value.length - a.value.length);
+  let out = text;
+  for (const { name, value } of secrets) out = out.split(value).join(name);
+  return out;
+};
+
 const plainDetail = (text, env) => {
-  let out = redactAskText(String(text || '').split('\n').map((l) => l.trim()).find(Boolean) || '');
+  const first = String(text || '').split('\n').map((l) => l.trim()).find(Boolean) || '';
+  let out = redactAskText(withSecretNames(first.slice(0, OUTPUT_MAX), env).replace(USERINFO, '$1'));
   const base = String(env?.ANTHROPIC_BASE_URL ?? '').trim();
   if (base) {
     out = out.split(base).join('');
@@ -96,8 +111,8 @@ export async function startTest(engine, { env, timeoutMs = 8000, spawnImpl = spa
       child = spawnImpl(file, args, { env: runEnv, detached: platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     } catch (err) { done(findingFromSpawnError(engine, err, { env: runEnv })); return; }
     release = trackChild(child, platform);
-    child.stdout?.on('data', (d) => { if (out.length < 4000) out += d; });
-    child.stderr?.on('data', (d) => { if (errText.length < 4000) errText += d; });
+    child.stdout?.on('data', (d) => { out = (out + d).slice(0, OUTPUT_MAX); });
+    child.stderr?.on('data', (d) => { errText = (errText + d).slice(0, OUTPUT_MAX); });
     child.on('error', (err) => done(findingFromSpawnError(engine, err, { env: runEnv })));
     child.on('close', (code) => {
       if (code === 127 && /env: ['\u2018]?node['\u2019]?: No such file/.test(errText)) {
@@ -109,7 +124,7 @@ export async function startTest(engine, { env, timeoutMs = 8000, spawnImpl = spa
             : { engine, state: 'cli', reason: 'wrong-program', fix: 'restart' });
         } else done(null);
       } else {
-        const detail = plainDetail(errText || out, env ?? process.env);
+        const detail = plainDetail(errText || out, runEnv);
         done({ engine, state: 'cli', reason: 'other', ...(detail ? { detail } : {}) });
       }
     });
@@ -171,3 +186,8 @@ export const cliFindings = () => [...found].filter(([, e]) => e.finding).map(([e
 export const setCliFinding = (engine, finding, at = Date.now()) => { if (finding === undefined) found.delete(engine); else found.set(engine, { finding, at }); };
 export const startBootCheck = (env) => checkClisInUse({ env });
 
+
+export function startBootCliWarnings({ remoteMode, warn }) {
+  if (!cliChecksApply({ remoteMode })) return;
+  startQuietly('cli check', () => startBootCheck().then((rows) => { for (const line of cliWarnings(rows)) warn(line); }), { log: null });
+}
