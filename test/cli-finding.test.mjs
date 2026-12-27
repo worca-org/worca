@@ -4,6 +4,7 @@ import {
   FINDING_STATES, SHELL_COMMANDS, findingText, noticeLine, shellNote, shellNoteOf, findingSignature, worstFinding,
   CLI_COMMANDS, findingTextFor, recoveryText, findingNote, pauseNoteOf, pauseDetailLine, chatLine,
 } from '../src/shared/cli-finding.mjs';
+import { dueTime } from '../src/shared/format.mjs';
 
 const OPTS = { label: 'Claude Code', command: 'claude' };
 const f = (reason, extra = {}) => ({ engine: 'claude', state: 'cli', reason, ...extra });
@@ -141,16 +142,30 @@ test('findingTextFor names the engine and its command', () => {
   assert.equal(findingTextFor(null).word, 'Ready');
 });
 
-test('recoveryText: address while waiting, with and without a file, and every other case', () => {
-  const waiting = recoveryText(ADDRESS, { waiting: true });
-  assert.equal(waiting.fix, 'Check your VPN. Worca retries by itself when it answers.');
+const NOW = Date.parse('2026-12-01T10:00:00');
+const LATER = '2026-12-01T14:05:00';
+
+test('an address finding before its deadline names the time it retries until', () => {
+  const waiting = recoveryText(ADDRESS, { until: LATER, now: NOW });
+  assert.equal(waiting.fix, `Check your VPN. Worca retries by itself when it answers (until ${dueTime(LATER, NOW)}).`);
+  assert.match(waiting.fix, /\(until .+\)\.$/);
   assert.equal(waiting.hint, 'Wrong address? Pause, correct it, then restart Worca.');
-  const file = recoveryText({ ...ADDRESS, file: '~/.claude/settings.json' }, { waiting: true });
+  const file = recoveryText({ ...ADDRESS, file: '~/.claude/settings.json' }, { until: LATER, now: NOW });
   assert.equal(file.hint, 'Wrong address? Correct it in `~/.claude/settings.json`, then Retry.');
+});
+
+test('after the deadline it promises no retry by itself', () => {
+  const late = recoveryText(ADDRESS, { until: LATER, now: Date.parse('2026-12-01T15:00:00') });
+  assert.equal(late.fix, findingText(ADDRESS, OPTS).fix);
+  assert.doesNotMatch(late.fix, /by itself/);
+  assert.equal(late.hint, '');
+});
+
+test('no deadline: plain fix', () => {
   const off = recoveryText(ADDRESS);
   assert.equal(off.fix, findingText(ADDRESS, OPTS).fix);
   assert.equal(off.hint, '');
-  assert.equal(recoveryText(VAR_NO_FILE).fix, 'Correct the path, then restart Worca.');
+  assert.equal(recoveryText(VAR_NO_FILE, { until: LATER, now: NOW }).fix, 'Correct the path, then restart Worca.');
 });
 
 test('pauseNoteOf round-trips findingNote for every reason', () => {
@@ -200,6 +215,29 @@ test('chatLine is plain: no colon after the title, no backtick', () => {
   assert.equal(line, "Claude Code can't run. WORCA_CLAUDE_BIN leads to a file that doesn't exist. Correct the path, then restart Worca.");
   assert.equal(chatLine({ engine: 'claude', state: 'missing', reason: 'not-found' }),
     "Claude Code wasn't found. claude isn't on the PATH Worca started with. Install it, or start Worca from a terminal where claude works.");
+});
+
+const NOT_FOUND = (engine) => ({ engine, state: 'missing', reason: 'not-found' });
+const SIGNED_OUT = (engine) => ({ engine, state: 'signin', reason: 'signed-out' });
+
+test('signed out and not found say type /login only for Claude Code', () => {
+  for (const engine of ['codex', 'copilot', 'opencode', 'goose', 'qwen', 'cursor', 'gemini', 'unknown']) {
+    for (const finding of [NOT_FOUND(engine), SIGNED_OUT(engine)]) assert.ok(!findingTextFor(finding).fix.includes('/login'), `${engine} ${finding.reason}`);
+  }
+  assert.equal(findingTextFor(SIGNED_OUT('claude')).fix, 'Start it, then type `/login`.');
+});
+
+test('codex, copilot, opencode, goose, cursor and gemini name their own sign-in command', () => {
+  const commands = { codex: 'codex login', copilot: 'copilot login', opencode: 'opencode auth login', goose: 'goose configure', cursor: 'cursor-agent login', gemini: 'agy login', qwen: 'qwen' };
+  for (const [engine, command] of Object.entries(commands)) {
+    assert.equal(findingTextFor(SIGNED_OUT(engine)).fix, `Run \`${command}\`.`, engine);
+    assert.equal(findingTextFor(NOT_FOUND(engine)).fix, `Install it, then run \`${command}\`.`, engine);
+  }
+});
+
+test('an engine with no sign-in command says Start it and sign in', () => {
+  assert.equal(findingTextFor(SIGNED_OUT('nothing')).fix, 'Start it and sign in.');
+  assert.equal(findingTextFor(NOT_FOUND('nothing')).fix, 'Install it, start it and sign in.');
 });
 
 import { sideText, sideLine, folderNote } from '../src/shared/cli-finding.mjs';
@@ -256,7 +294,24 @@ test('the Windows and WSL texts contain no link', () => {
     const f = { engine: 'claude', state: 'cli', reason: 'other-side', worcaIn };
     const t = findingText(f, { label: 'Claude Code', command: 'claude', surface: 'page' });
     texts.push(...Object.values(t).filter((v) => typeof v === 'string'), noticeLine(f, { label: 'Claude Code', command: 'claude' }));
+    const fv = { ...f, variable: 'WORCA_CLAUDE_BIN', fix: 'restart' };
+    texts.push(...Object.values(findingText(fv, { label: 'Claude Code', command: 'claude', surface: 'page' })).filter((v) => typeof v === 'string'), noticeLine(fv, { label: 'Claude Code', command: 'claude' }));
   }
   assert.ok(texts.length > 10);
   for (const t of texts) assert.doesNotMatch(t, link);
+});
+
+test('other-side reached through a variable: both directions, restart, no commands', () => {
+  const mk = (worcaIn) => ({ engine: 'claude', state: 'cli', reason: 'other-side', worcaIn, variable: 'WORCA_CLAUDE_BIN', fix: 'restart' });
+  const win = findingText(mk('windows'), OPTS);
+  assert.equal(win.cause, '`WORCA_CLAUDE_BIN` leads to the WSL version, and Worca runs on Windows.');
+  const wsl = findingText(mk('wsl'), OPTS);
+  assert.equal(wsl.cause, '`WORCA_CLAUDE_BIN` leads to the Windows version, and Worca runs in WSL.');
+  for (const t of [win, wsl]) assert.deepEqual([t.fix, t.restart, t.commands], ['Correct it, then restart Worca.', true, null]);
+  const plainLine = "Claude Code can't run: WORCA_CLAUDE_BIN leads to the Windows version, and Worca runs in WSL. Correct it, then restart Worca.";
+  assert.equal(chatLine(mk('wsl')), plainLine.replace("can't run:", "can't run."));
+  assert.equal(noticeLine(mk('wsl'), OPTS), plainLine);
+  const note = findingNote(mk('wsl'));
+  assert.ok(pauseNoteOf(note));
+  assert.equal(pauseDetailLine(note), plainLine.replace("can't run:", "can't run."));
 });

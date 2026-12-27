@@ -42,8 +42,10 @@ let sidePainted = false;
 const readSideClosed = (storage) => { try { return storage?.getItem(SIDE_NOTICE_KEY) || ''; } catch { return ''; } };
 const dropSideClosed = (storage) => { try { storage?.removeItem(SIDE_NOTICE_KEY); } catch {} };
 
+const isMarked = (p) => p && p.otherSide && p.exists !== false;
+
 export function sideNoticeFor(projects, { closed = '' } = {}) {
-  const marked = (Array.isArray(projects) ? projects : []).filter((p) => p && p.otherSide);
+  const marked = (Array.isArray(projects) ? projects : []).filter(isMarked);
   if (!marked.length) return null;
   const worcaIn = marked[0].otherSide === 'windows' ? 'wsl' : 'windows';
   const signature = `side:${worcaIn}`;
@@ -57,7 +59,7 @@ export function paintSideNotice(projects, { storage, notify = defaultNotify } = 
   sidePainted = true;
   const n = sideNoticeFor(projects, { closed: readSideClosed(storage) });
   if (!n) {
-    if (!(Array.isArray(projects) ? projects : []).some((p) => p && p.otherSide)) dropSideClosed(storage);
+    if (!(Array.isArray(projects) ? projects : []).some(isMarked)) dropSideClosed(storage);
     return;
   }
   const toast = notify({ tone: 'warn', title: n.title, detail: n.detail, key: 'wsl-side', subject: 'wsl-side', timeout: 0 });

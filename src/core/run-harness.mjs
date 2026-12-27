@@ -136,13 +136,12 @@ import { effectiveNightConfig } from './night/effective.mjs';
 import { PLAN_ASK_KIND } from '../shared/ask-kinds.mjs';
 import { NIGHT_ACTOR, NIGHT_TOGGLES } from './night/config.mjs';
 import { acquireRunSlot } from './run-slots.mjs';
-import { probeTargetForModel, probeReachable, hostOf } from './upstream-probe.mjs';
+import { probeReachable, hostOf } from './upstream-probe.mjs';
 import { waitForNetwork, NETWORK_ACTOR } from './network-wait.mjs';
 import { MCP_TOOL_NAME_400_RE, MCP_TOOL_NAME_TOO_LONG } from '../shared/mcp-tool-name.mjs';
-import { usageLimitSwitches, engineList, engineReportsCost, engineLabel } from '../shared/engine-switch.mjs';
-import { noticeLine, findingText, findingNote, shellNote, shellNoteOf } from '../shared/cli-finding.mjs';
-import { testShellFile, shellFinding, shellTestEnv } from './shell-file-check.mjs';
-import { cliTarget, addressFinding, checkCli, cliChecksApply, withCommandNames } from './cli-check.mjs';
+import { usageLimitSwitches, engineList, engineReportsCost } from '../shared/engine-switch.mjs';
+import { findingText, findingNote } from '../shared/cli-finding.mjs';
+import { withCommandNames } from './cli-check.mjs';
 import { splitTurnCost, splitCarried, reconcileTurn, usageTokens } from './session-cost.mjs';
 import { sessionHostEvent, sessionAuditLine } from './session-trace.mjs';
 import { effortOn, connectionLabel } from '../shared/connections.mjs';
@@ -174,18 +173,20 @@ export function findDisabledPluginFor(key, subdir = 'agents') {
 }
 
 import { WORKTREE_STAGE } from './setup-stages.mjs';
-import { ERR_STREAM, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload } from './run-text.mjs';
+import { ERR_STREAM, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload, answersFrom, answerSourceOf } from './run-text.mjs';
 import { reviewReasonSentence } from '../shared/reviewer-stop-words.mjs';
 import { nightDeskOf } from './night/harness-night.mjs';
 import * as harnessExec from './exec-env/harness-exec.mjs';
 import * as engineGate from './run-engine-gate.mjs';
+import * as cliFindings from './run-cli-findings.mjs';
 import * as runMemory from './run-memory.mjs';
 import * as runFolders from './run-folder-members.mjs';
 import * as codeGraph from './run-code-graph.mjs';
 import * as mergeBases from './run-merge-bases.mjs';
 import * as gitSetup from './run-git-setup.mjs';
 import * as runTeardown from './run-teardown.mjs';
-export { WORKTREE_STAGE, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload };
+export { normalizeClarifyAnswer } from './run-text.mjs';
+export { WORKTREE_STAGE, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload, answersFrom, answerSourceOf };
 
 const PERSIST_FAILURE_PAUSE = 3;
 
@@ -468,25 +469,6 @@ export function scrubErrorRows(snapshot) {
     return { ...rest, status: 'paused' };
   });
   return { ...snapshot, execs };
-}
-
-export function normalizeClarifyAnswer(payload, questions) {
-  if (payload && typeof payload === 'object' && typeof payload.form === 'string' && payload.values) return [];
-  const arr = Array.isArray(payload?.answers)
-    ? payload.answers
-    : Array.isArray(payload)
-      ? payload
-      : [];
-  const byId = new Map();
-  for (const a of arr) {
-    if (a && a.id != null) byId.set(String(a.id), String(a.choice ?? ''));
-  }
-  return (questions || []).map((q) => ({
-    id: q.id,
-    choice: byId.has(q.id)
-      ? byId.get(q.id)
-      : (q.options && q.options.find((o) => o && o.trim())) || '',
-  }));
 }
 
 const HARNESS_GIT_TIMEOUT_MS = 120_000;
@@ -2088,10 +2070,6 @@ export class RunHarness extends EventEmitter {
     return modelForEngine(this.claude.model || null, 'claude', { projectDir: this.projectDir }) || null;
   }
 
-  _cliTextOpts(finding) {
-    return { label: engineLabel(finding.engine), command: cliTarget(finding.engine).command, surface: 'notice' };
-  }
-
   _stepEngine(nc, role = null) {
     const dflt = this.claude.engine || 'claude';
     if (!nc || this._resumeEngineSwitch || this._modelForAll) return dflt;
@@ -2726,9 +2704,9 @@ export class RunHarness extends EventEmitter {
     throw markTerminal(new Error(detail));
   }
 
-  async _recover({ node, cls, err, attempt, model = null }) {
+  async _recover({ node, cls, err, attempt, model = null, engine = 'claude' }) {
     const verdict = resolveFailure({ site: 'node', cls, auto: this.auto, attempt });
-    const net = cls === 'network' ? await this._networkCheck(model) : null;
+    const net = cls === 'network' ? await this._networkCheck(model, engine) : null;
     const waitNow = !!(net && !net.reachable);
     if (!waitNow && verdict.outcome !== 'retry' && verdict.outcome !== 'prompt') return verdict;
     this._log(node.key, 'warn', `recoverable ${cls} error: ${err.message}`, err?.stream ? ERR_STREAM : null);
@@ -2763,10 +2741,7 @@ export class RunHarness extends EventEmitter {
   async _promptRecovery({ cls, err, attempt, verdict, network = null }) {
     this._recovery ||= new Map();
     if (!this._recovery.has(cls)) {
-      const finding = cls === 'cli' || cls === 'network' ? err?.cliFinding || null : null;
-      const noRetry = !!finding && findingText(finding).restart;
-      const message = finding ? noticeLine(finding, this._cliTextOpts(finding)) : firstLine(err.message);
-      const options = noRetry ? verdict.options.filter((o) => o.id !== 'retry') : verdict.options;
+      const { finding, message, options } = cliFindings.recoveryQuestion(cls, err, verdict.options);
       const p = this._enqueueRecoveryPrompt(cls, message, options, attempt, network, finding)
         .finally(() => { if (this._recovery) this._recovery.delete(cls); });
       this._recovery.set(cls, p);
@@ -2801,22 +2776,7 @@ export class RunHarness extends EventEmitter {
     return AbortSignal.any([this.abort.signal, this.pauseAbort.signal, ...(extra ? [extra] : [])]);
   }
 
-  async _networkCheck(model) {
-    const cfg = effectiveNetworkWait();
-    if (!cfg.enabled) return null;
-    if (this.claude.mock && !this._netProbe) return null;
-    const target = probeTargetForModel(model);
-    if (!target) return null;
-    const label = target.via === 'ambient' ? (target.file ? `${target.variable} in ${target.file}` : target.variable) : hostOf(target.origin);
-    this._net ||= { since: new Date(this._netClock.now()).toISOString(), origin: target.origin, label, reachable: null, waiting: false };
-    let reachable;
-    try { reachable = await this._probeOnce(target.origin, this._runSignal()); }
-    catch { return null; }
-    this._net.origin = target.origin;
-    this._net.label = label;
-    this._net.reachable = reachable;
-    return { origin: target.origin, host: label, reachable, maxWaitMs: cfg.maxWaitMs, finding: reachable ? null : addressFinding(target) };
-  }
+  _networkCheck(model, engine) { return cliFindings.networkCheck(this, model, engine); }
 
   _probeOnce(origin, signal) {
     return this._netProbe ? this._netProbe(origin, { signal }) : probeReachable(origin, { signal });
@@ -2977,11 +2937,11 @@ export class RunHarness extends EventEmitter {
         }
         if (kind === 'form') {
           this._log('orchestrator', 'info', `auto-answering form ${id} (${form})`);
-          return { form, version, values: autoValues && typeof autoValues === 'object' ? autoValues : {} };
+          return answersFrom('auto', { form, version, values: autoValues && typeof autoValues === 'object' ? autoValues : {} });
         }
         if (kind === 'clarify' || kind === 'questions') {
           this._log('orchestrator', 'info', `auto-answering ${kind} ${id}`);
-          return { answers: (questions || []).map((q) => ({ id: q.id, choice: autoChoice(q) })) };
+          return answersFrom('auto', { answers: (questions || []).map((q) => ({ id: q.id, choice: autoChoice(q) })) });
         }
         this._log('orchestrator', 'info', `auto-answering gate ${id} -> continue`);
         return { decision: 'continue' };
@@ -4416,30 +4376,13 @@ export class RunHarness extends EventEmitter {
     this.telemetry?.persisted(performance.now() - t0, st.steps?.length || 0);
   }
 
-  startShellCheck() {
-    const run = Promise.resolve()
-      .then(() => (this.opts.shellFileTest ?? testShellFile)({ env: shellTestEnv() }))
-      .then((result) => this._noteShellFinding(shellFinding(result)))
-      .catch((e) => this._log('orchestrator', 'debug', `shell file check failed: ${e?.code || 'error'}`));
-    (this._shellChecks ||= []).push(run);
-    return run;
-  }
+  startShellCheck() { return cliFindings.startShellCheck(this); }
 
-  backgroundChecks() {
-    return Promise.allSettled(this._shellChecks || []);
-  }
+  backgroundChecks() { return cliFindings.backgroundChecks(this); }
 
-  _noteShellFinding(finding) {
-    if (!finding || this.state.pauseReason !== 'error' || shellNoteOf(this.state.pauseDetail)) return false;
-    if (this._pausedNodeKind === 'script') return false;
-    if (this.state.status === 'stopped' || this._rowHandedOff()) return false;
-    const next = (detail) => `${detail ?? ''}\n${shellNote(finding)}`;
-    this.state.pauseDetail = next(this.state.pauseDetail);
-    if (this.state.resumePoint) this.state.resumePoint = { ...this.state.resumePoint, pauseDetail: next(this.state.resumePoint.pauseDetail) };
-    this._emit('state', this.getState());
-    this._persist();
-    return true;
-  }
+  stopBackgroundChecks() { cliFindings.stopBackgroundChecks(this); }
+
+  _noteShellFinding(finding) { return cliFindings.noteShellFinding(this, finding); }
 
   _rowHandedOff() {
     if (!this._pausedHandoff || !this.pipeline?.id) return false;
@@ -4592,15 +4535,7 @@ export class RunHarness extends EventEmitter {
 
   _engineAgentKeys() { return new Set(); }
 
-  async _cliFindingFor(err, engine) {
-    if (classifyError(err) != null || this.execEnv) return null;
-    if (!this.opts.cliCheck && (this.claude.mock || !cliChecksApply())) return null;
-    const finding = await (this.opts.cliCheck ?? checkCli)(engine, { force: true }).catch(() => null);
-    if (!finding) return null;
-    err.cliFinding = finding;
-    err.errorClass = 'cli';
-    return finding;
-  }
+  _cliFindingFor(err, engine) { return cliFindings.cliFindingFor(this, err, engine); }
 
   async _pauseForFailure(err, fallbackPoint = null) {
     const site = !this._rehydrated ? 'resume' : this._setupDone ? 'shell' : 'setup';

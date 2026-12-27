@@ -887,3 +887,48 @@ test('the folder note shows before saving and Add project still adds it', async 
   click(window, $(doc, '#proj-add-save')); await settle();
   assert.equal(calls.filter((c) => c.u.endsWith('/api/projects') && c.method === 'POST').length, 1);
 });
+
+const noteOf = (doc) => { const n = $(doc, '#proj-add-note'); return [n.textContent, n.hidden]; };
+const otherSideForTax = (p) => json(200, { ...PROBES[p], otherSide: p === '/x/tax' ? 'windows' : undefined });
+
+test('the folder note empties and hides as soon as the path changes, and stays hidden for a folder on Worca\'s side', async () => {
+  const { window, doc } = await boot({ probe: otherSideForTax });
+  await openAdd(window, doc);
+  click(window, $(doc, '#proj-add-tab-folder'));
+  type(window, $(doc, '#proj-add-path'), '/x/tax');
+  await settle();
+  assert.equal(noteOf(doc)[1], false);
+  type(window, $(doc, '#proj-add-path'), '/x/repo');
+  assert.deepEqual(noteOf(doc), ['', true]);
+  await settle();
+  assert.deepEqual(noteOf(doc), ['', true]);
+});
+
+test('the folder note empties and hides when another tab is chosen', async () => {
+  const { window, doc } = await boot({ probe: otherSideForTax });
+  await openAdd(window, doc);
+  click(window, $(doc, '#proj-add-tab-folder'));
+  type(window, $(doc, '#proj-add-path'), '/x/tax');
+  await settle();
+  assert.equal(noteOf(doc)[1], false);
+  click(window, $(doc, '#proj-add-tab-new'));
+  assert.deepEqual(noteOf(doc), ['', true]);
+  click(window, $(doc, '#proj-add-tab-folder'));
+  assert.deepEqual(noteOf(doc), ['', true]);
+  await settle();
+  assert.equal(noteOf(doc)[1], false);
+});
+
+test('the folder note is empty and hidden each time the dialog opens', async () => {
+  const { window, doc } = await boot({ probe: otherSideForTax });
+  await openAdd(window, doc);
+  click(window, $(doc, '#proj-add-tab-folder'));
+  type(window, $(doc, '#proj-add-path'), '/x/tax');
+  await settle();
+  assert.equal(noteOf(doc)[1], false);
+  click(window, $(doc, '#proj-add-cancel'));
+  if (discardPrompt(doc)) discardChanges(doc);
+  await tick();
+  await openAdd(window, doc);
+  assert.deepEqual(noteOf(doc), ['', true]);
+});

@@ -2,6 +2,7 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
 
 const home = useTempHome(after);
@@ -344,4 +345,11 @@ test('the wsl check lists project names, no paths', async () => {
   const noProbe = { ...mockProbes };
   delete noProbe.wsl;
   assert.equal((await detectSetup({ probes: noProbe })).checks.find((c) => c.id === 'wsl').state, 'ok');
+});
+
+test('docs/setup-assistant.md lists every DETECT_CHECKS id in order', () => {
+  const doc = readFileSync(new URL('../docs/setup-assistant.md', import.meta.url), 'utf8');
+  const sentence = doc.match(/always in this order: ([^.]*)\./s)[1];
+  const ids = [...sentence.matchAll(/`(\w+)`/g)].map((m) => m[1]);
+  assert.deepEqual(ids, DETECT_CHECKS.map((c) => c.id));
 });

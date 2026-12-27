@@ -122,6 +122,14 @@ test('paintCliNotice returns null, false or true', async () => {
   assert.equal(l3.paintCliNotice([row('claude', cli())], { storage: closed, notify: spy().notify, runEngine: 'claude' }), false);
 });
 
+test('sideNoticeFor leaves out a project whose folder is gone', async () => {
+  const { sideNoticeFor } = await load();
+  assert.equal(sideNoticeFor([{ name: 'a', otherSide: 'windows', exists: false }]), null);
+  const n = sideNoticeFor([{ name: 'live', otherSide: 'windows', exists: true }, { name: 'gone', otherSide: 'windows', exists: false }]);
+  assert.match(n.detail, /live/);
+  assert.doesNotMatch(n.detail, /gone/);
+});
+
 test('sideNoticeFor: texts both ways and the number only above 3', async () => {
   const { sideNoticeFor } = await load();
   const a = sideNoticeFor([marked('shop-api'), marked('shop-web'), { name: 'home' }]);
@@ -188,4 +196,12 @@ test('the projects notice has no link', async () => {
   const el = page.document.querySelector('[data-subject="wsl-side"]');
   assert.ok(el);
   assert.equal(el.querySelector('a'), null);
+});
+
+test('the start notice for a variable-led other-side names the variable and says restart', async () => {
+  const { cliNoticeFor } = await load();
+  const hit = cliNoticeFor([row('claude', { engine: 'claude', state: 'cli', reason: 'other-side', worcaIn: 'wsl', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' })], {});
+  assert.match(hit.detail, /WORCA_CLAUDE_BIN leads to the Windows version/);
+  assert.match(hit.detail, /Correct it, then restart Worca\./);
+  assert.doesNotMatch(hit.detail, /Install/);
 });

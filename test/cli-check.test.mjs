@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, chmodSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, chmodSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { EventEmitter } from 'node:events';
 import * as cliCheck from '../src/core/cli-check.mjs';
 import { storeReadiness, cachedReadiness, resetEngineReadiness } from '../src/core/engines/ready-cache.mjs';
 import {
@@ -451,6 +452,72 @@ test('a Worca that exits ends its running start test', POSIX, async () => {
   try { assert.ok(await deadSoon(pid), `start test ${pid} was killed`); } finally { try { process.kill(pid, 'SIGKILL'); } catch {} }
 });
 
+const crashDetail = async (name, body, env) => {
+  const bin = script(name, body);
+  const f = await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: bin, ...env }) });
+  assert.equal(f.reason, 'other');
+  return f.detail ?? '';
+};
+
+test('a crash line shows a secret env value as its variable name', async () => {
+  const detail = await crashDetail('crash-secret', 'echo "bad $MY_API_TOKEN and $ANTHROPIC_CUSTOM_HEADERS and $WORCA_FOO today" >&2\nexit 3',
+    { MY_API_TOKEN: 'abcdef123', ANTHROPIC_CUSTOM_HEADERS: 'x-k: zzzzzz', WORCA_FOO: 'qwerty9' });
+  for (const name of ['MY_API_TOKEN', 'ANTHROPIC_CUSTOM_HEADERS', 'WORCA_FOO']) assert.ok(detail.includes(name), detail);
+  for (const value of ['abcdef123', 'zzzzzz', 'qwerty9']) assert.ok(!detail.includes(value), 'a value leaked');
+});
+
+test('a value shorter than 6 characters or under another name is kept', async () => {
+  const detail = await crashDetail('crash-kept', 'echo "bad $MY_API_TOKEN and $OTHER_THING today" >&2\nexit 3',
+    { MY_API_TOKEN: 'abc12', OTHER_THING: 'plainvalue' });
+  assert.ok(detail.includes('abc12') && detail.includes('plainvalue'), detail);
+});
+
+test('user:password@ before a host is removed, with and without a scheme', async () => {
+  const withScheme = await crashDetail('crash-userinfo-a', 'echo "refused by ftp://someone:hunter22@files today" >&2\nexit 3');
+  const bare = await crashDetail('crash-userinfo-b', 'echo "refused by someone:hunter22@files today" >&2\nexit 3');
+  for (const d of [withScheme, bare]) assert.ok(!d.includes('hunter22') && !d.includes('someone'), d);
+});
+
+test('the CLI output kept is bounded', async () => {
+  const detail = await crashDetail('crash-cap', 'i=0\nwhile [ $i -lt 20000 ]; do echo; i=$((i+1)); done >&2\necho "boom happened" >&2\nexit 3');
+  assert.ok(!detail.includes('boom happened'), detail);
+});
+
+test('a first line longer than 2,000 characters is cut before redaction', async () => {
+  const detail = await crashDetail('crash-long', 'i=0\nl=""\nwhile [ $i -lt 2100 ]; do l="${l}a"; i=$((i+1)); done\necho "$l $MY_API_TOKEN" >&2\nexit 3',
+    { MY_API_TOKEN: 'abcdef123' });
+  assert.ok(!detail.includes('abcdef123') && !detail.includes('MY_API_TOKEN'), 'the cut line never reaches the value');
+});
+
+const crashOf = async (chunk) => {
+  const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), exitCode: null, signalCode: null });
+  const started = performance.now();
+  const pending = startTest('claude', { env: baseEnv(), spawnImpl: () => child });
+  child.stderr.emit('data', chunk);
+  child.emit('close', 1);
+  const finding = await pending;
+  return { finding, ms: performance.now() - started };
+};
+
+test('a crash line of 1 MB gives its detail in under 50 ms', async () => {
+  const { finding, ms } = await crashOf(`${'xyz '.repeat(250_000)}word`);
+  assert.ok(ms < 50, `took ${ms} ms`);
+  assert.equal(typeof finding.detail, 'string');
+  assert.ok(finding.detail.length <= 200);
+});
+
+test('a credential across the cut of the first line leaves no part of it in the detail', async () => {
+  const lead = `/${'a'.repeat(1958)}/f `;
+  const body = 'Zq8Xk2Lm9Pw4Rt7Vb3Nc6Yd1Hs5Jf0Ab4Cd';
+  for (let before = 40; before >= -2; before--) {
+    const pad = 'w '.repeat(Math.max(0, 2000 - lead.length - before) / 2);
+    const text = `${lead}${pad}ghp_${body}${' tail'.repeat(10)}`;
+    const { finding } = await crashOf(text);
+    const detail = finding.detail ?? '';
+    for (let i = 0; i + 6 <= body.length; i++) assert.ok(!detail.includes(body.slice(i, i + 6)), `leak at ${before}: ${detail.slice(-60)}`);
+  }
+});
+
 import { otherSideProjects, sideWarnings, bootWarnings, localSideContext } from '../src/core/cli-check.mjs';
 import { noticeLine } from '../src/shared/cli-finding.mjs';
 import { addProject } from '../src/core/projects.mjs';
@@ -462,7 +529,7 @@ const noSide = async () => null;
 test('a failing CLI on the Windows drive is the Windows version', POSIX, async () => {
   const bin = script('fail-claude', 'echo boom >&2; exit 3');
   const f = await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: bin }), side: winDrive });
-  assert.deepEqual(f, { engine: 'claude', state: 'cli', reason: 'other-side', worcaIn: 'wsl' });
+  assert.deepEqual(f, { engine: 'claude', state: 'cli', reason: 'other-side', worcaIn: 'wsl', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' });
   assert.equal((await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: bin }), side: noSide })).reason, 'other');
 });
 
@@ -484,6 +551,17 @@ test('a bare name on PATH is located before it is classified', POSIX, async () =
   script('bare-claude', 'exit 3');
   const f = await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: 'bare-claude' }), side: winDrive });
   assert.equal(f.reason, 'other-side');
+  assert.equal(f.variable, 'WORCA_CLAUDE_BIN');
+  assert.equal(f.fix, 'restart');
+});
+
+test('without a variable an other-side finding has no variable and no restart', POSIX, async () => {
+  const own = mkdtempSync(join(tmpdir(), 'cli-check-own-'));
+  const bin = join(own, 'claude');
+  writeFileSync(bin, '#!/bin/sh\nexit 3\n');
+  chmodSync(bin, 0o755);
+  const f = await startTest('claude', { env: { PATH: `${own}:/usr/bin:/bin`, HOME: dir }, side: async () => ({ worcaIn: 'wsl', drives: [own] }) });
+  assert.deepEqual(f, { engine: 'claude', state: 'cli', reason: 'other-side', worcaIn: 'wsl' });
 });
 
 test('otherSideProjects: names only, store order, null when none or on a throwing list', POSIX, async () => {
@@ -492,6 +570,7 @@ test('otherSideProjects: names only, store order, null when none or on a throwin
   _resetForTests();
   process.env.WORCA_HOME = mkdtempSync(join(tmpdir(), 'cli-check-home-'));
   try {
+    for (const p of [join(dir, 'a'), join(other, 'b'), join(dir, 'c')]) mkdirSync(p, { recursive: true });
     await addProject({ name: 'a', path: join(dir, 'a') });
     await addProject({ name: 'b', path: join(other, 'b') });
     await addProject({ name: 'c', path: join(dir, 'c') });
@@ -502,6 +581,36 @@ test('otherSideProjects: names only, store order, null when none or on a throwin
   }
   assert.equal(await otherSideProjects({ env: { PATH: '/bin' }, list: async () => [{ name: 'b', path: '/home/x/b' }], context: winDrive }), null);
   assert.equal(await otherSideProjects({ env: { PATH: '/bin' }, list: async () => { throw new Error('x'); }, context: winDrive }), null);
+});
+
+test('otherSideProjects names a project whose folder links to a drive', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'cli-check-link-'));
+  const target = join(dir, 'linked-shop');
+  mkdirSync(target, { recursive: true });
+  symlinkSync(target, join(home, 'shop'));
+  mkdirSync(join(home, 'plain'));
+  const list = async () => [{ name: 'shop', path: join(home, 'shop') }, { name: 'plain', path: join(home, 'plain') }];
+  assert.deepEqual(await otherSideProjects({ env: { PATH: '/bin' }, list, context: winDrive }), { worcaIn: 'wsl', projects: ['shop'] });
+});
+
+test('otherSideProjects leaves out a project whose folder is gone', async () => {
+  const list = async () => [{ name: 'gone', path: join(dir, 'gone'), exists: false }, { name: 'here', path: join(dir, 'here'), exists: true }];
+  assert.deepEqual(await otherSideProjects({ env: { PATH: '/bin' }, list, context: winDrive }), { worcaIn: 'wsl', projects: ['here'] });
+  assert.equal(await otherSideProjects({ env: { PATH: '/bin' }, list: async () => [{ name: 'gone', path: join(dir, 'gone'), exists: false }], context: winDrive }), null);
+  const saved = process.env.WORCA_HOME;
+  _resetForTests();
+  process.env.WORCA_HOME = mkdtempSync(join(tmpdir(), 'cli-check-home-'));
+  try {
+    const p = join(dir, 'removed');
+    mkdirSync(p, { recursive: true });
+    await addProject({ name: 'removed', path: p });
+    assert.deepEqual(await otherSideProjects({ env: { PATH: '/bin' }, context: winDrive }), { worcaIn: 'wsl', projects: ['removed'] });
+    rmSync(p, { recursive: true });
+    assert.equal(await otherSideProjects({ env: { PATH: '/bin' }, context: winDrive }), null);
+  } finally {
+    _resetForTests();
+    process.env.WORCA_HOME = saved;
+  }
 });
 
 test('a variable to a missing file on the Windows drive stays var-no-file with its variable and restart', async () => {
@@ -555,12 +664,20 @@ test('sideWarnings is empty without a finding; bootWarnings lists the CLI lines,
   assert.deepEqual(bootWarnings({ rows: [], side: null }), []);
 });
 
+test('the terminal line for a variable-led other-side names the variable and says restart, with no install words', () => {
+  const finding = { engine: 'claude', state: 'cli', reason: 'other-side', worcaIn: 'wsl', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' };
+  assert.equal(
+    bootWarnings({ rows: [{ engine: 'claude', finding }], side: null })[0],
+    "Claude Code can't run: WORCA_CLAUDE_BIN leads to the Windows version, and Worca runs in WSL. Correct it, then restart Worca.",
+  );
+});
+
 test('on Windows, a variable to a CLI inside WSL that is a Linux link is the WSL version; a missing file stays var-no-file', async () => {
   const inWindows = async () => ({ worcaIn: 'windows', drives: [] });
   const bin = '\\\\wsl.localhost\\Ubuntu\\usr\\bin\\claude';
   const lstat = (code) => () => { throw err(code); };
   const run = (WORCA_CLAUDE_BIN, code) => startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN }), side: inWindows, lstat: lstat(code) });
-  assert.deepEqual(await run(bin, 'EISDIR'), { engine: 'claude', state: 'cli', reason: 'other-side', worcaIn: 'windows' });
+  assert.deepEqual(await run(bin, 'EISDIR'), { engine: 'claude', state: 'cli', reason: 'other-side', worcaIn: 'windows', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' });
   assert.equal((await run(bin, 'ENOENT')).reason, 'var-no-file');
   assert.equal((await run(join(dir, 'gone-link', 'claude'), 'EISDIR')).reason, 'var-no-file');
 });

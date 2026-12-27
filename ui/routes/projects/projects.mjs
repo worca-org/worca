@@ -13,7 +13,7 @@ import { evaluateAddedProject } from '../../../src/core/repo-readiness/projects.
 import { readinessEnabled } from '../../../src/core/repo-readiness/evaluate.mjs';
 import { assertChatSourceBranchInput, getProjectsRoot } from '../../../src/core/settings.mjs';
 import { applyCreationSourceBranch } from '../../../src/core/settings-cascade.mjs';
-import { folderSide } from '../../../src/core/wsl-side.mjs';
+import { linkedFolderSide } from '../../../src/core/wsl-side.mjs';
 import path from 'node:path';
 import { HARDENED_CLONE_ONLY_TEXT, isHardenedBox } from '../../../src/core/security-posture.mjs';
 import { readProjectActions, writeProjectActions } from '../../../src/core/config.mjs';
@@ -71,7 +71,7 @@ async function projectsForApi(list) {
   const side = await sideOf();
   return list.map((p) => {
     const made = p.exists ? worcaNestedRepoOf(p.path) : null;
-    const otherSide = folderSide(p.path, side);
+    const otherSide = p.exists ? linkedFolderSide(p.path, side) : null;
     return { ...p, workMode: effectiveWorkMode(p.vcs, available), displayPath: displayPath(p.path), ownedFolder: ownsProjectFolder(p),
       ...(otherSide ? { otherSide } : {}),
       ...(made ? { nestedRepo: { repoRoot: made.repoRoot, hint: worcaNestedRepoHint(p.path, made) } } : {}),
@@ -184,7 +184,7 @@ app.get('/api/projects/probe', async (req, res) => {
     if (out.repoRoot && ctx.fsLimitedHere(req) && !(await checkInside(out.repoRoot, await ctx.fsAllowedRoots())).inside) {
       delete out.repoRoot; delete out.nestedHint;
     }
-    const otherSide = folderSide(normalizeProjectPath(raw), await sideOf());
+    const otherSide = linkedFolderSide(normalizeProjectPath(raw), await sideOf());
     if (otherSide) out.otherSide = otherSide;
     return res.json(out);
   } catch (err) { return projectAddFail(res, err); }

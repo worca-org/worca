@@ -1,9 +1,17 @@
 import { engineLabel } from './engine-switch.mjs';
+import { signInCommand } from './engine-setup.mjs';
+import { dueTime } from './format.mjs';
 
 export const FINDING_STATES = Object.freeze(['missing', 'cli', 'signin', 'network', 'shell']);
 export const SHELL_COMMANDS = Object.freeze(['git', 'node', 'npm', 'gh']);
 
 export const CLI_COMMANDS = Object.freeze({ claude: 'claude', copilot: 'copilot', codex: 'codex', opencode: 'opencode', gemini: 'agy', qwen: 'qwen', goose: 'goose', cursor: 'cursor-agent' });
+
+const signInFix = ({ engine = 'claude' }, lead) => {
+  const command = engine === 'claude' ? null : signInCommand(engine);
+  if (engine === 'claude') return `${lead ? 'Install it, start it' : 'Start it'}, then type \`/login\`.`;
+  return command ? `${lead ? 'Install it, then run' : 'Run'} \`${command}\`.` : `${lead ? 'Install it, start it' : 'Start it'} and sign in.`;
+};
 
 const RESTART_BIN = 'Correct the path, then restart Worca.';
 
@@ -11,7 +19,7 @@ const REASONS = {
   'not-found': {
     state: 'missing', word: 'Not found', tone: 'fail', title: ({ label }) => `${label} wasn't found`,
     cause: ({ command }) => `\`${command}\` isn't on the \`PATH\` Worca started with.`,
-    fix: () => 'Install it, start it, then type `/login`.',
+    fix: (f) => signInFix(f, true),
   },
   'var-no-file': {
     state: 'cli', word: "Can't run", tone: 'fail', title: ({ label }) => `${label} can't run`,
@@ -44,9 +52,12 @@ const REASONS = {
     fix: () => 'Start Worca from a terminal where `node` works.',
   },
   'other-side': {
-    state: 'cli', word: "Can't run", tone: 'fail', commands: 'install', title: ({ label }) => `${label} can't run`,
-    cause: (f) => (f.worcaIn === 'windows' ? "It's the WSL version, and Worca runs on Windows." : "It's the Windows version, and Worca runs in WSL."),
-    fix: ({ label, worcaIn }) => (worcaIn === 'windows' ? `Install ${label} on Windows.` : `Install ${label} inside WSL.`),
+    state: 'cli', word: "Can't run", tone: 'fail', commands: (f) => (f.variable ? null : 'install'), title: ({ label }) => `${label} can't run`,
+    cause: (f) => {
+      const lead = f.variable ? `\`${f.variable}\` leads to the ${f.worcaIn === 'windows' ? 'WSL' : 'Windows'} version, and` : `It's the ${f.worcaIn === 'windows' ? 'WSL' : 'Windows'} version, and`;
+      return `${lead} Worca runs ${f.worcaIn === 'windows' ? 'on Windows' : 'in WSL'}.`;
+    },
+    fix: ({ label, worcaIn, variable }) => (variable ? 'Correct it, then restart Worca.' : worcaIn === 'windows' ? `Install ${label} on Windows.` : `Install ${label} inside WSL.`),
   },
   other: {
     state: 'cli', word: "Can't run", tone: 'fail', title: ({ label }) => `${label} can't run`,
@@ -61,7 +72,7 @@ const REASONS = {
   'signed-out': {
     state: 'signin', word: 'Not signed in', tone: 'need', title: ({ label }) => `${label} isn't signed in`,
     cause: ({ command }) => `\`${command}\` is installed, but not signed in.`,
-    fix: () => 'Start it, then type `/login`.',
+    fix: (f) => signInFix(f, false),
   },
   'shell-file': {
     state: 'shell', word: null, tone: 'need', title: (f) => `${f.command} fails inside Claude Code`,
@@ -90,7 +101,7 @@ export function findingText(finding, { label = 'Claude Code', command = 'claude'
     cause: row.cause(ctx),
     fix,
     restart: finding.fix === 'restart',
-    commands: row.commands ?? COMMANDS[row.state] ?? null,
+    commands: typeof row.commands === 'function' ? row.commands(ctx) : row.commands ?? COMMANDS[row.state] ?? null,
     hint: notFound && surface === 'page' ? `Already installed? Start Worca from a terminal where \`${command}\` works.` : '',
   };
 }
@@ -141,13 +152,13 @@ export function findingTextFor(finding, { surface = 'page' } = {}) {
   return findingText(finding, { label: engineLabel(finding.engine), command: CLI_COMMANDS[finding.engine] ?? finding.engine, surface });
 }
 
-export function recoveryText(finding, { waiting = false } = {}) {
+export function recoveryText(finding, { until = null, now = Date.now() } = {}) {
   const t = findingTextFor(finding);
-  if (finding?.reason === 'address' && waiting) {
+  if (finding?.reason === 'address' && new Date(until ?? NaN).getTime() > now) {
     const hint = finding.file
       ? `Wrong address? Correct it in \`${finding.file}\`, then Retry.`
       : 'Wrong address? Pause, correct it, then restart Worca.';
-    return { title: t.title, cause: t.cause, fix: 'Check your VPN. Worca retries by itself when it answers.', hint };
+    return { title: t.title, cause: t.cause, fix: `Check your VPN. Worca retries by itself when it answers (until ${dueTime(until, now)}).`, hint };
   }
   return { title: t.title, cause: t.cause, fix: t.fix, hint: '' };
 }

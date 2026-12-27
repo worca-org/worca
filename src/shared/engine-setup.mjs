@@ -49,6 +49,13 @@ export function engineSetup(engine) {
   return typeof engine === 'string' && Object.hasOwn(ENGINE_SETUP, engine) ? ENGINE_SETUP[engine] : null;
 }
 
+const CLI_ONLY_SIGN_IN = Object.freeze({ cursor: 'cursor-agent login', gemini: 'agy login' });
+
+export function signInCommand(engine) {
+  return engineSetup(engine)?.signIn.commands[0]
+    ?? (typeof engine === 'string' && Object.hasOwn(CLI_ONLY_SIGN_IN, engine) ? CLI_ONLY_SIGN_IN[engine] : null);
+}
+
 export function engineSetupDocs(engine) {
   const e = engineSetup(engine);
   const anchor = e ? e.docsAnchor : typeof engine === 'string' && /^[a-z][a-z0-9-]*$/.test(engine) ? engine : '';

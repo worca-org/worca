@@ -308,3 +308,27 @@ test('a background test that finishes during engineReadiness does not leave the 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+const countingSignIn = (delayMs) => {
+  const calls = [];
+  const claude = async (o) => { calls.push(o); await new Promise((r) => setTimeout(r, delayMs)); return {}; };
+  return { calls, opts: { preflights: { claude }, mock: false, cliCheck: async () => null, backends: () => [] } };
+};
+
+test('two forced checks at once share one sign-in check and get the same answer', async () => {
+  resetEngineReadiness();
+  const { calls, opts } = countingSignIn(40);
+  const [a, b] = await Promise.all([engineReadiness({ ...opts, force: true }), engineReadiness({ ...opts, force: true })]);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(a, b);
+  resetEngineReadiness();
+});
+
+test('a forced check after the first settled checks again', async () => {
+  resetEngineReadiness();
+  const { calls, opts } = countingSignIn(5);
+  await engineReadiness({ ...opts, force: true });
+  await engineReadiness({ ...opts, force: true });
+  assert.equal(calls.length, 2);
+  resetEngineReadiness();
+});

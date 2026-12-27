@@ -11,7 +11,7 @@ const HEAD = 'design write guard: ';
 const MEMORY_FILES = new Set(['claude.md', 'claude.local.md', 'agents.md']);
 const SHORT_NAME = /^[^~.]{1,6}~\d+(\.[^.]{0,3})?$/i;
 
-const q = (s) => JSON.stringify(String(s).replaceAll('\\', '/')).replace(/[$`]/g, '\\$&');
+export const q = (s) => JSON.stringify(String(s).replaceAll('\\', '/')).replace(/[$`]/g, '\\$&');
 
 function cliPath() {
   const p = fileURLToPath(new URL('./write-guard-cli.mjs', import.meta.url));
@@ -19,22 +19,30 @@ function cliPath() {
 }
 
 export function writeGuardHookEntry(opts) {
-  const dirs = opts && typeof opts === 'object' ? opts.allowedDirs : undefined;
-  if (!Array.isArray(dirs) || !dirs.length || !dirs.every((d) => typeof d === 'string' && path.isAbsolute(d) && lexicalPath(d) !== null)) {
-    throw new Error('writeGuardHookEntry: allowedDirs must be a non-empty array of absolute paths');
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const list = (v) => (v === undefined ? [] : v);
+  const dirs = list(o.allowedDirs); const files = list(o.allowedFiles);
+  const absolute = (a) => Array.isArray(a) && a.every((d) => typeof d === 'string' && path.isAbsolute(d) && lexicalPath(d) !== null);
+  if (!absolute(dirs) || !absolute(files) || !(dirs.length + files.length)) {
+    throw new Error('writeGuardHookEntry: allowedDirs or allowedFiles must be a non-empty array of absolute paths');
   }
-  return { matcher: WRITE_GUARD_MATCHER, hooks: [{ type: 'command', command: `${[process.execPath, cliPath(), ...dirs].map(q).join(' ')} || exit 2` }] };
+  const args = [process.execPath, cliPath(), ...dirs, ...files.flatMap((f) => ['--file', f])];
+  return { matcher: WRITE_GUARD_MATCHER, hooks: [{ type: 'command', command: `${args.map(q).join(' ')} || exit 2` }] };
 }
 
 const defaultReal = (p) => realpathSync.native(p);
 
-function refusal(allowedDirs) {
-  const names = Array.isArray(allowedDirs) ? allowedDirs.filter((d) => typeof d === 'string' && d) : [];
+const named = (a) => (Array.isArray(a) ? a.filter((d) => typeof d === 'string' && d) : []);
+
+function refusal(allowedDirs, allowedFiles) {
+  const names = named(allowedDirs); const files = named(allowedFiles);
+  if (!names.length && files.length) return `${HEAD}writes may go only to ${files.join(', ')}.`;
   if (!names.length) return `${HEAD}no folder is open for writing here, so this write is refused.`;
-  return `${HEAD}writes may go only to files inside ${names.join(', ')}, and never into a name starting with a dot there (only a first-level .asks folder is allowed), nor into a CLAUDE.md, CLAUDE.local.md or AGENTS.md.`;
+  const also = files.length ? `, or to ${files.join(', ')}` : '';
+  return `${HEAD}writes may go only to files inside ${names.join(', ')}${also}, and never into a name starting with a dot there (only a first-level .asks folder is allowed), nor into a CLAUDE.md, CLAUDE.local.md or AGENTS.md.`;
 }
 
-function below(p, base) {
+export function below(p, base) {
   const b = base.endsWith('/') ? base : `${base}/`;
   return p.length > b.length && p.startsWith(b) ? p.slice(b.length) : null;
 }
@@ -92,15 +100,30 @@ function pathAllowed(fp, dirs, opts) {
   return target !== null && matching.some(({ realDir }) => remainderOk(below(target, realDir), opts.platform));
 }
 
-export function evaluateWrite(payload, allowedDirs, { platform = process.platform, real = defaultReal, lstat = lstatSync } = {}) {
+function fileAllowed(fp, files, opts) {
+  const P = opts.platform === 'win32' ? path.win32 : path.posix;
+  const candidate = lexicalPath(fp, { platform: opts.platform });
+  if (!candidate || !remainderOk(P.basename(candidate), opts.platform)) return false;
+  const target = realTarget(fp, opts);
+  if (target === null) return false;
+  const hit = files.some((f) => lexicalPath(f, { platform: opts.platform }) && realTarget(f, opts) === target);
+  if (!hit) return false;
+  let st;
+  try { st = opts.lstat(nativeOf(fp, opts.platform)); } catch (e) { return !!e && (e.code === 'ENOENT' || e.code === 'ENOTDIR'); }
+  return !(st && typeof st.isSymbolicLink === 'function' && st.isSymbolicLink());
+}
+
+export function evaluateWrite(payload, allowedDirs, { allowedFiles = [], platform = process.platform, real = defaultReal, lstat = lstatSync } = {}) {
   const tool = payload && typeof payload === 'object' && typeof payload.tool_name === 'string' ? payload.tool_name : '';
   if (!WRITE_TOOLS.includes(tool)) return `${HEAD}only Write, Edit, MultiEdit and NotebookEdit are decided here (${tool || 'an unknown tool'} refused).`;
-  const no = refusal(allowedDirs);
+  const no = refusal(allowedDirs, allowedFiles);
   const input = payload.tool_input;
   if (!input || typeof input !== 'object') return no;
   const fields = PATH_FIELDS.filter((k) => Object.hasOwn(input, k));
   if (!fields.length) return no;
   const dirs = dirSpellings(allowedDirs, platform, real);
-  if (!dirs.length) return no;
-  return fields.every((k) => pathAllowed(input[k], dirs, { platform, real, lstat })) ? null : no;
+  const files = named(allowedFiles);
+  if (!dirs.length && !files.length) return no;
+  const opts = { platform, real, lstat };
+  return fields.every((k) => (dirs.length && pathAllowed(input[k], dirs, opts)) || (files.length && fileAllowed(input[k], files, opts))) ? null : no;
 }

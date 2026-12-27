@@ -90,6 +90,39 @@ test('a slow file is silent within the limit, group and folder gone', { skip }, 
   rmSync(home, { recursive: true, force: true });
 });
 
+test('an aborted shell file test stops its shell group and removes its folder', { skip }, async () => {
+  const { env, home } = setup("git() { false; }\nsh -c 'echo $$ > \"$HOME/bg.pid\"; exec sleep 47.35' &\nsleep 47.34\n");
+  const before = new Set(readdirSync(tmpdir()).filter((n) => n.startsWith('worca-shell-')));
+  const ctrl = new AbortController();
+  const t0 = Date.now();
+  const pending = testShellFile({ env, timeoutMs: 20000, signal: ctrl.signal });
+  for (let i = 0; i < 100 && !existsSync(join(home, 'bg.pid')); i += 1) await new Promise((res) => setTimeout(res, 50));
+  ctrl.abort();
+  await pending;
+  assert.ok(Date.now() - t0 < 6000);
+  assert.equal(spawnSync('pgrep', ['-f', 'sleep 47.3']).stdout.toString().trim(), '');
+  const pid = Number(readFileSync(join(home, 'bg.pid'), 'utf8'));
+  let alive = true;
+  for (let i = 0; i < 50 && alive; i += 1) {
+    try { process.kill(pid, 0); await new Promise((res) => setTimeout(res, 100)); } catch { alive = false; }
+  }
+  assert.equal(alive, false);
+  assert.deepEqual(readdirSync(tmpdir()).filter((n) => n.startsWith('worca-shell-') && !before.has(n)), []);
+  rmSync(home, { recursive: true, force: true });
+});
+
+test('an already aborted signal starts no shell and makes no folder', { skip }, async () => {
+  const { env, home } = setup('git() { false; }\n');
+  const before = new Set(readdirSync(tmpdir()).filter((n) => n.startsWith('worca-shell-')));
+  let calls = 0;
+  const ctrl = new AbortController();
+  ctrl.abort();
+  assert.equal(await testShellFile({ env, signal: ctrl.signal, spawnImpl: () => { calls++; throw new Error('no'); } }), null);
+  assert.equal(calls, 0);
+  assert.deepEqual(readdirSync(tmpdir()).filter((n) => n.startsWith('worca-shell-') && !before.has(n)), []);
+  rmSync(home, { recursive: true, force: true });
+});
+
 test('argv holds only the fixed scripts; stdio is ignored; single flight', { skip }, async () => {
   const { env } = setup('git() { command git "$@"; }\n');
   const seen = [];
@@ -203,19 +236,32 @@ test('a test that ends normally leaves no process behind', { skip }, async () =>
   rmSync(home, { recursive: true, force: true });
 });
 
-test('a Worca that exits ends its running shell file test', { skip }, async () => {
+test('a Worca that exits ends its running shell file test and removes its folder', { skip }, async () => {
   const { env, home } = setup("git() { false; }\nsh -c 'echo $$ > \"$HOME/exit.pid\"; exec sleep 47.34' &\nsleep 47.35\n");
   const pidFile = join(home, 'exit.pid');
+  const tmp = mkdtempSync(join(tmpdir(), 'wsf-tmp-'));
   const host = `import { testShellFile } from ${JSON.stringify(new URL('../src/core/shell-file-check.mjs', import.meta.url).href)};
-    import { existsSync } from 'node:fs';
+    import { existsSync, readdirSync } from 'node:fs';
     testShellFile({ env: ${JSON.stringify(env)} });
-    const t = setInterval(() => { if (existsSync(${JSON.stringify(pidFile)})) { clearInterval(t); setTimeout(() => process.exit(0), 200); } }, 20);`;
-  const r = spawnSync(process.execPath, ['--input-type=module', '-e', host], { encoding: 'utf8', timeout: 15000 });
+    const left = () => readdirSync(${JSON.stringify(tmp)}).filter((n) => n.startsWith('worca-shell-')).length;
+    const t = setInterval(() => { if (existsSync(${JSON.stringify(pidFile)})) { clearInterval(t); setTimeout(() => process.exit(left() === 1 ? 0 : 3), 200); } }, 20);`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', host], { encoding: 'utf8', timeout: 15000, env: { ...process.env, TMPDIR: tmp } });
   const pid = Number(readFileSync(pidFile, 'utf8'));
   assert.ok(pid > 1, r.stderr);
+  assert.equal(r.status, 0, 'the test folder existed before the exit');
   const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
   try {
     for (let i = 0; i < 60 && alive(); i += 1) await new Promise((res) => setTimeout(res, 50));
     assert.equal(alive(), false);
-  } finally { try { process.kill(pid, 'SIGKILL'); } catch {} rmSync(home, { recursive: true, force: true }); }
+    assert.deepEqual(readdirSync(tmp).filter((n) => n.startsWith('worca-shell-')), []);
+  } finally { try { process.kill(pid, 'SIGKILL'); } catch {} rmSync(home, { recursive: true, force: true }); rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('a finished shell file test leaves the exit listener count as it found it', { skip }, async () => {
+  const { env, home } = setup('git() { command git "$@"; }\n');
+  const before = process.listenerCount('exit');
+  const r = await testShellFile({ env });
+  assert.equal(r.tested, true);
+  assert.equal(process.listenerCount('exit'), before);
+  rmSync(home, { recursive: true, force: true });
 });

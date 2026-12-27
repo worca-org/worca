@@ -605,6 +605,22 @@ test('auto + network down: waits for the endpoint, then retries and finishes —
   assert.equal(orch.getState().networkWait, null, 'the banner is gone');
 }));
 
+test('auto + a codex step with the ambient address down: waits, then retries by itself and finishes', withNetEnv(async () => {
+  const keep = process.env.ANTHROPIC_BASE_URL;
+  process.env.ANTHROPIC_BASE_URL = 'http://127.0.0.1:9/secret-path';
+  try {
+    const dir = gitDir(); let calls = 0; let probes = 0;
+    const orch = createOrchestrator({ projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true, engine: 'codex', allowUnguardedEngine: true },
+      networkClock: fakeNetClock(), networkProbe: async () => ++probes >= 3,
+      runners: { producer: async (ctx) => { calls++; if (calls === 1) throw NET_ERR(); return okProducer(ctx); }, verifier: okVerifier } });
+    const logs = []; orch.on('log', (l) => logs.push(l.text));
+    const res = await orch.run();
+    assert.equal(res.status, 'done', res.error);
+    assert.ok(logs.some((t) => /waiting for network… the endpoint is unreachable/.test(t)));
+    assert.ok(!logs.some((t) => /ANTHROPIC_BASE_URL|127\.0\.0\.1|secret-path/.test(t)));
+  } finally { if (keep === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = keep; }
+}));
+
 test('auto + endpoint reachable on the first probe: today\'s bounded retries, then a recoverable pause marked reachable', withNetEnv(async () => {
   const dir = gitDir(); let calls = 0;
   const orch = createOrchestrator({ projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true },
@@ -785,6 +801,29 @@ test('interactive + ambient address down: the question names the variable, never
     assert.ok(asked.recovery.options.some((o) => o.id === 'retry'));
     assert.ok(!JSON.stringify(asked).includes('127.0.0.1') && !logs.some((t) => t.includes('secret-path')));
     assert.ok(logs.some((t) => /waiting for network… ANTHROPIC_BASE_URL is unreachable/.test(t)));
+  } finally { if (keep === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = keep; }
+}));
+
+test('a codex step with the ambient address down: waits under a neutral label, no address finding, the variable is not named', withNetEnv(async () => {
+  const keep = process.env.ANTHROPIC_BASE_URL;
+  process.env.ANTHROPIC_BASE_URL = 'http://127.0.0.1:9/secret-path';
+  try {
+    const dir = gitDir(); let asked = null;
+    const orch = createOrchestrator({ projectDir: dir, prompt: 'demo', claude: { mock: true, engine: 'codex', allowUnguardedEngine: true },
+      networkClock: fakeNetClock(), networkProbe: async () => false,
+      runners: { producer: async () => { throw NET_ERR(); }, verifier: okVerifier } });
+    const logs = []; orch.on('log', (l) => logs.push(l.text));
+    orch.on('question', (q) => {
+      if (q.kind === 'recovery') { asked = q; setImmediate(() => orch.answer(q.id, { decision: 'pause' })); }
+      else setImmediate(() => orch.answer(q.id, q.kind === 'gate' ? { decision: 'continue' } : { answers: [] }));
+    });
+    const res = await orch.run();
+    assert.equal(res.status, 'paused', res.error);
+    assert.ok(asked, 'a recovery question was asked');
+    assert.equal(asked.recovery.finding, undefined);
+    assert.equal(asked.recovery.network.host, 'the endpoint');
+    assert.ok(!JSON.stringify(asked).includes('ANTHROPIC_BASE_URL') && !logs.some((t) => t.includes('ANTHROPIC_BASE_URL')));
+    assert.ok(!JSON.stringify(asked).includes('127.0.0.1') && !JSON.stringify(asked).includes('secret-path') && !logs.some((t) => t.includes('127.0.0.1') || t.includes('secret-path')));
   } finally { if (keep === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = keep; }
 }));
 

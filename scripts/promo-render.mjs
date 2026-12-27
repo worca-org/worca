@@ -16,9 +16,32 @@ const TOOL_MODULE = Object.freeze({
   dumpCues: 'snap', thinCues: 'thin-cues', mixAudio: 'mix', exportFilm: 'export', buildSrt: 'srt',
 });
 
+export const MASCOT_CHARACTER_PREFIX = 'mascot-character: ';
+
 const isObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const msg = (e) => String(e?.message || e || 'failed').split('\n').slice(0, 6).join('\n');
 const secs = (s) => `${(Math.round(s * 10) / 10).toFixed(1)} s`;
+
+export function characterBlock(violations) {
+  const hits = (Array.isArray(violations) ? violations : []).map(String).filter((v) => v.startsWith(MASCOT_CHARACTER_PREFIX));
+  if (!hits.length) return null;
+  return issue('critical', "The film's mascot is not the film's own character",
+    `${hits.map((h) => h.slice(MASCOT_CHARACTER_PREFIX.length)).join('; ')}. The mascot step writes promo/film/character.js. If promo/mascot.md says "No mascot", remove every mascot from the scenes instead.`,
+    'promo/film/character.js');
+}
+
+export function staleFilmBlock(filmDir) {
+  const read = (n) => { try { return readFileSync(join(filmDir, n), 'utf8'); } catch { return null; } };
+  const html = read('index.html'), kit = read('kit.js');
+  const why = [];
+  if (read('character.js') === null) why.push('film/character.js is missing');
+  if (html === null || !/<script[^>]+src=["']character\.js["']/.test(html)) why.push('film/index.html does not load character.js');
+  if (kit === null || !kit.includes('MASCOT_CHARACTER')) why.push("film/kit.js has no mascot character check (it is from before the mascot split)");
+  if (!why.length) return null;
+  return issue('critical', "The film folder is from before the mascot split",
+    `${why.join('; ')}. Its old runtime would render the old mascot look. Delete promo/film/index.html, kit.js, mascot.js and character.js and run the narrate and mascot steps again.`,
+    'promo/film/');
+}
 
 export function stamp(t) {
   const s = Math.max(0, Math.floor(t));
@@ -175,12 +198,36 @@ export default async function promoRender(api, deps = {}) {
   for (const n of names) fns[n] = await tool(n);
   if (missingTools.length) return missingKit();
 
+  let built = null;
   try {
-    const built = await fns.buildData({ promoDir: paths.promo });
+    built = await fns.buildData({ promoDir: paths.promo });
     for (const w of Array.isArray(built?.warnings) ? built.warnings : []) log('warn', `data.js: ${w}`);
   } catch (e) {
     issues.push(issue('major', 'film/data.js could not be built', msg(e), 'promo/film/data.js'));
     return finish();
+  }
+
+  const violationNote = () => {
+    const other = state.violations.filter((v) => !String(v).startsWith(MASCOT_CHARACTER_PREFIX));
+    if (other.length) issues.push(issue('minor', 'The film reported kit warnings', other.slice(0, 10).join('; '), 'promo/film/'));
+  };
+  if (built?.mascots === true) {
+    const stale = staleFilmBlock(join(paths.promo, 'film'));
+    if (stale) { issues.push(stale); return finish(); }
+  }
+  if (!timeline.narrated && built?.mascots === true) {
+    const dumpCues = await tool('dumpCues');
+    if (!dumpCues) return missingKit();
+    try {
+      const dump = await dumpCues({ html: paths.filmHtml, chrome });
+      state.violations = Array.isArray(dump?.violations) ? dump.violations.map(String) : [];
+    } catch (e) {
+      issues.push(issue('major', 'The film could not be checked before export', msg(e), 'promo/film/'));
+      return finish();
+    }
+    const block = characterBlock(state.violations);
+    if (block) { issues.push(block); violationNote(); return finish(); }
+    violationNote();
   }
 
   let audio = null;
@@ -188,6 +235,8 @@ export default async function promoRender(api, deps = {}) {
     try {
       const dump = await fns.dumpCues({ html: paths.filmHtml, chrome });
       state.violations = Array.isArray(dump?.violations) ? dump.violations.map(String) : [];
+      const block = characterBlock(state.violations);
+      if (block) { issues.push(block); violationNote(); return finish(); }
       const thinned = await fns.thinCues(Array.isArray(dump?.cues) ? dump.cues : [], { accents: [] });
       const cues = timeline.sfx === false ? [] : (Array.isArray(thinned) ? thinned : []);
       state.mix = await fns.mixAudio({ promoDir: paths.promo, cues, ffmpeg });
@@ -199,9 +248,7 @@ export default async function promoRender(api, deps = {}) {
       issues.push(issue('major', 'The audio mix failed', msg(e), 'promo/audio/'));
       return finish();
     }
-    if (state.violations.length) {
-      issues.push(issue('minor', 'The film reported kit warnings', state.violations.slice(0, 10).join('; '), 'promo/film/'));
-    }
+    violationNote();
     const missingSfx = Array.isArray(state.mix?.missingSfx) ? state.mix.missingSfx : [];
     if (missingSfx.length) {
       issues.push(issue('minor', 'Some sound effects have no file', `Cued but not in promo/audio/sfx/, so they are silent: ${missingSfx.slice(0, 12).join(', ')}.`, 'promo/audio/sfx/'));

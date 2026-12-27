@@ -334,3 +334,32 @@ test('a run-question card in the real app: the run page\'s panel paints, and Sub
   assert.deepEqual([body.runId, body.id], ['run-q1', 'q1']);
   dispose();
 });
+
+test('turning suggestions off in Settings hides the one on screen, and turning them on brings it back', async () => {
+  const text = 'Yes, plan the orders part first';
+  let suggestions = true;
+  const { doc, recv } = await boot({
+    hash: (tid) => `chat/${tid}`,
+    fetchHandler: (url) => {
+      if (url === '/api/settings') return ok({ chat: { suggestions } });
+      const id = url.match(/^\/api\/ask\/threads\/(ask_[0-9a-f]{8})$/)?.[1];
+      return id && ok({
+        thread: { ...THREAD, id }, attachments: [], runLinks: [], inFlight: null,
+        messages: [
+          { id: 'askm_000000a1', threadId: id, seq: 1, role: 'user', text: 'plan it', status: 'done', blocks: [] },
+          { id: 'askm_000000a2', threadId: id, seq: 2, role: 'assistant', text: 'Shall I plan the orders part first?', status: 'done', blocks: [], suggestion: text },
+        ],
+      });
+    },
+  });
+  const input = doc.querySelector('textarea.ask-input');
+  const change = async (on) => { suggestions = on; recv({ type: 'settings-changed' }); await settle(); };
+  assert.equal(input.placeholder, text);
+  await change(false);
+  assert.equal(input.placeholder, 'Ask about any run, agent, or project…');
+  assert.equal(input.classList.contains('is-suggesting'), false);
+  await change(true);
+  assert.equal(input.placeholder, text);
+  app.go('chat/new');
+  await settle();
+});

@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process';
-import { accessSync, closeSync, constants, existsSync, lstatSync, openSync, readSync, statSync } from 'node:fs';
-import { basename } from 'node:path';
-import { noticeLine, sideLine } from '../shared/cli-finding.mjs';
+import { existsSync, lstatSync } from 'node:fs';
+import { noticeLine, sideLine, CLI_COMMANDS } from '../shared/cli-finding.mjs';
 import { engineLabel } from '../shared/engine-switch.mjs';
 import { isMockEnv } from './model-env.mjs';
 import { detectDeployment } from './deployment.mjs';
@@ -9,19 +8,23 @@ import { remoteModeOf } from './remote-access.mjs';
 import { isSharedInstall } from './update-eligibility.mjs';
 import { resolveCliCommand, cliReady } from './cli-resolve.mjs';
 import { READINESS_TTL_MS, resetEngineReadiness } from './engines/ready-cache.mjs';
-import { sideContext, folderSide } from './wsl-side.mjs';
+import { sideContext, folderSide, linkedFolderSide } from './wsl-side.mjs';
 import { probeTargetForModel, probeReachable, isDefaultAnthropicBase } from './upstream-probe.mjs';
-import { CLI_COMMANDS } from '../shared/cli-finding.mjs';
 import { composeSpawnEnv } from './engines/spawn.mjs';
 import { killTree, trackChild } from './graph/script-runner.mjs';
-import { redactAskText } from './ask/redact.mjs';
+import { redactHead, CUT_AHEAD } from './ask/redact.mjs';
 import { runEngineSetting, askEngineSetting } from './settings.mjs';
 import { modelUses } from './model-uses.mjs';
-import { CLAUDE_CLI, COPILOT_CLI, CODEX_CLI, OPENCODE_CLI, GEMINI_CLI, QWEN_CLI, GOOSE_CLI, CURSOR_CLI } from './engines/cli-specs.mjs';
+import { startQuietly } from './boot-steps.mjs';
+import { SPECS, setVariables, cliTarget, findingFromSpawnError, hasPathPart } from './cli-spawn-finding.mjs';
 
-const SPECS = { claude: CLAUDE_CLI, copilot: COPILOT_CLI, codex: CODEX_CLI, opencode: OPENCODE_CLI, gemini: GEMINI_CLI, qwen: QWEN_CLI, goose: GOOSE_CLI, cursor: CURSOR_CLI };
-const VARIABLES = { claude: ['WORCA_CLAUDE_BIN', 'ORCH_CLAUDE_BIN'], gemini: ['WORCA_AGY_BIN', 'WORCA_GEMINI_BIN'] };
+export { cliTarget, findingFromSpawnError };
+
 const DETAIL_MAX = 200;
+const OUTPUT_MAX = 2000;
+const COLLECT_MAX = OUTPUT_MAX + CUT_AHEAD + 1;
+const SECRET_NAME = /TOKEN|KEY|SECRET|PASSWORD|AUTH|HEADERS|^(?:ANTHROPIC_|CLAUDE_|WORCA_)/;
+const USERINFO = /([a-z][\w+.-]*:\/\/)?[^\s@:/'"]{1,256}:[^\s@/'"]{1,256}@(?=[\w.[-])/gi;
 
 const found = new Map();
 const flights = new Map();
@@ -30,77 +33,10 @@ export function cliChecksApply({ env = process.env, remoteMode = remoteModeOf(en
   return !isMockEnv(env) && !isSharedInstall({ deployment: detectDeployment(env, { remoteMode }), env });
 }
 
-const setVariables = (engine, env) => (VARIABLES[engine] || [SPECS[engine]?.envVar].filter(Boolean)).filter((v) => String(env?.[v] ?? '').trim());
-
-export function cliTarget(engine, env = process.env) {
-  const variable = setVariables(engine, env)[0] || null;
-  const bin = variable ? String(env[variable]).trim() : (CLI_COMMANDS[engine] || engine);
-  return { bin, variable, command: CLI_COMMANDS[engine] || engine };
-}
-
 export function usesOf(engine, env = process.env) {
   const names = setVariables(engine, env).slice(0, 1);
   if (engine === 'claude' && String(env?.ANTHROPIC_BASE_URL ?? '').trim() && !isDefaultAnthropicBase(env.ANTHROPIC_BASE_URL)) names.push('ANTHROPIC_BASE_URL');
   return names;
-}
-
-const hasPathPart = (bin) => bin.startsWith('~') || bin.includes('/') || bin.includes('\\');
-
-const enterable = (cwd) => {
-  try { return statSync(cwd).isDirectory() && (accessSync(cwd, constants.X_OK), true); } catch { return false; }
-};
-
-const firstLine = (file) => {
-  let fd;
-  try {
-    fd = openSync(file, 'r');
-    const buf = Buffer.alloc(256);
-    const n = readSync(fd, buf, 0, 256, 0);
-    return buf.subarray(0, n).toString('utf8').split('\n')[0].replace(/\r$/, '');
-  } catch { return null; } finally { if (fd !== undefined) try { closeSync(fd); } catch {} }
-};
-
-const interpreterOf = (line) => {
-  const words = line.slice(2).trim().split(/\s+/).filter(Boolean);
-  if (!words.length) return null;
-  const first = basename(words[0].replace(/\\/g, '/'));
-  if (first !== 'env') return first;
-  const next = words.slice(1).find((w) => !w.startsWith('-'));
-  return next ? basename(next.replace(/\\/g, '/')) : null;
-};
-
-const startedFile = (engine, err, env) => {
-  const { bin } = cliTarget(engine, env);
-  const named = typeof err?.path === 'string' && hasPathPart(err.path) ? err.path : null;
-  if (named) return existsSync(named) ? named : null;
-  if (hasPathPart(bin)) return existsSync(bin) ? bin : null;
-  try { const r = cliReady(bin, SPECS[engine], { pathEnv: env?.PATH }); return r?.ready ? r.bin : null; } catch { return null; }
-};
-
-const shebangFinding = (engine, err, env) => {
-  const file = startedFile(engine, err, env);
-  if (!file) return null;
-  const line = firstLine(file);
-  if (line === null) return null;
-  if (!line.startsWith('#!')) return { engine, state: 'cli', reason: 'other' };
-  const program = interpreterOf(line);
-  if (program === 'node' || program === 'node.exe') return { engine, state: 'cli', reason: 'node-missing', fix: 'restart' };
-  return { engine, state: 'cli', reason: 'other', detail: 'the program its first line names is missing' };
-};
-
-export function findingFromSpawnError(engine, err, { env = process.env, cwd } = {}) {
-  const code = String(err?.code || '');
-  if ((code === 'ENOENT' || code === 'EACCES') && cwd && !enterable(cwd)) return null;
-  if (code === 'ENOENT') {
-    const sheBang = shebangFinding(engine, err, env);
-    if (sheBang) return sheBang;
-    const { bin, variable } = cliTarget(engine, env);
-    if (!variable) return { engine, state: 'missing', reason: 'not-found' };
-    return { engine, state: 'cli', reason: hasPathPart(bin) ? 'var-no-file' : 'var-not-on-path', variable, fix: 'restart' };
-  }
-  if (code === 'EACCES' || code === 'EISDIR' || code === 'EINVAL' || code === 'ENOEXEC') return { engine, state: 'cli', reason: 'not-executable' };
-  if (code && !(cwd && !enterable(cwd))) return { engine, state: 'cli', reason: 'other' };
-  return null;
 }
 
 const PATH_TOKEN = /(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|(?<![\w:/.@-])[\\/])(?:[\w.~@-]+[\\/])+([\w.@-]*)/g;
@@ -133,8 +69,19 @@ export function withoutConfiguredPaths(text, env = process.env, { dropPaths = fa
   return out.replace(/\s+/g, ' ').trim();
 }
 
+const withSecretNames = (text, env) => {
+  const secrets = Object.entries(env ?? {})
+    .filter(([name, value]) => SECRET_NAME.test(name.toUpperCase()) && typeof value === 'string' && value.trim().length >= 6)
+    .map(([name, value]) => ({ name, value: value.trim() }))
+    .sort((a, b) => b.value.length - a.value.length);
+  let out = text;
+  for (const { name, value } of secrets) out = out.split(value).join(name);
+  return out;
+};
+
 const plainDetail = (text, env) => {
-  let out = redactAskText(String(text || '').split('\n').map((l) => l.trim()).find(Boolean) || '');
+  const first = String(text || '').split('\n').map((l) => l.trim()).find(Boolean) || '';
+  let out = redactHead(withSecretNames(first, env).replace(USERINFO, '$1'), OUTPUT_MAX);
   const base = String(env?.ANTHROPIC_BASE_URL ?? '').trim();
   if (base) {
     out = out.split(base).join('');
@@ -165,15 +112,20 @@ function isWslLink(path, ctx, lstat) {
   try { lstat(path); return true; } catch (err) { return err?.code === 'EISDIR'; }
 }
 
+const otherSideFinding = (engine, ctx, target) => ({
+  engine, state: 'cli', reason: 'other-side', worcaIn: ctx.worcaIn,
+  ...(target.variable ? { variable: target.variable, fix: 'restart' } : {}),
+});
+
 async function reclassify(engine, finding, { env, platform, side, locate, exists, lstat, target, spec }) {
   const missingFile = finding?.reason === 'var-no-file';
   if (finding?.state !== 'cli' || (KEEP_REASONS.has(finding.reason) && !missingFile)) return finding;
   try {
     const ctx = await side({ platform, env });
     if (!ctx) return finding;
-    if (missingFile) return isWslLink(target.bin, ctx, lstat) ? { engine, state: 'cli', reason: 'other-side', worcaIn: ctx.worcaIn } : finding;
+    if (missingFile) return isWslLink(target.bin, ctx, lstat) ? otherSideFinding(engine, ctx, target) : finding;
     const where = locate(target.bin, spec, { platform, env });
-    return where && folderSide(where, ctx) && exists(where) ? { engine, state: 'cli', reason: 'other-side', worcaIn: ctx.worcaIn } : finding;
+    return where && folderSide(where, ctx) && exists(where) ? otherSideFinding(engine, ctx, target) : finding;
   } catch { return finding; }
 }
 
@@ -203,8 +155,8 @@ async function runStartTest(engine, { env, timeoutMs = 8000, spawnImpl = spawn, 
       child = spawnImpl(file, args, { env: runEnv, detached: platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     } catch (err) { done(findingFromSpawnError(engine, err, { env: runEnv })); return; }
     release = trackChild(child, platform);
-    child.stdout?.on('data', (d) => { if (out.length < 4000) out += d; });
-    child.stderr?.on('data', (d) => { if (errText.length < 4000) errText += d; });
+    child.stdout?.on('data', (d) => { out = (out + d).slice(0, COLLECT_MAX); });
+    child.stderr?.on('data', (d) => { errText = (errText + d).slice(0, COLLECT_MAX); });
     child.on('error', (err) => done(findingFromSpawnError(engine, err, { env: runEnv })));
     child.on('close', (code) => {
       if (code === 127 && /env: ['\u2018]?node['\u2019]?: No such file/.test(errText)) {
@@ -216,7 +168,7 @@ async function runStartTest(engine, { env, timeoutMs = 8000, spawnImpl = spawn, 
             : { engine, state: 'cli', reason: 'wrong-program', fix: 'restart' });
         } else done(null);
       } else {
-        const detail = plainDetail(errText || out, env ?? process.env);
+        const detail = plainDetail(errText || out, runEnv);
         done({ engine, state: 'cli', reason: 'other', ...(detail ? { detail } : {}) });
       }
     });
@@ -283,7 +235,7 @@ export async function otherSideProjects({ env = process.env, remoteMode = remote
     const ctx = await localSideContext({ env, remoteMode, ...(context ? { context } : {}) });
     if (!ctx) return null;
     const projects = list ? await list() : await (await import('./projects.mjs')).listProjects();
-    const names = (projects || []).filter((p) => folderSide(p.path, ctx)).map((p) => p.name);
+    const names = (projects || []).filter((p) => p.exists !== false && linkedFolderSide(p.path, ctx)).map((p) => p.name);
     return names.length ? { worcaIn: ctx.worcaIn, projects: names } : null;
   } catch { return null; }
 }
@@ -296,3 +248,8 @@ export const cliFindings = () => [...found].filter(([, e]) => e.finding).map(([e
 export const setCliFinding = (engine, finding, at = Date.now()) => { if (finding === undefined) found.delete(engine); else found.set(engine, { finding, at }); };
 export const startBootCheck = (env) => checkClisInUse({ env });
 
+
+export function startBootCliWarnings({ remoteMode, warn }) {
+  if (!cliChecksApply({ remoteMode })) return;
+  startQuietly('cli check', () => startBootCheck().then(async (rows) => { for (const line of bootWarnings({ rows, side: await otherSideProjects({ remoteMode }) })) warn(line); }), { log: null });
+}

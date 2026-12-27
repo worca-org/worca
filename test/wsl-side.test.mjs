@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { parseDriveMounts, worcaSide, sideContext, folderSide } from '../src/core/wsl-side.mjs';
+import { readFileSync, mkdtempSync, mkdirSync, symlinkSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseDriveMounts, worcaSide, sideContext, folderSide, linkedFolderSide } from '../src/core/wsl-side.mjs';
 
 const MOUNTS = [
   'C:\\134 /mnt/c 9p rw,noatime,aname=drvfs;path=C:\;uid=1000,cache=5 0 0',
@@ -18,6 +20,11 @@ const reader = (map) => async (p) => { if (p in map) return map[p]; throw new Er
 test('parseDriveMounts keeps drvfs and 9p aname=drvfs, decodes escapes, skips /mnt/wsl, wslg, drivers and junk', () => {
   assert.deepEqual(parseDriveMounts(MOUNTS), ['/mnt/c', '/mnt/d', '/mnt/my drive']);
   assert.deepEqual(parseDriveMounts(null), []);
+});
+
+test('parseDriveMounts counts virtiofs with a drvfs source and skips other virtiofs', () => {
+  const text = ['drvfs:C:\\ /mnt/c virtiofs rw 0 0', 'myshare /data virtiofs rw 0 0', 'drvfs /mnt/wsl/x virtiofs rw 0 0'].join('\n');
+  assert.deepEqual(parseDriveMounts(text), ['/mnt/c']);
 });
 
 test('a drive mounted under a changed folder counts', () => {
@@ -68,7 +75,27 @@ test('worcaSide: win32 is windows, WSL env names plus linux is wsl, else null', 
 
 test('a container on a WSL2 kernel is not WSL', async () => {
   const readImpl = reader({ '/proc/version': 'Linux version 5.15 microsoft-standard-WSL2', '/proc/mounts': MOUNTS });
-  assert.equal(await sideContext({ platform: 'linux', env: {}, readImpl }), null);
+  assert.equal(await sideContext({ platform: 'linux', env: {}, readImpl, hasDir: () => false }), null);
+});
+
+test('without WSL variables, a WSL kernel with /run/WSL is wsl', async () => {
+  const readImpl = reader({ '/proc/version': 'Linux version 5.15 microsoft-standard-WSL2', '/proc/mounts': MOUNTS });
+  const hasDir = (p) => p === '/run/WSL';
+  assert.equal(await worcaSide({ platform: 'linux', env: {}, readImpl, hasDir }), 'wsl');
+  assert.deepEqual(await sideContext({ platform: 'linux', env: {}, readImpl, hasDir }), { worcaIn: 'wsl', drives: ['/mnt/c', '/mnt/d', '/mnt/my drive'] });
+});
+
+test('a blank WSL_DISTRO_NAME on a WSL kernel without /run/WSL is not WSL, and a throwing hasDir counts as no', async () => {
+  const readImpl = reader({ '/proc/version': 'Linux version 5.15 microsoft-standard-WSL2' });
+  assert.equal(await worcaSide({ platform: 'linux', env: { WSL_DISTRO_NAME: ' ' }, readImpl, hasDir: () => false }), null);
+  assert.equal(await worcaSide({ platform: 'linux', env: {}, readImpl, hasDir: () => { throw new Error('x'); } }), null);
+});
+
+test('plain Linux never looks for /run/WSL', async () => {
+  let calls = 0;
+  const readImpl = reader({ '/proc/version': 'Linux version 6.1 generic' });
+  assert.equal(await worcaSide({ platform: 'linux', env: {}, readImpl, hasDir: () => { calls++; return true; } }), null);
+  assert.equal(calls, 0);
 });
 
 test('plain Linux with its own /mnt/c reports nothing', async () => {
@@ -101,4 +128,59 @@ test('docs: the Windows and WSL section exists and names no timing', () => {
   assert.ok(at >= 0);
   const section = doc.slice(at).split(/\n## /)[0];
   assert.ok(!/\d\s?(s|seconds|%)\b/i.test(section));
+});
+
+const ctxOf = (drives) => ({ worcaIn: 'wsl', drives });
+const linkEnv = () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'wsl-link-')));
+  const drive = join(root, 'mnt', 'c');
+  mkdirSync(join(drive, 'src', 'shop'), { recursive: true });
+  mkdirSync(join(root, 'home', 'src'), { recursive: true });
+  return { root, drive, home: join(root, 'home'), ctx: ctxOf([drive]) };
+};
+
+test('a folder linking to a drive is on the Windows drive', () => {
+  const { root, drive, home, ctx } = linkEnv();
+  symlinkSync(join(drive, 'src', 'shop'), join(home, 'src', 'abs'));
+  symlinkSync(join('..', '..', 'mnt', 'c', 'src', 'shop'), join(home, 'src', 'rel'));
+  symlinkSync(join(drive, 'src'), join(home, 'parent'));
+  symlinkSync(join(home, 'src', 'abs'), join(home, 'chain'));
+  assert.equal(linkedFolderSide(join(home, 'src', 'abs'), ctx), 'windows');
+  assert.equal(linkedFolderSide(join(home, 'src', 'rel'), ctx), 'windows');
+  assert.equal(linkedFolderSide(join(home, 'parent', 'shop'), ctx), 'windows');
+  assert.equal(linkedFolderSide(join(home, 'chain'), ctx), 'windows');
+  assert.equal(linkedFolderSide(join(home, 'src'), ctx), null);
+  assert.equal(linkedFolderSide(join(drive, 'src'), ctx), 'windows');
+  assert.ok(root);
+});
+
+test('following links never touches a path under a drive', () => {
+  const ctx = ctxOf(['/mnt/c']);
+  const seen = [];
+  const lstat = (p) => { seen.push(p); return { isSymbolicLink: () => p === '/home/u/shop' }; };
+  const readlink = (p) => { seen.push(p); return '/mnt/c/src/shop'; };
+  assert.equal(linkedFolderSide('/home/u/shop', ctx, { lstat, readlink }), 'windows');
+  assert.ok(seen.length > 0);
+  assert.ok(seen.every((p) => p !== '/mnt/c' && !p.startsWith('/mnt/c/')), seen.join());
+  seen.length = 0;
+  assert.equal(linkedFolderSide('/mnt/c/src', ctx, { lstat, readlink }), 'windows');
+  assert.deepEqual(seen, []);
+});
+
+test('a link loop or a dangling link gives null', () => {
+  const { home, ctx } = linkEnv();
+  symlinkSync(join(home, 'b'), join(home, 'a'));
+  symlinkSync(join(home, 'a'), join(home, 'b'));
+  symlinkSync(join(home, 'missing'), join(home, 'dangling'));
+  assert.equal(linkedFolderSide(join(home, 'a'), ctx), null);
+  assert.equal(linkedFolderSide(join(home, 'dangling'), ctx), null);
+  assert.equal(linkedFolderSide(join(home, 'nothing', 'here'), ctx), null);
+});
+
+test('linkedFolderSide on Windows and without a context keeps the string match', () => {
+  const win = { worcaIn: 'windows', drives: [] };
+  assert.equal(linkedFolderSide('\\\\wsl$\\Ubuntu\\home', win), 'wsl');
+  assert.equal(linkedFolderSide('C:\\x', win), null);
+  assert.equal(linkedFolderSide('/mnt/c/x', null), null);
+  assert.equal(linkedFolderSide('relative', ctxOf(['/mnt/c'])), null);
 });

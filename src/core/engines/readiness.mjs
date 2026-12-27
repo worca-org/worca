@@ -37,6 +37,15 @@ export function engineLocks(env = process.env) {
     .filter((e) => e.reason).map((e) => ({ ...e, broker: true }));
 }
 
+const forcedChecks = new Map();
+
+function sharedCheck(check, args) {
+  if (forcedChecks.has(check)) return forcedChecks.get(check);
+  const flight = Promise.resolve().then(() => check(args)).finally(() => forcedChecks.delete(check));
+  forcedChecks.set(check, flight);
+  return flight;
+}
+
 export async function engineReadiness({ force = false, now = Date.now(), mock = envFlag('WORCA_MOCK', 'ORCH_MOCK'), preflights = {},
   backends = listExecBackends, env = process.env, cliCheck = checkCli, usedEngines = enginesInUse, inUse = null, testEngine = null } = {}) {
   let used = null;
@@ -52,7 +61,8 @@ export async function engineReadiness({ force = false, now = Date.now(), mock = 
     const check = preflights[e.name] || (e.name === 'claude' ? claudeSignIn : e.preflight);
     if (mock || typeof check !== 'function') return { name: e.name, label: engineLabel(e.name), ready: true, reason: null };
     const own = force && (!testEngine || e.name === testEngine);
-    const run = () => Promise.resolve().then(() => check(e.name === 'claude' ? { force: own } : {})).catch((err) => ({ warning: String(err?.message || err) }));
+    const args = e.name === 'claude' ? { force: own } : {};
+    const run = () => (own ? sharedCheck(check, args) : Promise.resolve().then(() => check(args))).catch((err) => ({ warning: String(err?.message || err) }));
     let r;
     if (cliChecksApply({ env }) && (e.name === testEngine || isUsed(e.name))) {
       const [finding, signIn] = await Promise.all([cliCheck(e.name, { force: own, now }).catch(() => null), run()]);

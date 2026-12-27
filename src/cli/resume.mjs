@@ -3,7 +3,7 @@ import { gitState, GIT_MISSING } from '../core/git-available.mjs';
 import { workModeOfRow } from '../core/project-kind.mjs';
 import { fmtUsd } from '../shared/format.mjs';
 import { flagArgs } from './args.mjs';
-import { attachAndDrive, budgetRefusalDetail, drainTeamPushes } from './shared.mjs';
+import { attachAndDrive, awaitBackgroundChecks, signalExitCode, budgetRefusalDetail, drainTeamPushes } from './shared.mjs';
 
 export async function resumeRun(argv, { out, c, fail, warnCli } = {}) {
   const a = flagArgs(argv, {
@@ -150,7 +150,7 @@ export async function resumeRun(argv, { out, c, fail, warnCli } = {}) {
   let code;
   try {
     code = await attachAndDrive(orch, { auto }, () => orch.resume(), { out, c, fail, ...(warnCli ? { warnCli } : {}) });
-    await orch.backgroundChecks?.();
+    code = signalExitCode(await awaitBackgroundChecks(orch), code);
   } catch (err) {
     if (err?.code !== 'RESUME_CLAIM_LOST') throw err;
     process.stderr.write(err.rowStatus === 'running'

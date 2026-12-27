@@ -109,8 +109,11 @@ export function setupDialogModel(engine, status, { checked = null } = {}) {
     lines.push({ cause: status.reason || '', fix: '', restart: !!status.broker, tone, state: 'other', word, finding: null });
   } else {
     const unverifiable = SIGN_IN_UNVERIFIABLE.has(engine);
-    readyLine = unverifiable ? `\`${command}\` is installed.` : `\`${command}\` is installed and signed in.`;
+    const reason = String(status.reason || '').trim().replace(/\.+$/, '');
+    const confirmed = status.ready === true && !reason && !unverifiable;
+    readyLine = confirmed ? `\`${command}\` is installed and signed in.` : `\`${command}\` is installed.`;
     if (unverifiable) cmds = [...(setup?.signIn.commands || [])];
+    if (reason) notes.push(`${reason[0].toUpperCase()}${reason.slice(1)}.`);
     if (status.uses?.length) notes.push(`Uses ${ticks(status.uses)}.`);
     const shell = status.shell;
     if (shell && !shell.tested && shell.replaces?.length) notes.push(`\`${shell.file}\` has its own ${ticks(shell.replaces)}. Check again tests it.`);

@@ -1,4 +1,3 @@
-import { h } from '../dom.mjs';
 import { jsonResult, refusalText } from '../http.mjs';
 import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from '../../../src/shared/workflow-capabilities.mjs';
 import { paintSetupDocsLink, renderEngineSetup, setupDialogModel, withSignInAnswer } from '../engine-setup.mjs';
@@ -283,7 +282,7 @@ export function createGuides({ host: el, deps }) {
       r = await asked;
       if (r.ok && engine === 'claude') {
         await (onboarding || loadOnboarding());
-        if (setupDlg.engine === engine) setupDlg.status = withSignInAnswer(setupDlg.status, gs.status);
+        if (!manual && setupDlg.engine === engine) setupDlg.status = withSignInAnswer(setupDlg.status, gs.status);
       } else await onboarding;
     } finally {
       if (setupDlg.asking === engine) setupDlg.asking = null;

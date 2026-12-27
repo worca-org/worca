@@ -889,3 +889,9 @@ test('welcomeFindings: the Projects row comes right after the CLI rows and befor
     ['harness.claude', 'wsl', 'direct', 'teamSetup', 'gh', 'git', 'docker']);
   assert.equal(welcomeFindings(withRows([])).look[0].key, 'wsl');
 });
+
+test('welcomeFindings: a variable-led other-side look card has restart and the variable cause', () => {
+  const { look } = welcomeFindings(withFindings([engineRow('claude', 'Claude Code', { engine: 'claude', state: 'cli', reason: 'other-side', worcaIn: 'wsl', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' })]));
+  assert.equal(look[0].state.restart, true);
+  assert.equal(look[0].state.cause, '`WORCA_CLAUDE_BIN` leads to the Windows version, and Worca runs in WSL.');
+});

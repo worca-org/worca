@@ -14,7 +14,7 @@
   --ink: #19191B; --ink-2: #5C5C63; --ink-3: #9A9AA1;
   --line: #E3E3E0;
   --green: #5BAE5B; --peach: #EFA63C; --red: #E76A5A; --iris: #5B56C9;
-  --clay: #D9805F; --clay-dark: #B8603F;   /* mascot body */
+  --accent: #EFA63C;
   --sans: 'Poppins', system-ui, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, monospace;
 }
@@ -81,6 +81,6 @@ body.export #stage { transform: none !important; }
 #hud { position: fixed; left: 12px; bottom: 10px; font: 12px/1.4 var(--mono); color: #bbb; z-index: 99; pointer-events: none; }
 body.export #hud, body.nohud #hud { display: none; }
 #scrub { position: fixed; left: 0; right: 0; bottom: 0; height: 6px; background: #222; z-index: 98; cursor: pointer; }
-#scrub i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--clay); }
+#scrub i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); }
 #scrub b { position: absolute; top: 0; bottom: 0; width: 1px; background: #555; }
 body.export #scrub { display: none; }

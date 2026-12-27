@@ -12,7 +12,11 @@ One notice appears at start, and closing it keeps it closed. The terminal prints
 without the UI. A Windows CLI that cannot start from WSL now says it is the Windows version and to install it inside WSL,
 and the other way round, also when a variable points at a Linux link. Nothing is said when all is on one side, and no file on the other side is opened.
 
-Adding a folder from the other side shows a note before you save; the project is still added.
+Adding a folder from the other side shows a note before you save; the project is still added. The note clears as soon as the folder changes or the dialog opens again.
+
+When a variable such as `WORCA_CLAUDE_BIN` leads to the other side's CLI, Worca says to correct the variable and restart Worca, with no install commands and no Check again.
+
+WSL is found when Worca runs as a service or with `sudo`, and drives mounted with `virtiofs` count as Windows drives. A project folder that links to a Windows drive counts too, and nothing on the Windows side is opened to find out. A project whose folder is gone is no longer named.
 
 In the setup assistant the Projects row comes right after the CLI rows. A variable that points at a missing file or another program, or names a command that is not on the `PATH`, keeps its own cause and fix instead of being called the Windows version.
 
@@ -36,10 +40,22 @@ cannot start; it pauses with the cause and fix, and a fix that needs a restart d
 A configured path is shown as the command name in chat errors and paused runs. An earlier answer is shown at once while a
 new check runs, and opening the Claude dialog checks the sign-in again.
 
+When the model list could not be read as the page opened, the next look asks again instead of showing no state for a
+minute, and after Check again the Claude dialog shows that check's answer.
+
 A run or chat that fails for no known reason now also checks, in the background, whether your `~/.zshrc` or `~/.bashrc`
 replaces `git`, `node`, `npm` or `gh` with a function that fails inside Claude Code, and says so. A network wait names
 `ANTHROPIC_BASE_URL` (also when it is set in `~/.claude/settings.json`) instead of the host. `worca "<task>"` and
 `worca resume` print `worca: warning:` on stderr when a CLI cannot start.
+
+A failed chat reply never starts a proposed run. Each CLI names its own sign-in command, and only Claude Code says
+`/login`. The setup dialog says "installed" when the sign-in is not confirmed, and shows why. The recovery card says
+until when Worca retries by itself. Ctrl+C or SIGTERM during the shell file test leaves no shell and no folder behind.
+An error line shows the name of a secret variable, never its value.
+
+Every CLI waits for the network again and continues by itself; only Claude Code names `ANTHROPIC_BASE_URL`. The start
+notice still shows when the first engine check fails, because the page asks again. A Stop pressed during the address check
+ends the reply as stopped, and the shell file test leaves no temporary folder when Worca quits.
 
 One slow CLI no longer slows the page, and only the CLIs in use are started. Check again tests its own CLI. Nothing is
 checked on a shared install. Claude's own address is not reported as custom. Tests end with Worca, a sandbox start error

@@ -59,7 +59,7 @@ Checks the machine and answers within about 3 seconds:
 ```
 
 There is one row per check, always in this order: `claude`, `git`, `gh`, `proxyEnv`, `direct`, `harnesses`,
-`ollama`, `apiKey`, `docker`, `e2b`, `teamSetup`. `state` is `ok`, `warn` or `no`, and `line` is one
+`ollama`, `apiKey`, `docker`, `e2b`, `teamSetup`, `wsl`. `state` is `ok`, `warn` or `no`, and `line` is one
 plain-words sentence. Some rows also carry `facts`: the proxy host for `proxyEnv`, the engines for `harnesses`,
 the model count for `ollama`, `up` / `missing` / `down` for `docker`, `configured` for `e2b`. The answer's
 `platform` is the server's `process.platform` (`darwin`, `win32`, `linux`, …); Welcome uses it to show an install
@@ -83,6 +83,14 @@ command (`brew install gh`, `winget install --id GitHub.cli`, and the same for G
   never starts Docker. It has 5 seconds. `e2b` reads `E2B_API_KEY` and whether the `e2b` package is installed,
   with no network call; its line names the server (E2B Cloud, or the host of `E2B_API_URL` / `E2B_DOMAIN`),
   never the key.
+- `wsl` is `warn` when Worca runs in WSL and a project is on a Windows drive, or Worca runs on Windows and a
+  project is in WSL. It is `ok` otherwise, and always `ok` in mock mode or on a shared install (`cliChecksApply`).
+  It carries `facts: { worcaIn, projects }`: `worcaIn` is `wsl` or `windows`, and `projects` lists names only, in
+  store order.
+  - WSL counts when its variables are set, or, without them, when the kernel says WSL and `/run/WSL` exists.
+  - Drives come from `/proc/mounts`: `drvfs`, `9p` with `aname=drvfs`, and `virtiofs` with a `drvfs…` source.
+  - Links are followed on the WSL side up to the first folder under a drive. Nothing on the Windows side is opened.
+  - A project whose folder is gone is not named.
 - The `claude` row and the Getting started "Connect Claude Code" tick come from the same detection, so they
   always agree.
 - `?recheck=1` skips the remembered answers.

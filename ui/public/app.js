@@ -90,7 +90,7 @@ import { createBrowserKind, readRecentUrls, classifyUrl } from './tool-browser.m
 import { createFrameVerdicts } from './frame-verdicts.mjs';
 import { notify, dismissSubject, projectSubject, withButton, fieldError, clearFieldErrors, cardAlert, trackDirty, splitMessage } from './feedback.mjs';
 import { watchDialogEdges } from './dialog-layout.mjs';
-import { setEngineLocks, applyEngineLocks } from './engine-locks.mjs';
+import { createEngineReady } from './engine-ready.mjs';
 import { setWorcaBox } from './worca-box.mjs';
 import { guardModal, dialogOpen, typedSince } from './modal-guard.mjs';
 import { pendingSaves } from './pending-saves.mjs';
@@ -310,34 +310,9 @@ let awayScreensaver = null;
 let terminalTool = null;
 let toolPanel = null;
 let toolMirror = null;
-let engineReady = null; let engineReadyAt = 0; let engineReadyLoading = null; const engineReadyWaiters = new Set();
-let engineReadyRows = null;
-let engineReadyAnswer = null;
-function readyEngines(onLoad) {
-  if (Date.now() - engineReadyAt < 60_000) return engineReady;
-  if (typeof onLoad === 'function') engineReadyWaiters.add(onLoad);
-  if (!engineReadyLoading) {
-    engineReadyLoading = fetch('/api/engines').then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => {
-      engineReady = Array.isArray(d?.engines) ? d.engines.filter((e) => e.ready).map((e) => e.name) : null;
-      engineReadyRows = Array.isArray(d?.engines) ? d.engines : null;
-      engineReadyAnswer = d && typeof d === 'object' ? { runEngine: d.runEngine, chatEngine: d.chatEngine } : null;
-      engineReadyAt = Date.now();
-      setEngineLocks(d?.engines); applyEngineLocks();
-      const waiters = [...engineReadyWaiters]; engineReadyWaiters.clear();
-      for (const w of waiters) { try { w(); } catch {} }
-    }).finally(() => { engineReadyLoading = null; });
-  }
-  return engineReady;
-}
-async function reloadEngines(onLoad) {
-  if (engineReadyLoading) await engineReadyLoading;
-  engineReadyAt = 0;
-  readyEngines(onLoad);
-}
-function readyEngineRows(onLoad) {
-  readyEngines(onLoad);
-  return engineReadyRows;
-}
+const engineReady = createEngineReady();
+const readyEngines = (onLoad) => engineReady.ready(onLoad);
+const readyEngineRows = (onLoad) => engineReady.rows(onLoad);
 function addModelOn(engine, { onAdded = null } = {}) {
   const back = { hash: location.hash.replace(/^#/, '') || 'chat', onAdded };
   mvState.openEditorOnLoad = engine === 'opencode' || engine === 'gemini' ? { step: 2, where: 'signin', engine, back } : { where: 'signin', engine, back };
@@ -1305,7 +1280,7 @@ const modelsPage = createModelsView({
     testFlow: (...a) => testFlow(...a), readyEngines: (...a) => readyEngines(...a), openEngineSetup: (...a) => guides.openEngineSetup(...a), selectedProjectPath: (...a) => selectedProjectPath(...a),
     loadConfig: (...a) => loadConfig(...a), loadRunDefaults: (...a) => loadRunDefaults(...a), pageEscapeYields: (...a) => pageEscapeYields(...a),
     hideInfoTip: (...a) => hideInfoTip(...a), loadSettings: (...a) => loadSettings(...a),
-    get engineReadyRows() { return engineReadyRows; },
+    get engineReadyRows() { return engineReady.current; },
   },
 });
 const { loadJobs, repaintJobs, paintProvidersTab, repaintProviders, providerRoot, mvState, syncRunEngine, loadModelsView } = modelsPage;
@@ -1339,7 +1314,7 @@ const guides = createGuides({
   host: el,
   deps: {
     currentView, localStorage, router, showView, parseHash, state,
-    engineChecked: () => reloadEngines(() => { if (currentView() === 'models') modelsPage.repaintCatalogue(); }),
+    engineChecked: () => engineReady.reload(() => { if (currentView() === 'models') modelsPage.repaintCatalogue(); }),
     setMobileNavOpen: (...a) => setMobileNavOpen(...a), isPhoneNav: (...a) => isPhoneNav(...a), confirmModal: (...a) => confirmModal(...a),
     get acctFly() { return acctFly; }, get howItWorks() { return howItWorks; }, get claudeSignedOutHints() { return claudeSignedOutHints; },
     get serverMock() { return serverMock; }, get projAddMode() { return addDialogs.projAddMode; }, get mobileNavOpen() { return mobileNavOpen; },
@@ -5332,7 +5307,7 @@ if (typeof window !== 'undefined') window.__np = Object.assign(window.__np || {}
 
 void loadOnboarding().finally(() => { gs.settled = true; });
 void paintTeamNotice();
-readyEngines(() => paintBootNotices(engineReadyRows, { storage: localStorage, runEngine: engineReadyAnswer?.runEngine || mvState.runEngine, chatEngine: engineReadyAnswer?.chatEngine, projects: () => bootProjects.then(() => (state.projectsLoaded ? state.projects : null)) }));
+readyEngines(() => paintBootNotices(engineReady.current, { storage: localStorage, runEngine: engineReady.answer?.runEngine || mvState.runEngine, chatEngine: engineReady.answer?.chatEngine, projects: () => bootProjects.then(() => (state.projectsLoaded ? state.projects : null)) }));
 async function postGuidePrefs(patch) {
   try {
     const res = await fetch('/api/onboarding', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) });

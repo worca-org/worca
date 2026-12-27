@@ -31,7 +31,8 @@ const PY_HARNESS_PATH = fileURLToPath(new URL('./worca_script.py', import.meta.u
 const PY_ENV = Object.freeze({ PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' });
 const AWAIT_ID = AWAIT_PORT.id;
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
-export const BUILTIN_SCRIPT_PACKAGES = Object.freeze(['yaml', 'smol-toml', 'gsap']);
+export const BUILTIN_SCRIPT_PACKAGES = Object.freeze(['yaml', 'smol-toml', 'gsap',
+  'htmlparser2', 'domelementtype', 'domhandler', 'domutils', 'dom-serializer', 'entities']);
 function packageDir(name) {
   const p = fileURLToPath(import.meta.resolve(name));
   const marker = `${sep}node_modules${sep}${name}${sep}`;

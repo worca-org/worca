@@ -5,7 +5,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
-import { warnCliProblems, attachAndDrive } from '../src/cli/shared.mjs';
+import { warnCliProblems, attachAndDrive, awaitBackgroundChecks, signalExitCode } from '../src/cli/shared.mjs';
 
 const missing = [{ engine: 'claude', finding: { engine: 'claude', state: 'missing', reason: 'not-found' } }];
 
@@ -48,4 +48,31 @@ test('attachAndDrive starts the CLI warning once without waiting for it', async 
   const code = attachAndDrive(orch, { auto: true }, async () => ({ status: 'done' }), { out() {}, c: (_k, s) => s, fail: (m) => { throw new Error(m); }, warnCli });
   assert.equal(calls, 1);
   await code;
+});
+
+const fakeChecks = () => {
+  let release;
+  const orch = { stopped: 0, stopBackgroundChecks() { this.stopped += 1; release(); }, backgroundChecks: () => new Promise((res) => { release = res; }) };
+  return orch;
+};
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  test(`awaitBackgroundChecks: ${signal} during the checks stops them, removes its listeners and returns ${signal}`, async () => {
+    const proc = new EventEmitter();
+    const orch = fakeChecks();
+    const pending = awaitBackgroundChecks(orch, { proc });
+    assert.equal(proc.listenerCount('SIGINT') + proc.listenerCount('SIGTERM'), 2);
+    proc.emit(signal);
+    assert.equal(await pending, signal);
+    assert.equal(orch.stopped, 1);
+    assert.equal(proc.listenerCount('SIGINT') + proc.listenerCount('SIGTERM'), 0);
+    assert.equal(signalExitCode(signal, 0), signal === 'SIGINT' ? 130 : 143);
+  });
+}
+
+test('awaitBackgroundChecks: no signal returns null and keeps the exit code', async () => {
+  const proc = new EventEmitter();
+  assert.equal(await awaitBackgroundChecks({ backgroundChecks: async () => [] }, { proc }), null);
+  assert.equal(await awaitBackgroundChecks({}, { proc }), null);
+  assert.equal(signalExitCode(null, 3), 3);
 });

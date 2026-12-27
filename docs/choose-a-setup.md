@@ -216,7 +216,8 @@ everything is on one side. It only reads paths and mount names: it never opens a
 
 To move a project, copy or clone it into `~/src` (or into `C:\src` when Worca runs on Windows), add the new folder in
 Projects, then remove the old entry. If a CLI cannot run because it is the other side's version, install it on the side
-where Worca runs, then use Check again.
+where Worca runs, then use Check again. When a variable such as `WORCA_CLAUDE_BIN` leads to it, correct the
+variable and restart Worca instead.
 
 ## Related pages
 
