@@ -329,6 +329,11 @@ function readyEngines(onLoad) {
   }
   return engineReady;
 }
+async function reloadEngines(onLoad) {
+  if (engineReadyLoading) await engineReadyLoading;
+  engineReadyAt = 0;
+  readyEngines(onLoad);
+}
 function readyEngineRows(onLoad) {
   readyEngines(onLoad);
   return engineReadyRows;
@@ -1333,6 +1338,7 @@ const guides = createGuides({
   host: el,
   deps: {
     currentView, localStorage, router, showView, parseHash, state,
+    engineChecked: () => reloadEngines(() => { if (currentView() === 'models') modelsPage.repaintCatalogue(); }),
     setMobileNavOpen: (...a) => setMobileNavOpen(...a), isPhoneNav: (...a) => isPhoneNav(...a), confirmModal: (...a) => confirmModal(...a),
     get acctFly() { return acctFly; }, get howItWorks() { return howItWorks; }, get claudeSignedOutHints() { return claudeSignedOutHints; },
     get serverMock() { return serverMock; }, get projAddMode() { return addDialogs.projAddMode; }, get mobileNavOpen() { return mobileNavOpen; },

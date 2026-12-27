@@ -1459,7 +1459,8 @@ the link to the engine's section here, **Close** and **Check again**. Opening th
 anything (`GET /api/engines/<engine>/setup`); **Check again** is `POST /api/engines/<engine>/setup`: it asks the server
 whether the program is installed (the same look as the picker's) and, once it is, whether the engine is ready, as
 Models › Jobs reports it, and it also tests your shell file for Claude Code. Where only a restart helps (a variable that
-leads to a missing file), there is no **Check again**. When no engine is installed, the model button says **Set up a harness**, and its
+leads to a missing file), there is no **Check again**. A program that doesn't answer within 8 seconds isn't
+reported, so a slow machine gives no false warning; a program that hangs can therefore show as **Ready**. When no engine is installed, the model button says **Set up a harness**, and its
 menu lists the engines to set up. A Claude chat sent while it is missing says "Claude Code is not installed" with the path it looked
 for, and its **Set up…** link opens the same dialog. On every engine but Claude, a chat has no shell and no
 file tools of its own, reads through worca's `read_file`, `grep` and `glob`, and stops with an error the moment the engine

@@ -290,6 +290,7 @@ export function createGuides({ host: el, deps }) {
       if (btn && setupDlg.engine === engine) { btn.disabled = false; btn.textContent = 'Check again'; }
     }
     if (manual) {
+      if (r.ok) void deps.engineChecked();
       const f = r.ok ? r.status?.finding : null;
       if (r.ok && !(f && (f.state === 'cli' || f.state === 'missing'))) clearCliNotice(engine, { storage: localStorage });
     }

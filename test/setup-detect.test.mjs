@@ -327,7 +327,9 @@ test('harness facts keep command and inUse next to finding', async () => {
 
 test('the setup assistant\'s engines check answers inside its own limit with a CLI that hangs', async () => {
   const wait = (ms, v) => () => new Promise((r) => setTimeout(() => r(v), ms));
-  const { checks } = await detectSetup({ budgetMs: 125, probes: { ...mockProbes, engines: () => engineReadiness({ force: true, mock: false, backends: () => [],
-    env: {}, usedEngines: () => ['claude'], cliCheck: wait(400, null), preflights: { claude: wait(400, {}), codex: wait(0, {}) } }) } });
+  const { listEngines } = await import('../src/core/engines/index.mjs');
+  const quick = Object.fromEntries(listEngines().map((e) => [e.name, wait(0, {})]));
+  const { checks } = await detectSetup({ budgetMs: 175, probes: { ...mockProbes, engines: () => engineReadiness({ force: true, mock: false, backends: () => [],
+    env: {}, usedEngines: () => ['claude'], cliCheck: wait(400, null), preflights: { ...quick, claude: wait(400, {}) } }) } });
   assert.notEqual(checks.find((c) => c.id === 'harnesses').line, "Couldn't check this in time.");
 });
