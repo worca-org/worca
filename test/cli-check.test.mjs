@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, chmodSync, mkdirSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  cliChecksApply, cliTarget, findingFromSpawnError, startTest, checkCli, cliFinding, cliFindings, setCliFinding, usesOf,
+  cliChecksApply, cliTarget, findingFromSpawnError, startTest, checkCli, cliFinding, cliFindings, setCliFinding, usesOf, withoutConfiguredPaths,
 } from '../src/core/cli-check.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'cli-check-'));
@@ -171,4 +171,29 @@ test('addressFinding: only for an ambient target; checkAddress: reachable gives 
   assert.equal((await checkAddress('m', { target, probe: async () => false })).reason, 'address');
   assert.equal(await checkAddress('m', { target: () => ({ via: 'default' }), probe: async () => false }), null);
   assert.equal(await checkAddress('m', { target, probe: async () => { throw new Error('x'); } }), null);
+});
+
+test('withoutConfiguredPaths: a configured value becomes the bare command, a leftover path goes, null stays null', () => {
+  const value = '/srv/My Tools/claude-bin';
+  const env = { WORCA_CLAUDE_BIN: value };
+  const out = withoutConfiguredPaths(`cannot run ${value} (EACCES) near /home/x/y/z`, env);
+  assert.ok(!out.includes(value) && !out.includes('My Tools') && !out.includes('/home/x'));
+  assert.match(out, /cannot run claude \(EACCES\)/);
+  assert.equal(withoutConfiguredPaths(null, env), null);
+  assert.equal(withoutConfiguredPaths(undefined, env), null);
+  assert.equal(withoutConfiguredPaths('run claude, then /login', {}), 'run claude, then /login');
+  const hints = ['install the GitHub Copilot CLI (npm i -g @github/copilot)', 'npm i -g @qwen-code/qwen-code', '(irm https://claude.ai/install.ps1 | iex) and/or'];
+  for (const hint of hints) assert.equal(withoutConfiguredPaths(hint, {}), hint);
+});
+
+test('a crash repeating a configured path with spaces gives a detail without it', async () => {
+  const spaced = join(dir, 'My Tools');
+  mkdirSync(spaced, { recursive: true });
+  const bin = join(spaced, 'crash-spaced');
+  writeFileSync(bin, `#!/bin/sh\necho "failed at ${bin} now" >&2\nexit 3\n`);
+  chmodSync(bin, 0o755);
+  const f = await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: bin }) });
+  assert.equal(f.reason, 'other');
+  assert.ok(!f.detail.includes(bin));
+  assert.ok(!f.detail.includes('My Tools'));
 });

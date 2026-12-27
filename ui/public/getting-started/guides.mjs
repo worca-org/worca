@@ -94,7 +94,7 @@ export function createGuides({ host: el, deps }) {
   function openSetup({ entry = 'rerun', step = 'welcome', team = null, teamHash = null, teamLabel = null } = {}) {
     if (setupDialog) { setupDialog.goTo(step); return; }
     setMobileNavOpen(false);
-    const deps = { finishSetup };
+    const deps = { finishSetup, clearCliNotice: (e) => clearCliNotice(e, { storage: localStorage }) };
     setupDialog = openSetupAssistant({ doc: document, entry, step, team, teamLabel, deps, onClose: (how, { applied = false, next, readyShown = false, finishing = false } = {}) => {
       setupDialog = null;
       if (applied && currentView() === 'settings') void paintSetupSummary(document, document.getElementById('setupSummary'), proxyFetchJson);
@@ -241,12 +241,12 @@ export function createGuides({ host: el, deps }) {
     if (!gs.status) return;
     if (gs.status.steps.claude) for (const restore of [...deps.claudeSignedOutHints.values()]) restore();
   }
-  function paintEngineSetup() {
+  function paintEngineSetup(opts) {
     if (!setupDlg.engine) return;
     const byId = (id) => document.getElementById(id);
     const model = setupDialogModel(setupDlg.engine, setupDlg.status, { checked: setupDlg.checked });
     renderEngineSetup(document, { mark: byId('engine-setup-mark'), title: byId('engine-setup-title'), state: byId('engine-setup-state'),
-      guide: byId('engine-setup-guide'), status: byId('engine-setup-status'), check: byId('engine-setup-check') }, setupDlg.engine, model);
+      guide: byId('engine-setup-guide'), status: byId('engine-setup-status'), check: byId('engine-setup-check'), close: byId('engine-setup-close') }, setupDlg.engine, model, opts);
   }
   function openEngineSetup(engine = 'claude') {
     const modal = document.getElementById('engine-setup-modal');
@@ -273,6 +273,7 @@ export function createGuides({ host: el, deps }) {
     const engine = setupDlg.engine;
     if (!engine || setupDlg.asking === engine) return;
     const btn = document.getElementById('engine-setup-check');
+    const hadFocus = !!btn && document.activeElement === btn;
     setupDlg.asking = engine;
     if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
     let r;
@@ -283,13 +284,13 @@ export function createGuides({ host: el, deps }) {
       if (setupDlg.asking === engine) setupDlg.asking = null;
       if (btn && setupDlg.engine === engine) { btn.disabled = false; btn.textContent = 'Check again'; }
     }
-    if (setupDlg.engine !== engine) return;
-    if (manual || !r.ok) setupDlg.checked = r;
     if (manual) {
       const f = r.ok ? r.status?.finding : null;
       if (r.ok && !(f && (f.state === 'cli' || f.state === 'missing'))) clearCliNotice(engine, { storage: localStorage });
     }
-    paintEngineSetup();
+    if (setupDlg.engine !== engine) return;
+    if (manual || !r.ok) setupDlg.checked = r;
+    paintEngineSetup({ checkHadFocus: hadFocus });
   }
   const engineSetupEl = document.getElementById('engine-setup-modal');
   const engineSetupGuard = engineSetupEl ? guardModal(engineSetupEl, { kind: 'viewer', close: () => closeEngineSetup() }) : null;

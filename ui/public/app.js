@@ -312,6 +312,7 @@ let toolPanel = null;
 let toolMirror = null;
 let engineReady = null; let engineReadyAt = 0; let engineReadyLoading = null; const engineReadyWaiters = new Set();
 let engineReadyRows = null;
+let engineReadyAnswer = null;
 function readyEngines(onLoad) {
   if (Date.now() - engineReadyAt < 60_000) return engineReady;
   if (typeof onLoad === 'function') engineReadyWaiters.add(onLoad);
@@ -319,6 +320,7 @@ function readyEngines(onLoad) {
     engineReadyLoading = fetch('/api/engines').then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => {
       engineReady = Array.isArray(d?.engines) ? d.engines.filter((e) => e.ready).map((e) => e.name) : null;
       engineReadyRows = Array.isArray(d?.engines) ? d.engines : null;
+      engineReadyAnswer = d && typeof d === 'object' ? { runEngine: d.runEngine, chatEngine: d.chatEngine } : null;
       engineReadyAt = Date.now();
       setEngineLocks(d?.engines); applyEngineLocks();
       const waiters = [...engineReadyWaiters]; engineReadyWaiters.clear();
@@ -5323,7 +5325,7 @@ if (typeof window !== 'undefined') window.__np = Object.assign(window.__np || {}
 
 void loadOnboarding().finally(() => { gs.settled = true; });
 void paintTeamNotice();
-readyEngines(() => paintCliNotice(engineReadyRows, { storage: localStorage, runEngine: mvState.runEngine }));
+readyEngines(() => paintCliNotice(engineReadyRows, { storage: localStorage, runEngine: engineReadyAnswer?.runEngine || mvState.runEngine, chatEngine: engineReadyAnswer?.chatEngine }));
 async function postGuidePrefs(patch) {
   try {
     const res = await fetch('/api/onboarding', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) });

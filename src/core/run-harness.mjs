@@ -141,7 +141,7 @@ import { waitForNetwork, NETWORK_ACTOR } from './network-wait.mjs';
 import { MCP_TOOL_NAME_400_RE, MCP_TOOL_NAME_TOO_LONG } from '../shared/mcp-tool-name.mjs';
 import { usageLimitSwitches, engineList, engineReportsCost, engineLabel } from '../shared/engine-switch.mjs';
 import { noticeLine, findingText, findingNote, shellNote, shellNoteOf } from '../shared/cli-finding.mjs';
-import { testShellFile, shellFinding } from './shell-file-check.mjs';
+import { testShellFile, shellFinding, shellTestEnv } from './shell-file-check.mjs';
 import { cliTarget, addressFinding, checkCli, cliChecksApply } from './cli-check.mjs';
 import { splitTurnCost, splitCarried, reconcileTurn, usageTokens } from './session-cost.mjs';
 import { sessionHostEvent, sessionAuditLine } from './session-trace.mjs';
@@ -4413,7 +4413,7 @@ export class RunHarness extends EventEmitter {
 
   startShellCheck() {
     const run = Promise.resolve()
-      .then(() => (this.opts.shellFileTest ?? testShellFile)({ env: process.env }))
+      .then(() => (this.opts.shellFileTest ?? testShellFile)({ env: shellTestEnv() }))
       .then((result) => this._noteShellFinding(shellFinding(result)))
       .catch((e) => this._log('orchestrator', 'debug', `shell file check failed: ${e?.code || 'error'}`));
     (this._shellChecks ||= []).push(run);

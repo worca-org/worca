@@ -30,7 +30,7 @@ const saved = {};
 const realFstat = fs.fstatSync;
 let proj; let folder; let gone; let spentRun;
 
-async function worca(t, argv) {
+async function worca(t, argv, extraIo = {}) {
   const got = { code: null, refused: null, out: [], err: '' };
   const real = process.stdout.write.bind(process.stdout);
   const mocks = [
@@ -40,6 +40,7 @@ async function worca(t, argv) {
   const io = {
     out: (s) => got.out.push(s), c: (_k, s) => s,
     fail: (m) => { throw Object.assign(new Error(m), { code: 'CLI_FAIL' }); },
+    ...extraIo,
   };
   try { got.code = await bareRun(argv, io); } catch (e) {
     if (e.code !== 'CLI_FAIL') throw e;
@@ -295,4 +296,12 @@ test('worca resume asks for the team total too, in its own words', async () => {
   assert.deepEqual(await resume(), [1, `worca: team total cap reached ($7.00 >= $2.00 this month, acme/gateway). Continue: worca resume ${id} --past-team-cap [--reason "<why>"]\n`]);
   assert.deepEqual(await resume('--past-team-cap'), [1, 'worca: the team policy on acme/gateway requires a reason to continue past its total cap. Add --reason "<why>".\n']);
   assert.equal(getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(id).status, 'paused');
+});
+
+test('a run starts the terminal warning once and does not wait for it', async (t) => {
+  const seen = [];
+  const never = new Promise(() => {});
+  const got = await worca(t, ['--project', proj, '--prompt', 'x', '--mock', '--yes'], { warnCli: (o) => { seen.push(o); return never; } });
+  assert.deepEqual([got.code, got.refused], [0, null]);
+  assert.deepEqual(seen, [{ mock: true }]);
 });

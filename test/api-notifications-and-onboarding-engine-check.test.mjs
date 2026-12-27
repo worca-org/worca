@@ -74,3 +74,25 @@ test('POST from a possible agent under isolation is refused; the shell file neve
     assert.equal(existsSync(log), false);
   } finally { delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME; }
 });
+
+test('GET /api/engines names the run and chat engines', { skip }, async () => {
+  const body = await (await fetch(`${base}/api/engines`)).json();
+  assert.equal(body.runEngine, 'claude');
+  assert.equal(body.chatEngine, 'claude');
+});
+
+test('a failing CLI at a configured path with a space is named by neither GET', { skip }, async () => {
+  const folder = join(home, 'My Tools');
+  await mkdir(folder);
+  const bin = join(folder, 'claude-fails');
+  await writeFile(bin, `#!/bin/sh\necho "failed at ${bin}" >&2\nexit 3\n`);
+  await chmod(bin, 0o755);
+  process.env.WORCA_CLAUDE_BIN = bin;
+  try {
+    for (const p of ['/api/engines?recheck=1', '/api/engines/claude/setup?recheck=1', '/api/setup/detect?recheck=1']) {
+      const text = await (await fetch(`${base}${p}`)).text();
+      assert.ok(!text.includes(home), p);
+      assert.ok(!text.includes('My Tools'), p);
+    }
+  } finally { delete process.env.WORCA_CLAUDE_BIN; await fetch(`${base}/api/engines?recheck=1`); }
+});

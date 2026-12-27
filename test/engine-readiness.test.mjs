@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { claudeReady } from '../src/core/onboarding.mjs';
+import { withoutConfiguredPaths } from '../src/core/cli-check.mjs';
 import { engineReadiness } from '../src/core/engines/readiness.mjs';
 import { readyEnginesCached, resetEngineReadiness } from '../src/core/engines/ready-cache.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -74,9 +75,10 @@ test('claude: an unspawnable Windows npm shim is not ready, with the same hint t
     const tile = claudeReady();
     assert.equal(claude.ready, false);
     assert.ok(tile.hint);
-    assert.equal(claude.reason, tile.hint);
+    assert.equal(claude.reason, withoutConfiguredPaths(tile.hint));
+    assert.match(claude.reason, /https:\/\/claude\.ai\/install\.ps1/);
     const again = (await engineReadiness({ preflights: idle, now: 2000, mock: false, cliCheck: async () => null })).find((e) => e.name === 'claude');
-    assert.equal(again.reason, tile.hint);
+    assert.equal(again.reason, withoutConfiguredPaths(tile.hint));
   } finally {
     Object.defineProperty(process, 'platform', platformDesc);
     process.env.PATH = saved.path;
@@ -151,5 +153,52 @@ test('a row with a finding says whether the engine is in use, after a cached rea
   const second = await engineReadiness({ ...opts, inUse: () => false });
   assert.equal(second.find((e) => e.name === 'codex').inUse, false);
   assert.ok(!('inUse' in second.find((e) => e.name === 'claude')));
+  resetEngineReadiness();
+});
+
+const CLI_VARIABLES = { claude: 'WORCA_CLAUDE_BIN', copilot: 'WORCA_COPILOT_BIN', codex: 'WORCA_CODEX_BIN', opencode: 'WORCA_OPENCODE_BIN',
+  gemini: 'WORCA_AGY_BIN', qwen: 'WORCA_QWEN_BIN', goose: 'WORCA_GOOSE_BIN', cursor: 'WORCA_CURSOR_BIN' };
+
+test('no engine row carries a configured path, first call or cached, for every preflight shape', async () => {
+  const shapes = {
+    refusal: (v) => async () => ({ refusal: `cannot run ${v} (EACCES)` }),
+    warning: (v) => async () => ({ warning: `Command failed: ${v} --version` }),
+    throws: (v) => async () => { throw new Error(`spawn ${v} ENOENT`); },
+  };
+  for (const [shape, make] of Object.entries(shapes)) {
+    const env = {};
+    const preflights = {};
+    for (const [engine, variable] of Object.entries(CLI_VARIABLES)) {
+      env[variable] = `/srv/My Tools/${engine}-bin`;
+      preflights[engine] = make(env[variable]);
+    }
+    resetEngineReadiness();
+    const opts = { preflights, env, mock: false, cliCheck: async () => null, backends: () => [] };
+    const first = await engineReadiness({ ...opts, force: true });
+    const cached = await engineReadiness(opts);
+    for (const rows of [first, cached]) {
+      const text = JSON.stringify(rows);
+      for (const value of Object.values(env)) assert.ok(!text.includes(value), `${shape}: a configured value`);
+      assert.ok(!text.includes('My Tools'), `${shape}: a folder name`);
+    }
+  }
+  resetEngineReadiness();
+});
+
+test('enginesInUse is read once per call, and not at all when no row has a finding', async () => {
+  const finding = { engine: 'x', state: 'missing', reason: 'not-found' };
+  const idle = Object.fromEntries(['claude', 'codex', 'copilot', 'cursor', 'gemini', 'goose', 'opencode', 'qwen'].map((n) => [n, async () => ({})]));
+  let reads = 0;
+  const usedEngines = () => { reads += 1; return ['codex']; };
+  resetEngineReadiness();
+  const rows = await engineReadiness({ preflights: idle, force: true, mock: false, backends: () => [], usedEngines,
+    cliCheck: async (name) => (name === 'codex' || name === 'copilot' ? { ...finding, engine: name } : null) });
+  assert.equal(rows.filter((r) => r.finding).length, 2);
+  assert.equal(reads, 1);
+  assert.deepEqual(rows.filter((r) => r.finding).map((r) => r.inUse), [true, false]);
+  reads = 0;
+  resetEngineReadiness();
+  await engineReadiness({ preflights: idle, force: true, mock: false, backends: () => [], usedEngines, cliCheck: async () => null });
+  assert.equal(reads, 0);
   resetEngineReadiness();
 });

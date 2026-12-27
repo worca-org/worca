@@ -124,7 +124,7 @@ function commandBlock(doc, text) {
   return box;
 }
 
-export function renderEngineSetup(doc, { mark, title, state, guide, status, check }, engine, model) {
+export function renderEngineSetup(doc, { mark, title, state, guide, status, check, close }, engine, model, { checkHadFocus = false } = {}) {
   if (!engineSetup(engine) || !model) return false;
   if (mark) mark.replaceChildren(markTile(doc, { kind: 'harness', key: engine }));
   if (title) title.textContent = model.label;
@@ -151,8 +151,10 @@ export function renderEngineSetup(doc, { mark, title, state, guide, status, chec
     if (model.checkedLine) status.appendChild(para(doc, 'ob-setup-checked', model.checkedLine));
   }
   if (check) {
+    const had = checkHadFocus || doc.activeElement === check;
     check.hidden = !model.showCheck;
     check.classList.toggle('btn-primary', model.checkPrimary);
+    if (check.hidden && had && close && close.closest('.hidden,[hidden]') == null) close.focus();
   }
   return true;
 }

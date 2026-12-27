@@ -4,6 +4,8 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 import { SHELL_COMMANDS } from '../shared/cli-finding.mjs';
 import { cliChecksApply } from './cli-check.mjs';
+import { composeSpawnEnv } from './engines/spawn.mjs';
+import { remoteModeOf } from './remote-access.mjs';
 import { agentIdentityFor } from './agent-pool.mjs';
 import { currentOwner } from './billing.mjs';
 import { killTree } from './graph/script-runner.mjs';
@@ -58,7 +60,9 @@ export function readShellFile({ env = process.env } = {}) {
   } catch { return null; }
 }
 
-export function shellCheckApplies({ env = process.env, remoteMode = false, agentOf = () => agentIdentityFor(currentOwner()) } = {}) {
+export const shellTestEnv = () => composeSpawnEnv({}).env;
+
+export function shellCheckApplies({ env = process.env, remoteMode = remoteModeOf(env), agentOf = () => agentIdentityFor(currentOwner()) } = {}) {
   if (!cliChecksApply({ env, remoteMode })) return false;
   try { return !agentOf(); } catch { return false; }
 }

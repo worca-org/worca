@@ -56,7 +56,8 @@ import { ASK_ENGINES } from '../model-env.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
 import { chatLine } from '../../shared/cli-finding.mjs';
 import { cliChecksApply, checkAddress } from '../cli-check.mjs';
-import { shellCheckApplies, testShellFile, shellFinding } from '../shell-file-check.mjs';
+import { remoteModeOf } from '../remote-access.mjs';
+import { shellCheckApplies, testShellFile, shellFinding, shellTestEnv } from '../shell-file-check.mjs';
 import { ENDED_SET } from '../../shared/run-status.mjs';
 import { revalidateWorkflowProposal } from './workflow-deps.mjs';
 import { SURFACES, onSurfaceResult } from './surfaces.mjs';
@@ -817,7 +818,7 @@ class AskTurn extends EventEmitter {
     const d = this.deps;
     const id = this.assistantMessageId;
     Promise.resolve()
-      .then(() => (d.shellFileTest ?? testShellFile)({ env: process.env }))
+      .then(() => (d.shellFileTest ?? testShellFile)({ env: shellTestEnv() }))
       .then((result) => {
         const finding = shellFinding(result);
         if (!finding) return;
@@ -914,7 +915,7 @@ class AskTurn extends EventEmitter {
       });
       this._emit('error', { message: message ? clean(message) : 'unknown error' });
       if (shellCheck && !errorClass && !cliFinding && !notInstalled && !signedOut && code !== CLAUDE_SIGNED_OUT_CODE && !this.timedOut
-        && this.engine === 'claude' && !this.mock && (d.shellFileTest || (this.relay ? shellCheckApplies() : cliChecksApply()))) this._lateShellNotice();
+        && this.engine === 'claude' && !this.mock && (d.shellFileTest || (this.relay ? shellCheckApplies() : cliChecksApply({ remoteMode: remoteModeOf() })))) this._lateShellNotice();
     } else {
       this._frame({
         type: 'ask-done', text: summary.text, blocks: summary.blocks, usage: summary.usage,

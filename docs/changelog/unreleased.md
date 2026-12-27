@@ -27,6 +27,9 @@ for a CLI you use. The dialog's Check again runs the server check, stays out of 
 clears the notice when the CLI works. Models has a **Check Claude Code** item (each CLI's own name) in a group's ⋯ menu,
 and says **Not found** for a missing CLI. A CLI nobody uses is never warned about.
 
+The Connect dialog reads well at 400px, the notice stays closed when you closed it, and no engine answer shows a configured
+path.
+
 Chips: Models · Runs · Chat
 
 Pull requests (add each number when it opens):

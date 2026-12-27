@@ -1465,3 +1465,19 @@ test('small fixes: the E2B note of a timed-out row, Set up proxy over a tested p
     assert.equal(h.doc.activeElement.dataset.value, 'git', 'the focus stays on the card pressed');
   } finally { h.close(); }
 });
+
+test('Check again clears the notice of each engine with no CLI finding, also when the assistant closes mid-check', async () => {
+  const harnesses = row('harnesses', 'warn', { facts: { engines: [{ name: 'claude', ready: true }, { name: 'codex', finding: { engine: 'codex', state: 'missing', reason: 'not-found' } }] } });
+  for (const closeFirst of [false, true]) {
+    const again = deferred();
+    const cleared = [];
+    const h = await open({ entry: 'first', detect: null, deps: { clearCliNotice: (e) => cleared.push(e) },
+      routes: { '/api/setup/detect?recheck=1': () => again.promise } });
+    try {
+      lookCard(h, 'detect').button.click(); await settle();
+      if (closeFirst) h.handle.close();
+      again.resolve(reply({ checks: [row('claude', 'ok'), harnesses] })); await settle();
+      assert.deepEqual(cleared, ['claude'], closeFirst ? 'closed mid-check' : 'open');
+    } finally { h.window.close(); }
+  }
+});

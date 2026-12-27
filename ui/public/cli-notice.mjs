@@ -20,7 +20,7 @@ export function cliNoticeFor(rows, { runEngine = 'claude', chatEngine = 'claude'
 }
 
 export function paintCliNotice(rows, { storage, notify = defaultNotify, runEngine, chatEngine } = {}) {
-  if (painted) return;
+  if (painted || !Array.isArray(rows)) return;
   painted = true;
   if (!worstFinding(inUseRows(rows), { runEngine, chatEngine })) { dropClosed(storage); return; }
   const n = cliNoticeFor(rows, { runEngine, chatEngine, closed: readClosed(storage) });

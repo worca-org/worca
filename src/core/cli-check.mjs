@@ -55,9 +55,25 @@ export function findingFromSpawnError(engine, err, { env = process.env, cwd } = 
   return null;
 }
 
-const plainDetail = (text) => {
+const PATH_TOKEN = /(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|(?<![\w:/.@-])[\\/])(?:[\w.~@-]+[\\/])+([\w.@-]*)/g;
+
+export function withoutConfiguredPaths(text, env = process.env) {
+  if (text == null) return null;
+  const values = [];
+  for (const engine of Object.keys(SPECS)) {
+    for (const variable of setVariables(engine, env)) {
+      const value = String(env[variable]).trim();
+      if (/[\\/]/.test(value)) values.push({ value, command: CLI_COMMANDS[engine] || engine });
+    }
+  }
+  let out = String(text);
+  for (const { value, command } of values.sort((a, b) => b.value.length - a.value.length)) out = out.split(value).join(command);
+  return out.replace(PATH_TOKEN, (_m, name) => name || '').replace(/\s+/g, ' ').trim();
+}
+
+const plainDetail = (text, env) => {
   const line = String(text || '').split('\n').map((l) => l.trim()).find(Boolean) || '';
-  return redactAskText(line).replace(/(?:[A-Za-z]:)?[\\/]?(?:[\w.~@-]+[\\/])+([\w.@-]*)/g, (_m, name) => name || '').replace(/\s+/g, ' ').trim().slice(0, DETAIL_MAX);
+  return withoutConfiguredPaths(redactAskText(line), env).slice(0, DETAIL_MAX);
 };
 
 export async function startTest(engine, { env, timeoutMs = 8000, spawnImpl = spawn, platform = process.platform } = {}) {
@@ -87,7 +103,7 @@ export async function startTest(engine, { env, timeoutMs = 8000, spawnImpl = spa
             ? { engine, state: 'cli', reason: 'var-wrong-program', variable: target.variable, fix: 'restart' }
             : { engine, state: 'cli', reason: 'wrong-program', fix: 'restart' });
         } else done(null);
-      } else done({ engine, state: 'cli', reason: 'other', detail: plainDetail(errText || out) });
+      } else done({ engine, state: 'cli', reason: 'other', detail: plainDetail(errText || out, env ?? process.env) });
     });
   });
 }

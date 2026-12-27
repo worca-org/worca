@@ -1509,3 +1509,13 @@ test('saved, live in this tab: a waiting question is case 1, and its plain Answe
   await app.settle(6);
   noErrors();
 });
+
+test('live, page: a paused run\'s shell note appears on the Overview from a state frame, without a reload', async () => {
+  const { ctx, runId, pid, screen } = await live({ status: 'paused', pauseDetail: 'claude exited with code 1' }, { run: { status: 'paused', pauseReason: 'error' } });
+  assert.equal(screen.querySelector('.rov-need-note'), null);
+  const detail = ['claude exited with code 1', '`~/.zshrc` replaces `git` with a function that fails.', 'Fix or rename the function, then Resume.'].join('\n');
+  ctx.dispatch({ type: 'state', runId, id: pid, status: 'paused', pauseDetail: detail });
+  await ctx.settle(8);
+  assert.deepEqual([...screen.querySelectorAll('.rov-need-tx > .rov-need-note .finding-cause code')].map((c) => c.textContent), ['~/.zshrc', 'git']);
+  noErrors();
+});

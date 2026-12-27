@@ -262,7 +262,7 @@ function mistypedCommand(tokens) {
     + `The ${first.replace(/s$/, '')} commands are top-level: worca ${verbs.join(' | ')} (to run a prompt, use --prompt "\u2026")`;
 }
 
-export async function bareRun(argv, { out, c, fail }) {
+export async function bareRun(argv, { out, c, fail, warnCli }) {
   const flags = parseArgs(argv, fail);
   const tagCheck = normaliseTags(flags.tags, { strict: true });
   if (tagCheck.errors.length) fail(`--tag: ${tagCheck.errors[0]}`);
@@ -463,7 +463,7 @@ export async function bareRun(argv, { out, c, fail }) {
         o.on('state', (st) => { if (st && typeof st.id === 'string' && st.id) onPipelineId(st.id); });
         out(c('bold', `orchestrator, project: ${projectDir}`));
         if (flags.mock) out(c('yellow', 'mock mode: no claude will be spawned'));
-        const exit = await attachAndDrive(o, flags, () => o.run(), { out, c, fail });
+        const exit = await attachAndDrive(o, flags, () => o.run(), { out, c, fail, ...(warnCli ? { warnCli } : {}) });
         await o.backgroundChecks?.();
         const st = o.state || {};
         return { code: exit, status: st.status || (exit === 0 ? 'done' : 'error'), pipelineId: st.id || null, reason: st.status === 'paused' ? (st.pauseReason || 'paused') : null, limitEngine: st.status === 'paused' ? (st.limitEngine || null) : null };
@@ -479,7 +479,7 @@ export async function bareRun(argv, { out, c, fail }) {
     out(c('bold', `orchestrator, project: ${projectDir}`));
     if (flags.mock) out(c('yellow', 'mock mode: no claude will be spawned'));
 
-    code = await attachAndDrive(orch, flags, () => orch.run(), { out, c, fail });
+    code = await attachAndDrive(orch, flags, () => orch.run(), { out, c, fail, ...(warnCli ? { warnCli } : {}) });
     await orch.backgroundChecks?.();
   } finally {
     if (planRun) await (await import('node:fs/promises')).rm(planRun.dir, { recursive: true, force: true }).catch(() => {});

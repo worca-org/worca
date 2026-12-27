@@ -1,10 +1,9 @@
 import { listEngines } from './index.mjs';
 import { engineLabel, CHAT_ENGINE_NAMES } from '../../shared/engine-switch.mjs';
 import { noticeLine } from '../../shared/cli-finding.mjs';
-import { cliChecksApply, checkCli, inFlightCheck, cliTarget, usesOf, findingFromSpawnError, enginesInUse } from '../cli-check.mjs';
+import { cliChecksApply, checkCli, inFlightCheck, cliTarget, usesOf, findingFromSpawnError, enginesInUse, withoutConfiguredPaths } from '../cli-check.mjs';
 import { chatEngineNotInstalled } from './chat.mjs';
-import { readShellFile, testShellFile, shellCheckApplies, shellFinding } from '../shell-file-check.mjs';
-import { composeSpawnEnv } from './spawn.mjs';
+import { readShellFile, testShellFile, shellCheckApplies, shellFinding, shellTestEnv } from '../shell-file-check.mjs';
 import { envFlag } from '../model-env.mjs';
 import { cachedReadiness, storeReadiness } from './ready-cache.mjs';
 import { probeClaudeAuth } from '../preflight.mjs';
@@ -38,13 +37,16 @@ export function engineLocks(env = process.env) {
 }
 
 export async function engineReadiness({ force = false, now = Date.now(), mock = envFlag('WORCA_MOCK', 'ORCH_MOCK'), preflights = {},
-  backends = listExecBackends, env = process.env, cliCheck = checkCli, inUse = (name) => enginesInUse().includes(name) } = {}) {
-  const withUse = (rows) => rows.map((r) => (r.finding ? { ...r, inUse: inUse(r.name) } : r));
+  backends = listExecBackends, env = process.env, cliCheck = checkCli, usedEngines = enginesInUse, inUse = null } = {}) {
+  let used = null;
+  const isUsed = inUse || ((name) => (used ??= usedEngines()).includes(name));
+  const withUse = (rows) => rows.map((r) => (r.finding ? { ...r, inUse: isUsed(r.name) } : r));
+  const clean = (reason) => (reason ? withoutConfiguredPaths(reason, env) : reason);
   const hit = force ? null : cachedReadiness(now);
   if (hit) return withUse(hit);
   const list = await Promise.all(listEngines().filter((e) => e.name !== 'mock').map(async (e) => {
     const refusal = brokerEngineRefusal(e.name);
-    if (refusal) return { name: e.name, label: engineLabel(e.name), ready: false, reason: refusal, broker: true };
+    if (refusal) return { name: e.name, label: engineLabel(e.name), ready: false, reason: clean(refusal), broker: true };
     const check = preflights[e.name] || (e.name === 'claude' ? claudeSignIn : e.preflight);
     if (mock || typeof check !== 'function') return { name: e.name, label: engineLabel(e.name), ready: true, reason: null };
     if (cliChecksApply({ env })) {
@@ -52,13 +54,13 @@ export async function engineReadiness({ force = false, now = Date.now(), mock = 
       const finding = await cliCheck(e.name, { force }).catch(() => null);
       if (finding) {
         const reason = noticeLine(finding, { label: engineLabel(e.name), command: cliTarget(e.name).command, surface: 'notice' });
-        return { name: e.name, label: engineLabel(e.name), ready: false, reason, cause: finding.state === 'missing' ? 'missing' : 'cli', finding, command: cliTarget(e.name).command };
+        return { name: e.name, label: engineLabel(e.name), ready: false, reason: clean(reason), cause: finding.state === 'missing' ? 'missing' : 'cli', finding, command: cliTarget(e.name).command };
       }
     }
     let r;
     try { r = await check(e.name === 'claude' ? { force } : {}); } catch (err) { r = { warning: String(err?.message || err) }; }
     const sandbox = sandboxSignIn(e.name, { backends, env });
-    return { name: e.name, label: engineLabel(e.name), ready: !r?.refusal, reason: r?.refusal || r?.warning || null,
+    return { name: e.name, label: engineLabel(e.name), ready: !r?.refusal, reason: clean(r?.refusal || r?.warning || null),
       ...(r?.refusal && r.cause ? { cause: r.cause } : {}), ...(sandbox ? { sandbox } : {}) };
   }));
   storeReadiness(list, now);
@@ -86,7 +88,7 @@ export async function engineSetupStatus(name, { force = false, remoteMode = fals
 export async function engineCheckAgain(name, { shellTest = testShellFile, ...opts } = {}) {
   const status = await engineSetupStatus(name, { ...opts, force: true });
   if (!status || !status.shell) return status;
-  const env = opts.env ?? composeSpawnEnv({}).env;
+  const env = opts.env ?? shellTestEnv();
   const result = await shellTest({ env });
   const shell = result ? { file: result.file, replaces: result.replaces, tested: result.tested, fails: result.fails } : status.shell;
   return { ...status, shell, finding: status.finding ?? shellFinding(result) };

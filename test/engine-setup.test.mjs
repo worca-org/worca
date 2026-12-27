@@ -113,6 +113,18 @@ test('engineSetupStatus: shell only for Claude when it applies; engineCheckAgain
   assert.equal((await engineCheckAgain('claude', { ...base, shellApplies: () => false, shellTest: async () => { throw new Error('ran'); } })).shell, null);
 });
 
+test('engineCheckAgain without an env tests the shell file with the spawn env', async () => {
+  const had = process.env.WORCA_BROKER_SECRET;
+  process.env.WORCA_BROKER_SECRET = 'x';
+  let seen = null;
+  try {
+    await engineCheckAgain('claude', { notInstalled: () => null, readiness: async () => [{ name: 'claude', ready: true, reason: null }],
+      shellRead: () => ({ file: '~/.zshrc', replaces: ['git'], tested: false, fails: [] }), shellApplies: () => true,
+      shellTest: async (o) => { seen = o.env; return null; } });
+  } finally { if (had === undefined) delete process.env.WORCA_BROKER_SECRET; else process.env.WORCA_BROKER_SECRET = had; }
+  assert.ok(seen && !('WORCA_BROKER_SECRET' in seen));
+});
+
 test('a signed-out codex gets the signed-out finding', async () => {
   const readiness = async () => [{ name: 'codex', ready: false, reason: 'not signed in', cause: 'signin' }];
   const status = await engineSetupStatus('codex', { notInstalled: () => null, readiness, env: {}, shellApplies: () => false });
@@ -235,4 +247,23 @@ test('every note that left the Connect dialog is in its docs section', () => {
     const text = section(ENGINE_SETUP[e].docsAnchor);
     for (const f of list) assert.ok(text.includes(f), `${e}: ${f}`);
   }
+});
+
+test('renderEngineSetup moves the focus from Check again to Close when it hides, unless the dialog is hidden', () => {
+  const { document: doc } = new JSDOM('<div id="d"><button id="b"></button><button id="c"></button></div>').window;
+  const check = doc.getElementById('b');
+  const close = doc.getElementById('c');
+  const model = setupDialogModel('claude', ready({ ready: false, finding: finding('var-no-file', { variable: 'X', fix: 'restart' }) }));
+  check.focus();
+  renderEngineSetup(doc, { check, close }, 'claude', model);
+  assert.equal(doc.activeElement, close);
+  check.hidden = false;
+  doc.getElementById('d').classList.add('hidden');
+  check.focus();
+  renderEngineSetup(doc, { check, close }, 'claude', model);
+  assert.notEqual(doc.activeElement, close);
+  check.hidden = false;
+  doc.getElementById('d').classList.remove('hidden');
+  renderEngineSetup(doc, { check, close }, 'claude', model, { checkHadFocus: true });
+  assert.equal(doc.activeElement, close);
 });

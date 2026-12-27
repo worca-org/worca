@@ -6,7 +6,7 @@ import { nightLayers } from '../../../src/core/night/effective.mjs';
 import { getDb } from '../../../src/core/db.mjs';
 import { listNotifications, markAllRead, markRead, resolveNotificationById, resolveNotificationsByIds, unreadCount } from '../../../src/core/notifications.mjs';
 import { onboardingStatus } from '../../../src/core/onboarding.mjs';
-import { assertOnboardingPrefsInput, isSeenOnlyPatch, nightModeHereSince, nightModeHereSinceFor, nightModeSettings, nightModeToggle, nightModeToggleFor, onboardingPrefs, setOnboardingPrefs } from '../../../src/core/settings.mjs';
+import { askEngineSetting, assertOnboardingPrefsInput, isSeenOnlyPatch, nightModeHereSince, nightModeHereSinceFor, nightModeSettings, nightModeToggle, nightModeToggleFor, onboardingPrefs, runEngineSetting, setOnboardingPrefs } from '../../../src/core/settings.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
 import { badRequest, errorResponse } from '../http.mjs';
 
@@ -61,7 +61,7 @@ app.post('/api/notifications/:id/resolve', (req, res) => {
 });
 
 app.get('/api/engines', async (req, res) => {
-  res.json({ engines: await engineReadiness({ force: req.query.recheck === '1' }) });
+  res.json({ engines: await engineReadiness({ force: req.query.recheck === '1' }), runEngine: runEngineSetting() || 'claude', chatEngine: askEngineSetting() || 'claude' });
 });
 app.get('/api/engines/:name/setup', async (req, res) => {
   const status = await engineSetupStatus(req.params.name, { force: req.query.recheck === '1', remoteMode: ctx.REMOTE_MODE });

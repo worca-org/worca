@@ -90,3 +90,20 @@ test('the detail holds the variable name and never a value planted in the row', 
   assert.doesNotMatch(`${hit.title} ${hit.detail}`, /secret/);
   assert.match(hit.detail, /WORCA_CLAUDE_BIN/);
 });
+
+test('a failed fetch keeps a closed notice closed and uses up nothing', async () => {
+  const st = store();
+  const rows = [row('claude', cli())];
+  st.setItem('worca-cc.cliNoticeClosed', 'claude:var-no-file:WORCA_CLAUDE_BIN');
+  const failed = await load();
+  const s1 = spy();
+  failed.paintCliNotice(null, { storage: st, notify: s1.notify });
+  assert.deepEqual(s1.calls, []);
+  assert.equal(st.getItem('worca-cc.cliNoticeClosed'), 'claude:var-no-file:WORCA_CLAUDE_BIN');
+  failed.paintCliNotice(rows, { storage: st, notify: s1.notify });
+  assert.deepEqual(s1.calls, []);
+  const fresh = await load();
+  const s2 = spy();
+  fresh.paintCliNotice(rows, { storage: st, notify: s2.notify });
+  assert.deepEqual(s2.calls, []);
+});

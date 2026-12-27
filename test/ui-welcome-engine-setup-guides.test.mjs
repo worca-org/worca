@@ -2,7 +2,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
-import { usePage } from './helpers/fake-host.mjs';
+import { usePage, held } from './helpers/fake-host.mjs';
 import { createGuides } from '../ui/public/getting-started/guides.mjs';
 import { CLI_NOTICE_KEY } from '../ui/public/cli-notice.mjs';
 
@@ -95,4 +95,38 @@ test('a Check again whose answer has no cli or missing finding drops the closed-
   page.click($('#engine-setup-check'));
   await page.settle();
   assert.equal(page.window.localStorage.getItem(CLI_NOTICE_KEY), null);
+});
+
+test('a Check again that passes after its dialog was closed and reopened on another engine still clears the notice', async () => {
+  const guides = rig();
+  page.window.localStorage.setItem(CLI_NOTICE_KEY, 'claude:not-found:');
+  page.answers['GET /api/engines/claude/setup'] = MISSING;
+  page.answers['GET /api/engines/codex/setup'] = { ...READY, name: 'codex', bin: 'codex' };
+  guides.openEngineSetup('claude');
+  await page.settle();
+  const [answer, release] = held(READY);
+  page.answers['POST /api/engines/claude/setup'] = answer;
+  page.click($('#engine-setup-check'));
+  await page.settle();
+  page.click($('#engine-setup-close'));
+  guides.openEngineSetup('codex');
+  await page.settle();
+  release();
+  await page.settle();
+  assert.equal(page.window.localStorage.getItem(CLI_NOTICE_KEY), null);
+});
+
+test('when Check again goes away while it has focus, Close takes the focus, in a browser that blurs a disabled button too', async () => {
+  const P = page.window.HTMLButtonElement.prototype;
+  const d0 = Object.getOwnPropertyDescriptor(P, 'disabled');
+  Object.defineProperty(P, 'disabled', { configurable: true, get() { return d0.get.call(this); },
+    set(v) { if (v && this.ownerDocument.activeElement === this) this.blur(); d0.set.call(this, v); } });
+  try {
+    const guides = rig();
+    page.answers['GET /api/engines/claude/setup'] = RESTART;
+    guides.openEngineSetup('claude');
+    await page.settle();
+    assert.equal($('#engine-setup-check').hidden, true);
+    assert.equal(page.document.activeElement, $('#engine-setup-close'));
+  } finally { Object.defineProperty(P, 'disabled', d0); }
 });

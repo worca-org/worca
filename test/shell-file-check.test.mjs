@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, existsSync, readdirSync, chmodSync, mkdirSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, existsSync, readdirSync, chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { scanShellText, readShellFile, testShellFile, shellFileFor, shellCheckApplies, shellFinding } from '../src/core/shell-file-check.mjs';
+import { scanShellText, readShellFile, testShellFile, shellFileFor, shellCheckApplies, shellFinding, shellTestEnv } from '../src/core/shell-file-check.mjs';
 import { noticeLine } from '../src/shared/cli-finding.mjs';
 
 const skip = process.platform === 'win32' || !existsSync('/bin/bash');
@@ -72,7 +72,7 @@ test('a function in a sourced file: no finding, no spawn', { skip }, async () =>
 });
 
 test('a slow file is silent within the limit, group and folder gone', { skip }, async () => {
-  const { env, home } = setup('git() { false; }\nsleep 47.31 &\nsleep 47.32\n');
+  const { env, home } = setup("git() { false; }\nsh -c 'echo $$ > \"$HOME/bg.pid\"; exec sleep 47.33' &\nsleep 47.32\n");
   const before = new Set(readdirSync(tmpdir()).filter((n) => n.startsWith('worca-shell-')));
   const t0 = Date.now();
   const r = await testShellFile({ env, timeoutMs: 1500 });
@@ -80,6 +80,12 @@ test('a slow file is silent within the limit, group and folder gone', { skip }, 
   assert.equal(spawnSync('pgrep', ['-f', 'sleep 47.3']).stdout.toString().trim(), '');
   assert.equal(r.tested, false);
   assert.deepEqual(r.fails, []);
+  const pid = Number(readFileSync(join(home, 'bg.pid'), 'utf8'));
+  let alive = true;
+  for (let i = 0; i < 50 && alive; i += 1) {
+    try { process.kill(pid, 0); await new Promise((res) => setTimeout(res, 100)); } catch { alive = false; }
+  }
+  assert.equal(alive, false);
   assert.deepEqual(readdirSync(tmpdir()).filter((n) => n.startsWith('worca-shell-') && !before.has(n)), []);
   rmSync(home, { recursive: true, force: true });
 });
@@ -110,4 +116,19 @@ test('shellCheckApplies is false under agent isolation, mock and shared install'
   assert.equal(shellCheckApplies({ env: {}, agentOf: () => { throw new Error('x'); } }), false);
   assert.equal(shellCheckApplies({ env: { WORCA_MOCK: '1' }, agentOf: () => null }), false);
   assert.equal(shellCheckApplies({ env: { WORCA_IDENTITY_HEADER: 'x' }, agentOf: () => null }), false);
+});
+
+test('shellCheckApplies works out the remote mode from the env when none is passed', () => {
+  const local = { PATH: '/usr/bin' };
+  const remote = { ...local, WORCA_ALLOWED_HOSTS: 'worca.example.com' };
+  assert.equal(shellCheckApplies({ env: local, agentOf: () => null }), true);
+  assert.equal(shellCheckApplies({ env: remote, agentOf: () => null }), false);
+});
+
+test('shellTestEnv is the spawn env: the broker secret is gone', () => {
+  const had = process.env.WORCA_BROKER_SECRET;
+  process.env.WORCA_BROKER_SECRET = 'x';
+  try {
+    assert.ok(!('WORCA_BROKER_SECRET' in shellTestEnv()));
+  } finally { if (had === undefined) delete process.env.WORCA_BROKER_SECRET; else process.env.WORCA_BROKER_SECRET = had; }
 });

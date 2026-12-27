@@ -43,6 +43,27 @@ test('a resumed or stopped run is not touched; no finding is no note', async () 
   assert.equal(orch._noteShellFinding(finding), false);
 });
 
+test('the run check gets the spawn env, not process.env', async () => {
+  const had = process.env.WORCA_BROKER_SECRET;
+  process.env.WORCA_BROKER_SECRET = 'x';
+  let seen = null;
+  try { await pausedRun(async (o) => { seen = o.env; return result; }); } finally { if (had === undefined) delete process.env.WORCA_BROKER_SECRET; else process.env.WORCA_BROKER_SECRET = had; }
+  assert.notEqual(seen, process.env);
+  assert.ok(!('WORCA_BROKER_SECRET' in seen));
+});
+
+test('a step failure inside a sandbox starts no shell check', async () => {
+  const dir = tmpDir('worca-cc-shellnote-');
+  execSync('git init -q && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init', { cwd: dir });
+  let started = 0;
+  const orch = createOrchestrator({ projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true }, shellFileTest: async () => { started++; return result; },
+    runners: { producer: async () => { orch.execEnv = { fatalError: () => null, syncBack: async () => {}, park: async () => {}, resumeRecord: () => ({}), close: async () => {} }; throw new Error('something odd happened'); },
+      verifier: async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' }) } });
+  await orch.run();
+  await orch.backgroundChecks();
+  assert.equal(started, 0);
+});
+
 test('backgroundChecks settles when the test rejects', async () => {
   const { orch, res } = await pausedRun(async () => { throw new Error('boom'); });
   assert.equal(res.status, 'paused');
