@@ -1,7 +1,7 @@
 import { h } from '../dom.mjs';
 import { jsonResult, refusalText } from '../http.mjs';
 import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from '../../../src/shared/workflow-capabilities.mjs';
-import { paintSetupDocsLink, renderEngineSetup, setupDialogModel } from '../engine-setup.mjs';
+import { paintSetupDocsLink, renderEngineSetup, setupDialogModel, withSignInAnswer } from '../engine-setup.mjs';
 import { clearCliNotice } from '../cli-notice.mjs';
 import { engineSetup } from '../../../src/shared/engine-setup.mjs';
 import { notify } from '../feedback.mjs';
@@ -278,8 +278,13 @@ export function createGuides({ host: el, deps }) {
     if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
     let r;
     try {
-      r = await askEngineSetup(engine, { manual });
-      if (r.ok && engine === 'claude') await loadOnboarding();
+      const asked = askEngineSetup(engine, { manual });
+      const onboarding = engine === 'claude' && !manual ? loadOnboarding({ recheck: true }) : null;
+      r = await asked;
+      if (r.ok && engine === 'claude') {
+        await (onboarding || loadOnboarding());
+        if (setupDlg.engine === engine) setupDlg.status = withSignInAnswer(setupDlg.status, gs.status);
+      } else await onboarding;
     } finally {
       if (setupDlg.asking === engine) setupDlg.asking = null;
       if (btn && setupDlg.engine === engine) { btn.disabled = false; btn.textContent = 'Check again'; }

@@ -71,6 +71,16 @@ function checkedLineOf(status, lines, checked) {
   return 'Checked just now: ready.';
 }
 
+export function withSignInAnswer(status, onboarding) {
+  if (!status || !status.installed || status.broker) return status;
+  const f = status.finding;
+  if (f && (f.state === 'cli' || f.state === 'missing')) return status;
+  const auth = onboarding?.claude?.auth;
+  if (auth === 'signed-out') return { ...status, ready: false, finding: { engine: 'claude', state: 'signin', reason: 'signed-out' } };
+  if (auth === 'signed-in' && f?.state === 'signin') return { ...status, ready: true, finding: null, reason: null };
+  return status;
+}
+
 export function setupDialogModel(engine, status, { checked = null } = {}) {
   const setup = engineSetup(engine);
   const label = pickerEngineLabel(engine);

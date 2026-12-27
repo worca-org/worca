@@ -3140,3 +3140,45 @@ test('chat: a Claude turn that ends with no event shows the wrong-program findin
   assert.equal((await answered.run()).status, 'done');
   assert.equal(checks, 0);
 });
+
+const withClaudeBin = async (bin, fn) => {
+  const prev = process.env.WORCA_CLAUDE_BIN;
+  process.env.WORCA_CLAUDE_BIN = bin;
+  try { await fn(); } finally { if (prev === undefined) delete process.env.WORCA_CLAUDE_BIN; else process.env.WORCA_CLAUDE_BIN = prev; }
+};
+
+test('an error repeating the configured path shows the command name in the error line and the notice detail', async () => {
+  const bin = '/opt/secret place/bin/claude';
+  await withClaudeBin(bin, async () => {
+    const s = seed();
+    const { turn, frames } = makeTurn(s, {}, {
+      runClaudeImpl: async () => { throw Object.assign(new Error(`failed at ${bin}\nagain ${bin}`), { errorClass: 'network' }); },
+    });
+    await turn.run();
+    const err = frames.find((f) => f.type === 'ask-error');
+    const notice = getMessage(s.asst.id).blocks.find((b) => b && b.kind === 'notice' && b.errorClass === 'network');
+    for (const text of [err.message, notice.detail]) {
+      assert.ok(!text.includes('secret place'), text);
+      assert.ok(text.includes('claude'), text);
+    }
+    assert.ok(notice.detail.includes('\n'));
+  });
+});
+
+test('a not-ready gate message names the command, not the configured path', async () => {
+  const bin = '/opt/secret place/bin/codex';
+  const prev = process.env.WORCA_CODEX_BIN;
+  process.env.WORCA_CODEX_BIN = bin;
+  try {
+    const s = seed();
+    const { turn, frames } = makeTurn(s, { engine: 'codex', model: 'gpt-5.5' }, {
+      codexLockdown: () => ['--disable', 'shell_tool'], codexAskSupport: async () => ({ refusal: `cannot run ${bin}` }),
+    });
+    await turn.run();
+    const notice = getMessage(s.asst.id).blocks.find((b) => b && b.kind === 'notice' && /isn't ready/.test(b.text));
+    assert.ok(notice, 'the not-ready notice is there');
+    assert.ok(!notice.text.includes('secret place'));
+    assert.ok(notice.text.includes('cannot run codex'));
+    assert.ok(!frames.find((f) => f.type === 'ask-error').message.includes('secret place'));
+  } finally { if (prev === undefined) delete process.env.WORCA_CODEX_BIN; else process.env.WORCA_CODEX_BIN = prev; }
+});

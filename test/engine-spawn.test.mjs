@@ -441,3 +441,9 @@ test('a start error in a remote or sandbox environment gives no CLI finding', as
   assert.equal(startFailure(enoent(), 'x', { remote: true }).cliFinding, undefined);
   assert.equal(startFailure(enoent(), 'x', { env: {} }).errorClass, 'cli');
 });
+
+test('startFailure: ENOEXEC gives a cli error with the not-executable finding', async () => {
+  const out = startFailure(Object.assign(new Error('spawn claude ENOEXEC'), { code: 'ENOEXEC' }), 'x', { env: {} });
+  assert.equal(out.errorClass, 'cli');
+  assert.equal(out.cliFinding.reason, 'not-executable');
+});

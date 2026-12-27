@@ -142,7 +142,7 @@ import { MCP_TOOL_NAME_400_RE, MCP_TOOL_NAME_TOO_LONG } from '../shared/mcp-tool
 import { usageLimitSwitches, engineList, engineReportsCost, engineLabel } from '../shared/engine-switch.mjs';
 import { noticeLine, findingText, findingNote, shellNote, shellNoteOf } from '../shared/cli-finding.mjs';
 import { testShellFile, shellFinding, shellTestEnv } from './shell-file-check.mjs';
-import { cliTarget, addressFinding, checkCli, cliChecksApply } from './cli-check.mjs';
+import { cliTarget, addressFinding, checkCli, cliChecksApply, withCommandNames } from './cli-check.mjs';
 import { splitTurnCost, splitCarried, reconcileTurn, usageTokens } from './session-cost.mjs';
 import { sessionHostEvent, sessionAuditLine } from './session-trace.mjs';
 import { effortOn, connectionLabel } from '../shared/connections.mjs';
@@ -938,6 +938,10 @@ export class RunHarness extends EventEmitter {
     const freeDaily = reason === REASON.USAGE_LIMIT ? freeDailyHint(err, cachedFreeDailyCounts(currentBillTo())) : '';
     const text = detail ?? (reason === REASON.ERROR ? errorDetail(err)
       : reason === REASON.RECOVERABLE ? `${cls || 'recoverable'}: ${line}${hint ? `: ${hint}` : ''}` : (freeDaily || line));
+    const named = err?.message ? { message: withCommandNames(err.message) } : typeof err === 'string' ? { message: withCommandNames(err) } : err;
+    const shownLine = firstLine(named?.message || (named == null ? '' : String(named))) || 'unknown error';
+    const shown = detail != null ? withCommandNames(detail) : (reason === REASON.ERROR ? errorDetail(named)
+      : reason === REASON.RECOVERABLE ? `${cls || 'recoverable'}: ${shownLine}${hint ? `: ${hint}` : ''}` : (freeDaily || shownLine));
     if (cls === 'cli' && err?.message) this._log(where, 'warn', `cli error: ${clipMiddle(err.message, 500)}`, meta);
     if (reason === REASON.ERROR) {
       this._log(where, 'error', `${ctx ? 'execution' : 'run'} failed: ${clipMiddle(err?.message || err, 500)}`,
@@ -946,7 +950,8 @@ export class RunHarness extends EventEmitter {
     if (this.pauseRequested || this.state.status === 'stopped' || this.abort.signal.aborted) return false;
     const conn = reason === REASON.USAGE_LIMIT && ctx && !freeDaily ? this._limitConnection(nc, ctx?.role ?? null) : null;
     const limitEngine = conn?.kind === 'signin' ? this._stepEngine(nc, ctx?.role ?? null) : null;
-    const limitText = conn && conn.kind !== 'signin' && !detail ? `${connectionLabel({ connection: conn })} limit: ${text}` : text;
+    const limitText = conn && conn.kind !== 'signin' && !detail ? `${connectionLabel({ connection: conn })} limit: ${shown}` : shown;
+    const auditLimitText = conn && conn.kind !== 'signin' && !detail ? `${connectionLabel({ connection: conn })} limit: ${text}` : text;
     const resetMs = reason === REASON.USAGE_LIMIT ? limitResetAt(err) : null;
     const recorded = this._setPauseReason(reason, limitText, limitEngine,
       resetMs != null ? new Date(resetMs).toISOString() : null);
@@ -963,7 +968,7 @@ export class RunHarness extends EventEmitter {
     } else if (reason === REASON.USAGE_LIMIT) {
       this._log(where, 'warn', `${describePauseReason(reason)}; pausing for manual resume: ${text}`, meta);
       const others = usageLimitSwitches({ reason, limitEngine }, readyEnginesCached());
-      audit = `Pipeline **paused**: session/usage limit on ${where}: ${limitText}. Resume after the reset${others.length ? `, or continue now on ${engineList(others)}` : ''}, or resume with another model.`;
+      audit = `Pipeline **paused**: session/usage limit on ${where}: ${auditLimitText}. Resume after the reset${others.length ? `, or continue now on ${engineList(others)}` : ''}, or resume with another model.`;
     } else if (reason === REASON.RECOVERABLE) {
       this._log(where, 'warn', `recoverable ${cls || 'error'} error; pausing for manual resume: ${line}${hint ? `: ${hint}` : ''}`,
         { ...meta, ...(err?.stream ? { stream: err.stream } : {}) });

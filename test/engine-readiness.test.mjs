@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { claudeReady } from '../src/core/onboarding.mjs';
-import { withoutConfiguredPaths, checkCli, setCliFinding } from '../src/core/cli-check.mjs';
+import { withoutConfiguredPaths, checkCli, setCliFinding, cliFinding } from '../src/core/cli-check.mjs';
 import { engineReadiness } from '../src/core/engines/readiness.mjs';
-import { readyEnginesCached, resetEngineReadiness } from '../src/core/engines/ready-cache.mjs';
+import { readyEnginesCached, cachedReadiness, resetEngineReadiness } from '../src/core/engines/ready-cache.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 test('a refusal\'s cause rides its row; a warning or a refusal without one adds none', async () => {
   resetEngineReadiness();
@@ -215,8 +216,10 @@ test('a CLI installed after a finding is ready once both caches pass 60 s', asyn
     const before = (await engineReadiness({ preflights: idle, now: t0, mock: false, cliCheck, env, backends: () => [], usedEngines: () => ['codex'] })).find((e) => e.name === 'codex');
     assert.equal(before.ready, false);
     writeFileSync(join(dir, 'codex'), '#!/bin/sh\necho "codex 1.0"\n', { mode: 0o755 });
-    const after = (await engineReadiness({ preflights: idle, now: t0 + 60_000, mock: false, cliCheck, env, backends: () => [], usedEngines: () => ['codex'] })).find((e) => e.name === 'codex');
-    assert.equal(after.ready, true);
+    const read = async () => (await engineReadiness({ preflights: idle, now: t0 + 60_000, mock: false, cliCheck, env, backends: () => [], usedEngines: () => ['codex'] })).find((e) => e.name === 'codex');
+    assert.equal((await read()).ready, false, 'the first read after 60 s shows the old finding at once');
+    await waitFor(async () => !cliFinding('codex'));
+    assert.equal((await read()).ready, true);
   } finally {
     setCliFinding('codex', undefined);
     resetEngineReadiness();
@@ -288,4 +291,20 @@ test('on a shared install (WORCA_ALLOWED_HOSTS outside) no start test runs', asy
   assert.equal(calls, 0);
   assert.equal(status.finding.reason, 'not-found');
   resetEngineReadiness();
+});
+
+test('a background test that finishes during engineReadiness does not leave the stale list cached', async () => {
+  const dir = tmpDir('worca-cc-readiness-race-');
+  const env = { PATH: dir, HOME: dir };
+  const idle = Object.fromEntries(['claude', 'codex', 'copilot', 'cursor', 'gemini', 'goose', 'opencode', 'qwen'].map((n) => [n, async () => ({})]));
+  const slowClaude = async () => { await new Promise((r) => setTimeout(r, 50)); return {}; };
+  try {
+    resetEngineReadiness();
+    await engineReadiness({ preflights: { ...idle, claude: slowClaude }, now: 7_000_000, mock: false, env, backends: () => [], usedEngines: () => ['claude'],
+      cliCheck: async () => { setTimeout(resetEngineReadiness, 10); return null; } });
+    assert.equal(cachedReadiness(7_000_000), null);
+  } finally {
+    resetEngineReadiness();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -55,7 +55,7 @@ import { scheduleDefaults, chatPrefs } from '../settings.mjs';
 import { ASK_ENGINES } from '../model-env.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
 import { chatLine } from '../../shared/cli-finding.mjs';
-import { cliChecksApply, checkAddress, checkCli } from '../cli-check.mjs';
+import { cliChecksApply, checkAddress, checkCli, withCommandNames } from '../cli-check.mjs';
 import { remoteModeOf } from '../remote-access.mjs';
 import { shellCheckApplies, testShellFile, shellFinding, shellTestEnv } from '../shell-file-check.mjs';
 import { ENDED_SET } from '../../shared/run-status.mjs';
@@ -856,12 +856,14 @@ class AskTurn extends EventEmitter {
     const d = this.deps;
     await this._settle();
     await this._mcpClosingNotices(kind, message);
+    message = withCommandNames(message);
+    notInstalled = withCommandNames(notInstalled);
     const clean = (t) => (this._mcpRedact || redactAskText)(String(t));
     for (const b of this.reducer.snapshot().blocks) {
       if (b && b.kind === 'card' && b.state === 'building') this.reducer.updateBlock(b.id, { state: 'failed', error: 'the reply ended before the proposal was ready' });
     }
     if (kind === 'error' && errorClass) {
-      const cli = this.reducer.snapshot().cliErrorText;
+      const cli = withCommandNames(this.reducer.snapshot().cliErrorText);
       const extra = cli && message && !String(message).includes(cli) ? cli : null;
       const joined = [message, extra].filter((s) => s && String(s).trim()).join('\n');
       const unlinked = cliFinding?.reason === 'address' ? joined.replace(URL_TOKEN_RE, 'ANTHROPIC_BASE_URL') : joined;
@@ -1014,7 +1016,7 @@ class AskTurn extends EventEmitter {
       seams: { lockdown: own('Lockdown'), modelPriced: own('ModelPriced'), askSupport: own('AskSupport'), selfTest: own('SelfTest'), preflight: own('Preflight') },
     });
     if (!r) return null;
-    if (r.notReady) this.reducer.addBlock({ kind: 'notice', text: `${c.notReady.prefix}: ${r.message}`, href: c.notReady.docsUrl, hrefLabel: c.notReady.setupLabel, [c.notReady.flag]: true });
+    if (r.notReady) this.reducer.addBlock({ kind: 'notice', text: `${c.notReady.prefix}: ${withCommandNames(r.message)}`, href: c.notReady.docsUrl, hrefLabel: c.notReady.setupLabel, [c.notReady.flag]: true });
     return this._complete({ kind: 'error', message: r.message, ...(r.code ? { code: r.code } : {}) });
   }
 

@@ -6,7 +6,7 @@ import { chatEngineNotInstalled } from './chat.mjs';
 import { readShellFile, testShellFile, shellCheckApplies, shellFinding, shellTestEnv } from '../shell-file-check.mjs';
 import { envFlag } from '../model-env.mjs';
 import { remoteModeOf } from '../remote-access.mjs';
-import { cachedReadiness, storeReadiness } from './ready-cache.mjs';
+import { cachedReadiness, storeReadiness, readinessEpoch } from './ready-cache.mjs';
 import { probeClaudeAuth } from '../preflight.mjs';
 import { configuredClaudeBin, explainUnspawnableCli } from '../cli-resolve.mjs';
 import { CLAUDE_CLI } from './cli-specs.mjs';
@@ -45,6 +45,7 @@ export async function engineReadiness({ force = false, now = Date.now(), mock = 
   const clean = (reason) => (reason ? withoutConfiguredPaths(reason, env) : reason);
   const hit = force ? null : cachedReadiness(now);
   if (hit) return withUse(hit);
+  const epoch = readinessEpoch();
   const list = await Promise.all(listEngines().filter((e) => e.name !== 'mock').map(async (e) => {
     const refusal = brokerEngineRefusal(e.name);
     if (refusal) return { name: e.name, label: engineLabel(e.name), ready: false, reason: clean(refusal), broker: true };
@@ -65,7 +66,7 @@ export async function engineReadiness({ force = false, now = Date.now(), mock = 
     return { name: e.name, label: engineLabel(e.name), ready: !r?.refusal, reason: clean(r?.refusal || r?.warning || null),
       ...(r?.refusal && r.cause ? { cause: r.cause } : {}), ...(sandbox ? { sandbox } : {}) };
   }));
-  storeReadiness(list, now);
+  storeReadiness(list, now, epoch);
   return withUse(list);
 }
 

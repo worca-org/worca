@@ -8,11 +8,11 @@ import { detectDeployment } from './deployment.mjs';
 import { remoteModeOf } from './remote-access.mjs';
 import { isSharedInstall } from './update-eligibility.mjs';
 import { resolveCliCommand, cliReady } from './cli-resolve.mjs';
-import { READINESS_TTL_MS } from './engines/ready-cache.mjs';
+import { READINESS_TTL_MS, resetEngineReadiness } from './engines/ready-cache.mjs';
 import { probeTargetForModel, probeReachable, isDefaultAnthropicBase } from './upstream-probe.mjs';
 import { CLI_COMMANDS } from '../shared/cli-finding.mjs';
 import { composeSpawnEnv } from './engines/spawn.mjs';
-import { killTree } from './graph/script-runner.mjs';
+import { killTree, trackChild } from './graph/script-runner.mjs';
 import { redactAskText } from './ask/redact.mjs';
 import { runEngineSetting, askEngineSetting } from './settings.mjs';
 import { modelUses } from './model-uses.mjs';
@@ -24,9 +24,6 @@ const DETAIL_MAX = 200;
 
 const found = new Map();
 const flights = new Map();
-const live = new Set();
-let boot = null;
-process.on('exit', () => { for (const child of live) killTree(child); });
 
 export function cliChecksApply({ env = process.env, remoteMode = remoteModeOf(env) } = {}) {
   return !isMockEnv(env) && !isSharedInstall({ deployment: detectDeployment(env, { remoteMode }), env });
@@ -84,7 +81,8 @@ const shebangFinding = (engine, err, env) => {
   if (!file) return null;
   const line = firstLine(file);
   if (line === null) return null;
-  const program = line.startsWith('#!') ? interpreterOf(line) : null;
+  if (!line.startsWith('#!')) return { engine, state: 'cli', reason: 'other' };
+  const program = interpreterOf(line);
   if (program === 'node' || program === 'node.exe') return { engine, state: 'cli', reason: 'node-missing', fix: 'restart' };
   return { engine, state: 'cli', reason: 'other', detail: 'the program its first line names is missing' };
 };
@@ -99,7 +97,8 @@ export function findingFromSpawnError(engine, err, { env = process.env, cwd } = 
     if (!variable) return { engine, state: 'missing', reason: 'not-found' };
     return { engine, state: 'cli', reason: hasPathPart(bin) ? 'var-no-file' : 'var-not-on-path', variable, fix: 'restart' };
   }
-  if (code === 'EACCES' || code === 'EISDIR' || code === 'EINVAL') return { engine, state: 'cli', reason: 'not-executable' };
+  if (code === 'EACCES' || code === 'EISDIR' || code === 'EINVAL' || code === 'ENOEXEC') return { engine, state: 'cli', reason: 'not-executable' };
+  if (code && !(cwd && !enterable(cwd))) return { engine, state: 'cli', reason: 'other' };
   return null;
 }
 
@@ -112,7 +111,7 @@ const HOST_PORT_TOKEN = /\b(?:localhost|(?:[a-z0-9-]+\.)+[a-z]{2,}):\d+\b/gi;
 const IPV4_TOKEN = /\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g;
 const QUOTED_PATH = /(['"`])(?=[^'"`\n]*[\\/])[^'"`\n]*\1/g;
 
-export function withoutConfiguredPaths(text, env = process.env, { dropPaths = false } = {}) {
+export function withCommandNames(text, env = process.env) {
   if (text == null) return null;
   const values = [];
   for (const engine of Object.keys(SPECS)) {
@@ -123,6 +122,12 @@ export function withoutConfiguredPaths(text, env = process.env, { dropPaths = fa
   }
   let out = String(text);
   for (const { value, command } of values.sort((a, b) => b.value.length - a.value.length)) out = out.split(value).join(command);
+  return out;
+}
+
+export function withoutConfiguredPaths(text, env = process.env, { dropPaths = false } = {}) {
+  if (text == null) return null;
+  let out = withCommandNames(text, env);
   out = dropPaths ? out.replace(PATH_TOKEN_WHOLE, '').replace(RELATIVE_PATH_TOKEN, '') : out.replace(PATH_TOKEN, (_m, name) => name || '');
   return out.replace(/\s+/g, ' ').trim();
 }
@@ -154,17 +159,18 @@ export async function startTest(engine, { env, timeoutMs = 8000, spawnImpl = spa
     let out = '';
     let errText = '';
     let settled = false;
-    const done = (v) => { if (settled) return; settled = true; clearTimeout(timer); live.delete(child); resolve(v); };
+    let release = () => {};
+    const done = (v) => { if (settled) return; settled = true; clearTimeout(timer); release(); resolve(v); };
     const timer = setTimeout(() => { killTree(child); done(null); }, timeoutMs);
     try {
       child = spawnImpl(file, args, { env: runEnv, detached: platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     } catch (err) { done(findingFromSpawnError(engine, err, { env: runEnv })); return; }
-    live.add(child);
+    release = trackChild(child, platform);
     child.stdout?.on('data', (d) => { if (out.length < 4000) out += d; });
     child.stderr?.on('data', (d) => { if (errText.length < 4000) errText += d; });
     child.on('error', (err) => done(findingFromSpawnError(engine, err, { env: runEnv })));
     child.on('close', (code) => {
-      if (code === 127 && /env: '?node'?: No such file/.test(errText)) {
+      if (code === 127 && /env: ['\u2018]?node['\u2019]?: No such file/.test(errText)) {
         done({ engine, state: 'cli', reason: 'node-missing', fix: 'restart' });
       } else if (code === 0) {
         if (engine === 'claude' && !/Claude Code/i.test(`${out}\n${errText}`)) {
@@ -183,7 +189,17 @@ export async function startTest(engine, { env, timeoutMs = 8000, spawnImpl = spa
 export function checkCli(engine, { force = false, env, now = Date.now(), ...rest } = {}) {
   const hit = found.get(engine);
   if (flights.has(engine)) return !force && hit ? Promise.resolve(hit.finding) : flights.get(engine);
-  if (!force && hit && now - hit.at < READINESS_TTL_MS) return Promise.resolve(hit.finding);
+  if (!force && hit) {
+    if (now - hit.at >= READINESS_TTL_MS) {
+      const bg = startTest(engine, { env, ...rest }).then((f) => {
+        if (JSON.stringify(f) !== JSON.stringify(hit.finding)) resetEngineReadiness();
+        setCliFinding(engine, f, now);
+        return f;
+      }).catch(() => hit.finding).finally(() => flights.delete(engine));
+      flights.set(engine, bg);
+    }
+    return Promise.resolve(hit.finding);
+  }
   const p = startTest(engine, { env, ...rest }).then((f) => { setCliFinding(engine, f, now); return f; }).finally(() => flights.delete(engine));
   flights.set(engine, p);
   return p;
@@ -223,6 +239,5 @@ export function cliWarnings(results) {
 export const cliFinding = (engine) => found.get(engine)?.finding ?? null;
 export const cliFindings = () => [...found].filter(([, e]) => e.finding).map(([engine, e]) => ({ engine, finding: e.finding }));
 export const setCliFinding = (engine, finding, at = Date.now()) => { if (finding === undefined) found.delete(engine); else found.set(engine, { finding, at }); };
-export const inFlightCheck = () => boot;
-export const startBootCheck = (env) => { boot = checkClisInUse({ env }).finally(() => { boot = null; }); return boot; };
+export const startBootCheck = (env) => checkClisInUse({ env });
 

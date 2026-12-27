@@ -807,3 +807,27 @@ test('an unclassified step failure starts one shell check, the run does not wait
   assert.equal((await run(LIMIT_ERR())).started, 0, 'a usage limit');
   assert.equal((await run(new Error('something odd happened'), { claude: { mock: true, engine: 'codex' } })).started, 0, 'a non-Claude step');
 });
+
+test('a paused run\'s detail names the command, the log keeps the configured path', async () => {
+  const bin = '/opt/secret place/bin/claude';
+  const prev = process.env.WORCA_CLAUDE_BIN;
+  process.env.WORCA_CLAUDE_BIN = bin;
+  try {
+    const long = `${'x'.repeat(380)}${bin}\n${bin} ${'y'.repeat(300)}`;
+    for (const message of [`failed at ${bin}\nagain ${bin}`, long]) {
+      const logs = [];
+      const orch = createOrchestrator({
+        projectDir: gitDir(), prompt: 'demo', auto: true, claude: { mock: true },
+        runners: { producer: async () => { throw new Error(message); }, verifier: okVerifier },
+      });
+      orch.on('log', (l) => logs.push(l));
+      const res = await orch.run();
+      assert.equal(res.status, 'paused');
+      assert.ok(!res.detail.includes('secret place') && !res.detail.includes('/opt/'), res.detail);
+      if (message !== long) assert.ok(res.detail.includes('claude'));
+      const saved = readPipelineForResume(orch.state.id)?.resumePoint?.pauseDetail;
+      if (saved) assert.ok(!saved.includes('secret place'));
+      assert.ok(logs.some((l) => /failed:/.test(l.text) && (message === long || l.text.includes('secret place'))));
+    }
+  } finally { if (prev === undefined) delete process.env.WORCA_CLAUDE_BIN; else process.env.WORCA_CLAUDE_BIN = prev; }
+});

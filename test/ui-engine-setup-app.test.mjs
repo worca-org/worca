@@ -123,7 +123,7 @@ test('OpenAI Codex: asked on open with a GET, Check again is a POST, a line ever
   assert.equal(doc.getElementById('engine-setup-check').disabled, false);
 });
 
-test('a failed check says so; Claude\'s dialog reads its own setup route and never /api/onboarding?recheck=1', async () => {
+test('a failed check says so; Claude\'s dialog reads its own setup route and asks /api/onboarding?recheck=1 on open', async () => {
   answers.setup = {};
   const { doc, calls } = app;
   await openRow(doc, 'goose');
@@ -140,6 +140,6 @@ test('a failed check says so; Claude\'s dialog reads its own setup route and nev
   assert.deepEqual([docs.getAttribute('href'), docs.getAttribute('aria-label')],
     ['https://github.com/worca-org/worca/blob/dev/docs/models.md#claude-code', 'Claude Code setup in the docs']);
   assert.ok(calls.includes('GET /api/engines/claude/setup'));
-  assert.ok(!calls.some((u) => u.includes('recheck=1')));
+  assert.ok(calls.some((u) => u.includes('recheck=1')), 'opening Claude asks a fresh sign-in state');
   assert.equal(doc.querySelector('#engine-setup-status .ob-setup-checked'), null, 'no line left over from Goose');
 });

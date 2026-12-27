@@ -131,7 +131,7 @@ function noteResolved(r) {
   console.warn('[worca] ' + r.note);
 }
 
-const UNSTARTABLE_RE = /ENOENT|EINVAL|EACCES|EISDIR/;
+const UNSTARTABLE_RE = /ENOENT|EINVAL|EACCES|EISDIR|ENOEXEC/;
 
 export function startFailure(err, prefix, { engine = 'claude', cwd, env, remote = false } = {}) {
   const out = new Error(`${prefix}: ${err.message}`);

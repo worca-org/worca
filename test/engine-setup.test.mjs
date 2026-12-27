@@ -7,7 +7,7 @@ import { CHAT_ENGINE_NAMES } from '../src/shared/engine-switch.mjs';
 import { ENGINE_CLIS } from '../src/core/engines/cli-specs.mjs';
 import { chatDescriptor } from '../src/core/engines/chat.mjs';
 import { engineSetupStatus, engineCheckAgain } from '../src/core/engines/readiness.mjs';
-import { inlineParts, renderEngineSetup, paintSetupDocsLink, setupDialogModel } from '../ui/public/engine-setup.mjs';
+import { inlineParts, renderEngineSetup, paintSetupDocsLink, setupDialogModel, withSignInAnswer } from '../ui/public/engine-setup.mjs';
 import { findingText } from '../src/shared/cli-finding.mjs';
 import { pickerEngineLabel } from '../ui/public/ask-engine.mjs';
 
@@ -266,4 +266,23 @@ test('renderEngineSetup moves the focus from Check again to Close when it hides,
   doc.getElementById('d').classList.remove('hidden');
   renderEngineSetup(doc, { check, close }, 'claude', model, { checkHadFocus: true });
   assert.equal(doc.activeElement, close);
+});
+
+test('withSignInAnswer: signed-out makes a Sign in finding, signed-in clears one; a cli finding, a missing CLI, a lock and unknown auth stay; the input is not changed', () => {
+  const ready = { name: 'claude', installed: true, ready: true, reason: null, finding: null };
+  const out = { claude: { auth: 'signed-out' } };
+  const inn = { claude: { auth: 'signed-in' } };
+  const frozen = Object.freeze({ ...ready });
+  const signedOut = withSignInAnswer(frozen, out);
+  assert.deepEqual([signedOut.ready, signedOut.finding], [false, { engine: 'claude', state: 'signin', reason: 'signed-out' }]);
+  assert.equal(setupDialogModel('claude', signedOut).word, 'Not signed in');
+  const cleared = withSignInAnswer(signedOut, inn);
+  assert.deepEqual([cleared.ready, cleared.finding, cleared.reason], [true, null, null]);
+  for (const status of [
+    { ...ready, ready: false, finding: { engine: 'claude', state: 'cli', reason: 'other' } },
+    { ...ready, installed: false, finding: { engine: 'claude', state: 'missing', reason: 'not-found' } },
+    { ...ready, ready: false, broker: true },
+  ]) assert.equal(withSignInAnswer(status, out), status);
+  for (const o of [{ claude: { auth: null } }, { claude: { auth: 'unknown' } }, null, undefined]) assert.equal(withSignInAnswer(ready, o), ready);
+  assert.equal(withSignInAnswer(null, out), null);
 });

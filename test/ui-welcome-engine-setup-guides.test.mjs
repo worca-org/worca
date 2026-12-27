@@ -30,13 +30,30 @@ function rig({ hints = new Map() } = {}) {
 }
 const asked = (prefix) => page.calls.filter((c) => c.url.startsWith(prefix)).map((c) => `${c.method} ${c.url}`);
 
-test('open is a GET without recheck and never touches /api/onboarding?recheck=1', async () => {
+test('opening asks GET /api/engines/claude/setup and GET /api/onboarding?recheck=1, never the POST', async () => {
   const guides = rig();
   page.answers['GET /api/engines/claude/setup'] = READY;
   guides.openEngineSetup('claude');
   await page.settle();
   assert.deepEqual(asked('/api/engines'), ['GET /api/engines/claude/setup']);
-  assert.ok(!page.calls.some((c) => c.url.includes('recheck')));
+  assert.ok(asked('/api/onboarding').includes('GET /api/onboarding?recheck=1'));
+});
+
+test('the state word follows the fresh onboarding answer: setup says Ready, onboarding says signed-out', async () => {
+  const guides = rig();
+  page.answers['GET /api/engines/claude/setup'] = READY;
+  page.answers['GET /api/onboarding'] = { ...STATUS, claude: { auth: 'signed-out', bin: 'claude' } };
+  guides.openEngineSetup('claude');
+  await page.settle();
+  assert.equal($('#engine-setup-state').textContent, 'Not signed in');
+});
+
+test('the state word follows the fresh onboarding answer: setup says Sign in, onboarding says signed-in', async () => {
+  const guides = rig();
+  page.answers['GET /api/engines/claude/setup'] = { ...READY, ready: false, finding: { engine: 'claude', state: 'signin', reason: 'signed-out' } };
+  guides.openEngineSetup('claude');
+  await page.settle();
+  assert.equal($('#engine-setup-state').textContent, 'Ready');
 });
 
 test('opening the dialog refreshes the onboarding state: a Sign in hint elsewhere goes away without Check again', async () => {
@@ -47,9 +64,8 @@ test('opening the dialog refreshes the onboarding state: a Sign in hint elsewher
   guides.openEngineSetup('claude');
   await page.settle();
   assert.equal(asked('/api/onboarding').length, before + 1);
-  assert.ok(asked('/api/onboarding').every((c) => c === 'GET /api/onboarding'));
+  assert.deepEqual(asked('/api/onboarding').slice(before), ['GET /api/onboarding?recheck=1']);
   assert.ok(restored > 0);
-  assert.ok(!page.calls.some((c) => c.url.includes('recheck')));
 });
 
 test('the head holds the mark, the name and the state word; Docs, Close and Check again are in the foot, in that order', async () => {
@@ -78,7 +94,7 @@ test('Check again is a POST, then Getting started reads a plain GET; a 403 says 
   await page.settle();
   assert.deepEqual(asked('/api/engines'), ['GET /api/engines/claude/setup', 'POST /api/engines/claude/setup']);
   assert.ok(asked('/api/onboarding').includes('GET /api/onboarding'));
-  assert.ok(!page.calls.some((c) => c.url.includes('recheck')));
+  assert.equal(asked('/api/onboarding').filter((c) => c.includes('recheck')).length, 1, 'only the open asked for a recheck');
   page.answers['POST /api/engines/claude/setup'] = { status: 403, body: { error: 'An agent cannot run Check again.', code: 'ENGINE_CHECK_AGENT_BLOCKED' } };
   page.click($('#engine-setup-check'));
   await page.settle();
