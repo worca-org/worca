@@ -6,6 +6,7 @@ import { ENDED_SET } from '../../src/shared/run-status.mjs';
 import { plural, stopAfter } from '../../src/shared/text.mjs';
 import { awayAnswersSummary } from '../../src/shared/away-mode/labels.mjs';
 import { reviewerStopSentence as reviewerStop } from '../../src/shared/reviewer-stop-words.mjs';
+import { pauseNoteOf } from '../../src/shared/cli-finding.mjs';
 import { prWatchWaiting, prWatchReasonText } from './chat/pr-watch-words.mjs';
 
 export const NEED_ORDER = Object.freeze(['question', 'kept', 'cost', 'usage-limit', 'error-pause', 'paused', 'failed', 'stopped',
@@ -164,7 +165,10 @@ export function runNeeds(input) {
   if (obj(x.kept)) out.push(kept(x));
   if (parked && reason.startsWith('cost_')) out.push(cost(x, pause));
   if (parked && reason === 'usage_limit') out.push(need('usage-limit', 'warn', str(pause.line), { custom: 'limit' }));
-  if (parked && (reason === 'error' || reason === 'recoverable')) out.push(need('error-pause', 'alert', str(pause.line)));
+  if (parked && (reason === 'error' || reason === 'recoverable')) {
+    const note = pauseNoteOf(str(pause.detail));
+    out.push(need('error-pause', 'alert', str(pause.line), note ? { note: { cause: note.cause, fix: note.fix } } : {}));
+  }
   if (parked && str(pause.line)) out.push(need('paused', 'pause', str(pause.line)));
   if (status === 'error') {
     out.push(need('failed', 'alert', `${end.step ? `${str(end.step)} failed.` : 'The run failed.'}${finishedAt(end)}`, { actions: [openLogs(x)] }));

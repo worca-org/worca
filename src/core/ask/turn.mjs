@@ -54,8 +54,8 @@ import { effectiveTimeZone } from './schedule-spec.mjs';
 import { scheduleDefaults, chatPrefs } from '../settings.mjs';
 import { ASK_ENGINES } from '../model-env.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
-import { noticeLine } from '../../shared/cli-finding.mjs';
-import { cliTarget, cliChecksApply, checkAddress } from '../cli-check.mjs';
+import { chatLine } from '../../shared/cli-finding.mjs';
+import { cliChecksApply, checkAddress } from '../cli-check.mjs';
 import { shellCheckApplies, testShellFile, shellFinding } from '../shell-file-check.mjs';
 import { ENDED_SET } from '../../shared/run-status.mjs';
 import { revalidateWorkflowProposal } from './workflow-deps.mjs';
@@ -823,7 +823,7 @@ class AskTurn extends EventEmitter {
         if (!finding) return;
         const stored = d.store.getMessage(id);
         if (!stored) return;
-        const text = noticeLine(finding, { label: engineLabel('claude'), command: cliTarget('claude').command, surface: 'notice' });
+        const text = chatLine(finding);
         const message = d.store.setMessageBlocks(id, [...(Array.isArray(stored.blocks) ? stored.blocks : []), { kind: 'notice', text, finding }]);
         if (message) d.onOutOfTurn({ type: 'ask-message', message });
       })
@@ -867,8 +867,8 @@ class AskTurn extends EventEmitter {
       const setup = cliFinding ? (cliFinding.state === 'missing' || cliFinding.state === 'signin') : !!notInstalled;
       this.reducer.addBlock({
         kind: 'notice',
-        text: cliFinding ? noticeLine(cliFinding, { label: engineLabel(cliFinding.engine), command: cliTarget(cliFinding.engine).command, surface: 'notice' }) : notInstalled || humanErrorText(errorClass),
-        ...(setup && (cliFinding || notInstalled) ? { claudeSetup: true } : {}),
+        text: cliFinding ? chatLine(cliFinding) : notInstalled || humanErrorText(errorClass),
+        ...(setup && (cliFinding || notInstalled) ? { claudeSetup: true, setupEngine: cliFinding?.engine || this.engine } : {}),
         errorClass,
         detail: detail ? clean(detail).slice(-ERROR_DETAIL_MAX) : null,
       });

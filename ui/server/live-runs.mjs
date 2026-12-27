@@ -1,4 +1,5 @@
 import { prTargetsOfRun } from '../../src/core/runs/run-history.mjs';
+import { pauseDetailLine } from '../../src/shared/cli-finding.mjs';
 import { findPipelineRowById } from '../../src/core/runs/run-rows.mjs';
 import { onDiffCommentsChanged } from '../../src/core/diff-comments.mjs';
 import { redactAskText } from '../../src/core/ask/redact.mjs';
@@ -239,7 +240,7 @@ function wireRun(entry) {
             status: name === 'error' ? 'error' : ((payload && payload.status) || 'done'),
             pipelineId: entry.pipelineId || null,
             reason: (payload && payload.reason) || null,
-            detail: (payload && (payload.detail || payload.message)) || null,
+            detail: (payload && pauseDetailLine(payload.detail || payload.message || '')) || null,
             limitEngine: (payload && payload.limitEngine) || null,
           });
           ctx.emitChanged('schedules-changed', 'outcome');

@@ -1,4 +1,5 @@
 import { decideQuestion, gateRule, workflowRule, recoveryRule, planRule } from './strategies.mjs';
+import { findingTextFor } from '../../shared/cli-finding.mjs';
 import { recoveryDelayMs } from '../recovery-backoff.mjs';
 import { RECOVERY_MAX_AUTO_ATTEMPTS } from '../failure-policy.mjs';
 import { nightNeverDecides } from './config.mjs';
@@ -61,7 +62,7 @@ export async function decideAsk(q, env) {
       const r = retryOffered ? recoveryRule({ attempts, max: RECOVERY_MAX_AUTO_ATTEMPTS }) : { decision: 'pause', flagged: false };
       if (r.decision === 'retry' && env.sleep) await env.sleep(recoveryDelayMs({ cls, attempt: attempts + 1 }));
       return { payload: { decision: r.decision }, record: { choice: r.decision, strategy: 'rule', confidence: null, flagged: r.flagged,
-        rationale: !retryOffered ? 'retrying cannot help here; the run pauses' : r.decision === 'retry' ? `retry ${attempts + 1} of ${RECOVERY_MAX_AUTO_ATTEMPTS} after a pause` : `the step failed ${attempts + 1} times; worca does not retry further while you are away`, reversible: true, meta: { cls } } };
+        rationale: !retryOffered ? (q.recovery?.finding ? `retrying cannot help here: ${findingTextFor(q.recovery.finding).fix.replace(/`/g, '')}` : 'retrying cannot help here; the run pauses') : r.decision === 'retry' ? `retry ${attempts + 1} of ${RECOVERY_MAX_AUTO_ATTEMPTS} after a pause` : `the step failed ${attempts + 1} times; worca does not retry further while you are away`, reversible: true, meta: { cls } } };
     }
     case 'plan': {
       const r = planRule(q);

@@ -654,6 +654,7 @@ Tags are one thing on the surface: a key with a value (`client:acme`) or a free 
 in `ui/public/icons.mjs`, the same glyph as Settings › Tags and the top search's tag rows). The parts live in
 `ui/public/tag-line.mjs`, `ui/public/tag-picker.mjs` and `src/shared/tag-groups.mjs`; the tests are `test/ui-tag-line.test.mjs`
 and `test/ui-tag-picker.test.mjs`.
+A CLI finding reads as a grey cause over a bold fix (13px, `--ink-2` / `--ink` 600, names in the code chip), one rule set `.finding-text` in `ask-forms.css`, on the recovery card and under a paused run's need, the same look as the Connect dialog.
 
 - **The tag line** sits directly under the run's state line on both run pages. With nothing on it,
   the quiet button reads "Add tags". With tags the button is the icon alone ("Edit tags"), followed by the key-cap chips (Settings

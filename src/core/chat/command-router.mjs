@@ -1,4 +1,4 @@
-import { findingText } from '../../shared/cli-finding.mjs';
+import { findingText, pauseDetailLine } from '../../shared/cli-finding.mjs';
 import { parseCommand, MENTION_TOKEN } from './parser.mjs';
 import { DIRECTIONS_CLOSED, DIRECTION_MAX_CHARS } from '../directions.mjs';
 import { BOOKEND_EXECUTION_IDS } from '../../shared/graph/constants.mjs';
@@ -226,7 +226,7 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
         return reply([runLine({ ...r, runId: r.id }),
           ...(fmtRunCost(r.runEngine, r.totalCostUsd, r.runEngines) ? [`   **Cost:** ${fmtRunCost(r.runEngine, r.totalCostUsd, r.runEngines)}`] : []),
           ...(r.pauseReason ? [`   **Pause reason:** ${describePauseReason(r.pauseReason) || r.pauseReason}`] : []),
-          ...(r.pauseDetail ? [`   **${pauseConsequences(r.pauseReason).severity === 'error' ? 'Error' : 'Cause'}:** ${redactAskText(r.pauseDetail)}`] : []),
+          ...(r.pauseDetail ? [`   **${pauseConsequences(r.pauseReason).severity === 'error' ? 'Error' : 'Cause'}:** ${redactAskText(pauseDetailLine(r.pauseDetail))}`] : []),
         ].join('\n'));
       }
       const r = t.run;

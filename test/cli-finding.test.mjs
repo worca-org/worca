@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   FINDING_STATES, SHELL_COMMANDS, findingText, noticeLine, shellNote, shellNoteOf, findingSignature, worstFinding,
+  CLI_COMMANDS, findingTextFor, recoveryText, findingNote, pauseNoteOf, pauseDetailLine, chatLine,
 } from '../src/shared/cli-finding.mjs';
 
 const OPTS = { label: 'Claude Code', command: 'claude' };
@@ -127,4 +128,76 @@ test('findingSignature and worstFinding', () => {
   const two = [rows[1], { name: 'qwen', finding: { engine: 'qwen', state: 'cli', reason: 'other' } }];
   assert.equal(worstFinding(two, { runEngine: 'qwen' }).name, 'qwen');
   assert.equal(worstFinding(two, { chatEngine: 'qwen', runEngine: 'x' }).name, 'qwen');
+});
+
+const VAR_NO_FILE = f('var-no-file', { variable: 'WORCA_CLAUDE_BIN', fix: 'restart' });
+const ADDRESS = { engine: 'claude', state: 'network', reason: 'address', variable: 'ANTHROPIC_BASE_URL' };
+
+test('findingTextFor names the engine and its command', () => {
+  const t = findingTextFor({ engine: 'gemini', state: 'cli', reason: 'not-executable' });
+  assert.match(t.title, /^Antigravity/);
+  assert.match(t.cause, /`agy`/);
+  assert.equal(Object.isFrozen(CLI_COMMANDS), true);
+  assert.equal(findingTextFor(null).word, 'Ready');
+});
+
+test('recoveryText: address while waiting, with and without a file, and every other case', () => {
+  const waiting = recoveryText(ADDRESS, { waiting: true });
+  assert.equal(waiting.fix, 'Check your VPN. Worca retries by itself when it answers.');
+  assert.equal(waiting.hint, 'Wrong address? Pause, correct it, then restart Worca.');
+  const file = recoveryText({ ...ADDRESS, file: '~/.claude/settings.json' }, { waiting: true });
+  assert.equal(file.hint, 'Wrong address? Correct it in `~/.claude/settings.json`, then Retry.');
+  const off = recoveryText(ADDRESS);
+  assert.equal(off.fix, findingText(ADDRESS, OPTS).fix);
+  assert.equal(off.hint, '');
+  assert.equal(recoveryText(VAR_NO_FILE).fix, 'Correct the path, then restart Worca.');
+});
+
+test('pauseNoteOf round-trips findingNote for every reason', () => {
+  const all = [
+    { engine: 'claude', state: 'missing', reason: 'not-found' },
+    VAR_NO_FILE,
+    f('var-not-on-path', { variable: 'WORCA_CLAUDE_BIN' }),
+    f('var-wrong-program', { variable: 'WORCA_CLAUDE_BIN' }),
+    f('wrong-program'), f('not-executable'), f('node-missing'), f('other', { detail: 'boom' }),
+    ADDRESS, { ...ADDRESS, file: '~/.claude/settings.json' },
+    { engine: 'claude', state: 'signin', reason: 'signed-out' },
+  ];
+  for (const finding of all) {
+    const note = pauseNoteOf(findingNote(finding));
+    const t = findingTextFor(finding);
+    assert.ok(note, finding.reason);
+    assert.equal(note.before, t.title);
+    assert.equal(note.cause, t.cause);
+    assert.equal(note.fix, t.fix);
+  }
+});
+
+test('pauseNoteOf reads part 2 shell notes and refuses anything Worca did not write', () => {
+  const sf = { engine: 'claude', state: 'shell', reason: 'shell-file', file: '~/.zshrc', command: 'git' };
+  const parts = pauseNoteOf('x\n' + shellNote(sf));
+  assert.equal(parts.before, 'x');
+  assert.match(parts.cause, /replaces `git`/);
+  assert.equal(pauseNoteOf('claude exited with code 1'), null);
+  assert.equal(pauseNoteOf('Error: a\n  at b (c.js:1)\n  at d (e.js:2)'), null);
+  assert.equal(pauseNoteOf("Docker can't run\nPermission denied."), null);
+  assert.equal(pauseNoteOf("Claude Code can't run\nsomething"), null);
+  assert.equal(pauseNoteOf(null), null);
+});
+
+test('pauseDetailLine is one plain line for a note and the text itself otherwise', () => {
+  const line = pauseDetailLine(findingNote(VAR_NO_FILE));
+  assert.equal(line, "Claude Code can't run. WORCA_CLAUDE_BIN leads to a file that doesn't exist. Correct the path, then restart Worca.");
+  const sf = { engine: 'claude', state: 'shell', reason: 'shell-file', file: '~/.zshrc', command: 'git' };
+  assert.equal(pauseDetailLine('claude exited with code 1\n' + shellNote(sf)),
+    'claude exited with code 1. ~/.zshrc replaces git with a function that fails. Fix or rename the function, then Resume.');
+  assert.equal(pauseDetailLine('claude exited with code 1'), 'claude exited with code 1');
+  assert.equal(pauseDetailLine(undefined), '');
+});
+
+test('chatLine is plain: no colon after the title, no backtick', () => {
+  const line = chatLine(VAR_NO_FILE);
+  assert.equal(line, "Claude Code can't run. WORCA_CLAUDE_BIN leads to a file that doesn't exist. Correct the path, then restart Worca.");
+  assert.equal(chatLine({ engine: 'claude', state: 'missing', reason: 'not-found' }),
+    "Claude Code wasn't found. claude isn't on the PATH Worca started with. Install it, or start Worca from a terminal where claude works.");
 });

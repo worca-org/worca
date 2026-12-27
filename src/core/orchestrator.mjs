@@ -70,9 +70,8 @@ import { forgetMissingArtifacts, indexedNamesUnder, forgetOtherKinds } from './r
 import { readAskFile } from './protocol.mjs';
 import { prepareFormWithRepair, formAnswerValidator, splitSecretAnswers } from './ask-forms.mjs';
 import { classifyError } from './recoverable-error.mjs';
-import { cliChecksApply, checkCli } from './cli-check.mjs';
 import { shellCheckApplies } from './shell-file-check.mjs';
-import { noticeLine } from '../shared/cli-finding.mjs';
+import { findingNote } from '../shared/cli-finding.mjs';
 import { withRecoveryRetry, RETRYABLE_CLASSES, HELPER_RETRY_ATTEMPTS } from './recovery-backoff.mjs';
 import { resolveFailure, markTerminal, isTerminal } from './failure-policy.mjs';
 import { byActor, actorLabel } from './identity.mjs';
@@ -351,6 +350,7 @@ export class GraphOrchestrator extends RunHarness {
         if (err instanceof ClassifierError && !pending && RETRYABLE_CLASSES.includes(classifyError(err))) {
           return await this._autoFallbackDefault({ err, registry, round, nodeModel: requireModel ? model : null });
         }
+        if (err instanceof ClassifierError && classifyError(err) == null) await this._cliFindingFor(err, helperEngineFor(this.claude.engine || 'claude'));
         if (err instanceof ClassifierError || err instanceof ShapeError) {
           this._log('orchestrator', 'warn', `auto: classifier failed: ${firstLine(err.detail || err.message)}`);
           if (isClaudeSignedOutError(err.detail || err.message)) err.message = CLAUDE_SIGNED_OUT_MESSAGE;
@@ -1562,10 +1562,7 @@ export class GraphOrchestrator extends RunHarness {
         if (this.abort.signal.aborted || this.state.status === 'stopped') throw err;
         if (isExecEnvFatal(err)) throw markTerminal(err);
         let cls = classifyError(err);
-        if (cls == null && !this.execEnv && !this.claude.mock && cliChecksApply()) {
-          const finding = await checkCli(this._stepEngine(nc, ctx.role), { force: true }).catch(() => null);
-          if (finding) { cls = 'cli'; err.cliFinding = finding; }
-        }
+        if (cls == null && await this._cliFindingFor(err, this._stepEngine(nc, ctx.role))) cls = 'cli';
         if (cls == null && !err.shellChecked && !err.engineRefused && !KNOWN_NULL_CODES.has(err.code) && !this.execEnv
           && this._stepEngine(nc, ctx.role) === 'claude' && (this.opts.shellFileTest || (!this.claude.mock && shellCheckApplies()))) {
           err.shellChecked = true;
@@ -1577,7 +1574,7 @@ export class GraphOrchestrator extends RunHarness {
         if (this.abort.signal.aborted || this.state.status === 'stopped') throw err;
         if (verdict.outcome === 'retry') { if (verdict.reset) attempt = 0; this._execStep(ctx, 'start'); continue; }
         if (verdict.outcome === 'pause') {
-          const detail = err.cliFinding && (cls === 'cli' || cls === 'network') ? noticeLine(err.cliFinding, this._cliTextOpts(err.cliFinding)) : null;
+          const detail = err.cliFinding && (cls === 'cli' || cls === 'network') ? findingNote(err.cliFinding) : null;
           this._pauseFor(verdict.reason, err, { nc, ctx, cls, detail });
           throw pauseErr();
         }

@@ -26,7 +26,7 @@ function link(doc, href, text) {
   a.rel = 'noopener noreferrer';
   return a;
 }
-function appendInline(doc, parent, text) {
+export function appendInline(doc, parent, text) {
   for (const p of inlineParts(text)) {
     if (p.code !== undefined) parent.appendChild(el(doc, 'code', null, p.code));
     else if (p.link !== undefined) parent.appendChild(link(doc, p.href, p.link));

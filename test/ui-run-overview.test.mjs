@@ -984,3 +984,14 @@ test('the stylesheet: narrow details sit in the text column once, and the findin
   const issues = rule('.rov-extra .issues');
   assert.deepEqual([issues.gap, issues.margin], ['0', '0'], 'divided rows, as the card\'s other rows');
 });
+
+test('paintRovNeed draws a note\'s cause and bold fix with code, and drops it on the next need', async () => {
+  const { paintRovNeed } = await load();
+  const { host } = needHost();
+  const note = { cause: '`~/.zshrc` replaces `git` with a function that fails.', fix: 'Fix or rename the function, then Resume.' };
+  paintRovNeed(host, N('error-pause', 'alert', 'Paused after an error: claude exited with code 1.', { note }), handlers());
+  assert.deepEqual([...host.querySelectorAll('.rov-need-note .finding-cause code')].map((c) => c.textContent), ['~/.zshrc', 'git']);
+  assert.equal(host.querySelector('.rov-need-note .finding-fix').textContent, 'Fix or rename the function, then Resume.');
+  paintRovNeed(host, N('error-pause', 'alert', 'Paused after an error: claude exited with code 1.'), handlers());
+  assert.equal(host.querySelector('.rov-need-note'), null);
+});

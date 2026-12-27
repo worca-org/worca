@@ -737,7 +737,7 @@ test('auto: a CLI that cannot start pauses at once with the cause and fix, no pa
   assert.equal(res.status, 'paused');
   assert.equal(res.reason, 'recoverable');
   assert.equal(calls, 1);
-  assert.equal(res.detail, "Claude Code can't run: WORCA_CLAUDE_BIN leads to a file that doesn't exist. Correct the path, then restart Worca.");
+  assert.equal(res.detail, "Claude Code can't run\n`WORCA_CLAUDE_BIN` leads to a file that doesn't exist.\nCorrect the path, then restart Worca.");
   assert.equal(orch.pauseClass, 'cli');
   assert.ok(!res.detail.includes('/secret/place'));
   assert.ok(logs.some((l) => /^cli error: .*\/secret\/place\/claude ENOENT/.test(l.text)));

@@ -1,5 +1,9 @@
+import { engineLabel } from './engine-switch.mjs';
+
 export const FINDING_STATES = Object.freeze(['missing', 'cli', 'signin', 'network', 'shell']);
 export const SHELL_COMMANDS = Object.freeze(['git', 'node', 'npm', 'gh']);
+
+export const CLI_COMMANDS = Object.freeze({ claude: 'claude', copilot: 'copilot', codex: 'codex', opencode: 'opencode', gemini: 'agy', qwen: 'qwen', goose: 'goose', cursor: 'cursor-agent' });
 
 const RESTART_BIN = 'Correct the path, then restart Worca.';
 
@@ -91,6 +95,50 @@ const plain = (s) => String(s).replace(/`/g, '');
 export function noticeLine(finding, opts) {
   const t = findingText(finding, opts);
   return plain(`${t.title}: ${t.cause}${t.fix ? ` ${t.fix}` : ''}`);
+}
+
+export function findingTextFor(finding, { surface = 'page' } = {}) {
+  if (!finding) return findingText(null);
+  return findingText(finding, { label: engineLabel(finding.engine), command: CLI_COMMANDS[finding.engine] ?? finding.engine, surface });
+}
+
+export function recoveryText(finding, { waiting = false } = {}) {
+  const t = findingTextFor(finding);
+  if (finding?.reason === 'address' && waiting) {
+    const hint = finding.file
+      ? `Wrong address? Correct it in \`${finding.file}\`, then Retry.`
+      : 'Wrong address? Pause, correct it, then restart Worca.';
+    return { title: t.title, cause: t.cause, fix: 'Check your VPN. Worca retries by itself when it answers.', hint };
+  }
+  return { title: t.title, cause: t.cause, fix: t.fix, hint: '' };
+}
+
+export function findingNote(finding) {
+  const t = findingTextFor(finding);
+  return [t.title, t.cause.replace(/\s+/g, ' '), t.fix].filter(Boolean).join('\n');
+}
+
+const NOTE_VERBS = ["can't run", "wasn't found", "can't connect", "isn't signed in"];
+const NOTE_HEADS = new Set(Object.keys(CLI_COMMANDS).flatMap((e) => NOTE_VERBS.map((v) => `${engineLabel(e)} ${v}`)));
+
+export function pauseNoteOf(text) {
+  const shell = shellNoteOf(text);
+  if (shell) return shell;
+  const lines = String(text ?? '').split('\n');
+  if (lines.length < 2 || lines.length > 3 || !NOTE_HEADS.has(lines[0]) || !lines[1].endsWith('.')) return null;
+  return { before: lines[0], cause: lines[1], fix: lines[2] ?? '' };
+}
+
+export function pauseDetailLine(text) {
+  const note = pauseNoteOf(text);
+  if (!note) return String(text ?? '');
+  const before = note.before.replace(/\.$/, '');
+  return plain(`${before}. ${note.cause}${note.fix ? ` ${note.fix}` : ''}`);
+}
+
+export function chatLine(finding) {
+  const t = findingTextFor(finding, { surface: 'notice' });
+  return plain(`${t.title}. ${t.cause}${t.fix ? ` ${t.fix}` : ''}`);
 }
 
 const SHELL_FIX = 'Fix or rename the function, then Resume.';

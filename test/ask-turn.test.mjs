@@ -1054,7 +1054,7 @@ test('a classified error persists a human notice (errorClass + detail, on the as
       const { turn } = makeTurn(s, {}, { runClaudeImpl: async () => { throw Object.assign(new Error(raw), { errorClass: 'cli', cliFinding }); } });
       await turn.run();
       const notice = getMessage(s.asst.id).blocks.find((b) => b && b.kind === 'notice' && b.errorClass === 'cli');
-      assert.equal(notice.text, "Claude Code can't run: WORCA_CLAUDE_BIN leads to a file that doesn't exist. Correct the path, then restart Worca.");
+      assert.equal(notice.text, "Claude Code can't run. WORCA_CLAUDE_BIN leads to a file that doesn't exist. Correct the path, then restart Worca.");
       assert.equal(notice.claudeSetup, undefined);
       assert.ok(!notice.detail.includes('/nowhere'));
     } },

@@ -140,9 +140,9 @@ import { probeTargetForModel, probeReachable, hostOf } from './upstream-probe.mj
 import { waitForNetwork, NETWORK_ACTOR } from './network-wait.mjs';
 import { MCP_TOOL_NAME_400_RE, MCP_TOOL_NAME_TOO_LONG } from '../shared/mcp-tool-name.mjs';
 import { usageLimitSwitches, engineList, engineReportsCost, engineLabel } from '../shared/engine-switch.mjs';
-import { noticeLine, findingText, shellNote, shellNoteOf } from '../shared/cli-finding.mjs';
+import { noticeLine, findingText, findingNote, shellNote, shellNoteOf } from '../shared/cli-finding.mjs';
 import { testShellFile, shellFinding } from './shell-file-check.mjs';
-import { cliTarget, addressFinding } from './cli-check.mjs';
+import { cliTarget, addressFinding, checkCli, cliChecksApply } from './cli-check.mjs';
 import { splitTurnCost, splitCarried, reconcileTurn, usageTokens } from './session-cost.mjs';
 import { sessionHostEvent, sessionAuditLine } from './session-trace.mjs';
 import { effortOn, connectionLabel } from '../shared/connections.mjs';
@@ -4586,12 +4586,23 @@ export class RunHarness extends EventEmitter {
 
   _engineAgentKeys() { return new Set(); }
 
+  async _cliFindingFor(err, engine) {
+    if (classifyError(err) != null || this.execEnv) return null;
+    if (!this.opts.cliCheck && (this.claude.mock || !cliChecksApply())) return null;
+    const finding = await (this.opts.cliCheck ?? checkCli)(engine, { force: true }).catch(() => null);
+    if (!finding) return null;
+    err.cliFinding = finding;
+    err.errorClass = 'cli';
+    return finding;
+  }
+
   async _pauseForFailure(err, fallbackPoint = null) {
     const site = !this._rehydrated ? 'resume' : this._setupDone ? 'shell' : 'setup';
     const verdict = isTerminal(err) ? { outcome: 'error' }
       : resolveFailure({ site, cls: classifyError(err), auto: this.auto });
     if (verdict.outcome !== 'pause') { markTerminal(err); return null; }
-    this._pauseFor(verdict.reason, err);
+    if (err?.cliFinding && classifyError(err) === 'cli') this._pauseFor(verdict.reason, err, { cls: 'cli', detail: findingNote(err.cliFinding) });
+    else this._pauseFor(verdict.reason, err);
     const source = this.state.resumePoint || this._engineLastPoint() || fallbackPoint || this._enginePrePausePoint();
     this.state.resumePoint = {
       ...source,

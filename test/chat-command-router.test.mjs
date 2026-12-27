@@ -622,3 +622,12 @@ test('a refused answer replies that it was not taken, for /approve, /retry, /can
   notTaken(await send('/answer *1111 use a cheaper reviewer'));
   assert.equal(calls.length, 5, 'every refused answer still reached actions.answer');
 });
+
+test('run status prints a CLI note as one plain line', async () => {
+  const { send, state } = fixture();
+  state.rows.push({ id: 'pipe-cccc8888', title: 'No CLI', status: 'paused', totalCostUsd: 0,
+    pauseReason: 'error', pauseDetail: "Claude Code can't run\n`WORCA_CLAUDE_BIN` leads to a file that doesn't exist.\nCorrect the path, then restart Worca." });
+  const out = text(await send('/status *8888'));
+  assert.match(out, /\*\*Error:\*\* Claude Code can't run\. WORCA_CLAUDE_BIN leads to a file/);
+  assert.doesNotMatch(out.split('\n').find((l) => l.includes('**Error:**')), /`/);
+});

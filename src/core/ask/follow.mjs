@@ -3,6 +3,7 @@ import { runHeadlineMs } from '../../shared/run-elapsed.mjs';
 import { stopperOf } from '../../shared/run-card.mjs';
 import { TERMINAL_RUN } from '../../shared/run-steps.mjs';
 import { redactAskText } from './redact.mjs';
+import { pauseDetailLine } from '../../shared/cli-finding.mjs';
 
 export { stopperOf } from '../../shared/run-card.mjs';
 
@@ -75,7 +76,7 @@ export function attachRunFollower(orch, {
       updateStatus({ status });
       if (status === 'paused') {
         const text = p.reason === 'error'
-          ? `Run paused after an error ("${runName()}"): ${redactAskText(p.detail || 'unknown error')} · resume it from Running`
+          ? `Run paused after an error ("${runName()}"): ${redactAskText(pauseDetailLine(p.detail || 'unknown error'))} · resume it from Running`
           : `Run paused: "${runName()}" · resume it from Running`;
         post({ kind: 'paused', text, href: `#running/${runId}` });
       } else if (status !== 'error') {

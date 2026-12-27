@@ -7,6 +7,7 @@ import { detectDeployment } from './deployment.mjs';
 import { isSharedInstall } from './update-eligibility.mjs';
 import { resolveCliCommand } from './cli-resolve.mjs';
 import { probeTargetForModel, probeReachable } from './upstream-probe.mjs';
+import { CLI_COMMANDS } from '../shared/cli-finding.mjs';
 import { composeSpawnEnv } from './engines/spawn.mjs';
 import { killTree } from './graph/script-runner.mjs';
 import { redactAskText } from './ask/redact.mjs';
@@ -15,7 +16,6 @@ import { modelUses } from './model-uses.mjs';
 import { CLAUDE_CLI, COPILOT_CLI, CODEX_CLI, OPENCODE_CLI, GEMINI_CLI, QWEN_CLI, GOOSE_CLI, CURSOR_CLI } from './engines/cli-specs.mjs';
 
 const SPECS = { claude: CLAUDE_CLI, copilot: COPILOT_CLI, codex: CODEX_CLI, opencode: OPENCODE_CLI, gemini: GEMINI_CLI, qwen: QWEN_CLI, goose: GOOSE_CLI, cursor: CURSOR_CLI };
-const DEFAULT_COMMAND = { claude: 'claude', copilot: 'copilot', codex: 'codex', opencode: 'opencode', gemini: 'agy', qwen: 'qwen', goose: 'goose', cursor: 'cursor-agent' };
 const VARIABLES = { claude: ['WORCA_CLAUDE_BIN', 'ORCH_CLAUDE_BIN'], gemini: ['WORCA_AGY_BIN', 'WORCA_GEMINI_BIN'] };
 const DETAIL_MAX = 200;
 
@@ -31,8 +31,8 @@ const setVariables = (engine, env) => (VARIABLES[engine] || [SPECS[engine]?.envV
 
 export function cliTarget(engine, env = process.env) {
   const variable = setVariables(engine, env)[0] || null;
-  const bin = variable ? String(env[variable]).trim() : (DEFAULT_COMMAND[engine] || engine);
-  return { bin, variable, command: DEFAULT_COMMAND[engine] || engine };
+  const bin = variable ? String(env[variable]).trim() : (CLI_COMMANDS[engine] || engine);
+  return { bin, variable, command: CLI_COMMANDS[engine] || engine };
 }
 
 export function usesOf(engine, env = process.env) {

@@ -1,4 +1,5 @@
 import { pauseConsequences, describePauseReason, giveUpOption } from '../failure-policy.mjs';
+import { pauseDetailLine } from '../../shared/cli-finding.mjs';
 import { projectForm } from '../../shared/forms/project.mjs';
 import { CHAT_PROJECTION_MAX } from '../ask-projection.mjs';
 import { awayAnswersSummary } from '../../shared/away-mode/labels.mjs';
@@ -55,7 +56,7 @@ export function renderDone(meta, payload = {}) {
     const parts = head(isError ? '\u{1F534}' : '⏸', meta);
     parts.push(`   **Status:** paused${reason ? `: ${reason}` : ''}`);
     if (payload.detail && payload.reason) {
-      parts.push(`   **${isError ? 'Error' : 'Cause'}:** ${outside(payload.detail)}`);
+      parts.push(`   **${isError ? 'Error' : 'Cause'}:** ${outside(pauseDetailLine(payload.detail))}`);
     }
     pushAway(parts, meta);
     parts.push(`   Resume in the Worca UI, or reply: /resume ${runRef(meta.runId)}`);

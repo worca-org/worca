@@ -167,3 +167,12 @@ test('with two panels open on one question, Submit sends the answers picked in t
   await pickAndSubmit(ctx, panel);
   assert.deepEqual(answers(ctx).map((c) => JSON.parse(c.opts.body).payload.answers[0].choice), ['Redis']);
 });
+
+test('a recovery question with a finding: the card head is the finding title and the foot has no Retry when the options leave it out', async () => {
+  const ctx = await boot();
+  const finding = { engine: 'claude', state: 'cli', reason: 'var-no-file', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' };
+  const panel = await openRunPanel(ctx, { runId: RUN_ID, question: { id: 'rec-2', kind: 'recovery', recovery: { cls: 'cli', message: 'x', options: [{ id: 'pause' }], finding } } });
+  assert.match(panel.textContent, /Claude Code can't run/);
+  assert.equal(panel.querySelector('.recovery-retry'), null);
+  assert.ok(panel.querySelector('.recovery-pause'));
+});

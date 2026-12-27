@@ -1,4 +1,5 @@
 import { createInterface } from 'node:readline';
+import { pauseNoteOf } from '../shared/cli-finding.mjs';
 import { fstatSync } from 'node:fs';
 import process from 'node:process';
 import { formatExecLine, formatGateHeader, formatRunSummary, formatWorkflowProposal, formatResumeHints, formatSessionHostLine, manifestLabelOf, formatFormErrors, FORM_REPROMPT_MAX } from './render.mjs';
@@ -412,7 +413,14 @@ export async function attachAndDrive(orch, flags, start, { out, c, fail, warnCli
       for (const line of summary.slice(1)) out(line);
     }
   } else if (result?.status === 'paused') {
-    if (result.reason === REASON.ERROR) {
+    const note = (result.reason === REASON.ERROR || result.reason === REASON.RECOVERABLE) ? pauseNoteOf(result.detail) : null;
+    if (note) {
+      const paint = result.reason === REASON.ERROR ? 'red' : 'yellow';
+      const bare = (t) => t.replace(/`/g, '');
+      out(c(paint, c('bold', `Pipeline paused: ${bare(note.before).replace(/\.$/, '')}.`)));
+      for (const line of [note.cause, note.fix]) if (line) out(c(paint, `  ${bare(line)}`));
+      out(c('yellow', 'Nothing was discarded: the worktree and the run position are kept.'));
+    } else if (result.reason === REASON.ERROR) {
       out(c('red', c('bold', 'Pipeline paused after an error.')));
       if (result.detail) out(c('red', `  ${result.detail}`));
       out(c('yellow', 'Nothing was discarded: the worktree and the run position are kept.'));

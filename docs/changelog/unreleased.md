@@ -17,6 +17,11 @@ replaces `git`, `node`, `npm` or `gh` with a function that fails inside Claude C
 `ANTHROPIC_BASE_URL` (also when it is set in `~/.claude/settings.json`) instead of the host. `worca "<task>"` and
 `worca resume` print `worca: warning:` on stderr when a CLI cannot start.
 
+A failed run's card now shows the cause and the fix, and offers Retry only when it can help. A network wait on
+`ANTHROPIC_BASE_URL` says to check your VPN and that Worca retries by itself. A paused run, also when Auto could not
+choose a workflow, shows the cause and fix. A failed chat reads one plain sentence, and a shell file finding comes after
+the error.
+
 The Connect dialog, the setup assistant, a notice at start and the Models page now show the same state word, cause and fix
 for a CLI you use. The dialog's Check again runs the server check, stays out of the way when only a restart helps, and
 clears the notice when the CLI works. Models has a **Check Claude Code** item (each CLI's own name) in a group's ⋯ menu,
