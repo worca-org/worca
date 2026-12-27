@@ -37,6 +37,16 @@ export function sizeInputForPlaceholder(input, text) {
   } else sizeInput(input);
 }
 
+export function paintSuggestion(input, hint, { text, placeholder }) {
+  const was = input.classList.contains('is-suggesting');
+  input.placeholder = placeholder;
+  input.classList.toggle('is-suggesting', !!text);
+  hint.textContent = text ? `Suggestion: ${text}. Press Tab to use it.` : '';
+  if (text) input.setAttribute('aria-describedby', hint.id);
+  else input.removeAttribute('aria-describedby');
+  if (text || was) sizeInputForPlaceholder(input, text);
+}
+
 export function appendDraftText(cur, add) {
   const a = String(add ?? '').trim();
   const c = String(cur ?? '');

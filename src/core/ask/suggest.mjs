@@ -64,6 +64,13 @@ export function suggestionDropLine(threadId, reason) {
   return `[worca-ask] thread ${threadId}: suggestion dropped (${reason})`;
 }
 
+export function deliverSuggestion({ store, logSuggestionDrop, onOutOfTurn }, threadId, messageId, text) {
+  let stored = false;
+  try { stored = !!store.storeSuggestion(threadId, messageId, text); } catch {}
+  if (!stored) { logSuggestionDrop(threadId, 'stale'); return; }
+  try { onOutOfTurn({ type: 'ask-suggestion', messageId, text }); } catch {}
+}
+
 export function suggestionPrompt(userText, replyText) {
   const user = redactHead(String(userText || '').trim(), 2000);
   const reply = String(replyText || '').trim();

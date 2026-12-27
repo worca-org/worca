@@ -72,7 +72,7 @@ import {
   findCard, updateCardBlock, markReadOutside, storeSuggestion,
 } from './store.mjs';
 import { budgetStatus, recordAskCostDelta } from '../cost-budget.mjs';
-import { generateSuggestion, suggestionDropLine, suggestionModel, claimSuggestion, releaseSuggestion, cancelSuggestion, SUGGESTION_TIMEOUT_MS } from './suggest.mjs';
+import { deliverSuggestion, generateSuggestion, suggestionDropLine, suggestionModel, claimSuggestion, releaseSuggestion, cancelSuggestion, SUGGESTION_TIMEOUT_MS } from './suggest.mjs';
 import { setPendingCardComments, clearPendingCardComments } from '../diff-comments.mjs';
 import { recordClaudeLimit } from '../usage-limits.mjs';
 
@@ -1240,13 +1240,7 @@ class AskTurn extends EventEmitter {
         },
         onDrop: (r) => d.logSuggestionDrop(this.threadId, r),
       }))
-      .then((text) => {
-        if (!text || ctl.signal.aborted) return;
-        let stored = false;
-        try { stored = !!d.store.storeSuggestion(this.threadId, this.assistantMessageId, text); } catch {}
-        if (!stored) { d.logSuggestionDrop(this.threadId, 'stale'); return; }
-        try { d.onOutOfTurn({ type: 'ask-suggestion', messageId: this.assistantMessageId, text }); } catch {}
-      })
+      .then((text) => { if (text && !ctl.signal.aborted) deliverSuggestion(d, this.threadId, this.assistantMessageId, text); })
       .catch(() => {})
       .finally(() => { try { d.releaseSuggestion(this.threadId, ctl); } catch {} aux.done(); });
   }
