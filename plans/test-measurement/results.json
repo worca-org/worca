@@ -1,0 +1,289 @@
+{
+  "compare": {
+    "old": "2b24b76f3",
+    "small": "refs/pull/2077/head",
+    "smallBranch": "worca-cc/fewer-tests-2-of-2-the-31c4ef8d"
+  },
+  "goals": {
+    "firstMissed": 2,
+    "nightlyWeeks": 4,
+    "nightlyOther": 2,
+    "tddTasks": 5
+  },
+  "before": {
+    "size": {
+      "sha": "2b24b76f3",
+      "files": 3049,
+      "tests": 35799,
+      "megabytes": 45.9
+    },
+    "ci": {
+      "from": "2026-12-12",
+      "to": "2026-12-26",
+      "runs": 300,
+      "red": 71,
+      "timedRuns": 40,
+      "waitMinutes": 13.4,
+      "machineMinutes": 85.5
+    }
+  },
+  "after": {
+    "size": {
+      "sha": "6046c9b88",
+      "files": 552,
+      "tests": 1158,
+      "megabytes": 3.1
+    },
+    "ci": {
+      "from": "2026-12-27",
+      "to": "2026-12-27",
+      "runs": 1,
+      "red": 0,
+      "timedRuns": 1,
+      "waitMinutes": 9.9,
+      "machineMinutes": 13.3
+    }
+  },
+  "replay": [
+    {
+      "list": "picked",
+      "issue": 1525,
+      "fix": 1526,
+      "what": "Rules for secret files apply to Windows paths",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "picked",
+      "issue": 1940,
+      "fix": 1935,
+      "what": "A repository's own MCP servers wait for approval",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "picked",
+      "issue": 1479,
+      "fix": 1503,
+      "what": "A resumed chat turn books only its own cost",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "picked",
+      "issue": 1491,
+      "fix": 1968,
+      "what": "Only one of two resumes of a run starts",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "picked",
+      "issue": 1478,
+      "fix": 1496,
+      "what": "A failed lookup keeps the known pull request",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "picked",
+      "issue": 1658,
+      "fix": 1710,
+      "what": "Each chat keeps its own draft, also after a reload",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "picked",
+      "issue": 1484,
+      "fix": 1999,
+      "what": "Attachments with the same name are all kept",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "picked",
+      "issue": 1567,
+      "fix": 1575,
+      "what": "Repeating schedules made from Chat start",
+      "first": "caught",
+      "now": "caught",
+      "proof": "Old suite, red with the bug: a scheduled Ask card is owned by its one-off ticket or by any occurrence of the series it follows",
+      "note": "",
+      "proofTests": [
+        "test/ask-schedule-card.test.mjs"
+      ],
+      "smallTests": [
+        "test/ask-schedules.test.mjs"
+      ],
+      "caughtBy": "\"schedule …\" proposes a one-off card in the browser zone; \"… every …\" becomes a series it follows (delete hands it back)"
+    },
+    {
+      "list": "picked",
+      "issue": 1492,
+      "fix": 1966,
+      "what": "A refused answer is shown as refused",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "picked",
+      "issue": 1946,
+      "fix": 2044,
+      "what": "A sequence stops at a run that changed nothing",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "drawn",
+      "issue": 693,
+      "fix": 845,
+      "what": "A sub-folder of a git repository can be added as a project",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "drawn",
+      "issue": 958,
+      "fix": 961,
+      "what": "Chat keeps its scroll position and focus when messages arrive",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "drawn",
+      "issue": 1012,
+      "fix": 1016,
+      "what": "A running run in a group shows its stage next to a long title",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "drawn",
+      "issue": 1481,
+      "fix": 1784,
+      "what": "Unsaved edits in a settings card survive another change",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "drawn",
+      "issue": 1488,
+      "fix": 2002,
+      "what": "Branch names are valid and keep the date of the schedule",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "drawn",
+      "issue": 1566,
+      "fix": 1918,
+      "what": "A deleted run is not shown when no runs are left",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "drawn",
+      "issue": 1614,
+      "fix": 1609,
+      "what": "The run proposal lists workspace members with short paths on Windows",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "drawn",
+      "issue": 1692,
+      "fix": 1703,
+      "what": "The run page shows where the work is and its actions",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "drawn",
+      "issue": 1782,
+      "fix": 1795,
+      "what": "Gemini CLI runs load their policy file",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "drawn",
+      "issue": 1960,
+      "fix": 1963,
+      "what": "A finished sequence without a pull request offers Create PR",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "stopped",
+      "pr": 2006,
+      "what": "Downloaded archives unpack after a package upgrade",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "stopped",
+      "pr": 1227,
+      "what": "New code opens files through the link guard",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    },
+    {
+      "list": "stopped",
+      "pr": 2028,
+      "what": "A lock's heartbeat is written in one step",
+      "first": null,
+      "now": null,
+      "proof": "",
+      "note": ""
+    }
+  ],
+  "tdd": [],
+  "nightly": {
+    "weeks": 0,
+    "serious": null,
+    "other": null
+  }
+}

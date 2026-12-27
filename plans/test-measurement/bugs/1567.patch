@@ -1,0 +1,13 @@
+diff --git a/src/core/ask/schedule-card.mjs b/src/core/ask/schedule-card.mjs
+index 50f1af8..81f07a0 100644
+--- a/src/core/ask/schedule-card.mjs
++++ b/src/core/ask/schedule-card.mjs
+@@ -1,7 +1,7 @@
+ export function cardOwnedByTicket(block, ticket) {
+   if (!block || !ticket || block.state !== 'scheduled') return false;
+   if (block.runId === ticket.id) return true;
+-  return cardFollowsSeries(block, ticket);
++  return false;
+ }
+ 
+ export function cardFollowsSeries(block, ticket) {
