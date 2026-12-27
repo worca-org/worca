@@ -353,7 +353,7 @@ test('a refusal names its reason: the detect row and an invalid path on Folder, 
   click(window, $(doc, '#proj-add-tab-folder'));
   type(window, $(doc, '#proj-add-path'), '/x/repo/docs'); await settle();
   assert.equal($(doc, '#proj-add-save').getAttribute('aria-describedby'), 'proj-add-detect');
-  assert.equal($(doc, '#proj-add-path').getAttribute('aria-describedby'), 'proj-add-detect');
+  assert.equal($(doc, '#proj-add-path').getAttribute('aria-describedby'), 'proj-add-detect proj-add-note');
   assert.equal($(doc, '#proj-add-path').getAttribute('aria-invalid'), 'true');
   click(window, $(doc, '#proj-add-tab-new'));
   type(window, $(doc, '#proj-add-name'), 'CON'); await settle();
@@ -882,7 +882,7 @@ test('the folder note shows before saving and Add project still adds it', async 
   click(window, $(doc, '#proj-add-tab-folder'));
   type(window, $(doc, '#proj-add-path'), '/x/tax');
   await settle();
-  assert.equal($(doc, '#proj-add-msg').textContent, 'This folder is on the Windows drive. Worca runs in WSL, where it opens slower.');
+  assert.equal($(doc, '#proj-add-note').textContent, 'This folder is on the Windows drive. Worca runs in WSL, where it opens slower.');
   assert.equal($(doc, '#proj-add-save').disabled, false);
   click(window, $(doc, '#proj-add-save')); await settle();
   assert.equal(calls.filter((c) => c.u.endsWith('/api/projects') && c.method === 'POST').length, 1);

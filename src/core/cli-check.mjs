@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { accessSync, closeSync, constants, existsSync, openSync, readSync, statSync } from 'node:fs';
+import { accessSync, closeSync, constants, existsSync, lstatSync, openSync, readSync, statSync } from 'node:fs';
 import { basename } from 'node:path';
 import { noticeLine, sideLine } from '../shared/cli-finding.mjs';
 import { engineLabel } from '../shared/engine-switch.mjs';
@@ -160,22 +160,29 @@ function locateCli(bin, spec, { platform, env }) {
 
 const KEEP_REASONS = new Set(['var-no-file', 'var-not-on-path', 'var-wrong-program']);
 
-async function reclassify(engine, finding, { env, platform, side, locate, exists, target, spec }) {
-  if (finding?.state !== 'cli' || KEEP_REASONS.has(finding.reason)) return finding;
+function isWslLink(path, ctx, lstat) {
+  if (folderSide(path, ctx) !== 'wsl') return false;
+  try { lstat(path); return true; } catch (err) { return err?.code === 'EISDIR'; }
+}
+
+async function reclassify(engine, finding, { env, platform, side, locate, exists, lstat, target, spec }) {
+  const missingFile = finding?.reason === 'var-no-file';
+  if (finding?.state !== 'cli' || (KEEP_REASONS.has(finding.reason) && !missingFile)) return finding;
   try {
     const ctx = await side({ platform, env });
     if (!ctx) return finding;
+    if (missingFile) return isWslLink(target.bin, ctx, lstat) ? { engine, state: 'cli', reason: 'other-side', worcaIn: ctx.worcaIn } : finding;
     const where = locate(target.bin, spec, { platform, env });
     return where && folderSide(where, ctx) && exists(where) ? { engine, state: 'cli', reason: 'other-side', worcaIn: ctx.worcaIn } : finding;
   } catch { return finding; }
 }
 
-export async function startTest(engine, { side = sideContext, locate = locateCli, exists = existsSync, ...options } = {}) {
+export async function startTest(engine, { side = sideContext, locate = locateCli, exists = existsSync, lstat = lstatSync, ...options } = {}) {
   const finding = await runStartTest(engine, options);
   if (finding?.state !== 'cli') return finding;
   const env = options.env ?? composeSpawnEnv({}).env;
   return reclassify(engine, finding, {
-    env, platform: options.platform ?? process.platform, side, locate, exists, target: cliTarget(engine, options.env ?? process.env), spec: SPECS[engine] ?? undefined,
+    env, platform: options.platform ?? process.platform, side, locate, exists, lstat, target: cliTarget(engine, options.env ?? process.env), spec: SPECS[engine] ?? undefined,
   });
 }
 

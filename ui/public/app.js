@@ -791,6 +791,7 @@ const el = {
   projAddNewPane: $('#proj-add-new-pane'),
   projAddLocation: $('#proj-add-location'),
   projAddDetect: $('#proj-add-detect'),
+  projAddNote: $('#proj-add-note'),
   projAddRoot: $('#proj-add-root'),
   projAddGitRow: $('#proj-add-git-row'),
   projAddSourceBranchField: $('#proj-add-source-branch-field'),

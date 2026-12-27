@@ -323,7 +323,10 @@ export function createAddDialogs({ host: el, deps }) {
       el.projAddRoot.textContent = projAddAction ? projAddAction.label : '';
       el.projAddRoot.title = projAddAction?.kind === 'add-root' ? projAddAction.path : '';
     }
-    if (m.note) setProjAddMsg(m.note);
+    if (el.projAddNote) {
+      el.projAddNote.textContent = m.note || '';
+      el.projAddNote.hidden = !m.note;
+    }
   }
 
   let cloneFollow = null;

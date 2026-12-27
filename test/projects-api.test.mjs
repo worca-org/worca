@@ -184,7 +184,7 @@ test('POST /api/projects/bulk and addProject (the CLI worca add path) read Auto 
   assert.deepEqual(chatSourceBranchMode({ projectDir: cli }), { mode: 'current', source: 'default', branch: null });
 });
 
-test('the side mark: a drive folder is marked on the list and the probe, and the project is still added', async () => {
+test('the side mark: a drive folder is marked on the list and the probe, and the project is still added', { skip: process.platform === 'win32' }, async () => {
   const { _testing } = await import('../ui/server.mjs');
   const saved = _testing.ctx.sideContext;
   const drive = tmpDir('worca-cc-drive-');

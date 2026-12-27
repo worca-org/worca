@@ -10,7 +10,7 @@ them into the next page and empties this file.
 The setup assistant shows a Projects row that names the projects, with the fix: move them to a folder on Worca's own side.
 One notice appears at start, and closing it keeps it closed. The terminal prints a `warning:` line at every start, with or
 without the UI. A Windows CLI that cannot start from WSL now says it is the Windows version and to install it inside WSL,
-and the other way round. Nothing is said when all is on one side, and no file on the other side is opened.
+and the other way round, also when a variable points at a Linux link. Nothing is said when all is on one side, and no file on the other side is opened.
 
 Adding a folder from the other side shows a note before you save; the project is still added.
 
