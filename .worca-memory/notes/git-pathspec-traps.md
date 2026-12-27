@@ -2,7 +2,7 @@
 name: git-pathspec-traps
 description: Read before you hand file names or excludes to git (add, rm --cached, diff, clean, ls-tree), above all names that came from git itself, or `:(icase)` marks like
 paths: src/core/worktree.mjs, src/core/run-teardown.mjs, src/core/run-harness.mjs, src/core/run-only-files.mjs
-updated: 2026-12-27T00:30:13.785Z
+updated: 2026-12-27T00:37:28.268Z
 author: Denislav Prinov
 ---
 Checked 2026-12-27 with git on macOS, by probe, while splitting `worcatmp` files into the project's own and the run's.
@@ -20,6 +20,8 @@ Checked 2026-12-27 with git on macOS, by probe, while splitting `worcatmp` files
   the cone). `--sparse` ends with 128. **The exit status says nothing about the files:** `add -u` (and plain `git add -A`) also ends with 0
   while a changed file outside the cone stays unstaged. So ask `git diff --name-only -z -- <mark>` AFTER the last try, and refuse only for
   names it still lists (it lists a file it cannot read too). Probe: `git sparse-checkout set src` with the marked file in `out/`.
+  - A NEW file outside the cone makes plain `git add -A` end with 1 (open on `dev` too: such a run never commits). The mock agent writes
+    `src/feature.mjs` and `test/feature.test.mjs`, so a mock run on a sparse project needs the cone `src test`, or it is red for this reason.
 - **`:(exclude,literal)<file>` also covers everything below that name**: a file replaced by a folder hides the folder's new files too.
 - **`git ls-tree` refuses `:(icase)`** ("pathspec magic not supported"): list the names and filter in JS.
 - **The diff base of a run (`checkpointRefs[key]`) can be a synthetic merge commit** whose ref is dropped at teardown: after a `gc` it
