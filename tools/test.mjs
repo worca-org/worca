@@ -14,9 +14,9 @@ const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const PER_FILE_S = 0.5;
 const SUITE_TIMEOUT_MIN = 60;
 const LOCK_POLL_MS = 2000;
-const LOCK_WAIT_MIN = 30; // the queue's own limit (WORCA_TEST_LOCK_WAIT_MIN): apart from the suite's, never part of it
-const LOCK_NOTE_MS = 5 * 60_000; // a waiting run says it is still waiting this often
-const RELAUNCH_RECORD_TTL_MS = 24 * 3600_000; // a timed-out suite's relaunch record lasts a day at most
+const LOCK_WAIT_MIN = 30;
+const LOCK_NOTE_MS = 5 * 60_000;
+const RELAUNCH_RECORD_TTL_MS = 24 * 3600_000;
 const SUITE_STALE_MS = 2 * SUITE_TIMEOUT_MIN * 60_000;
 
 const readJson = (rel, dflt) => { try { return JSON.parse(readFileSync(join(ROOT, rel), 'utf8')); } catch { return dflt; } };
@@ -150,11 +150,6 @@ export function needsFullSuiteLock(o, env = process.env) {
   return !o.files.length && !o.shard && !env.CI && !/^(1|true|yes)$/i.test(env.WORCA_TEST_NO_LOCK || '');
 }
 
-/**
- * How long a full suite waits in the queue for the lock, in ms: WORCA_TEST_LOCK_WAIT_MIN minutes (fractions allowed,
- * 0 = one try, no wait), else LOCK_WAIT_MIN. A value that is not a finite number of minutes, 0 or more, throws: a typo
- * must never silently become the default.
- */
 export function lockWaitMs(env = process.env) {
   const raw = env.WORCA_TEST_LOCK_WAIT_MIN;
   if (raw === undefined || raw === '') return LOCK_WAIT_MIN * 60_000;
@@ -167,19 +162,13 @@ const clock = (ms) => new Date(ms).toTimeString().slice(0, 8);
 const fmtMin = (min) => String(Number(min.toFixed(2)));
 const holderText = (h) => (h ? `pid ${h.pid} in ${h.cwd}, started ${clock(h.at)}` : 'holder unknown');
 
-/** A sleep an abort ends early (the queue's Ctrl-C must not sit out a poll). */
 const abortableSleep = (ms, signal) => new Promise((done) => {
   const end = () => { clearTimeout(t); signal?.removeEventListener('abort', end); done(); };
   const t = setTimeout(end, ms);
   signal?.addEventListener('abort', end, { once: true });
 });
 
-/**
- * Wait for the full-suite lock, at most `waitMs`. The last try is AT the deadline (a lock freed just before it is
- * taken), so `waitMs` 0 is exactly one try. An abort stops the wait without another try (the holder keeps its lock).
- * Says so on the first refusal, when the holder changes, and every `noteMs`.
- * @returns {Promise<{ ok: true, waitedMs: number } | { ok: false, reason: 'timeout' | 'aborted', waitedMs: number, holder: object | null }>}
- */
+// Why: the last try is at the deadline, so a lock freed just before it is still taken and a wait of 0 is exactly one try.
 export async function waitForFullSuiteLock(file, { waitMs, now = Date.now, sleep = abortableSleep, tryLock = tryFullSuiteLock, pollMs = LOCK_POLL_MS, noteMs = LOCK_NOTE_MS, log = console.log, signal } = {}) {
   const start = now();
   const deadline = start + waitMs;
@@ -210,16 +199,10 @@ export async function waitForFullSuiteLock(file, { waitMs, now = Date.now, sleep
   }
 }
 
-/** How a run ended, as an exit code (tools/test.mjs main; docs: CONTRIBUTING.md "Testing"). */
 export const EXIT = Object.freeze({ passed: 0, failed: 1, usage: 2, queueTimeout: 3, runTimeout: 4, refused: 5 });
 
-/** The exit code of a run a signal stopped: 128 + the signal's number (130 for SIGINT, 143 for SIGTERM). */
 export const interruptedCode = (signal) => 128 + (osConstants.signals[signal] ?? osConstants.signals.SIGINT);
 
-/**
- * A suite's outcome after it ran: a run timeout beats an interruption, which beats red, which beats green. A failed
- * real-claude guard (assert-none.mjs) is red.
- */
 export function runOutcome({ suite, guardFailed }) {
   if (suite.timedOut) return { outcome: 'run-timeout', code: EXIT.runTimeout };
   if (suite.interrupted) return { outcome: 'interrupted', code: interruptedCode(suite.signal || 'SIGINT') };
@@ -229,7 +212,6 @@ export function runOutcome({ suite, guardFailed }) {
 
 const nFiles = (n) => `${n} ${n === 1 ? 'file' : 'files'}`;
 
-/** What a run covers, for its summary line. `related`: null, { full: false }, or { full: true, triggers } (a fallback). */
 export function suiteScope(o, { count, related }) {
   if (o.shard) return `shard ${o.shard}, ${nFiles(count)}`;
   if (o.files.length) {
@@ -244,10 +226,6 @@ const firstFiles = (list, n = 5) => list.slice(0, n).join(', ') + (list.length >
 const notFinished = (unfinished, total) => `${unfinished.length} of ${total} files did not finish`
   + (unfinished.length ? `: ${firstFiles(unfinished)} (a finished file held behind a hung one counts too; the first is the likely hang)` : '');
 
-/**
- * The runner's last stdout line: `test run: <OUTCOME> · phase <p> · <scope> · exit <n>[ — <detail>]`. Pure.
- * `r = { outcome, phase, code, scope, waitMs?, holder?, limitMin?, unfinished?, total?, record?, signal?, guardOn? }`.
- */
 export function summaryLine(r) {
   const word = r.outcome === 'interrupted' ? `INTERRUPTED (${r.signal || 'SIGINT'})` : OUTCOME_WORDS[r.outcome];
   let detail = '';
@@ -269,31 +247,17 @@ export function summaryLine(r) {
   return `test run: ${word} · phase ${r.phase} · ${r.scope} · exit ${r.code}${detail ? ` — ${detail}` : ''}`;
 }
 
-/**
- * The files of `files` (run order kept) whose path is not a finished line of `completedText` (test-run.mjs
- * completedOut). A last line with no newline was cut mid-write and does not count. `keyOf` maps a file to the path
- * test-run.mjs wrote for it.
- */
 export function unfinishedFiles(files, completedText, keyOf = (f) => f) {
   const done = new Set(String(completedText).split('\n').slice(0, -1));
   return files.filter((f) => !done.has(keyOf(f)));
 }
 
-// ── the relaunch guard: an identical full suite that ran past its limit is not started again blind ──
-
-/** The relaunch records file: beside the lock (same per-user scope; survives a run's scratch folder). */
 export function fullSuiteTimeoutFile(lockFile) {
   return /\.lock$/.test(lockFile) ? lockFile.replace(/\.lock$/, '.timeouts.json') : `${lockFile}.timeouts.json`;
 }
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
-/**
- * What a full suite would run, as a hex sha256: the checkout's HEAD, its tracked diff, its untracked files (a symlink by
- * its target name, never followed; a file up to 16 MiB by content, a larger one by size and mtime), the tier, the
- * selected files and the Node version. Limits, the lock wait, concurrency and env are not in it: raising a limit is not
- * new evidence. Null (the guard is off) when `root` is not a git checkout's top folder, has no commit, or git fails.
- */
 export function suiteFingerprint(root, { tier, files, run = spawnSync, nodeVersion = process.version } = {}) {
   try {
     const git = (args, encoding) => {
@@ -324,17 +288,11 @@ export function suiteFingerprint(root, { tier, files, run = spawnSync, nodeVersi
 
 const EMPTY_RECORDS = () => ({ version: 1, entries: {} });
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-/** An entry the refusal can word: a hand-edited file or a future format must not crash its summary line. */
 const isEntry = (e) => isObject(e) && typeof e.fingerprint === 'string' && Number.isFinite(e.at) && Number.isFinite(e.limitMin)
   && Array.isArray(e.unfinished) && e.unfinished.every((u) => typeof u === 'string');
 
-/**
- * The records' key for a checkout and tier: a tier run neither clears nor replaces another tier's record (a passing
- * fast tier never ran the file that hung the full suite).
- */
 export const recordKey = (root, tier) => `${root}#${tier}`;
 
-/** The relaunch records: `{ version: 1, entries: { [recordKey]: Entry } }`. A missing or junk file reads as empty, a junk entry is dropped; never throws. */
 export function readTimeoutRecords(file) {
   try {
     const v = JSON.parse(readFileSync(file, 'utf8'));
@@ -343,17 +301,12 @@ export function readTimeoutRecords(file) {
   } catch { return EMPTY_RECORDS(); }
 }
 
-/**
- * Refuse a relaunch only when this root's record has the same fingerprint, is younger than RELAUNCH_RECORD_TTL_MS and
- * there is no override. A null fingerprint (git could not fingerprint the root) never refuses: fail open toward testing.
- */
 export function relaunchCheck(records, { root, fingerprint, now, override }) {
   const e = records?.entries?.[root];
   if (!fingerprint || !e || e.fingerprint !== fingerprint || !(now - e.at < RELAUNCH_RECORD_TTL_MS)) return { refuse: false };
   return override ? { refuse: false, overridden: e } : { refuse: true, entry: e };
 }
 
-/** The records after a locked run: a run timeout records this root, a finished run (green or red) clears it; old entries drop. */
 export function nextTimeoutRecords(records, { root, outcome, fingerprint, now, entry }) {
   const entries = {};
   for (const [k, e] of Object.entries(records?.entries || {})) if (now - e.at < RELAUNCH_RECORD_TTL_MS) entries[k] = e;
@@ -362,11 +315,7 @@ export function nextTimeoutRecords(records, { root, outcome, fingerprint, now, e
   return { version: 1, entries };
 }
 
-/**
- * Write the records through a temp file and a rename. The file sits beside the lock, in the shared /tmp by default, so
- * the temp file has a random name and is created exclusively (`wx` never follows a link another account planted there)
- * and private (0600). `suffix` replaces the random part (tests). Best effort: a failure is one stderr line, never a throw.
- */
+// Why: the file sits in the shared /tmp, so the temp file has a random name and is opened `wx` (never follows a planted link) and 0600.
 export function writeTimeoutRecords(file, records, { suffix = randomBytes(6).toString('hex') } = {}) {
   const tmp = `${file}.${process.pid}.${suffix}.tmp`;
   let created = false;
@@ -375,7 +324,7 @@ export function writeTimeoutRecords(file, records, { suffix = randomBytes(6).toS
     created = true;
     renameSync(tmp, file);
   } catch (e) {
-    if (created) try { rmSync(tmp, { force: true }); } catch { /* nothing to remove */ }
+    if (created) try { rmSync(tmp, { force: true }); } catch {}
     console.error(`relaunch guard: could not write ${file}: ${e.message}`);
   }
 }
@@ -451,8 +400,6 @@ async function main() {
 
   const lockFile = fullSuiteLockFile();
   const locked = needsFullSuiteLock(o);
-  // Only a locked run (a local full suite) has the relaunch guard: file lists, shards, CI and WORCA_TEST_NO_LOCK never
-  // fingerprint, read or write the records.
   const recordsFile = locked ? fullSuiteTimeoutFile(lockFile) : null;
   const recordRoot = locked ? recordKey(realpathSync(ROOT), o.tier) : null;
   const fingerprint = () => suiteFingerprint(ROOT, { tier: o.tier, files });
@@ -466,7 +413,7 @@ async function main() {
     if (check.refuse) end({ outcome: 'refused', phase: 'preflight', code: EXIT.refused, record: check.entry });
     const onPurpose = (e) => console.log(`relaunch guard: this same full suite ran past its ${e.limitMin} min limit at ${new Date(e.at).toTimeString().slice(0, 8)}; running it again on purpose (--rerun-after-timeout)`);
     if (check.overridden) onPurpose(check.overridden);
-    // Installed before the wait: release only frees a lock that is ours, so an early exit leaves the holder's alone.
+    // Why: installed before the wait; release only frees a lock that is ours, so an early exit leaves the holder's alone.
     process.on('exit', () => releaseFullSuiteLock(lockFile));
     const ac = new AbortController();
     let stopSignal = null;
@@ -477,9 +424,8 @@ async function main() {
     process.off('SIGINT', onInt); process.off('SIGTERM', onTerm);
     if (!w.ok && w.reason === 'aborted') end({ outcome: 'interrupted', phase: 'queue', code: interruptedCode(stopSignal), signal: stopSignal });
     if (!w.ok) end({ outcome: 'queue-timeout', phase: 'queue', code: EXIT.queueTimeout, waitMs, holder: w.holder });
-    fp = fingerprint();   // what actually runs, not what queued
-    // Checked again now the lock is ours: the run we queued behind may have timed out on this same suite while we
-    // waited, and its record is written before it lets the lock go. Refused here, before any temp folder, wipe or child.
+    fp = fingerprint();
+    // Why: the run we queued behind may have timed out on this same suite while we waited; refuse before any temp folder or child.
     const again = relaunchCheck(readTimeoutRecords(recordsFile), { root: recordRoot, fingerprint: fp, now: Date.now(), override: o.rerunAfterTimeout });
     if (again.refuse) end({ outcome: 'refused', phase: 'queue', code: EXIT.refused, record: again.entry });
     if (again.overridden && !check.overridden) onPurpose(again.overridden);
@@ -538,16 +484,14 @@ async function main() {
   const g = spawnSync(process.execPath, [join(ROOT, 'test', 'helpers', 'no-real-claude', 'assert-none.mjs')], { cwd: ROOT, env, stdio: 'inherit' });
   const { outcome, code } = runOutcome({ suite, guardFailed: g.status !== 0 });
   progress?.finish({ ...suite, code });
-  // Which files never finished: test-run.mjs writes each finished file's path relative to its cwd (ROOT), real paths.
   let unfinished = [];
   if (outcome === 'run-timeout' || outcome === 'interrupted') {
     const realRoot = realpathSync(ROOT);
-    const keyOf = (f) => { const abs = resolve(ROOT, f); let p = abs; try { p = realpathSync(abs); } catch { /* gone */ } return relative(realRoot, p).replace(/\\/g, '/'); };
+    const keyOf = (f) => { const abs = resolve(ROOT, f); let p = abs; try { p = realpathSync(abs); } catch {} return relative(realRoot, p).replace(/\\/g, '/'); };
     let text = '';
-    try { text = readFileSync(completedFile, 'utf8'); } catch { /* no file finished */ }
+    try { text = readFileSync(completedFile, 'utf8'); } catch {}
     unfinished = unfinishedFiles(files, text, keyOf);
   }
-  // The relaunch record, written while the lock is still ours (the exit handler releases it).
   if (locked) {
     const before = readTimeoutRecords(recordsFile);
     const after = nextTimeoutRecords(before, { root: recordRoot, outcome, fingerprint: fp, now: Date.now(),
