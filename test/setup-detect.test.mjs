@@ -312,3 +312,14 @@ test('the engines facts keep finding, and carry no key when it is null', async (
   assert.deepEqual(missing.finding, finding);
   assert.ok(!('finding' in ready));
 });
+
+test('harness facts keep command and inUse next to finding', async () => {
+  const finding = { engine: 'codex', state: 'missing', reason: 'not-found' };
+  const { checks } = await detectSetup({ probes: { ...mockProbes, engines: fast([
+    { name: 'codex', label: 'Codex', ready: false, reason: 'x', cause: 'missing', finding, command: 'codex', inUse: false },
+    { name: 'claude', label: 'Claude Code', ready: true, reason: null },
+  ]) } });
+  const [codex, claude] = checks.find((c) => c.id === 'harnesses').facts.engines;
+  assert.deepEqual([codex.command, codex.inUse], ['codex', false]);
+  assert.ok(!('command' in claude) && !('inUse' in claude));
+});

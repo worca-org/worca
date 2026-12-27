@@ -1450,11 +1450,16 @@ first engine that is installed (in the picker's order) when that engine is your 
 already on it keeps its model, marked *not installed* with the reason, led by a **Set up** row for that engine, and can
 move to another engine. An engine that
 is installed but not signed in stays offered: the chat says what to fix when you send. Claude Code follows the same rule
-(`WORCA_CLAUDE_BIN`, else `claude` on your `PATH`). Every engine's setup row opens its setup dialog (**Connect
-OpenAI Codex**, **Connect Goose**, … **Connect Claude Code**): the install command and sign-in step from that engine's section below, its
-`WORCA_<ENGINE>_BIN`, a link to the section, and **Check again**. Check again asks the server whether the program is
-installed (the same look as the picker's) and, once it is, whether the engine is ready, as Models › Jobs reports it
-(`GET /api/engines/<engine>/setup`; Check again is `POST /api/engines/<engine>/setup`, which also tests your shell file for Claude Code). When no engine is installed, the model button says **Set up a harness**, and its
+(`WORCA_CLAUDE_BIN`, else `claude` on your `PATH`). Every engine's setup row opens its setup dialog (**Claude Code**, **OpenAI Codex**, **Goose**, …), and so does **Check
+<engine>** in a Catalogue group's ⋯ menu on Models. The head shows the engine's mark and name with its state word (**Ready**,
+**Not found**, **Can't run**, **Not signed in**, or a failing shell command). The body says the cause and then the fix, in
+the same words as the notice at start. It shows the install and sign-in commands (each with a copy button) only where they
+help, and, when everything works, a grey line and which `WORCA_<ENGINE>_BIN`-style variables the engine uses. The foot has
+the link to the engine's section here, **Close** and **Check again**. Opening the dialog reads the status without running
+anything (`GET /api/engines/<engine>/setup`); **Check again** is `POST /api/engines/<engine>/setup`: it asks the server
+whether the program is installed (the same look as the picker's) and, once it is, whether the engine is ready, as
+Models › Jobs reports it, and it also tests your shell file for Claude Code. Where only a restart helps (a variable that
+leads to a missing file), there is no **Check again**. When no engine is installed, the model button says **Set up a harness**, and its
 menu lists the engines to set up. A Claude chat sent while it is missing says "Claude Code is not installed" with the path it looked
 for, and its **Set up…** link opens the same dialog. On every engine but Claude, a chat has no shell and no
 file tools of its own, reads through worca's `read_file`, `grep` and `glob`, and stops with an error the moment the engine

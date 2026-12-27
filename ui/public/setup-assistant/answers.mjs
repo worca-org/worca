@@ -3,6 +3,7 @@ import { CHAT_ENGINE_NAMES, engineLabel } from '../../../src/shared/engine-switc
 import { GHE_COM_ACCOUNT_TYPE, normalizeGheHost, copilotBlockHost } from '../../../src/shared/ghe-host.mjs';
 import { runsOn } from '../../../src/shared/connections.mjs';
 import { engineSetup } from '../../../src/shared/engine-setup.mjs';
+import { findingText } from '../../../src/shared/cli-finding.mjs';
 import { LEVEL_INFO } from '../ui-level.mjs';
 import { EXEC_ENV_CHOICES } from './step-preferences.mjs';
 import { isObj } from '../../../src/shared/is.mjs';
@@ -109,7 +110,9 @@ export function harnessCards(detect, { catalog = [], picked = [] } = {}) {
     const isClaude = name === 'claude';
     const builtIn = builtInModels(catalog, name).length;
     let state;
+    const broken = e?.finding?.state === 'cli' || e?.finding?.state === 'missing' ? e.finding.state : null;
     if (!detect) state = isClaude ? 'ready' : 'missing';
+    else if (broken) state = broken === 'cli' ? 'not-ready' : 'missing';
     else if (e?.ready) state = 'ready';
     else if (isClaude && (claudeRow?.facts?.installed === true || claudeRow?.state === 'ok')) state = 'ready';
     else if (isClaude && !e && !claudeRow) state = 'ready';
@@ -592,6 +595,13 @@ export function welcomeFindings(detect) {
 
   const platform = detect.platform;
   const look = [];
+  for (const e of engines) {
+    const f = e?.finding;
+    if (!e?.inUse || !f || (f.state !== 'cli' && f.state !== 'missing')) continue;
+    const t = findingText(f, { label: e.label, command: e.command, surface: 'page' });
+    look.push({ key: `harness.${e.name}`, title: e.label, body: '', command: null, action: 'recheck', optional: false,
+      state: { word: t.word, tone: t.tone, cause: t.cause, fix: t.fix, restart: t.restart } });
+  }
   const card = (key, title, body, { command = null, action = 'recheck', optional = false } = {}) => look.push({ key, title, body, command, action, optional });
   if (row('direct')?.state === 'no' && !ok('proxyEnv')) {
     card('direct', 'No direct connection', 'api.anthropic.com can’t be reached directly. On a company network this usually means a proxy is needed.', { action: 'network' });

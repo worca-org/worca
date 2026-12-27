@@ -1,4 +1,5 @@
 import { markTile, markUrl } from '../models/brand-marks.mjs';
+import { inlineParts } from '../engine-setup.mjs';
 import { infoTip } from '../bridge-view.mjs';
 import { welcomeFindings, teamSwitch } from './answers.mjs';
 import { el as make, button as makeButton, badge, checkAgain, commandBox } from './ui.mjs';
@@ -85,7 +86,7 @@ export function paintWelcome(ctx) {
     for (const c of findings.look) {
       const act = c.action === 'network'
         ? btn('Set up proxy', 'btn btn-sm sg-look-act', () => setUpProxy(ctx))
-        : recheckBtn(c.key);
+        : c.state?.restart ? null : recheckBtn(c.key);
       rows.append(lookRow(doc, el, c, act));
     }
     out.append(group);
@@ -93,16 +94,29 @@ export function paintWelcome(ctx) {
   return out;
 }
 
+function inlineInto(doc, el, parent, text) {
+  for (const p of inlineParts(text)) parent.append(p.code !== undefined ? el('code', null, p.code) : p.text !== undefined ? doc.createTextNode(p.text) : p.link);
+  return parent;
+}
+
 function lookRow(doc, el, c, act) {
   const card = el('div', 'sg-look-card'); card.dataset.key = c.key;
   card.append(markFor(doc, c.key, 'md') || markTile(doc, { kind: 'glyph', key: 'alert' }));
   const main = el('div', 'sg-look-main');
   const head = el('div', 'sg-look-head');
-  head.append(el('span', 'sg-look-title', c.title), c.optional ? badge(doc, 'grey', 'Optional') : badge(doc, 'amber', 'Check'));
-  main.append(head, el('p', 'sg-look-body', c.body));
+  const s = c.state;
+  if (s) head.append(el('span', 'sg-look-title', c.title), el('span', `mdl-st ${s.tone}`, s.word));
+  else head.append(el('span', 'sg-look-title', c.title), c.optional ? badge(doc, 'grey', 'Optional') : badge(doc, 'amber', 'Check'));
+  main.append(head);
+  if (s) {
+    const body = el('p', 'sg-look-body');
+    inlineInto(doc, el, body, s.cause);
+    if (s.fix) { body.append(' '); body.append(inlineInto(doc, el, el('strong'), s.fix)); }
+    main.append(body);
+  } else main.append(el('p', 'sg-look-body', c.body));
   card.append(main);
   if (c.command) card.append(commandBox(doc, c.command));
-  card.append(act);
+  if (act) card.append(act);
   return card;
 }
 

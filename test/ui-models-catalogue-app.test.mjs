@@ -31,6 +31,7 @@ const ok = (body) => ({ status: 200, body });
 function server({ arms = [], settings = {}, projects = [], config = { steps: {}, customModels: [] }, calls = [], posts = [] } = {}) {
   const all = [
     ...arms,
+    ['GET', '/api/engines/claude/setup', ok({ name: 'claude', bin: 'claude', installed: true, ready: true, reason: null, finding: null, uses: [], shell: null })],
     ['GET', '/api/models/my-copilot-gpt/refs', ok({ predefinedShadow: false, steps: [], nodes: [], jobs: [{}, {}] })],
     ['DELETE', '/api/models/my-copilot-gpt', ok({ ok: true, clearedJobs: 2 })],
     ['GET', '/api/models', () => ok(modelsBody())],
@@ -467,17 +468,32 @@ const ENGINES_BODY = { engines: ENGINE_NAMES.map((name) => ({ name, label: name,
 const frame = (type) => app.recv({ type });
 const defaults = (doc, engine) => [...toggle(doc, engine).querySelectorAll('.badge.slate')].map((b) => b.textContent);
 
-test('3b: Escape on a group\'s More while its menu is open leaves the menu and the panel (Claude Code\'s one item is off, so the focus stays on More)', async () => {
+test('3b: Escape in a group\'s More menu closes the menu and leaves the panel open (Default is off, so the focus lands on Check Claude Code)', async () => {
   const { window, doc } = await boot({ hash: 'models' });
   press(window, row(doc, 'my-copilot-gpt'));
   const more = group(doc, 'claude').querySelector('.mdl-grp-more');
   more.focus();
   press(window, more);
   assert.ok(doc.querySelector('.wfv-menu'), 'the group menu is open');
-  assert.equal(doc.activeElement, more, 'its only item is off: the focus stays on More');
+  assert.equal(doc.activeElement, menuItem(doc, 'Check Claude Code'), 'the one enabled item takes the focus');
   pressEscape(window, doc.activeElement);
-  assert.ok(doc.querySelector('.wfv-menu'), 'the menu is still open');
+  assert.equal(doc.querySelector('.wfv-menu'), null, 'the menu closed');
   assert.ok(side(doc), 'the panel is still open: an open menu closes first');
+});
+
+test('F12: the group menu offers Check Claude Code and it opens the Connect dialog on Ready; an engine without a setup entry has no such item', async () => {
+  const { window, doc } = await boot({ hash: 'models' });
+  press(window, group(doc, 'claude').querySelector('.mdl-grp-more'));
+  press(window, menuItem(doc, 'Check Claude Code'));
+  const modal = doc.getElementById('engine-setup-modal');
+  assert.equal(modal.classList.contains('hidden'), false);
+  await settle();
+  assert.equal(doc.getElementById('engine-setup-title').textContent, 'Claude Code');
+  assert.deepEqual([doc.getElementById('engine-setup-state').className, doc.getElementById('engine-setup-state').textContent], ['mdl-st ok', 'Ready']);
+  doc.getElementById('engine-setup-close').click();
+  press(window, group(doc, 'cursor').querySelector('.mdl-grp-more'));
+  assert.equal(menuItem(doc, 'Check Cursor'), undefined);
+  pressEscape(window, doc.activeElement);
 });
 
 test('4b: the engines answer landing while you type keeps the focus and the caret in the search', async () => {

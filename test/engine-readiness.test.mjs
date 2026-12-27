@@ -130,3 +130,26 @@ test('claude gets { force } and other engines get {}: a forced readiness asks ag
   assert.deepEqual(seen.codex, [{}, {}]);
   resetEngineReadiness();
 });
+
+test('a row with a finding carries the bare command', async () => {
+  const finding = { engine: 'claude', state: 'cli', reason: 'var-no-file', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' };
+  const list = await engineReadiness({ preflights: { claude: async () => ({}) }, force: true, mock: false, backends: () => [],
+    env: { WORCA_CLAUDE_BIN: '/secret/dir/claude' }, cliCheck: async (name) => (name === 'claude' ? finding : null), inUse: () => true });
+  const claude = list.find((e) => e.name === 'claude');
+  assert.equal(claude.command, 'claude');
+  assert.ok(!JSON.stringify(claude).includes('/secret'));
+  assert.ok(!('command' in list.find((e) => e.name === 'codex')));
+});
+
+test('a row with a finding says whether the engine is in use, after a cached read too', async () => {
+  resetEngineReadiness();
+  const finding = { engine: 'codex', state: 'missing', reason: 'not-found' };
+  const opts = { preflights: { codex: async () => ({}) }, mock: false, backends: () => [], env: {}, now: 1000,
+    cliCheck: async (name) => (name === 'codex' ? finding : null) };
+  const first = await engineReadiness({ ...opts, force: true, inUse: (n) => n === 'codex' });
+  assert.equal(first.find((e) => e.name === 'codex').inUse, true);
+  const second = await engineReadiness({ ...opts, inUse: () => false });
+  assert.equal(second.find((e) => e.name === 'codex').inUse, false);
+  assert.ok(!('inUse' in second.find((e) => e.name === 'claude')));
+  resetEngineReadiness();
+});

@@ -334,6 +334,17 @@ export const COMPONENTS = Object.freeze([
     builder: { file: 'status-ring.mjs', export: 'renderStatusRing' }, audit: audit(),
   },
   {
+    id: 'state-word', name: 'State word', kind: 'mark',
+    purpose: 'A thing\'s readiness as one dot and one word: Ready, Not found, Can\'t run, Not signed in.',
+    css: ['design-system/status-mark.css'], base: ['mdl-st'], elements: [],
+    variants: [], sizes: [{ name: 'small', class: 'mdl-st-sm' }], shapes: [], tones: [],
+    states: [{ name: 'ok', class: 'ok' }, { name: 'need', class: 'need' }, { name: 'fail', class: 'fail' }, { name: 'off', class: 'off' }],
+    parts: [], guests: [], hooks: [],
+    example: '<span class="{class} ok">Ready</span>',
+    examples: [{ name: 'cannot run', html: '<span class="mdl-st fail">Can\'t run</span>' }],
+    builder: null, audit: audit(),
+  },
+  {
     id: 'disclosure', name: 'Disclosure', kind: 'surface',
     purpose: 'A details box whose summary turns a chevron when it opens.',
     css: ['design-system/native-control.css'], base: ['disclosure'], elements: [],
@@ -410,7 +421,6 @@ export const PATTERNS = Object.freeze([
   ['Dialog step head', 'a composed dialog head'],
   ['Harness tiles', 'owned by the setup assistant'],
   ['Role tiles', 'owned by the workflows feature'],
-  ['State word', 'owned by the models feature'],
   ['Models tabs', 'Tabs in the models feature'],
   ['Model picker (columns)', 'owned by the models feature'],
 ].map(([heading, why]) => Object.freeze({ heading, why })));

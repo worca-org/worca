@@ -1,7 +1,7 @@
 import { listEngines } from './index.mjs';
 import { engineLabel, CHAT_ENGINE_NAMES } from '../../shared/engine-switch.mjs';
 import { noticeLine } from '../../shared/cli-finding.mjs';
-import { cliChecksApply, checkCli, inFlightCheck, cliTarget, usesOf, findingFromSpawnError } from '../cli-check.mjs';
+import { cliChecksApply, checkCli, inFlightCheck, cliTarget, usesOf, findingFromSpawnError, enginesInUse } from '../cli-check.mjs';
 import { chatEngineNotInstalled } from './chat.mjs';
 import { readShellFile, testShellFile, shellCheckApplies, shellFinding } from '../shell-file-check.mjs';
 import { composeSpawnEnv } from './spawn.mjs';
@@ -38,9 +38,10 @@ export function engineLocks(env = process.env) {
 }
 
 export async function engineReadiness({ force = false, now = Date.now(), mock = envFlag('WORCA_MOCK', 'ORCH_MOCK'), preflights = {},
-  backends = listExecBackends, env = process.env, cliCheck = checkCli } = {}) {
+  backends = listExecBackends, env = process.env, cliCheck = checkCli, inUse = (name) => enginesInUse().includes(name) } = {}) {
+  const withUse = (rows) => rows.map((r) => (r.finding ? { ...r, inUse: inUse(r.name) } : r));
   const hit = force ? null : cachedReadiness(now);
-  if (hit) return hit;
+  if (hit) return withUse(hit);
   const list = await Promise.all(listEngines().filter((e) => e.name !== 'mock').map(async (e) => {
     const refusal = brokerEngineRefusal(e.name);
     if (refusal) return { name: e.name, label: engineLabel(e.name), ready: false, reason: refusal, broker: true };
@@ -51,7 +52,7 @@ export async function engineReadiness({ force = false, now = Date.now(), mock = 
       const finding = await cliCheck(e.name, { force }).catch(() => null);
       if (finding) {
         const reason = noticeLine(finding, { label: engineLabel(e.name), command: cliTarget(e.name).command, surface: 'notice' });
-        return { name: e.name, label: engineLabel(e.name), ready: false, reason, cause: finding.state === 'missing' ? 'missing' : 'cli', finding };
+        return { name: e.name, label: engineLabel(e.name), ready: false, reason, cause: finding.state === 'missing' ? 'missing' : 'cli', finding, command: cliTarget(e.name).command };
       }
     }
     let r;
@@ -61,7 +62,7 @@ export async function engineReadiness({ force = false, now = Date.now(), mock = 
       ...(r?.refusal && r.cause ? { cause: r.cause } : {}), ...(sandbox ? { sandbox } : {}) };
   }));
   storeReadiness(list, now);
-  return list;
+  return withUse(list);
 }
 
 export async function engineSetupStatus(name, { force = false, remoteMode = false, notInstalled = chatEngineNotInstalled, readiness = engineReadiness,
@@ -77,7 +78,7 @@ export async function engineSetupStatus(name, { force = false, remoteMode = fals
     return { name, bin: command, installed: false, missing, ready: false, reason: null, finding, uses, shell };
   }
   const row = (await readiness({ force })).find((e) => e.name === name) || null;
-  const finding = row?.finding ?? (name === 'claude' && row?.cause === 'signin' ? { engine: name, state: 'signin', reason: 'signed-out' } : null);
+  const finding = row?.finding ?? (row?.cause === 'signin' ? { engine: name, state: 'signin', reason: 'signed-out' } : null);
   return { name, bin: command, installed: true, missing: null, ready: row ? row.ready === true : null, reason: row?.reason || null,
     ...(row?.broker ? { broker: true } : {}), finding, uses, shell };
 }

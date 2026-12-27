@@ -269,3 +269,12 @@ test('badge tones: peach is the badge\'s, not a card guest', () => {
   assert.ok(!component('card').guests.some((g) => g.class === 'peach'));
   assert.ok(library.get('peach')?.component === 'badge');
 });
+
+test('State word is a library component, not a pattern (heading in the guide; ok stays Toast\'s tone, the state classes are states)', () => {
+  assert.ok(!PATTERNS.some((x) => x.heading === 'State word'));
+  const c = COMPONENTS.find((x) => x.id === 'state-word');
+  assert.ok(c);
+  assert.match(readFileSync(join(ROOT, 'docs/design-system.md'), 'utf8'), /^### State word$/m);
+  assert.ok(c.states.some((x) => x.class === 'ok'));
+  assert.ok(COMPONENTS.find((x) => x.id === 'toast').tones.some((x) => x.class === 'ok'));
+});

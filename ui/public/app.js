@@ -208,6 +208,7 @@ import { testFlow, testModelRow } from './models/model-lists.mjs';
 import { createModelsView } from './models/models-page.mjs';
 import { createPresets } from './run-presets/presets.mjs';
 import { createGuides } from './getting-started/guides.mjs';
+import { paintCliNotice } from './cli-notice.mjs';
 import { createDiffTab } from './history/diff-tab.mjs';
 import { createQuestionPanel } from './runs/question-panel.mjs';
 import { appendLog, createLogPane, flashLabel } from './runs/log-pane.mjs';
@@ -1293,7 +1294,7 @@ const modelsPage = createModelsView({
     showView, JOBS_PART_OF, currentView, state, parseHash, views,
     returnAfterAdd: (...a) => returnAfterAdd(...a), openSetup: (...a) => openSetup(...a), testModelRow: (...a) => testModelRow(...a),
     confirmModal: (...a) => confirmModal(...a), refreshFreeDaily: (...a) => refreshFreeDaily(...a),
-    testFlow: (...a) => testFlow(...a), readyEngines: (...a) => readyEngines(...a), selectedProjectPath: (...a) => selectedProjectPath(...a),
+    testFlow: (...a) => testFlow(...a), readyEngines: (...a) => readyEngines(...a), openEngineSetup: (...a) => guides.openEngineSetup(...a), selectedProjectPath: (...a) => selectedProjectPath(...a),
     loadConfig: (...a) => loadConfig(...a), loadRunDefaults: (...a) => loadRunDefaults(...a), pageEscapeYields: (...a) => pageEscapeYields(...a),
     hideInfoTip: (...a) => hideInfoTip(...a), loadSettings: (...a) => loadSettings(...a),
     get engineReadyRows() { return engineReadyRows; },
@@ -5322,6 +5323,7 @@ if (typeof window !== 'undefined') window.__np = Object.assign(window.__np || {}
 
 void loadOnboarding().finally(() => { gs.settled = true; });
 void paintTeamNotice();
+readyEngines(() => paintCliNotice(engineReadyRows, { storage: localStorage, runEngine: mvState.runEngine }));
 async function postGuidePrefs(patch) {
   try {
     const res = await fetch('/api/onboarding', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) });

@@ -405,7 +405,7 @@ test('mentions: two pages keep their own popup and their own files', () => {
 
 const GUIDES = `<nav class="nav"></nav><div id="getting-started-host"></div><p id="gsSettingsMsg"></p><button id="gsShowAgain"></button>
   <button id="acct-team-setup" hidden><span class="mi-lbl"></span></button>
-  <div id="engine-setup-modal" class="viewer-modal hidden"><div class="card"><h2 id="engine-setup-title"></h2><div id="engine-setup-status"></div><div id="engine-setup-guide"></div>
+  <div id="engine-setup-modal" class="viewer-modal hidden"><div class="card"><span id="engine-setup-mark"></span><h2 id="engine-setup-title"></h2><span id="engine-setup-state"></span><div id="engine-setup-status"></div><div id="engine-setup-guide"></div>
     <a id="engine-setup-docs"></a><button id="engine-setup-check">Check again</button><button id="engine-setup-close"></button></div></div>`;
 const STATUS = { steps: { claude: true, project: false, run: false, realRun: false }, claude: { auth: 'signed-in', bin: 'claude' }, welcomeSeen: true, roleDefaultsNoticeSeen: true, hidden: false };
 function guidesRig({ view = 'getting-started', known = {} } = {}) {
@@ -456,15 +456,18 @@ test('getting started: a burst of changes reads once', async () => {
 
 test('engine setup: an answer for an engine the dialog left paints nothing; a check that failed says why', async () => {
   const { guides } = guidesRig();
-  const [answer, release] = held({ installed: true, bin: 'codex', ready: true });
-  Object.assign(page.answers, { 'GET /api/engines/codex/setup': answer, 'GET /api/onboarding': STATUS });
+  const READY = (name) => ({ installed: true, bin: name, ready: true, finding: null, uses: [], shell: null });
+  const [answer, release] = held(READY('codex'));
+  Object.assign(page.answers, { 'GET /api/engines/codex/setup': answer, 'GET /api/engines/claude/setup': READY('claude'), 'GET /api/onboarding': STATUS });
   guides.openEngineSetup('codex');
   assert.equal($('#engine-setup-check').textContent, 'Checking…');
   guides.openEngineSetup('claude');
   await page.settle(3);
-  assert.equal($('#engine-setup-status').textContent, "Found claude, installed and signed in. You're set.");
+  assert.equal($('#engine-setup-title').textContent, 'Claude Code');
+  assert.equal($('#engine-setup-state').textContent, 'Ready');
   release(); await page.settle(3);
-  assert.equal($('#engine-setup-status').textContent, "Found claude, installed and signed in. You're set.");
+  assert.equal($('#engine-setup-title').textContent, 'Claude Code');
+  assert.equal($('#engine-setup-state').textContent, 'Ready');
   assert.equal($('#engine-setup-check').disabled, false);
   const [lost, letGo] = held(LOST);
   page.answers['GET /api/engines/codex/setup'] = lost;
@@ -472,9 +475,9 @@ test('engine setup: an answer for an engine the dialog left paints nothing; a ch
   await page.settle(3);
   letGo(); await page.settle(3);
   assert.ok(!$('#engine-setup-modal').textContent.includes(UNREACHABLE_READ), 'the check of Codex failed, not the one on screen');
-  page.answers['GET /api/onboarding'] = LOST;
+  page.answers['POST /api/engines/claude/setup'] = LOST;
   page.click($('#engine-setup-check')); await page.settle(3);
-  assert.ok($('.ob-setup-checked').textContent.includes(UNREACHABLE_READ));
+  assert.ok($('.ob-setup-checked').textContent.includes("Couldn't check just now"));
   guides.openEngineSetup('nobody');
   assert.match($('#engine-setup-title').textContent, /Claude/, 'an unknown engine opens nothing');
 });
