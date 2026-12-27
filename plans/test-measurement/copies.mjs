@@ -1,7 +1,7 @@
 // Two temporary copies of the code, with the old and the small suite, and what we do in them.
 // Never touches your checkout, your settings, a branch or GitHub. The copies are removed at the end.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { cpus, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -48,7 +48,10 @@ export async function withCopies({ repo, oldSha, smallSha }, work) {
     must('git', ['clone', '-q', '--shared', '--no-checkout', repo, dir]);
     must('git', ['remote', 'remove', 'origin'], dir);
     must('git', ['checkout', '-q', '--detach', sha], dir);
-    must('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], dir);
+    must('npm', ['ci', '--no-audit', '--no-fund'], dir);
+    // node-pty's macOS package ships this file without the mark, and then no terminal opens.
+    const helper = join(dir, 'node_modules/node-pty/prebuilds', `${process.platform}-${process.arch}`, 'spawn-helper');
+    if (existsSync(helper)) chmodSync(helper, 0o755);
   }
   return work({ old, small, home });
 }
@@ -114,7 +117,9 @@ export async function replayAll({ replay, patches, wholeSuite = null }, { old, s
   wholeSuite ??= await red(small, []);
   const whole = async (bugs) => {
     for (const b of bugs) put(small, b);
-    const names = (await red(small, [])).filter((n) => !wholeSuite.includes(n));
+    let names = (await red(small, [])).filter((n) => !wholeSuite.includes(n));
+    // Only a test that is red twice counts: one can fail by chance on a busy machine.
+    if (names.length) { const again = await red(small, []); names = names.filter((n) => again.includes(n)); }
     reset();
     return names;
   };

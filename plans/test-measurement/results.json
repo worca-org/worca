@@ -146,7 +146,8 @@
       "smallTests": [
         "test/ask-panel-render.test.mjs",
         "test/ask-panel-stream.test.mjs",
-        "test/ui-composer-editor.test.mjs"
+        "test/ui-composer-editor.test.mjs",
+        "test/pages-typed-text-stays.test.mjs"
       ]
     },
     {

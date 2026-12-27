@@ -20,7 +20,7 @@ The trial takes about a minute and saves nothing. If it works, start the real ru
 node worca-measure/plans/test-measurement/measure.mjs
 ```
 
-The real run times the small suite, the old suite and the small suite again, then puts the saved bugs back. It uses the whole machine, and the old suite can take from 20 minutes to well over an hour. Close heavy apps and plug in a laptop.
+The real run times the small suite, the old suite and the small suite again, then puts the saved bugs back. It uses the whole machine, and takes about 50 minutes on a fast laptop (the old suite alone took 27 on an 11-core Mac), longer on a smaller one. Close heavy apps and plug in a laptop.
 
 When it ends, it names one file in `machines/`. Send that file back. It holds the system, processor, memory, Node version, times and test names, and no user or computer name. Then delete the `worca-measure` folder.
 
@@ -63,7 +63,7 @@ If a drawn bug cannot be put back because its code was replaced later, the next 
 1. Put the bug back by hand on `dev` before the cut, with the smallest change you can. Old fixes no longer revert cleanly.
 2. Save the change: `git diff > plans/test-measurement/bugs/<number>.patch`.
 3. In `results.json`, list the old test that must go red in `proofTests`, and the closest tests of the small suite in `smallTests`.
-4. Run `measure.mjs shared`. It checks that the tests are green without the bug, that the old test goes red with it, and that the small suite goes red too. If the closest tests stay green, it runs `npm run check` and the whole small suite before it counts a miss.
+4. Run `measure.mjs shared`. It checks that the tests are green without the bug, that the old test goes red with it, and that the small suite goes red too. If the closest tests stay green, it runs `npm run check` and the whole small suite before it counts a miss. A test counts as red there only if it is red twice, because one can fail by chance on a busy machine.
 5. Read the red test it names. It must fail because of the bug.
 
 For each miss, add one test for that behaviour and run again, or set `now` to `accepted` and say why in `note`. `first` keeps the first result, so a repaired miss still shows.
