@@ -1104,6 +1104,39 @@ work. For an npm install worca runs the package's native `claude.exe` next to np
 or the Bedrock / Vertex switch in worca's environment counts as signed in. When a chat turn or a model test fails
 because the CLI is signed out, worca says so instead of showing the bare error.
 
+### Locked-down steps
+
+Two built-in steps run locked down: **Prerequisites** (`prerequisites`) and Promo video's **Promo: brand**
+(`promoBrand`). They read what a person wrote, or files fetched from the web, so they get as little as possible:
+
+- **Tools:** Read, Write and Glob only. No shell, no web, no search tool, no skills, no slash commands, and no MCP server
+  (strict MCP config).
+- **Reads:** the secret files stay denied (`.env*`, key files, `~/.ssh`, cloud and credential stores, the coding CLIs'
+  sign-ins). Promo: brand also has a read guard that refuses a Read or Glob outside the run's pipeline folder;
+  Prerequisites must read the project and the workflow's steps, so it has the deny rules only.
+- **Writes:** a write guard refuses every path but the step's own output files.
+- **Settings:** only the project's settings load. When the run loads your own Claude setup, the step keeps only your
+  sign-in (an API key helper and the sign-in variables): no user hooks, plugins or skills.
+
+Only Claude Code can hold this, so a run that puts one of these steps on another engine is refused at start, and no
+per-step pick can override that. Where each setup stands:
+
+| Setup | The lockdown |
+|---|---|
+| This machine | holds |
+| The hosted Docker image (agent isolation) | holds |
+| The credential broker | holds |
+| A Docker or E2B sandbox | the guards cannot run there: an explicit sandbox pick is refused (pick Local for the workflow); a saved sandbox default steps aside and the run stays local; a paused run that started on such a default is refused on resume |
+| Shared sessions | a locked step never joins one |
+
+**Known gaps.**
+- Managed settings that set `allowManagedHooksOnly` or `disableAllHooks` drop the write and read guards (as they do
+  for Design). The tool list, the deny rules and the strict MCP config still hold, because they ride the command line:
+  no shell, no web, no MCP, and the secret files stay denied. Only the narrowing of writes to exact files, and of reads
+  to folders, is lost.
+- The project's own `.claude/settings.json` hooks still load, as for every agent. The locked step cannot write one, but
+  an earlier shell step in the same workflow can.
+
 ## Codex
 
 worca can run pipelines and chats on OpenAI's Codex CLI.

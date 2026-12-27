@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Promo video: brand input, a prerequisites check, and the product's own mascot
+
+- **Brand.** The setup form asks for the brand: creative freedom (the new brand step offers a few directions to pick from) or your brand guide or reference (a file, a link or a video, copied into the run first). The brand step writes `promo/brand.md`, which the script, capture, mascot and scenes steps follow, and lists the elements the film may use beyond the product's own screens, captions and cards. It runs locked down: Read, Write and Glob only, no shell, no web, no MCP, no secret files, and writes only its own file.
+- **The first five seconds.** The script designs an opening (the product on screen at once, motion by 1.5 s, the hook readable by 2 s, the payoff by 5 s), the scenes build it, and the review checks it first with the kit's new `opening.mjs`. A fix cycle re-captures only the plates a finding names.
+- **Prerequisites.** Two new library cards, put first in any workflow: the Prerequisites agent lists what the run needs (API keys and their permissions, programs, services, files) and the Prerequisites check tests each one before anything else runs. Promo video starts with them. The agent runs locked down like the brand step, so a run that puts it on another engine, or in a Docker or E2B sandbox, is refused at start (a saved sandbox default steps aside and the run stays local). See [Prerequisites](docs/prerequisites.md).
+- **Mascots are off by default.** Switched on, the film uses the product's own mascot (found in the project or its brand guide), one designed for it when you ask for that, or an image you attach. A designed mascot is never a fallback: a product with no mascot of its own gets a film with none. A designed mascot has no arms or hands; the product's own keeps its real shape. No mascot is ever a person.
+- Worca's own mascot appears only in a film of Worca itself, and only when you attach its image.
+- The render stops with a finding when a scene uses a mascot that is still the kit's grey placeholder. An older film folder (no `character.js`, or a `kit.js` and `index.html` from before the split) stops the same way, with a note to delete the old runtime files and run the narrate and mascot steps again.
+- Existing copies of the Promo video workflow that you never edited get the new steps on upgrade.
+
 ### The chat can read a run's log, a step's transcript and a timeline, and see whether a direction arrived
 
 - Ask three new read-only tools: `get_run_logs` (the Logs tab, by step, paged, `tail` for a live run), `get_step_transcript` (one step's messages, reasoning and tool calls) and `get_run_timeline` (every step with its times and the time of its last activity, so a quiet step with an open `Bash` call reads as waiting). Tool output and prompts are not in these records, and secrets are redacted by pattern.

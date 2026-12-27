@@ -44,8 +44,8 @@ const SHIPPED_SHAPES = {
   wf_presentation: 'n_audio,n_audit,n_build,n_bundle,n_clarify,n_end,n_export,n_narr,n_or,n_outputs,n_pdf,n_review,n_system,n_task'
     + '|w1,w12,w14,w15,w17,w18,w19,w2,w20,w21,w22,w23,w24,w25,w26,w27,w28,w3,w30,w31,w35,w36,w37,w4,w5,w6,w7,w8,w9',
   wf_architecture_c4: 'n_architect,n_check,n_discover,n_end,n_render,n_setup,n_task|w1,w10,w2,w3,w4,w5,w6,w7,w8,w9',
-  wf_promo_video: 'n_capture,n_end,n_explore,n_mascot,n_narrate,n_or,n_render,n_review,n_scenes,n_setup,n_task,n_voice,n_voices,n_write'
-    + '|w1,w10,w11,w12,w13,w14,w15,w16,w17,w18,w19,w2,w20,w21,w22,w25,w26,w27,w28,w3,w30,w31,w4,w5,w6,w7,w8,w9',
+  wf_promo_video: 'n_brand,n_brandfetch,n_capture,n_end,n_explore,n_mascot,n_narrate,n_needs,n_or,n_prereq,n_render,n_review,n_scenes,n_setup,n_task,n_voice,n_voices,n_write'
+    + '|w1,w10,w11,w12,w13,w14,w15,w16,w17,w18,w19,w2,w20,w21,w22,w25,w26,w27,w28,w3,w30,w31,w32,w33,w34,w35,w36,w37,w38,w39,w4,w40,w41,w42,w43,w44,w45,w46,w5,w6,w7,w8,w9',
   wf_build_plan: 'n_decompose,n_end,n_impl,n_review,n_task|w1,w2,w3,w4,w5,w6,w7',
   wf_plans: 'n_end,n_plan,n_split,n_sweep,n_task|w1,w2,w3,w4,w5,w6,w7',
 };

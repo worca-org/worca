@@ -11,7 +11,7 @@ import { runsOn } from '../shared/connections.mjs';
 
 import {
   RunHarness, isPause, pauseErr, firstLine, jsonClone,
-  clipMiddle, sumStepActive, normalizeClarifyAnswer, findDisabledPluginFor,
+  clipMiddle, sumStepActive, normalizeClarifyAnswer, findDisabledPluginFor, answersFrom, answerSourceOf,
 } from './run-harness.mjs';
 import { resolveGraph, loadAgentFile, GRAPH_DEFAULT_WORKFLOW, writeGraphWorkflow, readWorkflow, readRunnableWorkflow, isReservedWorkflowId } from './workflows.mjs';
 import { loadScriptRegistry } from './script-registry.mjs';
@@ -36,12 +36,13 @@ import { DISPOSITIONS_MAX_BYTES, applyDispositions, withCounts, normalizeConflic
 import { criterionIds } from '../shared/review/coverage.mjs';
 import { createScheduler, sliceExecutionId, QUIESCENCE_WARNING } from './graph/dataflow.mjs';
 import { sigkillGraceMs } from './engines/spawn.mjs';
-import { runExecution, allocateOutputs, allocateVerdict, readDecomposition, decompositionProblems, _testing as executorTesting } from './graph/executor.mjs';
+import { runExecution, allocateOutputs, allocateVerdict, readDecomposition, decompositionProblems, workflowStepsOf, _testing as executorTesting } from './graph/executor.mjs';
 import { serialQueue, measureCodeCursor, collectStepEvidence, withoutMembers } from './graph/human-evidence.mjs';
 import { estimateStepHours, resolveConstants, sumStepHours } from '../shared/human-estimate.mjs';
 import { diffNumstat } from './git-info.mjs';
 import { humanEstimateOverrides } from './settings.mjs';
 import { renderPromptArtifact } from './phases.mjs';
+import { runAnswersFor } from './run-answers.mjs';
 import { listModels, modelHasBaseUrlRouting, resolveRunConfig, stepSlotDefaults, slotSourceLines, modelCostConfig, bridgedModelInfo } from './config.mjs';
 import { isPremiumModel } from './model-tiers.mjs';
 import { noModelLines } from './role-defaults.mjs';
@@ -1058,7 +1059,7 @@ export class GraphOrchestrator extends RunHarness {
     if (!pq) return false;
     this.pendingQuestion = null;
     this._log('orchestrator', 'info', `End reached; withdrawing pending ${pq.kind} "${pq.id}"`);
-    pq.resolve(pq.kind === 'gate' ? { decision: 'continue' } : pq.kind === PLAN_ASK_KIND ? { decision: 'withdrawn' } : { answers: [] });
+    pq.resolve(pq.kind === 'gate' ? { decision: 'continue' } : pq.kind === PLAN_ASK_KIND ? { decision: 'withdrawn' } : answersFrom('withdrawn', { answers: [] }));
     return true;
   }
 
@@ -1275,6 +1276,7 @@ export class GraphOrchestrator extends RunHarness {
       bindings: args.bindings || {},
       trigger: args.trigger || { wireIds: [], freshPorts: [] },
       template: this.resolved.template,
+      workflowSteps: (this._workflowSteps ??= workflowStepsOf(this.resolved)),
       portsFn: this.resolved.ports,
       ports,
       meta: nc.meta || {},
@@ -1730,14 +1732,11 @@ export class GraphOrchestrator extends RunHarness {
     const autoBlocks = this.auto && !(this._nightOwnsAuto({ kind: 'questions' }) && this._nightOwnsAuto({ kind: 'form', origin: 'questions' }));
     const enabled = !!nc.askQuestions && nc.runnerType !== 'clarifier' && !autoBlocks && !ctx.slice;
     ctx.questionsEnabled = enabled;
+    ctx.runAnswers = runAnswersFor(this.pipeline.id, ctx.nodeId, this.resolved?.agentsByKey);
     if (!enabled) return;
-    ctx.questionsAnswered = readStepQuestions(this.pipeline.id)
-      .filter((r) => r.nodeId === ctx.nodeId)
-      .flatMap((r) => r.answers);
+    ctx.questionsAnswered = readStepQuestions(this.pipeline.id).filter((r) => r.nodeId === ctx.nodeId).flatMap((r) => r.answers);
     ctx.askForms = nc.meta?.ask?.forms || null;
-    ctx.formAnswers = readStepQuestions(this.pipeline.id)
-      .filter((r) => r.nodeId === ctx.nodeId && r.formAnswer)
-      .map((r) => r.formAnswer);
+    ctx.formAnswers = readStepQuestions(this.pipeline.id).filter((r) => r.nodeId === ctx.nodeId && r.formAnswer).map((r) => r.formAnswer);
     ctx.questionsFile = this._questionsPath(ctx.nodeId, ctx.ordinal, 1);
   }
 
@@ -1835,7 +1834,7 @@ export class GraphOrchestrator extends RunHarness {
         Object.assign(this._secretEnv, held);
         const formBy = this.answeredBy(`questions-${stepKey}-r${round}`);
         const formNight = this.nightDecision(`questions-${stepKey}-r${round}`);
-        const formRow = { kind: 'form', form: formAsk.form, version: formAsk.version, values, ...(formBy ? { answeredBy: formBy } : {}), ...(formNight ? { night: formNight } : {}) };
+        const formRow = { kind: 'form', form: formAsk.form, version: formAsk.version, values, ...(formBy ? { answeredBy: formBy } : {}), ...(formNight ? { night: formNight } : {}), ...answerSourceOf(answered) };
         await writeStepQuestions(this.pipeline.id, stepKey, round, {
           agentKey: nc.key, nodeId: ctx.nodeId, answers: formRow,
         });
@@ -1847,6 +1846,7 @@ export class GraphOrchestrator extends RunHarness {
         ctx.questionsFile = round < MAX_QUESTION_ROUNDS
           ? this._questionsPath(ctx.nodeId, ctx.ordinal, round + 1)
           : null;
+        ctx.runAnswers = runAnswersFor(this.pipeline.id, ctx.nodeId, this.resolved?.agentsByKey);
         this._log(agentLabel, 'debug', `resuming with form "${formAsk.form}" answers (round ${round})`, attr);
         result = await this._runNodeAttempts(nc, ctx);
         continue;
@@ -1867,11 +1867,11 @@ export class GraphOrchestrator extends RunHarness {
       this._checkAbort();
       const answers = normalizeClarifyAnswer(payload, questions);
       const byId = new Map(questions.map((q) => [q.id, q]));
-      const enriched = answers.map((a) => ({ id: a.id, question: byId.get(a.id)?.question || '', choice: a.choice }));
+      const enriched = answers.map((a) => ({ id: a.id, question: byId.get(a.id)?.question || '', choice: a.choice, ...(a.defaulted ? { defaulted: true } : {}) }));
       const answerBy = this.answeredBy(`questions-${stepKey}-r${round}`);
       const answerNight = this.nightDecision(`questions-${stepKey}-r${round}`);
       await writeStepQuestions(this.pipeline.id, stepKey, round, {
-        agentKey: nc.key, nodeId: ctx.nodeId, answers: { answers: enriched, ...(answerBy ? { answeredBy: answerBy } : {}), ...(answerNight ? { night: answerNight } : {}) },
+        agentKey: nc.key, nodeId: ctx.nodeId, answers: { answers: enriched, ...(answerBy ? { answeredBy: answerBy } : {}), ...(answerNight ? { night: answerNight } : {}), ...answerSourceOf(payload) },
       });
       await appendAudit(this.pipeline.dir, `${agentLabel}: ${enriched.length} answer(s) received${byActor(answerBy)} (round ${round}).`, { actor: answerBy });
       await rm(qPath, { force: true }).catch(() => {});
@@ -1881,6 +1881,7 @@ export class GraphOrchestrator extends RunHarness {
       ctx.questionsFile = round < MAX_QUESTION_ROUNDS
         ? this._questionsPath(ctx.nodeId, ctx.ordinal, round + 1)
         : null;
+      ctx.runAnswers = runAnswersFor(this.pipeline.id, ctx.nodeId, this.resolved?.agentsByKey);
       this._log(agentLabel, 'debug', `resuming with ${enriched.length} answer(s) (round ${round})`, attr);
       result = await this._runNodeAttempts(nc, ctx);
     }
