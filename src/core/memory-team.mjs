@@ -143,7 +143,6 @@ async function projectDirFor(key, explicit = null) {
   return typeof s.projectDir === 'string' && existsSync(s.projectDir) ? s.projectDir : null;
 }
 
-// Why: A legacy-only marker is a change while the team still holds what this machine synced, so the roles reach the team.
 async function unchangedSinceSync(marker, ids, name, snapshot) {
   if (!marker) return false;
   if (marker === ids.hash) return true;
@@ -371,7 +370,6 @@ async function planOps(key, claimed) {
       if (entry.teamDelete) ops.push({ name, kind: 'delete', team: true });
       continue;
     }
-    // Why: Shared only for its roles: the push checks the branch again (`base`), so a teammate's newer version is never reverted.
     const base = !entry.force && !entry.teamDelete && marker && marker !== hash && marker === ids.legacy ? marker : null;
     ops.push({ name, kind: 'upsert', meta, body: local.body, hash, readHash: hashText(local.text), ...(base ? { base } : {}) });
   }
@@ -387,7 +385,6 @@ async function applyOps(dir, ops, author) {
   const ls = await runTeamGit(dir, ['ls-files', '-z', '--', `${TEAM_NOTES_REL}/`]);
   if (!ls.ok) return { code: 'COMMIT_FAILED', stderr: ls.stderr };
   const onBranch = ls.stdout.split('\0').filter(Boolean);
-  // Why: A roles-only share (planOps `base`) goes only while the branch, as fetched now, still holds what this machine synced.
   for (const op of ops) if (op.base) op.skipped = (await branchNoteHash(notes, op.name)) !== op.base;
   // Why: Deletions first: else a note renamed only in case is deleted right after it is written.
   for (const op of [...ops].filter((o) => !o.skipped).sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'delete' ? -1 : 1))) {
@@ -427,7 +424,6 @@ function hostRefusedNames(stderr, ops) {
   for (const m of String(stderr || '').matchAll(re)) if (upserts.has(m[1])) out.add(m[1]);
   return out;
 }
-// Why: Pinning a note needs a push the remote accepted; a half that pushed nothing (skipped ops only) proves nothing.
 async function bisectRefusal(key, dir0, ops, opts, releaseSkipped = async () => {}) {
   const landed = [];
   let pending = ops, failure = null, accepted = false, pushed = 0;
@@ -539,7 +535,6 @@ async function finishFlush(key, pushedOps, dir) {
       const undone = [];
       for (const c of changed) {
         const cur = await readMemory(memoryRoot(), scope, c.name).catch(() => null);
-        // Why: Gated: a roles-added write's legacy identity equals this version's roles-less hash; that is no undo.
         const ids = cur ? gatedIds(contentIds({ ...cur.meta, name: c.name }, cur.body), readLegacyIds(key), c.name) : null;
         if (ids && ids.hash !== c.pushed && (idMatches(c.seen, ids) || idMatches(readStatusNow(key, c.name)?.hash, ids))) undone.push(c.name);
       }
@@ -600,7 +595,6 @@ export async function flushTeamMemory(projectKey, { projectDir = null, hooks = {
         r = await pushOps(projectKey, dir0, ops, { hooks, sleep, random });
       }
       if (!r.ok) return failFlush(projectKey, inPush, r.code, r.stderr, r.hint || null);
-      // Why: A skipped roles-only share is done: its claim goes first, so the follow after the push brings the teammate's version.
       const skipped = new Set(ops.filter((o) => o.skipped).map((o) => o.name));
       await releaseClaims(projectKey, inPush.filter((c) => skipped.has(c.name)));
       await finishFlush(projectKey, ops, r.dir);
@@ -779,7 +773,6 @@ async function reconcileTracked(key, snapshot, { at = new Date().toISOString() }
   const followed = [], removed = [], adopted = [], untracked = [];
   if (!snapshot) return { followed, removed, adopted, untracked };
   const root = memoryRoot();
-  // Why: The upgrade runs at the first reconcile, also with no branch on origin.
   if (snapshot.missing) {
     if (!readLegacyIds(key)) await withStoreLock(root, async () => { if (!readLegacyIds(key)) await upgradeLegacyIds(key); });
     return { followed, removed, adopted, untracked };
@@ -831,7 +824,6 @@ async function reconcileTracked(key, snapshot, { at = new Date().toISOString() }
           await writeMemory(root, scope, e.name, text, { source: 'team', now: at, caps: { ...caps, hookMaxChars }, snapshot: snapshotOnce, expectHash });
           const written = contentHash({ ...t.meta, name: e.name, extra }, t.body);
           writeStatus(key, e.name, { state: 'shared', hash: written, sharedHash: team.hash, kept: keptHashOf(readStatusNow(key, e.name)), reason: null, findings: null, error: null, at });
-          // Why: Local roles kept over a legacy copy: that content answers to the team's hash legacy-wise (still in sync).
           setLegacyId(key, e.name, written !== team.hash && !isRolesAware(team) ? written : null);
           followed.push(e.name);
         } else if (deleted?.has(e.name)) {
@@ -944,7 +936,6 @@ export async function teamListing(projectKey) {
   const queued = new Set([...(await queuedNames(projectKey))].map((n) => n.toLowerCase()));
   return Object.keys(snap.notes).sort().filter((name) => local.has(name.toLowerCase()) || !queued.has(name.toLowerCase())).map((name) => {
     const n = snap.notes[name];
-    // Why: An older team.json's entries have `roles` only in their text.
     const roles = Array.isArray(n.roles) ? n.roles : canonicalRoles(parseMemoryFile(n.text).meta);
     return { name, description: n.description, paths: n.paths, roles, updated: n.updated, author: n.author, shadowed: local.has(name.toLowerCase()) };
   });

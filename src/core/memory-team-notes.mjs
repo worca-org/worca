@@ -20,7 +20,6 @@ export function isRolesAware(x) {
   const f = x?.format ?? (typeof x?.text === 'string' ? parseMemoryFile(x.text).meta.extra[TEAM_FORMAT_KEY] : x?.extra?.[TEAM_FORMAT_KEY]);
   return Number(f) >= TEAM_FORMAT;
 }
-// Why: A legacy copy (an older Worca's push) says nothing about roles: equal but for them is the same note.
 export const sameAsTeam = (team, ids) => !!team && (team.hash === ids.hash || (ids.legacy !== null && team.hash === ids.legacy && !isRolesAware(team)));
 // Why: The frontmatter reader unquotes matching quotes and reads a lone `>`/`|` as a block: quote such a value once more.
 const SCALAR_SAFE = (v) => (/^[>|][+-]?$/.test(v) || (v.length >= 2 && /^["']/.test(v) && v.at(-1) === v[0]) ? (v[0] === '"' ? `'${v}'` : `"${v}"`) : v);
@@ -56,7 +55,6 @@ export function noteFindings(meta, body, text = '') {
   const fields = [
     ...field('name', meta?.name), ...field('description', meta?.description), ...field('paths', (meta?.paths || []).join(', ')),
     ...field('updated', meta?.updated),
-    // Why: As stored: the canonical form lower-cases, which hides an upper-case token from the scan of the rendered line.
     ...field('roles', meta?.extra?.roles),
   ];
   let rendered = [];
