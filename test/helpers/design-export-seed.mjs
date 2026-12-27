@@ -1,11 +1,7 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import express from 'express';
-import { requireFlag } from '../../src/core/flags.mjs';
 import { assembleDesign } from '../../src/core/design/assemble.mjs';
-import { registerDesignExportRoutes } from '../../src/core/design/export-routes.mjs';
 import { designWorkDir } from '../../src/core/design/paths.mjs';
-import { designFor } from '../../src/core/design/routes.mjs';
 import { createDesign, updateDesign } from '../../src/core/design/store.mjs';
 
 export const SHELL = '<!doctype html><html><head><meta charset="utf-8"><!--worca:head--></head><body><!--worca:sections--><!--worca:foot--></body></html>';
@@ -21,19 +17,4 @@ export function seedDone(over = {}, { kind = 'web' } = {}) {
   for (const [k, v] of Object.entries(over)) put(k, v);
   assembleDesign({ workDir: w, plan, mode: 'dist' });
   return updateDesign(d.id, { status: 'done' });
-}
-
-export function exportApp(over = {}) {
-  const home = process.env.WORCA_HOME;
-  if (!home) throw new Error('exportApp needs a temp WORCA_HOME');
-  const proj = mkdtempSync(join(home, 'proj-'));
-  const app = express();
-  app.use(express.json());
-  registerDesignExportRoutes(app, {
-    flagGate: requireFlag('design'),
-    designFor,
-    listProjects: async () => [{ key: 'p1', name: 'One', path: proj, exists: true }],
-    ...over,
-  });
-  return app;
 }

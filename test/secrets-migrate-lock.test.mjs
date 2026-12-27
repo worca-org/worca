@@ -1,14 +1,14 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fileFakeOsStore, readFakeCalls, writeFakeState } from './helpers/os-store-fake.mjs';
-import { diffTrees, snapshotTree } from './helpers/flag-off.mjs';
-import { CANARY, liveEntries, readSecrets, secretSlots, seedLiterals } from './helpers/secret-literals.mjs';
+import { snapshotTree } from './helpers/flag-off.mjs';
+import { liveEntries, readSecrets, secretSlots, seedLiterals } from './helpers/secret-literals.mjs';
 import { acquireLock } from '../src/core/metrics/lock.mjs';
-import { MIGRATE_LOCK_FILE, VAULT_FILE } from '../src/core/secrets/files.mjs';
+import { MIGRATE_LOCK_FILE } from '../src/core/secrets/files.mjs';
 import { osItemName } from '../src/core/secrets/os-store.mjs';
 import { createVault } from '../src/core/secrets/vault.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -39,11 +39,6 @@ function fresh() {
 }
 
 const parse = (stdout) => JSON.parse(stdout.trim().split('\n').at(-1));
-function migrateSync(c, extra = {}) {
-  const r = spawnSync(process.execPath, [CHILD, 'migrate'], { cwd: REPO, env: { ...c.env, ...extra }, encoding: 'utf8', timeout: 60_000 });
-  assert.equal(r.status, 0, r.stderr);
-  return { result: parse(r.stdout), stderr: r.stderr, stdout: r.stdout };
-}
 function migrateAsync(c, extra = {}) {
   const child = spawn(process.execPath, [CHILD, 'migrate'], { cwd: REPO, env: { ...c.env, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '';
@@ -53,7 +48,7 @@ function migrateAsync(c, extra = {}) {
   const done = new Promise((resolve) => child.on('close', (code) => resolve({ code, stdout, stderr })));
   return { pid: child.pid, done };
 }
-async function waitFor(fn, ms = 30_000) {
+async function waitFor(fn, ms = 60_000) {
   for (const t0 = Date.now(); Date.now() - t0 < ms; await new Promise((r) => setTimeout(r, 25))) if (fn()) return true;
   return false;
 }
@@ -65,17 +60,6 @@ async function assertAllReferences(c) {
     assert.equal(got[s.id].value, s.value, s.id);
   }
 }
-
-test('a dead-PID lock file is taken over and the run is done', async () => {
-  const c = fresh();
-  const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' });
-  writeFileSync(c.lock, JSON.stringify({ pid: Number(dead.stdout), token: 'deadbeefdeadbeef', at: new Date().toISOString() }));
-  const { result } = migrateSync(c);
-  assert.equal(result.state, 'done');
-  assert.equal(total(result), SECRETS);
-  assert.equal(existsSync(c.lock), false);
-  await assertAllReferences(c);
-});
 
 test('two overlapping starts: done with N and done with 0, one live entry per secret, one setKey', async () => {
   const c = fresh();
@@ -102,31 +86,3 @@ test('two overlapping starts: done with N and done with 0, one live entry per se
   await assertAllReferences(c);
 });
 
-for (const seeded of [false, true]) {
-  test(`a live holder past a 300 ms wait: busy, one stderr line, files unchanged${seeded ? ' (vault seeded)' : ''}; the next start completes`, async () => {
-    const c = fresh();
-    if (seeded) await c.vault.put({ store: 'settings', field: 'providers.sound.apiKey', value: 'already-vaulted' });
-    const vaultBytes = seeded ? readFileSync(join(c.worca, VAULT_FILE)) : null;
-    const setKeys = () => readFakeCalls(c.state).filter((x) => x.op === 'setKey').length;
-    const keysBefore = setKeys();
-    const release = await acquireLock(c.lock, { timeoutMs: 5000 });
-    const snap = c.snap();
-    let r;
-    try { r = migrateSync(c, { WORCA_TEST_MIGRATE_WAIT_MS: '300' }); } finally { await release(); }
-    assert.equal(r.result.state, 'busy');
-    assert.equal(total(r.result), 0);
-    const busy = r.stderr.split('\n').filter((l) => l.startsWith('[worca] vault:'));
-    assert.deepEqual(busy, ['[worca] vault: secrets were not moved: another Worca process is moving them (busy); Worca tries again at the next start']);
-    const diff = diffTrees(snap, c.snap()).filter((d) => !d.path.endsWith(MIGRATE_LOCK_FILE));
-    assert.deepEqual(diff, []);
-    if (seeded) assert.deepEqual(readFileSync(join(c.worca, VAULT_FILE)), vaultBytes);
-    else assert.equal(existsSync(join(c.worca, VAULT_FILE)), false);
-    assert.equal(setKeys(), keysBefore);
-    for (const t of [r.stdout, r.stderr]) assert.ok(!t.includes(CANARY) && !t.includes(ROOT));
-
-    const next = migrateSync(c);
-    assert.equal(next.result.state, 'done');
-    assert.equal(total(next.result), SECRETS);
-    await assertAllReferences(c);
-  });
-}

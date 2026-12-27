@@ -244,7 +244,7 @@ export function buildFixTask({ pr, triggers, logs = [] }) {
   if (triggers.conflict) {
     return conflictBrief({ subject: `Pull request ${pr.url}`, base: triggers.conflict.base, ref: conflictRef(triggers.conflict) });
   }
-  const out = [`Fix the newly reported problems on pull request ${pr.url}. Leave no new test behind, unless a review comment below asks for one.`, UNTRUSTED];
+  const out = [`Fix the newly reported problems on pull request ${pr.url}. Leave no new test behind, unless a failed check or a review comment below asks for one.`, UNTRUSTED];
   if (triggers.skipped?.length) out.push(`Also failing on the base branch \`${pr.base || 'base'}\`, not this PR's to fix; leave them alone: ${triggers.skipped.join(', ')}.`);
   out.push(...failedCheckBlocks(triggers.failures, logs).blocks);
   for (const t of triggers.threads || []) for (const c of t.comments || []) out.push(`\nReview comment:\n${quote(c.body)}`);

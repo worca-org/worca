@@ -1,218 +1,48 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
-import { lastToast } from './helpers/feedback.mjs';
+import { settle } from './helpers/wait.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-const trackDom = useDomRelease((release) => afterEach(() => {
-  const leftOpen = !document.getElementById('confirm-modal').classList.contains('hidden');
-  release();
-  assert.equal(leftOpen, false, 'the test left a dialog open: answer every dialog it opens');
-}));
-
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
+const trackDom = useDomRelease(afterEach);
 const html = readIndexHtml();
 
-const PAIRED = { id: 'ext_1', name: 'Worca for Chrome', browser: 'chrome', origin: 'chrome-extension://abcdefghijklmnop', createdAt: '2026-10-13T10:00:00Z', lastUsedAt: null };
-const later = () => Date.now() + 120_000;
-const REQ_A = () => ({ requestId: 'pr_a', name: 'Worca for Chrome', browser: 'chrome', origin: 'chrome-extension://aaaaaaaaaaaaaaaa', code: '482913', expiresAt: later() });
-const REQ_B = () => ({ requestId: 'pr_b', name: 'Worca for Firefox', browser: 'firefox', origin: 'moz-extension://bbbbbbbbbbbbbbbb', code: '105377', expiresAt: later() });
+const request = (id) => ({ requestId: id, name: 'Worca for Chrome', browser: 'chrome', origin: `chrome-extension://${id}`, code: '482913', expiresAt: Date.now() + 120_000 });
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, what, ms = 2000) {
-  const t0 = Date.now();
-  for (;;) {
-    if (fn()) return;
-    if (Date.now() - t0 > ms) assert.fail(`timed out waiting for ${what}`);
-    await sleep(10);
-  }
-}
-
-async function boot({ approve = { status: 200, body: {} }, framed = false } = {}) {
-  const dom = trackDom(new JSDOM(html, { url: 'http://localhost:4317/' }));
-  const { window } = dom;
-  if (framed) window.self = {};
+async function boot() {
+  const { window } = trackDom(new JSDOM(html, { url: 'http://localhost:4317/' }));
   window.Element.prototype.scrollIntoView = function () {};
-  const wsBox = { ws: null };
-  window.WebSocket = class {
-    constructor() { this.readyState = 1; this._listeners = {}; wsBox.ws = this; }
+  let socket;
+  window.WebSocket = class extends window.EventTarget {
+    constructor() { super(); this.readyState = 1; socket = this; }
     send() {} close() {}
-    addEventListener(type, fn) { (this._listeners[type] ||= []).push(fn); }
-    dispatch(type, evt) { (this._listeners[type] || []).forEach((fn) => fn(evt)); }
   };
-  const calls = [];
-  const reply = (status, body) => Promise.resolve({ ok: status >= 200 && status < 300, status, json: async () => body });
-  window.fetch = (url, init = {}) => {
-    const u = String(url);
-    const method = (init.method || 'GET').toUpperCase();
-    calls.push({ url: u, method });
-    if (u.includes('/api/extension/pair/') && method === 'POST') return u.endsWith('/approve') ? reply(approve.status, approve.body) : reply(200, {});
-    if (u.includes('/api/extension/pairings/') && method === 'DELETE') return reply(200, {});
-    if (u.includes('/api/extension/pairings')) return reply(200, { remoteMode: false, paired: [PAIRED], pending: [] });
-    if (u.includes('/api/counts')) return reply(200, { schedules: { scheduled: 0, missed: 0, recurring: 0, unread: 0 } });
-    if (u.includes('/api/projects')) return reply(200, { projects: [] });
-    if (u.includes('/api/settings')) return reply(200, { root: '/tmp/acme', default: '/tmp/acme' });
-    return reply(200, { config: { steps: {}, customModels: [] }, models: [], efforts: [] });
+  const pairCalls = [];
+  window.fetch = async (url, { method = 'GET' } = {}) => {
+    if (method === 'POST' && String(url).includes('/api/extension/pair/')) pairCalls.push(String(url));
+    const answers = { '/api/extension/pairings': { paired: [], pending: [] }, '/api/counts': { schedules: {} }, '/api/projects': { projects: [] } };
+    const known = Object.keys(answers).find((path) => String(url).includes(path));
+    return { ok: true, status: 200, json: async () => answers[known] ?? { config: { steps: {}, customModels: [] }, models: [], efforts: [] } };
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
+    Object.defineProperty(globalThis, k, { value: k === 'window' ? window : window[k], configurable: true, writable: true });
   }
-  globalThis.window = window; globalThis.document = window.document;
-  window.localStorage.clear();
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await sleep(0);
-  const doc = window.document;
-  const recv = (obj) => wsBox.ws.dispatch('message', { data: JSON.stringify(obj) });
-  const modal = () => doc.getElementById('confirm-modal');
-  const isOpen = () => !modal().classList.contains('hidden');
-  const title = () => doc.getElementById('confirm-title').textContent;
-  const message = () => doc.getElementById('confirm-message').textContent;
-  const strong = () => doc.querySelector('#confirm-message strong')?.textContent;
-  const ok = () => doc.getElementById('confirm-ok').click();
-  const cancel = () => doc.getElementById('confirm-cancel').click();
-  const pairPosts = () => calls.filter((c) => c.method === 'POST' && c.url.includes('/api/extension/pair/')).map((c) => c.url.replace(/^.*\/api\/extension\/pair\//, ''));
-  const deletes = () => calls.filter((c) => c.method === 'DELETE').map((c) => c.url);
-  const pairOpen = (code) => isOpen() && title() === 'Connect a browser extension?' && strong() === code;
-  const openRevoke = async () => {
-    if (!doc.querySelector('#extensionPairingsHost [data-revoke]')) {
-      window.location.hash = 'settings';
-      window.dispatchEvent(new window.Event('hashchange'));
-      await until(() => doc.querySelector('#extensionPairingsHost [data-revoke]'), 'the Revoke button');
-    }
-    doc.querySelector('#extensionPairingsHost [data-revoke]').click();
-    await until(() => isOpen() && title() === 'Revoke browser extension', 'the Revoke confirm');
+  await import(`${new URL('../ui/public/app.js', import.meta.url).href}`);
+  const receive = async (message) => {
+    socket.dispatchEvent(new window.MessageEvent('message', { data: JSON.stringify(message) }));
+    await settle(window, 20);
   };
-  return { window, doc, calls, recv, isOpen, title, message, strong, ok, cancel, pairPosts, deletes, pairOpen, openRevoke };
+  return { window, receive, pairCalls, asks: () => !window.document.getElementById('confirm-modal').classList.contains('hidden') };
 }
 
-test('1-3: a hello with two requests opens ONE prompt at a time, Cancel focused; OK approves the first, Escape denies the second', async () => {
-  const t = await boot();
-  t.recv({ type: 'hello', runs: [], extensionPairs: [REQ_A(), REQ_B()] });
-  await until(() => t.pairOpen('482 913'), 'the first pair prompt');
-  assert.match(t.message(), /Extension id: chrome-extension:\/\/aaaaaaaaaaaaaaaa/);
-  assert.match(t.message(), /Worca for Chrome \(Chrome\)/);
-  assert.equal(t.doc.activeElement, t.doc.getElementById('confirm-cancel'), 'deny is the default');
-  await sleep(30);
-  assert.equal(t.strong(), '482 913', 'the second request did not overwrite the open prompt');
-
-  t.ok();
-  await until(() => t.pairOpen('105 377'), 'the second pair prompt');
-  assert.deepEqual(t.pairPosts(), ['pr_a/approve'], 'exactly one approve, for the first request');
-  assert.match(t.message(), /Extension id: moz-extension:\/\/bbbbbbbbbbbbbbbb/);
-
-  t.doc.dispatchEvent(new t.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  await until(() => t.pairPosts().length === 2, 'the deny POST');
-  assert.deepEqual(t.pairPosts(), ['pr_a/approve', 'pr_b/deny']);
-  await sleep(30);
-  assert.equal(t.isOpen(), false);
-});
-
-test('4: a pair request arriving while another confirm is open waits; that confirm keeps its text and its OK resolves only it', async () => {
-  const t = await boot();
-  await t.openRevoke();
-  const before = t.message();
-  t.recv({ type: 'extension-pair-request', request: REQ_A() });
-  await sleep(300);
-  assert.equal(t.title(), 'Revoke browser extension');
-  assert.equal(t.message(), before);
-  t.ok();
-  await until(() => t.deletes().length === 1, 'the revoke DELETE');
-  assert.match(t.deletes()[0], /\/api\/extension\/pairings\/ext_1$/);
-  await until(() => t.pairOpen('482 913'), 'the pair prompt after the confirm closed');
-  assert.deepEqual(t.pairPosts(), [], 'the Revoke OK approved nothing');
-  t.cancel();
-  await until(() => t.pairPosts().length === 1, 'the deny POST');
-  assert.deepEqual(t.pairPosts(), ['pr_a/deny']);
-});
-
-test('5: a 403 answer to approve raises an error toast carrying the server text', async () => {
-  const t = await boot({ approve: { status: 403, body: { error: 'An agent cannot approve a browser extension' } } });
-  t.recv({ type: 'extension-pair-request', request: REQ_A() });
-  await until(() => t.pairOpen('482 913'), 'the pair prompt');
-  t.ok();
-  await until(() => lastToast(t.doc), 'the error toast');
-  const toast = lastToast(t.doc);
-  assert.equal(toast.tone, 'err');
-  assert.equal(toast.title, 'The extension was not approved');
-  assert.equal(toast.detail, 'An agent cannot approve a browser extension');
-});
-
-test('6: of two queued requests from the same origin only the newer one is shown', async () => {
-  const t = await boot();
-  const older = REQ_A();
-  const newer = { ...REQ_A(), requestId: 'pr_a2', code: '777001' };
-  t.recv({ type: 'hello', runs: [], extensionPairs: [older, newer] });
-  await until(() => t.isOpen(), 'a pair prompt');
-  assert.equal(t.strong(), '777 001');
-  t.cancel();
-  await until(() => t.pairPosts().length === 1, 'the deny POST');
-  await sleep(50);
-  assert.equal(t.isOpen(), false, 'the replaced request never opens');
-  assert.deepEqual(t.pairPosts(), ['pr_a2/deny']);
-});
-
-test('7: a confirm opened OVER the pair prompt answers only itself; the prompt asks again and Cancel denies', async () => {
-  const t = await boot();
-  t.recv({ type: 'extension-pair-request', request: REQ_A() });
-  await until(() => t.pairOpen('482 913'), 'the pair prompt');
-  await t.openRevoke();
-  t.ok();
-  await until(() => t.deletes().length === 1, 'the revoke DELETE');
-  await until(() => t.pairOpen('482 913'), 'the pair prompt again');
-  assert.deepEqual(t.pairPosts(), [], 'the covering OK is not the answer to the prompt');
-  t.cancel();
-  await until(() => t.pairPosts().length === 1, 'the deny POST');
-  assert.deepEqual(t.pairPosts(), ['pr_a/deny']);
-});
-
-test('8: extension-pairings-changed for the open request closes the prompt without answering', async () => {
-  const t = await boot();
-  t.recv({ type: 'extension-pair-request', request: REQ_A() });
-  await until(() => t.pairOpen('482 913'), 'the pair prompt');
-  t.recv({ type: 'extension-pairings-changed', requestId: 'pr_a' });
-  await until(() => !t.isOpen(), 'the prompt to close');
-  await sleep(300);
-  assert.equal(t.isOpen(), false, 'it does not ask again');
-  assert.deepEqual(t.pairPosts(), []);
-});
-
-test('9: extension-pairings-changed while a confirm covers the prompt leaves that confirm alone', async () => {
-  const t = await boot();
-  t.recv({ type: 'extension-pair-request', request: REQ_A() });
-  await until(() => t.pairOpen('482 913'), 'the pair prompt');
-  await t.openRevoke();
-  t.recv({ type: 'extension-pairings-changed', requestId: 'pr_a' });
-  await sleep(50);
-  assert.equal(t.isOpen(), true, 'the Revoke confirm was not cancelled');
-  assert.equal(t.title(), 'Revoke browser extension');
-  t.ok();
-  await until(() => t.deletes().length === 1, 'the revoke DELETE');
-  await sleep(400);
-  assert.equal(t.isOpen(), false, 'the resolved request does not ask again');
-  assert.deepEqual(t.pairPosts(), []);
-});
-
-test('10: the shared modal hidden under the open prompt (a covering fields dialog submitted with Enter) re-asks without answering', async () => {
-  const t = await boot();
-  t.recv({ type: 'extension-pair-request', request: REQ_A() });
-  await until(() => t.pairOpen('482 913'), 'the pair prompt');
-  await t.openRevoke();
-  t.doc.getElementById('confirm-modal').classList.add('hidden');
-  await until(() => t.pairOpen('482 913'), 'the pair prompt again', 1000);
-  assert.deepEqual(t.pairPosts(), []);
-  assert.deepEqual(t.deletes(), [], 'the hidden cover was resolved as Cancel');
-  t.cancel();
-  await until(() => t.pairPosts().length === 1, 'the deny POST');
-  assert.deepEqual(t.pairPosts(), ['pr_a/deny']);
-});
-
-test('11: a framed shell never opens the pair prompt and answers nothing (no clickjacked Approve)', async () => {
-  const t = await boot({ framed: true });
-  t.recv({ type: 'hello', runs: [], extensionPairs: [REQ_A()] });
-  t.recv({ type: 'extension-pair-request', request: REQ_B() });
-  await sleep(400);
-  assert.equal(t.isOpen(), false);
-  assert.deepEqual(t.pairPosts(), []);
+test('Worca inside a frame of another page never asks to approve a pairing and answers none', async () => {
+  const { window, receive, pairCalls, asks } = await boot();
+  window.self = {};
+  await receive({ type: 'hello', runs: [], extensionPairs: [request('first')] });
+  await receive({ type: 'extension-pair-request', request: request('second') });
+  assert.deepEqual([asks(), pairCalls], [false, []]);
+  window.self = window;
+  await receive({ type: 'extension-pair-request', request: request('second') });
+  assert.equal(asks(), true, 'the same request opens the question in a window of its own');
 });

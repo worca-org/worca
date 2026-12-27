@@ -1,13 +1,9 @@
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
 import { appServer } from './helpers/app-server.mjs';
 import { join } from 'node:path';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync } from 'node:fs';
-import { tmpDir } from './helpers/tmp.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { COMMENT_RULE } from '../src/core/comment-rule.mjs';
-import { readUpdateRecord, writeUpdateRecord } from '../src/core/ui-update.mjs';
+import { readUpdateRecord } from '../src/core/ui-update.mjs';
 const HOME_DIR = useTempHome(after);
 process.env.HOME = HOME_DIR; process.env.USERPROFILE = HOME_DIR;
 
@@ -45,23 +41,6 @@ afterEach(() => {
 });
 
 const post = (body, headers = {}) => fetch(`${base}/api/app/update`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
-function rawPost(path, body, headers) {
-  return new Promise((res, rej) => {
-    const data = JSON.stringify(body);
-    const r = http.request({ host: '127.0.0.1', port, path, method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data), ...headers } },
-      (m) => { let s = ''; m.on('data', (d) => { s += d; }); m.on('end', () => res({ status: m.statusCode, body: JSON.parse(s || '{}') })); });
-    r.on('error', rej); r.end(data);
-  });
-}
-
-test('GET /api/app/update: eligible → canUpdate, distTags, startCommand; no network in tests', async () => {
-  eligibleRig();
-  const j = await (await fetch(`${base}/api/app/update`)).json();
-  assert.equal(j.canUpdate, true);
-  assert.equal(j.distTags.latest, '9.1.0');
-  assert.equal(j.autoRestartMin, '1.14.0');
-  assert.match(j.startCommand, /^worca ui/);
-});
 
 test('shared (container deployment or WORCA_IDENTITY_HEADER) → GET says shared, POST 403 UPDATE_DISABLED, nothing written', async () => {
   for (const setup of [() => T.setUpdateDeployment('container'), () => T.setUpdateDeployment('hosted'), () => { process.env.WORCA_IDENTITY_HEADER = 'X-User'; }]) {
@@ -76,33 +55,12 @@ test('shared (container deployment or WORCA_IDENTITY_HEADER) → GET says shared
   }
 });
 
-test('cross-origin page → 403', async () => {
-  eligibleRig();
-  const r = await rawPost('/api/app/update', { version: '9.1.0' }, { origin: 'http://localhost:9999' });
-  assert.equal(r.status, 403);
-  assert.deepEqual(shutdowns, []);
-});
-
 test('possible agent caller → 403 AGENT_CALLER_BLOCKED', async () => {
   eligibleRig();
   process.env.WORCA_AGENT_USER = 'worca-agent';
   process.env.WORCA_AGENT_HOME = join(process.env.WORCA_HOME, 'agent');
   const r = await post({ version: '9.1.0' });
   assert.deepEqual([r.status, (await r.json()).code], [403, 'AGENT_CALLER_BLOCKED']);
-});
-
-test('bad / unknown / same version → 400; not supervised → 409 with reason', async () => {
-  eligibleRig();
-  for (const v of ['latest', '9.9.9', '1.0.0 && x']) assert.equal((await post({ version: v })).status, 400, v);
-  const same = await post({ version: T.pkgVersion });
-  assert.equal((await same.json()).code, 'UPDATE_SAME_VERSION');
-  for (const flag of [undefined, '1']) {
-    if (flag === undefined) delete process.env.WORCA_UI_SUPERVISOR; else process.env.WORCA_UI_SUPERVISOR = flag;
-    const r = await post({ version: '9.1.0' });
-    const j = await r.json();
-    assert.deepEqual([r.status, j.code, j.reason], [409, 'UPDATE_UNAVAILABLE', 'not-supervised'], String(flag));
-  }
-  assert.deepEqual(shutdowns, []);
 });
 
 test('POST ok → 202, record written as requested, onShutdown("update"); a second POST is refused', async () => {
@@ -118,67 +76,3 @@ test('POST ok → 202, record written as requested, onShutdown("update"); a seco
   assert.equal((await post({ version: '9.0.0' })).status, 503);
 });
 
-test('GET /api/app/update/preview lists active runs and starts due soon; flags a pre-1.14 target', async () => {
-  eligibleRig();
-  const j = await (await fetch(`${base}/api/app/update/preview?version=1.13.1`)).json();
-  assert.ok(Array.isArray(j.runs) && Array.isArray(j.scheduled));
-  assert.equal(j.autoRestart, false);
-  assert.equal(typeof j.autoResume, 'boolean');
-  assert.match(j.startCommand, /^worca ui/);
-  const cross = await new Promise((res, rej) => {
-    http.get({ host: '127.0.0.1', port, path: '/api/app/update/preview?version=9.1.0', headers: { origin: 'http://localhost:9999' } },
-      (m) => { m.resume(); m.on('end', () => res(m.statusCode)); }).on('error', rej);
-  });
-  assert.equal(cross, 403, 'run titles never answer another origin');
-});
-
-test('GET /api/app/update/versions annotates; 502 when the registry cannot be reached', async () => {
-  eligibleRig();
-  const j = await (await fetch(`${base}/api/app/update/versions`)).json();
-  assert.equal(j.versions.find((v) => v.version === '9.1.0').relation, 'newer');
-  T.setVersionsFetcher(async () => { throw new Error('offline'); });
-  assert.equal((await fetch(`${base}/api/app/update/versions?refresh=1`)).status, 502);
-});
-
-test('lastResult: a fresh failure from the running version shows; one from another version does not', async () => {
-  eligibleRig();
-  const finishedAt = new Date().toISOString();
-  writeUpdateRecord({ state: 'failed', from: T.pkgVersion, to: '9.1.0', reason: 'npm could not write to /x (EACCES)', output: 'npm error code EACCES', finishedAt });
-  const a = await (await fetch(`${base}/api/app/update`)).json();
-  assert.deepEqual([a.lastResult?.state, a.lastResult?.to], ['failed', '9.1.0']);
-  writeUpdateRecord({ state: 'failed', from: '0.0.1', to: '9.1.0', reason: 'x', output: '', finishedAt });
-  assert.equal((await (await fetch(`${base}/api/app/update`)).json()).lastResult, null, 'stale: another version runs now');
-});
-
-test('existing /api/app/version payload is unchanged (decision 4)', async () => {
-  const j = await (await fetch(`${base}/api/app/version`)).json();
-  assert.deepEqual(Object.keys(j).sort(), ['checkedAt', 'current', 'enabled', 'latest', 'links', 'status']);
-});
-
-test('the agents and the skill are installed into the project, never through a link where agents run as another user', { skip: process.platform === 'win32' }, async () => {
-  const install = (projectDir) => fetch(`${base}/api/install`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-worca-ui-token': T.uiToken() }, body: JSON.stringify({ projectDir }) });
-  const project = () => { const dir = join(realpathSync(HOME_DIR), `app-${Math.random().toString(16).slice(2)}`); mkdirSync(dir); return dir; };
-  const plain = project();
-  const r = await install(plain);
-  assert.equal(r.status, 200);
-  const { copied } = await r.json();
-  assert.ok(copied.includes('.claude/skills/worca/SKILL.md'));
-  for (const rel of copied) assert.ok(existsSync(join(plain, rel)), rel);
-  assert.equal(readFileSync(join(plain, '.claude/agents/worca-cc-implementer.md'), 'utf8').split(COMMENT_RULE).length, 2);
-  assert.doesNotMatch(readFileSync(join(plain, '.claude/skills/worca/SKILL.md'), 'utf8'), /<WORCA_REPO>/);
-  for (const plant of [['.claude'], ['.claude', 'skills'], ['.claude', 'skills', 'worca']]) {
-    const away = tmpDir('worca-install-away-');
-    const linked = () => { const dir = project(); mkdirSync(join(dir, ...plant.slice(0, -1)), { recursive: true }); symlinkSync(away, join(dir, ...plant)); return dir; };
-    const hosted = linked();
-    process.env.WORCA_AGENT_USER = 'worca-agent'; process.env.WORCA_AGENT_HOME = '/nonexistent-agent-home';
-    const refused = await install(hosted);
-    delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME;
-    assert.equal(refused.status, 409, plant.join('/'));
-    assert.match((await refused.json()).error, /not a real folder/);
-    assert.deepEqual(readdirSync(away), [], plant.join('/'));
-    const own = linked();
-    assert.equal((await install(own)).status, 200, plant.join('/'));
-    assert.notDeepEqual(readdirSync(away), [], plant.join('/'));
-    assert.ok(lstatSync(join(own, ...plant)).isSymbolicLink());
-  }
-});

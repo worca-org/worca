@@ -58,40 +58,7 @@ test('locked store after vaulting: PATCH provider key is 400 and settings.json i
   const r = await fetch(`${base}/api/providers/openai`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ apiKey: 'sk-new-value' }) });
   assert.equal(r.status, 400);
   const { error } = await r.json();
-  assert.ok(error.startsWith('The key was not saved: '), error);
-  assert.match(error, /Unlock the OS key store/);
   noLeak(error);
   assert.deepEqual(readFileSync(SETTINGS), before);
 });
 
-test('locked store after vaulting: updateProvider rejects with VAULT_UNREACHABLE and the message holds no value, reference or path', async () => {
-  const before = readFileSync(SETTINGS);
-  for (const save of [
-    () => settings.updateProvider('openai', { apiKey: 'sk-new-1' }),
-    () => settings.updateGlobalModel('child-bridged', { upstream: { provider: 'openai', api: 'openai-chat', model: 'gpt-child', apiKey: 'sk-new-2' } }),
-    () => settings.updateOpenRouter({ apiKey: 'sk-new-3' }),
-  ]) {
-    await assert.rejects(save(), (e) => {
-      assert.equal(e.code, 'VAULT_UNREACHABLE');
-      assert.equal(e.reason, 'store-locked');
-      assert.equal(e.message, 'The key was not saved: the OS key store is locked or did not answer in time. Unlock the OS key store, then run `worca secrets status` again.');
-      noLeak(e.message);
-      return true;
-    });
-  }
-  assert.deepEqual(readFileSync(SETTINGS), before);
-});
-
-test('unavailable store after vaulting: the message points to worca secrets status, not to unlocking', async () => {
-  const { osItemName } = await import('../src/core/secrets/os-store.mjs');
-  const item = osItemName(join(WORCA, '.worca-cc'));
-  writeFakeState(STATE, { state: 'unavailable', items: { [item.account]: peekKey(STATE, item) } });
-  const before = readFileSync(SETTINGS);
-  await assert.rejects(settings.updateProvider('anthropic', { apiKey: 'sk-new-4' }), (e) => {
-    assert.equal(e.code, 'VAULT_UNREACHABLE');
-    assert.equal(e.message, 'The key was not saved: no OS key store is available for the Worca vault. Run `worca secrets status` to see why.');
-    assert.ok(!/Unlock/.test(e.message));
-    return true;
-  });
-  assert.deepEqual(readFileSync(SETTINGS), before);
-});

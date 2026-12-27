@@ -17,8 +17,8 @@ import {
   updateRunManifest, removeRunScratch, scanStrayEntries, copyRunManifestTo, rmGuarded, appendRunManifestWarnings,
 } from './run-manifest.mjs';
 import { writesProjectOf, nothingChangedOf, notWrittenText } from '../shared/graph/writes-project.mjs';
-import { RUN_ONLY } from './run-only-files.mjs';
-import { removeWorktree, savePatch, snapshotWorktreePatch, deleteBranchIfAt } from './worktree.mjs';
+import { hiddenChangesText } from './run-only-files.mjs';
+import { removeWorktree, savePatch, snapshotWorktreePatch, deleteBranchIfAt, splitRunOnlyFiles, stagedMarkedChanges } from './worktree.mjs';
 import { branchTip, removingWorktreesIn } from './worktree-registry.mjs';
 import { leftByARun } from './runs/branch-keep.mjs';
 import { tryProfileOf } from './workflow-tests/try-profile.mjs';
@@ -79,12 +79,13 @@ export async function teardownMember(host, key, info, branchRecord, { detached, 
   // Why: Before the commit: what Worca wrote into CLAUDE.md would end up on the person's branch.
   if (detached) await host._stripClaudeMdSections(key, wt);
   const ec = await host._engineConfigState(wt, { ignoreAbort: true });
+  const diffBase = host.checkpointRefs?.[key] ?? null;
   const commit = await host._commitWork(info, branchRecord,
     { excludePathspecs: host._excludePathspecs(key), forcePaths: ec.forced, unsure: ec.unsure, unstagePaths: ec.owned, unopened,
-      runOnlyPatch: runOnlyPatchName(host.isWorkspace ? key : null) });
+      runOnlyPatch: runOnlyPatchName(host.isWorkspace ? key : null), diffBase, member: host.isWorkspace ? key : null });
   if (branchRecord && commit.ok && !commit.unseen) branchRecord.workSettled = true;
   if (key) await host._dropMergeBaseRef(key);
-  const retained = await host._recordCommitFailure(commit, { key: label, info, branchRecord, mounts: host.injectedPaths?.[key] });
+  const retained = await host._recordCommitFailure(commit, { key: label, info, branchRecord, mounts: host.injectedPaths?.[key], diffBase });
   if (key && !unopened && await host._removeMounts(key, wt) && retained) delete recordOf(host, label, branchRecord).commitFailed.mountsLeft;
   const merged = await host._mergeBack(key, info, branchRecord, { retained });
   if (!merged && !readOnly && branchRecord && info.branch) noteLeftAt(branchRecord, await tipOf(host, key, info));
@@ -355,7 +356,7 @@ export async function snapshotRetained(host, info, key = null) {
   }
 }
 
-export async function recordCommitFailure(host, result, { key = null, info, branchRecord, mounts = null } = {}) {
+export async function recordCommitFailure(host, result, { key = null, info, branchRecord, mounts = null, diffBase = null } = {}) {
   if (result?.ok !== false) return false;
   const message = result.message || `git ${result.step || 'commit'} failed`;
   const notWritten = result.code === RETAIN_REASONS.NOT_WRITTEN;
@@ -365,6 +366,7 @@ export async function recordCommitFailure(host, result, { key = null, info, bran
     message,
     at: new Date().toISOString(),
     ...(mounts?.length ? { mountsLeft: mounts } : {}),
+    ...(diffBase ? { diffBase } : {}),
   };
   let target = branchRecord;
   if (!target) {
@@ -468,27 +470,32 @@ export function mirrorPrimaryBranchTeardown(host) {
   if (primary?.branchDeleted) host.state.branch.branchDeleted = primary.branchDeleted;
 }
 
-async function setRunOnlyFilesAside(host, gitOpts, name) {
-  const git = (args) => host._gitIndexWrite(args, gitOpts);
-  const there = await git(['ls-files', '-co', '--exclude-standard', '--', RUN_ONLY]);
-  if (!there.stdout.trim() || !host.pipeline) return { ok: true };
-  const add = await git(['add', '-A', '--', RUN_ONLY]);
+async function takeOutRunOnlyFiles(host, git, name, { paths, add, onIndex, untrack }) {
   const nothing = await git(['hash-object', '-t', 'tree', '--stdin']);
-  const saved = await savePatch(git, ['--cached', nothing.stdout.trim(), '--', RUN_ONLY], join(host.pipeline.dir, name));
-  const out = await git(['rm', '-r', '-f', '--cached', '-q', '--ignore-unmatch', '--', RUN_ONLY]);
+  const saved = await savePatch(onIndex, ['--cached', nothing.stdout.trim(), '--', ...paths], join(host.pipeline.dir, name));
+  const out = await untrack();
   if (add.ok && saved.ok) {
     if (saved.file) {
       recordArtifact(host.pipeline.id, 'run-only-patch', name);
       host._log('git', 'info', `The run's temporary files are not in the commit; a copy is in ${name}`);
     }
-    await git(['clean', '-f', '-d', '-q', '--', RUN_ONLY]);
+    await git(['clean', '-f', '-d', '-q', '--', ...paths]);
   } else {
     await host._recordRunWarning(`the run's temporary files are not in the commit, and no copy of them was saved: ${add.ok ? saved.message : add.stderr.trim()}`);
   }
   return out;
 }
 
-export async function commitWork(host, info, branchRecord = host.state.branch, { excludePathspecs = [], forcePaths = [], unsure = null, unstagePaths = [], unopened = null, runOnlyPatch = runOnlyPatchName() } = {}) {
+async function setRunOnlyFilesAside(host, gitOpts, { name, startCommit, diffBase, member }) {
+  if (!host.pipeline) return { ok: true, files: new Set() };
+  const git = (args) => host._gitIndexWrite(args, gitOpts);
+  const aside = await splitRunOnlyFiles(gitOpts.cwd, git, { startCommit, diffBase, gitEnv: host._tryGitEnv(),
+    takeOut: (marked) => takeOutRunOnlyFiles(host, git, name, marked) });
+  if (aside.hidden?.length) await host._recordRunWarning(`${member ? `${member}: ` : ''}${hiddenChangesText(aside.hidden)}`);
+  return aside;
+}
+
+export async function commitWork(host, info, branchRecord = host.state.branch, { excludePathspecs = [], forcePaths = [], unsure = null, unstagePaths = [], unopened = null, runOnlyPatch = runOnlyPatchName(), diffBase = null, member = null } = {}) {
   const cwd = info?.worktreeDir;
   if (!cwd) return { ok: true, committed: false, sha: null };
   if (host._isWorkspaceScan()) {
@@ -511,8 +518,7 @@ export async function commitWork(host, info, branchRecord = host.state.branch, {
     host._log('git', 'warn', `commit skipped: git add failed: ${message}`, errStreamAttr(r.stderr));
     return { ok: false, step: 'add', message, fromStderr: !!r.stderr.trim() };
   };
-  const aside = await setRunOnlyFilesAside(host, gitOpts, runOnlyPatch);
-  if (!aside.ok) return notStaged(aside);
+  const aside = await setRunOnlyFilesAside(host, gitOpts, { name: runOnlyPatch, startCommit: branchRecord ? startOf(branchRecord) : null, diffBase, member });
   // Why: A repository can set that git hides new files: the run would read as clean, and they would be deleted.
   const status = await host._git(['status', '--porcelain', '--untracked-files=normal'], gitOpts);
   if (!status.ok) {
@@ -524,9 +530,12 @@ export async function commitWork(host, info, branchRecord = host.state.branch, {
     host._log('git', 'warn', `commit skipped: git status failed: ${message}`, errStreamAttr(status.stderr));
     return { ok: false, step: 'status', message, fromStderr: !!status.stderr.trim() };
   }
+  if (!aside.ok) return notStaged(aside);
   if (!writesProjectOf(host.state.stepper)) {
-    const changed = await host._changedProjectFiles(cwd, { excludePathspecs, unstagePaths });
-    if (changed === null) return { ok: false, step: 'status', message: 'git status failed', fromStderr: false };
+    const plain = await host._changedProjectFiles(cwd, { excludePathspecs, unstagePaths });
+    const marked = await stagedMarkedChanges(cwd, aside.files, 'HEAD', { gitEnv: host._tryGitEnv() });
+    if (plain === null || !marked.ok) return { ok: false, step: 'status', message: 'git status failed', fromStderr: false };
+    const changed = [...plain, ...marked.names];
     if (!changed.length) {
       host._log('git', 'info', 'Nothing to commit: this run\'s steps do not change the project.');
       return { ok: true, committed: false, sha: null, ...unseenIn(status) };

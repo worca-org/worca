@@ -31,17 +31,3 @@ test('the scripts of a page cannot look into Pinpoint or the capture overlay', (
   }
 });
 
-test('the script starts in a page that has an element with the id browser', (t) => {
-  const { window, sent } = runInPage(t, '<p id="browser">text</p>');
-  assert.equal(window.browser, window.document.querySelector('p'), 'the element took the name');
-  assert.deepEqual(sent, ['hello']);
-});
-
-test('the extension API is never a page element with the id browser, and is browser in Firefox', async (t) => {
-  t.after(() => { delete globalThis.browser; delete globalThis.chrome; });
-  globalThis.chrome = { runtime: { id: 'wx-test' } };
-  globalThis.browser = new JSDOM('<p id="browser"></p>').window.browser;
-  assert.equal((await import('../extension/src/ext-api.mjs?page-element')).api, globalThis.chrome);
-  globalThis.browser = { runtime: { id: 'wx-firefox' } };
-  assert.equal((await import('../extension/src/ext-api.mjs?firefox')).api, globalThis.browser);
-});

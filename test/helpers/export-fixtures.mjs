@@ -36,33 +36,6 @@ export async function writeKeyGraph({ name, domain = 'coding', keys = [], id, cr
   return writeGraphWorkflow({ id, name, domain, nodes, wires, ...(createdAt ? { createdAt } : {}) });
 }
 
-export async function writeLevelsGraph({ name, domain = 'coding', levels = [], id, registry } = {}) {
-  const portsFn = portsFnFor(registry || loadAgentRegistry());
-  const nodes = [{ id: 'n_task', kind: 'task', x: 0, y: 100, config: {} }];
-  levels.forEach((level, li) => level.forEach((k, ni) => {
-    nodes.push({ id: `n${li}_${ni}_${k}`, kind: 'agent', key: k, x: 120 + li * 140, y: 60 + ni * 110, config: {} });
-  }));
-  nodes.push({ id: 'n_end', kind: 'end', x: 120 + levels.length * 140, y: 100, config: {} });
-  const nodeAt = (li, ni) => nodes.find((n) => n.id === `n${li}_${ni}_${levels[li][ni]}`);
-  const outPort = (node) => primaryPort(portsOf(portsFn, node).outputs);
-  const inPort = (node) => primaryPort(portsOf(portsFn, node).inputs);
-  const wires = [];
-  let w = 0;
-  levels.forEach((level, li) => level.forEach((k, ni) => {
-    const node = nodeAt(li, ni);
-    const src = li === 0 ? { node: 'n_task', port: 'task' } : (() => {
-      const prev = nodeAt(li - 1, 0); const op = outPort(prev);
-      return op ? { node: prev.id, port: op.id } : null;
-    })();
-    if (src) wires.push({ id: `w${++w}`, from: src, to: { node: node.id, port: inPort(node)?.id || 'task' } });
-  }));
-  for (const n of (levels[levels.length - 1] || []).map((_, ni) => nodeAt(levels.length - 1, ni))) {
-    const op = outPort(n);
-    if (op) wires.push({ id: `w${++w}`, from: { node: n.id, port: op.id }, to: { node: 'n_end', port: 'result' } });
-  }
-  return writeGraphWorkflow({ id, name, domain, nodes, wires });
-}
-
 export async function createV2Agent(over = {}) {
   const key = over.key;
   const runnerType = over.runnerType || 'producer';

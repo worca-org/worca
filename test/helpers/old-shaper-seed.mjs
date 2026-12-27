@@ -97,4 +97,3 @@ export function seedOldShaperWork(db, { folders = true } = {}) {
 
 export const OLD_SHAPER_TABLES = Object.freeze(['shape_features', 'shape_feature_slices', 'pipelines', 'scheduled_runs', 'schedules',
   'run_presets', 'project_config', 'workflows', 'req_starts']);
-export const dumpTables = (db) => Object.fromEntries(OLD_SHAPER_TABLES.map((t) => [t, db.prepare(`SELECT * FROM ${t} ORDER BY 1, 2`).all()]));

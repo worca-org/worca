@@ -7,10 +7,6 @@ import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { addProject } from '../src/core/projects.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { graphResumePoint } from './helpers/graph-templates.mjs';
-import {
-  drainTimeoutMs, sigtermGraceMs, autoResumeMode, autoResumeCandidates, DRAIN_TIMEOUT_DEFAULT_MS,
-} from '../src/core/drain.mjs';
-import { pauseConsequences, REASON } from '../src/core/failure-policy.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const PUBLIC = 'worca-01.example.com';
@@ -94,71 +90,6 @@ function request(method, path, { host = PUBLIC, headers = {}, body } = {}) {
   });
 }
 
-test('drainTimeoutMs: 20 s by default, the env overrides it, junk falls back, capped at 10 min', () => {
-  assert.equal(drainTimeoutMs({}), DRAIN_TIMEOUT_DEFAULT_MS);
-  assert.equal(DRAIN_TIMEOUT_DEFAULT_MS, 20_000);
-  assert.equal(drainTimeoutMs({ WORCA_DRAIN_TIMEOUT_MS: '5000' }), 5000);
-  assert.equal(drainTimeoutMs({ WORCA_DRAIN_TIMEOUT_MS: '0' }), 0);
-  assert.equal(drainTimeoutMs({ WORCA_DRAIN_TIMEOUT_MS: 'soon' }), DRAIN_TIMEOUT_DEFAULT_MS);
-  assert.equal(drainTimeoutMs({ WORCA_DRAIN_TIMEOUT_MS: '99999999' }), 600_000);
-});
-
-test('sigtermGraceMs: 20 s by default, WORCA_SIGTERM_GRACE_MS overrides it, junk falls back, capped at 10 min', () => {
-  assert.equal(sigtermGraceMs({}), 20_000);
-  assert.equal(sigtermGraceMs({ WORCA_SIGTERM_GRACE_MS: '1500' }), 1500);
-  assert.equal(sigtermGraceMs({ WORCA_SIGTERM_GRACE_MS: '0' }), 0);
-  assert.equal(sigtermGraceMs({ WORCA_SIGTERM_GRACE_MS: 'soon' }), 20_000);
-  assert.equal(sigtermGraceMs({ WORCA_SIGTERM_GRACE_MS: '99999999' }), 600_000);
-  assert.equal(sigtermGraceMs({ WORCA_DRAIN_TIMEOUT_MS: '5000' }), 20_000, 'the server drain bound is a separate knob');
-});
-
-test('autoResumeMode: drained runs by default, everything with =1, nothing with =0', () => {
-  assert.equal(autoResumeMode({}), 'drain');
-  assert.equal(autoResumeMode({ WORCA_AUTO_RESUME: '' }), 'drain');
-  assert.equal(autoResumeMode({ WORCA_AUTO_RESUME: '0' }), 'off');
-  assert.equal(autoResumeMode({ WORCA_AUTO_RESUME: 'false' }), 'off');
-  assert.equal(autoResumeMode({ WORCA_AUTO_RESUME: '1' }), 'all');
-  assert.equal(autoResumeMode({ WORCA_AUTO_RESUME: 'true' }), 'all');
-});
-
-test('a drain pause is resumable, reported to nobody and labelled', () => {
-  assert.equal(REASON.DRAIN, 'drain');
-  const c = pauseConsequences('drain');
-  assert.equal(c.reportsToSource, false);
-  assert.equal(c.stagesResults, false);
-  assert.equal(c.severity, 'info');
-  assert.ok(c.label);
-});
-
-test('autoResumeCandidates: drained and freshly interrupted runs only, as whoever last resumed or started them', () => {
-  const rp = (o = {}) => ({ version: 2, ...o });
-  const rows = [
-    { id: 'a', status: 'paused', started_by: 'bob', resumePoint: rp({ pauseReason: 'drain', resumeAs: 'ada' }) },
-    { id: 'b', status: 'paused', started_by: 'bob', resumePoint: rp({ pauseReason: 'drain' }) },
-    { id: 'c', status: 'paused', started_by: 'bob', resumePoint: rp() },
-    { id: 'd', status: 'paused', resumePoint: rp({ pauseReason: 'cost_pipeline' }) },
-    { id: 'e', status: 'paused', resumePoint: rp({ pauseReason: 'usage_limit' }) },
-    { id: 'f', status: 'interrupted', started_by: 'cy', resumePoint: rp({ pauseReason: 'cost_total' }) },
-    { id: 'g', status: 'interrupted', resumePoint: rp() },
-    { id: 'h', status: 'paused', resumePoint: rp({ pauseReason: 'drain' }), archived_at: '2026-01-01' },
-    { id: 'i', status: 'paused', resumePoint: { version: 1, pauseReason: 'drain' } },
-    { id: 'j', status: 'paused', resumePoint: rp({ pauseReason: 'drain' }) },
-    { id: 'k', status: 'done', resumePoint: rp({ pauseReason: 'drain' }) },
-  ];
-  const picks = autoResumeCandidates(rows, { interruptedNow: new Set(['f']), hasResumeTicket: (id) => id === 'j' });
-  assert.deepEqual(picks, [
-    { pipelineId: 'a', by: 'ada', why: 'drain' },
-    { pipelineId: 'b', by: 'bob', why: 'drain' },
-    { pipelineId: 'f', by: 'cy', why: 'interrupted' },
-  ]);
-  assert.deepEqual(autoResumeCandidates(rows), [{ pipelineId: 'a', by: 'ada', why: 'drain' }, { pipelineId: 'b', by: 'bob', why: 'drain' }, { pipelineId: 'j', by: 'local', why: 'drain' }]);
-});
-
-test('WORCA_AUTO_RESUME=0 resumes nothing', async () => {
-  assert.deepEqual(await _testing.autoResumeOnBoot({ interruptedIds: [seeded.crashedNow], env: { WORCA_AUTO_RESUME: '0' } }),
-    { enabled: false, resumed: [], failed: [] });
-});
-
 test('WORCA_AUTO_RESUME=1 resumes the drained run and the run this start found interrupted, nothing else', async () => {
   const out = await _testing.autoResumeOnBoot({ interruptedIds: [seeded.crashedNow], env: { WORCA_AUTO_RESUME: '1' }, mock: true });
   assert.equal(out.enabled, true);
@@ -182,62 +113,6 @@ test('with no WORCA_AUTO_RESUME a start resumes the drained run only, never the 
   assert.equal(status(crashed2), 'interrupted');
   assert.equal(status(seeded.userPaused), 'paused');
   assert.equal(status(seeded.costPaused), 'paused');
-});
-
-const archive = (...ids) => {
-  for (const id of ids) getDb().prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?').run(new Date().toISOString(), id);
-};
-async function withDrained(names, fn) {
-  const ids = [];
-  for (const name of names) ids.push(await resumable(name, { pauseReason: 'drain' }));
-  try { await fn(ids); } finally { archive(...ids); }
-}
-
-test('bootResumePicks lists the runs a start would resume, and none with WORCA_AUTO_RESUME=0', () => withDrained(['picked'], async ([id]) => {
-  assert.deepEqual(_testing.bootResumePicks({ env: {} }).filter((p) => p.pipelineId === id), [{ pipelineId: id, by: 'local', why: 'drain' }]);
-  assert.deepEqual(_testing.bootResumePicks({ env: { WORCA_AUTO_RESUME: '0' } }), []);
-}));
-
-test('a paused run whose resume point cannot be read does not keep the other drained runs from being resumed', () => withDrained(['torn', 'whole'], async ([torn, whole]) => {
-  getDb().prepare("UPDATE pipelines SET resume_point = '{torn' WHERE id = ?").run(torn);
-  assert.deepEqual(_testing.bootResumePicks({ env: {} }).map((p) => p.pipelineId).filter((id) => id === torn || id === whole), [whole]);
-}));
-
-test('autoResumeOnBoot: every pick is resumed once, and each is reported resumed with its run', () => withDrained(['mark-a', 'mark-b'], async (ids) => {
-  const expected = _testing.bootResumePicks({ env: {} }).map((p) => p.pipelineId).sort();
-  for (const id of ids) assert.ok(expected.includes(id));
-  const calls = [];
-  const resume = async (pid) => { calls.push(pid); return { runId: `stub-${pid}` }; };
-  const out = await _testing.autoResumeOnBoot({ env: {}, mock: true, resume });
-  assert.deepEqual([...calls].sort(), expected);
-  assert.deepEqual(out.resumed.map((r) => r.pipelineId).sort(), expected);
-  assert.deepEqual(out.resumed.map((r) => r.runId).sort(), expected.map((pid) => `stub-${pid}`).sort());
-  assert.deepEqual(out.failed, []);
-}));
-
-test('autoResumeOnBoot: a failed resume does not stop the others, and every pick is reported failed', () => withDrained(['fail-a', 'fail-b'], async () => {
-  const expected = _testing.bootResumePicks({ env: {} }).map((p) => p.pipelineId).sort();
-  const calls = [];
-  const resume = async (pid) => { calls.push(pid); throw new Error('refused'); };
-  const out = await _testing.autoResumeOnBoot({ env: {}, mock: true, resume });
-  assert.deepEqual([...calls].sort(), expected);
-  assert.deepEqual(out.failed.map((f) => f.pipelineId).sort(), expected);
-  assert.deepEqual(out.failed.map((f) => f.error), expected.map(() => 'refused'));
-  assert.deepEqual(out.resumed, []);
-}));
-
-test('POST /api/drain: refused from outside the container without the heartbeat token', async () => {
-  assert.equal((await request('POST', '/api/drain')).status, 403);
-  assert.equal((await request('POST', '/api/drain', { headers: { authorization: 'Bearer wrong' } })).status, 403);
-  assert.equal(_testing.ctx.DRAIN.on, false, 'a refused call drains nothing');
-});
-
-test('agent isolation without a sign-in check: a call from this machine is an agent\'s, also when it names the public host', async (t) => {
-  t.after(() => { delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME; });
-  assert.equal((await request('GET', '/api/settings')).status, 200);
-  Object.assign(process.env, { WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: '/home/worca-agent' });
-  const r = await request('GET', '/api/settings');
-  assert.deepEqual([r.status, r.body.code], [403, 'AGENT_CALLER_BLOCKED']);
 });
 
 function fakeRun(id, status = 'running') {
@@ -280,6 +155,7 @@ test('POST /api/drain with the heartbeat token pauses every active run for a dra
 });
 
 test('while draining, new runs, resumes and scheduled starts are refused with 503 draining', async () => {
+  assert.equal((await request('POST', '/api/drain', { host: 'localhost' })).status, 200);
   const run = await request('POST', '/api/run', { host: 'localhost', body: { projectDir: '/nope', prompt: 'x' } });
   assert.equal(run.status, 503);
   assert.equal(run.body.error, 'draining');

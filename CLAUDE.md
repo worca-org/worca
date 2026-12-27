@@ -15,10 +15,7 @@ Guidance for coding agents working in this repository. The human-facing rules ar
 - One exception, where correct code would look wrong: `// Why: ` and one short line, or two when data could be lost or
   security is at stake. A file started from the command line may say `// Usage: `.
 - No plan, task, review or issue codes, and no history of the change.
-- Before you finish, run `node tools/comments.mjs --changed`. It lists what `test/comments.test.mjs` refuses in the files
-  you changed; `node tools/comments.mjs --fix --changed` deletes it.
-- In a worktree of a branch that was cut before the comments were removed, run `node tools/comments-catch-up.mjs` before
-  you merge `dev`. A branch without the tool can use the one of a `dev` checkout: start it from the worktree's folder.
+- `node tools/comments.mjs --fix --changed` deletes what the check below refuses.
 
 ## Tests
 
@@ -26,5 +23,13 @@ Guidance for coding agents working in this repository. The human-facing rules ar
   money, the main flow or a contract with something outside, and nobody would notice. Every table row counts as a test.
 - No lasting test for wording, looks, layout or source text: check those once and delete the check.
 - Tests you need while you work carry `worcatmp` in their file name (`test/x.worcatmp.test.mjs`) and are never committed.
-- Run the related test files, each named, not the whole suite: `node --test test/<file>.test.mjs`, or `npm run test:related`.
-  CI runs the full suite on the pull request.
+- One test is one `test()` at the left edge of a file in `test/`. Loop inside it, never around it. No describe, no subtest.
+- While you work: `npm test -- test/<file>.test.mjs`. Before you finish: `npm test`, the whole suite, a few minutes.
+
+## Before you finish
+
+- Run `npm run check` (seconds, no tests). It compares your work with `origin/dev`, and each red line says what to do.
+- `test/cap.json` and `tools/check.mjs` are the owner's. Never raise a number or weaken a rule to get green: at the
+  ceiling a new test takes the place of an old one.
+- Is your branch older than the test cut or the comment clean-up? Do not merge `dev` by hand: CONTRIBUTING.md › A branch
+  from before the test cut.

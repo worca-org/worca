@@ -25,7 +25,3 @@ exec '${real}' "$@"
 }
 export const withGitOutOfHandles = (fn) => withGitAnswering(
   `*' status '*|*' add -A '*) echo "warning: could not open directory 'deep/': Too many open files" >&2; exit 0;;`, fn);
-export function gitArrives({ version = '2.43.0' } = {}) {
-  process.env.WORCA_GIT = '1';
-  return _testing.set({ available: true, version, path: '/usr/bin/git', reason: 'ok' });
-}

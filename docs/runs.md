@@ -246,12 +246,15 @@ Agents may write as many tests as they like while they work, but a run leaves at
 and none is the normal result. The rest are working files. They carry `worcatmp` in their name, for example
 `cart.worcatmp.test.ts`, and sit where the project's test runner finds them.
 
-Worca leaves such files out of every diff. Just before it commits, however the run ends, it saves them as one patch,
-`working-tests.patch`, with the run's files, and deletes them from the checkout. To get them back, run
+Worca leaves such files out of every diff. Just before it commits, however the run ends, it saves the new ones as one
+patch, `working-tests.patch`, with the run's files, and deletes them from the checkout. To get them back, run
 `git apply working-tests.patch` in a checkout. If the copy can't be saved, the files are still kept out of the commit and
 the run shows a warning. Without git, Worca saves no patch. In a folder, the files are not listed under **Changes** and
 go with the run's copy. In a run without a project, they stay in its `work` folder and are not listed. Don't use
-`worcatmp` in the name of a file you want to keep.
+`worcatmp` in the name of a new file you want to keep.
+
+A file your project already has under such a name stays, and the run's changes to it are committed. The diff still leaves
+it out, so a warning on the run names it.
 
 For more tests, make them the task ("write tests for the parser"), ask for one in a review comment, or write the rule
 down in the project, for example in its contributor guide.

@@ -5,8 +5,6 @@ import {
   readDecomposition, publishable,
 } from '../../src/core/graph/executor.mjs';
 import { scriptNodeCtx } from '../../src/shared/graph/script-meta.mjs';
-import { realRegistryIndex, realPortsFn } from './graph-ports.mjs';
-import { tmpDir } from './tmp.mjs';
 
 export async function runGraphOffline({
   template, portsFn, registry = {}, scripts = {}, projectDir, pipelineDir,
@@ -84,33 +82,5 @@ export async function runGraphOffline({
     events,
     calls,
     execSeq: events.filter((e) => e.name === 'exec' && e.status === 'start').map((e) => `${e.nodeId} c${e.ordinal}`),
-  };
-}
-
-export function agentCtx(key, over = {}) {
-  const meta = realRegistryIndex()[key] || {};
-  const node = { id: `n_${key}`, kind: 'agent', key, config: {} };
-  const template = { nodes: [node], wires: [] };
-  const portsFn = realPortsFn();
-  const ports = portsFn(node) || {};
-  const pipelineDir = tmpDir('graph-ctx-p-');
-  const projectDir = tmpDir('graph-ctx-d-');
-  const runCtx = { pipelineDir, projectDir, baseName: 'feature', datePrefix: '01-01-26', workspaceKey: null, duplicateKey: false, slice: null, planVersion: () => 1 };
-  const executionId = `x:${node.id}:1`;
-  return {
-    node: { ...node, fanOut: !!meta.fanOut, agentPrompt: `You are ${meta.displayName || key}.`, tools: [], promptHints: meta.promptHints },
-    nodeId: node.id, executionId, ordinal: 1, cycle: 1, bindings: {}, trigger: { wireIds: [], freshPorts: [] },
-    signal: new AbortController().signal, slice: null,
-    template, portsFn, ports, meta,
-    outputs: allocateOutputs({ node, ports, executionId, ordinal: 1, runCtx }),
-    verdict: allocateVerdict({ node, ports, ordinal: 1, runCtx }),
-    expandsPort: expandsOutputPort(template, portsFn, node.id),
-    runCtx, taskArtifact: { text: '# Task\n\nBUILD IT\n' },
-    projectDir, pipelineDir, taskPrompt: 'BUILD IT', toolInstruction: 'TOOLS',
-    extras: [], workspace: null, agentPrompts: {}, checkpointRef: 'abc1234',
-    claudeOpts: { mock: true },
-    ask: async () => ({ answers: [] }),
-    onEvent: () => {},
-    ...over,
   };
 }

@@ -491,9 +491,7 @@ Pull requests (add each number when it opens):
 The panel's tab strip is as tall as the top bar, so its line meets the top bar's line on every page, in the narrow
 full-screen sheet too. The **+**, **Maximize** and **Hide** buttons sit on the tabs' middle. Beside a chat, the first
 bar of each tool (Terminal, Browser, Files, Design) is as tall as the chat's header, so the second line continues
-across as well. A new browser check, `npm run verify:tool-panel-head`, measures both lines and the buttons beside a
-chat at 1440px in light and dark, beside the project page, beside a live run page (where the tools' first bars keep
-their own height) and in the 800px sheet.
+across as well.
 
 Chips: Chat · Tools
 
@@ -630,7 +628,7 @@ The header row now reads the tools first: **Terminal**, **Browser** and **Files*
 
 A finished run's buttons now sit in the header row too, between Stop and ⋯, on every tab: **Try it** (and its next step, Setting up… then Start and Open), then the pull request button, **Create PR**, **Push** or **View PR ▾** (a workspace's **View PRs ▾**, with its Create PR while one is due), and a failed run's **Report**. Try it stays while the pull request is open, as it does once a run is ready. The branch's own buttons (How to merge, Link remote, Publish or Push changes, Update, Re-check, Fix in terminal, Discard or Apply to folder) stay at the end of the route's current row in Where the work is. A failed run with no route, which had Report as that card's only button, no longer shows the card.
 
-The fogged picture of the workflow is gone from the Overview, on a live and on a finished run, at every width: the **Workflow** tab is where a run's graph is. A new browser check, `npm run verify:run-page`, now opens a run on the full page at six widths, in light and dark, while it waits for an answer and once it is done, and checks the header, the tabs and the Overview's cards on each.
+The fogged picture of the workflow is gone from the Overview, on a live and on a finished run, at every width: the **Workflow** tab is where a run's graph is.
 
 Chips: Runs
 

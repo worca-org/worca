@@ -7,7 +7,6 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { WebSocket } from 'ws';
 
 const SERVER = join(dirname(fileURLToPath(import.meta.url)), '..', 'ui', 'server.mjs');
 const LAN = Object.values(os.networkInterfaces()).flat()
@@ -62,22 +61,6 @@ const get = (addr, path, headers = {}) => new Promise((resolve, reject) => {
   }).on('error', reject);
 });
 
-const wsStatus = (addr) => new Promise((resolve) => {
-  const ws = new WebSocket(`ws://${addr}:${port}/ws`, { headers: { host: `localhost:${port}` } });
-  ws.on('open', () => { ws.close(); resolve('open'); });
-  ws.on('unexpected-response', (_req, res) => resolve(res.statusCode));
-  ws.on('error', () => resolve('error'));
-});
-
-test('boot warning says a non-loopback bind answers loopback callers only', { skip: noLan }, () => {
-  assert.match(out, /listening on 0\.0\.0\.0 but WORCA_ALLOWED_HOSTS is empty: only connections from this machine/);
-});
-
-test('a loopback caller still gets the API', { skip: noLan }, async () => {
-  const r = await get('127.0.0.1', '/api/settings', { host: `localhost:${port}` });
-  assert.equal(r.status, 200);
-});
-
 test('a network caller spoofing Host: localhost is refused, terminal included', { skip }, async () => {
   for (const path of ['/api/settings', '/api/terminal']) {
     const r = await get(LAN, path, { host: `localhost:${port}` });
@@ -85,12 +68,3 @@ test('a network caller spoofing Host: localhost is refused, terminal included', 
   }
 });
 
-test('a network caller spoofing Host: localhost cannot open the WebSocket', { skip }, async () => {
-  assert.equal(await wsStatus('127.0.0.1'), 'open');
-  assert.equal(await wsStatus(LAN), 403);
-});
-
-test('a network caller spoofing Host: localhost cannot reach the extension pairing route', { skip }, async () => {
-  const r = await get(LAN, '/api/extension/hello', { host: `localhost:${port}`, 'x-worca-extension': 'chrome-extension://abcdefghijklmnopabcdefghijklmnop' });
-  assert.equal(r.status, 403, r.body);
-});

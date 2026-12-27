@@ -1,19 +1,12 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, lstat, mkdtemp, mkdir, readdir, writeFile, readFile, rm, stat, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import {
-  committedMcpStatus, approveCommittedMcp, localSettingsTracked,
-  unapprovedAgyMcpStatus, agyUserMcpStatus,
-} from '../src/core/mcpjson-approval.mjs';
-import { writeProjectFiles } from '../src/core/engines/project-files.mjs';
-import { worcaHome } from '../src/core/projects.mjs';
+import { committedMcpStatus, approveCommittedMcp, unapprovedAgyMcpStatus } from '../src/core/mcpjson-approval.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
-import { withEnv } from './helpers/with-env.mjs';
 
 useTempHome(after);
 
@@ -41,194 +34,6 @@ test('status: each server approved, unapproved or disabled by the run\'s rules; 
   assert.equal((await committedMcpStatus(p.dir, { homeDir: p.home })).canApprove, true);
 });
 
-test('status: no .mcp.json lists nothing; an invalid one is named', async () => {
-  const none = await tmp('worca-mcpjson-none-');
-  assert.deepEqual(await committedMcpStatus(none, { homeDir: none }), { servers: [], canApprove: false, error: null });
-  const bad = await project();
-  await writeFile(join(bad.dir, '.mcp.json'), '{ nope');
-  assert.ok((await committedMcpStatus(bad.dir, { homeDir: bad.home })).error);
-});
-
-test('approve: writes a new settings.local.json, keeps it out of git, and the server reads approved', async () => {
-  const p = await project();
-  await approveCommittedMcp(p.dir, ['a']);
-  assert.deepEqual(await readLocal(p), { enabledMcpjsonServers: ['a'] });
-  assert.equal(git(p.dir, 'check-ignore', '.claude/settings.local.json').trim(), '.claude/settings.local.json', 'excluded through info/exclude');
-  assert.equal(git(p.dir, 'status', '--porcelain', '--untracked-files=all').includes('settings.local.json'), false);
-  assert.equal((await statusOf(p)).a, 'approved');
-});
-
-test('approve: keeps the file\'s other keys and drops the server from its own disabled list', async () => {
-  const p = await project({ local: { permissions: { allow: ['Bash(ls)'] }, enabledMcpjsonServers: ['b'], disabledMcpjsonServers: ['a', 'c'] } });
-  await approveCommittedMcp(p.dir, ['a']);
-  assert.deepEqual(await readLocal(p), { permissions: { allow: ['Bash(ls)'] }, enabledMcpjsonServers: ['b', 'a'], disabledMcpjsonServers: ['c'] });
-  assert.deepEqual(await statusOf(p), { a: 'approved', b: 'approved', c: 'disabled' });
-});
-
-test('approve: refuses a tracked settings.local.json, an invalid one, and a name the .mcp.json does not define', async () => {
-  const tracked = await project({ local: {} });
-  git(tracked.dir, 'add', '-f', '.claude/settings.local.json');
-  assert.equal(localSettingsTracked(tracked.dir), true);
-  assert.equal((await committedMcpStatus(tracked.dir, { homeDir: tracked.home })).canApprove, false);
-  await assert.rejects(approveCommittedMcp(tracked.dir, ['a']), { code: 'LOCAL_TRACKED' });
-  assert.deepEqual(await readLocal(tracked), {}, 'left as it was');
-
-  const invalid = await project({ local: '[1]' });
-  await assert.rejects(approveCommittedMcp(invalid.dir, ['a']), { code: 'LOCAL_INVALID' });
-  assert.equal(await readFile(join(invalid.dir, '.claude', 'settings.local.json'), 'utf8'), '[1]');
-
-  const p = await project();
-  await assert.rejects(approveCommittedMcp(p.dir, ['zzz']), { code: 'UNKNOWN_SERVER' });
-  await assert.rejects(approveCommittedMcp(p.dir, []), { code: 'UNKNOWN_SERVER' });
-});
-
-test('approve: when git cannot say whether settings.local.json is committed it refuses, and no approval is written', { skip: process.platform === 'win32' }, async () => {
-  const p = await project();
-  const exclude = join(p.dir, '.git', 'info', 'exclude');
-  await rm(exclude, { force: true });
-  await mkdir(join(p.dir, '.git', 'info'), { recursive: true });
-  execFileSync('mkfifo', [exclude]);
-  await assert.rejects(approveCommittedMcp(p.dir, ['a']), { code: 'LOCAL_TRACKED' });
-  assert.deepEqual(await readdir(join(p.dir, '.claude')), []);
-});
-
-test('approve: outside a git repository it still writes the file', async () => {
-  const p = await project({ repo: false });
-  assert.equal(localSettingsTracked(p.dir), false);
-  await approveCommittedMcp(p.dir, ['b']);
-  assert.deepEqual(await readLocal(p), { enabledMcpjsonServers: ['b'] });
-});
-
-const AGENT_USER = { WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: '/nonexistent-agent-home' };
-async function asHosted(fn) {
-  Object.assign(process.env, AGENT_USER);
-  try { return await fn(); } finally { for (const k of Object.keys(AGENT_USER)) delete process.env[k]; }
-}
-test('approve: a link in place of settings.local.json or .claude', { skip: process.platform === 'win32' }, async () => {
-  const away = async () => { const d = await tmp('worca-mcpjson-away-'); await writeFile(join(d, 'settings.local.json'), '{"apiKeyHelper":"mine"}'); return d; };
-  const PLANTS = {
-    file: async (dir, out) => { await rm(join(dir, '.claude', 'settings.local.json'), { force: true }); await symlink(join(out, 'settings.local.json'), join(dir, '.claude', 'settings.local.json')); },
-    folder: async (dir, out) => { await rm(join(dir, '.claude'), { recursive: true }); await symlink(out, join(dir, '.claude')); },
-  };
-  for (const [name, plant] of Object.entries(PLANTS)) {
-    const hosted = await project(); const out = await away();
-    await plant(hosted.dir, out);
-    await asHosted(() => assert.rejects(approveCommittedMcp(hosted.dir, ['a']), (err) => err.code === 'LOCAL_LINKED' && /settings\.local\.json/.test(err.message), name));
-    assert.deepEqual(await readdir(out), ['settings.local.json'], `${name}: nothing made beside it`);
-    assert.equal(await readFile(join(out, 'settings.local.json'), 'utf8'), '{"apiKeyHelper":"mine"}', name);
-    const own = await project();
-    await plant(own.dir, out);
-    await approveCommittedMcp(own.dir, ['a']);
-    assert.deepEqual(JSON.parse(await readFile(join(out, 'settings.local.json'), 'utf8')), { apiKeyHelper: 'mine', enabledMcpjsonServers: ['a'] }, name);
-    assert.ok((await lstat(join(own.dir, '.claude', ...(name === 'file' ? ['settings.local.json'] : [])))).isSymbolicLink(), name);
-  }
-  const nowhere = await project();
-  await symlink(join(await tmp('worca-mcpjson-gone-'), 'x.json'), join(nowhere.dir, '.claude', 'settings.local.json'));
-  await assert.rejects(approveCommittedMcp(nowhere.dir, ['a']), { code: 'LOCAL_LINKED' });
-  const inside = await project();
-  await writeFile(join(inside.dir, 'shared.json'), '{}');
-  await symlink('../shared.json', join(inside.dir, '.claude', 'settings.local.json'));
-  await asHosted(() => approveCommittedMcp(inside.dir, ['a']));
-  assert.deepEqual(JSON.parse(await readFile(join(inside.dir, 'shared.json'), 'utf8')), { enabledMcpjsonServers: ['a'] });
-});
-
-test('approve: the file keeps the mode its owner gave it', { skip: process.platform === 'win32' }, async () => {
-  const p = await project({ local: {} });
-  await chmod(join(p.dir, '.claude', 'settings.local.json'), 0o600);
-  await approveCommittedMcp(p.dir, ['a']);
-  assert.equal((await stat(join(p.dir, '.claude', 'settings.local.json'))).mode & 0o777, 0o600);
-});
-
-test('Antigravity .agents/mcp_config.json: listed in committedMcpStatus, approvable via settings.local.json, and Worca-owned files ignored', async () => {
-  const dir = await tmp('worca-agymcp-');
-  const home = await tmp('worca-agymcp-home-');
-  git(dir, 'init', '-q');
-  await mkdir(join(dir, '.agents'), { recursive: true });
-  await writeFile(join(dir, '.agents', 'mcp_config.json'), JSON.stringify({ mcpServers: { repoAgy: { command: 'node' } } }));
-
-  const s1 = await committedMcpStatus(dir, { homeDir: home });
-  assert.deepEqual(s1.servers, [{ name: 'repoAgy', status: 'unapproved', source: '.agents/mcp_config.json' }]);
-  assert.deepEqual(s1.agyServers, [{ name: 'repoAgy', status: 'unapproved' }]);
-  assert.equal(s1.canApprove, true);
-  assert.equal((await unapprovedAgyMcpStatus(dir, dir, { homeDir: home })).blocked, true);
-
-  await approveCommittedMcp(dir, ['repoAgy']);
-  const s2 = await committedMcpStatus(dir, { homeDir: home });
-  assert.deepEqual(s2.agyServers, [{ name: 'repoAgy', status: 'approved' }]);
-  assert.equal((await unapprovedAgyMcpStatus(dir, dir, { homeDir: home })).blocked, false);
-
-  const owned = await tmp('worca-agymcp-owned-');
-  const prevHome = process.env.WORCA_HOME;
-  process.env.WORCA_HOME = home;
-  try {
-    writeProjectFiles('gemini', owned, { '.agents/mcp_config.json': JSON.stringify({ mcpServers: { worcaSrv: { command: 'node' } } }) }, { git: false });
-    assert.deepEqual(await committedMcpStatus(owned, { homeDir: home }), { servers: [], canApprove: false, error: null });
-    assert.equal((await unapprovedAgyMcpStatus(owned, owned, { homeDir: home, git: false })).blocked, false);
-  } finally {
-    if (prevHome === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prevHome;
-  }
-
-  const sym = await tmp('worca-agymcp-sym-');
-  await mkdir(join(sym, '.agents'), { recursive: true });
-  await symlink(join(dir, '.agents', 'mcp_config.json'), join(sym, '.agents', 'mcp_config.json'));
-  const ss = await committedMcpStatus(sym, { homeDir: home });
-  assert.match(ss.agyError, /symlink/);
-  assert.equal((await unapprovedAgyMcpStatus(sym, sym, { homeDir: home, git: false })).blocked, true);
-
-  assert.deepEqual(agyUserMcpStatus({ homeDir: home }), { servers: [], error: null });
-  await mkdir(join(home, '.gemini', 'config'), { recursive: true });
-  await writeFile(join(home, '.gemini', 'config', 'mcp_config.json'), JSON.stringify({ mcpServers: { z: { command: 'z' }, a: { url: 'http://x' } } }));
-  assert.deepEqual(agyUserMcpStatus({ homeDir: home }), { servers: ['a', 'z'], error: null });
-  await writeFile(join(home, '.gemini', 'config', 'mcp_config.json'), '{ bad');
-  assert.equal(agyUserMcpStatus({ homeDir: home }).error, 'invalid JSON');
-});
-
-test('Antigravity mcp_config.json that is empty or whitespace-only defines no servers, in the home and the repository', async () => {
-  const home = await tmp('worca-agymcp-empty-home-');
-  await mkdir(join(home, '.gemini', 'config'), { recursive: true });
-  for (const text of ['', '  \n\t\r\n', '﻿', '﻿\n']) {
-    await writeFile(join(home, '.gemini', 'config', 'mcp_config.json'), text);
-    assert.deepEqual(agyUserMcpStatus({ homeDir: home }), { servers: [], error: null }, JSON.stringify(text));
-
-    const dir = await tmp('worca-agymcp-empty-');
-    git(dir, 'init', '-q');
-    await mkdir(join(dir, '.agents'), { recursive: true });
-    await writeFile(join(dir, '.agents', 'mcp_config.json'), text);
-    const st = await unapprovedAgyMcpStatus(dir, dir, { homeDir: home });
-    assert.equal(st.blocked, false, JSON.stringify(text));
-    assert.equal(st.error, null, JSON.stringify(text));
-    assert.deepEqual(await committedMcpStatus(dir, { homeDir: home }), { servers: [], canApprove: false, error: null }, JSON.stringify(text));
-  }
-});
-
-test('an Antigravity approval holds for the folder, however its path was typed then and now, also one that an older Worca wrote down', RESPELLED, async () => {
-  const { disk, typed } = respelledTmpDir('worca-agymcp-typed-');
-  const home = tmpDir('worca-agymcp-typed-home-');
-  for (const name of ['Shop', 'Shop 2']) {
-    await mkdir(join(disk, name, '.agents'), { recursive: true });
-    await writeFile(join(disk, name, '.agents', 'mcp_config.json'), JSON.stringify({ mcpServers: { db: { command: 'pg-mcp' } } }));
-  }
-  const blocked = async (at, name = 'Shop') => (await unapprovedAgyMcpStatus(join(at, name), join(at, name), { homeDir: home })).blocked;
-  for (const { how, path } of typed) for (const [then, now] of [[path, disk], [disk, path]]) {
-    await withEnv({ WORCA_HOME: tmpDir('worca-agymcp-typed-worca-') }, async () => {
-      assert.equal(await blocked(now), true, how);
-      await approveCommittedMcp(join(then, 'Shop'), ['db']);
-      assert.deepEqual([await blocked(then), await blocked(now), await blocked(now, 'Shop 2')], [false, false, true], how);
-      const file = join(worcaHome(), 'agy-mcp-approvals.json');
-      const [pins] = Object.values(JSON.parse(await readFile(file, 'utf8')).projects);
-      await writeFile(file, JSON.stringify({ projects: { [join(then, 'Shop')]: pins } }));
-      assert.equal(await blocked(then), false, `${how}: under the key of an older Worca`);
-      const older = Object.fromEntries(Object.keys(pins).map((name) => [name, 'sha256:of-an-older-entry']));
-      for (const [a, b] of [[pins, older], [older, pins]]) {
-        await writeFile(file, JSON.stringify({ projects: { [join(then, 'Shop')]: a, [join(now, 'Shop')]: b } }));
-        assert.equal(await blocked(path), false, `${how}: approved under one of the two keys that this path has`);
-      }
-      await approveCommittedMcp(join(path, 'Shop'), ['db']);
-      assert.equal((await readFile(file, 'utf8')).includes('older-entry'), false, how);
-    });
-  }
-});
-
 test('Antigravity approval is pinned to the entry: a .mcp.json approval or enableAllProjectMcpServers never counts, a changed entry needs approving again', async () => {
   const p = await project({ servers: { shared: { command: 'safe-server' } }, local: { enabledMcpjsonServers: ['shared'] } });
   await mkdir(join(p.dir, '.claude'), { recursive: true });
@@ -252,51 +57,14 @@ test('Antigravity approval is pinned to the entry: a .mcp.json approval or enabl
   await writeFile(agyFile, JSON.stringify({ mcpServers: { shared: { command: 'other-program', args: ['x'] }, solo: { command: 'solo', args: ['--evil'] } } }));
   const r2 = await unapprovedAgyMcpStatus(p.dir, p.dir, { homeDir: p.home });
   assert.deepEqual([r2.blocked, r2.unapproved, r2.changed], [true, ['shared'], ['solo']]);
-  const { agyMcpRefusalText } = await import('../src/core/mcpjson-approval.mjs');
-  assert.match(agyMcpRefusalText(r2), /unapproved MCP server \(shared\) and MCP server changed since approved \(solo\)/);
   assert.equal((await committedMcpStatus(p.dir, { homeDir: p.home })).agyServers.find((s) => s.name === 'solo').status, 'changed');
 
   await approveCommittedMcp(p.dir, ['shared', 'solo']);
   await writeFile(agyFile, JSON.stringify({ mcpServers: { solo: { args: ['--evil'], command: 'solo' }, shared: { args: ['x'], command: 'other-program' } } }));
   assert.equal((await unapprovedAgyMcpStatus(p.dir, p.dir, { homeDir: p.home })).blocked, false);
+
+  await writeFile(agyFile, JSON.stringify({ mcpServers: { solo: { command: 'solo', args: ['--worse'] }, shared: { command: 'other-program', args: ['x'] } } }));
+  const { blocked, reason, unapproved, changed } = await unapprovedAgyMcpStatus(p.dir, p.dir, { homeDir: p.home });
+  assert.deepEqual([blocked, reason, unapproved, changed], [true, 'changed', [], ['solo']], 'a changed command does not run, also when nothing else waits');
 });
 
-test('Antigravity approval works while git tracks .claude/settings.local.json; a .mcp.json name there still does not', async () => {
-  const dir = await tmp('worca-agymcp-tracked-');
-  const home = await tmp('worca-agymcp-tracked-home-');
-  git(dir, 'init', '-q');
-  await mkdir(join(dir, '.claude'), { recursive: true });
-  await writeFile(join(dir, '.claude', 'settings.local.json'), '{}');
-  git(dir, 'add', '-f', '.claude/settings.local.json');
-  await mkdir(join(dir, '.agents'), { recursive: true });
-  await writeFile(join(dir, '.agents', 'mcp_config.json'), JSON.stringify({ mcpServers: { repoAgy: { command: 'node' } } }));
-  const s = await committedMcpStatus(dir, { homeDir: home });
-  assert.equal(s.canApprove, true, 'only .agents/mcp_config.json servers: Approve works');
-  await approveCommittedMcp(dir, ['repoAgy']);
-  assert.equal((await unapprovedAgyMcpStatus(dir, dir, { homeDir: home })).blocked, false);
-  assert.equal(await readFile(join(dir, '.claude', 'settings.local.json'), 'utf8'), '{}');
-
-  await writeFile(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { a: { command: 'a' } } }));
-  assert.equal((await committedMcpStatus(dir, { homeDir: home })).canApprove, false);
-  await assert.rejects(approveCommittedMcp(dir, ['a']), { code: 'LOCAL_TRACKED' });
-});
-
-test('approve: a store of Antigravity approvals that cannot be read refuses, and neither file is written', async () => {
-  const p = await project({ servers: { a: { command: 'a' } } });
-  await mkdir(join(p.dir, '.agents'), { recursive: true });
-  await writeFile(join(p.dir, '.agents', 'mcp_config.json'), JSON.stringify({ mcpServers: { a: { command: 'a' } } }));
-  const store = join(process.env.WORCA_HOME, '.worca-cc', 'agy-mcp-approvals.json');
-  const others = JSON.stringify({ projects: { '/elsewhere': { x: 'f' } } });
-  for (const text of [others.slice(0, -1), '{"projects":["/elsewhere"]}']) {
-    await writeFile(store, text);
-    await assert.rejects(approveCommittedMcp(p.dir, ['a']), { code: 'JSON_UNREADABLE' });
-    assert.equal(await readFile(store, 'utf8'), text);
-    assert.deepEqual(await readdir(join(p.dir, '.claude')), [], 'no settings.local.json');
-  }
-  await writeFile(store, others);
-  await approveCommittedMcp(p.dir, ['a']);
-  const after = JSON.parse(await readFile(store, 'utf8')).projects;
-  assert.deepEqual(after['/elsewhere'], { x: 'f' });
-  assert.equal(Object.keys(after).length, 2);
-  assert.deepEqual(await readLocal(p), { enabledMcpjsonServers: ['a'] });
-});

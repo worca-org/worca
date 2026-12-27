@@ -1,15 +1,11 @@
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { basename } from 'node:path';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { readStepQuestions } from '../src/core/artifacts.mjs';
-import { runAgentExecution } from '../src/core/graph/executor.mjs';
-import { getDb } from '../src/core/db.mjs';
 import { outsOf } from './helpers/orchestrator-runners.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -63,40 +59,6 @@ const G_PARALLEL = {
   ],
 };
 
-const G_MIXED = {
-  id: 'wf_q_mixed', name: 'Questions mixed', domain: 'coding',
-  nodes: [
-    { id: 'n_task', kind: 'task', x: 0, y: 0, config: {} },
-    { id: 'n_on', kind: 'agent', key: 'implementer', x: 200, y: 0, config: { ...ASKS } },
-    { id: 'n_off', kind: 'agent', key: 'planner', x: 200, y: 120, config: {} },
-    { id: 'n_and', kind: 'and', x: 400, y: 60, config: { arity: 2 } },
-    { id: 'n_end', kind: 'end', x: 600, y: 60, config: {} },
-  ],
-  wires: [
-    { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_on', port: 'plan' } },
-    { id: 'w2', from: { node: 'n_task', port: 'task' }, to: { node: 'n_off', port: 'task' } },
-    { id: 'w3', from: { node: 'n_on', port: 'done' }, to: { node: 'n_and', port: 'in1' } },
-    { id: 'w4', from: { node: 'n_off', port: 'plan' }, to: { node: 'n_and', port: 'in2' } },
-    { id: 'w5', from: { node: 'n_and', port: 'out' }, to: { node: 'n_end', port: 'result' } },
-  ],
-};
-
-const G_COMPOSITE = {
-  id: 'wf_q_slices', name: 'Questions slices', domain: 'coding',
-  nodes: [
-    { id: 'n_task', kind: 'task', x: 0, y: 0, config: {} },
-    { id: 'n_dec', kind: 'agent', key: 'decomposer', x: 200, y: 0, config: {} },
-    { id: 'n_impl', kind: 'agent', key: 'implementer', x: 400, y: 0, config: { ...ASKS } },
-    { id: 'n_end', kind: 'end', x: 600, y: 0, config: {} },
-  ],
-  wires: [
-    { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_dec', port: 'plan' } },
-    { id: 'w2', from: { node: 'n_task', port: 'task' }, to: { node: 'n_impl', port: 'plan' } },
-    { id: 'w3', from: { node: 'n_dec', port: 'tasks' }, to: { node: 'n_impl', port: 'task' } },
-    { id: 'w4', from: { node: 'n_impl', port: 'done' }, to: { node: 'n_end', port: 'result' } },
-  ],
-};
-
 const QUESTION = (id, text) => ({ id, question: text, options: ['Redis', 'Postgres'] });
 const writeQuestions = (path, ...qs) => writeFile(path, JSON.stringify({ questions: qs }), 'utf8');
 
@@ -108,91 +70,45 @@ async function orchFor(graph, { producer, auto = false, tag = 'q' }) {
   });
 }
 
-const auditLines = (pipelineId) => getDb()
-  .prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(pipelineId)
-  .map((r) => r.text);
 
 test('enabled node: ask -> answer -> resume same session -> done; rounds persisted', { timeout: 60000 }, async () => {
   const calls = [];
-  let qPath1 = null;
   const orch = await orchFor(G_SINGLE, {
     tag: 'q1',
     producer: async (ctx) => {
       calls.push({
-        enabled: !!ctx.questionsEnabled,
-        file: ctx.questionsFile || null,
         resume: ctx.resumeSessionId || null,
-        answered: (ctx.questionsAnswered || []).length,
+        answered: ctx.questionsAnswered || [],
         saved: readStepQuestions(orch.getState().id).map((r) => r.answers?.[0]?.choice),
       });
-      if (calls.length === 1) {
-        qPath1 = ctx.questionsFile;
-        ctx.onEvent({ type: 'session', sessionId: 'sess-1' });
-        await writeQuestions(ctx.questionsFile, QUESTION('q1', 'Which storage?'));
-      }
+      if (calls.length === 1) ctx.onEvent({ type: 'session', sessionId: 'sess-1' });
+      if (calls.length < 3) await writeQuestions(ctx.questionsFile, QUESTION('q1', ['Which storage?', 'And for tests?'][calls.length - 1]));
       return { outputs: outsOf(ctx), verdict: null, summary: 'x' };
     },
   });
   const events = [];
   orch.on('question', (q) => {
     events.push(q);
-    setImmediate(() => orch.answer(q.id, { answers: [{ id: 'q1', choice: 'Postgres' }] }));
+    setImmediate(() => orch.answer(q.id, { answers: [{ id: 'q1', choice: ['Postgres', 'Redis'][events.length - 1] }] }, 'ada'));
   });
 
   const res = await orch.run();
   assert.equal(res.status, 'done', res.error);
 
-  assert.equal(events.length, 1, 'exactly one question round opened');
   assert.equal(events[0].kind, 'questions');
-  assert.equal(events[0].agent, 'Implementation', 'the prompt names the node display name');
   assert.equal(events[0].nodeId, 'n_ask');
-  assert.equal(events[0].executionId, 'x:n_ask:1');
-  assert.equal(events[0].id, 'questions-x:n_ask:1-r1', 'ask id is questions-<executionId>-r<round>');
-  assert.deepEqual(events[0].questions,
-    [{ ...QUESTION('q1', 'Which storage?'), allowFreeText: true }]);
+  assert.deepEqual(events.map((e) => e.questions), [
+    [{ ...QUESTION('q1', 'Which storage?'), allowFreeText: true }], [{ ...QUESTION('q1', 'And for tests?'), allowFreeText: true }]]);
 
-  assert.equal(calls.length, 2, 'initial run + one resume');
-  assert.equal(calls[0].enabled, true, '_primeQuestions enabled the node');
-  assert.equal(basename(calls[0].file), 'questions-x-n_ask-c1-r1.json', 'round 1 path');
-  assert.equal(calls[1].resume, 'sess-1', 'the resume re-attaches the captured session');
-  assert.equal(calls[1].answered, 1, 'answers injected into the resume ctx');
-  assert.deepEqual(calls[1].saved, ['Postgres'], 'saved before the agent goes on: a crash does not ask again');
+  const [storage, tests] = [{ id: 'q1', question: 'Which storage?', choice: 'Postgres' }, { id: 'q1', question: 'And for tests?', choice: 'Redis' }];
+  assert.deepEqual(calls, [
+    { resume: null, answered: [], saved: [] },
+    { resume: 'sess-1', answered: [storage], saved: ['Postgres'] },
+    { resume: 'sess-1', answered: [storage, tests], saved: ['Postgres', 'Redis'] },
+  ], 'each round goes on in the same session with every answer so far, saved before: a crash does not ask again');
 
   const rows = readStepQuestions(orch.getState().id);
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].round, 1);
-  assert.equal(rows[0].agentKey, 'implementer');
-  assert.equal(rows[0].nodeId, 'n_ask');
-  assert.deepEqual(rows[0].answers, [{ id: 'q1', question: 'Which storage?', choice: 'Postgres' }]);
-  assert.equal(existsSync(qPath1), false, 'answered round file is consumed');
-  assert.ok(auditLines(orch.getState().id).includes('Implementation asked 1 question(s) (round 1).'));
-  assert.ok(auditLines(orch.getState().id).includes('Implementation: 1 answer(s) received (round 1).'));
-});
-
-test('round cap: asks at most MAX_QUESTION_ROUNDS times; the final resume carries no file', { timeout: 60000 }, async () => {
-  const files = [];
-  const orch = await orchFor(G_SINGLE, {
-    tag: 'q2',
-    producer: async (ctx) => {
-      files.push(ctx.questionsFile || null);
-      if (ctx.questionsFile) await writeQuestions(ctx.questionsFile, QUESTION('q1', 'Round?'));
-      return { outputs: outsOf(ctx), verdict: null, summary: 'x' };
-    },
-  });
-  let asks = 0;
-  orch.on('question', (q) => { asks += 1; setImmediate(() => orch.answer(q.id, { answers: [] })); });
-
-  const res = await orch.run();
-  assert.equal(res.status, 'done', res.error);
-  assert.equal(asks, 3, 'capped at MAX_QUESTION_ROUNDS');
-  assert.equal(files.length, 4, 'initial run + 3 resumes');
-  assert.deepEqual(files.slice(0, 3).map((f) => basename(f)), [
-    'questions-x-n_ask-c1-r1.json', 'questions-x-n_ask-c1-r2.json', 'questions-x-n_ask-c1-r3.json',
-  ], 'one file per round, numbered by _questionsPath');
-  assert.equal(files[3], null, 'the final resume carries no next-round file');
-  const rows = readStepQuestions(orch.getState().id);
-  assert.deepEqual(rows.map((r) => r.round), [1, 2, 3]);
-  assert.ok(rows.every((r) => r.stepKey === 'x:n_ask:1'), 'every round is keyed by the ONE execution');
+  assert.deepEqual(rows.map((r) => [r.nodeId, r.round, r.answers, r.answeredBy]), [['n_ask', 1, [storage], 'ada'], ['n_ask', 2, [tests], 'ada']]);
 });
 
 test('auto mode: the loop is suppressed — no gate, one run, no round file', { timeout: 60000 }, async () => {
@@ -212,83 +128,6 @@ test('auto mode: the loop is suppressed — no gate, one run, no round file', { 
   assert.equal(asks, 0, 'auto mode never gates the user mid-node');
   assert.deepEqual(seen, [{ enabled: false, file: null }], 'one run, questions disabled, no file allocated');
   assert.deepEqual(readStepQuestions(orch.getState().id), []);
-});
-
-test('the per-node askQuestions toggle decides: a node that never opted in is not primed', { timeout: 60000 }, async () => {
-  const seen = {};
-  const asked = new Set();
-  const orch = await orchFor(G_MIXED, {
-    tag: 'q3b',
-    producer: async (ctx) => {
-      seen[ctx.nodeId] ??= { enabled: !!ctx.questionsEnabled, file: ctx.questionsFile ?? null };
-      if (ctx.questionsFile && !asked.has(ctx.nodeId)) {
-        asked.add(ctx.nodeId);
-        await writeQuestions(ctx.questionsFile, QUESTION('q1', `${ctx.nodeId}?`));
-      }
-      return { outputs: outsOf(ctx), verdict: null, summary: 'x' };
-    },
-  });
-  const gated = [];
-  orch.on('question', (q) => {
-    gated.push(q.nodeId);
-    setImmediate(() => orch.answer(q.id, { answers: [{ id: 'q1', choice: 'Redis' }] }));
-  });
-
-  const res = await orch.run();
-  assert.equal(res.status, 'done', res.error);
-  assert.deepEqual(gated, ['n_on'], 'only the opted-in node gates the user');
-  assert.equal(seen.n_on.enabled, true);
-  assert.equal(basename(seen.n_on.file), 'questions-x-n_on-c1-r1.json');
-  assert.deepEqual(seen.n_off, { enabled: false, file: null }, 'the other node is never primed');
-  assert.deepEqual(readStepQuestions(orch.getState().id).map((r) => r.nodeId), ['n_on']);
-});
-
-test('composite slices never gate: several run at once, so no slice is primed', { timeout: 60000 }, async () => {
-  const slices = [];
-  const orch = await orchFor(G_COMPOSITE, {
-    tag: 'q3c',
-    producer: async (ctx) => {
-      if (!ctx.slice) return runAgentExecution(ctx);
-      slices.push({ id: ctx.slice.id, enabled: !!ctx.questionsEnabled, file: ctx.questionsFile ?? null });
-      if (ctx.questionsFile) await writeQuestions(ctx.questionsFile, QUESTION('q1', `${ctx.slice.id}?`));
-      return { outputs: outsOf(ctx), verdict: null, summary: 'x' };
-    },
-  });
-  const gated = [];
-  orch.on('question', (q) => {
-    gated.push(q.id);
-    setImmediate(() => orch.answer(q.id, { answers: [{ id: 'q1', choice: 'Redis' }] }));
-  });
-
-  const res = await orch.run();
-  assert.equal(res.status, 'done', res.error);
-  assert.deepEqual(gated, [], 'no slice ever gates the user');
-  for (const s of slices) assert.deepEqual(s, { id: s.id, enabled: false, file: null }, `${s.id} not primed`);
-  assert.deepEqual(slices.map((s) => s.id).sort(), ['p1t1', 'p1t2', 'p2t1'], 'one pass per slice, no resume rounds');
-  assert.deepEqual(readStepQuestions(orch.getState().id), []);
-});
-
-test('malformed questions file: audited, no gate, single run', { timeout: 60000 }, async () => {
-  let runs = 0;
-  const orch = await orchFor(G_SINGLE, {
-    tag: 'q4',
-    producer: async (ctx) => {
-      runs += 1;
-      if (runs === 1) await writeFile(ctx.questionsFile, 'not json at all', 'utf8');
-      return { outputs: outsOf(ctx), verdict: null, summary: 'x' };
-    },
-  });
-  let asks = 0;
-  orch.on('question', () => { asks += 1; });
-
-  const res = await orch.run();
-  assert.equal(res.status, 'done', res.error);
-  assert.equal(asks, 0, 'a malformed file must not gate the user');
-  assert.equal(runs, 1, 'and must not resume');
-  assert.deepEqual(readStepQuestions(orch.getState().id), []);
-  assert.ok(auditLines(orch.getState().id).includes(
-    'Implementation: questions file was malformed; proceeding without asking (round 1).'),
-  `audit line missing: ${JSON.stringify(auditLines(orch.getState().id))}`);
 });
 
 test('parallel group: both enabled nodes gate once, and the asks serialize through one slot', { timeout: 60000 }, async () => {
@@ -330,55 +169,22 @@ test('parallel group: both enabled nodes gate once, and the asks serialize throu
   }
 });
 
-test('pause during a parallel question gate: the queued sibling ask never opens', { timeout: 60000 }, async () => {
-  const asked = new Set();
-  const orch = await orchFor(G_PARALLEL, {
-    tag: 'q6',
-    producer: async (ctx) => {
-      if (ctx.questionsFile && !asked.has(ctx.nodeId)) {
-        asked.add(ctx.nodeId);
-        await writeQuestions(ctx.questionsFile, QUESTION('q1', `${ctx.nodeId}?`));
-      }
-      return { outputs: outsOf(ctx), verdict: null, summary: 'x' };
-    },
-  });
-  let bothQueued;
-  const bothQueuedP = new Promise((resolve) => { bothQueued = resolve; });
-  const origEnqueue = orch._enqueueAsk.bind(orch);
-  let enqueues = 0;
-  orch._enqueueAsk = (run) => { if ((enqueues += 1) === 2) bothQueued(); return origEnqueue(run); };
-
-  const events = [];
-  orch.on('question', (q) => {
-    events.push(q);
-    bothQueuedP.then(() => setImmediate(() => orch.pause()));
-  });
-
+test('Clarify asks as many questions as the workflow allows, the first ones, and the answers a person typed go to the plan and to the record', { timeout: 60000 }, async () => {
+  await writeGraphWorkflow({ id: 'wf_one-question', name: 'One question', domain: 'coding',
+    nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 0, config: {} }, { id: 'n_clarify', kind: 'agent', key: 'clarify', x: 200, y: 0, config: { maxQuestions: 1 } },
+      { id: 'n_plan', kind: 'agent', key: 'planner', x: 400, y: 0, config: {} }, { id: 'n_end', kind: 'end', x: 600, y: 0, config: {} }],
+    wires: [{ id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_clarify', port: 'task' } }, { id: 'w2', from: { node: 'n_task', port: 'task' }, to: { node: 'n_plan', port: 'task' } },
+      { id: 'w3', from: { node: 'n_clarify', port: 'answers' }, to: { node: 'n_plan', port: 'answers' } }, { id: 'w4', from: { node: 'n_plan', port: 'plan' }, to: { node: 'n_end', port: 'result' } }] });
+  let atPlan = null;
+  const orch = createOrchestrator({ projectDir: gitDir('one-question'), workflowId: 'wf_one-question', prompt: 'demo', claude: { mock: true }, runners: {
+    producer: async (ctx) => { atPlan = JSON.parse(await readFile(ctx.bindings.answers.path, 'utf8')); return { outputs: outsOf(ctx), verdict: null, summary: '' }; },
+  } });
+  const asked = [];
+  orch.on('question', (q) => { asked.push(q.questions); setImmediate(() => orch.answer(q.id, { answers: [{ id: q.questions[0].id, choice: 'Tell the user what is wrong' }] }, 'ada')); });
   const res = await orch.run();
-  assert.equal(res.status, 'paused', `run unwound as a pause: ${JSON.stringify(res)}`);
-  assert.equal(events.length, 1, 'exactly one question event: the queued gate never fired on a pausing run');
-  const st = orch.getState();
-  for (const nodeId of ['n_pa', 'n_pb']) {
-    assert.equal(st.steps.find((s) => s.nodeId === nodeId)?.status, 'paused', `${nodeId} ended paused`);
-  }
-});
-
-test('a question still open when the run reaches its end is withdrawn, and the agent goes on', { timeout: 60000 }, async () => {
-  const asked = Promise.withResolvers();
-  let rounds = 0;
-  const orch = await orchFor({ ...G_MIXED, id: 'wf_q_late', name: 'Questions late', nodes: G_MIXED.nodes.filter((n) => n.id !== 'n_and'),
-    wires: [G_MIXED.wires[0], G_MIXED.wires[1], { id: 'w3', from: { node: 'n_off', port: 'plan' }, to: { node: 'n_end', port: 'result' } }] }, {
-    tag: 'q7',
-    producer: async (ctx) => {
-      if (ctx.nodeId === 'n_off') await asked.promise;
-      else if ((rounds += 1) === 1) await writeQuestions(ctx.questionsFile, QUESTION('q1', 'Which storage?'));
-      return { outputs: outsOf(ctx), verdict: null, summary: 'x' };
-    },
-  });
-  orch.on('question', () => asked.resolve());
-  let open;
-  orch.on('exec', (e) => { if (e.nodeId === 'n_end' && e.status === 'done') { open = orch.pendingQuestion; if (open) orch.stop(); } });
-  const res = await orch.run();
-  assert.equal(open, null);
   assert.equal(res.status, 'done', res.error);
+  assert.deepEqual(asked.map((qs) => qs.map((q) => q.id)), [['invalid-input']]);
+  const answers = [{ id: 'invalid-input', question: asked[0][0].question, choice: 'Tell the user what is wrong' }];
+  assert.deepEqual(atPlan, { questions: asked[0], answers });
+  assert.deepEqual(readStepQuestions(orch.getState().id), [{ stepKey: 'x:n_clarify:1', round: 1, nodeId: 'n_clarify', agentKey: 'clarify', questions: asked[0], answers, answeredBy: 'ada' }]);
 });

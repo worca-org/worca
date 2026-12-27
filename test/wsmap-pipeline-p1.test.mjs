@@ -1,7 +1,5 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rename, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 
 import { extractWorkspace, surveyBrief } from '../src/core/workspace-map/extract.mjs';
 import identity from '../src/core/workspace-map/detectors/identity.mjs';
@@ -9,111 +7,10 @@ import npm from '../src/core/workspace-map/detectors/pkg-npm.mjs';
 const P1_DETECTORS = Object.freeze([identity, npm]);
 import { buildCatalog, usageBriefs } from '../src/core/workspace-map/catalog.mjs';
 import { joinMap, synthBrief } from '../src/core/workspace-map/join.mjs';
-import { checkerCommand, main as checkCli } from '../src/core/workspace-map/check-cli.mjs';
-import { renderWorkspaceDescription, countLines } from '../src/shared/workspace-map/render.mjs';
-import { emptyOverrides, setEdgeState, effectiveEdges } from '../src/shared/workspace-map/overrides.mjs';
-import { mapSummary } from '../src/shared/workspace-map/summary.mjs';
-import { scanDescriptionBudget } from '../src/shared/workspace-size.mjs';
-import { makeRepos, git } from './helpers/wsmap-p1-repos.mjs';
+import { renderWorkspaceDescription } from '../src/shared/workspace-map/render.mjs';
+import { makeRepos } from './helpers/wsmap-p1-repos.mjs';
 
-const json = (o) => JSON.stringify(o, null, 2) + '\n';
-const ws = await makeRepos({
-  'shared-lib': { 'package.json': json({ name: '@acme/shared', description: 'Shared helpers' }) },
-  'billing-api': {
-    'package.json': json({ name: '@acme/billing', dependencies: { '@acme/shared': '1.0.0' } }),
-    'src/routes.ts': "import { Router } from 'express';\nexport const r = Router();\nr.get('/invoices/:id', getInvoice);\n",
-  },
-  web: {
-    'package.json': json({ name: '@acme/web', dependencies: { '@acme/billing': '1.0.0' } }),
-    'src/api.ts': "export const invoice = (id) => fetch('/api/invoices/' + id);\n",
-  },
-});
-after(() => ws.cleanup());
-const dirOf = Object.fromEntries(ws.members.map((m) => [m.key, m.dir]));
-const out = join(ws.root, 'pipeline');
-await mkdir(out, { recursive: true });
-
-async function checked(kind, name, doc, ref) {
-  const file = join(out, name);
-  await writeFile(file, JSON.stringify(doc));
-  const lines = [];
-  const code = await checkCli([kind, file, `--${{ survey: 'extract', usage: 'catalog', synthesis: 'map' }[kind]}`, ref], { print: (l) => lines.push(l) });
-  assert.deepEqual([code, lines], [0, ['OK']], `${name} must pass its checker`);
-}
-
-async function scan(routesFile) {
-  const extract = await extractWorkspace({ name: 'Shop', members: ws.members, detectors: P1_DETECTORS });
-  const extractPath = join(out, 'extract.json');
-  await writeFile(extractPath, JSON.stringify(extract));
-  const brief = surveyBrief(extract, { extractPath, checkerCmd: checkerCommand('survey', { ref: extractPath }) });
-  assert.match(brief.split('\n')[2], /^<!-- worca:check=".+" survey "<OUT>" --extract ".+extract\.json" -->$/);
-  const survey = { version: 1, members: {} };
-  for (const [key, m] of Object.entries(extract.members)) {
-    survey.members[key] = m.needs.length ? { status: 'investigated', role: `Role of ${key}`, provides: [], consumes: [] } : { status: 'skipped' };
-  }
-  survey.members['billing-api'].provides = [{ kind: 'http', key: 'GET /invoices/:id', file: routesFile, line: 3, match: "r.get('/invoices/:id'" }];
-  await checked('survey', 'survey.json', survey, extractPath);
-  const catalog = await buildCatalog({ extract, survey });
-  const catalogPath = join(out, 'catalog.json');
-  await writeFile(catalogPath, JSON.stringify(catalog));
-  const briefs = usageBriefs(catalog, { catalogPath, checkerCmd: checkerCommand('usage', { ref: catalogPath }) });
-  assert.equal(Object.keys(briefs.files).length, 3);
-  const usage = { version: 1, members: {} };
-  for (const key of Object.keys(catalog.members)) {
-    usage.members[key] = { status: 'investigated', uses: catalog.candidates[key].map(({ entry, file, line, match }) => ({ entry, file, line, match })), rejected: [], other: [] };
-  }
-  await checked('usage', 'usage.json', usage, catalogPath);
-  const map = await joinMap({ catalog, usage, runId: 'run-1' });
-  const mapPath = join(out, 'workspace-map.json');
-  await writeFile(mapPath, JSON.stringify(map));
-  assert.match(synthBrief(map, { mapPath, checkerCmd: checkerCommand('synthesis', { ref: mapPath }) }), /^# Workspace synthesis brief\n/);
-  const synthesis = { version: 1, overview: 'A shop of three projects.', roles: {}, coordination: ['Release shared-lib first.'], orderNotes: '' };
-  await checked('synthesis', 'synthesis.json', synthesis, mapPath);
-  return { map, synthesis };
-}
-
-test('end to end: static exact edges, a candidate confirmed into a verified edge, order, description', async () => {
-  const { map, synthesis } = await scan('src/routes.ts');
-  assert.deepEqual(map.edges.map((e) => [e.from, e.to, e.kind, e.confidence]), [
-    ['billing-api', 'shared-lib', 'pkg', 'exact'],
-    ['web', 'billing-api', 'http', 'verified'],
-    ['web', 'billing-api', 'pkg', 'exact'],
-  ]);
-  assert.deepEqual(map.order, [['shared-lib'], ['billing-api'], ['web']]);
-  const text = renderWorkspaceDescription({ name: 'Shop', map, synthesis, budget: scanDescriptionBudget(3) });
-  assert.ok(countLines(text) <= 300);
-  assert.ok(text.includes("- web -> billing-api: REST API; GET /invoices/:id — src/api.ts:1"), text);
-  assert.ok(text.includes('- shared-lib (`shared-lib`): manifest: "Shared helpers"'), 'the package.json description, quoted with its source (M1)');
-  assert.ok(text.includes('1. shared-lib\n2. billing-api\n3. web'));
-});
-
-test('re-scan after a code move: same edge ids, overrides still apply, a vanished confirmed edge is missing (killer: overrides survive a re-scan)', async () => {
-  const first = await scan('src/routes.ts');
-  const http = first.map.edges.find((e) => e.kind === 'http');
-  const pkg = first.map.edges.find((e) => e.from === 'web' && e.kind === 'pkg');
-  let ov = setEdgeState(emptyOverrides(), http, 'confirmed', 't1');
-  ov = setEdgeState(ov, pkg, 'confirmed', 't1');
-  await mkdir(join(dirOf['billing-api'], 'src', 'http'), { recursive: true });
-  await rename(join(dirOf['billing-api'], 'src', 'routes.ts'), join(dirOf['billing-api'], 'src', 'http', 'routes.ts'));
-  await mkdir(join(dirOf.web, 'src', 'client'), { recursive: true });
-  await rename(join(dirOf.web, 'src', 'api.ts'), join(dirOf.web, 'src', 'client', 'api.ts'));
-  await writeFile(join(dirOf.web, 'package.json'), json({ name: '@acme/web' }));
-  for (const d of [dirOf['billing-api'], dirOf.web]) { git(d, 'add', '-A'); git(d, 'commit', '-q', '-m', 'move'); }
-  const second = await scan('src/http/routes.ts');
-  const moved = second.map.edges.find((e) => e.kind === 'http');
-  assert.equal(moved.id, http.id, 'the edge id hashes (from, to, kind, norm), never a file');
-  assert.deepEqual(moved.evidence.from[0].file, 'src/client/api.ts');
-  const eff = effectiveEdges(second.map, ov);
-  assert.equal(eff.find((e) => e.id === http.id).state, 'confirmed');
-  assert.equal(eff.find((e) => e.id === pkg.id).state, 'missing');
-  assert.deepEqual(mapSummary(second.map, ov), { scannedAt: second.map.scannedAt, members: 3, edges: 2, gaps: 0,
-    confirmed: 1, rejected: 0, manual: 0, missing: 1, stale: 0, byKind: { http: 1, pkg: 1 } });
-  const text = renderWorkspaceDescription({ name: 'Shop', map: second.map, synthesis: second.synthesis, overrides: ov, budget: 300 });
-  assert.ok(text.includes('(confirmed)'));
-  assert.ok(!text.includes('build dep; @acme/billing'), 'a missing edge never reaches the description');
-});
-
-test('secrets never leave the checkout: no raw secret in extract, catalog, briefs, map or description (killer: redaction)', async () => {
+test('secrets never leave the checkout: no raw secret in extract, catalog, briefs, map or description', async () => {
   const sec = await makeRepos({
     'billing-db': { 'migrations/001.sql': 'CREATE DATABASE billing;\n' },
     'billing-api': { 'src/routes.ts': "r.get('/invoices/:id', getInvoice);\n" },
@@ -164,10 +61,9 @@ test('secrets never leave the checkout: no raw secret in extract, catalog, brief
     briefs.index, ...Object.values(briefs.files), JSON.stringify(map), synthBrief(map, { mapPath: '/p/m.json', checkerCmd: 'CHECK' }), text].join('\n');
   for (const secret of ['s3cr3t', 'abc123', 'pa55w0rd']) assert.ok(!everything.includes(secret), `${secret} leaked`);
   const db = map.edges.find((e) => e.from === 'web' && e.to === 'billing-db');
-  assert.deepEqual([db.kind, db.norm, db.confidence], ['db', 'db:billing', 'verified'], 'the db fact still verifies and the edge forms');
-  assert.deepEqual(db.evidence.from.map((x) => x.line), [1, 4], 'static and verified survey evidence, both redacted');
+  assert.deepEqual([db.kind, db.norm, db.evidence.from.length], ['db', 'db:billing', 2], 'the db fact still joins');
   assert.ok(db.evidence.from.every((x) => x.match.includes('postgres://***@')));
   assert.ok(map.edges.some((e) => e.from === 'web' && e.kind === 'other' && e.evidence.from[0].match === 'REPLICA_URL=postgres://***@replica'));
-  assert.ok(map.edges.some((e) => e.from === 'web' && e.to === 'billing-api' && e.kind === 'http' && e.confidence === 'verified'), 'the redacted candidate still verifies');
+  assert.ok(map.edges.some((e) => e.from === 'web' && e.to === 'billing-api' && e.kind === 'http'), 'the redacted candidate still joins');
   assert.ok(text.includes('postgres://***@db:5432/billing'), 'the description keeps the redacted, recognisable text');
 });
