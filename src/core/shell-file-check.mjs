@@ -24,6 +24,21 @@ const SNAPSHOT = {
 const TEST = (command) => `shopt -s expand_aliases 2>/dev/null; source "$WORCA_SHELL_SNAPSHOT"; eval '${command} --version'`;
 
 let inflight = null;
+const liveDirs = new Set();
+
+function removeLiveDirs() {
+  for (const d of liveDirs) { try { rmSync(d, { recursive: true, force: true }); } catch {} }
+}
+
+function trackDir(dir) {
+  if (liveDirs.size === 0) process.on('exit', removeLiveDirs);
+  liveDirs.add(dir);
+}
+
+function untrackDir(dir) {
+  liveDirs.delete(dir);
+  if (liveDirs.size === 0) process.off('exit', removeLiveDirs);
+}
 
 export function shellFileFor(env = process.env, { platform = process.platform } = {}) {
   if (platform === 'win32') return null;
@@ -83,6 +98,7 @@ async function run({ env = process.env, timeoutMs = 8000, spawnImpl = spawn, pla
   if (!info || !read) return null;
   const silent = { ...read, tested: false, fails: [] };
   const dir = mkdtempSync(join(tmpdir(), 'worca-shell-'));
+  trackDir(dir);
   const snap = join(dir, 'snapshot');
   const children = new Set();
   let expired = false;
@@ -121,6 +137,7 @@ async function run({ env = process.env, timeoutMs = 8000, spawnImpl = spawn, pla
     signal?.removeEventListener('abort', abort);
     for (const c of children) killTree(c);
     try { rmSync(dir, { recursive: true, force: true }); } catch {}
+    untrackDir(dir);
   }
 }
 

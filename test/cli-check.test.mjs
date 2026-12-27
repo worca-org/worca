@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { EventEmitter } from 'node:events';
 import * as cliCheck from '../src/core/cli-check.mjs';
 import { storeReadiness, cachedReadiness, resetEngineReadiness } from '../src/core/engines/ready-cache.mjs';
 import {
@@ -477,8 +478,8 @@ test('user:password@ before a host is removed, with and without a scheme', async
   for (const d of [withScheme, bare]) assert.ok(!d.includes('hunter22') && !d.includes('someone'), d);
 });
 
-test('the CLI output kept is at most 2,000 characters', async () => {
-  const detail = await crashDetail('crash-cap', 'i=0\nwhile [ $i -lt 2500 ]; do echo; i=$((i+1)); done >&2\necho "boom happened" >&2\nexit 3');
+test('the CLI output kept is bounded', async () => {
+  const detail = await crashDetail('crash-cap', 'i=0\nwhile [ $i -lt 20000 ]; do echo; i=$((i+1)); done >&2\necho "boom happened" >&2\nexit 3');
   assert.ok(!detail.includes('boom happened'), detail);
 });
 
@@ -486,4 +487,33 @@ test('a first line longer than 2,000 characters is cut before redaction', async 
   const detail = await crashDetail('crash-long', 'i=0\nl=""\nwhile [ $i -lt 2100 ]; do l="${l}a"; i=$((i+1)); done\necho "$l $MY_API_TOKEN" >&2\nexit 3',
     { MY_API_TOKEN: 'abcdef123' });
   assert.ok(!detail.includes('abcdef123') && !detail.includes('MY_API_TOKEN'), 'the cut line never reaches the value');
+});
+
+const crashOf = async (chunk) => {
+  const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), exitCode: null, signalCode: null });
+  const started = performance.now();
+  const pending = startTest('claude', { env: baseEnv(), spawnImpl: () => child });
+  child.stderr.emit('data', chunk);
+  child.emit('close', 1);
+  const finding = await pending;
+  return { finding, ms: performance.now() - started };
+};
+
+test('a crash line of 1 MB gives its detail in under 50 ms', async () => {
+  const { finding, ms } = await crashOf(`${'xyz '.repeat(250_000)}word`);
+  assert.ok(ms < 50, `took ${ms} ms`);
+  assert.equal(typeof finding.detail, 'string');
+  assert.ok(finding.detail.length <= 200);
+});
+
+test('a credential across the cut of the first line leaves no part of it in the detail', async () => {
+  const lead = `/${'a'.repeat(1958)}/f `;
+  const body = 'Zq8Xk2Lm9Pw4Rt7Vb3Nc6Yd1Hs5Jf0Ab4Cd';
+  for (let before = 40; before >= -2; before--) {
+    const pad = 'w '.repeat(Math.max(0, 2000 - lead.length - before) / 2);
+    const text = `${lead}${pad}ghp_${body}${' tail'.repeat(10)}`;
+    const { finding } = await crashOf(text);
+    const detail = finding.detail ?? '';
+    for (let i = 0; i + 6 <= body.length; i++) assert.ok(!detail.includes(body.slice(i, i + 6)), `leak at ${before}: ${detail.slice(-60)}`);
+  }
 });

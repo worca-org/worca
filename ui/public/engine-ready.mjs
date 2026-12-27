@@ -1,6 +1,8 @@
 import { setEngineLocks, applyEngineLocks } from './engine-locks.mjs';
 
 const FRESH_MS = 60_000;
+const RETRY_MS = 3000;
+const RETRY_MAX = 3;
 
 export function createEngineReady() {
   let names = null;
@@ -9,20 +11,34 @@ export function createEngineReady() {
   let rows = null;
   let answer = null;
   const waiters = new Set();
+  let retries = 0;
+  let timer = null;
   const wake = (list) => { for (const w of list) { try { w(); } catch {} } };
   const drain = () => { const list = [...waiters]; waiters.clear(); return list; };
+  const scheduleRetry = () => {
+    if (timer || retries >= RETRY_MAX) return;
+    timer = setTimeout(() => {
+      timer = null;
+      if (loading || rows !== null) return;
+      retries++;
+      loading = load();
+    }, RETRY_MS);
+  };
   const load = () => fetch('/api/engines').then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => {
     if (!Array.isArray(d?.engines)) {
       const wiped = rows !== null;
       names = null; rows = null; answer = null;
-      const list = drain();
-      if (wiped) wake(list);
+      if (wiped) wake([...waiters]);
+      scheduleRetry();
       return;
     }
     names = d.engines.filter((e) => e.ready).map((e) => e.name);
     rows = d.engines;
     answer = { runEngine: d.runEngine, chatEngine: d.chatEngine };
     at = Date.now();
+    retries = 0;
+    clearTimeout(timer);
+    timer = null;
     setEngineLocks(d.engines);
     applyEngineLocks();
     wake(drain());

@@ -31,12 +31,12 @@ export function replyStartTest(engine, cliCheck) {
 export async function diagnoseReplyFailure({ err, engine, model, mock, relay, timedOut, deps }) {
   const cliChecks = () => replyCliChecks({ mock, relay, injected: deps.cliCheck });
   const cli = err?.errorClass === 'cli' && err.cliFinding ? err.cliFinding : null;
-  const addr = !cli && err?.errorClass === 'network' && engine === 'claude' && !mock && (deps.checkAddress || cliChecksApply())
-    ? await (deps.checkAddress ?? checkAddress)(model) : null;
+  const addressChecked = !cli && err?.errorClass === 'network' && engine === 'claude' && !mock && !!(deps.checkAddress || cliChecksApply());
+  const addr = addressChecked ? await (deps.checkAddress ?? checkAddress)(model) : null;
   const notInstalled = (err && typeof err.notInstalled === 'string' && err.notInstalled) || null;
   let signedOut;
   let found = null;
-  let probed = false;
+  let probed = addressChecked;
   if (!cli && !addr && !err?.errorClass && !notInstalled && !timedOut && cliChecks()) {
     probed = true;
     signedOut = engine === 'claude' ? await deps.failedBecauseSignedOut({ message: err?.message || String(err), model }).catch(() => false) : false;

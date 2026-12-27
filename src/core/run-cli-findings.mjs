@@ -7,14 +7,19 @@ import { noticeLine, findingText, shellNote, shellNoteOf } from '../shared/cli-f
 import { engineLabel } from '../shared/engine-switch.mjs';
 import { firstLine } from './run-text.mjs';
 
+const networkLabel = (target, engine) => {
+  if (target.via !== 'ambient') return hostOf(target.origin);
+  if (engine !== 'claude') return 'the endpoint';
+  return target.file ? `${target.variable} in ${target.file}` : target.variable;
+};
+
 export async function networkCheck(h, model, engine = 'claude') {
   const cfg = effectiveNetworkWait();
   if (!cfg.enabled) return null;
   if (h.claude.mock && !h._netProbe) return null;
   const target = probeTargetForModel(model);
   if (!target) return null;
-  if (target.via === 'ambient' && engine !== 'claude') return null;
-  const label = target.via === 'ambient' ? (target.file ? `${target.variable} in ${target.file}` : target.variable) : hostOf(target.origin);
+  const label = networkLabel(target, engine);
   h._net ||= { since: new Date(h._netClock.now()).toISOString(), origin: target.origin, label, reachable: null, waiting: false };
   let reachable;
   try { reachable = await h._probeOnce(target.origin, h._runSignal()); }
@@ -22,7 +27,7 @@ export async function networkCheck(h, model, engine = 'claude') {
   h._net.origin = target.origin;
   h._net.label = label;
   h._net.reachable = reachable;
-  return { origin: target.origin, host: label, reachable, maxWaitMs: cfg.maxWaitMs, finding: reachable ? null : addressFinding(target) };
+  return { origin: target.origin, host: label, reachable, maxWaitMs: cfg.maxWaitMs, finding: reachable || engine !== 'claude' ? null : addressFinding(target) };
 }
 
 export async function cliFindingFor(h, err, engine) {

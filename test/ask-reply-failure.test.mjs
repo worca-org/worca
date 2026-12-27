@@ -35,3 +35,13 @@ test('diagnoseReplyFailure returns the cli finding from the start test, and prob
   const off = await diagnoseReplyFailure({ err: new Error('boom'), engine: 'claude', model: 'm', mock: true, relay: false, timedOut: false, deps });
   assert.deepEqual([off.cliFinding, off.probed], [null, false]);
 });
+
+test('the address check counts as a check a Stop can overtake: probed is true whether it finds the address or not', async () => {
+  for (const found of [null, addressFinding]) {
+    const err = Object.assign(new Error('boom'), { errorClass: 'network' });
+    const deps = { checkAddress: async () => found, failedBecauseSignedOut: async () => false };
+    const out = await diagnoseReplyFailure({ err, engine: 'claude', model: 'm', mock: false, relay: false, timedOut: false, deps });
+    assert.equal(out.probed, true);
+    assert.equal(out.cliFinding, found);
+  }
+});

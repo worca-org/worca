@@ -28,6 +28,10 @@ A failed chat reply never starts a proposed run. Each CLI names its own sign-in 
 until when Worca retries by itself. Ctrl+C or SIGTERM during the shell file test leaves no shell and no folder behind.
 An error line shows the name of a secret variable, never its value.
 
+Every CLI waits for the network again and continues by itself; only Claude Code names `ANTHROPIC_BASE_URL`. The start
+notice still shows when the first engine check fails, because the page asks again. A Stop pressed during the address check
+ends the reply as stopped, and the shell file test leaves no temporary folder when Worca quits.
+
 One slow CLI no longer slows the page, and only the CLIs in use are started. Check again tests its own CLI. Nothing is
 checked on a shared install. Claude's own address is not reported as custom. Tests end with Worca, a sandbox start error
 is not blamed on the local CLI, and opening the dialog refreshes the Sign in hints.

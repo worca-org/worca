@@ -10,7 +10,7 @@ import { READINESS_TTL_MS, resetEngineReadiness } from './engines/ready-cache.mj
 import { probeTargetForModel, probeReachable, isDefaultAnthropicBase } from './upstream-probe.mjs';
 import { composeSpawnEnv } from './engines/spawn.mjs';
 import { killTree, trackChild } from './graph/script-runner.mjs';
-import { redactAskText } from './ask/redact.mjs';
+import { redactHead, CUT_AHEAD } from './ask/redact.mjs';
 import { runEngineSetting, askEngineSetting } from './settings.mjs';
 import { modelUses } from './model-uses.mjs';
 import { startQuietly } from './boot-steps.mjs';
@@ -20,6 +20,7 @@ export { cliTarget, findingFromSpawnError };
 
 const DETAIL_MAX = 200;
 const OUTPUT_MAX = 2000;
+const COLLECT_MAX = OUTPUT_MAX + CUT_AHEAD + 1;
 const SECRET_NAME = /TOKEN|KEY|SECRET|PASSWORD|AUTH|HEADERS|^(?:ANTHROPIC_|CLAUDE_|WORCA_)/;
 const USERINFO = /([a-z][\w+.-]*:\/\/)?[^\s@:/'"]{1,256}:[^\s@/'"]{1,256}@(?=[\w.[-])/gi;
 
@@ -78,7 +79,7 @@ const withSecretNames = (text, env) => {
 
 const plainDetail = (text, env) => {
   const first = String(text || '').split('\n').map((l) => l.trim()).find(Boolean) || '';
-  let out = redactAskText(withSecretNames(first.slice(0, OUTPUT_MAX), env).replace(USERINFO, '$1'));
+  let out = redactHead(withSecretNames(first, env).replace(USERINFO, '$1'), OUTPUT_MAX);
   const base = String(env?.ANTHROPIC_BASE_URL ?? '').trim();
   if (base) {
     out = out.split(base).join('');
@@ -111,8 +112,8 @@ export async function startTest(engine, { env, timeoutMs = 8000, spawnImpl = spa
       child = spawnImpl(file, args, { env: runEnv, detached: platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     } catch (err) { done(findingFromSpawnError(engine, err, { env: runEnv })); return; }
     release = trackChild(child, platform);
-    child.stdout?.on('data', (d) => { out = (out + d).slice(0, OUTPUT_MAX); });
-    child.stderr?.on('data', (d) => { errText = (errText + d).slice(0, OUTPUT_MAX); });
+    child.stdout?.on('data', (d) => { out = (out + d).slice(0, COLLECT_MAX); });
+    child.stderr?.on('data', (d) => { errText = (errText + d).slice(0, COLLECT_MAX); });
     child.on('error', (err) => done(findingFromSpawnError(engine, err, { env: runEnv })));
     child.on('close', (code) => {
       if (code === 127 && /env: ['\u2018]?node['\u2019]?: No such file/.test(errText)) {

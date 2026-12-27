@@ -3168,6 +3168,25 @@ test('chat: a Stop pressed during the start test ends the message stopped, with 
   }
 });
 
+test('chat: a Stop pressed during the address check ends the message stopped, with no notice', async () => {
+  const s = seed();
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  let entered;
+  const inCheck = new Promise((r) => { entered = r; });
+  const { turn } = makeTurn(s, {}, {
+    checkAddress: async () => { entered(); await gate; return { engine: 'claude', state: 'network', reason: 'address', variable: 'ANTHROPIC_BASE_URL' }; },
+    runClaudeImpl: async () => { throw Object.assign(new Error('boom'), { errorClass: 'network' }); },
+  });
+  const run = turn.run();
+  await inCheck;
+  turn.stop();
+  release();
+  const out = await run;
+  assert.equal(out.status, 'stopped');
+  assert.equal(getMessage(s.asst.id).blocks.find((b) => b.kind === 'notice'), undefined);
+});
+
 test('chat: a Claude turn that ends with no event shows the wrong-program finding', async () => {
   const s = seed();
   const { turn } = makeTurn(s, {}, { cliCheck: async () => WRONG_PROGRAM, runClaudeImpl: async () => ({ text: '', exitCode: 0 }) });
