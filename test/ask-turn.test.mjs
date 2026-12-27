@@ -1047,6 +1047,17 @@ test('a classified error persists a human notice (errorClass + detail, on the as
       assert.equal(notice.claudeSetup, true, 'the notice links Connect Claude Code');
       assert.equal(notice.detail, raw);
     } },
+    { name: 'a CLI that cannot start: the notice is the finding text, path-free, no setup link for a variable finding', run: async () => {
+      const s = seed();
+      const raw = 'Failed to spawn /nowhere/claude: spawn /nowhere/claude ENOENT';
+      const cliFinding = { engine: 'claude', state: 'cli', reason: 'var-no-file', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' };
+      const { turn } = makeTurn(s, {}, { runClaudeImpl: async () => { throw Object.assign(new Error(raw), { errorClass: 'cli', cliFinding }); } });
+      await turn.run();
+      const notice = getMessage(s.asst.id).blocks.find((b) => b && b.kind === 'notice' && b.errorClass === 'cli');
+      assert.equal(notice.text, "Claude Code can't run: WORCA_CLAUDE_BIN leads to a file that doesn't exist. Correct the path, then restart Worca.");
+      assert.equal(notice.claudeSetup, undefined);
+      assert.ok(!notice.detail.includes('/nowhere'));
+    } },
     { name: 'an unclassified error persists NO notice block (raw message stays the only evidence)', run: async () => {
       const s = seed();
       const { turn, frames } = makeTurn(s, {}, {

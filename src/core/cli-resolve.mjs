@@ -1,4 +1,4 @@
-import { existsSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import { existsSync, statSync, accessSync, constants as FS, openSync, readSync, closeSync } from 'node:fs';
 import { join, dirname, extname } from 'node:path';
 
 export const GENERIC_CLI = Object.freeze({ id: 'generic', label: 'the CLI', envVar: null, candidates: [], allowNode: true });
@@ -263,7 +263,19 @@ function cliReadyNow(bin, spec, opts) {
     const hit = findOnPath(name, pathEnv, exists, ['.exe', ''], ';');
     return { ready: !!hit, bin: hit || name, hint: null };
   }
-  if (hasSep(name)) return { ready: exists(name), bin: name, hint: null };
-  const hit = findOnPath(name, pathEnv, exists, [''], ':');
+  const executable = opts.executable ?? (opts.exists ? () => true : isExecutableFile);
+  const usable = (p) => exists(p) && executable(p);
+  if (hasSep(name)) return { ready: usable(name), bin: name, hint: null };
+  const hit = findOnPath(name, pathEnv, usable, [''], ':');
   return { ready: !!hit, bin: hit || name, hint: null };
+}
+
+function isExecutableFile(p) {
+  try {
+    if (!statSync(p).isFile()) return false;
+    accessSync(p, FS.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }

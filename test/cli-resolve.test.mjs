@@ -221,3 +221,22 @@ test('cliNotInstalled: a missing binary in words, naming its env var; null when 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('cliReady on POSIX: a folder or a file that is not executable is not ready', { skip: process.platform === 'win32' }, async () => {
+  const { chmodSync } = await import('node:fs');
+  const dir = tmpDir('worca-cc-ready-');
+  const folder = join(dir, 'claude-dir');
+  const plain = join(dir, 'claude-plain');
+  const prog = join(dir, 'claude-prog');
+  mkdirSync(folder);
+  writeFileSync(plain, '#!/bin/sh\n');
+  writeFileSync(prog, '#!/bin/sh\n');
+  chmodSync(plain, 0o644);
+  chmodSync(prog, 0o755);
+  assert.equal(cliReady(folder, GENERIC_CLI, { platform: 'linux' }).ready, false);
+  assert.equal(cliReady(plain, GENERIC_CLI, { platform: 'linux' }).ready, false);
+  assert.equal(cliReady(prog, GENERIC_CLI, { platform: 'linux' }).ready, true);
+  assert.equal(cliReady('claude', GENERIC_CLI, { platform: 'linux', pathEnv: dir, exists: (p) => p === join(dir, 'claude') }).ready, true);
+  assert.equal(cliReady('claude-plain', GENERIC_CLI, { platform: 'linux', pathEnv: dir }).ready, false);
+  assert.equal(cliReady('claude-prog', GENERIC_CLI, { platform: 'linux', pathEnv: dir }).ready, true);
+});

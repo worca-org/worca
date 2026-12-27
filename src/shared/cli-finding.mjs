@@ -1,0 +1,121 @@
+export const FINDING_STATES = Object.freeze(['missing', 'cli', 'signin', 'network', 'shell']);
+export const SHELL_COMMANDS = Object.freeze(['git', 'node', 'npm', 'gh']);
+
+const RESTART_BIN = 'Correct the path, then restart Worca.';
+
+const REASONS = {
+  'not-found': {
+    state: 'missing', word: 'Not found', tone: 'fail', title: ({ label }) => `${label} wasn't found`,
+    cause: ({ command }) => `\`${command}\` isn't on the \`PATH\` Worca started with.`,
+    fix: () => 'Install it, start it, then type `/login`.',
+  },
+  'var-no-file': {
+    state: 'cli', word: "Can't run", tone: 'fail', title: ({ label }) => `${label} can't run`,
+    cause: (f) => `\`${f.variable}\` leads to a file that doesn't exist.`,
+    fix: () => RESTART_BIN,
+  },
+  'var-not-on-path': {
+    state: 'cli', word: "Can't run", tone: 'fail', title: ({ label }) => `${label} can't run`,
+    cause: (f) => `The command in \`${f.variable}\` isn't on the \`PATH\` Worca started with.`,
+    fix: () => 'Correct it, then restart Worca.',
+  },
+  'var-wrong-program': {
+    state: 'cli', word: "Can't run", tone: 'fail', title: ({ label }) => `${label} can't run`,
+    cause: (f) => `\`${f.variable}\` leads to another program.`,
+    fix: () => RESTART_BIN,
+  },
+  'wrong-program': {
+    state: 'cli', word: "Can't run", tone: 'fail', title: ({ label }) => `${label} can't run`,
+    cause: ({ command }) => `The \`${command}\` Worca found is another program.`,
+    fix: ({ label }) => `Install ${label} again, then restart Worca.`,
+  },
+  'not-executable': {
+    state: 'cli', word: "Can't run", tone: 'fail', title: ({ label }) => `${label} can't run`,
+    cause: ({ command }) => `The \`${command}\` file Worca found can't be run.`,
+    fix: ({ label }) => `Check its permissions, or install ${label} again.`,
+  },
+  'node-missing': {
+    state: 'cli', word: "Can't run", tone: 'fail', title: ({ label }) => `${label} can't run`,
+    cause: () => "It needs Node.js, which isn't on the `PATH` Worca started with.",
+    fix: () => 'Start Worca from a terminal where `node` works.',
+  },
+  other: {
+    state: 'cli', word: "Can't run", tone: 'fail', title: ({ label }) => `${label} can't run`,
+    cause: (f) => (f.detail ? `It stopped with "\`${f.detail}\`".` : 'It stopped.'),
+    fix: () => '',
+  },
+  address: {
+    state: 'network', word: "Can't connect", tone: 'fail', title: ({ label }) => `${label} can't connect`,
+    cause: (f) => `The address in \`${f.variable}\`${f.file ? ` (set in \`${f.file}\`)` : ''} didn't answer.`,
+    fix: (f) => (f.file ? `Check your VPN. Wrong address: correct it in \`${f.file}\`, then Retry.` : 'Check your VPN. Wrong address: correct it, then restart Worca.'),
+  },
+  'signed-out': {
+    state: 'signin', word: 'Not signed in', tone: 'need', title: ({ label }) => `${label} isn't signed in`,
+    cause: ({ command }) => `\`${command}\` is installed, but not signed in.`,
+    fix: () => 'Start it, then type `/login`.',
+  },
+  'shell-file': {
+    state: 'shell', word: null, tone: 'need', title: (f) => `${f.command} fails inside Claude Code`,
+    cause: (f) => `\`${f.file}\` replaces \`${f.command}\` with a function that fails.`,
+    fix: () => 'Fix or rename the function.',
+  },
+};
+
+const COMMANDS = { missing: 'install', signin: 'signin' };
+const noticeNotFoundFix = (command) => `Install it, or start Worca from a terminal where ${command} works.`;
+
+export function findingText(finding, { label = 'Claude Code', command = 'claude', surface = 'page' } = {}) {
+  if (!finding) return { state: null, word: 'Ready', tone: 'ok', title: '', cause: '', fix: '', restart: false, commands: null, hint: '' };
+  const row = REASONS[finding.reason];
+  if (!row) {
+    return { state: 'cli', word: "Can't run", tone: 'fail', title: `${label} can't run`, cause: 'It stopped.', fix: '', restart: false, commands: null, hint: '' };
+  }
+  const ctx = { label, command, ...finding };
+  const notFound = finding.reason === 'not-found';
+  const fix = notFound && surface !== 'page' ? noticeNotFoundFix(command) : row.fix(ctx);
+  return {
+    state: row.state,
+    word: row.word ?? `${finding.command} fails`,
+    tone: row.tone,
+    title: row.title(ctx),
+    cause: row.cause(ctx),
+    fix,
+    restart: finding.fix === 'restart',
+    commands: COMMANDS[row.state] ?? null,
+    hint: notFound && surface === 'page' ? `Already installed? Start Worca from a terminal where \`${command}\` works.` : '',
+  };
+}
+
+const plain = (s) => String(s).replace(/`/g, '');
+
+export function noticeLine(finding, opts) {
+  const t = findingText(finding, opts);
+  return plain(`${t.title}: ${t.cause}${t.fix ? ` ${t.fix}` : ''}`);
+}
+
+const SHELL_FIX = 'Fix or rename the function, then Resume.';
+
+export function shellNote(finding) {
+  const t = findingText(finding);
+  return `${t.cause}\n${SHELL_FIX}`;
+}
+
+export function shellNoteOf(text) {
+  const lines = String(text ?? '').split('\n');
+  if (lines.length < 3 || lines[lines.length - 1] !== SHELL_FIX) return null;
+  const cause = lines[lines.length - 2];
+  if (!/^`[^`]+` replaces `[^`]+` with a function that fails\.$/.test(cause)) return null;
+  return { before: lines.slice(0, -2).join('\n'), cause, fix: SHELL_FIX };
+}
+
+export function findingSignature(finding) {
+  if (!finding) return '';
+  return `${finding.engine}:${finding.reason}:${finding.variable ?? ''}`;
+}
+
+export function worstFinding(rows, { runEngine, chatEngine } = {}) {
+  const list = (rows || []).filter((r) => r && r.finding && (r.finding.state === 'cli' || r.finding.state === 'missing'));
+  if (!list.length) return null;
+  const rank = (r) => (r.finding.state === 'cli' ? 0 : 1) * 10 + (r.name === runEngine ? 0 : r.name === chatEngine ? 1 : 2);
+  return list.reduce((best, r) => (rank(r) < rank(best) ? r : best));
+}

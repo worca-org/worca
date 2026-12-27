@@ -1,3 +1,4 @@
+import { findingText } from '../../shared/cli-finding.mjs';
 import { parseCommand, MENTION_TOKEN } from './parser.mjs';
 import { DIRECTIONS_CLOSED, DIRECTION_MAX_CHARS } from '../directions.mjs';
 import { BOOKEND_EXECUTION_IDS } from '../../shared/graph/constants.mjs';
@@ -493,6 +494,11 @@ export function createCommandRouter({ actions, chatContext, logger = () => {}, o
       payload = { decision: verb === 'approve' ? 'continue' : 'another' };
       what = payload.decision === 'continue' ? 'approved; continuing' : 'sent back for another cycle';
     } else if (pq.kind === 'recovery') {
+      const retryOffered = !Array.isArray(pq.recovery?.options) || pq.recovery.options.some((o) => o.id === 'retry');
+      if (!givingUp && !retryOffered) {
+        const fix = pq.recovery?.finding ? findingText(pq.recovery.finding).fix : '';
+        return reply(`Retry can't help here${fix ? `: ${fix}` : '.'} \`/abort ${ref}\` pauses the run.`, 'warning');
+      }
       payload = { decision: givingUp ? giveUpOption(pq.recovery?.options).id : 'retry' };
       what = payload.decision === 'retry' ? 'retrying' : payload.decision === 'abort' ? 'aborting the run' : 'pausing the run';
     } else if (pq.kind === 'workflow') {

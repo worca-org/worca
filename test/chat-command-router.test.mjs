@@ -211,6 +211,16 @@ test('approvals: gate continue/another, recovery retry/abort, guardrails between
   assert.deepEqual(calls.at(-1), ['answer', 'run-aaaa1111', 'rec-1', { decision: 'pause' }]);
 });
 
+test('/approve on a recovery question without a retry option refuses and answers nothing', async () => {
+  const { send, calls, state } = fixture();
+  state.pending['run-aaaa1111'] = { id: 'rec-2', kind: 'recovery', recovery: { cls: 'cli', options: [{ id: 'pause', label: 'Pause' }], finding: { engine: 'claude', state: 'cli', reason: 'var-no-file', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' } } };
+  const before = calls.length;
+  assert.match(text(await send('/approve')), /Retry can't help here: Correct the path, then restart Worca\./);
+  assert.equal(calls.length, before);
+  await send('/abort');
+  assert.deepEqual(calls.at(-1), ['answer', 'run-aaaa1111', 'rec-2', { decision: 'pause' }]);
+});
+
 test('/status on a paused history row labels the reason: error -> **Error:**, recoverable/usage_limit -> **Cause:**', async () => {
   await checkRows([
     { name: '/status on an error-paused history row prints the error detail', run: async () => {

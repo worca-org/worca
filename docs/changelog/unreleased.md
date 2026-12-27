@@ -3,6 +3,21 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Worca says why a CLI does not work
+
+**When a CLI cannot start, Worca now says what failed and how to fix it, and a run pauses at once instead of retrying.**
+
+A missing program, a variable that points at a file that is not there, another program, or a file that cannot be run
+each get one sentence for the cause and one for the fix, with the same words in the model list, the terminal, a failed
+run and a failed chat. The sentence names the variable, never its value. An automatic run no longer retries a CLI that
+cannot start; it pauses with the cause and fix, and a fix that needs a restart does not offer Retry.
+
+Chips: Models · Runs · Chat
+
+Pull requests (add each number when it opens):
+
+- Worca says why a CLI does not work
+
 ## Agents no longer fill your code with comments
 
 **Worca's agents no longer add comments to your code unless your task or your project asks for them, and they leave your

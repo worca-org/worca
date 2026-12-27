@@ -98,8 +98,13 @@ test('GET /api/engines: each engine\'s readiness from its own preflight; ?rechec
   const { dirname } = await import('node:path');
   const binDir = tmpDir('worca-cc-engines-bin-');
   const fake = fakeCursor(binDir, 'x', { statusText: 'Not logged in', statusExit: 1 });
-  const saved = { WORCA_MOCK: process.env.WORCA_MOCK, WORCA_CURSOR_BIN: process.env.WORCA_CURSOR_BIN, CURSOR_API_KEY: process.env.CURSOR_API_KEY, PATH: process.env.PATH };
+  const { writeFileSync, chmodSync } = await import('node:fs');
+  const fakeClaude = join(binDir, 'claude-banner');
+  writeFileSync(fakeClaude, '#!/bin/sh\necho "2.1.0 (Claude Code)"\n');
+  chmodSync(fakeClaude, 0o755);
+  const saved = { WORCA_MOCK: process.env.WORCA_MOCK, WORCA_CURSOR_BIN: process.env.WORCA_CURSOR_BIN, WORCA_CLAUDE_BIN: process.env.WORCA_CLAUDE_BIN, CURSOR_API_KEY: process.env.CURSOR_API_KEY, PATH: process.env.PATH };
   process.env.WORCA_MOCK = '';
+  process.env.WORCA_CLAUDE_BIN = fakeClaude;
   process.env.WORCA_CURSOR_BIN = fake.bin;
   delete process.env.CURSOR_API_KEY;
   process.env.PATH = `${dirname(process.execPath)}:/bin:/usr/bin`;

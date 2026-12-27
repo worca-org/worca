@@ -139,6 +139,7 @@ import { loadDevKit, stylePartsOf } from '../src/core/dev-kit.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCssEntry } from '../src/core/read-style-css.mjs';
 import { startQuietly } from '../src/core/boot-steps.mjs';
+import { cliChecksApply, startBootCheck, cliWarnings } from '../src/core/cli-check.mjs';
 
 import { ROUTE_SEGMENTS } from './routes/index.mjs';
 import { createServerContext, provide } from './server/context.mjs';
@@ -1389,6 +1390,9 @@ if (isMain) {
     const port = server.address().port;
     const url = uiUrl({ host: HOST, port });
     console.log(`[worca-ui] listening on ${url} (bound to ${HOST})`);
+    if (cliChecksApply({ remoteMode: REMOTE_MODE })) {
+      startQuietly('cli check', () => startBootCheck().then((rows) => { for (const line of cliWarnings(rows)) console.warn(`[worca-ui] warning: ${line}`); }), { log: null });
+    }
     if (REMOTE_MODE) {
       const id = REMOTE_ACCESS.identity;
       const who = identityCheck ? `identity: ${id.provider} (${id.provider === 'issuer' ? id.issuer : id.teamDomain})` : 'identity: NOT CHECKED';

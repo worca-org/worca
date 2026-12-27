@@ -151,21 +151,23 @@ async function askRecovery(rl, recovery, { out, c }) {
   const rec = recovery || {};
   const options = Array.isArray(rec.options) && rec.options.length ? rec.options : promptOptions({ outcome: 'pause' });
   out('');
-  out(c('yellow', c('bold', `Recoverable ${String(rec.cls || 'error').replace('_', ' ')} error. The pipeline could not reach the model.`)));
-  if (rec.message) out(c('gray', `  ${rec.message}`));
+  const finding = rec.finding || null;
+  if (finding) out(c('yellow', c('bold', rec.message)));
+  else out(c('yellow', c('bold', `Recoverable ${String(rec.cls || 'error').replace('_', ' ')} error. The pipeline could not reach the model.`)));
+  if (rec.message && !finding) out(c('gray', `  ${rec.message}`));
   if (rec.network) {
     const until = new Date(rec.network.until).toTimeString().slice(0, 5);
     out(c('gray', `  Waiting for network… ${rec.network.host} is unreachable. worca answers Retry by itself when it answers again (until ${until}).`));
   }
-  if (rec.cls === 'auth') out(c('gray', '  Fix: re-authenticate (claude setup-token or /login) in another terminal, then retry.'));
-  else out(c('gray', '  Fix: wait out the limit / restore connectivity / top up credit, then retry.'));
+  if (!finding && rec.cls === 'auth') out(c('gray', '  Fix: re-authenticate (claude setup-token or /login) in another terminal, then retry.'));
+  else if (!finding) out(c('gray', '  Fix: wait out the limit / restore connectivity / top up credit, then retry.'));
   options.forEach((o, i) => out(`  ${i + 1}) ${o.label}`));
   let decision = '';
   while (!decision) {
     const raw = (await question(rl, c('cyan', `Choose [1-${options.length}]: `))).trim();
     const byNumber = options[Number(raw) - 1];
     if (byNumber) decision = byNumber.id;
-    else if (/^retry/i.test(raw)) decision = 'retry';
+    else if (/^retry/i.test(raw) && options.some((o) => o.id === 'retry')) decision = 'retry';
     else if (/^(pause|abort)/i.test(raw)) decision = options.find((o) => o.id !== 'retry')?.id || 'pause';
   }
   return { decision };

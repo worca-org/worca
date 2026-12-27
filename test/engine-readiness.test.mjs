@@ -12,7 +12,7 @@ test('a refusal\'s cause rides its row; a warning or a refusal without one adds 
   const preflights = { codex: async () => ({ refusal: 'codex is not signed in', cause: 'signin' }),
     copilot: async () => ({ refusal: 'cannot run copilot (ENOENT)', cause: 'missing' }), cursor: async () => ({ refusal: 'odd' }),
     gemini: async () => ({ warning: 'w', cause: 'signin' }), goose: async () => ({}), opencode: async () => ({}), qwen: async () => ({}) };
-  const rows = await engineReadiness({ preflights, force: true, mock: false, backends: () => [] });
+  const rows = await engineReadiness({ preflights, force: true, mock: false, cliCheck: async () => null, backends: () => [] });
   const of = (n) => rows.find((r) => r.name === n);
   assert.deepEqual(of('codex'), { name: 'codex', label: 'OpenAI Codex', ready: false, reason: 'codex is not signed in', cause: 'signin' });
   assert.equal(of('copilot').cause, 'missing');
@@ -29,7 +29,7 @@ test('runs each preflight once per TTL; claude is always ready; a refusal is not
     goose: async () => { calls++; return { warning: 'could not check goose' }; },
     opencode: async () => { calls++; return { warning: 'no provider credentials' }; },
     qwen: async () => { calls++; return { refusal: 'qwen is not signed in' }; } };
-  const a = await engineReadiness({ preflights, now: 1000, mock: false, backends: () => [] });
+  const a = await engineReadiness({ preflights, now: 1000, mock: false, cliCheck: async () => null, backends: () => [] });
   assert.deepEqual(a, [
     { name: 'claude', label: 'Claude Code', ready: true, reason: null },
     { name: 'codex', label: 'OpenAI Codex', ready: true, reason: null },
@@ -40,10 +40,10 @@ test('runs each preflight once per TTL; claude is always ready; a refusal is not
     { name: 'opencode', label: 'OpenCode', ready: true, reason: 'no provider credentials' },
     { name: 'qwen', label: 'Qwen Code', ready: false, reason: 'qwen is not signed in' },
   ]);
-  await engineReadiness({ preflights, now: 2000, mock: false, backends: () => [] });
+  await engineReadiness({ preflights, now: 2000, mock: false, cliCheck: async () => null, backends: () => [] });
   assert.equal(calls, 7, 'cached');
   assert.deepEqual(readyEnginesCached(2000), ['claude', 'codex', 'gemini', 'goose', 'opencode']);
-  await engineReadiness({ preflights, now: 2000, force: true, mock: false, backends: () => [] });
+  await engineReadiness({ preflights, now: 2000, force: true, mock: false, cliCheck: async () => null, backends: () => [] });
   assert.equal(calls, 14);
 });
 
@@ -55,7 +55,7 @@ test('mock: every engine ready, nothing spawned', async () => {
 
 test('a preflight that throws is a warning, still ready', async () => {
   resetEngineReadiness();
-  const list = await engineReadiness({ preflights: { codex: async () => ({}), copilot: async () => ({}), cursor: async () => { throw new Error('boom'); }, gemini: async () => ({}), goose: async () => ({}), opencode: async () => ({}), qwen: async () => ({}) }, mock: false, force: true, backends: () => [] });
+  const list = await engineReadiness({ preflights: { codex: async () => ({}), copilot: async () => ({}), cursor: async () => { throw new Error('boom'); }, gemini: async () => ({}), goose: async () => ({}), opencode: async () => ({}), qwen: async () => ({}) }, mock: false, cliCheck: async () => null, force: true, backends: () => [] });
   assert.deepEqual(list.find((e) => e.name === 'cursor'), { name: 'cursor', label: 'Cursor', ready: true, reason: 'boom' });
 });
 
@@ -70,12 +70,12 @@ test('claude: an unspawnable Windows npm shim is not ready, with the same hint t
     process.env.PATH = dir;
     const idle = Object.fromEntries(['codex', 'copilot', 'cursor', 'gemini', 'goose', 'opencode', 'qwen'].map((n) => [n, async () => ({})]));
     resetEngineReadiness();
-    const claude = (await engineReadiness({ preflights: idle, now: 1000, mock: false })).find((e) => e.name === 'claude');
+    const claude = (await engineReadiness({ preflights: idle, now: 1000, mock: false, cliCheck: async () => null })).find((e) => e.name === 'claude');
     const tile = claudeReady();
     assert.equal(claude.ready, false);
     assert.ok(tile.hint);
     assert.equal(claude.reason, tile.hint);
-    const again = (await engineReadiness({ preflights: idle, now: 2000, mock: false })).find((e) => e.name === 'claude');
+    const again = (await engineReadiness({ preflights: idle, now: 2000, mock: false, cliCheck: async () => null })).find((e) => e.name === 'claude');
     assert.equal(again.reason, tile.hint);
   } finally {
     Object.defineProperty(process, 'platform', platformDesc);
@@ -91,12 +91,30 @@ test('sandbox sign-in: each engine says whether it can sign in inside a remote s
   const preflights = { codex: async () => ({}), copilot: async () => ({}), cursor: async () => ({}), claude: async () => ({}) };
   const backends = () => [{ title: 'E2B', configured: () => true }];
   const env = { CURSOR_API_KEY: 'k', COPILOT_GITHUB_TOKEN: `ghp_${'x'.repeat(36)}` };
-  const list = await engineReadiness({ force: true, mock: false, preflights, backends, env });
+  const list = await engineReadiness({ force: true, mock: false, cliCheck: async () => null, preflights, backends, env });
   const by = Object.fromEntries(list.map((e) => [e.name, e.sandbox]));
   assert.deepEqual(by.cursor, { titles: ['E2B'], ready: true, reason: null });
   assert.equal(by.copilot.ready, false); assert.match(by.copilot.reason, /classic token.*fine-grained/);
   assert.equal(by.codex.ready, false); assert.match(by.codex.reason, /CODEX_API_KEY or OPENAI_API_KEY/);
   assert.equal(by.claude.ready, false);
-  const none = await engineReadiness({ force: true, mock: false, preflights, backends: () => [{ title: 'E2B', configured: () => false }], env });
+  const none = await engineReadiness({ force: true, mock: false, cliCheck: async () => null, preflights, backends: () => [{ title: 'E2B', configured: () => false }], env });
   assert.equal(none.some((e) => 'sandbox' in e), false, 'no configured backend: the entries are today`s');
+});
+
+test('a CLI whose start test fails is not ready: cause cli, path-free reason, the finding rides the row', async () => {
+  const finding = { engine: 'claude', state: 'cli', reason: 'var-no-file', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' };
+  const list = await engineReadiness({ preflights: { claude: async () => ({}) }, force: true, mock: false, backends: () => [],
+    env: {}, cliCheck: async (name) => (name === 'claude' ? finding : null) });
+  const claude = list.find((e) => e.name === 'claude');
+  assert.equal(claude.ready, false);
+  assert.equal(claude.cause, 'cli');
+  assert.deepEqual(claude.finding, finding);
+  assert.equal(claude.reason, "Claude Code can't run: WORCA_CLAUDE_BIN leads to a file that doesn't exist. Correct the path, then restart Worca.");
+});
+
+test('a CLI that was not found is cause missing, not cli', async () => {
+  const finding = { engine: 'claude', state: 'missing', reason: 'not-found' };
+  const list = await engineReadiness({ preflights: { claude: async () => ({}) }, force: true, mock: false, backends: () => [],
+    env: {}, cliCheck: async (name) => (name === 'claude' ? finding : null) });
+  assert.equal(list.find((e) => e.name === 'claude').cause, 'missing');
 });

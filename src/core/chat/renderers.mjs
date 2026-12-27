@@ -123,10 +123,12 @@ export function renderQuestion(meta, payload = {}) {
     if (kind === 'recovery' && payload.recovery?.message) {
       parts.push(`   **Cause:** ${outside(payload.recovery.message, 200)}`);
     }
+    const retryOffered = !Array.isArray(payload.recovery?.options) || payload.recovery.options.some((o) => o.id === 'retry');
     const giveUp = giveUpOption(payload.recovery?.options).id === 'abort' ? 'abort the run' : 'pause the run';
     parts.push(kind === 'gate'
       ? `   Reply: \`/approve ${ref}\`: no more cycles, continue · \`/retry ${ref}\`: run another cycle`
-      : `   Reply: \`/approve ${ref}\` to retry · \`/abort ${ref}\` to ${giveUp}`);
+      : retryOffered ? `   Reply: \`/approve ${ref}\` to retry · \`/abort ${ref}\` to ${giveUp}`
+        : `   Reply: \`/abort ${ref}\` to ${giveUp}`);
     return mdMsg(parts.join('\n'), 'warning');
   }
 

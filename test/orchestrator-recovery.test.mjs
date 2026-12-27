@@ -704,3 +704,46 @@ test('interactive + endpoint reachable: today\'s prompt, no note, no self-answer
   assert.equal(res.status, 'paused');
   assert.equal(seen.recovery.network, undefined);
 }));
+
+const cliErr = (finding) => Object.assign(new Error(`Failed to spawn claude: spawn /secret/place/claude ENOENT`), { errorClass: 'cli', cliFinding: finding });
+const VAR_NO_FILE = { engine: 'claude', state: 'cli', reason: 'var-no-file', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' };
+const NOT_FOUND = { engine: 'claude', state: 'missing', reason: 'not-found' };
+
+test('auto: a CLI that cannot start pauses at once with the cause and fix, no path, raw error in the log', async () => {
+  const dir = gitDir();
+  let calls = 0;
+  const logs = [];
+  const orch = createOrchestrator({
+    projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true },
+    runners: { producer: async () => { calls++; throw cliErr(VAR_NO_FILE); }, verifier: okVerifier },
+  });
+  orch.on('log', (l) => logs.push(l));
+  const res = await orch.run();
+  assert.equal(res.status, 'paused');
+  assert.equal(res.reason, 'recoverable');
+  assert.equal(calls, 1);
+  assert.equal(res.detail, "Claude Code can't run: WORCA_CLAUDE_BIN leads to a file that doesn't exist. Correct the path, then restart Worca.");
+  assert.equal(orch.pauseClass, 'cli');
+  assert.ok(!res.detail.includes('/secret/place'));
+  assert.ok(logs.some((l) => /^cli error: .*\/secret\/place\/claude ENOENT/.test(l.text)));
+});
+
+for (const [name, finding, offered, decision] of [['var-no-file', VAR_NO_FILE, ['pause'], 'retry'], ['not-found', NOT_FOUND, ['retry', 'pause'], 'pause']]) {
+  test(`interactive: ${name} asks a recovery question with the finding, path-free, options ${offered}`, async () => {
+    const dir = gitDir();
+    const asked = [];
+    let orch;
+    orch = createOrchestrator({
+      projectDir: dir, prompt: 'demo', auto: false, claude: { mock: true },
+      runners: { producer: async () => { throw cliErr(finding); }, verifier: okVerifier },
+    });
+    orch.on('question', (q) => { if (q.kind === 'recovery') asked.push(q.recovery); });
+    orch.on('question', answerOnceTheEventIsOver(() => orch, decision));
+    const res = await orch.run();
+    assert.equal(res.status, 'paused');
+    assert.equal(asked[0].cls, 'cli');
+    assert.deepEqual(asked[0].finding, finding);
+    assert.ok(!asked[0].message.includes('/secret/place'));
+    assert.deepEqual(asked[0].options.map((o) => o.id), offered);
+  });
+}

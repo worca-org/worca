@@ -33,6 +33,7 @@ export const FAILURE_POLICY = Object.freeze({
   node: Object.freeze({
     usage_limit: both(pause(REASON.USAGE_LIMIT)),
     auth:        cell(pause(REASON.RECOVERABLE), prompt(pause(REASON.ERROR))),
+    cli:         cell(pause(REASON.RECOVERABLE), prompt(pause(REASON.ERROR))),
     model:       both(pause(REASON.ERROR)),
     time_limit:  both(pause(REASON.TIME_LIMIT)),
     model_confirm: both(pause(REASON.MODEL_CONFIRM)),
@@ -55,10 +56,10 @@ export const FAILURE_POLICY = Object.freeze({
   resume: Object.freeze({ '*': both(error()) }),
 });
 
-export function promptOptions(giveUp) {
+export function promptOptions(giveUp, { retry = true } = {}) {
   const giveUpId = giveUp.outcome === 'pause' ? 'pause' : 'abort';
   return Object.freeze([
-    Object.freeze({ id: 'retry', label: 'Retry' }),
+    ...(retry ? [Object.freeze({ id: 'retry', label: 'Retry' })] : []),
     giveUpId === 'pause'
       ? Object.freeze({ id: 'pause', label: 'Pause the run (nothing is discarded; resume later)' })
       : Object.freeze({ id: 'abort', label: 'Abort the run' }),

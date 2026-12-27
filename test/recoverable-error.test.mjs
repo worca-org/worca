@@ -109,3 +109,9 @@ test('limitScopeOf (#1450): a family limit is the model\'s, any other usage limi
   assert.equal(limitScopeOf(null), 'connection');
   assert.equal(classifyError("You've hit your Fable limit · resets 3pm"), 'usage_limit', 'the usage_limit class is unchanged');
 });
+
+test('cli is the strongest class: a CLI that cannot start explains every other symptom', async () => {
+  const { strongestClass } = await import('../src/core/recoverable-error.mjs');
+  assert.equal(strongestClass('cli', 'auth'), 'cli');
+  assert.equal(strongestClass('network', 'cli'), 'cli');
+});

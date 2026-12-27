@@ -1,5 +1,7 @@
 import { listEngines } from './index.mjs';
 import { engineLabel, CHAT_ENGINE_NAMES } from '../../shared/engine-switch.mjs';
+import { noticeLine } from '../../shared/cli-finding.mjs';
+import { cliChecksApply, checkCli, inFlightCheck, cliTarget } from '../cli-check.mjs';
 import { chatEngineBin, chatEngineNotInstalled } from './chat.mjs';
 import { envFlag } from '../model-env.mjs';
 import { cachedReadiness, storeReadiness } from './ready-cache.mjs';
@@ -34,7 +36,7 @@ export function engineLocks(env = process.env) {
 }
 
 export async function engineReadiness({ force = false, now = Date.now(), mock = envFlag('WORCA_MOCK', 'ORCH_MOCK'), preflights = {},
-  backends = listExecBackends, env = process.env } = {}) {
+  backends = listExecBackends, env = process.env, cliCheck = checkCli } = {}) {
   const hit = force ? null : cachedReadiness(now);
   if (hit) return hit;
   const list = await Promise.all(listEngines().filter((e) => e.name !== 'mock').map(async (e) => {
@@ -42,6 +44,14 @@ export async function engineReadiness({ force = false, now = Date.now(), mock = 
     if (refusal) return { name: e.name, label: engineLabel(e.name), ready: false, reason: refusal, broker: true };
     const check = preflights[e.name] || (e.name === 'claude' ? claudeSignIn : e.preflight);
     if (mock || typeof check !== 'function') return { name: e.name, label: engineLabel(e.name), ready: true, reason: null };
+    if (cliChecksApply({ env })) {
+      await inFlightCheck()?.catch(() => null);
+      const finding = await cliCheck(e.name, { force }).catch(() => null);
+      if (finding) {
+        const reason = noticeLine(finding, { label: engineLabel(e.name), command: cliTarget(e.name).command, surface: 'notice' });
+        return { name: e.name, label: engineLabel(e.name), ready: false, reason, cause: finding.state === 'missing' ? 'missing' : 'cli', finding };
+      }
+    }
     let r;
     try { r = await check({}); } catch (err) { r = { warning: String(err?.message || err) }; }
     const sandbox = sandboxSignIn(e.name, { backends, env });

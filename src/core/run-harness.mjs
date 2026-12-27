@@ -139,7 +139,9 @@ import { acquireRunSlot } from './run-slots.mjs';
 import { probeTargetForModel, probeReachable, hostOf } from './upstream-probe.mjs';
 import { waitForNetwork, NETWORK_ACTOR } from './network-wait.mjs';
 import { MCP_TOOL_NAME_400_RE, MCP_TOOL_NAME_TOO_LONG } from '../shared/mcp-tool-name.mjs';
-import { usageLimitSwitches, engineList, engineReportsCost } from '../shared/engine-switch.mjs';
+import { usageLimitSwitches, engineList, engineReportsCost, engineLabel } from '../shared/engine-switch.mjs';
+import { noticeLine, findingText } from '../shared/cli-finding.mjs';
+import { cliTarget } from './cli-check.mjs';
 import { splitTurnCost, splitCarried, reconcileTurn, usageTokens } from './session-cost.mjs';
 import { sessionHostEvent, sessionAuditLine } from './session-trace.mjs';
 import { effortOn, connectionLabel } from '../shared/connections.mjs';
@@ -935,6 +937,7 @@ export class RunHarness extends EventEmitter {
     const freeDaily = reason === REASON.USAGE_LIMIT ? freeDailyHint(err, cachedFreeDailyCounts(currentBillTo())) : '';
     const text = detail ?? (reason === REASON.ERROR ? errorDetail(err)
       : reason === REASON.RECOVERABLE ? `${cls || 'recoverable'}: ${line}${hint ? `: ${hint}` : ''}` : (freeDaily || line));
+    if (cls === 'cli' && err?.message) this._log(where, 'warn', `cli error: ${clipMiddle(err.message, 500)}`, meta);
     if (reason === REASON.ERROR) {
       this._log(where, 'error', `${ctx ? 'execution' : 'run'} failed: ${clipMiddle(err?.message || err, 500)}`,
         { ...meta, ...(err?.stream ? { stream: err.stream } : {}) });
@@ -2079,6 +2082,10 @@ export class RunHarness extends EventEmitter {
     return modelForEngine(this.claude.model || null, 'claude', { projectDir: this.projectDir }) || null;
   }
 
+  _cliTextOpts(finding) {
+    return { label: engineLabel(finding.engine), command: cliTarget(finding.engine).command, surface: 'notice' };
+  }
+
   _stepEngine(nc, role = null) {
     const dflt = this.claude.engine || 'claude';
     if (!nc || this._resumeEngineSwitch || this._modelForAll) return dflt;
@@ -2749,11 +2756,16 @@ export class RunHarness extends EventEmitter {
   async _promptRecovery({ cls, err, attempt, verdict, network = null }) {
     this._recovery ||= new Map();
     if (!this._recovery.has(cls)) {
-      const p = this._enqueueRecoveryPrompt(cls, firstLine(err.message), verdict.options, attempt, network)
+      const finding = cls === 'cli' ? err?.cliFinding || null : null;
+      const noRetry = !!finding && findingText(finding).restart;
+      const message = finding ? noticeLine(finding, this._cliTextOpts(finding)) : firstLine(err.message);
+      const options = noRetry ? verdict.options.filter((o) => o.id !== 'retry') : verdict.options;
+      const p = this._enqueueRecoveryPrompt(cls, message, options, attempt, network, finding)
         .finally(() => { if (this._recovery) this._recovery.delete(cls); });
       this._recovery.set(cls, p);
     }
-    const answer = await this._recovery.get(cls);
+    let answer = await this._recovery.get(cls);
+    if (answer === 'retry' && cls === 'cli' && err?.cliFinding && findingText(err.cliFinding).restart) answer = 'giveup';
     return resolveFailure({ site: 'node', cls, auto: this.auto, attempt, answer });
   }
 
@@ -2764,12 +2776,12 @@ export class RunHarness extends EventEmitter {
       network: { nodeKey: node.key, origin: net.origin, host: net.host, since: this._net.since, until: new Date(until).toISOString(), maxWaitMs: net.maxWaitMs } });
   }
 
-  _enqueueRecoveryPrompt(cls, message, options, attempt = 1, network = null) {
+  _enqueueRecoveryPrompt(cls, message, options, attempt = 1, network = null, finding = null) {
     const run = () => {
       const id = `recovery-${cls}-${this._recoveryNonce()}`;
       const asked = this._ask({
         id, kind: 'recovery',
-        recovery: { cls, message, options, attempt, ...(network ? { network: { host: network.host, since: network.since, until: network.until } } : {}) },
+        recovery: { cls, message, options, attempt, ...(finding ? { finding } : {}), ...(network ? { network: { host: network.host, since: network.since, until: network.until } } : {}) },
       });
       const disarm = network ? this._armNetworkAnswer(id, network) : null;
       return asked.finally(() => disarm?.()).then((ans) => answerFromDecision(ans && ans.decision));

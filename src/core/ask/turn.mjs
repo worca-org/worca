@@ -54,6 +54,8 @@ import { effectiveTimeZone } from './schedule-spec.mjs';
 import { scheduleDefaults, chatPrefs } from '../settings.mjs';
 import { ASK_ENGINES } from '../model-env.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
+import { noticeLine } from '../../shared/cli-finding.mjs';
+import { cliTarget } from '../cli-check.mjs';
 import { ENDED_SET } from '../../shared/run-status.mjs';
 import { revalidateWorkflowProposal } from './workflow-deps.mjs';
 import { SURFACES, onSurfaceResult } from './surfaces.mjs';
@@ -132,6 +134,7 @@ const MCP_UNAVAILABLE = Object.freeze({
 
 const SKILLS_REFUSED_NOTICE = 'skills from sets not loaded (Claude Code refuses --plugin-dir here)';
 const SKILLS_MOUNT_FAILED_NOTICE = 'skills from sets not loaded (they could not be copied for this turn)';
+const PATH_TOKEN_RE = /(?:[A-Za-z]:)?(?:[\\/][\w.@~-]+)*[\\/]([\w.@-]+)/g;
 const MESSAGE_FOLDER_RE = /^askm_[0-9a-f]{8}$/;
 
 export function humanErrorText(errorClass) {
@@ -142,6 +145,7 @@ export function humanErrorText(errorClass) {
     case 'rate_limit': return 'The endpoint is rate-limiting; try again shortly.';
     case 'quota': return 'A quota/billing problem was reported; check the account behind this model.';
     case 'network': return 'The endpoint was unreachable; check your connection and retry.';
+    case 'cli': return "The CLI can't run.";
     default: return null;
   }
 }
@@ -823,7 +827,7 @@ class AskTurn extends EventEmitter {
     if (text) this.reducer.addBlock({ kind: 'notice', text, mcp: true });
   }
 
-  async _complete({ kind, status, reason = null, message = null, errorClass = undefined, code = undefined, notInstalled = null }) {
+  async _complete({ kind, status, reason = null, message = null, errorClass = undefined, code = undefined, notInstalled = null, cliFinding = null }) {
     if (this._completed) return { status: this.status };
     this._completed = true;
     const d = this.deps;
@@ -836,11 +840,13 @@ class AskTurn extends EventEmitter {
     if (kind === 'error' && errorClass) {
       const cli = this.reducer.snapshot().cliErrorText;
       const extra = cli && message && !String(message).includes(cli) ? cli : null;
-      const detail = [message, extra].filter((s) => s && String(s).trim()).join('\n');
+      const joined = [message, extra].filter((s) => s && String(s).trim()).join('\n');
+      const detail = cliFinding ? joined.replace(PATH_TOKEN_RE, (_m, name) => name) : joined;
+      const setup = cliFinding ? (cliFinding.state === 'missing' || cliFinding.state === 'signin') : !!notInstalled;
       this.reducer.addBlock({
         kind: 'notice',
-        text: notInstalled || humanErrorText(errorClass),
-        ...(notInstalled ? { claudeSetup: true } : {}),
+        text: cliFinding ? noticeLine(cliFinding, { label: engineLabel(cliFinding.engine), command: cliTarget(cliFinding.engine).command, surface: 'notice' }) : notInstalled || humanErrorText(errorClass),
+        ...(setup && (cliFinding || notInstalled) ? { claudeSetup: true } : {}),
         errorClass,
         detail: detail ? clean(detail).slice(-ERROR_DETAIL_MAX) : null,
       });
@@ -1162,6 +1168,7 @@ class AskTurn extends EventEmitter {
           message: err?.message || String(err),
           errorClass: err?.errorClass ?? undefined,
           notInstalled: (err && typeof err.notInstalled === 'string' && err.notInstalled) || null,
+          cliFinding: err?.errorClass === 'cli' && err.cliFinding ? err.cliFinding : null,
         });
       }
     }

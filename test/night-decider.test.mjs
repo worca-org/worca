@@ -60,6 +60,11 @@ test('recovery waits the backoff then retries', async () => {
   assert.ok(waited > 0);
 });
 
+test('a recovery question without a retry option is answered pause', async () => {
+  const r = await decideAsk({ kind: 'recovery', id: 'r', recovery: { cls: 'cli', attempt: 1, options: [{ id: 'pause', label: 'Pause' }] } }, { config: cfg, sleep: async () => { throw new Error('no wait'); } });
+  assert.deepEqual(r.payload, { decision: 'pause' });
+});
+
 test('the recovery retry budget is per node execution (the failed attempt), not per run', async () => {
   const decide = (attempt) => decideAsk({ kind: 'recovery', id: 'r', recovery: { cls: 'rate_limit', attempt } }, { config: cfg, sleep: async () => {} });
   assert.equal((await decide(1)).payload.decision, 'retry', 'a fresh execution always gets its retries, however many other steps failed tonight');

@@ -199,6 +199,10 @@ test('renderQuestion: gate, workflow, clarify and recovery messages carry their 
 
       const q = renderQuestion(META, { id: 'r1', kind: 'recovery', recovery: { cls: 'auth', message: 'x' } });
       assert.match(q.body[0].value, /`\/abort \*2951` to pause the run/);
+      assert.match(q.body[0].value, /to retry/);
+      const noRetry = renderQuestion(META, { id: 'r2', kind: 'recovery', recovery: { cls: 'cli', message: 'x', options: [{ id: 'pause', label: 'Pause' }] } });
+      assert.doesNotMatch(noRetry.body[0].value, /to retry/);
+      assert.match(noRetry.body[0].value, /`\/abort \*2951` to pause the run/);
     } },
   ]);
 });
