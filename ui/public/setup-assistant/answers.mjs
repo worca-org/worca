@@ -3,7 +3,7 @@ import { CHAT_ENGINE_NAMES, engineLabel } from '../../../src/shared/engine-switc
 import { GHE_COM_ACCOUNT_TYPE, normalizeGheHost, copilotBlockHost } from '../../../src/shared/ghe-host.mjs';
 import { runsOn } from '../../../src/shared/connections.mjs';
 import { engineSetup, signInCommand } from '../../../src/shared/engine-setup.mjs';
-import { findingText } from '../../../src/shared/cli-finding.mjs';
+import { findingText, sideText } from '../../../src/shared/cli-finding.mjs';
 import { LEVEL_INFO } from '../ui-level.mjs';
 import { EXEC_ENV_CHOICES } from './step-preferences.mjs';
 import { isObj } from '../../../src/shared/is.mjs';
@@ -598,6 +598,12 @@ export function welcomeFindings(detect) {
     const t = findingText(f, { label: e.label, command: e.command, surface: 'page' });
     look.push({ key: `harness.${e.name}`, title: e.label, body: '', command: null, action: 'recheck', optional: false,
       state: { word: t.word, tone: t.tone, cause: t.cause, fix: t.fix, restart: t.restart } });
+  }
+  const wsl = row('wsl');
+  if (wsl?.state === 'warn' && wsl.facts?.worcaIn && wsl.facts.projects?.length) {
+    const t = sideText(wsl.facts);
+    look.push({ key: 'wsl', title: 'Projects', body: '', command: null, action: 'recheck', optional: false,
+      state: { word: t.word, tone: t.tone, cause: t.cause, fix: t.fix, restart: false } });
   }
   const card = (key, title, body, { command = null, action = 'recheck', optional = false } = {}) => look.push({ key, title, body, command, action, optional });
   if (row('direct')?.state === 'no' && !ok('proxyEnv')) {

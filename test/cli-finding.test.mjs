@@ -239,3 +239,79 @@ test('an engine with no sign-in command says Start it and sign in', () => {
   assert.equal(findingTextFor(SIGNED_OUT('nothing')).fix, 'Start it and sign in.');
   assert.equal(findingTextFor(NOT_FOUND('nothing')).fix, 'Install it, start it and sign in.');
 });
+
+import { sideText, sideLine, folderNote } from '../src/shared/cli-finding.mjs';
+
+test('other-side texts, both directions, with install commands', () => {
+  const wsl = findingText({ engine: 'claude', state: 'cli', reason: 'other-side', worcaIn: 'wsl' }, OPTS);
+  assert.deepEqual([wsl.word, wsl.cause, wsl.fix, wsl.commands], ["Can't run", "It's the Windows version, and Worca runs in WSL.", 'Install Claude Code inside WSL.', 'install']);
+  const win = findingText({ engine: 'claude', state: 'cli', reason: 'other-side', worcaIn: 'windows' }, OPTS);
+  assert.deepEqual([win.cause, win.fix], ["It's the WSL version, and Worca runs on Windows.", 'Install Claude Code on Windows.']);
+  assert.equal(findingText(f('other')).commands, null);
+});
+
+test('an other-side finding survives the pause note round trip', () => {
+  const note = findingNote({ engine: 'claude', state: 'cli', reason: 'other-side', worcaIn: 'wsl' });
+  assert.ok(pauseNoteOf(note));
+});
+
+test('sideText: names list for 1, 2, 3, and the number only above 3', () => {
+  const t = (projects, worcaIn = 'wsl') => sideText({ worcaIn, projects });
+  assert.equal(t(['shop-api']).cause, 'Worca runs in WSL, where shop-api opens slower.');
+  assert.equal(t(['shop-api']).fix, 'Move it to a WSL folder, such as `~/src`.');
+  assert.equal(t(['a', 'b']).cause, 'Worca runs in WSL, where a and b open slower.');
+  assert.equal(t(['a', 'b', 'c']).cause, 'Worca runs in WSL, where a, b and c open slower.');
+  assert.equal(t(['a', 'b', 'c', 'd']).cause, 'Worca runs in WSL, where 4 projects open slower.');
+  assert.equal(t(['a', 'b', 'c', 'd']).title, 'Projects are on the Windows drive');
+});
+
+test('sideText on Windows reads the other way round', () => {
+  const t = sideText({ worcaIn: 'windows', projects: ['a', 'b'] });
+  assert.deepEqual([t.word, t.title, t.cause, t.fix], ['In WSL', 'Projects are in WSL', 'Worca runs on Windows, where a and b open slower.', 'Move them to a Windows folder, such as `C:\\src`.']);
+});
+
+test('sideLine is plain; empty facts give an empty line', () => {
+  assert.equal(sideLine({ worcaIn: 'wsl', projects: ['shop-api', 'shop-web'] }), 'Projects are on the Windows drive: Worca runs in WSL, where shop-api and shop-web open slower. Move them to a WSL folder, such as ~/src.');
+  assert.equal(sideLine(null), '');
+  assert.equal(sideLine({ worcaIn: 'wsl', projects: [] }), '');
+});
+
+test('folderNote for both sides, empty for unknown', () => {
+  assert.equal(folderNote('windows'), 'This folder is on the Windows drive. Worca runs in WSL, where it opens slower.');
+  assert.equal(folderNote('wsl'), 'This folder is in WSL. Worca runs on Windows, where it opens slower.');
+  assert.equal(folderNote(undefined), '');
+});
+
+test('the Windows and WSL texts contain no link', () => {
+  const link = /:\/\/|\]\(|<a|www\.|\.md|docs\//i;
+  const texts = [];
+  for (const worcaIn of ['wsl', 'windows']) {
+    for (const projects of [['a'], ['a', 'b'], ['a', 'b', 'c', 'd']]) {
+      const t = sideText({ worcaIn, projects });
+      texts.push(...Object.values(t).filter((v) => typeof v === 'string'), sideLine({ worcaIn, projects }));
+    }
+    texts.push(folderNote(worcaIn === 'wsl' ? 'windows' : 'wsl'));
+    const f = { engine: 'claude', state: 'cli', reason: 'other-side', worcaIn };
+    const t = findingText(f, { label: 'Claude Code', command: 'claude', surface: 'page' });
+    texts.push(...Object.values(t).filter((v) => typeof v === 'string'), noticeLine(f, { label: 'Claude Code', command: 'claude' }));
+    const fv = { ...f, variable: 'WORCA_CLAUDE_BIN', fix: 'restart' };
+    texts.push(...Object.values(findingText(fv, { label: 'Claude Code', command: 'claude', surface: 'page' })).filter((v) => typeof v === 'string'), noticeLine(fv, { label: 'Claude Code', command: 'claude' }));
+  }
+  assert.ok(texts.length > 10);
+  for (const t of texts) assert.doesNotMatch(t, link);
+});
+
+test('other-side reached through a variable: both directions, restart, no commands', () => {
+  const mk = (worcaIn) => ({ engine: 'claude', state: 'cli', reason: 'other-side', worcaIn, variable: 'WORCA_CLAUDE_BIN', fix: 'restart' });
+  const win = findingText(mk('windows'), OPTS);
+  assert.equal(win.cause, '`WORCA_CLAUDE_BIN` leads to the WSL version, and Worca runs on Windows.');
+  const wsl = findingText(mk('wsl'), OPTS);
+  assert.equal(wsl.cause, '`WORCA_CLAUDE_BIN` leads to the Windows version, and Worca runs in WSL.');
+  for (const t of [win, wsl]) assert.deepEqual([t.fix, t.restart, t.commands], ['Correct it, then restart Worca.', true, null]);
+  const plainLine = "Claude Code can't run: WORCA_CLAUDE_BIN leads to the Windows version, and Worca runs in WSL. Correct it, then restart Worca.";
+  assert.equal(chatLine(mk('wsl')), plainLine.replace("can't run:", "can't run."));
+  assert.equal(noticeLine(mk('wsl'), OPTS), plainLine);
+  const note = findingNote(mk('wsl'));
+  assert.ok(pauseNoteOf(note));
+  assert.equal(pauseDetailLine(note), plainLine.replace("can't run:", "can't run."));
+});

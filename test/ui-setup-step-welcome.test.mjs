@@ -24,3 +24,14 @@ test('the Welcome step draws an engine look card with a state word, the cause wi
   assert.equal(codex.querySelector('button.sg-look-act').textContent, 'Check again');
   assert.equal(h.$$('.sg-body .sg-found-name').some((n) => /Claude Code/.test(n.textContent)), false, 'not in Found on this machine');
 });
+
+test('a wsl warn shows the Projects row with an amber state word, a bold fix and Check again', async () => {
+  const wsl = { id: 'wsl', label: 'Windows and WSL', state: 'warn', line: 'x', facts: { worcaIn: 'wsl', projects: ['shop-api', 'shop-web'] } };
+  const h = await open({ detect: { checks: [...DETECT.checks, wsl] } });
+  const card = h.$('.sg-body .sg-look-card[data-key="wsl"]');
+  assert.equal(card.querySelector('.mdl-st.need').textContent, 'On the Windows drive');
+  assert.equal(card.querySelector('.badge'), null);
+  assert.match(card.querySelector('.sg-look-body').textContent, /shop-api and shop-web open slower/);
+  assert.equal(card.querySelector('.sg-look-body strong code').textContent, '~/src');
+  assert.equal(card.querySelector('button.sg-look-act').textContent, 'Check again');
+});

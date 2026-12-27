@@ -11,7 +11,7 @@ import { fmtUsd } from '../shared/format.mjs';
 import { compactLogText } from '../shared/log-line.mjs';
 import { pauseExitCode, describePauseReason, promptOptions, REASON } from '../core/failure-policy.mjs';
 import { sigtermGraceMs } from '../core/drain.mjs';
-import { cliChecksApply, startBootCheck, cliWarnings } from '../core/cli-check.mjs';
+import { cliChecksApply, startBootCheck, bootWarnings, otherSideProjects } from '../core/cli-check.mjs';
 
 export const argsWith = (fail) => (argv, valueFlags = [], boolFlags = [], repeatFlags = []) =>
   flagArgs(argv, { value: valueFlags, bool: boolFlags, repeat: repeatFlags }, ({ kind, flag }) =>
@@ -203,11 +203,11 @@ function stdinCanAnswer() {
 
 let warned = false;
 
-export async function warnCliProblems({ mock = false, write = (s) => process.stderr.write(s), apply = cliChecksApply, check = startBootCheck } = {}) {
+export async function warnCliProblems({ mock = false, write = (s) => process.stderr.write(s), apply = cliChecksApply, check = startBootCheck, side = () => otherSideProjects() } = {}) {
   try {
     if (mock || warned || !apply()) return;
     warned = true;
-    for (const line of cliWarnings(await check())) write(`worca: warning: ${line}\n`);
+    for (const line of bootWarnings({ rows: await check(), side: await side() })) write(`worca: warning: ${line}\n`);
   } catch {}
 }
 

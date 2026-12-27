@@ -1,7 +1,7 @@
 import { jsonResult, refusalText } from '../http.mjs';
 import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from '../../../src/shared/workflow-capabilities.mjs';
 import { paintSetupDocsLink, renderEngineSetup, setupDialogModel, withSignInAnswer } from '../engine-setup.mjs';
-import { clearCliNotice } from '../cli-notice.mjs';
+import { clearCliNotice, clearSideNotice } from '../cli-notice.mjs';
 import { engineSetup } from '../../../src/shared/engine-setup.mjs';
 import { notify } from '../feedback.mjs';
 import { guardModal } from '../modal-guard.mjs';
@@ -93,7 +93,7 @@ export function createGuides({ host: el, deps }) {
   function openSetup({ entry = 'rerun', step = 'welcome', team = null, teamHash = null, teamLabel = null } = {}) {
     if (setupDialog) { setupDialog.goTo(step); return; }
     setMobileNavOpen(false);
-    const deps = { finishSetup, clearCliNotice: (e) => clearCliNotice(e, { storage: localStorage }) };
+    const deps = { finishSetup, clearCliNotice: (e) => clearCliNotice(e, { storage: localStorage }), clearSideNotice: () => clearSideNotice({ storage: localStorage }) };
     setupDialog = openSetupAssistant({ doc: document, entry, step, team, teamLabel, deps, onClose: (how, { applied = false, next, readyShown = false, finishing = false } = {}) => {
       setupDialog = null;
       if (applied && currentView() === 'settings') void paintSetupSummary(document, document.getElementById('setupSummary'), proxyFetchJson);

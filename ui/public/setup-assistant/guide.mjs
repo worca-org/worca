@@ -54,6 +54,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
   onClose = () => {}, now = () => Date.now(), deps = {},
   timers = { setTimeout: (f, ms) => doc.defaultView.setTimeout(f, ms), clearTimeout: (t) => doc.defaultView.clearTimeout(t) } } = {}) {
   const finishSetup = typeof deps?.finishSetup === 'function' ? deps.finishSetup : async () => null;
+  const clearSideNotice = typeof deps?.clearSideNotice === 'function' ? deps.clearSideNotice : () => {};
   const clearCliNotice = typeof deps?.clearCliNotice === 'function' ? deps.clearCliNotice : () => {};
   const el = (tag, cls, text) => make(doc, tag, cls, text);
   const btn = (text, cls, on) => makeButton(doc, text, cls, on);
@@ -448,6 +449,7 @@ export function openSetupAssistant({ doc = globalThis.document, fetchJson = card
     if (r.ok) {
       const engines = (r.data?.checks || []).find((c) => c.id === 'harnesses')?.facts?.engines || [];
       for (const e of engines) if (!(e.finding && (e.finding.state === 'cli' || e.finding.state === 'missing'))) clearCliNotice(e.name);
+      if ((r.data?.checks || []).find((c) => c.id === 'wsl')?.state !== 'warn') clearSideNotice();
     }
     if (closed) return false;
     if (!r.ok) S.claudeChecked = `Couldn't check just now: ${r.data?.error || `HTTP ${r.status}`}`;

@@ -312,3 +312,16 @@ test('a ready status whose sign-in could not be checked says is installed', () =
 test('no readiness row says is installed', () => {
   assert.equal(setupDialogModel('codex', ready({ bin: 'codex', ready: null })).readyLine, '`codex` is installed.');
 });
+
+test('setupDialogModel: other-side shows the install commands and Check again', () => {
+  const m = setupDialogModel('claude', ready({ ready: false, finding: finding('other-side', { worcaIn: 'wsl' }) }));
+  assert.deepEqual([m.word, m.showCheck, m.lines[0].fix], ["Can't run", true, 'Install Claude Code inside WSL.']);
+  assert.ok(m.commands.length > 0);
+});
+
+test('setupDialogModel: other-side through a variable shows no commands and no Check again', () => {
+  const m = setupDialogModel('claude', ready({ ready: false, finding: finding('other-side', { worcaIn: 'wsl', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' }) }));
+  assert.deepEqual(m.commands, []);
+  assert.equal(m.showCheck, false);
+  assert.equal(m.lines[0].fix, 'Correct it, then restart Worca.');
+});

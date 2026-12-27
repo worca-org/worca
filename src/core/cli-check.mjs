@@ -1,12 +1,14 @@
 import { spawn } from 'node:child_process';
-import { noticeLine, CLI_COMMANDS } from '../shared/cli-finding.mjs';
+import { existsSync, lstatSync } from 'node:fs';
+import { noticeLine, sideLine, CLI_COMMANDS } from '../shared/cli-finding.mjs';
 import { engineLabel } from '../shared/engine-switch.mjs';
 import { isMockEnv } from './model-env.mjs';
 import { detectDeployment } from './deployment.mjs';
 import { remoteModeOf } from './remote-access.mjs';
 import { isSharedInstall } from './update-eligibility.mjs';
-import { resolveCliCommand } from './cli-resolve.mjs';
+import { resolveCliCommand, cliReady } from './cli-resolve.mjs';
 import { READINESS_TTL_MS, resetEngineReadiness } from './engines/ready-cache.mjs';
+import { sideContext, folderSide, linkedFolderSide } from './wsl-side.mjs';
 import { probeTargetForModel, probeReachable, isDefaultAnthropicBase } from './upstream-probe.mjs';
 import { composeSpawnEnv } from './engines/spawn.mjs';
 import { killTree, trackChild } from './graph/script-runner.mjs';
@@ -14,7 +16,7 @@ import { redactHead, CUT_AHEAD } from './ask/redact.mjs';
 import { runEngineSetting, askEngineSetting } from './settings.mjs';
 import { modelUses } from './model-uses.mjs';
 import { startQuietly } from './boot-steps.mjs';
-import { SPECS, setVariables, cliTarget, findingFromSpawnError } from './cli-spawn-finding.mjs';
+import { SPECS, setVariables, cliTarget, findingFromSpawnError, hasPathPart } from './cli-spawn-finding.mjs';
 
 export { cliTarget, findingFromSpawnError };
 
@@ -95,7 +97,48 @@ const plainDetail = (text, env) => {
   return /[A-Za-z]{3,}/.test(out) ? out : null;
 };
 
-export async function startTest(engine, { env, timeoutMs = 8000, spawnImpl = spawn, platform = process.platform } = {}) {
+const isAbsolute = (p) => p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('\\\\');
+
+function locateCli(bin, spec, { platform, env }) {
+  if (hasPathPart(bin)) return bin;
+  const r = cliReady(bin, spec, { platform, pathEnv: env?.PATH ?? '' });
+  return r?.ready && r.bin && isAbsolute(r.bin) ? r.bin : null;
+}
+
+const KEEP_REASONS = new Set(['var-no-file', 'var-not-on-path', 'var-wrong-program']);
+
+function isWslLink(path, ctx, lstat) {
+  if (folderSide(path, ctx) !== 'wsl') return false;
+  try { lstat(path); return true; } catch (err) { return err?.code === 'EISDIR'; }
+}
+
+const otherSideFinding = (engine, ctx, target) => ({
+  engine, state: 'cli', reason: 'other-side', worcaIn: ctx.worcaIn,
+  ...(target.variable ? { variable: target.variable, fix: 'restart' } : {}),
+});
+
+async function reclassify(engine, finding, { env, platform, side, locate, exists, lstat, target, spec }) {
+  const missingFile = finding?.reason === 'var-no-file';
+  if (finding?.state !== 'cli' || (KEEP_REASONS.has(finding.reason) && !missingFile)) return finding;
+  try {
+    const ctx = await side({ platform, env });
+    if (!ctx) return finding;
+    if (missingFile) return isWslLink(target.bin, ctx, lstat) ? otherSideFinding(engine, ctx, target) : finding;
+    const where = locate(target.bin, spec, { platform, env });
+    return where && folderSide(where, ctx) && exists(where) ? otherSideFinding(engine, ctx, target) : finding;
+  } catch { return finding; }
+}
+
+export async function startTest(engine, { side = sideContext, locate = locateCli, exists = existsSync, lstat = lstatSync, ...options } = {}) {
+  const finding = await runStartTest(engine, options);
+  if (finding?.state !== 'cli') return finding;
+  const env = options.env ?? composeSpawnEnv({}).env;
+  return reclassify(engine, finding, {
+    env, platform: options.platform ?? process.platform, side, locate, exists, lstat, target: cliTarget(engine, options.env ?? process.env), spec: SPECS[engine] ?? undefined,
+  });
+}
+
+async function runStartTest(engine, { env, timeoutMs = 8000, spawnImpl = spawn, platform = process.platform } = {}) {
   const target = cliTarget(engine, env ?? process.env);
   const spec = SPECS[engine] ?? undefined;
   const runEnv = env ?? composeSpawnEnv({}).env;
@@ -182,6 +225,24 @@ export function cliWarnings(results) {
     .map((r) => noticeLine(r.finding, { label: engineLabel(r.engine), command: cliTarget(r.engine).command, surface: 'terminal' }));
 }
 
+export async function localSideContext({ env = process.env, remoteMode = remoteModeOf(env), context = sideContext } = {}) {
+  if (!cliChecksApply({ env, remoteMode })) return null;
+  return context({ env });
+}
+
+export async function otherSideProjects({ env = process.env, remoteMode = remoteModeOf(env), list, context } = {}) {
+  try {
+    const ctx = await localSideContext({ env, remoteMode, ...(context ? { context } : {}) });
+    if (!ctx) return null;
+    const projects = list ? await list() : await (await import('./projects.mjs')).listProjects();
+    const names = (projects || []).filter((p) => p.exists !== false && linkedFolderSide(p.path, ctx)).map((p) => p.name);
+    return names.length ? { worcaIn: ctx.worcaIn, projects: names } : null;
+  } catch { return null; }
+}
+
+export const sideWarnings = (found) => { const line = sideLine(found); return line ? [line] : []; };
+export const bootWarnings = ({ rows, side }) => [...cliWarnings(rows), ...sideWarnings(side)];
+
 export const cliFinding = (engine) => found.get(engine)?.finding ?? null;
 export const cliFindings = () => [...found].filter(([, e]) => e.finding).map(([engine, e]) => ({ engine, finding: e.finding }));
 export const setCliFinding = (engine, finding, at = Date.now()) => { if (finding === undefined) found.delete(engine); else found.set(engine, { finding, at }); };
@@ -190,5 +251,5 @@ export const startBootCheck = (env) => checkClisInUse({ env });
 
 export function startBootCliWarnings({ remoteMode, warn }) {
   if (!cliChecksApply({ remoteMode })) return;
-  startQuietly('cli check', () => startBootCheck().then((rows) => { for (const line of cliWarnings(rows)) warn(line); }), { log: null });
+  startQuietly('cli check', () => startBootCheck().then(async (rows) => { for (const line of bootWarnings({ rows, side: await otherSideProjects({ remoteMode }) })) warn(line); }), { log: null });
 }

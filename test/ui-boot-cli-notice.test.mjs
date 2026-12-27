@@ -16,7 +16,7 @@ test('boot with in-use findings paints one cli notice, for the chat engine', asy
     json: async () => (String(url).startsWith('/api/engines') && !String(url).includes('/setup')
       ? { engines: [{ name: 'codex', label: 'Codex CLI', ready: false, finding: missing('codex'), command: 'codex', inUse: true },
         { name: 'copilot', label: 'GitHub Copilot CLI', ready: false, finding: missing('copilot'), command: 'copilot', inUse: true }], runEngine: 'claude', chatEngine: 'copilot' }
-      : { projects: [], config: { steps: {}, customModels: [] }, models: [], efforts: [] }),
+      : { projects: [{ key: 'shop', name: 'shop-web', path: '/mnt/c/src/shop-web', otherSide: 'windows' }], config: { steps: {}, customModels: [] }, models: [], efforts: [] }),
   });
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
     try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
@@ -27,5 +27,6 @@ test('boot with in-use findings paints one cli notice, for the chat engine', asy
   for (let i = 0; i < 30 && !window.document.querySelector('.toast'); i += 1) await new Promise((r) => setTimeout(r, 20));
   const toasts = [...window.document.querySelectorAll('.toast')].filter((t) => t.dataset.subject === 'cli-finding:copilot');
   assert.equal(toasts.length, 1);
+  assert.equal(window.document.querySelectorAll('.toast').length, 1);
   assert.match(toasts[0].textContent, /GitHub Copilot CLI wasn't found/);
 });

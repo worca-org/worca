@@ -135,7 +135,7 @@ import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCssEntry } from '../src/core/read-style-css.mjs';
 import { startQuietly } from '../src/core/boot-steps.mjs';
 import { createNetworkWatchRunner } from './server/network-watch.mjs';
-import { startBootCliWarnings } from '../src/core/cli-check.mjs';
+import { startBootCliWarnings, localSideContext } from '../src/core/cli-check.mjs';
 
 import { ROUTE_SEGMENTS } from './routes/index.mjs';
 import { createServerContext, provide } from './server/context.mjs';
@@ -1086,6 +1086,8 @@ provide(ctx, {
   egressNow, proxyHost, SETUP_JOBS, get setupProbesOverride() { return setupProbesOverride; }, get setupDepsOverride() { return setupDepsOverride; },
   get setupRunning() { return setupRunning; }, set setupRunning(v) { setupRunning = v; },
 });
+
+provide(ctx, { sideContext: () => localSideContext({ remoteMode: REMOTE_MODE }) });
 
 let detectSystemProxyImpl = detectSystemProxy;
 provide(ctx, { get detectSystemProxyImpl() { return detectSystemProxyImpl; } });

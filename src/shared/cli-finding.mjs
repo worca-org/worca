@@ -51,6 +51,14 @@ const REASONS = {
     cause: () => "It needs Node.js, which isn't on the `PATH` Worca started with.",
     fix: () => 'Start Worca from a terminal where `node` works.',
   },
+  'other-side': {
+    state: 'cli', word: "Can't run", tone: 'fail', commands: (f) => (f.variable ? null : 'install'), title: ({ label }) => `${label} can't run`,
+    cause: (f) => {
+      const lead = f.variable ? `\`${f.variable}\` leads to the ${f.worcaIn === 'windows' ? 'WSL' : 'Windows'} version, and` : `It's the ${f.worcaIn === 'windows' ? 'WSL' : 'Windows'} version, and`;
+      return `${lead} Worca runs ${f.worcaIn === 'windows' ? 'on Windows' : 'in WSL'}.`;
+    },
+    fix: ({ label, worcaIn, variable }) => (variable ? 'Correct it, then restart Worca.' : worcaIn === 'windows' ? `Install ${label} on Windows.` : `Install ${label} inside WSL.`),
+  },
   other: {
     state: 'cli', word: "Can't run", tone: 'fail', title: ({ label }) => `${label} can't run`,
     cause: (f) => (f.detail ? `It stopped with "\`${f.detail}\`".` : 'It stopped.'),
@@ -93,7 +101,7 @@ export function findingText(finding, { label = 'Claude Code', command = 'claude'
     cause: row.cause(ctx),
     fix,
     restart: finding.fix === 'restart',
-    commands: COMMANDS[row.state] ?? null,
+    commands: typeof row.commands === 'function' ? row.commands(ctx) : row.commands ?? COMMANDS[row.state] ?? null,
     hint: notFound && surface === 'page' ? `Already installed? Start Worca from a terminal where \`${command}\` works.` : '',
   };
 }
@@ -103,6 +111,40 @@ const plain = (s) => String(s).replace(/`/g, '');
 export function noticeLine(finding, opts) {
   const t = findingText(finding, opts);
   return plain(`${t.title}: ${t.cause}${t.fix ? ` ${t.fix}` : ''}`);
+}
+
+const SIDE_TEXTS = {
+  wsl: { word: 'On the Windows drive', title: 'Projects are on the Windows drive', where: 'Worca runs in WSL', target: 'a WSL folder, such as `~/src`' },
+  windows: { word: 'In WSL', title: 'Projects are in WSL', where: 'Worca runs on Windows', target: 'a Windows folder, such as `C:\\src`' },
+};
+
+const SIDE_NAMES_MAX = 3;
+
+export function sideText({ worcaIn, projects } = {}) {
+  const t = SIDE_TEXTS[worcaIn] ?? SIDE_TEXTS.wsl;
+  const names = (projects || []).map(String);
+  const one = names.length === 1;
+  const many = names.length > SIDE_NAMES_MAX;
+  const who = many ? `${names.length} projects` : one ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return {
+    word: t.word,
+    tone: 'need',
+    title: t.title,
+    cause: `${t.where}, where ${who} ${one ? 'opens' : 'open'} slower.`,
+    fix: `Move ${one ? 'it' : 'them'} to ${t.target}.`,
+  };
+}
+
+export function sideLine(facts) {
+  if (!facts || !facts.worcaIn || !(facts.projects || []).length) return '';
+  const t = sideText(facts);
+  return plain(`${t.title}: ${t.cause} ${t.fix}`);
+}
+
+export function folderNote(otherSide) {
+  if (otherSide === 'windows') return 'This folder is on the Windows drive. Worca runs in WSL, where it opens slower.';
+  if (otherSide === 'wsl') return 'This folder is in WSL. Worca runs on Windows, where it opens slower.';
+  return '';
 }
 
 export function findingTextFor(finding, { surface = 'page' } = {}) {

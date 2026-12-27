@@ -3,6 +3,31 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Worca says when Windows and WSL are mixed
+
+**Worca now says when it runs in WSL and a project sits on the Windows drive, or the other way round, because the project then opens slower.**
+
+The setup assistant shows a Projects row that names the projects, with the fix: move them to a folder on Worca's own side.
+One notice appears at start, and closing it keeps it closed. The terminal prints a `warning:` line at every start, with or
+without the UI. A Windows CLI that cannot start from WSL now says it is the Windows version and to install it inside WSL,
+and the other way round, also when a variable points at a Linux link. Nothing is said when all is on one side, and no file on the other side is opened.
+
+Adding a folder from the other side shows a note before you save; the project is still added. The note clears as soon as the folder changes or the dialog opens again.
+
+When a variable such as `WORCA_CLAUDE_BIN` leads to the other side's CLI, Worca says to correct the variable and restart Worca, with no install commands and no Check again.
+
+WSL is found when Worca runs as a service or with `sudo`, and drives mounted with `virtiofs` count as Windows drives. A project folder that links to a Windows drive counts too, and nothing on the Windows side is opened to find out. A project whose folder is gone is no longer named.
+
+In the setup assistant the Projects row comes right after the CLI rows. A variable that points at a missing file or another program, or names a command that is not on the `PATH`, keeps its own cause and fix instead of being called the Windows version.
+
+Chips: Projects · Setup
+
+Read it: [Windows and WSL](../choose-a-setup.md#windows-and-wsl)
+
+Pull requests (add each number when it opens):
+
+- Worca says when Windows and WSL are mixed
+
 ## Worca says why a CLI does not work
 
 **When a CLI cannot start, Worca now says what failed and how to fix it, and a run pauses at once instead of retrying.**

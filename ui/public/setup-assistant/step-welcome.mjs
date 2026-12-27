@@ -6,7 +6,7 @@ import { el as make, button as makeButton, badge, checkAgain, commandBox } from 
 
 const FAILED_BODY = 'Worca continues without it. Every step still works; nothing is filled in for you.';
 const PACK_MARKS = Object.freeze({ ollama: 'ollama', gh: 'github' });
-const GLYPH_MARKS = Object.freeze({ git: 'git', docker: 'cube', e2b: 'cloud', proxyEnv: 'globe' });
+const GLYPH_MARKS = Object.freeze({ git: 'git', docker: 'cube', e2b: 'cloud', proxyEnv: 'globe', wsl: 'folder' });
 const FOUND_GROUPS = Object.freeze([
   { id: 'harness', title: 'Harnesses', line: 'Do the coding work', tip: 'A harness is the coding tool that does the work, like Claude Code or Codex. You choose which ones Worca uses next.' },
   { id: 'provider', title: 'Model providers', line: 'Give the harnesses models', tip: 'A provider gives a harness its models: a subscription, an API key or a local server. You add them on Models.' },

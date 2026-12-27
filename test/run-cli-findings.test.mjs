@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { networkCheck } from '../src/core/run-cli-findings.mjs';
+import { networkCheck, recoveryQuestion } from '../src/core/run-cli-findings.mjs';
 
 const fakeHarness = () => ({
   claude: { mock: true },
@@ -46,4 +46,11 @@ test('with the wait turned off the check returns null for every engine', async (
   await withEnv({ ...ambient, WORCA_NETWORK_WAIT: '0' }, async () => {
     for (const engine of ['claude', 'codex']) assert.equal(await networkCheck(fakeHarness(), null, engine), null);
   });
+});
+
+test('a paused run with a variable-led other-side finding offers no Retry and says the variable', () => {
+  const q = recoveryQuestion('cli', { cliFinding: { engine: 'claude', state: 'cli', reason: 'other-side', worcaIn: 'wsl', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' } }, [{ id: 'retry' }, { id: 'giveup' }]);
+  assert.deepEqual(q.options.map((o) => o.id), ['giveup']);
+  assert.match(q.message, /WORCA_CLAUDE_BIN/);
+  assert.match(q.message, /restart Worca/);
 });

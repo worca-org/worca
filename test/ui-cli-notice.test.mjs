@@ -107,3 +107,101 @@ test('a failed fetch keeps a closed notice closed and uses up nothing', async ()
   fresh.paintCliNotice(rows, { storage: st, notify: s2.notify });
   assert.deepEqual(s2.calls, []);
 });
+
+const marked = (name, otherSide = 'windows') => ({ name, otherSide });
+
+test('paintCliNotice returns null, false or true', async () => {
+  const { paintCliNotice } = await load();
+  assert.equal(paintCliNotice('x', { storage: store() }), null);
+  assert.equal(paintCliNotice([row('claude')], { storage: store(), notify: spy().notify }), false);
+  const l2 = await load();
+  assert.equal(l2.paintCliNotice([row('claude', cli())], { storage: store(), notify: spy().notify, runEngine: 'claude' }), true);
+  const l3 = await load();
+  const closed = store();
+  closed.setItem('worca-cc.cliNoticeClosed', 'claude:var-no-file:WORCA_CLAUDE_BIN');
+  assert.equal(l3.paintCliNotice([row('claude', cli())], { storage: closed, notify: spy().notify, runEngine: 'claude' }), false);
+});
+
+test('sideNoticeFor leaves out a project whose folder is gone', async () => {
+  const { sideNoticeFor } = await load();
+  assert.equal(sideNoticeFor([{ name: 'a', otherSide: 'windows', exists: false }]), null);
+  const n = sideNoticeFor([{ name: 'live', otherSide: 'windows', exists: true }, { name: 'gone', otherSide: 'windows', exists: false }]);
+  assert.match(n.detail, /live/);
+  assert.doesNotMatch(n.detail, /gone/);
+});
+
+test('sideNoticeFor: texts both ways and the number only above 3', async () => {
+  const { sideNoticeFor } = await load();
+  const a = sideNoticeFor([marked('shop-api'), marked('shop-web'), { name: 'home' }]);
+  assert.deepEqual([a.signature, a.title], ['side:wsl', 'Projects are on the Windows drive']);
+  assert.equal(a.detail, 'Worca runs in WSL, where shop-api and shop-web open slower. Move them to a WSL folder, such as ~/src.');
+  const w = sideNoticeFor([marked('x', 'wsl')]);
+  assert.deepEqual([w.signature, w.title], ['side:windows', 'Projects are in WSL']);
+  assert.match(sideNoticeFor(['a', 'b', 'c', 'd'].map((n) => marked(n))).detail, /where 4 projects open slower/);
+  assert.equal(sideNoticeFor([{ name: 'a' }]), null);
+  assert.equal(sideNoticeFor([marked('a')], { closed: 'side:wsl' }), null);
+});
+
+test('closing the projects notice keeps it closed at the next start; a clean start drops the key', async () => {
+  const st = store();
+  const first = await load();
+  const s = spy();
+  first.paintSideNotice([marked('a')], { storage: st, notify: s.notify });
+  assert.equal(s.calls.length, 1);
+  assert.deepEqual([s.calls[0].tone, s.calls[0].timeout, s.calls[0].subject], ['warn', 0, 'wsl-side']);
+  page.document.querySelector('[data-subject="wsl-side"] .toast-x').click();
+  assert.equal(st.getItem('worca-cc.sideNoticeClosed'), 'side:wsl');
+  const next = await load();
+  const s2 = spy();
+  next.paintSideNotice([marked('a')], { storage: st, notify: s2.notify });
+  assert.deepEqual(s2.calls, []);
+  const clean = await load();
+  clean.paintSideNotice([{ name: 'a' }], { storage: st, notify: s2.notify });
+  assert.equal(st.has('worca-cc.sideNoticeClosed'), false);
+});
+
+test('clearSideNotice dismisses the toast and drops the key', async () => {
+  const st = store();
+  const m = await load();
+  m.paintSideNotice([marked('a')], { storage: st });
+  st.setItem('worca-cc.sideNoticeClosed', 'side:wsl');
+  m.clearSideNotice({ storage: st });
+  assert.equal(st.has('worca-cc.sideNoticeClosed'), false);
+  assert.equal(page.document.querySelector('[data-subject="wsl-side"]'), null);
+});
+
+test('paintBootNotices: a painted CLI notice suppresses the projects notice; no finding paints it; bad lists paint nothing', async () => {
+  const run = async (rows, projects) => {
+    const m = await load();
+    const s = spy();
+    let asked = 0;
+    await m.paintBootNotices(rows, { storage: store(), notify: s.notify, runEngine: 'claude', projects: () => { asked += 1; return projects(); } });
+    return { subjects: s.calls.map((c) => c.subject), asked };
+  };
+  assert.deepEqual(await run([row('claude', cli())], async () => [marked('a')]), { subjects: ['cli-finding:claude'], asked: 0 });
+  assert.deepEqual(await run([row('claude')], async () => [marked('a')]), { subjects: ['wsl-side'], asked: 1 });
+  assert.deepEqual(await run('bad', async () => [marked('a')]), { subjects: [], asked: 0 });
+  assert.deepEqual((await run([row('claude')], async () => { throw new Error('x'); })).subjects, []);
+  assert.deepEqual((await run([row('claude')], async () => null)).subjects, []);
+});
+
+test('the projects notice has no link', async () => {
+  const { sideNoticeFor, paintSideNotice } = await load();
+  const link = /:\/\/|\]\(|<a|www\.|\.md|docs\//i;
+  for (const side of ['windows', 'wsl']) {
+    const n = sideNoticeFor([marked('a', side)]);
+    assert.doesNotMatch(`${n.title} ${n.detail}`, link);
+  }
+  paintSideNotice([marked('a')], { storage: store(), notify });
+  const el = page.document.querySelector('[data-subject="wsl-side"]');
+  assert.ok(el);
+  assert.equal(el.querySelector('a'), null);
+});
+
+test('the start notice for a variable-led other-side names the variable and says restart', async () => {
+  const { cliNoticeFor } = await load();
+  const hit = cliNoticeFor([row('claude', { engine: 'claude', state: 'cli', reason: 'other-side', worcaIn: 'wsl', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' })], {});
+  assert.match(hit.detail, /WORCA_CLAUDE_BIN leads to the Windows version/);
+  assert.match(hit.detail, /Correct it, then restart Worca\./);
+  assert.doesNotMatch(hit.detail, /Install/);
+});
