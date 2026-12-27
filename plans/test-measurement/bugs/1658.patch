@@ -1,0 +1,43 @@
+diff --git a/ui/public/ask-panel.mjs b/ui/public/ask-panel.mjs
+index 4a300f2a7..caf72343a 100644
+--- a/ui/public/ask-panel.mjs
++++ b/ui/public/ask-panel.mjs
+@@ -223,10 +223,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
+   function draftKeyNow() {
+     return typeof st.wantThread === 'string' ? st.wantThread : st.threadId || NEW_CHAT;
+   }
+-  function saveDraft() {
+-    if (st.draftSwapping || st.draftFor == null) return;
+-    drafts.put(st.draftFor, { text: st.hist.idx >= 0 ? st.hist.draft : el.input.value, features: attachStore.get(), files: st.pendingFiles, quote: st.quote });
+-  }
++  function saveDraft() {}
+   function showHomeDraft() {
+     if (st.draftFor === NEW_CHAT) return;
+     swapDraft(NEW_CHAT);
+@@ -239,17 +236,8 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
+   }
+   function swapDraft(nextKey) {
+     if (nextKey === st.draftFor) return;
+-    const early = st.draftFor === undefined ? { text: el.input.value, files: st.pendingFiles, quote: st.quote } : null;
+-    saveDraft();
+-    st.draftSwapping = true;
+-    const next = drafts.get(nextKey);
+-    el.input.value = early?.text ? [next.text.replace(/\s*$/, ''), early.text].filter(Boolean).join('\n') : next.text;
+-    st.pendingFiles = early?.files.length ? early.files : next.files;
+-    st.quote = early?.quote || next.quote;
+-    attachStore.replace(next.features);
+     st.hist = { idx: -1, draft: '' };
+     st.draftFor = nextKey;
+-    st.draftSwapping = false;
+     if (el.hash) el.hash.close();
+     sizeInputAndSaveDraft();
+     renderChips();
+@@ -458,7 +446,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
+ 
+   async function addFiles(fileList) {
+     const owner = st.draftFor;
+-    const here = () => !owner || st.draftFor === owner;
++    const here = () => true;
+     const held = () => (here() ? st.pendingFiles : drafts.get(owner).files);
+     const wipes = allGone;
+     const gone = () => goneChats.has(owner) || (wipes !== allGone && !!owner && owner !== NEW_CHAT);

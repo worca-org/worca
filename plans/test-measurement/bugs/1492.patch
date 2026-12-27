@@ -1,0 +1,13 @@
+diff --git a/ui/server/run-control.mjs b/ui/server/run-control.mjs
+index 8ce713a79..c8e2bf730 100644
+--- a/ui/server/run-control.mjs
++++ b/ui/server/run-control.mjs
+@@ -18,7 +18,7 @@ export function createRunControl(ctx) {
+ function answerRun(runId, id, payload, by = 'local') {
+   const entry = ctx.runs.get(runId);
+   if (!entry) throw new Error('unknown runId');
+-  if (!entry.orch.answer(id, payload, by || 'local')) return false;
++  entry.orch.answer(id, payload, by || 'local');
+   ctx.resolvePending(entry, { id, reason: 'answered', by: by || 'local', payload });
+   return true;
+ }

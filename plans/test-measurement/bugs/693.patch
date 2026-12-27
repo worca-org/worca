@@ -1,0 +1,61 @@
+diff --git a/src/cli/bare-run.mjs b/src/cli/bare-run.mjs
+index 0f24720b4..81bc86e7f 100644
+--- a/src/cli/bare-run.mjs
++++ b/src/cli/bare-run.mjs
+@@ -204,10 +204,6 @@ async function cliWorkMode(projectDir, fail) {
+   const row = getProjectByPath(projectDir);
+   const workMode = workModeForStart({ projectDir }, { getProjectByPath: () => row, gitAvailable: gitOn });
+   if (!isDir(projectDir)) fail(`The folder is missing: ${projectDir}`);
+-  if (workMode === 'git') {
+-    const enc = enclosingRepoOf(projectDir, { gitOn });
+-    if (enc) fail(nestedInRepoMessage(projectDir, enc));
+-  }
+   if (workMode === 'folder') {
+     const { checkFolderSize } = await import('../core/folder-copy.mjs');
+     const big = await checkFolderSize(projectDir, { name: row?.name });
+diff --git a/src/core/projects.mjs b/src/core/projects.mjs
+index aa7278bc6..6c907a6e5 100644
+--- a/src/core/projects.mjs
++++ b/src/core/projects.mjs
+@@ -46,7 +46,7 @@ export function insertProject(input, { gitOn = gitAvailable() } = {}) {
+ 
+   const vcs = input?.vcs != null ? input.vcs : existsSync(path) ? detectVcs(path) : 'git';
+   if (vcs !== 'git' && vcs !== 'none') throw new Error('vcs must be "git" or "none"');
+-  const nested = existsSync(path) ? nestedRepoOf(path, { gitOn }) : enclosingRepoOf(path, { gitOn });
++  const nested = vcs === 'none' ? nestedRepoOf(path, { gitOn }) : null;
+   if (nested) {
+     const err = new Error(nested.partOf ? `Part of ${nested.partOf}` : 'Inside a git repository');
+     err.code = 'NESTED_IN_REPO'; err.repoRoot = nested.repoRoot; err.partOf = nested.partOf;
+diff --git a/src/core/run-git-setup.mjs b/src/core/run-git-setup.mjs
+index c2086a109..e77b29a1f 100644
+--- a/src/core/run-git-setup.mjs
++++ b/src/core/run-git-setup.mjs
+@@ -310,13 +310,6 @@ export async function ensureGitCheckpointFor(host, dir) {
+     if (why) throw new Error(`read-only workspace scan: ${dir} ${why}`);
+   }
+   if (!isOwnRepo) {
+-    const enc = topReal ? { repoRoot: topReal, partOf: getProjectByFolder(topReal)?.name ?? null }
+-      : enclosingRepoOf(dir, { gitOn: false });
+-    if (enc) {
+-      const err = markTerminal(new Error(nestedInRepoMessage(dir, enc)));
+-      err.code = 'NESTED_IN_REPO';
+-      throw err;
+-    }
+     const ours = !existsSync(join(dir, '.git'));
+     await host._git(['init'], { cwd: dir });
+     if (ours) {
+diff --git a/ui/server/run-start-targets.mjs b/ui/server/run-start-targets.mjs
+index d445f0493..0ed3c77c5 100644
+--- a/ui/server/run-start-targets.mjs
++++ b/ui/server/run-start-targets.mjs
+@@ -249,10 +249,6 @@ async function inProject(start) {
+   if (workflowTest && !gitOn) gitOn = (await gitState({ fresh: true })).available;
+   const workMode = workModeForStart({ projectDir }, { getProjectByPath: () => projectRow, gitAvailable: gitOn });
+   if (workflowTest && workMode !== 'git') return bad(TRY_NEEDS_GIT_TEXT);
+-  if (workMode === 'git') {
+-    const enc = enclosingRepoOf(projectDir, { gitOn });
+-    if (enc) return nestedInRepoRefusal(projectDir, enc);
+-  }
+   if (!fs.existsSync(projectDir)) {
+     try {
+       await fsp.mkdir(projectDir, { recursive: true });

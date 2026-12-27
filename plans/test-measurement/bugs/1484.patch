@@ -1,0 +1,77 @@
+diff --git a/src/cli/schedule.mjs b/src/cli/schedule.mjs
+index eae9925a6..5d757cdbc 100644
+--- a/src/cli/schedule.mjs
++++ b/src/cli/schedule.mjs
+@@ -209,7 +209,7 @@ async function stageExtras(stageId, extras, fail) {
+   for (const [i, src] of extras.entries()) {
+     const dest = join(dir, names[i]);
+     try {
+-      await copyFile(src, dest, fsConstants.COPYFILE_EXCL);
++      await copyFile(src, dest);
+     } catch (e) {
+       await rm(scheduleStageDir(stageId), { recursive: true, force: true });
+       fail(attachedFileRefusal(src, e));
+diff --git a/src/core/runs/run-create.mjs b/src/core/runs/run-create.mjs
+index f9f231d8c..0b307ffbe 100644
+--- a/src/core/runs/run-create.mjs
++++ b/src/core/runs/run-create.mjs
+@@ -183,7 +183,7 @@ async function copyRunExtras(dir, projectDir, extras, planRef) {
+   for (const src of sources) {
+     const name = isPlanFile(src) ? basename(src) : otherNames[nextOther++];
+     try {
+-      await copyRegularFile(src, join(extrasDir, name), { follow: true, keepMode: true, exclusive: true });
++      await copyRegularFile(src, join(extrasDir, name), { follow: true, keepMode: true });
+       copiedExtras.push(join('extras', name));
+     } catch (err) {
+       extrasFailed.push({ path: src, code: String((err && (err.code || err.message)) || 'unknown') });
+diff --git a/src/shared/extras-names.mjs b/src/shared/extras-names.mjs
+index 7f8725d6e..fb5caccd1 100644
+--- a/src/shared/extras-names.mjs
++++ b/src/shared/extras-names.mjs
+@@ -59,22 +59,8 @@ function fitName(name, idx) {
+   return isFolderName(cut) ? `extra-${idx + 1}` : cut;
+ }
+ 
+-export function uniqueExtrasNames(names, reserved = []) {
+-  const cut = names.map(fitName);
+-  const real = new Set([...cut, ...reserved].map(extrasNameKey));
+-  const taken = new Set(reserved.map(extrasNameKey));
+-  return cut.map((name) => {
+-    let pick = name;
+-    if (taken.has(extrasNameKey(pick))) {
+-      for (let i = 2; ; i += 1) {
+-        pick = suffixed(name, i);
+-        const key = extrasNameKey(pick);
+-        if (!taken.has(key) && !real.has(key)) break;
+-      }
+-    }
+-    taken.add(extrasNameKey(pick));
+-    return pick;
+-  });
++export function uniqueExtrasNames(names) {
++  return names.map(fitName);
+ }
+ 
+ export function addedExtrasName(heldNames, name) {
+diff --git a/ui/server.mjs b/ui/server.mjs
+index 58683fe50..65aa75f1d 100644
+--- a/ui/server.mjs
++++ b/ui/server.mjs
+@@ -1165,7 +1165,7 @@ async function writeExtras(runId, list, dirOverride = null, reserved = []) {
+   await fsp.mkdir(dir, { recursive: true });
+   const usable = [];
+   list.forEach((item, idx) => {
+-    if (!item || typeof item !== 'object' || typeof item.dataBase64 !== 'string') return;
++    if (!item || typeof item !== 'object' || typeof item.dataBase64 !== 'string' || !item.dataBase64) return;
+     usable.push({ name: extrasUploadName(item.name, idx), data: item.dataBase64 });
+   });
+   const finals = uniqueExtrasNames(usable.map((u) => u.name), reserved);
+@@ -1174,7 +1174,7 @@ async function writeExtras(runId, list, dirOverride = null, reserved = []) {
+     for (let k = 0; k < usable.length; k += 1) {
+       const dest = path.join(dir, finals[k]);
+       try {
+-        await fsp.writeFile(dest, Buffer.from(usable[k].data, 'base64'), { flag: 'wx' });
++        await fsp.writeFile(dest, Buffer.from(usable[k].data, 'base64'));
+       } catch (e) {
+         throw new Error(`Could not save the attached file "${finals[k]}" (${e && (e.code || e.message)}).`);
+       }

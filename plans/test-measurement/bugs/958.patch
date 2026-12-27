@@ -1,0 +1,82 @@
+diff --git a/ui/public/ask-panel.mjs b/ui/public/ask-panel.mjs
+index 4a300f2a7..b84077a54 100644
+--- a/ui/public/ask-panel.mjs
++++ b/ui/public/ask-panel.mjs
+@@ -1626,9 +1626,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
+       if (st.host !== 'dock' || !st.unreadThread || st.unreadThread === shownId) setUnread(false);
+       const back = st.leftAt;
+       st.leftAt = null;
+-      const samePlace = back && back.host === 'page' && st.host === 'page';
+-      if (samePlace && back.threadId === shownId && !back.pinned) { st.pinned = false; st.restoreTop = back.top; }
+-      else { st.pinned = true; st.restoreTop = null; }
++      st.pinned = true; st.restoreTop = null;
+       ensureFirstOpen({ restore: !routed });
+       composerCards().stale();
+       scheduleFlush();
+diff --git a/ui/public/chat/keep-focus.mjs b/ui/public/chat/keep-focus.mjs
+index 048c964be..8f94d2adc 100644
+--- a/ui/public/chat/keep-focus.mjs
++++ b/ui/public/chat/keep-focus.mjs
+@@ -14,7 +14,7 @@ export function keepFocus(root, doc) {
+   }
+   function restore(records) {
+     const node = kept;
+-    if (!node || doc.activeElement === node || !moved(records)) return;
++    if (!node || doc.activeElement === node || !moved(records) || !node.closest?.('.chat-run-card')) return;
+     const a = doc.activeElement;
+     if (!node.isConnected || (a && a !== doc.body)) { stop(); return; }
+     node.focus({ preventScroll: true });
+diff --git a/ui/public/chat/scroll-pin.mjs b/ui/public/chat/scroll-pin.mjs
+index 3caea7485..a68e16fb5 100644
+--- a/ui/public/chat/scroll-pin.mjs
++++ b/ui/public/chat/scroll-pin.mjs
+@@ -29,20 +29,8 @@ export function createScrollPin(ctx) {
+     }
+     st.pinWrite = null;
+     const atBottom = t.scrollHeight - t.scrollTop - t.clientHeight < 24;
+-    if (!userScrolling()) {
+-      if (st.pinned) applyPin();
+-      else if (atBottom) { st.pinned = true; if (el.jump) el.jump.hidden = true; }
+-      st.scrollSeen = t.scrollTop;
+-      return;
+-    }
+-    const up = st.scrollSeen == null || t.scrollTop < st.scrollSeen - 1;
+-    if (st.pinned && !atBottom && !up) {
+-      applyPin();
+-      if (el.jump) el.jump.hidden = true;
+-    } else {
+-      st.pinned = atBottom;
+-      if (el.jump) el.jump.hidden = st.pinned;
+-    }
++    st.pinned = atBottom;
++    if (el.jump) el.jump.hidden = st.pinned;
+     st.scrollSeen = t.scrollTop;
+   }
+ 
+diff --git a/ui/public/chat/stream.mjs b/ui/public/chat/stream.mjs
+index 5da636b66..f38bb2ab0 100644
+--- a/ui/public/chat/stream.mjs
++++ b/ui/public/chat/stream.mjs
+@@ -60,7 +60,7 @@ export function createStream(ctx) {
+     renderTranscript();
+     updateMeters();
+     setWorktrees(st.model.worktrees());
+-    if (switched) { st.pinned = true; st.restoreTop = null; }
++    st.pinned = true; st.restoreTop = null;
+     scheduleFlush();
+     stopElapsed();
+     updateSendStop();
+diff --git a/ui/public/chat/transcript.mjs b/ui/public/chat/transcript.mjs
+index ff6fb0270..5bccd5d94 100644
+--- a/ui/public/chat/transcript.mjs
++++ b/ui/public/chat/transcript.mjs
+@@ -765,7 +765,8 @@ export function createTranscript(ctx) {
+     const keep = new Set();
+     if (st.model) for (const row of st.model.messages()) for (const b of row.blocks || []) if (b && b.kind === 'card' && b.id != null) keep.add(b.id);
+     pruneCardEls(keep);
+-    const prev = st.rowEls || new Map();
++    const prev = new Map();
++    el.transcriptCol.replaceChildren();
+     st.rowEls = new Map();
+     const col = el.transcriptCol;
+     if (!st.model) { col.replaceChildren(); syncView(); return; }

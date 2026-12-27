@@ -138,7 +138,16 @@
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "",
+      "proofTests": [
+        "test/ask-panel-composer.test.mjs",
+        "test/ask-panel-history.test.mjs"
+      ],
+      "smallTests": [
+        "test/ask-panel-render.test.mjs",
+        "test/ask-panel-stream.test.mjs",
+        "test/ui-composer-editor.test.mjs"
+      ]
     },
     {
       "list": "picked",
@@ -148,7 +157,15 @@
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "",
+      "proofTests": [
+        "test/server-run-extras.test.mjs"
+      ],
+      "smallTests": [
+        "test/run-plan-start.test.mjs",
+        "test/task-attachments.test.mjs",
+        "test/attachment-upload.test.mjs"
+      ]
     },
     {
       "list": "picked",
@@ -175,7 +192,14 @@
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "",
+      "proofTests": [
+        "test/api-run-answer.test.mjs"
+      ],
+      "smallTests": [
+        "test/ask-api-cards.test.mjs",
+        "test/api-run-walk.test.mjs"
+      ]
     },
     {
       "list": "picked",
@@ -185,7 +209,13 @@
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "",
+      "proofTests": [
+        "test/run-root-teardown.test.mjs"
+      ],
+      "smallTests": [
+        "test/run-root-teardown.test.mjs"
+      ]
     },
     {
       "list": "drawn",
@@ -195,7 +225,13 @@
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "",
+      "proofTests": [
+        "test/orchestrator-worktree.test.mjs"
+      ],
+      "smallTests": [
+        "test/orchestrator-worktree.test.mjs"
+      ]
     },
     {
       "list": "drawn",
@@ -205,7 +241,14 @@
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "",
+      "proofTests": [
+        "test/ask-panel-page.test.mjs"
+      ],
+      "smallTests": [
+        "test/ask-panel-render.test.mjs",
+        "test/ask-panel-stream.test.mjs"
+      ]
     },
     {
       "list": "drawn",

@@ -83,29 +83,46 @@ function checks(dir, home) {
 // Puts each saved bug back into both copies and sees which suite goes red.
 export async function replayAll({ replay, patches, wholeSuite = null }, { old, small, home }) {
   const red = async (dir, files) => (await runTests(dir, home, files)).red;
+  const idOf = (b) => b.issue ?? b.pr; const patchOf = (b) => join(patches, `${idOf(b)}.patch`);
+  const put = (dir, b) => must('git', ['apply', patchOf(b)], dir);
+  const reset = () => { for (const dir of [old, small]) { must('git', ['checkout', '-q', '.'], dir); must('git', ['clean', '-fdq'], dir); } };
+  const settle = (b, caught) => {
+    const state = caught.length ? 'caught' : 'missed';
+    b.first ??= state;
+    if (!(state === 'missed' && b.now === 'accepted')) b.now = state;
+    b.caughtBy = caught[0] ?? '';
+    console.log(`#${idOf(b)}: ${state}`);
+  };
+  const quiet = [];
   for (const b of replay) {
-    const id = `#${b.issue ?? b.pr}`; const patch = join(patches, `${b.issue ?? b.pr}.patch`);
-    if (!existsSync(patch) || !b.proofTests?.length || !b.smallTests?.length) continue;
+    if (!existsSync(patchOf(b)) || !b.proofTests?.length || !b.smallTests?.length) continue;
     try {
       if ((await red(old, b.proofTests)).length || (await red(small, b.smallTests)).length) throw new Error('red before the bug is put back');
-      for (const dir of [old, small]) must('git', ['apply', patch], dir);
+      put(old, b); put(small, b);
       const proof = await red(old, b.proofTests);
       if (!proof.length) throw new Error('the old test stays green, so the bug is not really back');
+      b.proof = `Old suite, red with the bug: ${proof[0]}`;
       let caught = await red(small, b.smallTests);
       if (!caught.length) caught = checks(small, home);
-      if (!caught.length) {
-        // A miss counts only against the check script and the whole small suite, without the tests that are red anyway.
-        caught = await red(small, []);
-        if (caught.length && !wholeSuite) { must('git', ['checkout', '-q', '.'], small); wholeSuite = await red(small, []); }
-        caught = caught.filter((n) => !wholeSuite.includes(n));
-      }
-      const state = caught.length ? 'caught' : 'missed';
-      b.first ??= state;
-      if (!(state === 'missed' && b.now === 'accepted')) b.now = state;
-      b.proof = `Old suite, red with the bug: ${proof[0]}`;
-      b.caughtBy = caught[0] ?? '';
-      console.log(`${id}: ${state}`);
-    } catch (e) { console.log(`${id}: no result, ${e.message}`); }
-    for (const dir of [old, small]) must('git', ['checkout', '-q', '.'], dir);
+      if (caught.length) settle(b, caught); else { quiet.push(b); console.log(`#${idOf(b)}: not noticed by the closest tests`); }
+    } catch (e) { console.log(`#${idOf(b)}: no result, ${e.message}`); }
+    reset();
+  }
+  if (!quiet.length) return;
+  // A miss counts only against the whole small suite, without the tests that are red anyway.
+  console.log(`Putting these ${quiet.length} back together, against the whole small suite…`);
+  wholeSuite ??= await red(small, []);
+  const whole = async (bugs) => {
+    for (const b of bugs) put(small, b);
+    const names = (await red(small, [])).filter((n) => !wholeSuite.includes(n));
+    reset();
+    return names;
+  };
+  let together = null;
+  try { together = await whole(quiet); } catch (e) { reset(); console.log(`They do not run together: ${e.message.split('\n')[0]}`); }
+  if (together && !together.length) { for (const b of quiet) settle(b, []); return; }
+  if (together) console.log(`Red together: ${together.join(' | ')}\nChecking one by one…`);
+  for (const b of quiet) {
+    try { settle(b, await whole([b])); } catch (e) { reset(); console.log(`#${idOf(b)}: no result, ${e.message}`); }
   }
 }

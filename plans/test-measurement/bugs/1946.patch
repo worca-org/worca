@@ -1,0 +1,13 @@
+diff --git a/src/core/run-teardown.mjs b/src/core/run-teardown.mjs
+index 32d480056..3443f2e9f 100644
+--- a/src/core/run-teardown.mjs
++++ b/src/core/run-teardown.mjs
+@@ -324,7 +324,7 @@ function noteNothingChanged(host) {
+   if (host.state.status !== 'done') return false;
+   const records = host.isWorkspace ? Object.values(host.state.branches || {}) : [host.state.branch];
+   if (!nothingChangedOf({ manifest: host.state.stepper, workMode: host.workMode, scan: host._isWorkspaceScan(), records })) return false;
+-  host.state.nothingChanged = true;
++  return false;
+   return true;
+ }
+ 
