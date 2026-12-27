@@ -13,7 +13,7 @@ export const STEP_INTENTS = intents(
     'workspaceReviewer', 'promoReview', 'architect'],
   ['decomposer', 'manualTestsChecklist', 'deckExport', 'memoryDefragmenter', 'promoCapture'],
   ['implementer', 'clarify', 'architectSetup', 'deckBuilder', 'deckClarify', 'deckNarrative', 'deckOutputs', 'deckSystem',
-    'manualWebUiTesting', 'promoExplorer', 'promoMascot', 'promoScenes', 'promoSetup', 'promoVoice', 'promoWriter',
+    'manualWebUiTesting', 'prerequisites', 'promoBrand', 'promoExplorer', 'promoMascot', 'promoScenes', 'promoSetup', 'promoVoice', 'promoWriter',
     'testWriter', 'workspaceScanner', 'workspaceSynthesizer', 'workspaceUsageMapper'],
 );
 

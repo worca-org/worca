@@ -175,7 +175,7 @@ test('stepIntent: a plugin step by its display name (the plugin bug steps)', () 
 test('every built-in agent key has an intent', () => {
   const keys = readdirSync(new URL('../agents/', import.meta.url)).filter((f) => f.endsWith('.meta.json'))
     .map((f) => JSON.parse(readFileSync(new URL(`../agents/${f}`, import.meta.url), 'utf8')).key).sort();
-  assert.equal(keys.length, 36);
+  assert.equal(keys.length, 38);
   const byName = ['planSizer', 'planSweep', 'planWriter'];
   assert.deepEqual(Object.keys(STEP_INTENTS).sort(), keys.filter((k) => !byName.includes(k)));
   assert.equal(stepIntent('planWriter', { name: 'Plan' }), 'deep');

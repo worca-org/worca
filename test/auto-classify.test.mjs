@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   classifyTask, ClassifierError, buildClassifierSystemPrompt, buildClassifierUserPrompt, parseShapeReply, checkShapeModels,
-  agentVocabulary, summarizeTools, renderAgentCards, withCardsSignal, TASK_TEXT_CAP, EXTRA_TEXT_CAP,
+  agentVocabulary, autoAgentVocabulary, summarizeTools, renderAgentCards, withCardsSignal, TASK_TEXT_CAP, EXTRA_TEXT_CAP,
   REPO_LOOK_TOOLS, REPO_LOOK_MAX_TOOL_CALLS, REPO_LOOK_MAX_TURNS, REPO_LOOK_TIMEOUT_MS, CLASSIFIER_TIMEOUT_MS,
 } from '../src/core/auto/classify.mjs';
 import { classifyError } from '../src/core/recoverable-error.mjs';
@@ -35,7 +35,7 @@ const base = (over = {}) => ({ taskText: 'Build the thing', models: MODELS, regi
 test('agentVocabulary: placeable project agents in registry order; sidecar + frontmatter both labelled; tools folded; body never read', () => {
   const v = agentVocabulary(REG, { domain: 'coding' });
   assert.deepEqual(v.map((a) => a.key), ['clarify', 'planner', 'refiner', 'decomposer', 'implementer', 'reviewer', 'manualTestsChecklist', 'manualWebUiTesting', 'planReviewer', 'memoryDefragmenter',
-    'testWriter']);
+    'prerequisites', 'testWriter']);
   assert.ok(!v.some((a) => a.key === 'workspaceScanner' || a.key === 'workspaceReviewer'), 'placeable:false and workspace-only are out');
   const web = v.find((a) => a.key === 'manualWebUiTesting');
   assert.equal(web.verifier, true);
@@ -124,6 +124,23 @@ test('parseShapeReply reads a fenced or bare JSON object and rejects the rest', 
   assert.deepEqual(parseShapeReply('{"a":1}'), { a: 1 });
   assert.equal(parseShapeReply('no json here'), null);
   assert.equal(parseShapeReply('[1,2]'), null);
+});
+
+test('Auto never offers the locked Promo brand step, whatever the domain; the vocabulary itself still lists it', () => {
+  assert.ok(agentVocabulary(REG, { domain: 'video' }).some((a) => a.key === 'promoBrand'), 'the Workflows chat catalog keeps it');
+  for (const domain of ['video', null]) assert.ok(!autoAgentVocabulary(REG, { domain }).some((a) => a.key === 'promoBrand'), String(domain));
+});
+
+test('Auto never offers the Prerequisites agent (it pairs with a script); the vocabulary itself still lists it', async () => {
+  assert.ok(agentVocabulary(REG, { domain: 'coding' }).some((a) => a.key === 'prerequisites'), 'the Workflows chat catalog keeps it');
+  assert.ok(!autoAgentVocabulary(REG, { domain: 'coding' }).some((a) => a.key === 'prerequisites'));
+  const { run, calls } = fakeRun([reply(GOOD)]);
+  await classifyTask(base({ domain: 'coding' }), { run });
+  assert.ok(calls[0].systemPrompt.includes('planner'));
+  assert.ok(!/prerequisites/i.test(calls[0].systemPrompt), 'no Prerequisites card in the classifier prompt');
+  const bad = fakeRun([reply({ ...GOOD, stages: [{ agent: 'prerequisites' }, ...GOOD.stages] }), reply(GOOD)]);
+  const r = await classifyTask(base({ domain: 'coding' }), { run: bad.run });
+  assert.equal(r.attempts, 2, 'a shape naming it is refused like any unknown agent');
 });
 
 test('checkShapeModels canonicalises ids and flags unknown models / bad efforts', () => {
@@ -309,7 +326,7 @@ test('mock mode answers without spawning (opts.mock or WORCA_MOCK=1)', async () 
 test('classifyTask appends the agent-card count to signals in the mock arm and keeps size', async () => {
   const r = await classifyTask({ taskText: 'demo task', registry: REG, mock: true, models: MODELS });
   assert.equal(r.shape.size, 'small');
-  assert.deepEqual(r.shape.signals, ['trivial', `${agentVocabulary(REG).length} agent cards read`]);
+  assert.deepEqual(r.shape.signals, ['trivial', `${autoAgentVocabulary(REG).length} agent cards read`]);
 });
 
 test('the agent-card signal survives the cap: it takes the LAST slot, never the first', () => {

@@ -13,7 +13,7 @@ Your input is the output of the preceding step(s); the file paths to read are na
 
 You are a pipeline agent. Read every input below, do your job exactly as your role instructions describe, and write EVERY declared output to its exact path.
 
-Skip with a one-line report when mascots are off. Otherwise re-skin the kit base rig (promo-kit/film/mascot.js) into promo/film/mascot.js: from the attached image, or designed for the product; no arms or hands, props on the nose tip; check it on a contact sheet. Pipeline directory: <PIPELINE_DIR>
+Skip with a one-line report when promo/brand.md's Approved elements list no mascot (the person picked none). Otherwise read that mascot line and write promo/film/character.js for the kit engine (promo-kit/film/mascot.js): the product's own mascot drawn faithfully, the attached image, or a character designed for the product only when the person asked for one; when the picked art cannot be used, no character and a "No mascot" report. Never Worca's mascot or a recolour of it outside Worca's own film; a designed mascot has no arms or hands; props at the character's prop point; check it on a contact sheet. Pipeline directory: <PIPELINE_DIR>
 
 ## Ports (this run)
 

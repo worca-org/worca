@@ -5,6 +5,7 @@ import { rmSync, readFileSync, existsSync } from 'node:fs';
 import { userInfo, homedir } from 'node:os';
 import { join } from 'node:path';
 import { open, Plate, startApp, leakGuard, freePort, spawnArgv, defaultDeny } from '../assets/promo-kit/capture/lib.mjs';
+import { pool, onlyFromArgv, capturePlates } from '../assets/promo-kit/capture/lib.mjs';
 import { decodePNG, encodePNG } from '../assets/promo-kit/tools/analyze.mjs';
 import { findChrome } from '../assets/promo-kit/tools/find-tools.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -113,4 +114,97 @@ test('Plate.begin(...).shot() writes a transparent PNG of one component and merg
     assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(promo, 'plates', 'manifest.json'), 'utf8')).plates).sort(), ['hook-card', 'hook-title']);
     await assert.rejects(Plate.begin(page, '../escape', { target: '.card' }), /plate name/);
   } finally { await close(); server.close(); rmSync(promo, { recursive: true, force: true }); }
+});
+
+test('pool runs at most `limit` at once and keeps item order', async () => {
+  let live = 0; let peak = 0;
+  const out = await pool([1, 2, 3, 4, 5, 6, 7], 3, async (n) => { live += 1; peak = Math.max(peak, live); await new Promise((r) => setTimeout(r, 5)); live -= 1; return n * 2; });
+  assert.deepEqual(out, [2, 4, 6, 8, 10, 12, 14]);
+  assert.equal(peak, 3);
+  assert.deepEqual(await pool([1, 2], Number.NaN, async (n) => n), [1, 2], 'a bad limit still runs every item');
+});
+
+test('onlyFromArgv reads --only a,b and --only=a; every name is kept', () => {
+  assert.deepEqual(onlyFromArgv(['node', 'c.mjs', '--only', 'hook-inbox,close-cta']), ['hook-inbox', 'close-cta']);
+  assert.deepEqual(onlyFromArgv(['node', 'c.mjs', '--only=a']), ['a']);
+  assert.equal(onlyFromArgv(['node', 'c.mjs']), null);
+  assert.deepEqual(onlyFromArgv(['node', 'c.mjs', '--only', 'Hook Inbox,../x']), ['Hook Inbox', '../x'], 'kept, so capturePlates reports them as unknown instead of capturing every plate');
+  for (const argv of [['--only'], ['--only='], ['--only', ''], ['--only', ' , '], ['--only', '--json']]) {
+    assert.throws(() => onlyFromArgv(['node', 'c.mjs', ...argv]), { message: '--only needs at least one plate name' }, argv.join(' '));
+  }
+});
+
+test('capturePlates: plates in parallel, each in its own context; --only re-captures just those', { skip: noChrome }, async () => {
+  const server = createServer((q, s) => {
+    s.setHeader('content-type', 'text/html');
+    s.end(`<!doctype html><html><body style="margin:0;background:#888">
+      <div id="a" style="position:absolute;left:40px;top:40px;width:120px;height:40px;background:#fff">A</div>
+      <div id="b" style="position:absolute;left:240px;top:40px;width:120px;height:40px;background:#fff">B</div></body></html>`);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  const promoDir = tmpDir('promo-cap-');
+  const pages = new Set();
+  const order = []; let live = 0; let peak = 0;
+  const spec = (name, sel, extra = {}) => ({ name, dsf: 1, ...extra, run: async ({ page }) => {
+    pages.add(page); live += 1; peak = Math.max(peak, live); order.push(name);
+    try { const p = await Plate.begin(page, name, { target: sel, pad: 4, dsf: 1, promoDir }); await p.shot('default'); p.save(); } finally { live -= 1; }
+  } });
+  try {
+    const logs = [];
+    const r = await capturePlates([spec('pm', '#a', { mutates: true }), spec('pa', '#a'), spec('pb', '#b'), spec('pd', '#b'), { name: 'pc', run: async () => { throw new Error('boom'); } }],
+      { url, promoDir, concurrency: 2, chrome: CHROME, log: (l) => logs.push(l) });
+    assert.deepEqual(r.done.sort(), ['pa', 'pb', 'pd', 'pm']);
+    assert.equal(peak, 2, 'two plates at once (concurrency 2)');
+    assert.equal(order.at(-1), 'pm', 'a plate that changes app data runs alone, after the others');
+    assert.deepEqual(r.failed, [{ name: 'pc', error: 'boom' }]);
+    assert.equal(pages.size, 4, 'each plate gets its own page');
+    assert.ok(logs.some((l) => /plate pc: FAILED: boom/.test(l)), logs.join('\n'));
+    const img = decodePNG(readFileSync(join(promoDir, 'plates', 'pb', 'default.png')));
+    assert.equal(img.width, 128); assert.equal(img.height, 48);
+    const again = await capturePlates([spec('pa', '#a'), spec('pb', '#b')], { url, promoDir, only: ['pb'], chrome: CHROME, log: () => {} });
+    assert.deepEqual(again.done, ['pb']);
+    assert.deepEqual(again.skipped, ['pa']);
+    assert.deepEqual(again.unknown, []);
+    const typo = await capturePlates([spec('pa', '#a')], { url, promoDir, only: ['pz'], chrome: CHROME, log: () => {} });
+    assert.deepEqual([typo.done, typo.unknown], [[], ['pz']], 'a name no plate has is reported, not silently skipped');
+    await assert.rejects(capturePlates([spec('pa', '#a'), spec('pa', '#b')], { url, promoDir, chrome: CHROME }), /share a name/);
+    const m = JSON.parse(readFileSync(join(promoDir, 'plates', 'manifest.json'), 'utf8'));
+    assert.deepEqual(Object.keys(m.plates).sort(), ['pa', 'pb', 'pd', 'pm']);
+    const cap = JSON.parse(readFileSync(join(promoDir, 'plates', 'capture.json'), 'utf8'));
+    assert.deepEqual(Object.keys(cap.plates).sort(), ['pa', 'pb', 'pc', 'pd', 'pm']);
+    assert.equal(cap.plates.pc.ok, false);
+  } finally { server.close(); rmSync(promoDir, { recursive: true, force: true }); }
+});
+
+test('capturePlates: data a seeding page kept in the browser (localStorage, IndexedDB) reaches every plate', { skip: noChrome }, async () => {
+  const server = createServer((q, s) => { s.setHeader('content-type', 'text/html'); s.end('<!doctype html><html><body><div id="a">A</div></body></html>'); });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  const promoDir = tmpDir('promo-cap-seed-');
+  const seed = await open({ url, chrome: CHROME, promoDir });
+  try {
+    await seed.page.evaluate(() => new Promise((res, rej) => {
+      localStorage.setItem('boards', '2');
+      const r = indexedDB.open('app', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => { const tx = r.result.transaction('kv', 'readwrite'); tx.objectStore('kv').put('seeded', 'k'); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); };
+      r.onerror = () => rej(r.error);
+    }));
+    const storageState = await seed.ctx.storageState({ indexedDB: true });
+    await seed.close();
+    const seen = {};
+    const read = (name) => ({ name, dsf: 1, run: async ({ page }) => {
+      seen[name] = await page.evaluate(() => new Promise((res) => {
+        const r = indexedDB.open('app', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('kv');
+        r.onsuccess = () => { const g = r.result.transaction('kv').objectStore('kv').get('k'); g.onsuccess = () => res([localStorage.getItem('boards'), g.result ?? null]); };
+      }));
+    } });
+    const r = await capturePlates([read('p1'), read('p2')], { url, promoDir, storageState, chrome: CHROME, log: () => {} });
+    assert.deepEqual(r.done.sort(), ['p1', 'p2']);
+    assert.deepEqual(seen, { p1: ['2', 'seeded'], p2: ['2', 'seeded'] });
+    const bare = await capturePlates([read('p3')], { url, promoDir, chrome: CHROME, log: () => {} });
+    assert.deepEqual([bare.done, seen.p3], [['p3'], [null, null]], 'without it a plate starts empty');
+  } finally { await seed.close(); server.close(); rmSync(promoDir, { recursive: true, force: true }); }
 });
