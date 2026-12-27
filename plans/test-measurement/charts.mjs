@@ -10,7 +10,7 @@ function difference(a, b) {
 
 // rows: { name, unit, a, b }; sides: the names of the two bars, such as Before and After.
 export function pairGraph(rows, sides) {
-  const bar = (name, v, top, cls, unit) => `<div class="side"><span>${name}</span>${v === null ? '<em>not measured</em>' : `<i class="${cls}" style="width:calc((100% - 160px) * ${(top ? v / top : 0).toFixed(4)})"></i><b>${fmt(v)}${unit}</b>`}</div>`;
+  const bar = (name, v, top, cls, unit) => `<div class="side"><span>${name}</span>${v === null ? '<em>not measured</em>' : `<i class="${cls}" style="width:calc((100% - 172px) * ${(top ? v / top : 0).toFixed(4)})"></i><b>${fmt(v)}${unit}</b>`}</div>`;
   return `<div class="pairs">${rows.map((r) => {
     const top = Math.max(r.a ?? 0, r.b ?? 0);
     return `<div class="pair"><div><strong>${r.name}</strong><small>${difference(r.a, r.b)}</small></div><div>${bar(sides[0], r.a, top, 'was', r.unit)}${bar(sides[1], r.b, top, 'now', r.unit)}</div></div>`;
@@ -21,7 +21,7 @@ const STATES = { caught: ['ok', '✓', 'Caught'], missed: ['bad', '✕', 'Missed
 export const stateOf = (b) => STATES[b.now] ?? ['', '–', 'Not run yet'];
 
 export function replayGraph(replay, lists) {
-  const tile = (b) => { const [cls, sign, word] = stateOf(b); return `<div class="tile ${cls}" title="${esc(b.what)}"><b>${sign}</b><span>#${b.issue ?? b.pr}</span><small>${b.first === 'missed' && b.now === 'caught' ? 'Caught with a new test' : word}</small></div>`; };
+  const tile = (b) => { const [cls, sign, word] = stateOf(b); return `<div class="tile ${cls}" title="${esc(b.what)}"><b>${sign}</b><span>#${b.issue ?? b.pr}</span><small>${b.missed && b.missed < b.seen ? `Missed on ${b.missed} of ${b.seen}` : word}</small></div>`; };
   return Object.entries(lists).map(([list, title]) => `<h3>${title}</h3><div class="tiles">${replay.filter((b) => b.list === list).map(tile).join('')}</div>`).join('');
 }
 

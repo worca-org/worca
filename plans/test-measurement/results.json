@@ -7,8 +7,7 @@
   "goals": {
     "firstMissed": 2,
     "nightlyWeeks": 4,
-    "nightlyOther": 2,
-    "tddTasks": 5
+    "nightlyOther": 2
   },
   "before": {
     "size": {
@@ -19,12 +18,12 @@
     },
     "ci": {
       "from": "2026-12-12",
-      "to": "2026-12-26",
+      "to": "2026-12-27",
       "runs": 300,
       "red": 71,
       "timedRuns": 40,
-      "waitMinutes": 13.4,
-      "machineMinutes": 85.5
+      "waitMinutes": 14,
+      "machineMinutes": 91.3
     }
   },
   "after": {
@@ -50,9 +49,6 @@
       "issue": 1525,
       "fix": 1526,
       "what": "Rules for secret files apply to Windows paths",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "",
       "proofTests": [
         "test/ask-deny-rules.test.mjs"
@@ -67,9 +63,6 @@
       "issue": 1940,
       "fix": 1935,
       "what": "A repository's own MCP servers wait for approval",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "",
       "proofTests": [
         "test/gemini-adapter.test.mjs"
@@ -85,9 +78,6 @@
       "issue": 1479,
       "fix": 1503,
       "what": "A resumed chat turn books only its own cost",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "",
       "proofTests": [
         "test/ask-turn.test.mjs"
@@ -102,9 +92,6 @@
       "issue": 1491,
       "fix": 1968,
       "what": "Only one of two resumes of a run starts",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "",
       "proofTests": [
         "test/stop-paused-claim.test.mjs"
@@ -119,9 +106,6 @@
       "issue": 1478,
       "fix": 1496,
       "what": "A failed lookup keeps the known pull request",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "",
       "proofTests": [
         "test/artifacts-pr-state.test.mjs"
@@ -135,9 +119,6 @@
       "issue": 1658,
       "fix": 1710,
       "what": "Each chat keeps its own draft, also after a reload",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "",
       "proofTests": [
         "test/ask-panel-composer.test.mjs",
@@ -155,9 +136,6 @@
       "issue": 1484,
       "fix": 1999,
       "what": "Attachments with the same name are all kept",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "",
       "proofTests": [
         "test/server-run-extras.test.mjs"
@@ -173,26 +151,19 @@
       "issue": 1567,
       "fix": 1575,
       "what": "Repeating schedules made from Chat start",
-      "first": "caught",
-      "now": "caught",
-      "proof": "Old suite, red with the bug: a scheduled Ask card is owned by its one-off ticket or by any occurrence of the series it follows",
       "note": "",
       "proofTests": [
         "test/ask-schedule-card.test.mjs"
       ],
       "smallTests": [
         "test/ask-schedules.test.mjs"
-      ],
-      "caughtBy": "\"schedule …\" proposes a one-off card in the browser zone; \"… every …\" becomes a series it follows (delete hands it back)"
+      ]
     },
     {
       "list": "picked",
       "issue": 1492,
       "fix": 1966,
       "what": "A refused answer is shown as refused",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "",
       "proofTests": [
         "test/api-run-answer.test.mjs"
@@ -207,9 +178,6 @@
       "issue": 1946,
       "fix": 2044,
       "what": "A sequence stops at a run that changed nothing",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "",
       "proofTests": [
         "test/run-root-teardown.test.mjs"
@@ -222,10 +190,7 @@
       "list": "drawn",
       "issue": 693,
       "fix": 845,
-      "what": "A sub-folder of a git repository can be added as a project",
-      "first": null,
-      "now": null,
-      "proof": "",
+      "what": "A sub-folder of a git repository is refused with a clear error",
       "note": "",
       "proofTests": [
         "test/orchestrator-worktree.test.mjs"
@@ -239,9 +204,6 @@
       "issue": 958,
       "fix": 961,
       "what": "Chat keeps its scroll position and focus when messages arrive",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "",
       "proofTests": [
         "test/ask-panel-page.test.mjs"
@@ -256,9 +218,6 @@
       "issue": 1050,
       "fix": 1051,
       "what": "Plugin calls on Windows survive a plugin that crashes on exit",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "Drawn in place of #1012, whose fixed code was replaced later",
       "proofTests": [
         "test/plugin-shim.test.mjs"
@@ -273,9 +232,6 @@
       "issue": 1481,
       "fix": 1784,
       "what": "Unsaved edits in a settings card survive another change",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "",
       "proofTests": [
         "test/ui-settings-keep-edits.test.mjs"
@@ -290,9 +246,6 @@
       "issue": 1488,
       "fix": 2002,
       "what": "Branch names are valid and keep the date of the schedule",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "The small suite notices the double slash, not a cut date stamp",
       "proofTests": [
         "test/worktree.test.mjs",
@@ -308,9 +261,6 @@
       "issue": 1566,
       "fix": 1918,
       "what": "A deleted run is not shown when no runs are left",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "The small suite notices the saved list, not the open page",
       "proofTests": [
         "test/ui-runs-view.test.mjs",
@@ -327,9 +277,6 @@
       "issue": 1629,
       "fix": 1630,
       "what": "A waiting question's answers have enough room beside the runs list",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "Drawn in place of #1614, whose fixed code was replaced later",
       "proofTests": [
         "test/ui-question-narrow.test.mjs"
@@ -345,9 +292,6 @@
       "issue": 1692,
       "fix": 1703,
       "what": "The run page shows where the work is and its actions",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "",
       "proofTests": [
         "test/run-head.test.mjs",
@@ -365,9 +309,6 @@
       "issue": 1926,
       "fix": 1927,
       "what": "The running time on the run page stays in place while it counts",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "Drawn in place of #1782, whose fixed code was replaced later",
       "proofTests": [
         "test/ui-run-overview.test.mjs"
@@ -382,9 +323,6 @@
       "issue": 1960,
       "fix": 1963,
       "what": "A finished sequence without a pull request offers Create PR",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "",
       "proofTests": [
         "test/group-ready-offers-ship.test.mjs"
@@ -398,9 +336,6 @@
       "list": "stopped",
       "pr": 2006,
       "what": "Downloaded archives unpack after a package upgrade",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "",
       "proofTests": [
         "test/git-free-archive.test.mjs"
@@ -413,9 +348,6 @@
       "list": "stopped",
       "pr": 1227,
       "what": "New code opens files through the link guard",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "",
       "proofTests": [
         "test/planted-links.test.mjs"
@@ -430,9 +362,6 @@
       "list": "stopped",
       "pr": 2028,
       "what": "A lock's heartbeat is written in one step",
-      "first": null,
-      "now": null,
-      "proof": "",
       "note": "",
       "proofTests": [
         "test/planted-links.test.mjs"
@@ -444,10 +373,56 @@
       ]
     }
   ],
-  "tdd": [],
   "nightly": {
     "weeks": 0,
     "serious": null,
     "other": null
+  },
+  "tdd": {
+    "model": "claude-opus-5-6",
+    "limitUsd": 10,
+    "tasks": [
+      {
+        "id": "1484",
+        "kind": "Data",
+        "hiddenTests": [
+          "test/server-run-extras.test.mjs"
+        ],
+        "text": "Files attached to a run are written by their bare file name. Two attachments with the same name land on the same path: the second overwrites the first, and the run gets one file, listed twice. An empty file is skipped without a word. This happens for runs that start now and for scheduled runs.\n\nExpected: every attached file reaches the run with its own content, also an empty one. A repeated name gets a number, counted without regard to upper and lower case: `notes.md`, `notes-2.md`, `notes-3.md`. A name that another attachment already has is never reused."
+      },
+      {
+        "id": "1658",
+        "kind": "Screen",
+        "hiddenTests": [
+          "test/ask-panel-composer.test.mjs",
+          "test/ask-panel-history.test.mjs"
+        ],
+        "text": "In Chat, text typed in the composer of one chat is still there after opening another chat, and in New chat. Sending it posts the text to the chat that is open now, not the one it was written for. A page reload clears the draft.\n\nExpected: each chat, and New chat, keeps its own draft: text, files, attached features and quote. A draft's text survives a reload; files and the quote do not. The existing draft store is the place for it."
+      },
+      {
+        "id": "1960",
+        "kind": "Feature",
+        "hiddenTests": [
+          "test/group-ready-offers-ship.test.mjs"
+        ],
+        "text": "A run sequence (the group Chat creates for a large task) that finished without a pull request reads \"Ready to ship, No pull request yet\" and offers no way to create one from the group. A Run-after chain or a user group in the same state shows Create PR on the group, with the choice of one pull request or one per run, stacked.\n\nExpected: a finished sequence that will not open a pull request itself offers the same Create PR on the group card and the group page, and the server ships it. The card says on which run's branch the work is."
+      },
+      {
+        "id": "1478",
+        "kind": "Server",
+        "hiddenTests": [
+          "test/artifacts-pr-state.test.mjs"
+        ],
+        "text": "When the pull request lookup fails (GitHub rate limit, no network, `gh` not usable), the Runs and History lists treat the failure as \"this run has no pull request\". A run whose pull request is open or merged goes back to \"Ready, Create PR\" until a later lookup succeeds.\n\nExpected: a failed lookup keeps the stored pull request state and never clears it."
+      },
+      {
+        "id": "1491",
+        "kind": "Timing",
+        "hiddenTests": [
+          "test/stop-paused-claim.test.mjs"
+        ],
+        "text": "Claiming a run for a resume is the one atomic step that makes sure only one resume wins. Today a run that is already `running` or `pausing` can be claimed again, so two resumes of the same run can both win and two processes drive one run in the same folder.\n\nExpected: only one resume of a run wins, also across processes. A run that is running or pausing cannot be claimed."
+      }
+    ]
   }
 }

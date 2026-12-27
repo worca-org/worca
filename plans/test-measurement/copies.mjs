@@ -25,7 +25,7 @@ function testEnv(home) {
   return env;
 }
 
-const must = (command, args, cwd) => {
+export const must = (command, args, cwd) => {
   const r = spawnSync(command, args, { cwd, encoding: 'utf8', shell: process.platform === 'win32' && command === 'npm', maxBuffer: 1 << 28 });
   if (r.status !== 0) throw new Error(`${command} ${args.join(' ')}\n${(r.stderr || r.stdout || String(r.error)).slice(-800)}`);
   return r.stdout.trim();
@@ -91,8 +91,7 @@ export async function replayAll({ replay, patches, wholeSuite = null }, { old, s
   const reset = () => { for (const dir of [old, small]) { must('git', ['checkout', '-q', '.'], dir); must('git', ['clean', '-fdq'], dir); } };
   const settle = (b, caught) => {
     const state = caught.length ? 'caught' : 'missed';
-    b.first ??= state;
-    if (!(state === 'missed' && b.now === 'accepted')) b.now = state;
+    b.now = state;
     b.caughtBy = caught[0] ?? '';
     console.log(`#${idOf(b)}: ${state}`);
   };
@@ -104,7 +103,6 @@ export async function replayAll({ replay, patches, wholeSuite = null }, { old, s
       put(old, b); put(small, b);
       const proof = await red(old, b.proofTests);
       if (!proof.length) throw new Error('the old test stays green, so the bug is not really back');
-      b.proof = `Old suite, red with the bug: ${proof[0]}`;
       let caught = await red(small, b.smallTests);
       if (!caught.length) caught = checks(small, home);
       if (caught.length) settle(b, caught); else { quiet.push(b); console.log(`#${idOf(b)}: not noticed by the closest tests`); }
