@@ -12,7 +12,7 @@ import { writeStepQuestions, writeClarify, appendAuditById } from '../runs/run-r
 import { byActor } from '../identity.mjs';
 import { readAskFile, safeParseJson } from '../protocol.mjs';
 import { prepareFormWithRepair, formAnswerValidator, splitSecretAnswers } from '../ask-forms.mjs';
-import { normalizeClarifyAnswer } from '../run-text.mjs';
+import { normalizeClarifyAnswer, answerSourceOf } from '../run-text.mjs';
 import {
   taskHeader, buildSystemPrompt, resolveAgentBody, mockMarkers, runOpts,
   fanOutDirective, ctxParentModel, ctxFanOut, ctxSubagentModel, ctxSubagentEffort, ctxEndpointRouted, workspaceFanOutDirective, workspaceDiffInstruction,
@@ -713,7 +713,7 @@ export async function runClarifierExecution(ctx) {
         await writeClarify(ctx.pipelineId, { questions: gate.ask });
         const formBy = clarifyAnswerer(ctx, `${CLARIFY_ASK_KIND}-${node.id}-${ordinal}`);
         const formNight = clarifyNightDecision(ctx, `${CLARIFY_ASK_KIND}-${node.id}-${ordinal}`);
-        const answerRow = { kind: 'form', form: gate.ask.form, version: gate.ask.version, values, ...(formBy ? { answeredBy: formBy } : {}), ...(formNight ? { night: formNight } : {}) };
+        const answerRow = { kind: 'form', form: gate.ask.form, version: gate.ask.version, values, ...(formBy ? { answeredBy: formBy } : {}), ...(formNight ? { night: formNight } : {}), ...answerSourceOf(answered) };
         auditClarify(ctx, meta, node, formBy);
         await writeStepQuestions(ctx.pipelineId, ctx.executionId, ordinal, {
           agentKey: node?.key, nodeId: node?.id, answers: answerRow,
@@ -755,7 +755,7 @@ export async function runClarifierExecution(ctx) {
     if (ctx.pipelineId) {
       const by = clarifyAnswerer(ctx, `${CLARIFY_ASK_KIND}-${node.id}-${ordinal}`);
       const night = clarifyNightDecision(ctx, `${CLARIFY_ASK_KIND}-${node.id}-${ordinal}`);
-      const row = { answers, ...(by ? { answeredBy: by } : {}), ...(night ? { night } : {}) };
+      const row = { answers, ...(by ? { answeredBy: by } : {}), ...(night ? { night } : {}), ...answerSourceOf(answerPayload) };
       await writeStepQuestions(ctx.pipelineId, ctx.executionId, ordinal, {
         agentKey: node?.key, nodeId: node?.id, answers: row,
       });

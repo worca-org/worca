@@ -176,3 +176,14 @@ test('runAnswersPromptBlock: answers already on the answers port are not repeate
   assert.equal(runAnswersPromptBlock({ runAnswers: [form], priorAnswers: projected }), '');
   assert.match(runAnswersPromptBlock({ runAnswers: [form], priorAnswers: projected.slice(0, 1) }), /Form `deck`/);
 });
+
+test('collectRunAnswers: a withdrawn question is left out and does not replace a real answer', () => {
+  const withdrawn = row({ answers: [{ id: 'q1', question: 'Engine?', choice: 'Redis' }], source: 'withdrawn' });
+  assert.deepEqual(collectRunAnswers([withdrawn]), []);
+  assert.deepEqual(collectRunAnswers([row(), withdrawn]).flatMap((e) => e.answers.map((a) => a.choice)), ['Postgres']);
+});
+
+test('runAnswersPromptBlock: an answer an unattended run gave itself says that no person chose it', () => {
+  const block = runAnswersPromptBlock({ runAnswers: collectRunAnswers([row({ source: 'auto' })]) });
+  assert.match(block, /\*\*A:\*\* Postgres _\(chosen automatically, no person confirmed it\)_$/m);
+});

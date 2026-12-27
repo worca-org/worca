@@ -525,4 +525,31 @@ test('a question still open when the run reaches its end is withdrawn, and the a
   const res = await orch.run();
   assert.equal(open, null);
   assert.equal(res.status, 'done', res.error);
+  assert.deepEqual(readStepQuestions(orch.pipeline.id).map((r) => [r.nodeId, r.source]), [['n_on', 'withdrawn']]);
 });
+
+for (const auto of [true, false]) {
+  test(`Clarify answers ${auto ? 'an auto run gave itself are marked as such' : 'a person gave carry no automatic mark'} for the next step`, { timeout: 60000 }, async () => {
+    const graph = SHARE_SEQ(`wf_share_clarify_${auto}`, false);
+    graph.nodes[1] = { id: 'n_a', kind: 'agent', key: 'clarify', x: 200, y: 0, config: {} };
+    graph.nodes[2] = { ...graph.nodes[2], key: 'planner' };
+    graph.wires = [
+      { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_a', port: 'task' } },
+      { id: 'w2', from: { node: 'n_a', port: 'answers' }, to: { node: 'n_b', port: 'answers' } },
+      { id: 'w4', from: { node: 'n_task', port: 'task' }, to: { node: 'n_b', port: 'task' } },
+      { id: 'w3', from: { node: 'n_b', port: 'plan' }, to: { node: 'n_end', port: 'result' } },
+    ];
+    let block = null;
+    const orch = await orchFor(graph, {
+      tag: `share-clarify-${auto}`, auto,
+      producer: async (ctx) => { block = runAnswersPromptBlock(ctx); return { outputs: outsOf(ctx), verdict: null, summary: 'x' }; },
+    });
+    orch.on('question', (q) => {
+      if (!auto) setImmediate(() => orch.answer(q.id, { answers: q.questions.map((x) => ({ id: x.id, choice: x.options[0] })), source: 'auto' }));
+    });
+    const res = await orch.run();
+    assert.equal(res.status, 'done', res.error);
+    assert.match(block, /\*\*A:\*\* \S/);
+    assert.equal(/no person confirmed it/.test(block), auto);
+  });
+}

@@ -22,13 +22,14 @@ function markEarlierRounds(entries) {
 
 export function collectRunAnswers(rows, { nodeId, labelOf } = {}) {
   return markEarlierRounds((rows || [])
-    .filter((r) => r.nodeId !== nodeId && (r.answers?.length || r.formAnswer))
+    .filter((r) => r.nodeId !== nodeId && r.source !== 'withdrawn' && (r.answers?.length || r.formAnswer))
     .map((r) => ({
       nodeId: r.nodeId || '',
       label: labelOf?.(r) || r.agentKey || r.nodeId || 'an earlier step',
       answers: r.answers || [],
       form: r.formAnswer ? { ...r.formAnswer, title: r.ask?.title || '' } : null,
       auto: r.answeredBy === NIGHT_ACTOR || (!!r.night && typeof r.night === 'object'),
+      unattended: r.source === 'auto',
     })));
 }
 
@@ -54,7 +55,8 @@ export function renderRunAnswers(entries) {
   for (const e of entries) {
     if (e.nodeId !== group) out += `\n### ${e.label}\n\n`;
     group = e.nodeId;
-    const mark = e.auto ? ' _(chosen automatically by Away mode)_' : '';
+    const mark = e.auto ? ' _(chosen automatically by Away mode)_'
+      : e.unattended ? ' _(chosen automatically, no person confirmed it)_' : '';
     if (e.form) {
       const { form, version, values, title } = e.form;
       out += `Form \`${form}\` (version ${version})${title ? `: ${title}` : ''}${mark}${e.earlier ? EARLIER_ROUND : ''}\n\`\`\`json\n${JSON.stringify(values, null, 2)}\n\`\`\`\n`;

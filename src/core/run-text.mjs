@@ -35,6 +35,10 @@ export function clipMiddle(text, n) {
   return redactHead(s, head) + '…' + redactTail(s, n - 1 - head);
 }
 
+const ANSWER_SOURCE = Symbol('answer source');
+export const answersFrom = (source, payload) => Object.defineProperty({ ...payload }, ANSWER_SOURCE, { value: source });
+export const answerSourceOf = (payload) => (payload?.[ANSWER_SOURCE] ? { source: payload[ANSWER_SOURCE] } : {});
+
 export function autoChoice(q) {
   const opts = (q && Array.isArray(q.options) ? q.options : []).filter((o) => typeof o === 'string' && o.trim());
   if (typeof q?.recommended === 'string' && opts.includes(q.recommended)) return q.recommended;

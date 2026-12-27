@@ -171,7 +171,7 @@ export function findDisabledPluginFor(key, subdir = 'agents') {
 }
 
 import { WORKTREE_STAGE } from './setup-stages.mjs';
-import { ERR_STREAM, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload } from './run-text.mjs';
+import { ERR_STREAM, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload, answersFrom, answerSourceOf } from './run-text.mjs';
 import { reviewReasonSentence } from '../shared/reviewer-stop-words.mjs';
 import { nightDeskOf } from './night/harness-night.mjs';
 import * as harnessExec from './exec-env/harness-exec.mjs';
@@ -183,7 +183,7 @@ import * as mergeBases from './run-merge-bases.mjs';
 import * as gitSetup from './run-git-setup.mjs';
 import * as runTeardown from './run-teardown.mjs';
 export { normalizeClarifyAnswer } from './run-text.mjs';
-export { WORKTREE_STAGE, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload };
+export { WORKTREE_STAGE, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload, answersFrom, answerSourceOf };
 
 const PERSIST_FAILURE_PAUSE = 3;
 
@@ -2937,11 +2937,11 @@ export class RunHarness extends EventEmitter {
         }
         if (kind === 'form') {
           this._log('orchestrator', 'info', `auto-answering form ${id} (${form})`);
-          return { form, version, values: autoValues && typeof autoValues === 'object' ? autoValues : {} };
+          return answersFrom('auto', { form, version, values: autoValues && typeof autoValues === 'object' ? autoValues : {} });
         }
         if (kind === 'clarify' || kind === 'questions') {
           this._log('orchestrator', 'info', `auto-answering ${kind} ${id}`);
-          return { answers: (questions || []).map((q) => ({ id: q.id, choice: autoChoice(q) })) };
+          return answersFrom('auto', { answers: (questions || []).map((q) => ({ id: q.id, choice: autoChoice(q) })) });
         }
         this._log('orchestrator', 'info', `auto-answering gate ${id} -> continue`);
         return { decision: 'continue' };

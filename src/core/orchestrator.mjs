@@ -11,7 +11,7 @@ import { runsOn } from '../shared/connections.mjs';
 
 import {
   RunHarness, isPause, pauseErr, firstLine, jsonClone,
-  clipMiddle, sumStepActive, normalizeClarifyAnswer, findDisabledPluginFor,
+  clipMiddle, sumStepActive, normalizeClarifyAnswer, findDisabledPluginFor, answersFrom, answerSourceOf,
 } from './run-harness.mjs';
 import { resolveGraph, loadAgentFile, GRAPH_DEFAULT_WORKFLOW, writeGraphWorkflow, readWorkflow, readRunnableWorkflow, isReservedWorkflowId } from './workflows.mjs';
 import { loadScriptRegistry } from './script-registry.mjs';
@@ -1063,7 +1063,7 @@ export class GraphOrchestrator extends RunHarness {
     if (!pq) return false;
     this.pendingQuestion = null;
     this._log('orchestrator', 'info', `End reached; withdrawing pending ${pq.kind} "${pq.id}"`);
-    pq.resolve(pq.kind === 'gate' ? { decision: 'continue' } : pq.kind === PLAN_ASK_KIND ? { decision: 'withdrawn' } : { answers: [] });
+    pq.resolve(pq.kind === 'gate' ? { decision: 'continue' } : pq.kind === PLAN_ASK_KIND ? { decision: 'withdrawn' } : answersFrom('withdrawn', { answers: [] }));
     return true;
   }
 
@@ -1838,7 +1838,7 @@ export class GraphOrchestrator extends RunHarness {
         const formNight = this.nightDecision(`questions-${stepKey}-r${round}`);
         await writeStepQuestions(this.pipeline.id, stepKey, round, {
           agentKey: nc.key, nodeId: ctx.nodeId,
-          answers: { kind: 'form', form: formAsk.form, version: formAsk.version, values, ...(formBy ? { answeredBy: formBy } : {}), ...(formNight ? { night: formNight } : {}) },
+          answers: { kind: 'form', form: formAsk.form, version: formAsk.version, values, ...(formBy ? { answeredBy: formBy } : {}), ...(formNight ? { night: formNight } : {}), ...answerSourceOf(answered) },
         });
         await appendAudit(this.pipeline.dir, `${agentLabel}: form "${formAsk.form}" answered${byActor(formBy)} (round ${round}).`, { actor: formBy });
         await rm(qPath, { force: true }).catch(() => {});
@@ -1873,7 +1873,7 @@ export class GraphOrchestrator extends RunHarness {
       const answerBy = this.answeredBy(`questions-${stepKey}-r${round}`);
       const answerNight = this.nightDecision(`questions-${stepKey}-r${round}`);
       await writeStepQuestions(this.pipeline.id, stepKey, round, {
-        agentKey: nc.key, nodeId: ctx.nodeId, answers: { answers: enriched, ...(answerBy ? { answeredBy: answerBy } : {}), ...(answerNight ? { night: answerNight } : {}) },
+        agentKey: nc.key, nodeId: ctx.nodeId, answers: { answers: enriched, ...(answerBy ? { answeredBy: answerBy } : {}), ...(answerNight ? { night: answerNight } : {}), ...answerSourceOf(payload) },
       });
       await appendAudit(this.pipeline.dir, `${agentLabel}: ${enriched.length} answer(s) received${byActor(answerBy)} (round ${round}).`, { actor: answerBy });
       await rm(qPath, { force: true }).catch(() => {});
