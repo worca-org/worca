@@ -1,0 +1,25 @@
+diff --git a/src/core/runs/run-history.mjs b/src/core/runs/run-history.mjs
+index 3aef15874..ff32bb203 100644
+--- a/src/core/runs/run-history.mjs
++++ b/src/core/runs/run-history.mjs
+@@ -3,7 +3,7 @@ import { projectKey, projectStorePath, isNoProjectKey, noProjectWorkDir, NO_PROJ
+ import { NO_PROJECT_NAME } from '../../shared/no-project.mjs';
+ import { runOnboarded } from '../project-registry.mjs';
+ import { branchExists, diffShortstat, anyPrHost, withRefSnapshot } from '../git-info.mjs';
+-import { readPrStatusFor } from '../pr-status-read.mjs';
++import { readPrStatusFor as readPrStatus } from '../pr-status-read.mjs';
+ import { getDb, onDbClose } from '../db.mjs';
+ import { cleanOutcome } from '../run-rounds.mjs';
+ import { rollupMemberPrs, workspaceMembers, liveFeature } from '../workspace-prs.mjs';
+@@ -37,6 +37,11 @@ export function baseCheckSummaryFor(row) {
+     .sort((a, b) => (BASE_RANK[b.status] ?? 0) - (BASE_RANK[a.status] ?? 0))[0] || null;
+ }
+ 
++const readPrStatusFor = async (opts) => {
++  const res = await readPrStatus(opts);
++  return res.ok || res.unknown ? res : { ok: true, pr: null };
++};
++
+ async function workspaceMemberFacts(row, results, opts = {}) {
+   const wm = j(row.workspace_meta, null) || {};
+   const members = workspaceMembers({ projects: wm.projects, branches: wm.branches });

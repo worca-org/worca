@@ -1,0 +1,23 @@
+diff --git a/src/shared/branch-name.mjs b/src/shared/branch-name.mjs
+index a3953aa20..a155bf3b9 100644
+--- a/src/shared/branch-name.mjs
++++ b/src/shared/branch-name.mjs
+@@ -13,16 +13,10 @@ export function sanitizeBranchName(raw) {
+     .toLowerCase()
+     .replace(/[^a-z0-9/_-]+/g, '-')
+     .replace(/-{2,}/g, '-')
+-    .replace(/\/{2,}/g, '/')
+     .replace(/^[-/_.]+|[-/_.]+$/g, '');
+-  return s.slice(0, MAX_BRANCH_LEN).replace(/[-/_.]+$/, '');
++  return s.slice(0, MAX_BRANCH_LEN);
+ }
+ 
+ export function branchWithSuffix(base, suffix) {
+-  const s = sanitizeBranchName(suffix);
+-  const b = sanitizeBranchName(base);
+-  if (!s) return b;
+-  if (!b) return s;
+-  const head = b.slice(0, Math.max(MAX_BRANCH_LEN - s.length - 1, 0)).replace(/[-/_]+$/, '');
+-  return head ? `${head}-${s}` : s;
++  return sanitizeBranchName(`${base}-${suffix}`);
+ }

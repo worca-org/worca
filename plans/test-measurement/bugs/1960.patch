@@ -1,0 +1,67 @@
+diff --git a/src/shared/run-group-words.mjs b/src/shared/run-group-words.mjs
+index d497e37e8..77bf3c7f3 100644
+--- a/src/shared/run-group-words.mjs
++++ b/src/shared/run-group-words.mjs
+@@ -212,13 +212,6 @@ const allRunsWord = (n) => (n === 2 ? 'both runs' : `all ${countWord(n)} run${n
+ function stackWords(row, runs) {
+   const n = runs.length;
+   if (row.groupKind === 'user') return "Each run's work is on its own branch.";
+-  if (row.groupKind === 'sequence') {
+-    let last = 0;
+-    runs.forEach((r, i) => { if (r.canPr) last = i + 1; });
+-    if (!last) return 'No run kept a branch to ship.';
+-    const counted = runs.filter((r) => !r.skipped).length;
+-    return `The work of ${allRunsWord(counted)} is on the branch of run ${last}.`;
+-  }
+   return `The work of ${allRunsWord(n)} is on the branch of run ${n}.`;
+ }
+ 
+@@ -269,7 +262,7 @@ export function groupCard(row, ctx = {}) {
+   if (SETTLED.has(state)) {
+     if (m.prUnknown) { card.help = ''; return card; }
+     if (state === 'ready') {
+-      act('done', 'No pull request yet', stackWords(row, runs), ['ship'], { ship: CREATE_PR_LABEL });
++      act('done', 'No pull request yet', stackWords(row, runs), kind === 'sequence' ? [] : ['ship'], { ship: CREATE_PR_LABEL });
+       const why = facts.pr && facts.pr.notOpened;
+       if (kind === 'sequence' && typeof why === 'string' && why) card.action.why = `Pull request not opened: ${why}`;
+     } else if (m.landed) {
+diff --git a/ui/public/group-page.mjs b/ui/public/group-page.mjs
+index e77f5108f..2e2dab3c1 100644
+--- a/ui/public/group-page.mjs
++++ b/ui/public/group-page.mjs
+@@ -248,7 +248,7 @@ export function paintGroupPage(root, view, deps) {
+   const stopWaiting = row.stop && row.stop.waiting === 0;
+   const words = { cancel: labels['seq-cancel'], skip: labels['seq-skip'], retry: labels['seq-retry'], ...(stopWaiting ? { endHere: labels['seq-skip'] } : {}) };
+   const prs = groupPrList(row);
+-  const head = groupHead({ state: m.state, prs, stop: row.stop || null, planning: planningStop,
++  const head = groupHead({ state: m.state, prs, stop: row.stop || null, owned: row.groupKind === 'sequence', planning: planningStop,
+     words: gc.action && !(row.stop && isGrowStop(row.stop)) ? words : null });
+   const answer = deps.answerLabel ? deps.answerLabel() : '';
+   paintGroupCard(root.querySelector('.gcard'), gc, {
+diff --git a/ui/public/run-head.mjs b/ui/public/run-head.mjs
+index 216405b1a..6f8fef5b4 100644
+--- a/ui/public/run-head.mjs
++++ b/ui/public/run-head.mjs
+@@ -222,8 +222,8 @@ function workspaceHead(f) {
+     after: f.canCreatePr ? [btn('ship', CREATE_PR_LABEL, { primary: true, icon: 'pr-create' })] : [] };
+ }
+ 
+-export function groupHead({ state, prs, stop = null, planning = false, words = null }) {
+-  const ready = state === 'ready';
++export function groupHead({ state, prs, stop = null, owned = false, planning = false, words = null }) {
++  const ready = state === 'ready' && !owned;
+   const answers = !stop ? [] : stopAnswers(stop, planning, words);
+   if (!prs.length) return { ...NONE, key: 'group', cta: ready ? { state: 'create' } : null, ...(answers.length ? { after: answers } : {}) };
+   const cta = prs.length === 1
+diff --git a/ui/server/pull-requests.mjs b/ui/server/pull-requests.mjs
+index 53c37b814..1e9f6e189 100644
+--- a/ui/server/pull-requests.mjs
++++ b/ui/server/pull-requests.mjs
+@@ -46,7 +46,6 @@ function settleShipped(opened, watch, actor) {
+ }
+ async function shipChainNow(chainId, mode, { actor = null, title = null, body = '', draft = false, watch = false } = {}) {
+   if (!SHIP_MODES.includes(mode)) return { status: 400, body: { error: 'mode must be stacked or one' } };
+-  if (SEQUENCE_ID_RE.test(chainId)) return shipSequenceNow(chainId, mode, { actor, title, body, draft, watch });
+   const chain = runChains({ keepDone: 'all' }).find((c) => c.id === chainId);
+   if (!chain) return { status: 404, body: { error: 'unknown chain' } };
+   if (!chain.members.every((m) => m.state === 'done' && m.pipelineId)) return { status: 409, body: { error: 'every run in the chain must be done before it ships' } };

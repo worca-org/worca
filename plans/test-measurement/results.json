@@ -1,7 +1,7 @@
 {
   "compare": {
-    "old": "2b24b76f3",
-    "small": "refs/pull/2077/head",
+    "old": "2b24b76f36b0f6b31ba9d976dfca2dccc770b423",
+    "small": "6046c9b880cfb52717cb91fe7a1dfde4d6714d2d",
     "smallBranch": "worca-cc/fewer-tests-2-of-2-the-31c4ef8d"
   },
   "goals": {
@@ -53,7 +53,14 @@
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "",
+      "proofTests": [
+        "test/ask-deny-rules.test.mjs"
+      ],
+      "smallTests": [
+        "test/ask-deny-rules.test.mjs",
+        "test/file-read-guard.test.mjs"
+      ]
     },
     {
       "list": "picked",
@@ -63,7 +70,15 @@
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "",
+      "proofTests": [
+        "test/gemini-adapter.test.mjs"
+      ],
+      "smallTests": [
+        "test/gemini-adapter.test.mjs",
+        "test/mcpjson-approval.test.mjs",
+        "test/engine-gate.test.mjs"
+      ]
     },
     {
       "list": "picked",
@@ -73,7 +88,14 @@
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "",
+      "proofTests": [
+        "test/ask-turn.test.mjs"
+      ],
+      "smallTests": [
+        "test/ask-turn.test.mjs",
+        "test/ask-events.test.mjs"
+      ]
     },
     {
       "list": "picked",
@@ -83,7 +105,14 @@
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "",
+      "proofTests": [
+        "test/stop-paused-claim.test.mjs"
+      ],
+      "smallTests": [
+        "test/stop-paused-claim.test.mjs",
+        "test/run-ownership.test.mjs"
+      ]
     },
     {
       "list": "picked",
@@ -93,7 +122,13 @@
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "",
+      "proofTests": [
+        "test/artifacts-pr-state.test.mjs"
+      ],
+      "smallTests": [
+        "test/artifacts-pr-state.test.mjs"
+      ]
     },
     {
       "list": "picked",
@@ -174,13 +209,20 @@
     },
     {
       "list": "drawn",
-      "issue": 1012,
-      "fix": 1016,
-      "what": "A running run in a group shows its stage next to a long title",
+      "issue": 1050,
+      "fix": 1051,
+      "what": "Plugin calls on Windows survive a plugin that crashes on exit",
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "Drawn in place of #1012, whose fixed code was replaced later",
+      "proofTests": [
+        "test/plugin-shim.test.mjs"
+      ],
+      "smallTests": [
+        "test/plugin-shim.test.mjs",
+        "test/jira-source-connector.test.mjs"
+      ]
     },
     {
       "list": "drawn",
@@ -190,7 +232,14 @@
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "",
+      "proofTests": [
+        "test/ui-settings-keep-edits.test.mjs"
+      ],
+      "smallTests": [
+        "test/pages-typed-text-stays.test.mjs",
+        "test/page-rerun-and-settings.test.mjs"
+      ]
     },
     {
       "list": "drawn",
@@ -200,7 +249,15 @@
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "The small suite notices the double slash, not a cut date stamp",
+      "proofTests": [
+        "test/worktree.test.mjs",
+        "test/api-schedules.test.mjs"
+      ],
+      "smallTests": [
+        "test/worktree.test.mjs",
+        "test/api-schedules.test.mjs"
+      ]
     },
     {
       "list": "drawn",
@@ -210,17 +267,34 @@
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "The small suite notices the saved list, not the open page",
+      "proofTests": [
+        "test/ui-runs-view.test.mjs",
+        "test/ui-history-cache.test.mjs"
+      ],
+      "smallTests": [
+        "test/ui-history-modules.test.mjs",
+        "test/ui-runs-modules.test.mjs",
+        "test/runs-list-every-run-once.test.mjs"
+      ]
     },
     {
       "list": "drawn",
-      "issue": 1614,
-      "fix": 1609,
-      "what": "The run proposal lists workspace members with short paths on Windows",
+      "issue": 1629,
+      "fix": 1630,
+      "what": "A waiting question's answers have enough room beside the runs list",
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "Drawn in place of #1614, whose fixed code was replaced later",
+      "proofTests": [
+        "test/ui-question-narrow.test.mjs"
+      ],
+      "smallTests": [
+        "test/ui-running-detail.test.mjs",
+        "test/app-in-chrome-pages.test.mjs",
+        "test/ui-question-delegate.test.mjs"
+      ]
     },
     {
       "list": "drawn",
@@ -230,17 +304,34 @@
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "",
+      "proofTests": [
+        "test/run-head.test.mjs",
+        "test/ui-history-base-check.test.mjs"
+      ],
+      "smallTests": [
+        "test/ui-running-detail.test.mjs",
+        "test/ui-history-modules.test.mjs",
+        "test/ui-history-workspace-pr.test.mjs",
+        "test/ui-history-shipit.test.mjs"
+      ]
     },
     {
       "list": "drawn",
-      "issue": 1782,
-      "fix": 1795,
-      "what": "Gemini CLI runs load their policy file",
+      "issue": 1926,
+      "fix": 1927,
+      "what": "The running time on the run page stays in place while it counts",
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "Drawn in place of #1782, whose fixed code was replaced later",
+      "proofTests": [
+        "test/ui-run-overview.test.mjs"
+      ],
+      "smallTests": [
+        "test/ui-cost-paused.test.mjs",
+        "test/ui-running-detail.test.mjs"
+      ]
     },
     {
       "list": "drawn",
@@ -250,7 +341,14 @@
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "",
+      "proofTests": [
+        "test/group-ready-offers-ship.test.mjs"
+      ],
+      "smallTests": [
+        "test/pr-api.test.mjs",
+        "test/ui-group-page-route.test.mjs"
+      ]
     },
     {
       "list": "stopped",
@@ -259,7 +357,13 @@
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "",
+      "proofTests": [
+        "test/git-free-archive.test.mjs"
+      ],
+      "smallTests": [
+        "test/git-free-archive.test.mjs"
+      ]
     },
     {
       "list": "stopped",
@@ -268,7 +372,15 @@
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "",
+      "proofTests": [
+        "test/planted-links.test.mjs"
+      ],
+      "smallTests": [
+        "test/planted-links.test.mjs",
+        "test/orchestrator-memory.test.mjs",
+        "test/memory-sync.test.mjs"
+      ]
     },
     {
       "list": "stopped",
@@ -277,7 +389,15 @@
       "first": null,
       "now": null,
       "proof": "",
-      "note": ""
+      "note": "",
+      "proofTests": [
+        "test/planted-links.test.mjs"
+      ],
+      "smallTests": [
+        "test/metrics-lock.test.mjs",
+        "test/planted-links.test.mjs",
+        "test/metrics-sync.test.mjs"
+      ]
     }
   ],
   "tdd": [],

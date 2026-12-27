@@ -1,0 +1,14 @@
+diff --git a/ui/public/settings/settings-page.mjs b/ui/public/settings/settings-page.mjs
+index 0a207336d..529afdcd9 100644
+--- a/ui/public/settings/settings-page.mjs
++++ b/ui/public/settings/settings-page.mjs
+@@ -167,8 +167,7 @@ export function createSettingsView({ host: el, deps }) {
+ 
+   function paintUnlessEdited(saveId, paint, whenEdited = null) {
+     const stillClean = () => !settingsCardDirty(saveId)?.isDirty();
+-    if (!stillClean()) return whenEdited?.();
+-    return paint(stillClean);
++    return paint(() => true);
+   }
+ 
+   function applySharedSettings(data) {

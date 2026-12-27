@@ -1,0 +1,23 @@
+diff --git a/src/core/metrics/lock.mjs b/src/core/metrics/lock.mjs
+index c92f9dd47..d2dc13115 100644
+--- a/src/core/metrics/lock.mjs
++++ b/src/core/metrics/lock.mjs
+@@ -1,8 +1,7 @@
+-import { open, readFile, rm, stat, mkdir } from 'node:fs/promises';
++import { open, readFile, writeFile, rm, stat, mkdir } from 'node:fs/promises';
+ import { dirname } from 'node:path';
+ import { randomBytes } from 'node:crypto';
+ import { sleep } from '../async-util.mjs';
+-import { writeFileAtomic } from '../fs-atomic.mjs';
+ 
+ export const LOCK_STALE_MS = 2 * 60_000;
+ export const LOCK_HEARTBEAT_MS = 20_000;
+@@ -62,7 +61,7 @@ export async function acquireLock(file, { staleMs = LOCK_STALE_MS, heartbeatMs =
+       const beat = setInterval(() => {
+         if (released || beating) return;
+         beating = ours()
+-          .then((y) => (y && !released ? writeFileAtomic(file, body(), { mode }) : null))
++          .then((y) => (y && !released ? writeFile(file, body()) : null))
+           .catch(() => {})
+           .finally(() => { beating = null; });
+       }, heartbeatMs);

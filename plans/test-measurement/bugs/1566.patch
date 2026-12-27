@@ -1,0 +1,66 @@
+diff --git a/ui/public/history/history-cache.mjs b/ui/public/history/history-cache.mjs
+index e06ae0f63..c00f64934 100644
+--- a/ui/public/history/history-cache.mjs
++++ b/ui/public/history/history-cache.mjs
+@@ -59,9 +59,7 @@ export function createHistoryCache({ host: el, deps }) {
+         { v: HISTORY_CACHE_VER, ts: Date.now(), ghAvailable: !!ghAvailable, adoAvailable: !!adoAvailable, pipelines: slim }));
+     } catch {}
+   }
+-  function clearHistoryCache() {
+-    try { localStorage.removeItem(HISTORY_CACHE_KEY); } catch {}
+-  }
++  function clearHistoryCache() {}
+ 
+   function historyRowsEdited() {
+     historyAll = [...historyAll];
+diff --git a/ui/public/runs/last-run.mjs b/ui/public/runs/last-run.mjs
+index a5b19a9bf..e234a8393 100644
+--- a/ui/public/runs/last-run.mjs
++++ b/ui/public/runs/last-run.mjs
+@@ -15,32 +15,18 @@ export function createLastRun({ deps }) {
+   function forgetLastRun() {
+     try { localStorage.removeItem(RUNS_LAST_KEY); } catch {}
+   }
+-  function forgetRemovedRuns(pipelineIds) {
+-    const m = readLastRun();
+-    if (m && m.pipelineId && new Set(pipelineIds).has(m.pipelineId)) forgetLastRun();
+-  }
++  function forgetRemovedRuns() {}
+   function savedMemoryGone(m) {
+     if (!m || !m.pipelineId) return false;
+     if (m.runId && !(deps.runStore.helloSeeded && !deps.runs.has(m.runId))) return false;
+     return savedRunStanding(m.pipelineId, m.projectKey) === 'gone';
+   }
+-  function reconcileLastRun() {
+-    if (savedMemoryGone(readLastRun())) forgetLastRun();
+-    const want = deps.runsUi.restored;
+-    const here = location.hash.slice(1);
+-    if (!want || (here !== want && !here.startsWith(want + '/'))) return;
+-    const run = want.startsWith('history/') ? parseHistDetailParam(want.slice('history/'.length)) : null;
+-    if (!run || savedRunStanding(run.id, run.projectKey) !== 'gone') return;
+-    deps.runsUi.restored = '';
+-    deps.runsUi.skipRestore = true;
+-    replaceRoute('runs');
+-  }
++  function reconcileLastRun() {}
+   function rememberedRunHash() {
+     const m = readLastRun();
+     if (!m) return '';
+     if (typeof m.group === 'string' && /^group\/[^/]+$/.test(m.group)) return m.group;
+     if (m.runId && (deps.runs.has(m.runId) || !deps.runStore.helloSeeded)) return `running/${m.runId}`;
+-    if (savedMemoryGone(m)) { forgetLastRun(); return ''; }
+     if (m.pipelineId && m.projectKey) return `history/${m.projectKey}/${m.pipelineId}`;
+     forgetLastRun();
+     return '';
+diff --git a/ui/public/runs/runs-bulk.mjs b/ui/public/runs/runs-bulk.mjs
+index 60f658825..b4d95c6eb 100644
+--- a/ui/public/runs/runs-bulk.mjs
++++ b/ui/public/runs/runs-bulk.mjs
+@@ -108,7 +108,6 @@ export function createRunsBulk({ host: el, deps }) {
+       dropParkedRuns((e) => gone.has(e.pipelineId));
+       for (const id of gone) deps.toolPanel?.closeScope({ type: 'run', id });
+       forgetRemovedRuns(gone);
+-      if (deps.histDetailState && gone.has(deps.histDetailState.id)) goRunsList();
+     }
+     if (!failed || done.length) reloadRunsHistory();
+     paintRunsList();

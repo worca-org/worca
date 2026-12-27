@@ -1,0 +1,13 @@
+diff --git a/src/core/ask/events.mjs b/src/core/ask/events.mjs
+index 1093a2363..becfa9d79 100644
+--- a/src/core/ask/events.mjs
++++ b/src/core/ask/events.mjs
+@@ -82,7 +82,7 @@ const usdDiff = (total, base) => (base == null ? total : Math.round(Math.max(0,
+ const usdAdd = (a, b) => (!a ? b : !b ? a : Math.round((a + b) * 1e6) / 1e6);
+ 
+ function isSessionTotal(e) {
+-  return e?.cumulativeCost === true && typeof e.sessionId === 'string' && !!e.sessionId && e.costUsd != null && Number.isFinite(Number(e.costUsd));
++  return false;
+ }
+ 
+ export function sessionCostSeen(baseline) {

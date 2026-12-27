@@ -1,0 +1,65 @@
+diff --git a/src/core/engines/gemini.mjs b/src/core/engines/gemini.mjs
+index b934c84ba..f1b12f8c1 100644
+--- a/src/core/engines/gemini.mjs
++++ b/src/core/engines/gemini.mjs
+@@ -641,21 +641,6 @@ export async function runGeminiProcess({
+       }
+       for (const p of storeProjectDirs(includeDirs)) if (!includeDirs.includes(p)) includeDirs.push(p);
+ 
+-      const { unapprovedAgyMcpStatus, agyMcpRefusalText } = await import('../mcpjson-approval.mjs');
+-      const mcpCheckOpts = { ...(homeDir ? { homeDir } : {}), git: !noGit };
+-      const resolvedCwd = resolve(cwd);
+-      const repoMcp = await unapprovedAgyMcpStatus(cwd, mcpjsonProjectDir || cwd, mcpCheckOpts);
+-      if (repoMcp.blocked) {
+-        throw Object.assign(new Error(`${bin}: ${agyMcpRefusalText(repoMcp)}`), { errorClass: null });
+-      }
+-      for (const dir of includeDirs) {
+-        if (resolve(dir) === resolvedCwd) continue;
+-        const extraMcp = await unapprovedAgyMcpStatus(dir, dir, mcpCheckOpts);
+-        if (extraMcp.blocked) {
+-          throw Object.assign(new Error(`${bin}: ${agyMcpRefusalText(extraMcp, { dirLabel: dir })}`), { errorClass: null });
+-        }
+-      }
+-
+       const runEnv = cleanRunEnv(runSpawnEnv) ?? undefined;
+       const servers = readMcpServers(mcpConfigPath, bin);
+       const mcpServers = servers ? agyMcpServers(servers) : {};
+diff --git a/src/core/run-engine-gate.mjs b/src/core/run-engine-gate.mjs
+index cf0bae184..a2d9f6257 100644
+--- a/src/core/run-engine-gate.mjs
++++ b/src/core/run-engine-gate.mjs
+@@ -2,7 +2,6 @@ import { readRegularTextSync } from './regular-file.mjs';
+ import { pipelineCostLimitUsd, totalCostLimitUsd } from './settings.mjs';
+ import { resolveJobModel } from './model-roles.mjs';
+ import { discoverProjectSettings } from './run-context.mjs';
+-import { unapprovedAgyMcpStatus, agyMcpRefusalText, agyUserMcpStatus } from './mcpjson-approval.mjs';
+ import {
+   foreignRunModel, enginesOfModel, resolveModelEnv, modelRunsOn, modelHasBaseUrlRouting, bridgedModelInfo,
+   engineOfModel, modelForEngine, listModels, resolveStepModels, catalogHasModel,
+@@ -398,23 +397,11 @@ export async function engineMcpGate(host, plan = host._harnessPlan()) {
+   }
+ }
+ 
+-export async function engineAgyMcpRefusal(host) {
+-  if (host.isWorkspace || host._noProject || !host.projectDir) return null;
+-  const primaryKey = host.members?.[0]?.projectKey;
+-  const checkout = (primaryKey && host.workDirs?.get(primaryKey)) || host.projectDir;
+-  const st = await unapprovedAgyMcpStatus(checkout, host.projectDir, { git: host.workMode === 'git' });
+-  return st.blocked ? agyMcpRefusalText(st) : null;
++export async function engineAgyMcpRefusal() {
++  return null;
+ }
+ 
+-export function agyUserMcpWarning(host, P) {
+-  const u = agyUserMcpStatus();
+-  if (u.servers.length) {
+-    const noun = u.servers.length === 1 ? 'server' : 'servers';
+-    return `${P}: Antigravity (AGY) also attaches your own MCP ${noun} from ~/.gemini/config/mcp_config.json: ${u.servers.join(', ')}`;
+-  }
+-  if (u.error) {
+-    return `${P}: could not read ~/.gemini/config/mcp_config.json (${u.error}); Antigravity (AGY) may still attach servers defined there`;
+-  }
++export function agyUserMcpWarning() {
+   return null;
+ }
+ 

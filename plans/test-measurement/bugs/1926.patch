@@ -1,0 +1,32 @@
+diff --git a/ui/public/run-overview.mjs b/ui/public/run-overview.mjs
+index c2d12c1bf..95707c1a6 100644
+--- a/ui/public/run-overview.mjs
++++ b/ui/public/run-overview.mjs
+@@ -46,14 +46,7 @@ export function setNumeral(dd, text) {
+   dd.replaceChildren(...numeralParts(t).map((p) => {
+     const s = doc.createElement('span');
+     s.className = p.n != null ? 'rov-num-n' : 'rov-num-u';
+-    if (p.u != null) s.textContent = p.u;
+-    else s.append(...[...p.n].map((c) => {
+-      if (!/\d/.test(c)) return c;
+-      const d = doc.createElement('span');
+-      d.className = 'rov-num-d';
+-      d.textContent = c;
+-      return d;
+-    }));
++    s.textContent = p.n != null ? p.n : p.u;
+     return s;
+   }));
+ }
+diff --git a/ui/public/runs/run-overview.css b/ui/public/runs/run-overview.css
+index bb6d2c522..12c7c5477 100644
+--- a/ui/public/runs/run-overview.css
++++ b/ui/public/runs/run-overview.css
+@@ -26,7 +26,6 @@ a.rov-sub:hover{color:var(--ink);}
+ .rov-num-u:last-child{margin:0 0 0 1px;}
+ .rov-num-u:first-child{margin:0 2px 0 0;}
+ .rov-num[data-num="changes"] .rov-num-u{margin:0 0 0 6px;}
+-.rov-num[data-num="time"] .rov-num-d{display:inline-block;width:0.65em;text-align:center;}
+ .rov-line{margin-top:18px;min-width:0;}
+ .rov-lead > .rov-oldbar{margin-top:18px;}
+ 

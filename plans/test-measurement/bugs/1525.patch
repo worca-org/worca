@@ -1,0 +1,28 @@
+diff --git a/src/core/ask/deny-rules.mjs b/src/core/ask/deny-rules.mjs
+index 3a6ce2c9d..eedc40e5c 100644
+--- a/src/core/ask/deny-rules.mjs
++++ b/src/core/ask/deny-rules.mjs
+@@ -51,13 +51,9 @@ export const REQUIREMENTS_READ_DENY_RULES = Object.freeze([
+ 
+ const READ_RULE = /^Read\((.+)\)$/;
+ export const toPosix = (p) => String(p).replace(/\\/g, '/');
+-const rooted = (p) => {
+-  const s = toPosix(p).replace(/^\/\/[?.]\/UNC\//i, '//').replace(/^\/\/[?.]\/(?=[A-Za-z]:\/)/, '');
+-  return /^[A-Za-z]:\//.test(s) ? `/${s}` : s;
+-};
+ 
+ export function askDenyGlobs({ rules = ASK_DENY_RULES, home = homedir() } = {}) {
+-  const base = rooted(home).replace(/\/+$/, '');
++  const base = toPosix(home).replace(/\/+$/, '');
+   const out = [];
+   for (const rule of rules) {
+     const m = READ_RULE.exec(rule);
+@@ -144,7 +140,7 @@ function compiled(rules, home) {
+ }
+ 
+ export function askPathDenied(absPath, { rules = ASK_DENY_RULES, home = homedir() } = {}) {
+-  const p = rooted(absPath);
++  const p = toPosix(absPath);
+   for (const { rule, re } of compiled(rules, home)) if (re.test(p)) return rule;
+   return null;
+ }

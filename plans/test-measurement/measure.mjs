@@ -1,13 +1,17 @@
 #!/usr/bin/env node
-// Usage: node measure.mjs          measures everything, replays the saved bugs, writes the report
-//        node measure.mjs report   only writes the report again
-// Reads git and GitHub. Writes results.json and report.html beside this file, nothing else.
+// Usage: node measure.mjs          times both suites on this machine and puts the saved bugs back, for everyone
+//        node measure.mjs --try    the same with a few test files, about a minute, nothing saved
+//        node measure.mjs report   writes the report again, with every file in machines/
+//        node measure.mjs shared   reads the CI times from GitHub and puts the saved bugs back, needs gh
+// Writes only beside this file.
 import { execFile, execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpus, hostname, totalmem } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chartCss, pairGraph, replayGraph, stateOf } from './charts.mjs';
-import { replayAll } from './replay.mjs';
+import { replayAll, runTests, withCopies } from './copies.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = 'worca-org/worca';
@@ -106,6 +110,28 @@ function tddVerdict({ tdd, goals }) {
   return ['ok', 'TDD can be optional'];
 }
 
+// One pair of bars per machine, then the tests that do not end the same way everywhere.
+function machinesSection() {
+  const all = existsSync(MACHINES) ? readdirSync(MACHINES).filter((f) => f.endsWith('.json')).sort().map((f) => JSON.parse(readFileSync(join(MACHINES, f), 'utf8'))) : [];
+  const list = all.filter((m) => m.old === results.compare.old && m.small === results.compare.small);
+  if (!list.length) return '<p>No results yet. Everyone who runs the command adds one machine here.</p>';
+  const of = (m, suite) => m.runs.filter((r) => r.suite === suite);
+  const mean = (runs, key) => (runs.length ? round(runs.reduce((n, r) => n + r[key], 0) / runs.length) : null);
+  const label = (m, i) => `${i + 1}. ${m.system}, ${m.cores} cores<small>${esc(m.cpu)}, ${m.memoryGb} GB, Node ${esc(m.node.slice(1))}</small>`;
+  const bars = (key) => pairGraph(list.map((m, i) => ({ name: label(m, i), unit: ' min', a: mean(of(m, 'before'), key), b: mean(of(m, 'after'), key) })), ['Before', 'After']);
+  const rows = ['before', 'after'].map((suite) => {
+    const runs = list.flatMap((m, i) => of(m, suite).map((r) => ({ ...r, at: i + 1 })));
+    const names = [...new Set(runs.flatMap((r) => r.red))]; const always = names.filter((n) => runs.every((r) => r.red.includes(n)));
+    return { suite, runs: runs.length, green: runs.filter((r) => !r.red.length).length, always, mixed: names.filter((n) => !always.includes(n)).map((n) => ({ n, at: [...new Set(runs.filter((r) => r.red.includes(n)).map((r) => r.at))] })) };
+  });
+  const title = { before: 'Before', after: 'After' };
+  const caught = list.map((m, i) => { const bugs = Object.entries(m.bugs); const missed = bugs.filter(([, s]) => s.result === 'missed').map(([n]) => `#${n}`); return [`${i + 1}. ${m.system}`, `${bugs.length - missed.length} of ${bugs.length}`, missed.join(', ') || 'none']; });
+  const mixed = rows.flatMap((r) => r.mixed.map((x) => [title[r.suite], esc(x.n), x.at.join(', ')]));
+  return `<h3>Time to run all tests</h3>${bars('minutes')}<h3>Computer time</h3><p class="soft">All cores added up, with everything else the machine did meanwhile.</p>${bars('computerMinutes')}
+<h3>Same result everywhere?</h3>${table(['', 'Runs', 'All green', 'Tests red in every run', 'Tests red in some runs'], rows.map((r) => [title[r.suite], r.runs, r.green, r.always.length, r.mixed.length]))}
+${table(['Machine', 'Bugs caught by the small suite', 'Missed'], caught)}${mixed.length ? `<details><summary>Tests that do not end the same way everywhere</summary>${table(['Suite', 'Test', 'Red on machine'], mixed)}</details>` : ''}`;
+}
+
 function report() {
   check();
   const { before, after, replay, tdd, nightly, goals } = results;
@@ -124,8 +150,9 @@ body{font:16px/1.5 system-ui,sans-serif;color:var(--fg);background:var(--bg);max
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th{text-align:left;font-weight:600;color:var(--soft);font-size:14px}th,td{padding:8px 16px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}a{color:inherit}.ok{color:var(--ok)}.bad{color:var(--bad)}.wait{color:var(--wait)}.none{color:var(--soft)}summary{cursor:pointer;margin:20px 0 8px}@media(max-width:560px){.answers div{grid-template-columns:1fr;gap:2px}}${chartCss}</style>
 <h1>Tests and TDD: before and after</h1><p class="soft">Made ${new Date().toISOString().slice(0, 10)}. The change is not merged: "after" is measured on its branch.</p>
 <div class="answers"><div><span>Remove the old tests?</span><b class="${suite[0]}">${suite[1]}</b></div><div><span>Make TDD optional?</span><b class="${method[0]}">${method[1]}</b></div></div>
-<h2>What do we save?</h2><p>Before is the full suite on dev. After is the small suite. Shorter is better.</p>${pairGraph(cost, ['Before', 'After'])}
+<h2>What do we save in CI?</h2><p>Before is the full suite on dev. After is the small suite. Shorter is better.</p>${pairGraph(cost, ['Before', 'After'])}
 <p class="soft">CI times are medians: before from ${before?.ci?.timedRuns ?? 0} green runs, after from ${after?.ci?.timedRuns ?? 0}. Commits ${esc(before?.size?.sha)} and ${esc(after?.size?.sha)}.</p>
+<h2>Is it the same on every machine?</h2>${machinesSection()}
 <h2>What do we lose?</h2><p>We break the product again in ways that already happened once. Caught means that the small suite goes red.</p>${replayGraph(replay, LISTS)}
 <details><summary>What each number stands for</summary>${table(['What must keep working', 'First time', 'Now', 'Note'], replay.map(row))}</details>
 <h2>Does TDD help?</h2>${tdd.length ? `<p>The same tasks, with and without mandatory TDD. Averages per run.</p>${pairGraph(runs, ['With', 'Without'])}` : '<p>No runs yet. The graph will compare the same tasks with and without mandatory TDD: checks passed, findings, tests left behind, cost and time.</p>'}
@@ -134,18 +161,51 @@ body{font:16px/1.5 system-ui,sans-serif;color:var(--fg);background:var(--bg);max
   console.log([`Remove the old tests? ${suite[1]}`, `Make TDD optional? ${method[1]}`, '', ...cost.map((r) => `- ${r.name}: ${r.a} → ${r.b}${r.unit}`)].join('\n'));
 }
 
-async function all() {
+const SYSTEMS = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' };
+const MACHINES = join(HERE, 'machines');
+
+// Everyone measures the same two commits, whatever their own checkout holds.
+function commits() {
+  const { old, small } = results.compare;
+  git('fetch', '-q', '--no-tags', '--no-write-fetch-head', `https://github.com/${REPO}.git`, old, small);
+  return { repo: git('rev-parse', '--show-toplevel').trim(), oldSha: old, smallSha: small };
+}
+
+async function machine(trial) {
+  const cpu = cpus(); const system = SYSTEMS[process.platform] ?? process.platform;
+  const info = { system, cpu: cpu[0].model.trim(), cores: cpu.length, memoryGb: Math.round(totalmem() / 2 ** 30), node: process.version, date: new Date().toISOString().slice(0, 10), old: results.compare.old, small: results.compare.small, runs: [], bugs: {} };
+  console.log(trial ? 'A trial with a few test files.' : 'This takes a while and uses the whole machine. Close heavy apps and plug in a laptop.');
+  const file = join(MACHINES, `${system.toLowerCase()}-${createHash('sha256').update(hostname()).digest('hex').slice(0, 6)}.json`);
+  const keep = () => { if (trial) return; mkdirSync(MACHINES, { recursive: true }); writeFileSync(file, `${JSON.stringify(info, null, 2)}\n`); };
+  await withCopies(commits(), async ({ old, small, home }) => {
+    for (const [suite, dir, files] of [['after', small, ['test/ask-schedules.test.mjs']], ['before', old, ['test/ask-schedule-card.test.mjs']], ['after', small, ['test/ask-schedules.test.mjs']]]) {
+      const name = suite === 'before' ? 'Old suite' : 'Small suite';
+      console.log(`${name}…`);
+      const r = await runTests(dir, home, trial ? files : [], (n) => console.log(`  ${n} min`));
+      info.runs.push({ suite, ...r, minutes: round(r.minutes), computerMinutes: round(r.computerMinutes) });
+      console.log(`${name}: ${round(r.minutes)} min, ${r.tests} tests, ${r.skipped} skipped here, ${r.red.length} red`);
+      keep();
+    }
+    console.log('Putting the saved bugs back…');
+    const replay = results.replay.map((b) => ({ ...b, first: null, now: null })).filter((b) => !trial || b.issue === 1567);
+    const wholeSuite = trial ? null : [...new Set(info.runs.filter((r) => r.suite === 'after').flatMap((r) => r.red))];
+    await replayAll({ replay, wholeSuite, patches: join(HERE, 'bugs') }, { old, small, home });
+    info.bugs = Object.fromEntries(replay.filter((b) => b.now).map((b) => [b.issue ?? b.pr, { result: b.now, by: b.caughtBy }]));
+    keep();
+  });
+  if (trial) { console.log('The trial works. Nothing was saved.'); return; }
+  report();
+  console.log(`\nYour result, please send this file: ${file}\nReport: ${join(HERE, 'report.html')}`);
+}
+
+async function shared() {
   check();
-  const { compare } = results;
-  const fetched = (ref) => { git('fetch', '-q', '--no-tags', '--no-write-fetch-head', `https://github.com/${REPO}.git`, ref); return git('ls-remote', `https://github.com/${REPO}.git`, ref).split('\t')[0]; };
-  fetched('refs/heads/dev');
-  const small = fetched(compare.small);
-  if (!small) throw new Error(`${compare.small} is not on GitHub`);
+  const { compare } = results; const at = commits();
   console.log('Counting tests and reading CI…');
   const [beforeCi, afterCi] = await Promise.all([ci({ skip: compare.smallBranch, runs: 300 }), ci({ branch: compare.smallBranch, runs: 300 })]);
   results.before = { size: size(compare.old), ci: beforeCi };
-  results.after = { size: size(small), ci: afterCi };
-  replayAll({ replay: results.replay, repo: git('rev-parse', '--show-toplevel').trim(), oldSha: compare.old, smallSha: small, patches: join(HERE, 'bugs') });
+  results.after = { size: size(compare.small), ci: afterCi };
+  await withCopies(at, (copies) => replayAll({ replay: results.replay, patches: join(HERE, 'bugs') }, copies));
   save();
   report();
   console.log(`\nReport: ${join(HERE, 'report.html')}`);
@@ -153,5 +213,6 @@ async function all() {
 
 const [command] = process.argv.slice(2);
 if (command === 'report') report();
-else if (!command) await all();
-else { console.error('Use: node measure.mjs [report]'); process.exit(1); }
+else if (command === 'shared') await shared();
+else if (!command || command === '--try') await machine(Boolean(command));
+else { console.error('Use: node measure.mjs [--try | report | shared]'); process.exit(1); }

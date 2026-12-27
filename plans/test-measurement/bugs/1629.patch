@@ -1,0 +1,31 @@
+diff --git a/ui/public/runs/run-detail.css b/ui/public/runs/run-detail.css
+index 2499b2489..71635ad7f 100644
+--- a/ui/public/runs/run-detail.css
++++ b/ui/public/runs/run-detail.css
+@@ -30,12 +30,7 @@
+ :is(.rd-questions,.chat-rc-q) .qblock:has(.qopt.sel:not([data-preset]),.qfree.has) .qtext::after{content:'Answered';grid-area:1 / 1;justify-self:start;
+   align-self:center;margin-left:24px;padding:3px 10px;border-radius:var(--r-sm);background:var(--green-bg);color:var(--green-ink);
+   font-size:var(--fs-meta);font-weight:600;line-height:1.4;letter-spacing:0;}
+-:is(.rd-questions,.chat-rc-q) .qopts{grid-column:2;gap:0;margin:0;padding-left:0;container:qopts / inline-size;}
+-@container qopts (max-width:400px){
+-  :is(.rd-questions,.chat-rc-q) .qopt:has(> .qrec){flex-wrap:wrap;row-gap:4px;}
+-  :is(.rd-questions,.chat-rc-q) .qopt:has(> .qrec) > .qopt-txt{flex:1 1 calc(100% - 28px);}
+-  :is(.rd-questions,.chat-rc-q) .qopt > .qrec{margin-left:28px;}
+-}
++:is(.rd-questions,.chat-rc-q) .qopts{grid-column:2;gap:0;margin:0;padding-left:0;}
+ :is(.rd-questions,.chat-rc-q,.plan-decisions) .qopt{font-size:var(--fs-body);line-height:1.5;}
+ :is(.rd-questions,.chat-rc-q) .qblock > .qfree{grid-column:2;margin-left:0;margin-top:8px;width:100%;min-height:32px;padding:6px 12px;
+   border:1px solid var(--line-2);border-radius:var(--r-sm);font-size:var(--fs-body);line-height:1.5;background:var(--field);}
+diff --git a/ui/public/runs/run-page-gate.css b/ui/public/runs/run-page-gate.css
+index d1f95ece1..646a74d4d 100644
+--- a/ui/public/runs/run-page-gate.css
++++ b/ui/public/runs/run-page-gate.css
+@@ -22,7 +22,7 @@
+ :is(.rd-questions,.chat-rc-q) .issue-loc{margin-top:0;font-size:12px;color:var(--ink-2);}
+ :is(.rd-questions,.chat-rc-q) .qpanel[data-kind="recovery"] > .issue-detail{margin:0;padding:16px 18px;background:var(--field);
+   border:1px solid var(--line);border-radius:var(--r-sm);font:var(--fs-body)/var(--lh-body) var(--mono);color:var(--ink);white-space:pre-wrap;}
+-@container rd (max-width:959.98px){
++@media (max-width:1080px){
+   .rd-questions .qblock,.rd-questions .qpanel:is([data-kind="gate"],[data-kind="recovery"]){grid-template-columns:minmax(0,1fr);grid-template-rows:none;}
+   .rd-questions .qpanel:is([data-kind="gate"],[data-kind="recovery"]){row-gap:20px;}
+   .rd-questions .qtext{grid-row:auto;margin-bottom:6px;}

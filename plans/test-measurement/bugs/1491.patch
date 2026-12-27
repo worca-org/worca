@@ -1,0 +1,13 @@
+diff --git a/src/core/runs/run-ownership.mjs b/src/core/runs/run-ownership.mjs
+index 8b96146f1..f0187080b 100644
+--- a/src/core/runs/run-ownership.mjs
++++ b/src/core/runs/run-ownership.mjs
+@@ -56,7 +56,7 @@ export function claimForResume(pipelineId, { pid = process.pid, host = hostname(
+   const ts = new Date(now).toISOString();
+   const r = getDb().prepare(`
+     UPDATE pipelines SET status = 'running', owner_pid = ?, owner_host = ?, heartbeat_at = ?, updated_at = ?
+-    WHERE id = ? AND status IN (${sqlStatuses(PARKED)}) AND archived_at IS NULL
++    WHERE id = ? AND status NOT IN ('stopped', 'done', 'error') AND archived_at IS NULL
+   `).run(pid, host, ts, ts, pipelineId);
+   return r.changes === 1 || !getDb().prepare('SELECT 1 FROM pipelines WHERE id = ?').get(pipelineId);
+ }

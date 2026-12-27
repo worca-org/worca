@@ -2,17 +2,41 @@
 
 We decide two things separately: can most of the old tests go, and can TDD be optional for agents. Each has its own measurement and its own answer.
 
-## Run it
+## Run it on your machine
+
+You need git, Node 22.19 or newer, npm, about 3 GB of free disk space, and Chrome for one of the bugs. No sign-in.
 
 ```bash
-node plans/test-measurement/measure.mjs
+git clone -b docs/test-measurement https://github.com/worca-org/worca.git worca-measure
 ```
 
-One command counts the tests, reads the CI times, puts every saved bug back, and writes `report.html` with the before and after graphs. You need git, Node, npm and a signed-in `gh`. It works on macOS, Linux and Windows.
+```bash
+node worca-measure/plans/test-measurement/measure.mjs --try
+```
 
-It is safe to run. The bugs exist only in temporary copies, which are removed at the end. It does not change your checkout, your Worca settings, any branch or anything on GitHub. It writes only `results.json` and `report.html`.
+The trial takes about a minute and saves nothing. If it works, start the real run:
 
-The TDD runs are not part of it, because they start real agents and cost money.
+```bash
+node worca-measure/plans/test-measurement/measure.mjs
+```
+
+The real run times the small suite, the old suite and the small suite again, then puts the saved bugs back. It uses the whole machine, and the old suite can take from 20 minutes to well over an hour. Close heavy apps and plug in a laptop.
+
+When it ends, it names one file in `machines/`. Send that file back. It holds the system, processor, memory, Node version, times and test names, and no user or computer name. Then delete the `worca-measure` folder.
+
+It is safe to run. The tests and the bugs exist only in temporary copies with their own home folder and without your keys. It does not change your other checkouts, your Worca settings or anything on GitHub. Ctrl-C stops the tests and cleans up.
+
+## Put the results together
+
+Put everyone's files in `machines/`, then:
+
+```bash
+node plans/test-measurement/measure.mjs report
+```
+
+`report.html` shows the old and the small suite side by side for every machine, which tests end differently, and which bugs each machine caught.
+
+`measure.mjs shared` reads the CI times from GitHub again and puts the bugs back for the main result. It needs a signed-in `gh`, and one person runs it.
 
 ## Baseline, 27 December 2026
 
@@ -32,14 +56,14 @@ We put 23 past problems back into today's code and see whether the small suite g
 - **10 drawn by a fixed rule:** every fifth of the 51 other closed bugs with a merged product fix and a test, by issue number. Nobody chose them, so they balance the first list.
 - **3 that CI stopped before merge.** The closed bugs all got past the old suite once; these did not.
 
-The full list is in `results.json`.
+If a drawn bug cannot be put back because its code was replaced later, the next one on the list takes its place. The full list is in `results.json`.
 
 ### Add a bug
 
 1. Put the bug back by hand on `dev` before the cut, with the smallest change you can. Old fixes no longer revert cleanly.
 2. Save the change: `git diff > plans/test-measurement/bugs/<number>.patch`.
 3. In `results.json`, list the old test that must go red in `proofTests`, and the closest tests of the small suite in `smallTests`.
-4. Run the command. It checks that the tests are green without the bug, that the old test goes red with it, and that the small suite goes red too. If the closest tests stay green, it runs the whole small suite before it counts a miss.
+4. Run `measure.mjs shared`. It checks that the tests are green without the bug, that the old test goes red with it, and that the small suite goes red too. If the closest tests stay green, it runs `npm run check` and the whole small suite before it counts a miss.
 5. Read the red test it names. It must fail because of the bug.
 
 For each miss, add one test for that behaviour and run again, or set `now` to `accepted` and say why in `note`. `first` keeps the first result, so a repaired miss still shows.
@@ -87,6 +111,6 @@ What the numbers can and cannot say:
 
 1. Agree on the bug list and the limits.
 2. Split worca-org/worca#2077: the test rules in one pull request, the test cut in another. The code that keeps temporary tests out of commits goes with the rules.
-3. Save the other 22 bugs as patches and run the command.
+3. Everyone runs the command and sends the file back.
 4. Run the TDD tasks. This does not wait for step 3.
 5. Switch to the small suite, start the four weeks, then decide on the old tests.

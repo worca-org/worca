@@ -1,0 +1,26 @@
+diff --git a/src/core/run-memory.mjs b/src/core/run-memory.mjs
+index eefffc368..595338eb3 100644
+--- a/src/core/run-memory.mjs
++++ b/src/core/run-memory.mjs
+@@ -1,11 +1,11 @@
+ import { join, relative, resolve, sep, dirname, basename } from 'node:path';
+ import { existsSync } from 'node:fs';
++import { readFile } from 'node:fs/promises';
+ import { isTestPipeline } from './runs/run-rows.mjs';
+ import { appendAudit } from './runs/run-record.mjs';
+ import { writeFileAtomic } from './fs-atomic.mjs';
+ import { isWithin, ownSpellingsOf } from './fs-scope.mjs';
+ import { mountFolder } from './mount-folder.mjs';
+-import { readRegularText } from './regular-file.mjs';
+ import { readFolderManifest, manifestHas } from './folder-copy.mjs';
+ import { memoryCaps } from './settings.mjs';
+ import {
+@@ -52,7 +52,7 @@ export function memoryLedgerPath(host) { return join(host.pipeline.dir, 'memory.
+ // any folder and write into another project's notes.
+ export async function checkedMemoryLedger(host, { cwd, mount, dirs }) {
+   let ledger;
+-  try { ledger = JSON.parse(await readRegularText(host._memoryLedgerPath())); } catch { return null; }
++  try { ledger = JSON.parse(await readFile(host._memoryLedgerPath(), 'utf8')); } catch { return null; }
+   if (!isObj(ledger) || !isObj(ledger.baseline) || !Array.isArray(ledger.dirs)) return null;
+   const named = new Set(ledger.dirs.filter((d) => typeof d?.rel === 'string').map((d) => d.rel));
+   const kept = dirs.filter((d) => named.has(d.rel));

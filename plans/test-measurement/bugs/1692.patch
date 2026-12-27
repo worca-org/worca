@@ -1,0 +1,89 @@
+diff --git a/ui/public/run-head.mjs b/ui/public/run-head.mjs
+index 216405b1a..7e55b8c7f 100644
+--- a/ui/public/run-head.mjs
++++ b/ui/public/run-head.mjs
+@@ -111,7 +111,7 @@ export function tryStep(f) {
+ }
+ 
+ export function headModel(f) {
+-  return withBranchActs(runHead(f), f);
++  return runHead(f);
+ }
+ 
+ const BAR_AFTER = new Set(['ship', 'report']);
+@@ -316,12 +316,10 @@ export function routeGroupOf(home, { sourceBranch = '', histOf = () => null } =
+ }
+ 
+ function publishedWords(f) {
+-  const p = f.published;
+-  if (!p) return [];
+-  return txt(p.state === 'unpublished' ? 'not published' : `published to ${p.remote || 'origin'}`);
++  return [];
+ }
+ function baseLines(f) {
+-  const b = f.baseLine;
++  const b = null;
+   if (!b) return [];
+   return [...(b.label ? [{ kind: 'check', text: b.label, tone: b.tone, line: true, ...(b.when ? { title: b.when } : {}) }] : []),
+     ...(b.msg ? [{ kind: 'text', text: b.msg.text, line: true, ...(b.msg.err ? { tone: 'bad' } : {}) }] : []),
+@@ -601,7 +599,7 @@ export function renderRoute(host, model, h = {}) {
+ 
+ export function placeHeadActs(host, h = {}) {
+   const acts = h.acts;
+-  if (!acts) return;
++  if (!acts || acts) return;
+   const at = host.hidden || acts.hidden ? null
+     : host.querySelector('.rd-route-row[aria-current="step"]') || host.querySelector('.rd-route-fold');
+   for (const n of host.querySelectorAll('.has-acts')) if (n !== at) n.classList.remove('has-acts');
+diff --git a/ui/public/run-page/shared-head.mjs b/ui/public/run-page/shared-head.mjs
+index 506980b76..45d6ccceb 100644
+--- a/ui/public/run-page/shared-head.mjs
++++ b/ui/public/run-page/shared-head.mjs
+@@ -210,7 +210,7 @@ export function createSharedHead({ deps }) {
+       folder: bar ? { state: bar.state, total: changesCounts(changes).total, dir: record.projectDir || '' } : null,
+       canTry: hdCanTry(record, st, held.retained, held.provisional),
+       tryIt: tryFactsOf(rec),
+-      published: screen._headPublish || null, baseLine: baseLineOf(record, data),
++      published: null, baseLine: null,
+       nothingChanged: st.nothingChanged === true,
+       branchGone: !!(st.branch && typeof st.branch === 'object' && st.branch.branchDeleted),
+     });
+diff --git a/ui/public/runs/running-detail-bar.css b/ui/public/runs/running-detail-bar.css
+index 2c7c98534..4fe62fdbf 100644
+--- a/ui/public/runs/running-detail-bar.css
++++ b/ui/public/runs/running-detail-bar.css
+@@ -125,8 +125,6 @@
+ .rd-sheet-head.is-bare + .rd-route{border-top:0;padding-top:0;}
+ .rd-route-second > .rd-route-check.is-line{display:flex;margin-top:6px;font-weight:500;}
+ .rd-route-second > .rd-route-file.is-line{margin-left:14px;font-size:12px;overflow-wrap:anywhere;}
+-.rd-sheet-main:has(> .rd-route:not([hidden])) > :is(.hd-published,.hd-base-check)[data-scope="run"]{display:none;}
+-.hd-publish[data-scope="run"],.hd-base-check[data-scope="run"] .btn{display:none;}
+ .rd-fact-tx.is-merged{color:var(--violet-ink);}
+ .rd-fact-link{color:var(--blue-ink-strong);font-weight:500;text-decoration:none;}
+ .rd-fact-link:hover{text-decoration:underline;}
+diff --git a/ui/public/runs/runs.html b/ui/public/runs/runs.html
+index e99483c59..73215b548 100644
+--- a/ui/public/runs/runs.html
++++ b/ui/public/runs/runs.html
+@@ -275,10 +275,6 @@
+                           <span class="rd-pr-feed" hidden></span>
+                         </div>
+                         <div class="rd-route" hidden></div>
+-                        <p class="hd-published hint mono" hidden data-min-level="advanced" data-needs-git></p>
+-                        <div class="hd-base-check" data-needs-git hidden>
+-                          <ul class="hd-base-members"></ul>
+-                        </div>
+                         <div class="rd-result hd-result"></div>
+                       </div>
+                     </section>
+@@ -304,6 +300,10 @@
+                   <button type="button" class="btn btn-primary hd-push" hidden data-min-level="advanced" data-needs-git></button>
+                 </div>
+                 <div class="run-state-line" aria-live="off"></div>
++                <p class="hd-published hint mono" hidden data-min-level="advanced" data-needs-git></p>
++                <div class="hd-base-check" data-needs-git hidden>
++                  <ul class="hd-base-members"></ul>
++                </div>
+                 <div class="tag-line" hidden></div>
+                 <ul class="hd-pr-repos" hidden data-min-level="advanced" data-needs-git aria-label="Pull requests per repository"></ul>
+                 <div class="hd-row2">
