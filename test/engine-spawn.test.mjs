@@ -430,3 +430,14 @@ test('a scrubbed child env still gives the WORCA_CLAUDE_BIN finding for a missin
     );
   });
 });
+
+test('a start error in a remote or sandbox environment gives no CLI finding', async () => {
+  const enoent = () => Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT' });
+  const execEnv = { remote: true, spawn() { throw enoent(); } };
+  await assert.rejects(
+    superviseSpawn(base({ file: 'claude', args: [], cli: CLAUDE_CLI, execEnv, spawnError: startFailure })),
+    (err) => err.errorClass === null && err.cliFinding === undefined,
+  );
+  assert.equal(startFailure(enoent(), 'x', { remote: true }).cliFinding, undefined);
+  assert.equal(startFailure(enoent(), 'x', { env: {} }).errorClass, 'cli');
+});

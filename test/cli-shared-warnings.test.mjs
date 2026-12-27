@@ -9,6 +9,18 @@ import { warnCliProblems, attachAndDrive } from '../src/cli/shared.mjs';
 
 const missing = [{ engine: 'claude', finding: { engine: 'claude', state: 'missing', reason: 'not-found' } }];
 
+test('an outside WORCA_ALLOWED_HOSTS prints no terminal warning, with the default apply', async () => {
+  const saved = process.env.WORCA_ALLOWED_HOSTS;
+  process.env.WORCA_ALLOWED_HOSTS = 'worca.example.com';
+  const lines = [];
+  let checked = 0;
+  try { await warnCliProblems({ write: (s) => lines.push(s), check: async () => { checked++; return missing; } }); } finally {
+    if (saved === undefined) delete process.env.WORCA_ALLOWED_HOSTS; else process.env.WORCA_ALLOWED_HOSTS = saved;
+  }
+  assert.equal(checked, 0);
+  assert.deepEqual(lines, []);
+});
+
 test('warnCliProblems writes worca: warning: lines, mock or apply false write nothing, and one set per process', async () => {
   const lines = [];
   const opts = { write: (s) => lines.push(s), apply: () => true, check: async () => missing };

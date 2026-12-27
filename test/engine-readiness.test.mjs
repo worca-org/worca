@@ -185,7 +185,7 @@ test('no engine row carries a configured path, first call or cached, for every p
   resetEngineReadiness();
 });
 
-test('enginesInUse is read once per call, and not at all when no row has a finding', async () => {
+test('enginesInUse is read once per call', async () => {
   const finding = { engine: 'x', state: 'missing', reason: 'not-found' };
   const idle = Object.fromEntries(['claude', 'codex', 'copilot', 'cursor', 'gemini', 'goose', 'opencode', 'qwen'].map((n) => [n, async () => ({})]));
   let reads = 0;
@@ -193,13 +193,13 @@ test('enginesInUse is read once per call, and not at all when no row has a findi
   resetEngineReadiness();
   const rows = await engineReadiness({ preflights: idle, force: true, mock: false, backends: () => [], usedEngines,
     cliCheck: async (name) => (name === 'codex' || name === 'copilot' ? { ...finding, engine: name } : null) });
-  assert.equal(rows.filter((r) => r.finding).length, 2);
+  assert.equal(rows.filter((r) => r.finding).length, 1, 'copilot is not in use: no start test');
   assert.equal(reads, 1);
-  assert.deepEqual(rows.filter((r) => r.finding).map((r) => r.inUse), [true, false]);
+  assert.deepEqual(rows.filter((r) => r.finding).map((r) => r.inUse), [true]);
   reads = 0;
   resetEngineReadiness();
   await engineReadiness({ preflights: idle, force: true, mock: false, backends: () => [], usedEngines, cliCheck: async () => null });
-  assert.equal(reads, 0);
+  assert.equal(reads, 1, 'read once to choose which CLIs get the start test');
   resetEngineReadiness();
 });
 
@@ -212,14 +212,80 @@ test('a CLI installed after a finding is ready once both caches pass 60 s', asyn
   try {
     setCliFinding('codex', undefined);
     resetEngineReadiness();
-    const before = (await engineReadiness({ preflights: idle, now: t0, mock: false, cliCheck, env, backends: () => [] })).find((e) => e.name === 'codex');
+    const before = (await engineReadiness({ preflights: idle, now: t0, mock: false, cliCheck, env, backends: () => [], usedEngines: () => ['codex'] })).find((e) => e.name === 'codex');
     assert.equal(before.ready, false);
     writeFileSync(join(dir, 'codex'), '#!/bin/sh\necho "codex 1.0"\n', { mode: 0o755 });
-    const after = (await engineReadiness({ preflights: idle, now: t0 + 60_000, mock: false, cliCheck, env, backends: () => [] })).find((e) => e.name === 'codex');
+    const after = (await engineReadiness({ preflights: idle, now: t0 + 60_000, mock: false, cliCheck, env, backends: () => [], usedEngines: () => ['codex'] })).find((e) => e.name === 'codex');
     assert.equal(after.ready, true);
   } finally {
     setCliFinding('codex', undefined);
     resetEngineReadiness();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+const IDLE_ALL = () => Object.fromEntries(['claude', 'codex', 'copilot', 'cursor', 'gemini', 'goose', 'opencode', 'qwen'].map((n) => [n, async () => ({})]));
+const wait = (ms, v) => () => new Promise((r) => setTimeout(() => r(v), ms));
+const rig = (over = {}) => ({ mock: false, backends: () => [], env: {}, preflights: IDLE_ALL(), ...over });
+
+test('only the CLIs in use get the start test; the others get the preflight only', async () => {
+  resetEngineReadiness();
+  const seen = [];
+  const rows = await engineReadiness(rig({ force: true, usedEngines: () => ['claude'], cliCheck: async (n) => { seen.push(n); return null; },
+    preflights: { ...IDLE_ALL(), codex: async () => ({ refusal: 'codex is not signed in', cause: 'signin' }) } }));
+  assert.deepEqual(seen, ['claude']);
+  assert.equal(rows.find((r) => r.name === 'codex').reason, 'codex is not signed in');
+  resetEngineReadiness();
+});
+
+test('without force, an earlier answer is used while the boot check still runs', async () => {
+  const dir = tmpDir('worca-cc-readiness-boot-');
+  const bin = join(dir, 'slow-claude');
+  writeFileSync(bin, '#!/bin/sh\nsleep 2\n', { mode: 0o755 });
+  const env = { PATH: `${dir}:/usr/bin:/bin`, HOME: dir, WORCA_CLAUDE_BIN: bin };
+  const finding = { engine: 'claude', state: 'cli', reason: 'other' };
+  const { startBootCheck } = await import('../src/core/cli-check.mjs');
+  resetEngineReadiness();
+  setCliFinding('claude', finding);
+  const boot = startBootCheck(env);
+  try {
+    const t = Date.now();
+    const rows = await engineReadiness(rig({ now: Date.now() + 10 * 60_000, env, usedEngines: () => ['claude'], cliCheck: (n, o) => checkCli(n, { ...o, env }) }));
+    assert.ok(Date.now() - t < 1000, 'answered at once');
+    assert.deepEqual(rows.find((r) => r.name === 'claude').finding, finding);
+  } finally { await boot.catch(() => null); setCliFinding('claude', undefined); resetEngineReadiness(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('Check again tests that one CLI, also when it is not in use', async () => {
+  resetEngineReadiness();
+  const { engineCheckAgain } = await import('../src/core/engines/readiness.mjs');
+  const calls = [];
+  const claudeSeen = [];
+  const preflights = { ...IDLE_ALL(), claude: async (o) => { claudeSeen.push(o); return {}; } };
+  await engineCheckAgain('codex', { notInstalled: () => false, shellApplies: () => false,
+    readiness: (o) => engineReadiness({ ...o, ...rig({ preflights }), usedEngines: () => ['claude'], cliCheck: async (n, o2) => { calls.push([n, o2.force]); return null; } }) });
+  assert.deepEqual(calls.sort(), [['claude', false], ['codex', true]]);
+  assert.deepEqual(claudeSeen, [{ force: false }]);
+  resetEngineReadiness();
+});
+
+test('the start test and the sign-in preflight run side by side', async () => {
+  resetEngineReadiness();
+  const t = Date.now();
+  await engineReadiness(rig({ force: true, usedEngines: () => ['claude'], cliCheck: wait(400, null), preflights: { ...IDLE_ALL(), claude: wait(400, {}) } }));
+  assert.ok(Date.now() - t < 700, `took ${Date.now() - t} ms`);
+  resetEngineReadiness();
+});
+
+test('on a shared install (WORCA_ALLOWED_HOSTS outside) no start test runs', async () => {
+  resetEngineReadiness();
+  const { engineSetupStatus } = await import('../src/core/engines/readiness.mjs');
+  let calls = 0;
+  const cliCheck = async () => { calls++; return null; };
+  const env = { WORCA_ALLOWED_HOSTS: 'worca.example.com' };
+  await engineReadiness(rig({ force: true, env, cliCheck, usedEngines: () => ['claude', 'codex'] }));
+  const status = await engineSetupStatus('codex', { env, notInstalled: () => true, cliCheck, shellApplies: () => false });
+  assert.equal(calls, 0);
+  assert.equal(status.finding.reason, 'not-found');
+  resetEngineReadiness();
 });

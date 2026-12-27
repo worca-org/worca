@@ -8,6 +8,7 @@ const home = useTempHome(after);
 const REAL = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 process.env.HOME = home; process.env.USERPROFILE = home;
 
+const { engineReadiness } = await import('../src/core/engines/readiness.mjs');
 const { detectSetup, DETECT_CHECKS, defaultProbes } = await import('../src/core/setup/detect.mjs');
 const { _testing: gitInfo } = await import('../src/core/git-info.mjs');
 const { detectClaude } = await import('../src/core/onboarding.mjs');
@@ -322,4 +323,11 @@ test('harness facts keep command and inUse next to finding', async () => {
   const [codex, claude] = checks.find((c) => c.id === 'harnesses').facts.engines;
   assert.deepEqual([codex.command, codex.inUse], ['codex', false]);
   assert.ok(!('command' in claude) && !('inUse' in claude));
+});
+
+test('the setup assistant\'s engines check answers inside its own limit with a CLI that hangs', async () => {
+  const wait = (ms, v) => () => new Promise((r) => setTimeout(() => r(v), ms));
+  const { checks } = await detectSetup({ budgetMs: 125, probes: { ...mockProbes, engines: () => engineReadiness({ force: true, mock: false, backends: () => [],
+    env: {}, usedEngines: () => ['claude'], cliCheck: wait(400, null), preflights: { claude: wait(400, {}), codex: wait(0, {}) } }) } });
+  assert.notEqual(checks.find((c) => c.id === 'harnesses').line, "Couldn't check this in time.");
 });

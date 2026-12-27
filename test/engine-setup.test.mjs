@@ -93,7 +93,7 @@ test('engineSetupStatus: a chat engine only; a missing CLI is said without a rea
   assert.deepEqual(asked, [], 'nothing spawned for a CLI that is not there');
   const off = await engineSetupStatus('codex', { ...seams(null), force: true });
   assert.deepEqual([off.installed, off.ready, off.reason, off.finding], [true, false, 'not signed in', null]);
-  assert.deepEqual(asked, [{ force: true }], 'Check again skips the readiness cache');
+  assert.deepEqual(asked, [{ force: true, testEngine: 'codex' }], 'Check again skips the readiness cache and tests that one CLI');
   const broker = await engineSetupStatus('goose', seams(null));
   assert.deepEqual([broker.broker, broker.ready], [true, false]);
   assert.equal((await engineSetupStatus('qwen', seams(null))).ready, null, 'no readiness row: unknown, not ready');

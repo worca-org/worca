@@ -578,10 +578,11 @@ function fakeNetClock() {
 const shortClock = () => ({ now: Date.now, sleep: (ms, s) => new Promise((r) => { const t = setTimeout(r, 5); s?.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); }) });
 function withNetEnv(fn) {
   return async () => {
-    const keep = { a: process.env.WORCA_NETWORK_WAIT, b: process.env.WORCA_NETWORK_WAIT_MAX_MS };
+    const keep = { a: process.env.WORCA_NETWORK_WAIT, b: process.env.WORCA_NETWORK_WAIT_MAX_MS, c: process.env.ANTHROPIC_BASE_URL };
+    delete process.env.ANTHROPIC_BASE_URL;
     process.env.WORCA_NETWORK_WAIT = '1'; process.env.WORCA_NETWORK_WAIT_MAX_MS = '3600000';
     try { await fn(); } finally {
-      for (const [k, v] of [['WORCA_NETWORK_WAIT', keep.a], ['WORCA_NETWORK_WAIT_MAX_MS', keep.b]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+      for (const [k, v] of [['WORCA_NETWORK_WAIT', keep.a], ['WORCA_NETWORK_WAIT_MAX_MS', keep.b], ['ANTHROPIC_BASE_URL', keep.c]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     }
   };
 }

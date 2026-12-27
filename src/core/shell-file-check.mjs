@@ -10,6 +10,9 @@ import { agentIdentityFor } from './agent-pool.mjs';
 import { currentOwner } from './billing.mjs';
 import { killTree } from './graph/script-runner.mjs';
 
+const live = new Set();
+process.on('exit', () => { for (const child of live) killTree(child); });
+
 const READ_MAX = 1024 * 1024;
 const FILES = { zsh: '.zshrc', bash: '.bashrc' };
 
@@ -94,7 +97,8 @@ async function run({ env = process.env, timeoutMs = 8000, spawnImpl = spawn, pla
       child = spawnImpl(file, args, { cwd: info.home, env: { ...env, ...extraEnv }, stdio: 'ignore', detached: true, windowsHide: true });
     } catch { resolve(null); return; }
     children.add(child);
-    const end = (code) => { children.delete(child); wakers.delete(wake); resolve(code); };
+    live.add(child);
+    const end = (code) => { children.delete(child); live.delete(child); wakers.delete(wake); resolve(code); };
     const wake = () => end(null);
     child.on('error', () => end(null));
     child.on('close', (code) => { killTree(child); end(code); });

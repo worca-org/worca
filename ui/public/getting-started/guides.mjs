@@ -279,7 +279,7 @@ export function createGuides({ host: el, deps }) {
     let r;
     try {
       r = await askEngineSetup(engine, { manual });
-      if (manual && r.ok && engine === 'claude') await loadOnboarding();
+      if (r.ok && engine === 'claude') await loadOnboarding();
     } finally {
       if (setupDlg.asking === engine) setupDlg.asking = null;
       if (btn && setupDlg.engine === engine) { btn.disabled = false; btn.textContent = 'Check again'; }

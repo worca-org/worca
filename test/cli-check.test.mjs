@@ -311,3 +311,61 @@ test('ENOENT with an existing file: env node -> node-missing; another missing in
   }
   assert.equal(findingFromSpawnError('claude', err('ENOENT'), { env: baseEnv({ WORCA_CLAUDE_BIN: join(dir, 'nope', 'claude') }) }).reason, 'var-no-file');
 });
+
+const POSIX = { skip: process.platform === 'win32' };
+const aliveCli = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const deadSoon = async (pid, ms = 3000) => { const t = Date.now(); while (aliveCli(pid) && Date.now() - t < ms) await new Promise((r) => setTimeout(r, 25)); return !aliveCli(pid); };
+
+test('without force, a running start test does not hold back an earlier answer; force joins it', async () => {
+  const slow = script('slow-codex', 'sleep 1.5');
+  const env = baseEnv({ WORCA_CODEX_BIN: slow });
+  const earlier = { engine: 'codex', state: 'cli', reason: 'other' };
+  setCliFinding('codex', earlier);
+  const flight = checkCli('codex', { force: true, env });
+  try {
+    const quick = await Promise.race([checkCli('codex', {}), new Promise((r) => setTimeout(() => r('late'), 300))]);
+    assert.equal(quick, earlier);
+    assert.equal(checkCli('codex', { force: true }), flight);
+  } finally { await flight; setCliFinding('codex', undefined); }
+});
+
+test('cliChecksApply works out the remote mode from the env when none is passed', () => {
+  assert.equal(cliChecksApply({ env: { WORCA_ALLOWED_HOSTS: 'worca.example.com' } }), false);
+  assert.equal(cliChecksApply({ env: { WORCA_ALLOWED_HOSTS: 'localhost' } }), true);
+  assert.equal(cliChecksApply({ env: {} }), true);
+  assert.equal(cliChecksApply({ env: { WORCA_ALLOWED_HOSTS: 'worca.example.com' }, remoteMode: false }), true);
+});
+
+test('usesOf does not list ANTHROPIC_BASE_URL set to Claude\'s own address', () => {
+  assert.deepEqual(usesOf('claude', { ANTHROPIC_BASE_URL: 'https://api.anthropic.com/v1' }), []);
+  assert.deepEqual(usesOf('claude', { ANTHROPIC_BASE_URL: 'http://api.anthropic.com' }), ['ANTHROPIC_BASE_URL']);
+});
+
+test('checkAddress gives no finding for Claude\'s own address', async () => {
+  const { checkAddress } = await import('../src/core/cli-check.mjs');
+  const { probeTargetForModel } = await import('../src/core/upstream-probe.mjs');
+  const deps = { findBridgedEntry: () => null, resolveModelEnv: () => undefined, providerConfig: () => ({}), copilotApiHost: () => '',
+    brokerEnabled: () => false, slotOfBaseUrl: () => null, cachedBrokerInfo: () => null, userEnv: () => ({}) };
+  let probed = 0;
+  const found = await checkAddress('m', {
+    target: (m) => probeTargetForModel(m, { env: { ANTHROPIC_BASE_URL: 'https://api.anthropic.com' }, deps }),
+    probe: async () => { probed++; return false; },
+  });
+  assert.equal(found, null);
+  assert.equal(probed, 0);
+});
+
+test('a Worca that exits ends its running start test', POSIX, async () => {
+  const pidFile = join(dir, 'exit-start.pid');
+  const bin = script('exit-start', `echo $$ > ${pidFile}; exec sleep 30`);
+  const host = `import { startTest } from ${JSON.stringify(new URL('../src/core/cli-check.mjs', import.meta.url).href)};
+    import { existsSync } from 'node:fs';
+    startTest('codex', { env: { PATH: '/usr/bin:/bin', HOME: ${JSON.stringify(dir)}, WORCA_CODEX_BIN: ${JSON.stringify(bin)} } });
+    const t = setInterval(() => { if (existsSync(${JSON.stringify(pidFile)})) { clearInterval(t); setTimeout(() => process.exit(0), 100); } }, 20);`;
+  const { spawnSync } = await import('node:child_process');
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', host], { encoding: 'utf8', timeout: 15000 });
+  const { readFileSync } = await import('node:fs');
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  assert.ok(pid > 1, r.stderr);
+  try { assert.ok(await deadSoon(pid), `start test ${pid} was killed`); } finally { try { process.kill(pid, 'SIGKILL'); } catch {} }
+});

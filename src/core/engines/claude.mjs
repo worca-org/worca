@@ -96,8 +96,8 @@ export function buildSettingsPayload(permissionRules, { hostGuard = false, extra
   return t.signIn || t.safety ? { hook: !!hook, settings, signIn: true } : { hook: !!hook, settings };
 }
 
-export function spawnFailure(err, prefix, { cwd, env } = {}) {
-  const out = startFailure(err, prefix, { engine: 'claude', cwd, env });
+export function spawnFailure(err, prefix, { cwd, env, remote = false } = {}) {
+  const out = startFailure(err, prefix, { engine: 'claude', cwd, env, remote });
   if (out.cliFinding) out.notInstalled = noticeLine(out.cliFinding, { label: 'Claude Code', command: 'claude', surface: 'notice' });
   return out;
 }

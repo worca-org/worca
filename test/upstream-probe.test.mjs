@@ -102,3 +102,12 @@ test('a provider mode in the settings env gives no target; deps without userEnv 
   assert.equal(probeTargetForModel(null, { env: {}, deps: deps({ userEnv: () => ({ CLAUDE_CODE_USE_VERTEX: '1' }) }) }), null);
   assert.deepEqual(probeTargetForModel(null, { env: {}, deps: deps({ userEnv: undefined }) }), { origin: ANTHROPIC_API, via: 'default' });
 });
+
+test('ANTHROPIC_BASE_URL set to Claude\'s own address counts as default, from env or settings file', () => {
+  const dflt = { origin: ANTHROPIC_API, via: 'default' };
+  for (const value of ['https://api.anthropic.com', 'https://api.anthropic.com/v1/', 'https://api.anthropic.com:443']) {
+    assert.deepEqual(probeTargetForModel(null, { env: { ANTHROPIC_BASE_URL: value }, deps: deps() }), dflt, value);
+    assert.deepEqual(probeTargetForModel(null, { env: {}, deps: deps({ userEnv: () => ({ ANTHROPIC_BASE_URL: value }) }) }), dflt, `file ${value}`);
+  }
+  assert.equal(probeTargetForModel(null, { env: { ANTHROPIC_BASE_URL: 'http://api.anthropic.com' }, deps: deps() }).via, 'ambient');
+});

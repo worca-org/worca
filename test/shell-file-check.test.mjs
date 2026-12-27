@@ -202,3 +202,20 @@ test('a test that ends normally leaves no process behind', { skip }, async () =>
   assert.equal(alive, false);
   rmSync(home, { recursive: true, force: true });
 });
+
+test('a Worca that exits ends its running shell file test', { skip }, async () => {
+  const { env, home } = setup("git() { false; }\nsh -c 'echo $$ > \"$HOME/exit.pid\"; exec sleep 47.34' &\nsleep 47.35\n");
+  const pidFile = join(home, 'exit.pid');
+  const host = `import { testShellFile } from ${JSON.stringify(new URL('../src/core/shell-file-check.mjs', import.meta.url).href)};
+    import { existsSync } from 'node:fs';
+    testShellFile({ env: ${JSON.stringify(env)} });
+    const t = setInterval(() => { if (existsSync(${JSON.stringify(pidFile)})) { clearInterval(t); setTimeout(() => process.exit(0), 200); } }, 20);`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', host], { encoding: 'utf8', timeout: 15000 });
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  assert.ok(pid > 1, r.stderr);
+  const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  try {
+    for (let i = 0; i < 60 && alive(); i += 1) await new Promise((res) => setTimeout(res, 50));
+    assert.equal(alive(), false);
+  } finally { try { process.kill(pid, 'SIGKILL'); } catch {} rmSync(home, { recursive: true, force: true }); }
+});

@@ -14,6 +14,9 @@ const DEFAULT_DEPS = { findBridgedEntry, resolveModelEnv, providerConfig, copilo
 
 const isOn = (v) => typeof v === 'string' && v !== '' && !/^(0|false)$/i.test(v.trim());
 const originOf = (url) => { try { return new URL(url).origin; } catch { return null; } };
+export function isDefaultAnthropicBase(url) {
+  try { return new URL(String(url).trim()).origin === ANTHROPIC_API; } catch { return false; }
+}
 const target = (url, via) => { const origin = originOf(url); return origin && origin !== 'null' ? { origin, via } : null; };
 
 function brokerUpstream(deps, { id = null, protocol = null } = {}) {
@@ -50,7 +53,7 @@ export function probeTargetForModel(modelId, { env = process.env, deps = DEFAULT
     if (PROVIDER_MODE_KEYS.some((k) => isOn(env[k]) || isOn(fileEnv[k]))) return null;
     const fromFile = typeof fileEnv.ANTHROPIC_BASE_URL === 'string' && fileEnv.ANTHROPIC_BASE_URL.trim() ? fileEnv.ANTHROPIC_BASE_URL : null;
     const ambient = fromFile || env.ANTHROPIC_BASE_URL;
-    if (ambient) {
+    if (ambient && !isDefaultAnthropicBase(ambient)) {
       const t = target(ambient, 'ambient');
       return t && { ...t, variable: 'ANTHROPIC_BASE_URL', ...(fromFile ? { file: settingsFileName(env) } : {}) };
     }

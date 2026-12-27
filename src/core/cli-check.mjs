@@ -5,10 +5,11 @@ import { noticeLine } from '../shared/cli-finding.mjs';
 import { engineLabel } from '../shared/engine-switch.mjs';
 import { isMockEnv } from './model-env.mjs';
 import { detectDeployment } from './deployment.mjs';
+import { remoteModeOf } from './remote-access.mjs';
 import { isSharedInstall } from './update-eligibility.mjs';
 import { resolveCliCommand, cliReady } from './cli-resolve.mjs';
 import { READINESS_TTL_MS } from './engines/ready-cache.mjs';
-import { probeTargetForModel, probeReachable } from './upstream-probe.mjs';
+import { probeTargetForModel, probeReachable, isDefaultAnthropicBase } from './upstream-probe.mjs';
 import { CLI_COMMANDS } from '../shared/cli-finding.mjs';
 import { composeSpawnEnv } from './engines/spawn.mjs';
 import { killTree } from './graph/script-runner.mjs';
@@ -23,9 +24,11 @@ const DETAIL_MAX = 200;
 
 const found = new Map();
 const flights = new Map();
+const live = new Set();
 let boot = null;
+process.on('exit', () => { for (const child of live) killTree(child); });
 
-export function cliChecksApply({ env = process.env, remoteMode = false } = {}) {
+export function cliChecksApply({ env = process.env, remoteMode = remoteModeOf(env) } = {}) {
   return !isMockEnv(env) && !isSharedInstall({ deployment: detectDeployment(env, { remoteMode }), env });
 }
 
@@ -39,7 +42,7 @@ export function cliTarget(engine, env = process.env) {
 
 export function usesOf(engine, env = process.env) {
   const names = setVariables(engine, env).slice(0, 1);
-  if (engine === 'claude' && String(env?.ANTHROPIC_BASE_URL ?? '').trim()) names.push('ANTHROPIC_BASE_URL');
+  if (engine === 'claude' && String(env?.ANTHROPIC_BASE_URL ?? '').trim() && !isDefaultAnthropicBase(env.ANTHROPIC_BASE_URL)) names.push('ANTHROPIC_BASE_URL');
   return names;
 }
 
@@ -151,11 +154,12 @@ export async function startTest(engine, { env, timeoutMs = 8000, spawnImpl = spa
     let out = '';
     let errText = '';
     let settled = false;
-    const done = (v) => { if (settled) return; settled = true; clearTimeout(timer); resolve(v); };
+    const done = (v) => { if (settled) return; settled = true; clearTimeout(timer); live.delete(child); resolve(v); };
     const timer = setTimeout(() => { killTree(child); done(null); }, timeoutMs);
     try {
       child = spawnImpl(file, args, { env: runEnv, detached: platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     } catch (err) { done(findingFromSpawnError(engine, err, { env: runEnv })); return; }
+    live.add(child);
     child.stdout?.on('data', (d) => { if (out.length < 4000) out += d; });
     child.stderr?.on('data', (d) => { if (errText.length < 4000) errText += d; });
     child.on('error', (err) => done(findingFromSpawnError(engine, err, { env: runEnv })));
@@ -177,8 +181,8 @@ export async function startTest(engine, { env, timeoutMs = 8000, spawnImpl = spa
 }
 
 export function checkCli(engine, { force = false, env, now = Date.now(), ...rest } = {}) {
-  if (flights.has(engine)) return flights.get(engine);
   const hit = found.get(engine);
+  if (flights.has(engine)) return !force && hit ? Promise.resolve(hit.finding) : flights.get(engine);
   if (!force && hit && now - hit.at < READINESS_TTL_MS) return Promise.resolve(hit.finding);
   const p = startTest(engine, { env, ...rest }).then((f) => { setCliFinding(engine, f, now); return f; }).finally(() => flights.delete(engine));
   flights.set(engine, p);

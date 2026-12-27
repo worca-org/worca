@@ -133,10 +133,10 @@ function noteResolved(r) {
 
 const UNSTARTABLE_RE = /ENOENT|EINVAL|EACCES|EISDIR/;
 
-export function startFailure(err, prefix, { engine = 'claude', cwd, env } = {}) {
+export function startFailure(err, prefix, { engine = 'claude', cwd, env, remote = false } = {}) {
   const out = new Error(`${prefix}: ${err.message}`);
   out.errorClass = null;
-  if (UNSTARTABLE_RE.test(String(err.code || err.message))) {
+  if (!remote && UNSTARTABLE_RE.test(String(err.code || err.message))) {
     const finding = findingFromSpawnError(engine, err, { env, cwd });
     if (finding) { out.errorClass = 'cli'; out.cliFinding = finding; }
   }
@@ -147,7 +147,7 @@ export function superviseSpawn(o) {
   const { file, args, cli = GENERIC_CLI, displayBin, cwd, env, stdin, signal, asAgent, stagedDir, agentHome = null, cleanup, onEvent,
     onStdoutLine, stdoutErrorDetail, classify, isBenignStderr = () => false, redactText = null, spawnError = startFailure, onDone, execEnv = null } = o;
   const remote = execEnv?.remote ? execEnv : null;
-  const failureCtx = { engine: cli.id, cwd };
+  const failureCtx = { engine: cli.id, cwd, remote: !!remote };
   return new Promise((resolveP, rejectP) => {
     let childEnv = env;
     const withShimHint = (err) => {

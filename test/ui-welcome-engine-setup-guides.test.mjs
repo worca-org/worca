@@ -5,6 +5,7 @@ import { JSDOM } from 'jsdom';
 import { usePage, held } from './helpers/fake-host.mjs';
 import { createGuides } from '../ui/public/getting-started/guides.mjs';
 import { CLI_NOTICE_KEY } from '../ui/public/cli-notice.mjs';
+import { notify } from '../ui/public/feedback.mjs';
 
 const page = usePage({ beforeEach, afterEach });
 const $ = (sel) => page.$(sel);
@@ -15,11 +16,11 @@ const READY = { name: 'claude', bin: 'claude', installed: true, ready: true, rea
 const RESTART = { ...READY, ready: false, finding: { engine: 'claude', state: 'cli', reason: 'var-no-file', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' } };
 const MISSING = { ...READY, installed: false, ready: false, finding: { engine: 'claude', state: 'missing', reason: 'not-found' } };
 
-function rig() {
+function rig({ hints = new Map() } = {}) {
   page.body(`<nav class="nav"></nav><div id="getting-started-host"></div><p id="gsSettingsMsg"></p><button id="gsShowAgain"></button>${modalHtml}`);
   const { deps } = page.deps({
     currentView: () => 'getting-started', router: { get currentShownView() { return 'getting-started'; } }, parseHash: () => ['getting-started', ''],
-    state: { projects: [] }, localStorage: page.window.localStorage, isPhoneNav: () => false, claudeSignedOutHints: new Map(), serverMock: { on: true },
+    state: { projects: [] }, localStorage: page.window.localStorage, isPhoneNav: () => false, claudeSignedOutHints: hints, serverMock: { on: true },
     acctFly: { isOpen: () => false, close() {} },
   });
   const guides = createGuides({ host: {}, deps });
@@ -35,6 +36,19 @@ test('open is a GET without recheck and never touches /api/onboarding?recheck=1'
   guides.openEngineSetup('claude');
   await page.settle();
   assert.deepEqual(asked('/api/engines'), ['GET /api/engines/claude/setup']);
+  assert.ok(!page.calls.some((c) => c.url.includes('recheck')));
+});
+
+test('opening the dialog refreshes the onboarding state: a Sign in hint elsewhere goes away without Check again', async () => {
+  let restored = 0;
+  const guides = rig({ hints: new Map([['x', () => { restored += 1; }]]) });
+  page.answers['GET /api/engines/claude/setup'] = READY;
+  const before = asked('/api/onboarding').length;
+  guides.openEngineSetup('claude');
+  await page.settle();
+  assert.equal(asked('/api/onboarding').length, before + 1);
+  assert.ok(asked('/api/onboarding').every((c) => c === 'GET /api/onboarding'));
+  assert.ok(restored > 0);
   assert.ok(!page.calls.some((c) => c.url.includes('recheck')));
 });
 
@@ -104,6 +118,9 @@ test('a Check again that passes after its dialog was closed and reopened on anot
   page.answers['GET /api/engines/codex/setup'] = { ...READY, name: 'codex', bin: 'codex' };
   guides.openEngineSetup('claude');
   await page.settle();
+  notify({ title: 'Claude Code cannot start', subject: 'cli-finding:claude' }, { doc: page.document });
+  const noticeUp = () => page.document.querySelectorAll('[data-subject="cli-finding:claude"]').length;
+  assert.equal(noticeUp(), 1);
   const [answer, release] = held(READY);
   page.answers['POST /api/engines/claude/setup'] = answer;
   page.click($('#engine-setup-check'));
@@ -114,6 +131,7 @@ test('a Check again that passes after its dialog was closed and reopened on anot
   release();
   await page.settle();
   assert.equal(page.window.localStorage.getItem(CLI_NOTICE_KEY), null);
+  assert.equal(noticeUp(), 0);
 });
 
 test('when Check again goes away while it has focus, Close takes the focus, in a browser that blurs a disabled button too', async () => {
