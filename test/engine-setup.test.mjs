@@ -286,3 +286,9 @@ test('withSignInAnswer: signed-out makes a Sign in finding, signed-in clears one
   for (const o of [{ claude: { auth: null } }, { claude: { auth: 'unknown' } }, null, undefined]) assert.equal(withSignInAnswer(ready, o), ready);
   assert.equal(withSignInAnswer(null, out), null);
 });
+
+test('setupDialogModel: other-side shows the install commands and Check again', () => {
+  const m = setupDialogModel('claude', ready({ ready: false, finding: finding('other-side', { worcaIn: 'wsl' }) }));
+  assert.deepEqual([m.word, m.showCheck, m.lines[0].fix], ["Can't run", true, 'Install Claude Code inside WSL.']);
+  assert.ok(m.commands.length > 0);
+});

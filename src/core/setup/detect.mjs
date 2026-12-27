@@ -11,6 +11,9 @@ import { claudeCheckedWhere } from '../../shared/claude-sign-in.mjs';
 import { readTeamSetupFile } from './team-file.mjs';
 import { hasGh, ghHasLogin } from '../git-info.mjs';
 import { homedir } from 'node:os';
+import { otherSideProjects } from '../cli-check.mjs';
+import { remoteModeOf } from '../remote-access.mjs';
+import { sideLine } from '../../shared/cli-finding.mjs';
 
 export const DETECT_BUDGET_MS = 2500;
 export const ENGINES_BUDGET_FACTOR = 4;
@@ -57,6 +60,7 @@ export function defaultProbes({ sourceEnv = () => upstreamEnv(process.env), rech
     teamSetup: () => { const r = readTeamSetupFile(); return r.path ? { ...r, path: r.path.replace(homedir(), '~') } : r; },
     docker: async () => (await import('../exec-env/backends/docker.mjs')).dockerBackend.status({ env: process.env }),
     e2b: async () => e2bFacts(process.env, (await import('../exec-env/backends/e2b.mjs')).e2bInstalled),
+    wsl: () => otherSideProjects({ remoteMode: remoteModeOf(process.env) }),
     vault: () => vaultFacts(),
   };
 }
@@ -135,6 +139,8 @@ export const DETECT_CHECKS = Object.freeze([
     !t?.found ? ['no', 'No team setup file was found.']
       : !t.ok ? ['warn', `The team setup in ${t.path || 'WORCA_TEAM_SETUP'} was not used: ${t.error}`, { path: t.path, field: t.field }]
         : ['ok', `Found a team setup in ${t.path}.`, { path: t.path, source: t.source, fields: Object.keys(t.doc?.fields || {}).length }] },
+  { id: 'wsl', label: 'Windows and WSL', run: (p) => (p.wsl ? p.wsl() : null), read: (r) =>
+    r ? ['warn', sideLine(r), { worcaIn: r.worcaIn, projects: r.projects }] : ['ok', 'Worca and your projects are on the same side.'] },
 ]);
 
 export async function detectSetup({ probes = defaultProbes(), budgetMs = DETECT_BUDGET_MS, now = Date.now, platform = process.platform } = {}) {

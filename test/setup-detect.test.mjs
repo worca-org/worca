@@ -96,8 +96,8 @@ test('AC-3.1: every check, a state and a line, under 3 s', async () => {
   const { checks } = await detectSetup({ probes: mockProbes });
   assert.ok(Date.now() - t0 < 3000);
   assert.deepEqual(checks.map((c) => c.id), DETECT_CHECKS.map((c) => c.id));
-  assert.equal(checks.length, 11);
-  assert.deepEqual(checks.map((c) => c.id), ['claude', 'git', 'gh', 'proxyEnv', 'direct', 'harnesses', 'ollama', 'apiKey', 'docker', 'e2b', 'teamSetup']);
+  assert.equal(checks.length, 12);
+  assert.deepEqual(checks.map((c) => c.id), ['claude', 'git', 'gh', 'proxyEnv', 'direct', 'harnesses', 'ollama', 'apiKey', 'docker', 'e2b', 'teamSetup', 'wsl']);
   for (const c of checks) {
     assert.ok(['ok', 'warn', 'no'].includes(c.state), c.id);
     assert.ok(c.line.length > 0, c.id);
@@ -239,13 +239,13 @@ test('E2B: a key and the SDK is ok, a key alone warns, no key is no; the key nev
   assert.equal((await at({ keySet: false, installed: true, server: 'E2B Cloud' })).state, 'no');
 });
 
-test('GET /api/setup/detect answers the 11 checks from the injected probes', async () => {
+test('GET /api/setup/detect answers the 12 checks from the injected probes', async () => {
   testing.setSetupProbes(mockProbes);
   const r = await fetch(`${base}/api/setup/detect`);
   assert.equal(r.status, 200);
   const body = await r.json();
   assert.deepEqual(body.checks.map((c) => c.id), DETECT_CHECKS.map((c) => c.id));
-  assert.equal(body.checks.length, 11);
+  assert.equal(body.checks.length, 12);
   assert.equal(body.platform, process.platform);
   assert.doesNotMatch(JSON.stringify(body), /secret|jdoe/);
 });
@@ -330,4 +330,16 @@ test('the setup assistant\'s engines check answers inside its own limit with a C
   const { checks } = await detectSetup({ budgetMs: 125, probes: { ...mockProbes, engines: () => engineReadiness({ force: true, mock: false, backends: () => [],
     env: {}, usedEngines: () => ['claude'], cliCheck: wait(400, null), preflights: { claude: wait(400, {}), codex: wait(0, {}) } }) } });
   assert.notEqual(checks.find((c) => c.id === 'harnesses').line, "Couldn't check this in time.");
+});
+
+test('the wsl check lists project names, no paths', async () => {
+  const at = (r) => detectSetup({ probes: { ...mockProbes, wsl: async () => r } }).then(({ checks }) => checks.find((c) => c.id === 'wsl'));
+  const w = await at({ worcaIn: 'wsl', projects: ['shop-api', 'shop-web'] });
+  assert.equal(w.state, 'warn');
+  assert.deepEqual(w.facts, { worcaIn: 'wsl', projects: ['shop-api', 'shop-web'] });
+  assert.doesNotMatch(JSON.stringify(w.facts), /[\\/]/);
+  assert.equal((await at(null)).state, 'ok');
+  const noProbe = { ...mockProbes };
+  delete noProbe.wsl;
+  assert.equal((await detectSetup({ probes: noProbe })).checks.find((c) => c.id === 'wsl').state, 'ok');
 });

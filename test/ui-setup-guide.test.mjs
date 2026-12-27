@@ -1481,3 +1481,17 @@ test('Check again clears the notice of each engine with no CLI finding, also whe
     } finally { h.window.close(); }
   }
 });
+
+test('Check again clears the projects notice only when the wsl check is no longer a warning', async () => {
+  for (const [state, expected] of [['ok', 1], ['warn', 0]]) {
+    let cleared = 0;
+    const checks = [{ id: 'claude', label: 'claude', state: 'ok', line: 'x' }, { id: 'wsl', label: 'w', state, line: 'x', facts: { worcaIn: 'wsl', projects: ['a'] } }];
+    const h = await open({ entry: 'first', detect: null, deps: { clearSideNotice: () => { cleared += 1; } },
+      routes: { '/api/setup/detect?recheck=1': () => reply({ checks }) } });
+    try {
+      h.$$('.sg-look-card').find((c) => c.dataset.key === 'detect')?.querySelector('button')?.click();
+      await settle();
+      assert.equal(cleared, expected, state);
+    } finally { h.window.close(); }
+  }
+});

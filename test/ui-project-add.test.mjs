@@ -865,3 +865,25 @@ test('Fixed branch shows its name input and posts both keys; Auto (HEAD) again p
   assert.equal($(doc, '#proj-add-fixed-branch').hidden, true, 'reopens hidden and empty');
   assert.equal($(doc, '#proj-add-fixed-branch').value, '');
 });
+
+test('detectModel: the folder note for a folder on the other side, joined after a nested note, never on a refusal', () => {
+  const tax = { ...PROBES['/x/tax'], otherSide: 'windows' };
+  assert.equal(detectModel(tax).note, 'This folder is on the Windows drive. Worca runs in WSL, where it opens slower.');
+  assert.equal(detectModel({ ...tax, otherSide: 'wsl' }).note, 'This folder is in WSL. Worca runs on Windows, where it opens slower.');
+  const nested = detectModel({ ...PROBES['/x/loose/docs'], insideRepo: false, repoRoot: '/x/r', nestedHint: 'HINT', otherSide: 'windows' });
+  assert.equal(nested.note, 'HINT This folder is on the Windows drive. Worca runs in WSL, where it opens slower.');
+  assert.equal(detectModel({ ...PROBES['/x/gone'], otherSide: 'windows' }).note, undefined);
+  assert.equal(detectModel(PROBES['/x/tax']).note, undefined);
+});
+
+test('the folder note shows before saving and Add project still adds it', async () => {
+  const { window, doc, calls } = await boot({ probe: (p) => json(200, { ...PROBES[p], otherSide: 'windows' }) });
+  await openAdd(window, doc);
+  click(window, $(doc, '#proj-add-tab-folder'));
+  type(window, $(doc, '#proj-add-path'), '/x/tax');
+  await settle();
+  assert.equal($(doc, '#proj-add-msg').textContent, 'This folder is on the Windows drive. Worca runs in WSL, where it opens slower.');
+  assert.equal($(doc, '#proj-add-save').disabled, false);
+  click(window, $(doc, '#proj-add-save')); await settle();
+  assert.equal(calls.filter((c) => c.u.endsWith('/api/projects') && c.method === 'POST').length, 1);
+});

@@ -139,7 +139,7 @@ import { loadDevKit, stylePartsOf } from '../src/core/dev-kit.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCssEntry } from '../src/core/read-style-css.mjs';
 import { startQuietly } from '../src/core/boot-steps.mjs';
-import { cliChecksApply, startBootCheck, cliWarnings } from '../src/core/cli-check.mjs';
+import { cliChecksApply, startBootCheck, bootWarnings, localSideContext, otherSideProjects } from '../src/core/cli-check.mjs';
 
 import { ROUTE_SEGMENTS } from './routes/index.mjs';
 import { createServerContext, provide } from './server/context.mjs';
@@ -1118,6 +1118,8 @@ provide(ctx, {
   get setupRunning() { return setupRunning; }, set setupRunning(v) { setupRunning = v; },
 });
 
+provide(ctx, { sideContext: () => localSideContext({ remoteMode: REMOTE_MODE }) });
+
 let detectSystemProxyImpl = detectSystemProxy;
 provide(ctx, { get detectSystemProxyImpl() { return detectSystemProxyImpl; } });
 
@@ -1391,7 +1393,7 @@ if (isMain) {
     const url = uiUrl({ host: HOST, port });
     console.log(`[worca-ui] listening on ${url} (bound to ${HOST})`);
     if (cliChecksApply({ remoteMode: REMOTE_MODE })) {
-      startQuietly('cli check', () => startBootCheck().then((rows) => { for (const line of cliWarnings(rows)) console.warn(`[worca-ui] warning: ${line}`); }), { log: null });
+      startQuietly('cli check', () => startBootCheck().then(async (rows) => { for (const line of bootWarnings({ rows, side: await otherSideProjects({ remoteMode: REMOTE_MODE }) })) console.warn(`[worca-ui] warning: ${line}`); }), { log: null });
     }
     if (REMOTE_MODE) {
       const id = REMOTE_ACCESS.identity;

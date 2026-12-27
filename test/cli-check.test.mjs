@@ -450,3 +450,107 @@ test('a Worca that exits ends its running start test', POSIX, async () => {
   assert.ok(pid > 1, r.stderr);
   try { assert.ok(await deadSoon(pid), `start test ${pid} was killed`); } finally { try { process.kill(pid, 'SIGKILL'); } catch {} }
 });
+
+import { otherSideProjects, sideWarnings, bootWarnings, localSideContext } from '../src/core/cli-check.mjs';
+import { noticeLine } from '../src/shared/cli-finding.mjs';
+import { addProject } from '../src/core/projects.mjs';
+import { _resetForTests } from '../src/core/db.mjs';
+
+const winDrive = async () => ({ worcaIn: 'wsl', drives: [dir] });
+const noSide = async () => null;
+
+test('a failing CLI on the Windows drive is the Windows version', async () => {
+  const bin = script('fail-claude', 'echo boom >&2; exit 3');
+  const f = await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: bin }), side: winDrive });
+  assert.deepEqual(f, { engine: 'claude', state: 'cli', reason: 'other-side', worcaIn: 'wsl' });
+  assert.equal((await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: bin }), side: noSide })).reason, 'other');
+});
+
+test('a CLI on the Windows drive that starts is not reported', async () => {
+  const bin = script('fine-claude', 'echo "Claude Code 2"');
+  assert.equal(await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: bin }), side: winDrive }), null);
+});
+
+test('not-found stays missing; a throwing side or locate keeps the finding', async () => {
+  const f = await startTest('claude', { env: { PATH: '/nonexistent', HOME: dir }, side: winDrive });
+  assert.equal(f.state, 'missing');
+  const bin = script('fail2-claude', 'exit 3');
+  const env = baseEnv({ WORCA_CLAUDE_BIN: bin });
+  assert.equal((await startTest('claude', { env, side: async () => { throw new Error('x'); } })).reason, 'other');
+  assert.equal((await startTest('claude', { env, side: winDrive, locate: () => { throw new Error('x'); } })).reason, 'other');
+});
+
+test('a bare name on PATH is located before it is classified', async () => {
+  script('bare-claude', 'exit 3');
+  const f = await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: 'bare-claude' }), side: winDrive });
+  assert.equal(f.reason, 'other-side');
+});
+
+test('otherSideProjects: names only, store order, null when none or on a throwing list', async () => {
+  const saved = process.env.WORCA_HOME;
+  const other = mkdtempSync(join(tmpdir(), 'cli-check-other-'));
+  _resetForTests();
+  process.env.WORCA_HOME = mkdtempSync(join(tmpdir(), 'cli-check-home-'));
+  try {
+    await addProject({ name: 'a', path: join(dir, 'a') });
+    await addProject({ name: 'b', path: join(other, 'b') });
+    await addProject({ name: 'c', path: join(dir, 'c') });
+    assert.deepEqual(await otherSideProjects({ env: { PATH: '/bin' }, context: winDrive }), { worcaIn: 'wsl', projects: ['a', 'c'] });
+  } finally {
+    _resetForTests();
+    process.env.WORCA_HOME = saved;
+  }
+  assert.equal(await otherSideProjects({ env: { PATH: '/bin' }, list: async () => [{ name: 'b', path: '/home/x/b' }], context: winDrive }), null);
+  assert.equal(await otherSideProjects({ env: { PATH: '/bin' }, list: async () => { throw new Error('x'); }, context: winDrive }), null);
+});
+
+test('a variable to a missing file on the Windows drive stays var-no-file with its variable and restart', async () => {
+  const env = baseEnv({ WORCA_CLAUDE_BIN: join(dir, 'gone-side', 'claude') });
+  const f = await startTest('claude', { env, side: winDrive });
+  assert.deepEqual([f.reason, f.variable, f.fix], ['var-no-file', 'WORCA_CLAUDE_BIN', 'restart']);
+  assert.match(noticeLine(f, { label: 'Claude Code', command: 'claude' }), /WORCA_CLAUDE_BIN/);
+  assert.doesNotMatch(noticeLine(f, { label: 'Claude Code', command: 'claude' }), /Windows version/);
+});
+
+test('another program on the Windows drive stays var-wrong-program', async () => {
+  const bin = script('hello-claude', 'echo hello');
+  const f = await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: bin }), side: winDrive });
+  assert.deepEqual([f.reason, f.variable, f.fix], ['var-wrong-program', 'WORCA_CLAUDE_BIN', 'restart']);
+});
+
+test('a name that is not on the PATH stays var-not-on-path even when locate points at the drive', async () => {
+  const there = script('fail-claude', 'exit 3');
+  const f = await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: 'nope-claude' }), side: winDrive, locate: () => there });
+  assert.deepEqual([f.reason, f.variable, f.fix], ['var-not-on-path', 'WORCA_CLAUDE_BIN', 'restart']);
+});
+
+test('a located file that does not exist on the drive keeps the finding', async () => {
+  const bin = script('fail3-claude', 'exit 3');
+  const f = await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: bin }), side: winDrive, locate: () => join(dir, 'no-such-claude') });
+  assert.equal(f.reason, 'other');
+});
+
+test('localSideContext and otherSideProjects work out the remote mode from the env when none is passed', async () => {
+  const env = { WORCA_ALLOWED_HOSTS: 'worca.example.com', PATH: '/bin' };
+  const list = async () => [{ name: 'a', path: `${dir}/a` }];
+  assert.equal(await localSideContext({ env, context: winDrive }), null);
+  assert.equal(await otherSideProjects({ env, list, context: winDrive }), null);
+  assert.deepEqual(await localSideContext({ env, remoteMode: false, context: winDrive }), { worcaIn: 'wsl', drives: [dir] });
+});
+
+test('otherSideProjects is null in a container or in mock mode', async () => {
+  const list = async () => [{ name: 'a', path: `${dir}/a` }];
+  assert.equal(await otherSideProjects({ env: { WORCA_MOCK: '1' }, list, context: winDrive }), null);
+  assert.equal(await otherSideProjects({ env: { WORCA_CONTAINER: '1' }, list, context: winDrive }), null);
+  assert.equal(await localSideContext({ env: { WORCA_MOCK: '1' }, context: winDrive }), null);
+});
+
+test('sideWarnings is empty without a finding; bootWarnings lists the CLI lines, then the projects line', () => {
+  assert.deepEqual(sideWarnings(null), []);
+  const rows = [{ engine: 'claude', finding: { engine: 'claude', state: 'missing', reason: 'not-found' } }];
+  const lines = bootWarnings({ rows, side: { worcaIn: 'wsl', projects: ['a'] } });
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /wasn't found/);
+  assert.match(lines[1], /^Projects are on the Windows drive/);
+  assert.deepEqual(bootWarnings({ rows: [], side: null }), []);
+});

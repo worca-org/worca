@@ -183,3 +183,35 @@ test('POST /api/projects/bulk and addProject (the CLI worca add path) read Auto 
   await addProject({ name: 'sb-cli', path: cli });
   assert.deepEqual(chatSourceBranchMode({ projectDir: cli }), { mode: 'current', source: 'default', branch: null });
 });
+
+test('the side mark: a drive folder is marked on the list and the probe, and the project is still added', async () => {
+  const { _testing } = await import('../ui/server.mjs');
+  const saved = _testing.ctx.sideContext;
+  const drive = tmpDir('worca-cc-drive-');
+  const folder = join(drive, 'shop-api');
+  await mkdir(folder, { recursive: true });
+  const post = (name, path) => fetch(`${base}/api/projects`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, path }) });
+  try {
+    const home = await (await fetch(`${base}/api/projects`)).json();
+    assert.ok(home.projects.every((p) => !('otherSide' in p)), 'no mark without a side context');
+
+    _testing.ctx.sideContext = async () => ({ worcaIn: 'wsl', drives: [drive] });
+    let probe = await (await fetch(`${base}/api/projects/probe?path=${encodeURIComponent(folder)}`)).json();
+    assert.equal(probe.otherSide, 'windows');
+    probe = await (await fetch(`${base}/api/projects/probe?path=${encodeURIComponent(homeDir)}`)).json();
+    assert.ok(!('otherSide' in probe));
+
+    const r = await post('shop-api', folder);
+    assert.ok(r.status === 200 || r.status === 201);
+    const list = (await (await fetch(`${base}/api/projects`)).json()).projects;
+    assert.equal(list.find((p) => p.name === 'shop-api').otherSide, 'windows');
+    assert.ok(list.filter((p) => p.name !== 'shop-api').every((p) => !('otherSide' in p)));
+
+    _testing.ctx.sideContext = async () => { throw new Error('boom'); };
+    const again = await fetch(`${base}/api/projects`);
+    assert.equal(again.status, 200);
+    assert.ok((await again.json()).projects.length >= 1);
+  } finally {
+    _testing.ctx.sideContext = saved;
+  }
+});

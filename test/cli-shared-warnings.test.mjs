@@ -23,15 +23,16 @@ test('an outside WORCA_ALLOWED_HOSTS prints no terminal warning, with the defaul
 
 test('warnCliProblems writes worca: warning: lines, mock or apply false write nothing, and one set per process', async () => {
   const lines = [];
-  const opts = { write: (s) => lines.push(s), apply: () => true, check: async () => missing };
+  const opts = { write: (s) => lines.push(s), apply: () => true, check: async () => missing, side: async () => ({ worcaIn: 'wsl', projects: ['shop-api'] }) };
   await warnCliProblems({ ...opts, mock: true });
   await warnCliProblems({ ...opts, apply: () => false });
   assert.deepEqual(lines, []);
   await warnCliProblems(opts);
   await warnCliProblems(opts);
-  assert.equal(lines.length, 1);
+  assert.equal(lines.length, 2);
   assert.match(lines[0], /^worca: warning: Claude Code wasn't found: /);
   assert.ok(lines[0].endsWith('\n'));
+  assert.match(lines[1], /^worca: warning: Projects are on the Windows drive: Worca runs in WSL, where shop-api opens slower\. /);
 });
 
 test('worca list prints no warning', () => {
