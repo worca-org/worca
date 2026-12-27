@@ -318,6 +318,14 @@ function readyEngines(onLoad) {
   if (typeof onLoad === 'function') engineReadyWaiters.add(onLoad);
   if (!engineReadyLoading) {
     engineReadyLoading = fetch('/api/engines').then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => {
+      if (!Array.isArray(d?.engines)) {
+        const wiped = engineReadyRows !== null;
+        engineReady = null; engineReadyRows = null; engineReadyAnswer = null;
+        const waiters = wiped ? [...engineReadyWaiters] : [];
+        engineReadyWaiters.clear();
+        for (const w of waiters) { try { w(); } catch {} }
+        return;
+      }
       engineReady = Array.isArray(d?.engines) ? d.engines.filter((e) => e.ready).map((e) => e.name) : null;
       engineReadyRows = Array.isArray(d?.engines) ? d.engines : null;
       engineReadyAnswer = d && typeof d === 'object' ? { runEngine: d.runEngine, chatEngine: d.chatEngine } : null;

@@ -426,11 +426,16 @@ test('14: a settings-changed frame re-reads the catalogue; the default harness c
 });
 
 test('15: what the page cannot know it does not claim: no engines, no "Not ready"; no Providers payload, no provider state', async () => {
-  const { doc } = await boot({ hash: 'models', arms: [
+  const { doc, calls } = await boot({ hash: 'models', arms: [
     ['GET', '/api/engines', { status: 500, body: { error: 'boom' } }],
     ['GET', '/api/providers', { status: 500, body: { error: 'boom' } }],
   ] });
   assert.ok(group(doc, 'claude'), 'the catalogue drew');
+  const asked = () => calls.filter((c) => c === 'GET /api/engines').length;
+  await settle(20);
+  const first = asked();
+  await settle(20);
+  assert.equal(asked(), first, 'a failure after a good list wipes it and does not loop');
   assert.equal(doc.querySelector('#models-list .mdl-grp-toggle .mdl-st'), null, 'no harness state');
   assert.equal(doc.querySelector('#models-list .mdl-fix'), null, 'no provider fix');
   assert.equal(doc.querySelector('#models-list .mdl-sub-h .mdl-st'), null, 'no provider state');
@@ -438,6 +443,21 @@ test('15: what the page cannot know it does not claim: no engines, no "Not ready
   const known = await boot({ hash: 'models' });
   assert.equal(toggle(known.doc, 'claude').querySelector('.mdl-st').textContent, 'Ready');
   assert.ok(known.doc.querySelector('#models-list .mdl-fix[data-row="copilot"]'), 'the Providers payload replaces the name list');
+});
+
+test('a failing /api/engines is asked once per paint, never in a loop', async () => {
+  const { calls } = await boot({ hash: 'models', arms: [['GET', '/api/engines', { status: 500, body: { error: 'boom' } }]] });
+  const asked = () => calls.filter((c) => c === 'GET /api/engines').length;
+  await settle(20);
+  const first = asked();
+  await settle(20);
+  assert.equal(asked(), first, 'no new paint, no new ask');
+  frame('settings-changed');
+  await settle(20);
+  const repainted = asked();
+  assert.ok(repainted > first, 'the repaint asks again, since nothing was stamped');
+  await settle(20);
+  assert.equal(asked(), repainted, 'and stays flat');
 });
 
 test('15b: a not-ready head words the /api/engines cause (the page hands the rows on, not only ready names)', async () => {

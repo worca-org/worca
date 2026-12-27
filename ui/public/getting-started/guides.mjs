@@ -283,7 +283,7 @@ export function createGuides({ host: el, deps }) {
       r = await asked;
       if (r.ok && engine === 'claude') {
         await (onboarding || loadOnboarding());
-        if (setupDlg.engine === engine) setupDlg.status = withSignInAnswer(setupDlg.status, gs.status);
+        if (!manual && setupDlg.engine === engine) setupDlg.status = withSignInAnswer(setupDlg.status, gs.status);
       } else await onboarding;
     } finally {
       if (setupDlg.asking === engine) setupDlg.asking = null;

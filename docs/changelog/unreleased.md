@@ -15,6 +15,9 @@ cannot start; it pauses with the cause and fix, and a fix that needs a restart d
 A configured path is shown as the command name in chat errors and paused runs. An earlier answer is shown at once while a
 new check runs, and opening the Claude dialog checks the sign-in again.
 
+When the model list could not be read as the page opened, the next look asks again instead of showing no state for a
+minute, and after Check again the Claude dialog shows that check's answer.
+
 A run or chat that fails for no known reason now also checks, in the background, whether your `~/.zshrc` or `~/.bashrc`
 replaces `git`, `node`, `npm` or `gh` with a function that fails inside Claude Code, and says so. A network wait names
 `ANTHROPIC_BASE_URL` (also when it is set in `~/.claude/settings.json`) instead of the host. `worca "<task>"` and
