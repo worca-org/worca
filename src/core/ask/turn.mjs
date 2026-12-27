@@ -55,7 +55,7 @@ import { scheduleDefaults, chatPrefs } from '../settings.mjs';
 import { ASK_ENGINES } from '../model-env.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
 import { chatLine } from '../../shared/cli-finding.mjs';
-import { cliChecksApply, checkAddress } from '../cli-check.mjs';
+import { cliChecksApply, checkAddress, checkCli } from '../cli-check.mjs';
 import { remoteModeOf } from '../remote-access.mjs';
 import { shellCheckApplies, testShellFile, shellFinding, shellTestEnv } from '../shell-file-check.mjs';
 import { ENDED_SET } from '../../shared/run-status.mjs';
@@ -323,6 +323,7 @@ class AskTurn extends EventEmitter {
       onOutOfTurn: deps.onOutOfTurn ?? (() => {}),
       shellFileTest: deps.shellFileTest ?? null,
       checkAddress: deps.checkAddress ?? null,
+      cliCheck: deps.cliCheck ?? null,
       onCommentMutation: deps.onCommentMutation ?? (() => {}),
       onWorktreeMutation: deps.onWorktreeMutation ?? (() => {}),
       mcpJoinNotice: deps.mcpJoinNotice ?? null,
@@ -849,7 +850,7 @@ class AskTurn extends EventEmitter {
     if (text) this.reducer.addBlock({ kind: 'notice', text, mcp: true });
   }
 
-  async _complete({ kind, status, reason = null, message = null, errorClass = undefined, code = undefined, notInstalled = null, cliFinding = null, shellCheck = false }) {
+  async _complete({ kind, status, reason = null, message = null, errorClass = undefined, code = undefined, notInstalled = null, cliFinding = null, shellCheck = false, signedOut: signedOutKnown = undefined }) {
     if (this._completed) return { status: this.status };
     this._completed = true;
     const d = this.deps;
@@ -907,7 +908,8 @@ class AskTurn extends EventEmitter {
       console.warn(`[worca-ask] turn ${this.assistantMessageId}: ${summary.reducerErrors} reducer error(s) absorbed`);
     }
     if (kind === 'error') {
-      const signedOut = this.engine === 'claude' ? await d.failedBecauseSignedOut({ message, model: this.model }).catch(() => false) : false;
+      const signedOut = typeof signedOutKnown === 'boolean' ? signedOutKnown
+        : this.engine === 'claude' ? await d.failedBecauseSignedOut({ message, model: this.model }).catch(() => false) : false;
       this._frame({
         type: 'ask-error', message: message ? clean(message) : 'unknown error', blocks: summary.blocks,
         ...(errorClass !== undefined ? { errorClass } : {}),
@@ -1151,6 +1153,11 @@ class AskTurn extends EventEmitter {
         if (this._trippedMessage()) return await this._complete({ kind: 'error', message: this._trippedMessage() });
         const s = this.reducer.snapshot();
         if (/max_turns|max_budget/.test(s.resultSubtype ?? '')) this._limitNotice(s.reason, limitsNow);
+        if (this.engine === 'claude' && !s.sawInit && !s.sawAssistant && !s.sawResult && !s.reason && this._cliChecks()) {
+          const noAnswer = await this._startTest();
+          if (this.abort.signal.aborted && !this.timedOut) return await this._complete({ kind: 'done', status: 'stopped', reason: 'user' });
+          if (noAnswer) return await this._complete({ kind: 'error', message: null, errorClass: 'cli', cliFinding: noAnswer, signedOut: false });
+        }
         return await this._complete({ kind: 'done', status: s.reason ? 'stopped' : 'done', reason: s.reason ?? null });
       } catch (err) {
         const s = this.reducer.snapshot();
@@ -1191,17 +1198,34 @@ class AskTurn extends EventEmitter {
         const cli = err?.errorClass === 'cli' && err.cliFinding ? err.cliFinding : null;
         const addr = !cli && err?.errorClass === 'network' && this.engine === 'claude' && !this.mock && (d.checkAddress || cliChecksApply())
           ? await (d.checkAddress ?? checkAddress)(this.model) : null;
+        const notInstalled = (err && typeof err.notInstalled === 'string' && err.notInstalled) || null;
+        let signedOut;
+        let found = null;
+        if (!cli && !addr && !err?.errorClass && !notInstalled && !this.timedOut && this._cliChecks()) {
+          signedOut = this.engine === 'claude' ? await d.failedBecauseSignedOut({ message: err?.message || String(err), model: this.model }).catch(() => false) : false;
+          if (!signedOut) found = await this._startTest();
+          if (this.abort.signal.aborted && !this.timedOut) return await this._complete({ kind: 'done', status: 'stopped', reason: 'user' });
+        }
         return await this._complete({
           kind: 'error',
           message: err?.message || String(err),
-          errorClass: err?.errorClass ?? undefined,
-          notInstalled: (err && typeof err.notInstalled === 'string' && err.notInstalled) || null,
-          cliFinding: cli ?? addr,
+          errorClass: found ? 'cli' : (err?.errorClass ?? undefined),
+          notInstalled,
+          cliFinding: cli ?? addr ?? found,
           shellCheck: true,
+          signedOut,
         });
       }
     }
     return { status: this.status };
+  }
+
+  _cliChecks() {
+    return !this.mock && (!!this.deps.cliCheck || (this.relay ? shellCheckApplies() : cliChecksApply({ remoteMode: remoteModeOf() })));
+  }
+
+  _startTest() {
+    return (this.deps.cliCheck ?? checkCli)(this.engine, { force: true }).catch(() => null);
   }
 
   _kickoffTitle() {

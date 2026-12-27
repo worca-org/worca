@@ -197,3 +197,117 @@ test('a crash repeating a configured path with spaces gives a detail without it'
   assert.ok(!f.detail.includes(bin));
   assert.ok(!f.detail.includes('My Tools'));
 });
+
+test('checkCli keeps an answer for 60 s, a finding and a fine answer alike, then tests again', async () => {
+  const t0 = 1_000_000;
+  const count = () => { const c = { n: 0 }; c.spawnImpl = (...x) => { c.n++; return realSpawn(...x); }; return c; };
+  for (const [label, bin, expectFinding] of [
+    ['finding', join(dir, 'ttl-gone', 'claude'), true],
+    ['fine', script('ttl-ok', 'echo "2.1.0 (Claude Code)"'), false],
+  ]) {
+    setCliFinding('claude', undefined);
+    const env = baseEnv({ WORCA_CLAUDE_BIN: bin });
+    const c = count();
+    const first = await checkCli('claude', { env, spawnImpl: c.spawnImpl, now: t0 });
+    assert.equal(Boolean(first), expectFinding, label);
+    await checkCli('claude', { env, spawnImpl: c.spawnImpl, now: t0 + 59_999 });
+    assert.equal(c.n, 1, label);
+    await checkCli('claude', { env, spawnImpl: c.spawnImpl, now: t0 + 60_000 });
+    assert.equal(c.n, 2, label);
+  }
+  setCliFinding('claude', undefined);
+  const bin = join(dir, 'ttl-later', 'claude');
+  const env = baseEnv({ WORCA_CLAUDE_BIN: bin });
+  assert.equal((await checkCli('claude', { env, now: t0 })).reason, 'var-no-file');
+  mkdirSync(join(dir, 'ttl-later'), { recursive: true });
+  writeFileSync(bin, '#!/bin/sh\necho "2.1.0 (Claude Code)"\n');
+  chmodSync(bin, 0o755);
+  assert.equal(await checkCli('claude', { env, now: t0 + 60_000 }), null);
+  setCliFinding('claude', undefined);
+});
+
+test('a crash detail holds no address, URL or path, also spaced and quoted ones', async () => {
+  const base = 'http://10.9.8.7:4000/x';
+  const lines = [
+    `refused by ${base} today`,
+    'connect ECONNREFUSED 10.9.8.7:4000 today',
+    'refused by https://proxy.example/v1 today',
+    'failed at /Users/someone/lib/x.js today',
+    'failed at /opt/My Apps/tool/run.js today',
+    "failed at '/opt/My Apps/tool' today",
+    'failed at "C:\\Program Files\\x\\y.exe" today',
+    'connect ECONNREFUSED ::1:4000',
+    'refused [::1]:4000 today',
+    'refused fe80::1 today',
+    'refused proxy.corp.example:8080 today',
+    'refused localhost:4000 today',
+    'failed at C:\\Program Files (x86)\\Foo\\x.exe',
+    'failed at /Users/a  b/c/e.js',
+    'failed at /opt/My App',
+    'failed at /opt/node+v20/bin/node',
+    'failed at /Users/josé/lib/x.js',
+    'failed at ./lib/x.js today',
+    'failed at lib/x.js today',
+  ];
+  const banned = [base, '10.9.8.7', 'proxy.example', 'someone', 'x.js', 'y.exe', 'tool', 'My Apps', 'Program Files', '/Users', '/opt', '::1', 'fe80', 'corp.example', 'localhost', 'x86', 'Foo', 'josé', 'App', 'v20', 'lib/'];
+  let i = 0;
+  for (const line of lines) {
+    const bin = script(`crash-${i++}`, `cat <<'EOT' >&2\n${line}\nEOT\nexit 3`);
+    const f = await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: bin, ANTHROPIC_BASE_URL: base }) });
+    assert.equal(f.reason, 'other');
+    for (const b of banned) assert.ok(!(f.detail ?? '').includes(b), `${line} -> ${f.detail}`);
+  }
+});
+
+test('a crash with nothing left after cleaning has no detail and reads It stopped.', async () => {
+  const { noticeLine } = await import('../src/shared/cli-finding.mjs');
+  const bin = script('crash-path-only', 'echo "/Users/someone/lib/x.js" >&2; exit 3');
+  const f = await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: bin }) });
+  assert.ok(!('detail' in f));
+  assert.match(noticeLine(f), /It stopped\./);
+});
+
+test('folder that is a file or cannot be entered -> null for ENOENT and EACCES', () => {
+  const env = baseEnv();
+  const file = join(dir, 'a-file');
+  writeFileSync(file, 'x');
+  for (const c of ['ENOENT', 'EACCES']) assert.equal(findingFromSpawnError('claude', err(c), { env, cwd: file }), null);
+  if (process.getuid?.() !== 0) {
+    const locked = join(dir, 'locked');
+    mkdirSync(locked, { mode: 0o000 });
+    try {
+      for (const c of ['ENOENT', 'EACCES']) assert.equal(findingFromSpawnError('claude', err(c), { env, cwd: locked }), null);
+    } finally { chmodSync(locked, 0o755); }
+  }
+});
+
+test('ENOENT with an existing file: env node -> node-missing; another missing interpreter -> other with the fixed detail, no path', async () => {
+  const shebang = (name, line) => { const p = join(dir, name); writeFileSync(p, `${line}\nexit 0\n`); chmodSync(p, 0o755); return p; };
+  const cases = [
+    ['sb-env-node', '#!/usr/bin/env node', 'node-missing'],
+    ['sb-abs-node', '#!/no/such/node', 'node-missing'],
+    ['sb-ruby', '#!/no/such/ruby', 'other'],
+  ];
+  for (const [name, line, reason] of cases) {
+    const bin = shebang(name, line);
+    const viaVar = findingFromSpawnError('claude', Object.assign(err('ENOENT'), { path: bin }), { env: baseEnv({ WORCA_CLAUDE_BIN: bin }) });
+    assert.equal(viaVar.reason, reason, name);
+    if (reason === 'node-missing') assert.equal(viaVar.fix, 'restart');
+    else assert.equal(viaVar.detail, 'the program its first line names is missing');
+    assert.ok(!JSON.stringify(viaVar).includes(dir), name);
+  }
+  const pathBin = join(dir, 'claude');
+  writeFileSync(pathBin, '#!/no/such/ruby\n');
+  chmodSync(pathBin, 0o755);
+  const viaPath = findingFromSpawnError('claude', Object.assign(err('ENOENT'), { path: 'claude' }), { env: baseEnv() });
+  assert.equal(viaPath.reason, 'other');
+  assert.ok(!JSON.stringify(viaPath).includes(dir));
+  rmSync(pathBin);
+  for (const [name, line, reason] of [['sb-real-node', '#!/no/such/node', 'node-missing'], ['sb-real-ruby', '#!/no/such/ruby', 'other']]) {
+    const bin = shebang(name, line);
+    const f = await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: bin }) });
+    assert.equal(f.reason, reason, name);
+    assert.ok(!JSON.stringify(f).includes(dir), name);
+  }
+  assert.equal(findingFromSpawnError('claude', err('ENOENT'), { env: baseEnv({ WORCA_CLAUDE_BIN: join(dir, 'nope', 'claude') }) }).reason, 'var-no-file');
+});

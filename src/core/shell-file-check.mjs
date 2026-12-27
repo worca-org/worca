@@ -13,9 +13,13 @@ import { killTree } from './graph/script-runner.mjs';
 const READ_MAX = 1024 * 1024;
 const FILES = { zsh: '.zshrc', bash: '.bashrc' };
 
+const SHELL_OPTION_SKIP = ['errexit', 'errreturn', 'errtrace', 'functrace', 'nounset', 'xtrace', 'verbose', 'noexec', 'exec', 'monitor', 'interactive', 'login', 'login_shell', 'shinstdin', 'singlecommand', 'onecmd', 'zle', 'emacs', 'vi', 'history', 'privileged', 'restricted', 'restricted_shell', 'extdebug', 'expand_aliases', 'posix'];
+const ZSH_SKIP = [...SHELL_OPTION_SKIP, ...SHELL_OPTION_SKIP.map((n) => `no${n}`)].join('|');
+const BASH_SKIP = SHELL_OPTION_SKIP.join('|');
+
 const SNAPSHOT = {
-  zsh: 'source "$HOME/.zshrc" </dev/null 2>/dev/null; { for f in ${(k)functions}; do case $f in _*) ;; *) typeset -f -- "$f";; esac; done; alias -L; print -r -- "export PATH=${(q)PATH}"; } >"$WORCA_SHELL_SNAPSHOT" 2>/dev/null',
-  bash: String.raw`source "$HOME/.bashrc" </dev/null 2>/dev/null; { for f in $(compgen -A function); do case $f in _*) ;; *) declare -f -- "$f";; esac; done; alias -p; printf "export PATH=%q\n" "$PATH"; } >"$WORCA_SHELL_SNAPSHOT" 2>/dev/null`,
+  zsh: `source "$HOME/.zshrc" </dev/null 2>/dev/null; { unsetopt kshoptionprint; for o in $(setopt); do case $o in ${ZSH_SKIP}) ;; *) print -r -- "setopt $o 2>/dev/null";; esac; done; for f in \${(k)functions}; do case $f in _*) ;; *) typeset -f -- "$f";; esac; done; alias -L; print -r -- "export PATH=\${(q)PATH}"; } >"$WORCA_SHELL_SNAPSHOT" 2>/dev/null`,
+  bash: String.raw`source "$HOME/.bashrc" </dev/null 2>/dev/null; { { shopt -p; set +o; } | while read -r a b c; do case $c in ${BASH_SKIP}) ;; *) printf '%s %s %s 2>/dev/null\n' "$a" "$b" "$c";; esac; done; for f in $(compgen -A function); do case $f in _*) ;; *) declare -f -- "$f";; esac; done; alias -p; printf "export PATH=%q\n" "$PATH"; } >"$WORCA_SHELL_SNAPSHOT" 2>/dev/null`,
 };
 const TEST = (command) => `shopt -s expand_aliases 2>/dev/null; source "$WORCA_SHELL_SNAPSHOT"; eval '${command} --version'`;
 
@@ -93,7 +97,7 @@ async function run({ env = process.env, timeoutMs = 8000, spawnImpl = spawn, pla
     const end = (code) => { children.delete(child); wakers.delete(wake); resolve(code); };
     const wake = () => end(null);
     child.on('error', () => end(null));
-    child.on('close', (code) => end(code));
+    child.on('close', (code) => { killTree(child); end(code); });
     wakers.add(wake);
   });
   try {

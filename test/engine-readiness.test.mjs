@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { claudeReady } from '../src/core/onboarding.mjs';
-import { withoutConfiguredPaths } from '../src/core/cli-check.mjs';
+import { withoutConfiguredPaths, checkCli, setCliFinding } from '../src/core/cli-check.mjs';
 import { engineReadiness } from '../src/core/engines/readiness.mjs';
 import { readyEnginesCached, resetEngineReadiness } from '../src/core/engines/ready-cache.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -201,4 +201,25 @@ test('enginesInUse is read once per call, and not at all when no row has a findi
   await engineReadiness({ preflights: idle, force: true, mock: false, backends: () => [], usedEngines, cliCheck: async () => null });
   assert.equal(reads, 0);
   resetEngineReadiness();
+});
+
+test('a CLI installed after a finding is ready once both caches pass 60 s', async () => {
+  const dir = tmpDir('worca-cc-readiness-ttl-');
+  const env = { PATH: dir, HOME: dir };
+  const idle = Object.fromEntries(['claude', 'codex', 'copilot', 'cursor', 'gemini', 'goose', 'opencode', 'qwen'].map((n) => [n, async () => ({})]));
+  const cliCheck = (e, o) => checkCli(e, { ...o, env });
+  const t0 = 5_000_000;
+  try {
+    setCliFinding('codex', undefined);
+    resetEngineReadiness();
+    const before = (await engineReadiness({ preflights: idle, now: t0, mock: false, cliCheck, env, backends: () => [] })).find((e) => e.name === 'codex');
+    assert.equal(before.ready, false);
+    writeFileSync(join(dir, 'codex'), '#!/bin/sh\necho "codex 1.0"\n', { mode: 0o755 });
+    const after = (await engineReadiness({ preflights: idle, now: t0 + 60_000, mock: false, cliCheck, env, backends: () => [] })).find((e) => e.name === 'codex');
+    assert.equal(after.ready, true);
+  } finally {
+    setCliFinding('codex', undefined);
+    resetEngineReadiness();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

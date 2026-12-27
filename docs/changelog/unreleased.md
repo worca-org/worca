@@ -17,6 +17,11 @@ replaces `git`, `node`, `npm` or `gh` with a function that fails inside Claude C
 `ANTHROPIC_BASE_URL` (also when it is set in `~/.claude/settings.json`) instead of the host. `worca "<task>"` and
 `worca resume` print `worca: warning:` on stderr when a CLI cannot start.
 
+A failed script step keeps its own error. An answer about a CLI is checked again after a minute, so an installed CLI
+reads ready without Check again. The detail names no address or path, a missing interpreter on a script's first line is
+named, and a failed chat turn checks the CLI first. The shell file test keeps your shell options and leaves nothing
+running.
+
 A failed run's card now shows the cause and the fix, and offers Retry only when it can help. A network wait on
 `ANTHROPIC_BASE_URL` says to check your VPN and that Worca retries by itself. A paused run, also when Auto could not
 choose a workflow, shows the cause and fix. A failed chat reads one plain sentence, and a shell file finding comes after

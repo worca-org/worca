@@ -4426,6 +4426,7 @@ export class RunHarness extends EventEmitter {
 
   _noteShellFinding(finding) {
     if (!finding || this.state.pauseReason !== 'error' || shellNoteOf(this.state.pauseDetail)) return false;
+    if (this._pausedNodeKind === 'script') return false;
     if (this.state.status === 'stopped' || this._rowHandedOff()) return false;
     const next = (detail) => `${detail ?? ''}\n${shellNote(finding)}`;
     this.state.pauseDetail = next(this.state.pauseDetail);

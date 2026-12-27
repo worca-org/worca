@@ -132,3 +132,73 @@ test('shellTestEnv is the spawn env: the broker secret is gone', () => {
     assert.ok(!('WORCA_BROKER_SECRET' in shellTestEnv()));
   } finally { if (had === undefined) delete process.env.WORCA_BROKER_SECRET; else process.env.WORCA_BROKER_SECRET = had; }
 });
+
+const skipZsh = process.platform === 'win32' || !existsSync('/bin/zsh');
+
+function setupZsh(rc) {
+  const home = mkdtempSync(join(tmpdir(), 'wsf-'));
+  writeFileSync(join(home, '.zshrc'), rc);
+  const bin = join(home, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'git'), '#!/bin/sh\nexit 0\n');
+  chmodSync(join(bin, 'git'), 0o755);
+  const env = { ...process.env, SHELL: '/bin/zsh', HOME: home, PATH: `${bin}:${process.env.PATH}` };
+  return { home, env };
+}
+
+test('zsh: a function that needs shwordsplit and nonomatch passes', { skip: skipZsh }, async () => {
+  const { env, home } = setupZsh([
+    'setopt shwordsplit',
+    'setopt nonomatch',
+    'git() {',
+    '  local v="a b"',
+    '  local n=0 x',
+    '  for x in $v; do n=$((n + 1)); done',
+    '  [ "$n" = 2 ] || return 5',
+    '  echo /no/such/dir/*.zz >/dev/null || return 6',
+    '  command git "$@"',
+    '}',
+    '',
+  ].join('\n'));
+  const r = await testShellFile({ env });
+  assert.equal(r.tested, true);
+  assert.deepEqual(r.fails, []);
+  rmSync(home, { recursive: true, force: true });
+});
+
+test('bash: a function written with extglob passes', { skip }, async () => {
+  const { env, home } = setup('shopt -s extglob\ngit() {\n  case a in +(a|b)) command git "$@";; *) return 4;; esac\n}\n');
+  const r = await testShellFile({ env });
+  assert.equal(r.tested, true);
+  assert.deepEqual(r.fails, []);
+  rmSync(home, { recursive: true, force: true });
+});
+
+test('options that end or trace the shell are not carried', { skip }, async () => {
+  const { env, home } = setup('set -o errexit\nset -o xtrace\ngit() { false; command git "$@"; }\n');
+  const r = await testShellFile({ env });
+  assert.equal(r.tested, true);
+  assert.deepEqual(r.fails, []);
+  rmSync(home, { recursive: true, force: true });
+});
+
+test('zsh: errexit, nounset and kshoptionprint are not carried', { skip: skipZsh }, async () => {
+  const { env, home } = setupZsh('setopt errexit nounset kshoptionprint\ngit() { false; echo $UNSET_NAME; command git "$@"; }\n');
+  const r = await testShellFile({ env });
+  assert.equal(r.tested, true);
+  assert.deepEqual(r.fails, []);
+  rmSync(home, { recursive: true, force: true });
+});
+
+test('a test that ends normally leaves no process behind', { skip }, async () => {
+  const { env, home } = setup("git() { command git \"$@\"; }\nsh -c 'echo $$ > \"$HOME/bg.pid\"; exec sleep 47.41' &\nwhile [ ! -s \"$HOME/bg.pid\" ]; do sleep 0.01; done\n");
+  const r = await testShellFile({ env });
+  assert.equal(r.tested, true);
+  const pid = Number(readFileSync(join(home, 'bg.pid'), 'utf8'));
+  let alive = true;
+  for (let i = 0; i < 50 && alive; i += 1) {
+    try { process.kill(pid, 0); await new Promise((res) => setTimeout(res, 100)); } catch { alive = false; }
+  }
+  assert.equal(alive, false);
+  rmSync(home, { recursive: true, force: true });
+});

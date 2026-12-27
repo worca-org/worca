@@ -51,7 +51,7 @@ export async function engineReadiness({ force = false, now = Date.now(), mock = 
     if (mock || typeof check !== 'function') return { name: e.name, label: engineLabel(e.name), ready: true, reason: null };
     if (cliChecksApply({ env })) {
       await inFlightCheck()?.catch(() => null);
-      const finding = await cliCheck(e.name, { force }).catch(() => null);
+      const finding = await cliCheck(e.name, { force, now }).catch(() => null);
       if (finding) {
         const reason = noticeLine(finding, { label: engineLabel(e.name), command: cliTarget(e.name).command, surface: 'notice' });
         return { name: e.name, label: engineLabel(e.name), ready: false, reason: clean(reason), cause: finding.state === 'missing' ? 'missing' : 'cli', finding, command: cliTarget(e.name).command };

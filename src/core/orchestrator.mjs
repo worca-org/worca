@@ -1562,8 +1562,9 @@ export class GraphOrchestrator extends RunHarness {
         if (this.abort.signal.aborted || this.state.status === 'stopped') throw err;
         if (isExecEnvFatal(err)) throw markTerminal(err);
         let cls = classifyError(err);
-        if (cls == null && await this._cliFindingFor(err, this._stepEngine(nc, ctx.role))) cls = 'cli';
-        if (cls == null && !err.shellChecked && !err.engineRefused && !KNOWN_NULL_CODES.has(err.code) && !this.execEnv
+        const agentStep = nc.kind === 'agent';
+        if (cls == null && agentStep && await this._cliFindingFor(err, this._stepEngine(nc, ctx.role))) cls = 'cli';
+        if (cls == null && agentStep && !err.shellChecked && !err.engineRefused && !KNOWN_NULL_CODES.has(err.code) && !this.execEnv
           && this._stepEngine(nc, ctx.role) === 'claude' && (this.opts.shellFileTest || (!this.claude.mock && shellCheckApplies()))) {
           err.shellChecked = true;
           this.startShellCheck();
@@ -1575,6 +1576,7 @@ export class GraphOrchestrator extends RunHarness {
         if (verdict.outcome === 'retry') { if (verdict.reset) attempt = 0; this._execStep(ctx, 'start'); continue; }
         if (verdict.outcome === 'pause') {
           const detail = err.cliFinding && (cls === 'cli' || cls === 'network') ? findingNote(err.cliFinding) : null;
+          this._pausedNodeKind = nc.kind;
           this._pauseFor(verdict.reason, err, { nc, ctx, cls, detail });
           throw pauseErr();
         }
