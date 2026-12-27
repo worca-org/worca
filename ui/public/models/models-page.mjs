@@ -632,6 +632,7 @@ export function createModelsView({ host: el, deps }) {
   }
 
   return {
+    repaintCatalogue,
     loadJobs, repaintJobs, paintProvidersTab, repaintProviders, providerRoot, mvState, syncRunEngine, loadModelsView,
     wire, load: loadModelsView, paint: renderModelsViewBody, show: showModelsPage, destroy,
   };

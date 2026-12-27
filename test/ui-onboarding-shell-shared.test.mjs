@@ -50,6 +50,7 @@ const server = (ob, { projects = [], level = null, settingsError = null } = {}) 
 const SETUP_READY = { name: 'claude', bin: 'claude', installed: true, ready: true, reason: null, finding: null, uses: [], shell: null };
 const SETUP_SIGNED_OUT = { ...SETUP_READY, ready: false, finding: { engine: 'claude', state: 'signin', reason: 'signed-out' } };
 const SETUP_MISSING = { ...SETUP_READY, installed: false, ready: false, finding: { engine: 'claude', state: 'missing', reason: 'not-found' } };
+const signedIn = (current) => ({ ...current, claude: { ...current.claude, auth: 'signed-in' } });
 const onboardingOf = (current) => ({ current, posts: [], gets: 0, hold: null, fail: null, down: null, setup: SETUP_READY, setupCalls: [] });
 
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: server(onboardingOf(status([], { welcomeSeen: true }))) });
@@ -149,6 +150,7 @@ test('Connect Claude Code reads its setup route on open: a page that loaded whil
   const signedOut = status([], { welcomeSeen: true, claude: { bin: 'claude', hint: null, auth: 'signed-out' } });
   const { doc, window, ob } = await boot({ onboarding: signedOut });
   ob.setup = SETUP_READY;
+  ob.current = signedIn(ob.current);
   click(window, doc.querySelector('.gs-pill'));
   await settle();
   click(window, doc.querySelector('.gs-tile[data-step="claude"]'));
@@ -198,6 +200,7 @@ test('Connect Claude Code › Check again: busy while it asks, one POST for two 
   assert.equal(doc.getElementById('engine-setup-state').textContent, 'Not found');
   assert.equal(checked(), 'Checked just now: still not found.');
   ob.setup = SETUP_READY;
+  ob.current = signedIn(ob.current);
   const before = ob.gets;
   click(window, btn);
   await settle();

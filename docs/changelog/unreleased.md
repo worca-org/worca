@@ -57,7 +57,7 @@ the error.
 
 The Connect dialog, the setup assistant, a notice at start and the Models page now show the same state word, cause and fix
 for a CLI you use. The dialog's Check again runs the server check, stays out of the way when only a restart helps, and
-clears the notice when the CLI works. Models has a **Check Claude Code** item (each CLI's own name) in a group's ⋯ menu,
+clears the notice when the CLI works, and the Models page follows it. Models has a **Check Claude Code** item (each CLI's own name) in a group's ⋯ menu,
 and says **Not found** for a missing CLI. A CLI nobody uses is never warned about.
 
 The Connect dialog reads well at 400px, the notice stays closed when you closed it, and no engine answer shows a configured

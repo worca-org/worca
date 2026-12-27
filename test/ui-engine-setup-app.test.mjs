@@ -15,7 +15,7 @@ const CATALOG = { models: [], efforts: ['low', 'medium', 'high'], default: null,
 const ONBOARDING = { steps: { claude: false }, done: 0, total: 9, hidden: false, welcomeSeen: true, setupFinished: true,
   claude: { bin: 'claude', hint: null, auth: null } };
 
-const answers = { setup: {} };
+const answers = { setup: {}, engines: null };
 let app = null;
 async function boot() {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
@@ -37,6 +37,8 @@ async function boot() {
     const ok = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
     if (url === '/api/ask/models') return ok(CATALOG);
     if (url.startsWith('/api/onboarding')) return ok(ONBOARDING);
+    if (url === '/api/models') return ok({ predefined: [{ id: 'claude-sonnet-5', label: 'Sonnet 5' }], models: [], efforts: [] });
+    if (url === '/api/engines' && answers.engines) return ok({ engines: answers.engines });
     const m = url.match(/^\/api\/engines\/([a-z]+)\/setup$/);
     if (m) {
       calls.push(`${opts?.method || 'GET'} ${url}`);
@@ -117,7 +119,7 @@ test('OpenAI Codex: asked on open with a GET, Check again is a POST, a line ever
   installed = true;
   doc.getElementById('engine-setup-check').click();
   await settle();
-  assert.equal(calls.at(-1), 'POST /api/engines/codex/setup', 'Check again is the POST');
+  assert.equal(calls.filter((u) => u.includes('/codex/setup')).at(-1), 'POST /api/engines/codex/setup', 'Check again is the POST');
   assert.equal(doc.getElementById('engine-setup-state').textContent, 'Not signed in');
   assert.equal(doc.querySelector('#engine-setup-status .ob-setup-checked').textContent, 'Checked just now: still not signed in.');
   assert.equal(doc.getElementById('engine-setup-check').disabled, false);
@@ -142,4 +144,30 @@ test('a failed check says so; Claude\'s dialog reads its own setup route and ask
   assert.ok(calls.includes('GET /api/engines/claude/setup'));
   assert.ok(calls.some((u) => u.includes('recheck=1')), 'opening Claude asks a fresh sign-in state');
   assert.equal(doc.querySelector('#engine-setup-status .ob-setup-checked'), null, 'no line left over from Goose');
+});
+
+test('Check again reads the engine list again and the open Catalogue shows the new state', async () => {
+  const { window, doc, calls } = app;
+  const cannotRun = { engine: 'claude', state: 'cli', reason: 'other' };
+  const row = (over) => ({ name: 'claude', bin: 'claude', installed: true, ready: true, reason: null, finding: null, uses: [], shell: null, ...over });
+  answers.setup = { claude: row({ ready: false, finding: cannotRun }) };
+  answers.engines = [answers.setup.claude];
+  window.location.hash = 'models';
+  window.dispatchEvent(new window.Event('hashchange'));
+  await settle();
+  const list = doc.getElementById('models-list');
+  list.querySelector('.mdl-grp[data-engine="claude"] .mdl-grp-more').click();
+  await settle();
+  [...doc.querySelectorAll('.menu .menu-item')].find((n) => n.textContent.includes('Check Claude Code')).click();
+  await settle();
+  doc.getElementById('engine-setup-check').click();
+  await settle();
+  assert.match(list.textContent, /Can't run/, 'a failing check reaches the Catalogue');
+  answers.setup = { claude: row() };
+  answers.engines = [row()];
+  calls.length = 0;
+  doc.getElementById('engine-setup-check').click();
+  await settle();
+  assert.equal(calls.filter((u) => u === '/api/engines').length, 1);
+  assert.doesNotMatch(list.textContent, /Can't run/);
 });

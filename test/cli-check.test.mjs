@@ -9,6 +9,7 @@ import {
   cliChecksApply, cliTarget, findingFromSpawnError, startTest, checkCli, cliFinding, cliFindings, setCliFinding, usesOf, withoutConfiguredPaths, withCommandNames,
 } from '../src/core/cli-check.mjs';
 
+const POSIX = { skip: process.platform === 'win32' };
 const dir = mkdtempSync(join(tmpdir(), 'cli-check-'));
 const script = (name, body, mode = 0o755) => {
   const p = join(dir, name);
@@ -19,7 +20,7 @@ const script = (name, body, mode = 0o755) => {
 const baseEnv = (extra = {}) => ({ PATH: `${dir}:/usr/bin:/bin`, HOME: dir, ...extra });
 const err = (code) => Object.assign(new Error(code), { code });
 
-test('works: prints the Claude Code banner -> no finding', async () => {
+test('works: prints the Claude Code banner -> no finding', POSIX, async () => {
   const bin = script('ok-claude', 'echo "2.1.0 (Claude Code)"');
   assert.equal(await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: bin }) }), null);
 });
@@ -38,14 +39,14 @@ test('variable to a missing file -> var-no-file, restart, names the variable onl
   assert.ok(!JSON.stringify(f).includes(dir));
 });
 
-test('~ literal -> var-no-file; bare name off PATH -> var-not-on-path; bare on PATH -> null', async () => {
+test('~ literal -> var-no-file; bare name off PATH -> var-not-on-path; bare on PATH -> null', POSIX, async () => {
   assert.equal((await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: '~/bin/claude' }) })).reason, 'var-no-file');
   assert.equal((await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: 'nope-claude' }) })).reason, 'var-not-on-path');
   script('on-path-claude', 'echo "Claude Code 2"');
   assert.equal(await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: 'on-path-claude' }) }), null);
 });
 
-test('another program -> var-wrong-program with the variable, wrong-program without', async () => {
+test('another program -> var-wrong-program with the variable, wrong-program without', POSIX, async () => {
   const bin = script('hello', 'echo "hello 1.0"');
   assert.equal((await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: bin }) })).reason, 'var-wrong-program');
   script('claude', 'echo "hello 1.0"');
@@ -54,7 +55,7 @@ test('another program -> var-wrong-program with the variable, wrong-program with
   rmSync(join(dir, 'claude'));
 });
 
-test('a folder and a 0644 file -> not-executable', async () => {
+test('a folder and a 0644 file -> not-executable', POSIX, async () => {
   const folder = join(dir, 'afolder');
   mkdirSync(folder);
   assert.equal((await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: folder }) })).reason, 'not-executable');
@@ -62,7 +63,7 @@ test('a folder and a 0644 file -> not-executable', async () => {
   assert.equal((await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: plain }) })).reason, 'not-executable');
 });
 
-test('node missing (both env stderr forms) -> node-missing with restart', async () => {
+test('node missing (both env stderr forms) -> node-missing with restart', POSIX, async () => {
   for (const msg of ['env: node: No such file or directory', "env: 'node': No such file or directory", 'env: \u2018node\u2019: No such file or directory']) {
     const bin = script('nonode', `echo "${msg}" >&2; exit 127`);
     const f = await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: bin }) });
@@ -79,7 +80,7 @@ test('a crash is other: key redacted, no path in detail', async () => {
   assert.ok(!f.detail.includes(dir));
 });
 
-test('a sleeper is silent after the deadline and its group is gone', async () => {
+test('a sleeper is silent after the deadline and its group is gone', POSIX, async () => {
   const pidFile = join(dir, 'sleeper.pid');
   const bin = script('sleeper', `sleep 30 & echo $! > ${pidFile}; wait`);
   const f = await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: bin }), timeoutMs: 400 });
@@ -224,7 +225,7 @@ test('a crash repeating a configured path with spaces gives a detail without it'
 
 const fineBin = (name) => script(name, 'echo "2.1.0 (Claude Code)"');
 
-test('checkCli: after 60 s the earlier answer comes back at once and a new test runs in the background', async () => {
+test('checkCli: after 60 s the earlier answer comes back at once and a new test runs in the background', POSIX, async () => {
   const t0 = 1_000_000;
   setCliFinding('claude', undefined);
   const bin = join(dir, 'ttl-later', 'claude');
@@ -245,7 +246,7 @@ test('checkCli: after 60 s the earlier answer comes back at once and a new test 
   setCliFinding('claude', undefined);
 });
 
-test('a background answer that differs clears the readiness cache; the same answer keeps it', async () => {
+test('a background answer that differs clears the readiness cache; the same answer keeps it', POSIX, async () => {
   const t0 = 2_000_000;
   const settle = async () => { await new Promise((r) => setTimeout(r, 300)); };
   setCliFinding('claude', undefined);
@@ -332,7 +333,7 @@ test('a crash detail holds no address, URL or path, also spaced and quoted ones'
   }
 });
 
-test('a crash with nothing left after cleaning has no detail and reads It stopped.', async () => {
+test('a crash with nothing left after cleaning has no detail and reads It stopped.', POSIX, async () => {
   const { noticeLine } = await import('../src/shared/cli-finding.mjs');
   const bin = script('crash-path-only', 'echo "/Users/someone/lib/x.js" >&2; exit 3');
   const f = await startTest('claude', { env: baseEnv({ WORCA_CLAUDE_BIN: bin }) });
@@ -340,7 +341,7 @@ test('a crash with nothing left after cleaning has no detail and reads It stoppe
   assert.match(noticeLine(f), /It stopped\./);
 });
 
-test('folder that is a file or cannot be entered -> null for ENOENT and EACCES', () => {
+test('folder that is a file or cannot be entered -> null for ENOENT and EACCES', POSIX, () => {
   const env = baseEnv();
   const file = join(dir, 'a-file');
   writeFileSync(file, 'x');
@@ -354,7 +355,7 @@ test('folder that is a file or cannot be entered -> null for ENOENT and EACCES',
   }
 });
 
-test('ENOENT with an existing file: env node -> node-missing; another missing interpreter -> other with the fixed detail, no path', async () => {
+test('ENOENT with an existing file: env node -> node-missing; another missing interpreter -> other with the fixed detail, no path', POSIX, async () => {
   const shebang = (name, line) => { const p = join(dir, name); writeFileSync(p, `${line}\nexit 0\n`); chmodSync(p, 0o755); return p; };
   const cases = [
     ['sb-env-node', '#!/usr/bin/env node', 'node-missing'],
@@ -385,7 +386,6 @@ test('ENOENT with an existing file: env node -> node-missing; another missing in
   assert.equal(findingFromSpawnError('claude', err('ENOENT'), { env: baseEnv({ WORCA_CLAUDE_BIN: join(dir, 'nope', 'claude') }) }).reason, 'var-no-file');
 });
 
-const POSIX = { skip: process.platform === 'win32' };
 const aliveCli = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const deadSoon = async (pid, ms = 3000) => { const t = Date.now(); while (aliveCli(pid) && Date.now() - t < ms) await new Promise((r) => setTimeout(r, 25)); return !aliveCli(pid); };
 
