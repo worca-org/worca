@@ -50,8 +50,7 @@ import {
 import { hasProjectSetting } from './settings-cascade.mjs';
 import { roleOf, roleAuthState, modelForJob } from './model-roles.mjs';
 import { roleDefaultFor, ROLE_DEFAULT_HARNESSES } from './role-defaults.mjs';
-import { mountDirs, validateMemoryScope, memoryWorkPath, MEMORY_RULES_REL } from './memory-sync.mjs';
-import { memoryRoot } from './memory-store.mjs';
+import { validateMemoryScope, MEMORY_RULES_REL } from './memory-sync.mjs';
 import { readCostCapOverride, totalWindowSpendUsd, costWindowStart, recordCostDelta, overCapText } from './cost-budget.mjs';
 import {
   readRunManifest, updateRunManifest, appendRunManifestWarnings, rescueModifiedMounts, removeInjectedPaths,
@@ -1719,20 +1718,7 @@ export class RunHarness extends EventEmitter {
     await this._registerEngineConfig().catch(warn("engine's checkout config"));
   }
 
-  async _reattachMemoryForStop() {
-    if (!this.pipeline?.dir) return;
-    const cwd = this.runCwd || null;
-    const dirs = mountDirs({ members: this.members, isWorkspace: this.isWorkspace, memoryScope: this.memoryScope });
-    const ledger = await this._checkedMemoryLedger({ cwd, mount: memoryWorkPath(this.pipeline.dir), dirs });
-    this._memoryLedgerLoaded = ledger?.loaded ?? null;
-    if (!ledger) return;
-    const scope = (this.runRoot && cwd === this.runRoot) ? 'runRoot'
-      : ([...this.workDirs.entries()].find(([, d]) => d === cwd)?.[0] ?? null);
-    if (scope) await this._registerMemoryMount(scope);
-    this.memoryChanges = ledger.changes;
-    this.state.memory = this.memorySummary();
-    this.memory = { root: memoryRoot(), mount: ledger.mount, rules: null, dirs: ledger.dirs, baseline: ledger.baseline };
-  }
+  _reattachMemoryForStop() { return runMemory.reattachMemoryForStop(this); }
 
   _earlyBranch() { return gitSetup.earlyBranch(this); }
   _resolveSingleBranches(opts) { return gitSetup.resolveSingleBranches(this, opts); }

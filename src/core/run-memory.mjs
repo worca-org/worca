@@ -39,8 +39,7 @@ const MEMORY_WRITE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit'
 
 const MEMORY_READ_TOOLS = new Set(['Read']);
 
-// Why: Once a drain found memory-loads/.retain.lock busy (held, planted or left by a dead harness), later drains of this
-// harness wait this long for it, not 10 s: they still count, without retaining, when it stays busy.
+// Why: A lock found busy once is likely planted or stale: later drains wait briefly, and still count without retaining.
 const MEMORY_LOADS_BUSY_LOCK_MS = 250;
 
 const RULES_COPY_PUT_BACK = 'changed in the read-only copy and put back; write into the memory directories instead';
@@ -70,9 +69,23 @@ export async function checkedMemoryLedger(host, { cwd, mount, dirs }) {
   const baseline = Object.fromEntries(Object.entries(ledger.baseline).filter(([key]) => keptRels.has(relOf(key))));
   const rules = cwd ? memoryRulesPath(cwd) : null;
   const legacyMount = !!rules && ledger.mount === rules && existsSync(rules) && await realDirsBelow(cwd, MEMORY_RULES_REL);
-  // `loaded` (the frozen set the run started with) is passed on raw: its readers validate it (noteBytesIndex).
   return { mount: legacyMount ? rules : mount, legacyMount, dirs: kept, dropped, baseline, changes: Array.isArray(ledger.changes) ? ledger.changes.filter(isObj) : [],
     ...(ledger.loaded !== undefined ? { loaded: ledger.loaded } : {}) };
+}
+
+export async function reattachMemoryForStop(host) {
+  if (!host.pipeline?.dir) return;
+  const cwd = host.runCwd || null;
+  const dirs = mountDirs({ members: host.members, isWorkspace: host.isWorkspace, memoryScope: host.memoryScope });
+  const ledger = await host._checkedMemoryLedger({ cwd, mount: memoryWorkPath(host.pipeline.dir), dirs });
+  host._memoryLedgerLoaded = ledger?.loaded ?? null;
+  if (!ledger) return;
+  const scope = (host.runRoot && cwd === host.runRoot) ? 'runRoot'
+    : ([...host.workDirs.entries()].find(([, d]) => d === cwd)?.[0] ?? null);
+  if (scope) await host._registerMemoryMount(scope);
+  host.memoryChanges = ledger.changes;
+  host.state.memory = host.memorySummary();
+  host.memory = { root: memoryRoot(), mount: ledger.mount, rules: null, dirs: ledger.dirs, baseline: ledger.baseline };
 }
 
 export async function mountRunMemory(host, { resume = false } = {}) {

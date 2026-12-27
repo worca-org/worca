@@ -22,7 +22,7 @@ import {
 } from '../src/core/memory-usage.mjs';
 import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 import { frozenManifest } from '../src/core/memory-sync.mjs';
-import fs, { appendFileSync, mkdirSync, symlinkSync, writeFileSync, readFileSync, lstatSync, statSync } from 'node:fs';
+import fs, { appendFileSync, symlinkSync, writeFileSync, readFileSync, lstatSync, statSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { RunHarness } from '../src/core/run-harness.mjs';
 import { listArtifacts, listRunArtifacts, resolveIndexedArtifactForRow, findPipelineRowById, readPipelineForResume } from '../src/core/artifacts.mjs';
@@ -149,24 +149,20 @@ test('drain + merge: a hook file is read once and removed, repeats count once, b
   await rm(pipe, { recursive: true, force: true });
 });
 
-// ── Retained load rows (memory-loads.ndjson, measurement M1) ─────────────────────────────────────────────────────────
 const SHA = 'ab'.repeat(32);
 const BYTES = () => noteBytesIndex({ files: [{ path: 'project/billing.md', bytes: 120, sha256: SHA }, { path: 'global/style.md', bytes: 40, sha256: SHA }] });
 const hookLine = (f, extra = {}) => JSON.stringify({ f, r: 'path_glob_match', t: 'src/billing/a.js', a: null, s: false, ...extra });
 const retainOpts = (over = {}) => ({ bytes: BYTES(), bytesFrom: 'frozen-set', executions: new Map(), drain: 'execution', hook: true, execEnv: 'local', ...over });
-/** A pipeline dir whose memory-loads/ holds `name` with `lines` (each ended by a newline). */
 async function pipeWith(name, lines) {
   const pipe = tmpDir('worca-usage-keep-');
   await mkdir(join(pipe, MEMORY_LOADS_DIR), { recursive: true });
   if (name) await writeFile(join(pipe, MEMORY_LOADS_DIR, name), lines.map((l) => `${l}\n`).join(''));
   return pipe;
 }
-/** The retained rows a reader that skips bad lines sees. */
 const keptRows = async (pipe) => (await readFile(join(pipe, MEMORY_LOADS_FILE), 'utf8')).split('\n').filter(Boolean)
   .flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
 const loadsOf = (rows) => rows.filter((r) => r.type === 'load');
 const drainsOf = (rows) => rows.filter((r) => r.type === 'drain');
-/** Replace fs.promises.<name> for the module's named imports (memory-sync's rig). */
 async function withFsHook(name, wrap, fn) {
   const real = fs.promises[name];
   fs.promises[name] = wrap(real); syncBuiltinESMExports();
@@ -207,7 +203,6 @@ test('U2: parseMemoryLoadLine keeps addresses and sizes only, and refuses what i
   assert.deepEqual([team.note, team.scope, team.projectKey, team.thread], ['team:shared', 'team', 'demo-00000001', 'main']);
   const glob = ok(hookLine('global/style.md'), { n: 1 });
   assert.deepEqual([glob.note, glob.scope, glob.projectKey, glob.bytes, glob.n], ['global:style', 'global', null, 40, 1]);
-  // two loads of one note in one execution are two rows
   assert.deepEqual([ok(hookLine('project/billing.md'), { n: 3 }).n, ok(hookLine('project/billing.md'), { n: 4 }).n], [3, 4]);
   for (const bad of ['not json', '[1]', '"x"', 'null']) assert.equal(refused(bad), 'malformed', bad);
   assert.equal(refused(hookLine('project/billing.md', { t: `src/${'x'.repeat(5000)}.js` })), 'oversize');
@@ -283,10 +278,8 @@ test('U4 + U12: one execution\'s drain keeps one load row per raw event and one 
   assert.deepEqual(appended, [{ created: true }]);
   assert.deepEqual(await readdir(join(pipe, MEMORY_LOADS_DIR)), [], 'the hook file and its claim are gone, so is the lock');
   assert.deepEqual(tally.events().map((e) => e.note), ['project:billing', 'global:style'], 'one hit per note');
-  // U12: no note text, prompt, session id, transcript path, agent_id, cwd or absolute path
   const text = JSON.stringify(rows.map(({ claim, sha256, ...r }) => r));
   for (const s of [cwd, '/secret/', 's-1', 'a1', 'Round half even', '/elsewhere']) assert.ok(!text.includes(s), s);
-  // an execution whose hook was on but wrote nothing: one drain row, `absent`; hook off: nothing at all
   await drainMemoryLoads(pipe, 'n_rev#1', DIRS, createUsageTally(), { retain: retainOpts({ execution: { executionId: 'n_rev#1', nodeId: 'n_rev', role: 'reviewer' } }) });
   await drainMemoryLoads(pipe, 'n_x#1', DIRS, createUsageTally(), { retain: retainOpts({ hook: false, execution: { executionId: 'n_x#1', nodeId: 'n_x', role: null } }) });
   const after = drainsOf(await keptRows(pipe));
@@ -311,7 +304,6 @@ test('U5: a row the hook appends after its execution\'s drain is retained by the
   ]);
   assert.deepEqual(drainsOf(await keptRows(pipe)).filter((r) => r.drain === 'run-end').map((r) => [r.hookFile, r.hook]), [['claimed', null], ['claimed', null]]);
   assert.deepEqual(tally.events().map((e) => e.note), ['global:style'], 'counted once');
-  // the resume harness does not know which executions drained: late is null
   appendFileSync(memoryLoadLogPath(pipe, 'e1'), `${hookLine('global/style.md')}\n`);
   await drainMemoryLoads(pipe, null, DIRS, createUsageTally(), { retain: retainOpts({ drain: 'resume', hook: null, executions }) });
   assert.equal(loadsOf(await keptRows(pipe)).find((r) => r.drain === 'resume').late, null);
@@ -323,7 +315,7 @@ test('U6: crash replay: a leftover claim partly retained appends only its missin
   const lines = [hookLine('project/billing.md'), hookLine('project/billing.md', { t: 'src/billing/b.js' }), hookLine('global/style.md')];
   const pipe = await pipeWith(`e1.${claim}.claimed`, lines);
   const pre = (n) => JSON.stringify({ v: 1, type: 'load', claim, n, drain: 'execution', path: 'project/billing.md' });
-  const old = `${pre(0)}\n${pre(1)}`;   // the second row torn: no newline
+  const old = `${pre(0)}\n${pre(1)}`;
   await writeFile(join(pipe, MEMORY_LOADS_FILE), old);
   const tally = createUsageTally();
   const res = await drainMemoryLoads(pipe, null, DIRS, tally, { retain: retainOpts({ drain: 'run-end', hook: null }) });
@@ -405,7 +397,7 @@ test('U14: a removal that fails once on one file: the files before and after it 
 test('U15: a held or planted drain lock: after lockTimeoutMs the drain counts without it and keeps nothing, leftover claims wait, and a drain that holds the lock takes them', async () => {
   const pipe = await pipeWith('x.jsonl', [hookLine('project/billing.md')]);
   const lock = join(pipe, MEMORY_LOADS_DIR, '.retain.lock');
-  await writeFile(lock, JSON.stringify({ pid: 1, at: '2999-01-01T00:00:00Z' }));   // pid 1 reads as alive, and the time never goes stale
+  await writeFile(lock, JSON.stringify({ pid: 1, at: '2999-01-01T00:00:00Z' }));
   await writeFile(join(pipe, MEMORY_LOADS_DIR, 'y.abc123.claimed'), `${hookLine('global/style.md')}\n`);
   const tally = createUsageTally();
   const t0 = Date.now();
@@ -415,7 +407,6 @@ test('U15: a held or planted drain lock: after lockTimeoutMs the drain counts wi
   assert.deepEqual([res.lockBusy, res.retainError, res.retained], [true, 'lock busy', 0]);
   assert.equal(existsSync(join(pipe, MEMORY_LOADS_FILE)), false, 'nothing is kept without the lock');
   assert.deepEqual((await readdir(join(pipe, MEMORY_LOADS_DIR))).sort(), ['.retain.lock', 'y.abc123.claimed']);
-  // an execution drain counts too, and writes no 'absent' row
   await writeFile(memoryLoadLogPath(pipe, 'e1'), `${hookLine('project/billing.md')}\n`);
   const t1 = createUsageTally();
   const r1 = await drainMemoryLoads(pipe, 'e1', DIRS, t1, { lockTimeoutMs: 100, retain: retainOpts({ execution: { executionId: 'e1', nodeId: 'n1', role: 'x' } }) });
@@ -431,7 +422,6 @@ test('U15: a held or planted drain lock: after lockTimeoutMs the drain counts wi
   await rm(pipe, { recursive: true, force: true });
 });
 
-/** A bare harness for _recordMemoryUsage: one execution with a read of project:billing in its tool-event tally. */
 function usageHarness(pipe) {
   const h = Object.create(RunHarness.prototype);
   const reads = createUsageTally();
@@ -483,7 +473,7 @@ test('U7: the claim is a rename: a line the hook appends right after it lands in
   let fired = 0;
   await withFsHook('rename', (real) => async (from, to) => {
     const r = await real(from, to);
-    if (String(from) === log && !fired++) appendFileSync(log, `${hookLine('global/style.md')}\n`);
+    if (basename(String(from)) === basename(log) && !fired++) appendFileSync(log, `${hookLine('global/style.md')}\n`);
     return r;
   }, () => drainMemoryLoads(pipe, 'e1', DIRS, createUsageTally(), { retain: retainOpts({ execution: { executionId: 'e1', nodeId: 'n1', role: 'implementer' } }) }));
   assert.equal(fired, 1);
@@ -511,7 +501,6 @@ test('U8: the cap: load rows stop at maxBytes and are counted, the drain row use
   const loadBytes = (await readFile(join(pipe, MEMORY_LOADS_FILE), 'utf8')).split('\n').filter((l) => l.includes('"type":"load"')).reduce((s, l) => s + Buffer.byteLength(l) + 1, 0);
   assert.ok(loadBytes <= 2048, 'load rows alone stay under the cap');
   assert.deepEqual(tally.events().map((e) => e.note), ['project:billing'], 'the tally is unchanged');
-  // a file already at the ceiling takes nothing more
   await writeFile(join(pipe, MEMORY_LOADS_FILE), 'x'.repeat(2048 + MEMORY_LOADS_SUMMARY_RESERVE - 1) + '\n');
   await writeFile(memoryLoadLogPath(pipe, 'e2'), `${lines[0]}\n`);
   const t2 = createUsageTally();
@@ -524,7 +513,6 @@ test('U8: the cap: load rows stop at maxBytes and are counted, the drain row use
 });
 
 test('U9: links: never written or read through, the hook file still counts or is dropped', async () => {
-  // (a) a link at memory-loads.ndjson
   const outside = tmpDir('worca-usage-canary-');
   const canary = join(outside, 'canary.txt');
   writeFileSync(canary, 'keep me\n');
@@ -537,12 +525,10 @@ test('U9: links: never written or read through, the hook file still counts or is
   assert.deepEqual(await readdir(join(a, MEMORY_LOADS_DIR)), [], 'the claim is removed');
   assert.equal(ta.size, 1, 'and counted');
   await assert.rejects(appendMemoryLoadRows(a, [], { type: 'drain' }, {}), /refusing to write through a link/);
-  // a hard link is refused too
   const h = await pipeWith(null, []);
   fs.linkSync(canary, join(h, MEMORY_LOADS_FILE));
   await assert.rejects(appendMemoryLoadRows(h, [], { type: 'drain' }, {}), /refusing to write through a link/);
   assert.equal(readFileSync(canary, 'utf8'), 'keep me\n');
-  // (b) memory-loads/ itself a link to a folder holding a hook file
   const elsewhere = tmpDir('worca-usage-elsewhere-');
   writeFileSync(join(elsewhere, 'e1.jsonl'), `${hookLine('project/billing.md')}\n`);
   const b = tmpDir('worca-usage-keep-');
@@ -553,7 +539,6 @@ test('U9: links: never written or read through, the hook file still counts or is
   assert.deepEqual(readdirSyncSorted(elsewhere), ['e1.jsonl'], 'nothing read, renamed or removed there');
   assert.equal(tb.size, 0);
   assert.equal(existsSync(join(b, MEMORY_LOADS_FILE)), false);
-  // (c) a hook file that is a link: the link goes, the target stays, refused as unsafe
   const c = await pipeWith(null, []);
   writeFileSync(join(outside, 'loads.jsonl'), `${hookLine('project/billing.md')}\n`);
   symlinkSync(join(outside, 'loads.jsonl'), join(c, MEMORY_LOADS_DIR, 'e1.jsonl'));
@@ -584,7 +569,6 @@ test('U16: a hook file over the read cap still tallies every line past it; only 
   assert.equal(capped.res.lines, 2, 'rows come from the capped prefix only');
   assert.deepEqual(capped.hits, whole.hits, 'the cap never changes the tally');
   assert.equal(whole.hits.length, 5);
-  // the same with retention off (a busy lock or a defragment drain)
   const plain = await tallyOf(() => ({ hookFileMax: lines[0].length * 2 + 10 }));
   assert.deepEqual(plain.hits, whole.hits);
 });
@@ -600,7 +584,6 @@ test('U10 + U11: a hook file over the read cap keeps its prefix up to the last n
   assert.ok(loadsOf(rows).every((r) => r.bytes === null && r.bytesFrom === 'unknown' && r.sha256 === null));
   assert.equal(drainsOf(rows)[0].bytesUnknown, 2);
   assert.equal(res.bytesUnknown, 2);
-  // malformed and oversize lines are counted on the drain row
   const p2 = await pipeWith('e2.jsonl', ['oops', hookLine('project/billing.md', { t: 'x'.repeat(5000) }), '{"f":"a.md","r":"session_start"}', hookLine('../up.md')]);
   await drainMemoryLoads(p2, 'e2', DIRS, createUsageTally(), { retain: retainOpts({ execution: { executionId: 'e2', nodeId: 'n1', role: 'x' } }) });
   assert.deepEqual(drainsOf(await keptRows(p2))[0].refused, { oversize: 1, malformed: 1, reason: 1, unsafePath: 1 });
@@ -650,7 +633,6 @@ test('a run with a path-scoped note: hook file per execution, hits from the hook
   assert.ok(!JSON.stringify(proj).includes('Round half even'), 'counts only, never note text');
   assert.equal(existsSync(join(sandboxHome, '.claude')), false, 'the user\'s Claude settings are never written');
   assert.equal(existsSync(join(dir, '.claude', 'settings.json')) || existsSync(join(dir, '.claude', 'settings.local.json')), false, 'nor the project\'s');
-  // H1: every raw load is kept per execution in memory-loads.ndjson, indexed but hidden from the browse lists
   const pdir = orch.getState().pipelineDir;
   const rows = await keptRows(pdir);
   const firstImpl = seen.find((s) => s.key === 'implementer').exec;
@@ -674,7 +656,6 @@ test('a run with a path-scoped note: hook file per execution, hits from the hook
   assert.ok((await listRunArtifacts(id)).some((a) => a.kind === MEMORY_LOADS_KIND), 'listed without the browse filter');
   assert.ok(!(await listRunArtifacts(id, { browsableOnly: true })).some((a) => a.kind === MEMORY_LOADS_KIND), 'hidden from the browse lists');
   assert.equal((await resolveIndexedArtifactForRow(findPipelineRowById(id), MEMORY_LOADS_FILE))?.text, await readFile(join(pdir, MEMORY_LOADS_FILE), 'utf8'), 'still served by its exact path');
-  // U12 on the run's own file: no note body, prompt, session id, transcript path, agent_id, cwd or absolute path
   const text = JSON.stringify(rows.map(({ claim, sha256, ...r }) => r));
   for (const s of [dir, orch.runCwd, '/secret/', 's-1', '"a1"', 'Round half even', 'demo task']) assert.ok(!text.includes(s), s);
 });

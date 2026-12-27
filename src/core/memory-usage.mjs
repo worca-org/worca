@@ -19,23 +19,18 @@ const KEEP_DAYS = 90;
 const KEEP_TRIGGERS = 5;
 const LOCK_OPTS = { timeoutMs: 10_000 };
 export const MEMORY_LOADS_DIR = 'memory-loads';
-/** The run-level file the raw load rows are kept in (in the pipeline dir), and its artifact kind. */
 export const MEMORY_LOADS_FILE = 'memory-loads.ndjson';
 export const MEMORY_LOADS_KIND = 'memory-loads';
-/** Cap for `load` rows; `drain` rows may also use the reserve above it. Nothing is written past cap + reserve. */
 export const MEMORY_LOADS_MAX_BYTES = 8 * 1024 * 1024;
 export const MEMORY_LOADS_SUMMARY_RESERVE = 256 * 1024;
-/** At most this much of one claimed hook file is read, and a raw line over MEMORY_LOAD_LINE_MAX bytes is refused. */
 export const HOOK_FILE_MAX_BYTES = 2 * 1024 * 1024;
 export const MEMORY_LOAD_LINE_MAX = 4096;
 const RETAIN_LOCK = '.retain.lock';
 const RETAIN_LOCK_TIMEOUT_MS = 10_000;
-/** The longest name a file system takes, in bytes: a claim name over it cannot be made. */
 const NAME_MAX = 255;
 const CLAIMED_RE = /^(.+)\.([0-9a-z]+)\.claimed$/;
 const SHA_RE = /^[0-9a-f]{64}$/i;
 const AGENT_TYPE_RE = /^[A-Za-z0-9._:-]{1,64}$/;
-// C0 controls, DEL and the two line separators — built at run time, never as raw characters in a literal.
 const CTRL_RE = new RegExp(`[${String.fromCharCode(0)}-${String.fromCharCode(0x1f)}${String.fromCharCode(0x7f)}${String.fromCharCode(0x2028)}${String.fromCharCode(0x2029)}]`);
 const execFileOf = (executionId) => String(executionId).replace(/[^A-Za-z0-9._-]/g, '_');
 const safeNotePath = (p) => typeof p === 'string' && p.length <= 256 && p.endsWith('.md') && safeRelPath(p);
@@ -112,9 +107,6 @@ export function createUsageTally() {
   };
 }
 
-/** `frozenManifest(...)` output or a ledger's `loaded` → Map<path, { bytes, sha256 }>. Pure; the ledger is agent-writable,
- *  so an entry without a safe `.md` path (≤ 256 chars), a whole non-negative byte count and a 64-hex sha256 is dropped. A
- *  Map, never a plain object: `constructor.md` and `__proto__.md` are ordinary keys. */
 export function noteBytesIndex(loaded) {
   const out = new Map();
   const files = loaded && typeof loaded === 'object' ? loaded.files : null;
@@ -129,11 +121,6 @@ export function noteBytesIndex(loaded) {
 
 const scopeOfRef = (ref) => (ref.file === 'global' ? 'global' : ref.note.startsWith('team:') ? 'team' : 'project');
 
-/**
- * One raw hook line → `{ ok: true, row }` (a retained `load` row, §3.3 of the M1 plan) or `{ ok: false, reason }` with
- * reason `oversize` | `malformed` | `reason` | `unsafe-path`. Pure. Only the hook's `f`, `t`, `a` and `s` are read; the
- * row adds the drain's context (`ctx`: dirs, bytes Map, bytesFrom, at, drain, claim, n, execution, late).
- */
 export function parseMemoryLoadLine(line, ctx = {}) {
   if (typeof line !== 'string') return { ok: false, reason: 'malformed' };
   if (Buffer.byteLength(line, 'utf8') > MEMORY_LOAD_LINE_MAX) return { ok: false, reason: 'oversize' };
@@ -158,15 +145,6 @@ export function parseMemoryLoadLine(line, ctx = {}) {
   } };
 }
 
-/**
- * Append a claim's `load` rows and its `drain` row to `<pipelineDir>/memory-loads.ndjson` in ONE write. Never through a
- * link: a link, a non-file or a hard-linked file at the name throws. Load rows go while the file stays ≤ `maxBytes` (the
- * rest are `overCap`); the drain row, which gets the final `retained`/`duplicates`/`overCap`, may use the reserve above
- * it; nothing goes past `maxBytes + MEMORY_LOADS_SUMMARY_RESERVE`. `leftoverClaim`: rows of that claim already in the file
- * (by `n`) are skipped as `duplicates`, and when that claim already has its `drain` row none is added (the readout sums
- * drain rows). A file that does not end in a newline (a torn row) gets one first.
- * @returns {Promise<{ written, overCap, duplicates, created, full, drainWritten }>}
- */
 export async function appendMemoryLoadRows(pipelineDir, loadRows, drainRow, { maxBytes = MEMORY_LOADS_MAX_BYTES, leftoverClaim = null } = {}) {
   const file = join(pipelineDir, MEMORY_LOADS_FILE);
   const refuse = () => new Error(`refusing to write through a link: ${MEMORY_LOADS_FILE}`);
@@ -174,7 +152,6 @@ export async function appendMemoryLoadRows(pipelineDir, loadRows, drainRow, { ma
   try { st = await lstat(file); } catch (err) { if (err?.code !== 'ENOENT') throw err; }
   if (st && (!st.isFile() || st.nlink > 1)) throw refuse();
   const ceiling = maxBytes + MEMORY_LOADS_SUMMARY_RESERVE;
-  // Read-write (not write-only): the dedupe and the last-byte check read the very file this handle appends to.
   const fh = await open(file, fsc.O_RDWR | fsc.O_APPEND | fsc.O_CREAT | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0), 0o644);
   try {
     const fst = await fh.stat();
@@ -221,22 +198,6 @@ const zeroRefused = () => ({ oversize: 0, malformed: 0, reason: 0, unsafePath: 0
 const REFUSED_KEY = { oversize: 'oversize', malformed: 'malformed', reason: 'reason', 'unsafe-path': 'unsafePath' };
 const newClaim = () => `${Date.now().toString(36)}${randomBytes(4).toString('hex')}`;
 
-/**
- * Drain hook files: one execution's, or every one left in the dir (`executionId` null: the run-end and resume drains,
- * which also take `.claimed` leftovers of a drain that crashed). Each file is claimed (renamed), read without following a
- * link or blocking (rows from at most `hookFileMax` bytes, cut at the last newline; the rest is still tallied), retained (with `opts.retain`), removed, and
- * right after its own removal tallied: each `path_glob_match` line → a `hit` in `tally`, malformed lines skipped, exactly
- * as before retention. A retention failure never changes the tally: it is reported as `retainError`.
- * Never throws (best-effort, as before retention): an error on one hook file leaves it for a later drain (counted in
- * `refused.unsafePath`, reported as `retainError`) and the other files are still drained and counted; a base whose claim
- * name would be over NAME_MAX bytes is refused (removed, `unsafePath`).
- * Steps up to each removal run under `<memory-loads>/.retain.lock`. When it cannot be taken within `lockTimeoutMs` (held,
- * planted, or left by a dead drain), the drain goes on without the lock and without retention (`lockBusy`, `retainError`
- * 'lock busy'): each `.jsonl` is still claimed by rename, so no hit is counted twice, and `.claimed` leftovers wait for a
- * drain that holds the lock (a live holder may be draining them).
- * `opts.retain`: `{ bytes: Map, bytesFrom, executions: Map<execFile, {executionId,nodeId,role}>, execution?, drain, hook,
- * execEnv, drainedExecutions?: Set, now?, maxBytes?, onAppended? }`.
- */
 export async function drainMemoryLoads(pipelineDir, executionId, dirs, tally, { retain = null, hookFileMax = HOOK_FILE_MAX_BYTES, lockTimeoutMs = RETAIN_LOCK_TIMEOUT_MS } = {}) {
   const res = { claims: 0, lines: 0, retained: 0, duplicates: 0, overCap: 0, refused: zeroRefused(), truncatedBytes: 0, bytesUnknown: 0, full: false, retainError: null, lockBusy: false };
   if (!pipelineDir) return res;
@@ -245,12 +206,11 @@ export async function drainMemoryLoads(pipelineDir, executionId, dirs, tally, { 
   let dirSt = null;
   try { dirSt = await lstat(dir); } catch (err) { if (err?.code !== 'ENOENT') { res.retainError = `memory-loads not read: ${why(err)}`; return res; } }
   if (dirSt && !dirSt.isDirectory()) { res.retainError = 'memory-loads is not a folder'; return res; }
-  // An execution whose hook was on but wrote nothing still gets its `drain` row ('absent').
   if (!dirSt && !(retain && executionId != null && retain.hook === true)) return res;
   let release = null;
   try { release = await acquireLock(join(dir, RETAIN_LOCK), { timeoutMs: lockTimeoutMs }); }
   catch (err) { res.lockBusy = true; res.retainError = err?.code === 'LOCK_TIMEOUT' ? 'lock busy' : `lock not taken: ${why(err)}`; }
-  if (!release) retain = null;   // no lock: count only, never retain
+  if (!release) retain = null;
   const absentRow = !!retain && executionId != null && retain.hook === true;
   const at = new Date(retain?.now ?? Date.now()).toISOString();
   const keep = async (rows, drainRow, leftoverClaim) => {
@@ -268,7 +228,6 @@ export async function drainMemoryLoads(pipelineDir, executionId, dirs, tally, { 
     let st;
     try { st = await lstat(path); } catch (err) { if (err?.code === 'ENOENT') return false; throw err; }
     if (!st.isFile()) { await unlink(path).catch(() => {}); res.refused.unsafePath += 1; return true; }
-    // 1. Claim: a hook append after this rename makes a fresh <base>.jsonl that a later drain takes.
     const claim = leftover ? leftover[2] : newClaim();
     const claimed = leftover ? path : folder.at(`${base}.${claim}.claimed`);
     if (!leftover && Buffer.byteLength(`${base}.${claim}.claimed`) > NAME_MAX) {
@@ -277,7 +236,6 @@ export async function drainMemoryLoads(pipelineDir, executionId, dirs, tally, { 
     if (!leftover) {
       try { await rename(path, claimed); } catch (err) { if (err?.code === 'ENOENT') return false; throw err; }
     }
-    // 2. Read: no link, no FIFO, at most hookFileMax bytes.
     let fh;
     try { fh = await open(claimed, fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0)); }
     catch (err) {
@@ -286,7 +244,6 @@ export async function drainMemoryLoads(pipelineDir, executionId, dirs, tally, { 
     }
     let body; let truncated = 0;
     const pending = [];
-    // The tally of one line, exactly as before retention: a `path_glob_match` → a hit, anything else nothing.
     const tallyLine = (line) => {
       let e;
       try { e = JSON.parse(line); } catch { return; }
@@ -301,8 +258,6 @@ export async function drainMemoryLoads(pipelineDir, executionId, dirs, tally, { 
       if (buf.length > hookFileMax) {
         const cut = buf.subarray(0, hookFileMax).lastIndexOf(0x0a) + 1;
         body = buf.subarray(0, cut);
-        // Only the retained rows are capped: the rest is read in chunks and still counted, so the cap never changes
-        // the tally.
         let pos = cut; let rest = 0; let partial = '';
         const chunk = Buffer.allocUnsafe(64 * 1024);
         for (;;) {
@@ -319,7 +274,6 @@ export async function drainMemoryLoads(pipelineDir, executionId, dirs, tally, { 
     } finally { await fh.close(); }
     res.claims += 1;
     const lines = body.toString('utf8').split('\n').filter((l) => l.trim());
-    // 3. Parse twice from the same text: (a) retained rows, (b) the tally exactly as before. They never feed each other.
     const ex = executionId != null
       ? { executionId, nodeId: retain?.execution?.nodeId ?? null, role: retain?.execution?.role ?? null }
       : (retain?.executions?.get(base) || {});
@@ -335,7 +289,6 @@ export async function drainMemoryLoads(pipelineDir, executionId, dirs, tally, { 
     });
     res.lines += lines.length; res.truncatedBytes += truncated; res.bytesUnknown += bytesUnknown;
     for (const k of Object.keys(refused)) res.refused[k] += refused[k];
-    // 4. Retain.
     if (retain) {
       await keep(rows, {
         v: 1, type: 'drain', claim, drain: retain.drain ?? null, ...execution, hook: typeof retain.hook === 'boolean' ? retain.hook : null,
@@ -343,8 +296,6 @@ export async function drainMemoryLoads(pipelineDir, executionId, dirs, tally, { 
         refused, truncatedBytes: truncated, bytesUnknown, drainedAt: at,
       }, leftover ? claim : null);
     }
-    // 5. Remove, then tally this file at once: a later file's failure never drops these hits, and a failed removal
-    //    counts nothing (the claim stays, and the drain that removes it counts it once).
     await rm(claimed, { force: true });
     for (const h of pending) tally.add(h.ref, 'hit', h.trigger);
     return true;
