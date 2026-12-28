@@ -518,7 +518,7 @@ test('exportVersion refuses a revision whose version dir would leave versions/ (
   assert.equal((await exportVersion('trav-plugin', sha, { repoUrl: root })).versionDir, join(pluginsRoot(), 'trav-plugin', 'versions', sha.slice(0, 7)));
 });
 
-test('addPluginRepo: a failed clone leaves no cache folder', async () => {
+test('addPluginRepo: a clone that was ended leaves no cache folder', async () => {
   const url = join(scratch, 'never-cloned.git');
   const boom = Object.assign(new Error('clone killed'), { killed: true });
   const exec = async (cmd, args, opts) => {

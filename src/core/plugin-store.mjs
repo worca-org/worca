@@ -71,14 +71,24 @@ export function stepLimitText(ms) {
 }
 
 const KILL_WAIT_MS = 2000;
+const GIT_TERM_GRACE_MS = 1_000;
 
-export function pluginExec({ stepMs = PLUGIN_EXEC_LIMITS.stepMs, setupMs = PLUGIN_EXEC_LIMITS.setupMs } = {}) {
+const liveGitChildren = new Set();
+const stillRunning = (child) => child.exitCode === null && child.signalCode === null;
+process.on('exit', () => {
+  for (const child of liveGitChildren) if (stillRunning(child)) child.kill('SIGTERM');
+});
+
+export function pluginExec({
+  stepMs = PLUGIN_EXEC_LIMITS.stepMs, setupMs = PLUGIN_EXEC_LIMITS.setupMs, spawn: spawnChild = spawn,
+} = {}) {
   return (cmd, args, opts = {}) => new Promise((resolvePromise, reject) => {
     const step = pluginStepName(cmd, args);
     const ms = step === 'npm ci' || step === 'uv sync' ? setupMs : stepMs;
-    const env = step === 'git' || step.startsWith('git ')
-      ? { ...(opts.env ?? process.env), GIT_TERMINAL_PROMPT: '0' }
-      : opts.env;
+    const isGit = step === 'git' || step.startsWith('git ');
+    const env = isGit ? { ...(opts.env ?? process.env), GIT_TERMINAL_PROMPT: '0' } : opts.env;
+    const ownGroup = !isGit && process.platform !== 'win32';
+    const gentle = isGit && process.platform !== 'win32';
     let settled = false;
     let timer = null;
     let release = () => {};
@@ -92,24 +102,36 @@ export function pluginExec({ stepMs = PLUGIN_EXEC_LIMITS.stepMs, setupMs = PLUGI
       fn(value);
     };
     const { maxBuffer = 16 * 1024 * 1024, ...spawnOpts } = opts;
-    const child = spawn(cmd, args ?? [], {
-      ...spawnOpts, env, detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    let child;
+    try {
+      child = spawnChild(cmd, args ?? [], {
+        ...spawnOpts, env, detached: ownGroup, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    const endStep = () => {
+      if (!gentle) { killTree(child); return; }
+      if (!stillRunning(child)) return;
+      child.kill('SIGTERM');
+      setTimeout(() => { if (stillRunning(child)) child.kill('SIGKILL'); }, GIT_TERM_GRACE_MS).unref();
+    };
+    child.on('error', (err) => finish(reject, err));
     let stdout = '';
     let stderr = '';
     let size = 0;
     const collect = (which) => (chunk) => {
       size += chunk.length;
       if (size > maxBuffer) {
-        killTree(child);
+        endStep();
         finish(reject, Object.assign(new Error('maxBuffer exceeded'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', stdout, stderr }));
         return;
       }
       if (which === 'out') stdout += chunk; else stderr += chunk;
     };
-    child.stdout.setEncoding('utf8').on('data', collect('out'));
-    child.stderr.setEncoding('utf8').on('data', collect('err'));
-    child.on('error', (err) => finish(reject, err));
+    child.stdout?.setEncoding('utf8').on('data', collect('out'));
+    child.stderr?.setEncoding('utf8').on('data', collect('err'));
     child.on('close', (code, signal) => {
       if (code === 0) { finish(resolvePromise, { stdout, stderr }); return; }
       const line = [cmd, ...(args ?? [])].join(' ');
@@ -117,11 +139,16 @@ export function pluginExec({ stepMs = PLUGIN_EXEC_LIMITS.stepMs, setupMs = PLUGI
         code, killed: signal !== null, signal, cmd: line, stdout, stderr,
       }));
     });
-    release = trackChild(child);
+    if (gentle) {
+      liveGitChildren.add(child);
+      release = () => { liveGitChildren.delete(child); };
+    } else {
+      release = trackChild(child);
+    }
     const hooks = ['SIGINT', 'SIGTERM', 'SIGHUP'].map((sig) => {
       const onSignal = () => {
         unhook();
-        killTree(child);
+        endStep();
         // Why: ending the child's own group is not enough; without another handler the signal must still end this process.
         if (process.listenerCount(sig) === 0) process.kill(process.pid, sig);
       };
@@ -135,12 +162,16 @@ export function pluginExec({ stepMs = PLUGIN_EXEC_LIMITS.stepMs, setupMs = PLUGI
         new Error(`${step} did not finish within ${stepLimitText(ms)}.`),
         { code: 'STEP_TIMED_OUT', step, limitMs: ms, killed: true },
       );
-      killTree(child);
-      child.stdout?.destroy();
-      child.stderr?.destroy();
-      if (child.exitCode !== null || child.signalCode !== null) { finish(reject, timedOut()); return; }
-      const wait = setTimeout(() => finish(reject, timedOut()), KILL_WAIT_MS);
-      child.once('exit', () => { clearTimeout(wait); finish(reject, timedOut()); });
+      const settleTimedOut = () => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        finish(reject, timedOut());
+      };
+      endStep();
+      if (!gentle) { child.stdout?.destroy(); child.stderr?.destroy(); }
+      if (!stillRunning(child)) { settleTimedOut(); return; }
+      const wait = setTimeout(settleTimedOut, gentle ? GIT_TERM_GRACE_MS + KILL_WAIT_MS : KILL_WAIT_MS);
+      child.once('exit', () => { clearTimeout(wait); settleTimedOut(); });
     }, ms);
   });
 }
