@@ -3,6 +3,27 @@ export const ON_BASE = 'already on the base: it fails the same way on the base b
 export const NEW_IN_PR = 'new in this pull request: it failed twice on the head and passed on the base branch. ';
 export const NOT_COMPARED = '; not compared with the base: ';
 
+const OWN_LABELS = [UNSTABLE, ON_BASE, NEW_IN_PR].map((t) => t.slice(0, t.indexOf(':')));
+
+const lead = (t) => t.replace(/^[\p{Cf}\p{Z}\s]+/u, '');
+const spaced = (t) => t.replace(/[\p{Zs}\p{Cf}]/gu, (c) => (/\p{Cf}/u.test(c) ? '' : ' '));
+
+export function stripOwnLabels(detail) {
+  let text = lead(String(detail));
+  for (let hit = true; hit;) {
+    const flat = spaced(text.slice(0, 60)).toLowerCase();
+    const label = OWN_LABELS.find((l) => flat.startsWith(l) && (flat[l.length] === ':' || flat.length === l.length || (l.includes(' ') && /^\s/.test(flat.slice(l.length)))));
+    hit = Boolean(label);
+    if (label) {
+      let seen = 0;
+      let at = 0;
+      while (seen < label.length && at < text.length) { if (!/\p{Cf}/u.test(text[at])) seen++; at++; }
+      text = lead(text.slice(at).replace(/^[\p{Cf}]*:/u, ''));
+    }
+  }
+  return text;
+}
+
 const clip = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 500);
 
 const notCompared = (check, reason) => ({ ...check, status: 'fail', detail: clip(`${check.detail ?? ''}${NOT_COMPARED}${reason}`) });

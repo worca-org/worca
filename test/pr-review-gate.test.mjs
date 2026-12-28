@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { numberDiff, parseUnifiedDiff, parseNameStatus } from '../plugins/pr-review/gate/diff.mjs';
 import { globToRegExp, matchesAny } from '../plugins/pr-review/gate/glob.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
-import gate, { resolveBase, boundDiff } from '../plugins/pr-review/scripts/pr-review-gate.mjs';
+import gate, { resolveBase, boundDiff, isText, textShownAsBinary } from '../plugins/pr-review/scripts/pr-review-gate.mjs';
 import hold from '../plugins/pr-review/scripts/pr-review-hold.mjs';
 import { linkIssues } from '../plugins/pr-review/gate/scan-checkout.mjs';
 
@@ -448,13 +448,96 @@ test('boundDiff: sensitive and hit sections are taken first; the output keeps di
   assert.ok(r.text.indexOf('a/c.mjs') < r.text.indexOf('a/d.mjs'));
 });
 
-test('boundDiff: a section larger than the limit alone is cut after its last whole hunk, and is recorded as cut', () => {
+test('boundDiff: a section larger than the room is cut at a line inside its hunk, never on a bare hunk line, and recorded as cut', () => {
   const big = section('big.mjs', 6);
   const room = Buffer.byteLength(section('big.mjs', 3)) + 5;
   const r = boundDiff(big + section('z.mjs'), room, ['big.mjs', 'z.mjs']);
   assert.deepEqual([r.cut, r.left], [['big.mjs'], ['z.mjs']]);
-  assert.equal((r.text.match(/^@@ /gm) || []).length, 3);
+  assert.ok(r.text.endsWith('\n') && !r.text.trimEnd().split('\n').at(-1).startsWith('@@'));
+  const one = boundDiff(section('big.mjs', 1, 'y'.repeat(400)) + section('s.mjs'), 300, ['big.mjs', 's.mjs']);
+  assert.deepEqual([one.cut, one.left], [[], ['big.mjs']]);
+  assert.ok(one.text.includes('a/s.mjs'));
   assert.deepEqual(boundDiff(big, 20, ['big.mjs']), { text: '', left: ['big.mjs'], cut: [] });
+  const lines = boundDiff(`diff --git a/n.mjs b/n.mjs\n--- a/n.mjs\n+++ b/n.mjs\n@@ -0,0 +1,50 @@\n${'+row\n'.repeat(50)}`, 120, ['n.mjs']);
+  assert.deepEqual(lines.cut, ['n.mjs']);
+  assert.ok(lines.text.includes('+row') && Buffer.byteLength(lines.text) <= 120);
+});
+
+test('boundDiff: small files go first, so one large sensitive file never pushes them out', () => {
+  const limit = 1000;
+  const bigRisky = section('sec.mjs', 8, 'k'.repeat(100));
+  const u3 = bigRisky + section('a.mjs') + section('b.mjs') + section('c.mjs');
+  const r = boundDiff(u3, limit, ['sec.mjs', 'a.mjs', 'b.mjs', 'c.mjs'], { risky: new Set(['sec.mjs']) });
+  for (const n of ['a.mjs', 'b.mjs', 'c.mjs']) assert.ok(r.text.includes(`a/${n}`), n);
+  assert.deepEqual([r.left, r.cut], [[], ['sec.mjs']]);
+});
+
+test('boundDiff: tier order: risky small, other small, risky big, other big', () => {
+  const small = Buffer.byteLength(section('a.mjs'));
+  const keep = boundDiff(section('a.mjs') + section('b.mjs'), small + 5, ['a.mjs', 'b.mjs'], { risky: new Set(['b.mjs']) });
+  assert.ok(keep.text.includes('a/b.mjs') && !keep.text.includes('a/a.mjs'));
+  const bigs = section('x.mjs', 6) + section('y.mjs', 6);
+  const both = boundDiff(bigs, 500, ['x.mjs', 'y.mjs'], { risky: new Set(['y.mjs']) });
+  assert.ok(both.text.includes(section('y.mjs', 6)));
+  assert.ok(!both.text.includes(section('x.mjs', 6)));
+});
+
+test('isText: a zero byte inside the first 8000 bytes makes it binary', () => {
+  assert.equal(isText(Buffer.concat([Buffer.alloc(8000, 1), Buffer.from([0])])), true);
+  assert.equal(isText(Buffer.concat([Buffer.alloc(7999, 1), Buffer.from([0])])), false);
+});
+
+test('textShownAsBinary: reads HEAD, or the base for a deleted file; unreadable counts as text', () => {
+  const bin = (p, extra = '') => `diff --git a/${p} b/${p}\n${extra}Binary files a/${p} and b/${p} differ\n`;
+  const u3 = bin('t.mjs') + bin('d.mjs', 'deleted file mode 100644\n') + bin('r.png') + bin('n.mjs');
+  const asked = [];
+  const blobs = { 'HEAD:t.mjs': Buffer.from('text'), 'main:d.mjs': Buffer.from('text'), 'HEAD:r.png': Buffer.from([1, 0, 2]) };
+  const found = textShownAsBinary(u3, ['t.mjs', 'd.mjs', 'r.png', 'n.mjs'], (spec) => { asked.push(spec); return blobs[spec] ?? null; }, 'main');
+  assert.deepEqual(found, ['t.mjs', 'd.mjs', 'n.mjs']);
+  assert.deepEqual(asked, ['HEAD:t.mjs', 'main:d.mjs', 'HEAD:r.png', 'HEAD:n.mjs']);
+});
+
+test('gate: a text file shown as binary is left out, not fully checked, and asked about', async () => {
+  const dir = gitDir('prgate-binary');
+  commit(dir, { 'README.md': '# hi\n', '.gitattributes': '*.mjs binary\n', 'src/a.mjs': 'export const a = 1;\n' }, 'first');
+  git(dir, 'branch', 'pr-base');
+  commit(dir, { 'src/a.mjs': 'export const a = 2;\n', 'logo.bin': 'x\0y' }, 'change');
+  const { env, out } = envelope(dir);
+  await gate(env);
+  const scan = JSON.parse(readFileSync(join(out, 'scan.json'), 'utf8'));
+  assert.ok(scan.diffCut.left.includes('src/a.mjs'));
+  assert.deepEqual([scan.notFullyChecked, scan.reasons.includes('diff')], [true, true]);
+  const q = scan.questions.find((x) => x.id === 'binary-text');
+  assert.deepEqual([q.lens, q.paths], ['security', ['src/a.mjs']]);
+  assert.match(readFileSync(join(out, 'diff.md'), 'utf8'), /Shown as binary but text, read them in the checkout: "src\/a\.mjs"\./);
+});
+
+test('gate: a real binary file is not listed', async () => {
+  const dir = repoWith({ 'logo.bin': 'x\0y\0' });
+  const { env, out } = envelope(dir);
+  await gate(env);
+  const scan = JSON.parse(readFileSync(join(out, 'scan.json'), 'utf8'));
+  assert.equal(scan.diffCut, undefined);
+  assert.equal(scan.questions.some((x) => x.id === 'binary-text'), false);
+});
+
+test('gate: one huge new file leaves the small files in the diff and shows in part', async () => {
+  const dir = repoWith({ 'src/huge.mjs': 'export const h = 1;\n'.repeat(600), 'src/a.mjs': 'export const a = 1;\n', 'src/b.mjs': 'export const b = 1;\n' });
+  const { env, out } = envelope(dir, { params: { maxDiffBytes: 3000 } });
+  await gate(env);
+  const diff = readFileSync(join(out, 'diff.md'), 'utf8');
+  assert.ok(diff.includes('a/src/a.mjs') && diff.includes('a/src/b.mjs'));
+  assert.ok(diff.includes('a/src/huge.mjs') && diff.includes('export const h = 1;'));
+  assert.match(diff, /Cut at a line: "src\/huge\.mjs"\./);
+});
+
+test('gate: file names in the cut note keep their letters and lose only control characters and backticks', async () => {
+  const dir = repoWith({ 'src/ok.mjs': 'export const a = 1;\n', 'src/отчет.mjs': 'export const b = 2;\n'.repeat(400), 'src/a`b\n.mjs': 'export const c = 2;\n'.repeat(400) });
+  const { env, out } = envelope(dir, { params: { maxDiffBytes: 1500 } });
+  await gate(env);
+  const note = readFileSync(join(out, 'diff.md'), 'utf8').split('\n').find((l) => l.startsWith('The diff is cut to'));
+  assert.ok(note.includes('"src/отчет.mjs"'), note);
+  assert.ok(note.includes('"src/a\'b?.mjs"'), note);
 });
 
 test('gate: a large file in the middle leaves the files after it in the diff, and scan.diffCut records it', async () => {
@@ -1010,4 +1093,20 @@ test('scanDiff: notCovered counts all, lists at most 200', () => {
   const r = scanDiff(filesOf(obj), c, MAP);
   assert.equal(r.notCovered.count, 250);
   assert.equal(r.notCovered.paths.length, 200);
+});
+
+test('numberDiff: a file after a cut hunk is numbered from its own header', () => {
+  const cut = 'diff --git a/big.js b/big.js\n--- a/big.js\n+++ b/big.js\n@@ -1,200 +1,200 @@\n+a\n+b\n';
+  const next = 'diff --git a/y.js b/y.js\n--- a/y.js\n+++ b/y.js\n@@ -10,2 +10,3 @@\n x\n+n\n z\n';
+  const lines = numberDiff(cut + next).split('\n');
+  assert.match(lines.find((l) => l.endsWith('+n')), /^ {4}11 \+n$/);
+});
+
+test('boundDiff and textShownAsBinary: a CR inside a line never splits or glues sections', () => {
+  const crlf = 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -0,0 +1,3 @@\n+l1\r\n+l2\r\n+l3\r\n';
+  const next = 'diff --git a/y.js b/y.js\n--- a/y.js\n+++ b/y.js\n@@ -1 +1 @@\n-a\n+b\n';
+  const cut = boundDiff(crlf + next, Buffer.byteLength(crlf) - 4 + 10, ['a.js', 'y.js']);
+  assert.ok(!/[^\n]diff --git/.test(cut.text));
+  const u3 = 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -0,0 +1 @@\n+x\rdiff --git a/q b/q\ndiff --git a/v.mjs b/v.mjs\nBinary files a/v.mjs and b/v.mjs differ\n';
+  assert.deepEqual(textShownAsBinary(u3, ['a.js', 'v.mjs'], () => Buffer.from('text')), ['v.mjs']);
 });

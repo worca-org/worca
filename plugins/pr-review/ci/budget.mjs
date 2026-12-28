@@ -23,7 +23,7 @@ export class BudgetReadError extends Error {
 export function parseUsd(text, name) {
   const raw = String(text ?? '');
   const n = Number(raw);
-  if (!/^[0-9]+(\.[0-9]+)?$/.test(raw) || !Number.isFinite(n)) throw new Error(`PR review: ${name} must be a number`);
+  if (!/^[0-9]+(\.[0-9]+)?$/.test(raw) || !Number.isFinite(n)) throw new Error(`PR review: ${name} is not a valid amount. No review was started.`);
   return n;
 }
 

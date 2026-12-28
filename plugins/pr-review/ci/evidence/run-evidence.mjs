@@ -1,14 +1,14 @@
 import { spawn as nodeSpawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { findChrome as realFindChrome, launchChrome as realLaunchChrome, connect as realConnect } from './cdp.mjs';
 import { checkNonFunctional, checkPerformance, checkRoute } from './checks.mjs';
 import { loadEvidenceConfig, MAP_ENTRY_MS, MAP_MAX_RUN, MAP_SCRIPT_CHECKS } from './config.mjs';
-import { settleRepeat } from './repeat.mjs';
+import { settleRepeat, stripOwnLabels } from './repeat.mjs';
 import { MAX_CHECKS, MAX_SCREENSHOTS, parseEvidenceText, statusOfChecks, checkError, EVIDENCE_VERSION } from './format.mjs';
 import { liveCheckOf } from '../../gate/scan-checkout.mjs';
 
@@ -17,7 +17,7 @@ const HEAD = /^[0-9a-f]{40}$/;
 const LOG_KEEP = 200 * 1024;
 const FLAGS = ['checkout', 'base-ref', 'head', 'criteria-dir', 'out'];
 
-export const SCRIPT_CHANGED = 'the base copy of the script or its folder changed after it was made, so it did not run';
+export const BASE_CHANGED = 'a tracked file of the base copy changed after it was made, so the check was not run on it';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -54,21 +54,25 @@ function tailLog(file) {
   } catch {}
 }
 
-function hashTree(root) {
-  const hashes = new Map();
-  const walk = (rel) => {
-    const abs = join(root, rel);
-    const st = lstatSync(abs);
-    if (st.isSymbolicLink()) hashes.set(rel, createHash('sha256').update(readlinkSync(abs)).digest('hex'));
-    else if (st.isDirectory()) {
-      for (const name of readdirSync(abs)) if (name !== '.git') walk(join(rel, name));
-    } else if (st.isFile()) hashes.set(rel, createHash('sha256').update(readFileSync(abs)).digest('hex'));
-  };
-  walk('');
-  return hashes;
+function hashPath(root, rel) {
+  const abs = join(root, rel);
+  const st = lstatSync(abs);
+  if (st.isSymbolicLink()) return `l:${createHash('sha256').update(readlinkSync(abs)).digest('hex')}`;
+  if (st.isFile()) return `f:${createHash('sha256').update(readFileSync(abs)).digest('hex')}`;
+  throw new Error('not a file');
 }
 
-const sameHashes = (a, b) => a.size === b.size && [...a].every(([k, v]) => b.get(k) === v);
+function recordTree(root, listing) {
+  const record = new Map();
+  for (const line of listing.split('\0')) {
+    if (!line) continue;
+    const tab = line.indexOf('\t');
+    if (line.slice(0, tab).split(' ')[1] === 'commit') continue;
+    const rel = line.slice(tab + 1);
+    record.set(rel, hashPath(root, rel));
+  }
+  return record;
+}
 
 const cleanText = (s, n = 200) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, n);
 const cleanName = (s) => String(s).replace(/[^A-Za-z0-9 ._:/#()-]/g, '_').slice(0, 80) || 'Check';
@@ -221,32 +225,28 @@ export async function main(argv, deps = {}) {
     const config = loaded.config;
 
     let baseTree = null;
-    const baseHashes = new Map();
+    let baseRecord = null;
     const entriesById = new Map((config.checks ?? []).map((e) => [e.id, e]));
     const matched = (live.checks ?? []).map((id) => entriesById.get(id)).filter(Boolean);
-    const scriptFolder = (entry) => dirname(entry.script);
     const ensureBaseTree = () => {
       baseTree ??= (async () => {
         try {
           const dir = join(tmp, 'base');
           d.exec(['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '--detach', dir, `origin/${baseRef}`], checkout);
           baseDir = dir;
-          for (const entry of matched) {
-            if (!entry.script) continue;
-            try { baseHashes.set(entry.id, hashTree(join(dir, scriptFolder(entry)))); } catch { baseHashes.set(entry.id, null); }
-          }
+          try { baseRecord = recordTree(dir, d.exec(['ls-tree', '-r', '-z', '--full-tree', 'HEAD'], dir)); } catch { baseRecord = null; }
           return { dir };
         } catch { return { error: 'the base could not be built' }; }
       })();
       return baseTree;
     };
-    const tamperedEntry = (entry) => {
-      if (!baseDir || !baseHashes.has(entry.id)) return false;
-      const before = baseHashes.get(entry.id);
-      if (before === null) {
-        try { hashTree(join(baseDir, scriptFolder(entry))); return true; } catch { return false; }
-      }
-      try { return !sameHashes(before, hashTree(join(baseDir, scriptFolder(entry)))); } catch { return true; }
+    const baseChanged = () => {
+      if (!baseDir) return false;
+      if (baseRecord === null) return true;
+      try {
+        for (const [rel, hash] of baseRecord) if (hashPath(baseDir, rel) !== hash) return true;
+        return false;
+      } catch { return true; }
     };
     const needsBase = matched.some((e) => e.script) || config.routes.length > 0 || matched.some((e) => e.page)
       || (config.performance.enabled && config.performance.compareBase);
@@ -318,12 +318,15 @@ export async function main(argv, deps = {}) {
       baseAppTry ??= (async () => {
         const tree = await ensureBaseTree();
         if (tree.error) return tree;
+        if (baseChanged()) return { error: BASE_CHANGED, changed: true };
         if (config.setup.trim()) {
           const st = await runCommand(config.setup, tree.dir, env({ PORT: '0' }), join(out, 'base-setup.log'), config.timeouts.setupMs);
           if (st.code !== 0) return { error: 'the base could not be built' };
+          if (baseChanged()) return { error: BASE_CHANGED, changed: true };
         }
         const started = await startApp(config, tree.dir, 'base-app.log');
         if (!started.base) return { error: 'the base could not be built' };
+        if (baseChanged()) return { error: BASE_CHANGED, changed: true };
         baseAppUrl = started.base;
         return { base: started.base };
       })();
@@ -344,28 +347,30 @@ export async function main(argv, deps = {}) {
       }
     };
 
-    const changedScript = (u) => ({ id: u.id, kind: 'functional', name: cleanName(u.name), status: 'fail', detail: SCRIPT_CHANGED });
+    const changedBase = (u) => notRun(u, BASE_CHANGED);
 
     const repeatUnit = async (u) => {
       const first = await phase(u, 'first', app.base);
-      if (u.tampered?.()) return [changedScript(u)];
+      if (u.tampered?.()) return [changedBase(u)];
       if (first === null) return null;
       if (first === ENTRY_CAP) return [notRun(u, `it ran out of its ${Math.round(entryMs / 1000)} s`)];
       if (!failed(first)) return first;
       if (overTime()) return settleRepeat({ first, repeat: null, base: null, baseError: null });
-      if (u.tampered?.()) return [changedScript(u)];
+      if (u.tampered?.()) return [changedBase(u)];
       const again = await phase(u, 'repeat', app.base);
-      if (u.tampered?.()) return [changedScript(u)];
+      if (u.tampered?.()) return [changedBase(u)];
       const repeat = Array.isArray(again) && !timedOut ? again : null;
       if (!repeat || !failed(repeat)) return settleRepeat({ first, repeat, base: null, baseError: null });
       const b = await withinTime(ensureBaseApp);
       if (b === null) return settleRepeat({ first, repeat: null, base: null, baseError: null });
+      if (b.changed) return [changedBase(u)];
       if (b.error) return settleRepeat({ first, repeat, base: null, baseError: b.error });
-      if (u.tampered?.()) return [changedScript(u)];
+      if (u.tampered?.()) return [changedBase(u)];
       const onBase = await phase(u, 'base', b.base);
-      if (u.tampered?.()) return [changedScript(u)];
+      if (u.tampered?.()) return [changedBase(u)];
       if (onBase === ENTRY_CAP) return settleRepeat({ first, repeat, base: null, baseError: `it ran out of its ${Math.round(entryMs / 1000)} s on the base` });
       if (!Array.isArray(onBase) || timedOut) return settleRepeat({ first, repeat, base: null, baseError: 'the checks ran out of time' });
+      if (baseChanged()) return [changedBase(u)];
       return settleRepeat({ first, repeat, base: onBase, baseError: null });
     };
 
@@ -404,7 +409,7 @@ export async function main(argv, deps = {}) {
       const unit = {
         id: `${entry.id}-exit`, kind: 'functional', name: entry.name, managed: true, entry: true, skip: over,
         changed: false,
-        tampered: () => unit.changed,
+        tampered: () => unit.changed || baseChanged(),
         run: (url, { phase: ph }) => runScript(entry, url, ph, unit),
       };
       return unit;
@@ -428,10 +433,11 @@ export async function main(argv, deps = {}) {
       if (ph === 'base') compareUrl = url;
       else if (entry.compare) {
         const b = await ensureBaseApp();
+        if (b.changed) return [notRun(u, BASE_CHANGED)];
         if (b.error) return [notRun(u, 'it needs the running base, which could not be built')];
         compareUrl = b.base;
       }
-      if (tamperedEntry(entry)) { unit.changed = true; return []; }
+      if (baseChanged()) { unit.changed = true; return []; }
       const file = join(mkdtempSync(join(tmp, 'checks-')), 'checks.json');
       const scriptEnv = env({ PORT: '0', PR_REVIEW_BASE_URL: headUrl, PR_REVIEW_CHECKS_OUT: file, CHROME_BIN: chromePath, ...(compareUrl ? { PR_REVIEW_COMPARE_URL: compareUrl } : {}) });
       const left = Math.max(1, realDeadline - Date.now());
@@ -459,10 +465,22 @@ export async function main(argv, deps = {}) {
         id: 'perf-1', kind: 'performance', name: 'Performance', route: config.performance.routes[0],
         run: async () => {
           let compareBaseUrl;
-          if (config.performance.compareBase) compareBaseUrl = (await ensureBaseApp()).base;
-          return checkPerformance(session, { baseUrl: app.base, routes: config.performance.routes, reps: config.performance.reps, compareBaseUrl });
+          if (config.performance.compareBase) {
+            const b = await ensureBaseApp();
+            if (b.changed) return [notRun({ id: 'perf-1', kind: 'performance', name: 'Performance', route: config.performance.routes[0] }, BASE_CHANGED)];
+            compareBaseUrl = b.base;
+          }
+          const got = await checkPerformance(session, { baseUrl: app.base, routes: config.performance.routes, reps: config.performance.reps, compareBaseUrl });
+          if (compareBaseUrl && baseChanged()) return [notRun({ id: 'perf-1', kind: 'performance', name: 'Performance', route: config.performance.routes[0] }, BASE_CHANGED)];
+          return got;
         },
       });
+    }
+
+    function stripDetail(raw) {
+      const { detail, ...rest } = raw;
+      const text = stripOwnLabels(detail);
+      return text ? { ...rest, detail: text } : rest;
     }
 
     function commandChecks(file, code, { prefix = 'cmd', max = MAX_CHECKS - 40, name = 'Project checks', silentIsNotRun = false } = {}) {
@@ -481,7 +499,8 @@ export async function main(argv, deps = {}) {
       else if (list.length === 0 && code === 0 && silentIsNotRun) return silent('the script wrote an empty list of checks');
       else {
         const seen = new Set();
-        for (const entry of list) {
+        for (const raw of list) {
+          const entry = raw !== null && typeof raw === 'object' && typeof raw.detail === 'string' ? stripDetail(raw) : raw;
           if (entry === null || typeof entry !== 'object' || Array.isArray(entry) || typeof entry.id !== 'string' || entry.id === 'exit' || entry.id === 'invalid') { problem ??= 'a check has no usable id'; continue; }
           const c = { ...entry, id: `${prefix}-${entry.id}` };
           delete c.screenshot;

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { settleRepeat, UNSTABLE, ON_BASE, NOT_COMPARED, NEW_IN_PR } from '../plugins/pr-review/ci/evidence/repeat.mjs';
+import { settleRepeat, stripOwnLabels, UNSTABLE, ON_BASE, NOT_COMPARED, NEW_IN_PR } from '../plugins/pr-review/ci/evidence/repeat.mjs';
 import { checkError } from '../plugins/pr-review/ci/evidence/format.mjs';
 
 const c = (id, status, detail) => ({ id, kind: 'functional', name: id, status, ...(detail ? { detail } : {}) });
@@ -84,4 +84,18 @@ test('settleRepeat: details stay within 500 characters, no control characters', 
     assert.equal(checkError(r, 0), null);
     assert.ok(r.detail.length <= 500);
   }
+});
+
+test('stripOwnLabels: our labels at the start go, in any case and repeated, and a label in the middle stays', () => {
+  assert.equal(stripOwnLabels('already on the base: x'), 'x');
+  assert.equal(stripOwnLabels('  Unstable: new in this pull request: y'), 'y');
+  assert.equal(stripOwnLabels('NEW IN THIS PULL REQUEST z'), 'z');
+  assert.equal(stripOwnLabels('unstable'), '');
+  assert.equal(stripOwnLabels('it is unstable: x'), 'it is unstable: x');
+});
+
+test('stripOwnLabels: invisible characters and non-breaking spaces do not hide a label, and a bare word stays', () => {
+  assert.equal(stripOwnLabels('​already on the base: x'), 'x');
+  assert.equal(stripOwnLabels('already on the⁠ base: x'), 'x');
+  assert.equal(stripOwnLabels('unstable network connection'), 'unstable network connection');
 });

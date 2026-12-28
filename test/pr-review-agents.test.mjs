@@ -147,8 +147,11 @@ test('agents: core, design and challenge read the browser results as data; secur
   for (const key of ['prReviewSecurity', 'prReviewTests']) assert.ok(!brief(key).includes('Browser results'), key);
 });
 
-test('agents: tests and challenge say only a check worded as new is evidence of a fault of this pull request', () => {
-  for (const key of ['prReviewTests', 'prReviewChallenge']) assert.ok(brief(key).includes('Only a check whose detail starts with "new in this pull request:" is evidence of a fault of this pull request.'), key);
+test('agents: the challenge says which checks are not evidence and keeps the others as leads; the tests reviewer has no rule about the wording', () => {
+  const chal = brief('prReviewChallenge');
+  for (const s of ['already on the base', 'unstable', 'not compared with the base', "project's own command", 'non-functional', 'performance']) assert.ok(chal.includes(s), s);
+  assert.ok(!chal.includes('new in this pull request'));
+  assert.ok(!brief('prReviewTests').includes('new in this pull request'));
 });
 
 test('agents: a copy of the workflow without the evidence wires validates', () => {

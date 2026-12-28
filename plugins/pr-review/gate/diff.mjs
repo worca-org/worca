@@ -128,6 +128,7 @@ export function numberDiff(text) {
   const pad = (n) => String(n).padStart(6);
   return text.split('\n').map((line, i, all) => {
     if (i === all.length - 1 && line === '') return line;
+    if (line.startsWith('diff --git ')) { oldLeft = 0; newLeft = 0; }
     if (oldLeft > 0 || newLeft > 0) {
       if (line.startsWith('\\')) return `${pad('')} ${line}`;
       if (line.startsWith('-')) { oldLeft--; return `${pad('')} ${line}`; }

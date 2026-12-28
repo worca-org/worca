@@ -154,8 +154,11 @@ test('scan-checkout: the test map entry of the old path is matched; notCovered l
   assert.deepEqual(miss.notCovered.paths, ['other/a.mjs']);
 });
 
-test('scan-checkout: a copy adds no old path', () => {
-  const cwd = repoWithMap({ 'src/a.mjs': BODY }, { 'src/copy.mjs': BODY });
+test('scan-checkout: a real copy record (C) adds the copy, not its source a second time', () => {
+  const cwd = repoWithMap({ 'src/a.mjs': BODY }, { 'src/a.mjs': `${BODY}more\n`, 'src/copy.mjs': BODY });
+  const listing = git(cwd, '-c', 'diff.renames=copies', 'diff', '--name-status', 'pr-base...HEAD');
+  assert.match(listing, /^C\d+\tsrc\/a\.mjs\tsrc\/copy\.mjs$/m);
+  git(cwd, 'config', 'diff.renames', 'copies');
   const r = scanOf(cwd);
-  assert.deepEqual([r.renames, r.paths, r.scan.files], [[], ['src/copy.mjs'], 1]);
+  assert.deepEqual([r.renames, r.paths, r.scan.files], [[], ['src/a.mjs', 'src/copy.mjs'], 2]);
 });

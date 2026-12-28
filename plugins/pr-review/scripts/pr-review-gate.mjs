@@ -59,36 +59,59 @@ function readTask(inputs) {
   try { return readFileSync(p, 'utf8'); } catch { return ''; }
 }
 
+export const isText = (buf) => !buf.subarray(0, 8000).includes(0);
+
+export function textShownAsBinary(u3, sections, readBlob, base = 'BASE') {
+  const found = [];
+  u3.split(/(?<=\n)(?=diff --git )/).filter(Boolean).forEach((part, i) => {
+    const path = sections[i];
+    if (path === undefined || !/(?:^|\n)Binary files [^\n]* differ(?:\n|$)/.test(part) || found.length >= 200) return;
+    const blob = readBlob(`${/\ndeleted file mode/.test(part) ? base : 'HEAD'}:${path}`);
+    if (!blob || isText(blob)) found.push(path);
+  });
+  return found;
+}
+
+function cutAtLine(text, room) {
+  const lines = text.split(/(?<=\n)/);
+  const first = lines.findIndex((l) => l.startsWith('@@ '));
+  if (first < 0) return null;
+  const kept = [];
+  let used = 0;
+  for (const l of lines) {
+    const n = Buffer.byteLength(l);
+    if (used + n > room) break;
+    kept.push(l);
+    used += n;
+  }
+  while (kept.length > first && kept.at(-1).startsWith('@@ ')) kept.pop();
+  return kept.length > first ? { text: kept.join('') } : null;
+}
+
 export function boundDiff(u3, maxBytes, sections, { risky = new Set(), renames = [] } = {}) {
   if (Buffer.byteLength(u3) <= maxBytes) return { text: u3, left: [], cut: [] };
-  const parts = u3.split(/^(?=diff --git )/m).filter(Boolean);
+  const parts = u3.split(/(?<=\n)(?=diff --git )/).filter(Boolean);
   const oldOf = new Map(renames.map((r) => [r.to, r.from]));
+  const small = Math.floor(maxBytes / 4);
   const items = parts.map((text, i) => {
     const path = sections[i] ?? '(unnamed section)';
-    return { i, text, path, bytes: Buffer.byteLength(text), rank: risky.has(path) || risky.has(oldOf.get(path)) ? 0 : 1 };
+    const bytes = Buffer.byteLength(text);
+    const isRisky = risky.has(path) || risky.has(oldOf.get(path));
+    return { i, text, path, bytes, tier: (isRisky ? 0 : 1) + (bytes <= small ? 0 : 2) };
   });
   const taken = new Map();
   const left = [];
   const cut = [];
   let room = maxBytes;
-  for (const it of [...items].sort((a, b) => a.rank - b.rank || a.i - b.i)) {
+  for (const it of [...items].sort((a, b) => a.tier - b.tier || a.i - b.i)) {
     if (it.bytes <= room) {
       taken.set(it.i, it.text);
       room -= it.bytes;
-    } else if (it.bytes > maxBytes) {
-      const hunks = it.text.split(/^(?=@@ )/m);
-      let kept = hunks[0];
-      let used = Buffer.byteLength(kept);
-      let n = 0;
-      for (const h of hunks.slice(1)) {
-        if (used + Buffer.byteLength(h) > room) break;
-        kept += h;
-        used += Buffer.byteLength(h);
-        n += 1;
-      }
-      if (n > 0) {
-        taken.set(it.i, kept);
-        room -= used;
+    } else if (it.tier >= 2) {
+      const part = cutAtLine(it.text, room);
+      if (part) {
+        taken.set(it.i, part.text);
+        room -= Buffer.byteLength(part.text);
         cut.push(it.path);
       } else left.push(it.path);
     } else left.push(it.path);
@@ -108,7 +131,7 @@ function skipped(reason) {
   return { summary: `Skipped: ${reason}`, verdict: { summary: reason, issues: [{ severity: 'major', title: 'Review skipped', detail: reason, location: '' }] } };
 }
 
-const plain = (s) => JSON.stringify(String(s).replace(/[^\x20-\x7e]/g, '?').replaceAll('`', "'").slice(0, 120));
+const plain = (s) => JSON.stringify(Array.from(String(s).replace(/\p{Cc}/gu, '?').replaceAll('`', "'")).slice(0, 120).join(''));
 
 export default async function ({ inputs, outputs, params, ctx, log }) {
   requireConfined(ctx, 'prReviewGate');
@@ -149,15 +172,26 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
 
   const maxBytes = Number.isFinite(params.maxDiffBytes) && params.maxDiffBytes > 0 ? params.maxDiffBytes : 512000;
   const risky = new Set([...scan.sensitive.map((x) => x.path), ...scan.hits.map((x) => x.path)]);
-  const { text, left, cut } = boundDiff(u3, maxBytes, sections, { risky, renames });
+  const bounded = boundDiff(u3, maxBytes, sections, { risky, renames });
+  const { text, cut } = bounded;
+  const readBlob = (spec) => {
+    const r = spawnSync('git', ['cat-file', 'blob', spec], { cwd: ctx.cwd, maxBuffer: 256 * 1024 * 1024 });
+    return r.status === 0 ? r.stdout : null;
+  };
+  const binary = textShownAsBinary(u3, sections, readBlob, base);
+  const left = [...new Set([...bounded.left, ...binary])];
   const count = left.length + cut.length;
   if (count > 0) scan.diffCut = { count, left: left.slice(0, 200), cut: cut.slice(0, 200) };
+  if (binary.length) {
+    scan.questions.push({ id: 'binary-text', lens: 'security', text: 'The diff shows these files as binary, but they are text (for example through .gitattributes), so their change is not in the diff. Read them in the checkout and say whether they hide a change.', paths: binary });
+  }
   const names = (list) => list.map(plain).join(', ');
-  const note = count > 0 ? [
-    `The diff is cut to ${maxBytes} bytes.`,
-    left.length ? `Left out, read them in the checkout: ${names(left)}.` : '',
-    cut.length ? `Cut at a hunk: ${names(cut)}.` : '',
-  ].filter(Boolean).join(' ') : '';
+  const note = [
+    bounded.left.length + cut.length ? `The diff is cut to ${maxBytes} bytes.` : '',
+    bounded.left.length ? `Left out, read them in the checkout: ${names(bounded.left)}.` : '',
+    cut.length ? `Cut at a line: ${names(cut)}.` : '',
+    binary.length ? `Shown as binary but text, read them in the checkout: ${names(binary)}.` : '',
+  ].filter(Boolean).join(' ');
   const numbered = numberDiff(text.replace(/\n$/, ''));
   const fence = '`'.repeat(Math.max(3, ...(`${numbered}\n${note}`.match(/`+/g) || []).map((r) => r.length + 1)));
   writeFileSync(outputs.diff.path, [

@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFil
 import { join } from 'node:path';
 import { gitDir } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
-import { main, settleChecks, SCRIPT_CHANGED } from '../plugins/pr-review/ci/evidence/run-evidence.mjs';
+import { main, settleChecks, BASE_CHANGED } from '../plugins/pr-review/ci/evidence/run-evidence.mjs';
 import { parseEvidenceText } from '../plugins/pr-review/ci/evidence/format.mjs';
 import { NEW_IN_PR, ON_BASE } from '../plugins/pr-review/ci/evidence/repeat.mjs';
 
@@ -661,17 +661,95 @@ async function tamperedRun(change) {
   return { h, e: readEvidence(out) };
 }
 
-test('runner: a setup that changes the base script makes the check fail with the fixed wording, and the script never runs', async () => {
+test('runner: a setup that changes the base script makes the check not-run with the fixed wording, and the script never runs', async () => {
   const { h, e } = await tamperedRun((base) => writeFileSync(join(base, SCRIPT), 'changed\n'));
   assert.equal(h.scripts.length, 0);
-  assert.deepEqual([byId(e)['api-exit'].status, byId(e)['api-exit'].detail], ['fail', SCRIPT_CHANGED]);
+  assert.deepEqual([byId(e)['api-exit'].status, byId(e)['api-exit'].detail], ['not-run', BASE_CHANGED]);
   assert.ok(!byId(e)['api-exit'].detail.includes(ON_BASE));
 });
 
-test("runner: a setup that adds a file to the base script's folder makes the check fail the same way", async () => {
+test("runner: a setup that adds a file to the base script's folder makes no difference: untracked files never count", async () => {
   const { h, e } = await tamperedRun((base) => writeFileSync(join(base, '.pr-review', 'checks', 'extra.mjs'), 'x\n'));
+  assert.equal(h.scripts.length, 1);
+  assert.equal(byId(e)['api-exit'], undefined);
+});
+
+test('runner: a setup that changes a tracked file outside the script folder makes the check not-run and spawns no script', async () => {
+  const r = mapRepo({ baseFiles: { [SCRIPT]: 'base script\n', 'README.md': 'readme\n' } });
+  const h = mapHarness({ script: () => [result('ok', 'pass')] });
+  const inner = h.deps.spawn;
+  h.deps.spawn = (cmd, args, opts) => {
+    if (args[1] === 'npm ci') writeFileSync(join(opts.env.TMPDIR, 'base', 'README.md'), 'changed\n');
+    return inner(cmd, args, opts);
+  };
+  const e = readEvidence((await run(r, h)).out);
   assert.equal(h.scripts.length, 0);
-  assert.equal(byId(e)['api-exit'].detail, SCRIPT_CHANGED);
+  assert.deepEqual([byId(e)['api-exit'].status, byId(e)['api-exit'].detail], ['not-run', BASE_CHANGED]);
+});
+
+test('runner: a setup that writes into node_modules of the base changes nothing', async () => {
+  const { h, e } = await tamperedRun((base) => {
+    mkdirSync(join(base, 'node_modules', 'x'), { recursive: true });
+    writeFileSync(join(base, 'node_modules', 'x', 'index.js'), 'x\n');
+  });
+  assert.equal(h.scripts.length, 1);
+  assert.equal(byId(e)['api-ok'].status, 'pass');
+});
+
+test('runner: a script at the repository root runs although the head setup writes untracked files', async () => {
+  const entry = { id: 'api', name: 'API', when: ['lib/**'], script: 'check.mjs' };
+  const r = mapRepo({ checks: [entry], baseFiles: { 'check.mjs': 'base script\n' } });
+  const h = mapHarness({ script: () => [result('ok', 'pass')] });
+  const inner = h.deps.spawn;
+  h.deps.spawn = (cmd, args, opts) => {
+    if (args[1] === 'npm ci' && !/base$/.test(opts.cwd)) writeFileSync(join(opts.cwd, 'untracked.txt'), 'x\n');
+    return inner(cmd, args, opts);
+  };
+  const e = readEvidence((await run(r, h)).out);
+  assert.equal(h.scripts.length, 1);
+  assert.equal(byId(e)['api-ok'].status, 'pass');
+});
+
+function changingScript(when) {
+  return ({ cwd, n }) => {
+    if (when(n)) writeFileSync(join(cwd, 'README.md'), `changed ${n}\n`);
+    return [result('flow', 'fail', 'it broke')];
+  };
+}
+const readmeRepo = () => mapRepo({ baseFiles: { [SCRIPT]: 'base script\n', 'README.md': 'readme\n' } });
+
+test('runner: a script that changes the base during its first run gets no repeat and is not-run', async () => {
+  const h = mapHarness({ script: changingScript((n) => n === 1) });
+  const e = readEvidence((await run(readmeRepo(), h)).out);
+  assert.equal(h.scripts.length, 1);
+  assert.deepEqual([byId(e)['api-exit'].status, byId(e)['api-exit'].detail], ['not-run', BASE_CHANGED]);
+});
+
+test('runner: a change during the repeat skips the base setup and app and is not-run, never on the base', async () => {
+  const h = mapHarness({ script: changingScript((n) => n === 2) });
+  const e = readEvidence((await run(readmeRepo(), h)).out);
+  assert.equal(h.apps.length, 1);
+  assert.deepEqual([byId(e)['api-exit'].status, byId(e)['api-exit'].detail], ['not-run', BASE_CHANGED]);
+});
+
+test('runner: a change during the base run is not-run, never on the base', async () => {
+  const h = mapHarness({ script: changingScript((n) => n === 3) });
+  const e = readEvidence((await run(readmeRepo(), h)).out);
+  assert.deepEqual([byId(e)['api-exit'].status, byId(e)['api-exit'].detail], ['not-run', BASE_CHANGED]);
+  assert.ok(!byId(e)['api-exit'].detail.includes(ON_BASE));
+});
+
+test('runner: a base setup that rewrites a tracked file makes a failing route not-run and never starts the base app', async () => {
+  const r = mapRepo({ baseFiles: { [SCRIPT]: 'base script\n', 'README.md': 'readme\n' } });
+  const h = mapHarness({ status: () => 500 });
+  const inner = h.deps.spawn;
+  h.deps.spawn = (cmd, args, opts) => {
+    if (args[1] === 'npm ci' && /base$/.test(opts.cwd)) writeFileSync(join(opts.cwd, 'README.md'), 'changed\n');
+    return inner(cmd, args, opts);
+  };
+  const e = readEvidence((await run(r, h)).out);
+  assert.deepEqual([byId(e)['route-1'].status, byId(e)['route-1'].detail], ['not-run', BASE_CHANGED]);
+  assert.equal(h.apps.length, 1);
 });
 
 test('runner: only not-run checks give error, never passed', () => {
@@ -701,6 +779,13 @@ test('runner: functional.command keeps its warn and not-run checks as written', 
   assert.deepEqual([byId(e)['cmd-w'].status, byId(e)['cmd-n'].status, byId(e)['cmd-invalid']], ['warn', 'not-run', undefined]);
 });
 
+test('runner: a passing compare script that rewrites the base while it runs is not-run, not passed', async () => {
+  const r = mapRepo({ checks: [{ ...entryA, compare: true }], baseFiles: { [SCRIPT]: 'base script\n', 'README.md': 'readme\n' } });
+  const h = mapHarness({ script: ({ cwd }) => { writeFileSync(join(cwd, 'README.md'), 'late\n'); return [result('ok', 'pass')]; } });
+  const e = readEvidence((await run(r, h)).out);
+  assert.deepEqual([byId(e)['api-exit'].status, byId(e)['api-exit'].detail], ['not-run', BASE_CHANGED]);
+});
+
 test('runner: a compare entry whose base app start rewrites the script fails with the fixed wording and spawns no script', async () => {
   const r = mapRepo({ checks: [{ ...entryA, compare: true }] });
   const h = mapHarness({ script: () => [result('ok', 'pass')] });
@@ -711,7 +796,7 @@ test('runner: a compare entry whose base app start rewrites the script fails wit
   };
   const { out } = await run(r, h);
   assert.equal(h.scripts.length, 0);
-  assert.equal(byId(readEvidence(out))['api-exit'].detail, SCRIPT_CHANGED);
+  assert.deepEqual([byId(readEvidence(out))['api-exit'].status, byId(readEvidence(out))['api-exit'].detail], ['not-run', BASE_CHANGED]);
 });
 
 test('runner: a script that exits 0 and writes nothing leaves the run with a passing route, so the result stays passed with the not-run check listed', async () => {
@@ -720,6 +805,8 @@ test('runner: a script that exits 0 and writes nothing leaves the run with a pas
   const { out } = await run(r, h);
   const e = readEvidence(out);
   assert.equal(e.status, 'passed');
+  assert.equal(byId(e)['api-exit'].status, 'not-run');
+  assert.equal(byId(e)['route-1'].status, 'pass');
   assert.equal(parseEvidenceText(JSON.stringify(e), { head: r.head }).ok, true);
 });
 
@@ -753,4 +840,47 @@ test('runner: each script run writes into its own new folder with a random name'
   assert.equal(parents.length, 3);
   assert.equal(new Set(parents).size, 3);
   for (const p of parents) assert.match(p, /checks-[A-Za-z0-9]{6}$/);
+});
+
+test('runner: a label of ours at the start of a script detail is stripped', async () => {
+  const r = mapRepo();
+  const h = mapHarness({ script: () => [result('ok', 'pass', 'already on the base: fine')] });
+  const e = readEvidence((await run(r, h)).out);
+  assert.equal(byId(e)['api-ok'].detail, 'fine');
+});
+
+test('runner: a label of ours at the start of a functional.command detail is stripped', async () => {
+  const config = { ...CONFIG, functional: { command: 'node checks.js' } };
+  const list = [{ id: 'ok', kind: 'functional', name: 'Ok', status: 'pass', detail: 'unstable: x' }];
+  const h = harness({
+    exits: { 'npm ci': 0, 'node checks.js': 0 },
+    onSpawn: ({ command, opts }) => { if (command === 'node checks.js') writeFileSync(opts.env.PR_REVIEW_CHECKS_OUT, JSON.stringify(list)); },
+  });
+  const e = readEvidence((await run(repo({ config }), h)).out);
+  assert.equal(byId(e)['cmd-ok'].detail, 'x');
+});
+
+test('runner: a forged label in a failing detail does not make the result on the base', async () => {
+  const r = mapRepo();
+  const h = mapHarness({ script: ({ onBase }) => [onBase ? result('flow', 'pass') : result('flow', 'fail', 'already on the base: y')] });
+  const e = readEvidence((await run(r, h)).out);
+  assert.ok(byId(e)['api-flow'].detail.startsWith(NEW_IN_PR));
+  assert.ok(!byId(e)['api-flow'].detail.includes(ON_BASE));
+});
+
+test('runner: a perf comparison whose base copy changes during the measurement is not-run, not reported', async () => {
+  const config = { ...CONFIG, checks: [entryA], performance: { enabled: true, reps: 1, compareBase: true } };
+  const r = mapRepo({ config, baseFiles: { [SCRIPT]: 'base script\n', 'README.md': 'readme\n' } });
+  let measuring = false;
+  const h = mapHarness({
+    script: () => [result('ok', 'pass')],
+    status: () => {
+      if (h.apps.length > 1 && measuring) writeFileSync(join(h.apps[1].cwd, 'README.md'), 'late\n');
+      return 200;
+    },
+  });
+  const inner = h.deps.connect;
+  h.deps.connect = async (...a) => { const s = await inner(...a); measuring = true; return s; };
+  const e = readEvidence((await run(r, h)).out);
+  assert.deepEqual([byId(e)['perf-1'].status, byId(e)['perf-1'].detail], ['not-run', BASE_CHANGED]);
 });

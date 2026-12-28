@@ -43,7 +43,7 @@ export function readEvidence({ dir, head, required = false, criteriaDir = '', re
   return { evidence: parsed.evidence, summary: evidenceSummary(parsed.evidence, { ...opts, available: true }) };
 }
 
-export const NOT_FULLY_CHECKED_REASONS = ['evidence', 'diff'];
+export const NOT_FULLY_CHECKED_REASONS = ['evidence', 'diff', 'result'];
 
 export function notFullyCheckedOf({ liveRequired, summary, diffCut }) {
   const reasons = [];

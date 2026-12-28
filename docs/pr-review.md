@@ -467,7 +467,7 @@ Repository variables (the secrets are listed after them):
 | `PR_REVIEW_START` | `label` | `label` or `all`: what starts a review (see Events). |
 | `PR_REVIEW_COMMENT_ONLY` | not set | `true` posts a verdict that asks for changes as a comment, and the check ends `Reviewed`. |
 | `PR_REVIEW_COST_LIMIT_USD` | `5` | The most one review may cost. |
-| `PR_REVIEW_MONTHLY_BUDGET_USD` | not set | The most all reviews of a calendar month (UTC) may cost, replies included. Not set: no budget. |
+| `PR_REVIEW_MONTHLY_BUDGET_USD` | not set | The most all reviews of a calendar month (UTC) may cost, replies included. Not set: no budget. A value that is not an amount stops the Budget job with "… is not a valid amount. No review was started." |
 | `PR_REVIEW_EGRESS_ALLOW` | `api.anthropic.com` | The hosts the run may reach. |
 | `PR_REVIEW_APP_ID` | not set | The reviewer app's Client ID or App ID. Set it together with `PR_REVIEW_APP_PRIVATE_KEY` to post as that app. |
 
@@ -490,6 +490,8 @@ and shipped in a plugin of its own.
 ### Cost
 
 When the cost limit is reached the run stops and the check ends neutral.
+
+`export-verdict.mjs` also writes `checked.json` (`notFullyChecked` and `reasons` of the last cycle) next to `verdict.json`; when it cannot be read, it says not fully checked with the reason `result`.
 
 The Review job records what the run cost, in an artifact named `pr-review-cost-N` (N is the run attempt), kept 45 days. A cost is recorded only when it is above 0 and the run finished, or stopped at its cost limit with every model step reported; a review the gate skipped records 0; otherwise the cost is not known. With `PR_REVIEW_MONTHLY_BUDGET_USD` set, the Budget job sums the cost artifacts of the workflow runs created this month (UTC). A cost counts only when its artifact is not expired, was created while that attempt's Review job ran (between its start and its end), holds one `cost.json` and reads a number from 0 to 1000; when an attempt has several such artifacts, the largest cost counts. A Review that ran with no valid cost counts at the cost limit and is reported as "cost not known". That includes a review that was cancelled, for example by adding the label again. An attempt whose Review job was not run again (a partial re-run lists it with its first start) counts once. A run still in progress that started before this one also counts at the cost limit, unless its Review job was skipped, the budget held it back, or it comes from a fork; of two runs at once, only the newer one counts the older. The budget is reached when the sum is at least the budget, and a review that starts below it may pass it by one review. The cost limit per review is checked between steps, so a review can end above its own limit by the cost of the steps that were running. If the run list cannot be read (a failed call, more than 10 pages, or more than 1000 runs on one day; a month with more than 1000 runs is listed day by day), no review starts and the check says so. Budget makes about three API calls per counted run, and `GITHUB_TOKEN` allows 1000 calls an hour. When the budget is reached, raise it and add the trigger label again: the review does not restart on its own. "Re-run failed jobs" does not check the budget again; adding the trigger label does.
 
@@ -662,7 +664,7 @@ Exactly one of `page` and `script` is set. At most 40 entries.
 - **Limits.** At most 12 map checks run per pull request, in map order; the rest are `not-run` ("over the limit of 12 map
   checks per pull request"). Each run of one entry gets 180 s, within the job's `checksMs`; an entry that hits its own cap is
   `not-run` ("it ran out of its 180 s") and the job goes on. The map never blocks: only a plain `fail` makes the evidence
-  `failed`. Only a check worded "new in this pull request:" is evidence of a fault of this pull request. Screenshots stay capped at 20, so later ones are dropped.
+  `failed`. A check that is "already on the base", "unstable" or not compared with the base is not evidence of a fault of this pull request; every other failed check stays a lead. The runner strips those labels from the start of a detail that a script or command wrote. Screenshots stay capped at 20, so later ones are dropped.
 - **Coverage.** The gate lists the changed code files no entry covers in the scan as `notCovered` (`count`, and up to 200
   `paths`). A code file is a changed path that the areas do not put in `docs` or `tests` and that is not under `.github/`.
   When the project has a map and `count` is above 0, the comment adds one sentence after the evidence line: "No check
@@ -670,14 +672,18 @@ Exactly one of `page` and `script` is set. At most 40 entries.
 
 - **The base copy comes first.** When a run can need the base (a script entry, a smoke route or page entry, or
   `performance.compareBase`), the job makes the base copy before any setup command runs, with git hooks off, and records
-  a hash of each script's folder. Before every phase of a script (first, repeat, base) the hashes are compared. A changed
-  folder means the script does not run and its check fails with "the base copy of the script or its folder changed after it
-  was made, so it did not run". Keep a script in its own folder: a setup that writes next to it marks it as changed.
+  a hash of every tracked file, taken from git's list for the base commit. The hashes are compared before each script run
+  (first, repeat, base), before the base app starts and before a result is worded "already on the base". A change gives
+  `not-run` with "a tracked file of the base copy changed after it was made, so the check was not run on it". Untracked
+  files, such as `node_modules`, do not count. A base setup that rewrites a tracked file, for example a lockfile, makes
+  every comparison `not-run`.
 - **A silent script is not a pass.** A script that exits 0 and writes no file or an empty list gives one `not-run` check.
   A result is `passed` only when a check passed; when nothing passed and nothing failed, it is `error` with the reason
   `no-pass`. A `not-run` check is named in the comment line.
-- **A cut diff.** When the gate cannot fit the whole diff, it takes sensitive files and files with hits first, cuts an
-  oversize file after its last whole hunk and records `diffCut` in the scan. The review then reads as not fully checked.
+- **A cut diff.** When the gate cannot fit the whole diff, it takes sensitive files and files with hits first, takes small
+  files before large ones, cuts a large file at a line, even inside one hunk, and records `diffCut` in the scan. A text
+  file that the diff shows as binary (for example through `.gitattributes`) is left out, adds a security question and
+  also counts in `diffCut`. The review then reads as not fully checked.
 - **Scope.** The app and the scripts run as the same user on one machine, so a result is a check of honest changes, not proof against a hostile one.
 
 The map is read from the base branch, like the other criteria, and an invalid map is not used: the gate records a warning
