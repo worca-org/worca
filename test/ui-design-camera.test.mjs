@@ -248,6 +248,13 @@ test('a new round frames its crew only once the frame reported the page height: 
   assert.ok(want.y > 2000);
   assert.deepEqual(cameraMoves(measured).map((e) => [e.scale, e.y]), [[want.scale, want.y]]);
 });
+test('slots with no height yet are not framed: the crew is framed once the plan sized them', () => {
+  const early = step(STAGED([build(), plan(['a', 'b']), rects([['a', 0, 0, 1440, 0], ['b', 0, 0, 1440, 0]], { docH: 900 }),
+    agent(A1, 'writing', { sectionId: 'a', job: 'A' }), agent(A2, 'writing', { sectionId: 'b', job: 'B' })]), 1000);
+  assert.deepEqual(cameraMoves(early), []);
+  const sized = step(run(early.state, [rects([['a', 0, 0, 1440, 800], ['b', 0, 800, 1440, 800]], { docH: 1600 })], 1100).state, 1100);
+  assert.deepEqual(cameraMoves(sized).map((e) => e.scale), [776 / 1600]);
+});
 test('an unmeasured stage frames nothing (no scale 0, no NaN target)', () => {
   const s = run(initialStage({ designId: DID, kind: 'web', canvas: { w: 1440 } }), CREW).state;
   const r = step(s);
