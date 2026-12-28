@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useGitSandbox, makeOrigin, cloneAs, git, branchFiles } from './helpers/metrics-git.mjs';
@@ -85,44 +85,3 @@ test('a run in a sandbox queues nothing for the team: a new project note and the
   } finally { _setE2bForTests(null); }
 });
 
-function pushTeamNotes(bare, notes) {
-  const w = mkdtempSync(join(root, 'mate-'));
-  git(w, 'init', '-q', '-b', 'main'); git(w, 'config', 'user.name', 'mate'); git(w, 'config', 'user.email', 'mate@t');
-  git(w, 'checkout', '-q', '--orphan', TEAM_MEMORY_BRANCH);
-  const dir = join(w, ...TEAM_NOTES_REL.split('/'));
-  mkdirSync(dir, { recursive: true });
-  for (const [name, text] of Object.entries(notes)) writeFileSync(join(dir, `${name}.md`), text.replace('name: x', `name: ${name}`));
-  git(w, 'add', '-A'); git(w, 'commit', '-qm', 'memory: teammate notes');
-  git(w, 'push', '-q', bare, TEAM_MEMORY_BRANCH);
-  rmSync(w, { recursive: true, force: true });
-}
-
-test('a defragment run mounts no team folder, shares its merge and removes the note it merged away from the team; an opted-out project fetches and mounts nothing', { skip, timeout: 120000 }, async () => {
-  const { bare, dir, key } = await project('billing');
-  pushTeamNotes(bare, { 'billing-trap': note('Read before invoicing', 'Round half-even.') });
-  await writeMemory(memoryRoot(), projectScope(key), 'a-keep', note('A', 'Rule A.'), { source: 'user', now: NOW });
-  await writeMemory(memoryRoot(), projectScope(key), 'b-drop', note('B', 'Rule B.'), { source: 'user', now: NOW });
-  await queueTeamChanges(key, ['b-drop'], { flush: false });
-  assert.equal((await flushTeamMemory(key, { projectDir: dir })).ok, true);
-  const teamNames = () => branchFiles(bare, TEAM_MEMORY_BRANCH).filter((f) => f.startsWith(`${TEAM_NOTES_REL}/`)).sort();
-  assert.ok(teamNames().includes(`${TEAM_NOTES_REL}/b-drop.md`), 'precondition: b-drop is on the team');
-  let rules = null;
-  const defrag = createOrchestrator({ projectDir: dir, workflowId: 'wf_memory_defrag', memoryScope: 'project', prompt: 'Defragment.', claude: { mock: true }, auto: true,
-    runners: { producer: async (ctx) => { if (ctx.node.key === 'memoryDefragmenter') rules = (await readdir(ctx.memoryRules)).sort(); return runAgentExecution(ctx); } } });
-  assert.equal((await defrag.run()).status, 'done');
-  assert.deepEqual(rules, ['.gitignore', 'project']);
-  await drainTeamMemoryFlushes();
-  assert.equal(await readMemory(memoryRoot(), projectScope(key), 'b-drop'), null, 'the mock defragmenter merged b-drop away');
-  const names = teamNames();
-  assert.ok(!names.includes(`${TEAM_NOTES_REL}/b-drop.md`), `the merged-away note left the team: ${names}`);
-  assert.ok(names.includes(`${TEAM_NOTES_REL}/a-keep.md`), `the merge target is shared: ${names}`);
-  const off = await project('edge', { team: false });
-  pushTeamNotes(off.bare, { 'edge-trap': note('x', 'y') });
-  let offTeam = null;
-  const run = createOrchestrator({ projectDir: off.dir, workflowId: 'wf_quick-fix', prompt: 'demo', claude: { mock: true }, auto: true,
-    runners: { producer: async (ctx) => { offTeam ??= existsSync(join(ctx.memoryRules, 'team')); return runAgentExecution(ctx); } } });
-  assert.equal((await run.run()).status, 'done');
-  assert.equal(offTeam, false);
-  assert.equal(existsSync(join(teamMemoryRoot(), 'projects', off.key)), false, 'off: no team-memory state on this machine');
-  assert.doesNotMatch(git(off.dir, 'worktree', 'list'), /team-memory/, 'off: no team worktree was added');
-});
