@@ -327,8 +327,8 @@ const framePoint = () => page.evaluate(() => {
   }
   return null;
 });
-const openDesign = async (id) => {
-  await page.evaluate((h) => { location.hash = h; }, `#design/${id}`);
+const openDesign = async (id, { setHash = true } = {}) => {
+  if (setHash) await page.evaluate((h) => { location.hash = h; }, `#design/${id}`);
   const ok = await until((id) => {
     const st = window.__design?.stage();
     const wrap = document.querySelector('.dz-wrap');
@@ -342,7 +342,7 @@ const leaveDesign = async () => {
   await until(() => window.__design.stage() === null, null, 10000);
 };
 
-await openDesign(ids.stage);
+await openDesign(ids.stage, { setHash: false });
 let L = await look();
 let viewH = VIEW_H + (STAGE_H - L.wrap.height);
 if (viewH !== VIEW_H) {
