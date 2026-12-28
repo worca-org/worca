@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { validateCriteria, DEFAULTS_DIR } from '../plugins/pr-review/gate/criteria.mjs';
 import { scanDiff } from '../plugins/pr-review/gate/scan.mjs';
 import { globToRegExp } from '../plugins/pr-review/gate/glob.mjs';
@@ -384,4 +384,21 @@ test('the rules section says where the cost limit per review is set', () => {
   assert.ok(section.includes('Cost cap per run'));
   assert.ok(readFileSync(new URL('.github/workflows/pr-review.yml', ROOT), 'utf8').includes('PR_REVIEW_COST_LIMIT_USD'));
   assert.ok(readFileSync(new URL('src/core/automations.mjs', ROOT), 'utf8').includes("word: 'Cost cap per run'"));
+});
+
+test('rules: no pattern hangs on a hostile line, in the rules here and in the plugin defaults', () => {
+  const units = ['a', ' ', 'a ', "'a (", 'isIP ', 'isIP, ', 'a.', 'https://a', '//#111', '( ', 'BEGIN ', 'join(', '> ', 'old', 'x!', 'delete btn '];
+  const heads = ['', "'", '"https://', 'import { ', 'BEGIN PRIVATE KEY-----', 'MII'];
+  const child = `
+    const { readFileSync } = require('node:fs');
+    const { units, heads, files } = JSON.parse(process.argv[1]);
+    for (const file of files) for (const t of JSON.parse(readFileSync(file, 'utf8')).tripwires) {
+      for (const p of [t.pattern, t.ignore]) if (p) {
+        const re = new RegExp(p, t.flags || '');
+        for (const h of heads) for (const u of units) { process.stdout.write(t.id + '\\n'); re.test((h + u.repeat(2000)).slice(0, 2000)); }
+      }
+    }`;
+  const files = [new URL(`${RULES}/tripwires.json`, ROOT).pathname, `${DEFAULTS_DIR}/tripwires.json`];
+  const r = spawnSync(process.execPath, ['-e', child, JSON.stringify({ units, heads, files })], { encoding: 'utf8', timeout: 60000, maxBuffer: 16 * 1024 * 1024 });
+  assert.equal(r.status, 0, `stopped at ${r.stdout.trim().split('\n').pop()} ${r.stderr.slice(0, 300)}`);
 });

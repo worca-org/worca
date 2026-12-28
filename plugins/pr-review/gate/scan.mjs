@@ -2,6 +2,8 @@ import { matchesAny } from './glob.mjs';
 
 const MAX_HITS = 200;
 const MAX_TEXT = 110;
+const MAX_PART = 2000;
+const PART_OVERLAP = 200;
 const COMMENT = /^\s*(?:\/\/|\/\*|\*|#|<!--|--\s)/;
 const NO_HASH_COMMENT = /\.(?:js|mjs|cjs|ts|tsx|jsx|css|scss|html|vue|svelte)$/i;
 
@@ -17,6 +19,14 @@ function areaOf(path, areas) {
   return 'code';
 }
 
+// Why: the lines are the pull request's; a pattern's time grows faster than the line, so a long one is read in parts.
+function partsOf(text) {
+  if (text.length <= MAX_PART) return [text];
+  const parts = [];
+  for (let i = 0; i < text.length; i += MAX_PART - PART_OVERLAP) parts.push(text.slice(i, i + MAX_PART));
+  return parts;
+}
+
 function tripwireHits(files, tripwires) {
   const hits = [];
   for (const [path, f] of files) {
@@ -29,7 +39,7 @@ function tripwireHits(files, tripwires) {
       const found = [];
       for (const { n, text } of f.added) {
         if (!t.inComments && isCommentLine(path, text)) continue;
-        if (!re.test(text) || (ignoreRe && ignoreRe.test(text))) continue;
+        if (!partsOf(text).some((p) => re.test(p) && !ignoreRe?.test(p))) continue;
         found.push({ n, text });
       }
       if (found.length === 0) continue;

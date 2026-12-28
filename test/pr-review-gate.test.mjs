@@ -874,3 +874,8 @@ test('the diff for the reviewers carries the line numbers of the new file', () =
   for (const s of ['--- was a decrement', '-old', '+++ b/a.js', '--- /dev/null', '@@ -0,0 +1,2 @@']) assert.equal(at(s), '', s);
   assert.deepEqual(out.map((l) => l.slice(7)), text.split('\n'), 'the diff itself is unchanged');
 });
+
+test('scan: a very long line is read in parts, to its end', () => {
+  const r = scanDiff(filesOf({ 'src/min.mjs': entry('M', ['x'.repeat(150000) + ';eval(a);' + 'y'.repeat(50000)]) }), withRe(crit()));
+  assert.deepEqual(r.hits.filter((h) => h.id === 'eval').map((h) => [h.path, h.line]), [['src/min.mjs', 1]]);
+});
