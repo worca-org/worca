@@ -2,7 +2,7 @@
 name: start-refusals-get-lost
 description: Read before a new reason to refuse a start is added, before code asks whether a person or an agent pressed Start, before you change where a run gets its models,
 paths: src/core/orchestrator.mjs, src/core/run-engine-gate.mjs, ui/server/run-start*.mjs, ui/server/run-sequences.mjs, ui/server/ask-events.mjs, src/core/crew.mjs, src/core/run-crew.mjs, src/core/ask/store.mjs, src/core/migrations/*.mjs, src/shared/run-presets.mjs, src/core/run-presets-*.mjs, ui/server/schedules.mjs
-updated: 2026-12-28T05:11:03.189Z
+updated: 2026-12-28T05:36:54.044Z
 author: Denislav Prinov
 ---
 
@@ -38,8 +38,8 @@ A start is judged when it fires, not when it is saved, so a mistake here shows a
 - **A change that rewrites stored requests or presets runs the start's own check over each result before it writes** (`presetRefusals`,
   `checkRunOverlay`). Two shapes that look right and are refused: a reviewer role without `engine` (it is read against the RUN's program,
   not its agent's), and an effort without a model in `overlay`.
-- **`overriddenKeys` sees only keys that are in the body.** What a person takes out (a word, an added agent) comes back from the preset at
-  each firing. It compares `words` as a whole, so a consent alone (`words.ok`) reads as "changed the models".
+- **`overriddenKeys` sees only keys that are in the body,** and with `isWholeSetup` also the missing ones of its `SWITCHES` lists: a new
+  preset key a person can switch off goes there, one the form may leave out never. It compares `words` as a whole, so a consent alone (`words.ok`) reads as "changed the models".
 - **A consent stored only for what is open right now is gone when a setting changes later.** Store it for every model the person named.
 - **A writer that strips old fields must run after the one-time change that saves them,** also when that change failed at boot (the server
   starts all the same): await it in the writer, not only at boot.
@@ -69,5 +69,7 @@ A start is judged when it fires, not when it is saved, so a mistake here shows a
   default, `syncBeforeStart` unless set by hand, and the tags after an accepted start. Before such a flag, schedule an UNTOUCHED preset, then
   a second time from the same form, and compare `presetOverrides` with the preset key by key.
 - **Retire a chat button only after the new post is out.** With an edit that fails once the person has no button left.
-- **A global preset whose models run on two programs decides none:** write no program. Test with a model that has both (OpenAI Responses).
+- **A global preset whose models run on two programs decides none, and "write no program" is no way out:** a pick without a program runs on the
+  model's FIRST program (`namedBy`, who-does-what.mjs), never on the project's. Leave such a preset as it is and name it in `left`. Test with a model that
+  has both (OpenAI Responses) and two projects on different programs.
 - **Two writes behind one check are two checks:** make the other key's edit fail or change between them, and look at what the first one left.
