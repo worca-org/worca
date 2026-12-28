@@ -17,5 +17,6 @@
   "outputs": [
     { "id": "replied", "type": "md", "when": "always", "filename": "pr-reply-agent-cycle{cycle}.md" }
   ],
-  "verdict": { "filename": "pr-reply-agent-cycle{cycle}.json" }
+  "verdict": { "filename": "pr-reply-agent-cycle{cycle}.json" },
+  "writes": "outputs"
 }

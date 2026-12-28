@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { recordGuards, allowedBy, ownFiles } from './helpers/guard-spawns.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { readPipelineExtras } from '../src/core/artifacts.mjs';
@@ -44,21 +45,23 @@ async function walk(id, projectDir, { graph = template, challenge = null, guardr
   await writeGraphWorkflow({ ...graph, id, name: 'PR review walk' });
   const bindings = {};
   const spawns = {};
+  const rec = recordGuards();
   const orch = createOrchestrator({
     projectDir, workflowId: id, prompt: PROMPT, claude: { mock: true }, auto: true, scriptsDir: SCRIPTS_DIR, agentsDir: AGENTS_DIR, guardrailsId,
     runners: {
       verifier: async (ctx) => {
         bindings[ctx.nodeId] = ctx.bindings;
         spawns[ctx.nodeId] = Object.assign(runOpts(ctx, { role: 'reviewer', prompt: 'p', allowedTools: toolsForMeta(ctx.meta) }), { __ctx: ctx });
-        const r = await runAgentExecution(ctx);
+        const r = await rec.inNode(ctx.nodeId, () => runAgentExecution(ctx));
         if (challenge && ctx.nodeId === 'n_chal') writeFileSync(ctx.verdict.path, JSON.stringify(challenge));
         return r;
       },
       script: (ctx) => { bindings[ctx.nodeId] = ctx.bindings; return runScriptExecution(ctx); },
     },
   });
-  const res = await orch.run();
-  return { res, state: orch.getState(), bindings, spawns };
+  let res;
+  try { res = await orch.run(); } finally { rec.stop(); }
+  return { res, state: orch.getState(), bindings, spawns, guards: rec.guards };
 }
 
 const ranNodes = (state) => state.steps.map((s) => s.nodeId);
@@ -226,7 +229,30 @@ test('walk: the tools a review agent is spawned with: no Bash, Skill, WebFetch, 
     assert.equal(args[args.indexOf('--allowedTools') + 1], 'Read,Write,Edit,Grep,Glob', id);
     assert.match(args[args.indexOf('--settings') + 1], /--within/, id);
     assert.deepEqual(o.mcpServerGrants, [], id);
+    const guard = code.guards.get(id);
+    assert.ok(guard?.allowedFiles?.length > 0, id);
+    const own = ownFiles(o.__ctx);
+    assert.ok(own.length > 0, id);
+    for (const f of own) assert.ok(allowedBy(guard, f), `${id} may write ${f}`);
+    assert.equal(allowedBy(guard, join(dirname(own[0]), 'pr-scan.json')), false, id);
+    for (const other of AGENTS.filter((a) => a !== id)) {
+      for (const f of ownFiles(code.spawns[other].__ctx)) assert.equal(allowedBy(guard, f), false, `${id} may not write ${other}'s ${f}`);
+    }
     const open = buildClaudeArgs(runOpts({ ...o.__ctx, claudeOpts: { ...o.__ctx.claudeOpts, confineReads: undefined } }, { role: 'reviewer', prompt: 'p', allowedTools: toolsForMeta(o.__ctx.meta) }));
-    assert.equal(open[open.indexOf('--tools') + 1], 'Read,Write,Edit,Bash,Grep,Glob,Skill,WebFetch,ToolSearch', id);
+    assert.equal(open[open.indexOf('--tools') + 1], 'Read,Write,Edit,Grep,Glob,Skill,WebFetch,ToolSearch', id);
   }
+});
+
+test('walk: another engine is refused before any agent is spawned', { timeout: 120000 }, async () => {
+  const { _testing } = await import('../src/core/graph/executor.mjs');
+  let spawned = 0;
+  _testing.runClaude = async () => { spawned += 1; return { text: '' }; };
+  try {
+    await writeGraphWorkflow({ ...template, id: 'wf_pr_review_walk_codex', name: 'PR review walk' });
+    const orch = createOrchestrator({ projectDir: codeRepo(), workflowId: 'wf_pr_review_walk_codex', prompt: PROMPT, claude: { mock: true, engine: 'codex' }, auto: true, scriptsDir: SCRIPTS_DIR, agentsDir: AGENTS_DIR, guardrailsId: 'permissive' });
+    const res = await orch.run();
+    assert.notEqual(res.status, 'done');
+    assert.match(String(res.detail ?? res.error), /may write only its own output files/);
+  } finally { _testing.runClaude = null; }
+  assert.equal(spawned, 0);
 });

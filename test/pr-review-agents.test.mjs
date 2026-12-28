@@ -192,3 +192,11 @@ test("agents: no person's name, approval wording or product hunting target in th
     for (const re of banned) assert.doesNotMatch(text, re, f);
   }
 });
+
+test('agents: all six sidecars carry writes "outputs" and validate cleanly', () => {
+  for (const key of [...KEYS, 'prReviewReply']) {
+    const { meta: m, errors } = normalizeAgentMeta(meta(key));
+    assert.deepEqual(errors, [], key);
+    assert.equal(m.writes, 'outputs', key);
+  }
+});

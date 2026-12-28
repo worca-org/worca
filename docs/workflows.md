@@ -39,6 +39,9 @@ section **Code comments** to its prompt, in runs and in exported workflows: no c
 project's rules ask for them, and the project's own comments stay. An agent that needs another rule, such as one that
 writes docstrings, brings its own `## Code comments` section, and Worca adds nothing.
 
+An agent with `"writes": "outputs"` may write only its own output files: Worca guards every write tool and gives the step no MCP server,
+and the step does not start on another engine, in a remote sandbox, in a shared session, or with a shell tool still held.
+
 ### Agents in the Library
 
 **Workflows › Library › Agents** lists every agent with its ports. Built-in agents are read-only. To change one,

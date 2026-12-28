@@ -15,6 +15,7 @@ import { loadScriptRegistry } from '../src/core/script-registry.mjs';
 import { registryPortsFn } from '../src/core/graph/registry-ports.mjs';
 import { validateGraph } from '../src/shared/graph/validate.mjs';
 import { runAgentExecution } from '../src/core/graph/executor.mjs';
+import { recordGuards, allowedBy, ownFiles } from './helpers/guard-spawns.mjs';
 
 useTempHome(after);
 
@@ -69,6 +70,22 @@ test('walk: a thread with an issue runs gate, reply, assemble and End', { timeou
   const verdict = readReviewVerdict(r.state.id, ['impl']);
   assert.ok(verdict, 'an impl verdict is stored');
   assert.deepEqual(replyFromVerdict(verdict), { disposition: 'kept', body: replyFromVerdict(verdict).body });
+});
+
+test('walk: the reply agent is spawned with a guard that allows its own reply files and nothing else', { timeout: 120000 }, async () => {
+  const rec = recordGuards();
+  let ctxSeen = null;
+  const runners = { verifier: async (ctx) => { ctxSeen = ctx; return rec.inNode(ctx.nodeId, () => runAgentExecution(ctx)); } };
+  let r;
+  try { r = await walk('wf_pr_reply_walk_guard', taskWith(), runners); } finally { rec.stop(); }
+  assert.equal(r.res.status, 'done', String(r.res.detail ?? r.res.error));
+  const guard = rec.guards.get('n_reply');
+  const own = ownFiles(ctxSeen);
+  assert.deepEqual(own.map((f) => f.split('/').pop()).sort(), ['pr-reply-agent-cycle1.json', 'pr-reply-agent-cycle1.md']);
+  for (const f of own) assert.ok(allowedBy(guard, f), f);
+  assert.equal(guard.allowedFiles.length, own.length);
+  assert.equal(allowedBy(guard, join(dirname(own[0]), 'pr-scan.json')), false);
+  assert.equal(allowedBy(guard, join(dirname(own[0]), 'pr-reply-agent-cycle2.md')), false);
 });
 
 test('walk: a runners.verifier wrapper rewriting the agent verdict to withdrawn gives status closed and disposition withdrawn', { timeout: 120000 }, async () => {

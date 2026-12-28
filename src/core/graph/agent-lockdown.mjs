@@ -1,7 +1,8 @@
 import { isAbsolute, join } from 'node:path';
 import { GUARDRAIL_PRESETS, guardrailsToPermissionRules, mergePermissionRules } from '../guardrails.mjs';
 import { REQUIREMENTS_READ_DENY_RULES } from '../ask/deny-rules.mjs';
-import { CLAUDE_AI_TOOLS } from '../phases.mjs';
+import { CLAUDE_AI_TOOLS, READ_WRITE_TOOLS, INVESTIGATOR_TOOLS, effectiveAllowedTools } from '../phases.mjs';
+import { SHELL_TOOLS } from '../workflow-tests/try-guard.mjs';
 
 const SECURE_DENY = guardrailsToPermissionRules(GUARDRAIL_PRESETS.secure)?.deny || [];
 
@@ -111,14 +112,57 @@ export function lockdownSpawnDeny({ cwd, writableDirs = [], memoryDirs = [], wor
   return out;
 }
 
+export const OUTPUTS_WRITER_TOOLS = Object.freeze(READ_WRITE_TOOLS.filter((t) => !SHELL_TOOLS.includes(t)));
+
+export const writesOutputsNode = (nc) => !!nc && typeof nc === 'object' && (!nc.kind || nc.kind === 'agent')
+  && !lockdownFor(nc.key) && nc.meta?.writes === 'outputs';
+
+export const writesOutputsNodeKey = (nodes) => (nodes || []).find(writesOutputsNode)?.key || null;
+
+const toolName = (t) => String(t || '').replace(/\(.*$/s, '').trim();
+
+function shellOf(tools, confineReads, deny) {
+  if (!Array.isArray(tools)) return 'Bash';
+  const names = tools.map((t) => String(t || '').trim());
+  if (names.includes('*')) return 'Bash';
+  const denied = new Set((deny || []).map((d) => String(d || '').trim()));
+  for (const shell of SHELL_TOOLS) {
+    if (!names.some((t) => toolName(t) === shell)) continue;
+    if (confineReads || denied.has(shell) || denied.has(`${shell}(*)`)) continue;
+    return shell;
+  }
+  return null;
+}
+
+export function shellToolOf({ tools, subagentTools = [], confineReads = false, deny = [] } = {}) {
+  const own = shellOf(tools, confineReads, deny);
+  if (own) return own;
+  return shellOf(subagentTools, confineReads, deny);
+}
+
+export function writesOutputsShellRefusal(nodes, { confineReads = false, deny = [] } = {}) {
+  for (const nc of Array.isArray(nodes) ? nodes : []) {
+    if (!writesOutputsNode(nc)) continue;
+    const tools = effectiveAllowedTools(OUTPUTS_WRITER_TOOLS, nc.tools, nc.fanOut);
+    const own = shellToolOf({ tools, confineReads, deny });
+    const sub = own ? null : shellToolOf({ tools: [], subagentTools: nc.fanOut ? INVESTIGATOR_TOOLS : [], confineReads, deny });
+    const shell = own || sub;
+    if (!shell) continue;
+    return `node "${nc.key}" may write only its own output files, but ${own ? 'it keeps' : 'its sub-agents keep'} the tool ${shell}, which can write anywhere. Remove the tool from the agent, or run with the Confined set.`;
+  }
+  return null;
+}
+
 export function lockdownRefusal(nodes, engineName, engineOf) {
   if (!engineName || engineName === 'claude') return null;
   for (const nc of Array.isArray(nodes) ? nodes : []) {
     if (!nc || (nc.kind && nc.kind !== 'agent')) continue;
     const lock = lockdownFor(nc.key);
-    if (!lock) continue;
+    const writes = !lock && writesOutputsNode(nc);
+    if (!lock && !writes) continue;
     const roles = nc.roles && typeof nc.roles === 'object' ? Object.keys(nc.roles) : [];
     if (![null, ...roles].some((r) => (r == null ? engineOf(nc) : engineOf(nc, r)) === engineName)) continue;
+    if (writes) return `node "${nc.key}" may write only its own output files, a guard only Claude Code can hold. Run this workflow on Claude Code, or remove that step from a copy of the workflow.`;
     return `node "${nc.key}" runs locked down (${lock.why}: only Read, Write and Glob, with no shell, no web, no MCP server and no secret files), which only Claude Code can hold. Run this workflow on Claude Code, or remove that step from a copy of the workflow.`;
   }
   return null;
@@ -153,6 +197,33 @@ export function applyLockdown(opts, full, { worcaHome = null, env = process.env 
     ...(checkoutFree ? { settingSources: [], noSettingSources: true } : { settingSources: ['project'] }),
     ...(userSetup ? { pluginsOff: true, runLoadsUserSettings: true } : {}),
     disableSlashCommands: true,
+    extraSettings: { ...(opts.extraSettings || {}), disableSkillShellExecution: true },
+  };
+}
+
+export function applyOutputsGuard(opts, full) {
+  if (lockdownFor(full?.meta?.key) || full?.meta?.writes !== 'outputs') return opts;
+  const key = full.meta.key;
+  const own = `the step "${key}" writes only its own outputs and`;
+  if (opts?.engine && opts.engine !== 'claude') throw new LockdownError(`${own} cannot run on ${opts.engine}`);
+  if (opts?.execEnv?.remote) throw new LockdownError(`${own} cannot run inside a remote sandbox`);
+  if (full.sessionHost) throw new LockdownError(`${own} cannot join a session`);
+  const shell = shellToolOf({
+    tools: opts?.allowedTools,
+    subagentTools: Object.values(opts?.agents || {}).flatMap((a) => (Array.isArray(a?.tools) ? a.tools : ['*'])),
+    confineReads: opts?.readGuard != null,
+    deny: [...(opts?.disallowedTools || []), ...(opts?.permissionRules?.deny || [])],
+  });
+  if (shell) throw new LockdownError(`${own} keeps the tool ${shell}, which can write anywhere`);
+  const allowedFiles = lockdownWriteFiles(full, null);
+  if (!allowedFiles.length) throw new LockdownError(`${own} has no output file to write`);
+  return {
+    ...opts,
+    writeGuard: { allowedFiles },
+    // Why: A granted MCP server can write anywhere and the write hook does not see it.
+    mcpConfigPath: undefined,
+    mcpServerGrants: undefined,
+    strictMcpConfig: true,
     extraSettings: { ...(opts.extraSettings || {}), disableSkillShellExecution: true },
   };
 }

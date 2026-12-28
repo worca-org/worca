@@ -2150,8 +2150,8 @@ export class GraphOrchestrator extends RunHarness {
       const meta = registry[mn.key] || {};
       const { tools } = await loadAgentFile(this.agentsDir, meta.agentFile ?? null, meta.agentPath ?? null);
       nodes.push({
-        nodeId: mn.id, key: mn.key, model: mn.model || undefined, tools, meta: { displayName: mn.label }, config: mn.config,
-        ...(mn.engine ? { engine: mn.engine } : {}), ...(mn.roles ? { roles: mn.roles } : {}),
+        nodeId: mn.id, key: mn.key, model: mn.model || undefined, tools, meta: { displayName: mn.label, ...(meta.writes ? { writes: meta.writes } : {}) }, config: mn.config,
+        ...(mn.fanOut ? { fanOut: true } : {}), ...(mn.engine ? { engine: mn.engine } : {}), ...(mn.roles ? { roles: mn.roles } : {}),
       });
     }
     return nodes;

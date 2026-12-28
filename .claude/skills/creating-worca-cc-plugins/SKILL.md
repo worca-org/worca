@@ -229,6 +229,9 @@ An agent sidecar is meta v2: typed PORTS replace the v1 channel vocabulary.
 - `sideEffect: "code"` (optional): the agent edits the run's checkout. It gets the tools for that, and Worca adds
   its rule on code comments to the prompt (none unless the task or the project asks for them). An agent whose job is
   comments, such as writing docstrings, says its own rule in a `## Code comments` section; Worca then adds nothing.
+- `writes: "outputs"` (optional): the agent may write only its own output files and verdict. It starts with a shell-free
+  tool set, gets a write guard on Write, Edit, MultiEdit and NotebookEdit, and does not start on another engine, in a
+  remote sandbox, in a shared session, or while it keeps a shell tool. It cannot go with `sideEffect`.
 - `placeable: false` keeps an agent off the composer canvas (off-pipeline scanners).
 - `agentFile`: optional; the prompt file for this agent. It is a **plain basename inside
   `agents/`** — no `/`, no `..`, never absolute. Defaults to nothing (the scaffold writes

@@ -35,5 +35,6 @@
   ],
   "verdict": {
     "filename": "pr-core-review-cycle{cycle}.json"
-  }
+  },
+  "writes": "outputs"
 }

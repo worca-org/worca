@@ -1385,6 +1385,21 @@ test('L2 a spawned locked agent carries the write guard (its port files, verdict
   assert.equal(plain[0].writeGuard, undefined, 'an unlocked agent carries no guard');
 });
 
+test('an outputs-only agent spawns with the exact write guard and no shell, on a resume and under another model too', async () => {
+  const meta = { ...CUSTOM, key: 'prReviewCore', writes: 'outputs' };
+  const base = ctx8({ node: { ...ctx8().node, key: 'prReviewCore' }, meta, ports: meta });
+  for (const c of [base, { ...base, resumeSessionId: 's1' }, { ...base, claudeOpts: { mock: true, model: 'other-model' } }]) {
+    const seen = [];
+    _testing.runClaude = async (o) => { seen.push(o); return { text: 'done' }; };
+    try { await runAgentExecution(c).catch(() => {}); } finally { _testing.runClaude = null; }
+    assert.equal(seen.length, 1);
+    assert.ok(!seen[0].allowedTools.includes('Bash'));
+    for (const f of [c.outputs.review.path, c.verdict.path]) assert.ok(seen[0].writeGuard.allowedFiles.includes(f), f);
+    assert.equal(seen[0].readGuard, undefined);
+    assert.equal(seen[0].extraSettings.disableSkillShellExecution, true);
+  }
+});
+
 test('L3 the form-repair re-spawn of a locked agent is locked too, and may write the form file', async () => {
   const { runClaude } = await import('../src/core/claude-runner.mjs');
   const pipe = tmp('worca-exec-lock-pipe-');

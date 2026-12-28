@@ -126,7 +126,7 @@ export function normalizeMeta(raw, { warn = console.warn, onDropForm = null } = 
   };
   for (const field of ['verdict', 'sideEffect', 'mockRole', 'wantsRequest', 'workspaceFanOut',
     'workspaceStrategy', 'workspaceVariantOf', 'placeable', 'ask', 'humanEffort', 'requiresAssets', 'progressStage', 'needsRepo',
-    'writesProject']) {
+    'writesProject', 'writes']) {
     if (field in meta) merged[field] = meta[field];
   }
   return merged;

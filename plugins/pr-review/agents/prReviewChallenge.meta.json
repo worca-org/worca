@@ -22,5 +22,6 @@
   "outputs": [
     { "id": "challenged", "type": "md", "when": "always", "filename": "pr-challenged-cycle{cycle}.md" }
   ],
-  "verdict": { "filename": "pr-challenge-cycle{cycle}.json" }
+  "verdict": { "filename": "pr-challenge-cycle{cycle}.json" },
+  "writes": "outputs"
 }

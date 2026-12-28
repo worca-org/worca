@@ -35,5 +35,6 @@
   ],
   "verdict": {
     "filename": "pr-design-review-cycle{cycle}.json"
-  }
+  },
+  "writes": "outputs"
 }

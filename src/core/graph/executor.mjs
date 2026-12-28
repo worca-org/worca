@@ -27,7 +27,7 @@ import { roleChecklistOf, genericRoleBrief, roleTargetOf } from '../../shared/gr
 import { requirementConcernBlock } from '../../shared/review/plan-concern.mjs';
 import { criterionIds } from '../../shared/review/coverage.mjs';
 import { runScriptExecution } from './script-runner.mjs';
-import { applyLockdown, lockdownFor } from './agent-lockdown.mjs';
+import { applyLockdown, applyOutputsGuard, lockdownFor, OUTPUTS_WRITER_TOOLS } from './agent-lockdown.mjs';
 import { worcaHome } from '../projects.mjs';
 import { cleanText } from '../../shared/graph/assemble.mjs';
 import { BUSY_PROBE_MS, treeBusy, watchSpawns } from '../agent-tree.mjs';
@@ -471,6 +471,7 @@ async function readPriorAnswers(ports, bindings = {}) {
 export function toolsForMeta(meta) {
   const lock = lockdownFor(meta?.key);
   if (lock) return [...lock.tools];
+  if (meta?.writes === 'outputs') return [...OUTPUTS_WRITER_TOOLS];
   if (meta?.sideEffect === 'code') return IMPLEMENTER_TOOLS;
   if (meta?.sideEffect === 'memory') return MEMORY_TOOLS;
   return READ_WRITE_TOOLS;
@@ -521,7 +522,7 @@ export function memberInfo(full) {
 }
 
 async function spawnAgent(full, { role, prompt, systemPrompt, allowedTools }) {
-  const opts = applyLockdown(runOpts(full, { role, prompt, systemPrompt, allowedTools }), full, { worcaHome: lockdownFor(full?.meta?.key) ? worcaHome() : null });
+  const opts = applyOutputsGuard(applyLockdown(runOpts(full, { role, prompt, systemPrompt, allowedTools }), full, { worcaHome: lockdownFor(full?.meta?.key) ? worcaHome() : null }), full);
   let sessionId = null;
   let sawInit = false;
   const said = [];
