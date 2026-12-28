@@ -198,7 +198,7 @@ function postFixture({ outcome, verdict = true } = {}) {
   return dir;
 }
 
-async function runPost({ dir, worca = { status: 0, stdout: '{"event":"COMMENT"}' }, gh = { status: 0, stdout: '' }, fork = 'false', head = SHA, repo = 'o/r', commentOnly }) {
+async function runPost({ dir, worca = { status: 0, stdout: '{"event":"COMMENT"}' }, gh = { status: 0, stdout: '' }, fork = 'false', head = SHA, repo = 'o/r', commentOnly, budget }) {
   const { main } = await import(POST_SCRIPT);
   const calls = [];
   const spawn = (cmd, args) => {
@@ -213,7 +213,7 @@ async function runPost({ dir, worca = { status: 0, stdout: '{"event":"COMMENT"}'
   process.stdout.write = (s) => { lines.push(String(s)); return true; };
   let code;
   try {
-    code = await main(['--result', dir, '--pr', 'https://github.com/o/r/pull/7', '--head', head, '--repo', repo, '--fork', fork, ...(commentOnly === undefined ? [] : ['--comment-only', commentOnly])], { spawn });
+    code = await main(['--result', dir, '--pr', 'https://github.com/o/r/pull/7', '--head', head, '--repo', repo, '--fork', fork, ...(commentOnly === undefined ? [] : ['--comment-only', commentOnly]), ...(budget === undefined ? [] : ['--budget', budget])], { spawn });
   } finally { process.stdout.write = orig; }
   const ghCall = calls.find((c) => c.cmd === 'gh');
   const field = (k) => { const i = ghCall?.args.findIndex((a, j) => ghCall.args[j - 1] === '-f' && a.startsWith(`${k}=`)); return i >= 0 ? ghCall.args[i].slice(k.length + 1) : undefined; };
@@ -482,4 +482,34 @@ test('any other Post failure keeps today\'s neutral check', () => {
       assert.ok(!f.stdout.includes('::error::'));
     }
   }
+});
+
+const REACHED = JSON.stringify({ version: 1, kind: 'reached', spentUsd: 52.1, limitUsd: 50, capUsd: 5, unknown: 0, inProgress: 0, resetsAt: '2027-01-01T00:00:00.000Z' });
+
+test('post-check: a held budget publishes one neutral "Monthly review budget reached" check and posts nothing', async () => {
+  const r = await runPost({ dir: postFixture({ outcome: VERDICT_OUTCOME }), budget: REACHED });
+  assert.equal(r.code, 0);
+  assert.deepEqual(r.calls.map((c) => c.cmd), ['gh']);
+  assert.equal(r.conclusion, 'neutral');
+  assert.equal(r.field('output[title]'), 'Monthly review budget reached');
+  assert.match(r.field('output[summary]'), /\$52\.10 of the \$50\.00 monthly budget/);
+});
+
+test('post-check: an unreadable budget publishes "could not be checked"', async () => {
+  const r = await runPost({ dir: postFixture({}), budget: JSON.stringify({ version: 1, kind: 'unreadable', message: 'HTTP 403 listing workflow runs' }) });
+  assert.equal(r.conclusion, 'neutral');
+  assert.equal(r.field('output[title]'), 'Monthly review budget could not be checked');
+});
+
+test('post-check: a malformed --budget exits 2 and calls nothing', async () => {
+  const r = await runPost({ dir: postFixture({ outcome: VERDICT_OUTCOME }), budget: '{"version":1}' });
+  assert.equal(r.code, 2);
+  assert.equal(r.calls.length, 0);
+});
+
+test('post-check: an empty --budget behaves as before', async () => {
+  const r = await runPost({ dir: postFixture({ outcome: VERDICT_OUTCOME }), budget: '' });
+  assert.equal(r.code, 0);
+  assert.deepEqual(r.calls.map((c) => c.cmd), ['worca', 'gh']);
+  assert.equal(r.conclusion, 'success');
 });

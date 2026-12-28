@@ -14,6 +14,7 @@ import {
 import {
   buildReview, foldReview, asComment, postReview, reviewRuleGuardrails, reviewRuleNamesWorkflow, REVIEW_GUARDRAILS, automationNotificationKind,
 } from '../src/core/automation-reviews.mjs';
+import { budgetActionError, monthSpend, budgetStatus, monthStartUtc, nextMonthStartUtc } from '../src/core/automation-budget.mjs';
 import { WATCH_MARKER } from '../src/core/pr-watch.mjs';
 import { withoutCheckoutSettings } from '../src/core/checkout-free.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -1842,4 +1843,189 @@ test('a comment on a PR whose review is paused asks for one more round', async (
 test('automationNotificationKind maps paused to the run-paused kind', () => {
   assert.equal(automationNotificationKind('paused'), 'run_paused');
   assert.equal(automationNotificationKind('done'), 'automation_done');
+});
+
+const reviewRule = (budget, over = {}) => rule({ event: 'pr.opened', action: 'review', workflowId: null,
+  limits: normalizeLimits({ dailyRuns: 50, maxConcurrent: 5, maxCostUsd: 5, monthlyBudgetUsd: budget }), ...over });
+const putEvent = (r, n, over = {}) => {
+  const base = { id: `ev-${n}`, via: 'poll', rule_id: r.id, project_key: r.projectKey, repo: REPO, kind: 'pr', number: n, subject: `pr:${REPO}#${n}`,
+    status: 'done', run_id: `run-x${n}`, pipeline_id: `pipe-x${n}`, cost_usd: null, started_at: iso(T0), created_at: iso(T0), updated_at: iso(T0) };
+  const row = { ...base, ...over };
+  const cols = Object.keys(row);
+  getDb().prepare(`INSERT INTO automation_events (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...Object.values(row));
+};
+
+test('normalizeLimits / limitsError: monthly budget kept and rounded, empty omitted, out of range named', () => {
+  assert.deepEqual(normalizeLimits({ monthlyBudgetUsd: '12.345' }), { dailyRuns: 10, maxCostUsd: 5, maxConcurrent: 1, monthlyBudgetUsd: 12.35 });
+  for (const v of [undefined, null, '', 0, 100001, 'x']) assert.equal('monthlyBudgetUsd' in normalizeLimits({ monthlyBudgetUsd: v }), false, String(v));
+  assert.equal(validateRule({ event: 'pr.opened', action: 'review', limits: { monthlyBudgetUsd: 0.05 } }).error, 'Monthly review budget must be between 0.1 and 100000');
+});
+
+test('validateRule: a monthly budget on a non-review rule is refused', () => {
+  const msg = 'Monthly review budget is only for rules that review pull requests';
+  assert.equal(validateRule({ event: 'issue.opened', action: 'run', workflowId: 'wf', limits: { monthlyBudgetUsd: 5 } }).error, msg);
+  assert.equal(budgetActionError('propose', { monthlyBudgetUsd: 5 }), msg);
+  assert.equal(budgetActionError('propose', { monthlyBudgetUsd: '' }), null);
+  assert.equal(validateRule({ event: 'pr.opened', action: 'review', limits: { monthlyBudgetUsd: 5 } }).rule.limits.monthlyBudgetUsd, 5);
+});
+
+test('monthSpend: live rows count at their cap, a finished row without cost at the cap as unknown, a row that never started at 0, rows of last month not at all', () => {
+  const r = reviewRule(100);
+  const since = monthStartUtc(T0);
+  putEvent(r, 1, { status: 'running', cost_usd: 1 });
+  putEvent(r, 2, { status: 'running', cost_usd: 9 });
+  putEvent(r, 3, { cost_usd: 2.5 });
+  putEvent(r, 4, { cost_usd: null });
+  putEvent(r, 5, { cost_usd: null, pipeline_id: null });
+  putEvent(r, 6, { cost_usd: 40, started_at: iso(since - 1000), created_at: iso(since - 1000) });
+  putEvent(r, 7, { status: 'starting', run_id: null, pipeline_id: null, started_at: null });
+  assert.deepEqual(monthSpend(r, since), { spentUsd: 5 + 9 + 2.5 + 5 + 5, heldUsd: 19, running: 3, unknown: 1 });
+});
+
+test('budgetStatus: only a review rule with a budget; reached at the limit; resets next month', () => {
+  const r = reviewRule(10);
+  putEvent(r, 1, { cost_usd: 10 });
+  assert.deepEqual(budgetStatus(r, { now: T0 }), { spentUsd: 10, heldUsd: 0, running: 0, limitUsd: 10, unknown: 0, reached: true, resetsAt: '2026-11-01T00:00:00.000Z' });
+  assert.equal(budgetStatus(rule(), { now: T0 }), null);
+  assert.equal(budgetStatus({ ...r, limits: normalizeLimits({}) }, { now: T0 }), null);
+  assert.equal(nextMonthStartUtc(Date.parse('2026-12-31T23:00:00Z')), Date.parse('2027-01-01T00:00:00Z'));
+  assert.deepEqual(limitDecision(r, { budget: budgetStatus(r, { now: T0 }) }).reason, 'monthly-budget');
+});
+
+const openPr = async (h, n) => {
+  const p = pull(n, { created_at: iso(h.clock.t), updated_at: iso(h.clock.t) });
+  h.gh.prs.set(n, p);
+  await h.engine.handleEvent(prEvent(REPO, p));
+};
+
+test('engine: monthly budget under, at and over: the event queues with monthly-budget and no run starts', async () => {
+  const h = harness();
+  reviewRule(7);
+  await openPr(h, 1);
+  assert.equal(h.calls.start.length, 1, 'under the budget: starts');
+  await openPr(h, 2);
+  assert.equal(h.calls.start.length, 2, 'a live run counts at its cap (5 < 7)');
+  await openPr(h, 3);
+  assert.equal(h.calls.start.length, 2);
+  assert.deepEqual(listEvents({ status: 'queued' }).map((e) => [e.number, e.reason]), [[3, 'monthly-budget']]);
+  assert.match(h.calls.notify.at(-1).message, /^Queued PR #3 · Monthly review budget held · \$0\.00 spent · \$10\.00 held for 2 running reviews · limit \$7\.00\. It starts when a review ends or when the budget is raised\.$/);
+  assert.equal(h.gh.posted.length + h.gh.reviews.length, 0);
+});
+
+test('engine: a budget reached by recorded cost queues with the next-month notice', async () => {
+  const h = harness();
+  reviewRule(7);
+  await openPr(h, 1);
+  h.runs.get('run-1').cost = 8;
+  h.finish(1);
+  await h.engine.tick();
+  await openPr(h, 2);
+  assert.match(h.calls.notify.at(-1).message, /^Queued PR #2 · Monthly review budget reached · \$8\.00 of \$7\.00\. It starts next month \(UTC\) or when the budget is raised\.$/);
+});
+
+test('engine: a budget-held event starts on the next tick once the running review ends with a recorded cost below the cap', async () => {
+  const h = harness();
+  reviewRule(7);
+  await openPr(h, 1);
+  await openPr(h, 2);
+  await openPr(h, 3);
+  assert.equal(h.calls.start.length, 2);
+  h.runs.get('run-1').cost = 1;
+  h.finish(1);
+  await h.engine.tick();
+  await h.engine.tick();
+  assert.equal(h.calls.start.length, 3);
+});
+
+test('engine: two events at once with room for one: the second waits', async () => {
+  const h = harness();
+  reviewRule(5);
+  await Promise.all([openPr(h, 1), openPr(h, 2)]);
+  assert.equal(h.calls.start.length, 1);
+  assert.equal(listEvents({ status: 'queued' }).length, 1);
+});
+
+test('engine: a monthly-budget event starts on the first tick of the next month (UTC)', async () => {
+  const h = harness({ clock: { t: Date.parse('2026-10-31T23:00:00Z') } });
+  reviewRule(5);
+  await openPr(h, 1);
+  await openPr(h, 2);
+  assert.equal(h.calls.start.length, 1);
+  await h.engine.tick();
+  assert.equal(h.calls.start.length, 1);
+  assert.equal(listEvents({ status: 'queued' })[0].reason, 'monthly-budget');
+  h.clock.t = Date.parse('2026-11-01T00:05:00Z');
+  await h.engine.tick();
+  assert.equal(h.calls.start.length, 2);
+});
+
+test('engine: raising the monthly budget starts the waiting event on the next tick', async () => {
+  const h = harness();
+  const r = reviewRule(5);
+  await openPr(h, 1);
+  await openPr(h, 2);
+  assert.equal(h.calls.start.length, 1);
+  updateRule(r.id, { limits: { dailyRuns: 50, maxConcurrent: 5, maxCostUsd: 5, monthlyBudgetUsd: 50 } });
+  await h.engine.tick();
+  assert.equal(h.calls.start.length, 2);
+});
+
+test('engine: a finished run with no recorded cost counts at the cost cap', async () => {
+  const h = harness();
+  const r = reviewRule(8);
+  await openPr(h, 1);
+  h.finish(1);
+  await h.engine.tick();
+  getDb().prepare("UPDATE automation_events SET cost_usd = NULL").run();
+  assert.equal(listEvents()[0].status, 'done');
+  assert.deepEqual(budgetStatus(getRule(r.id), { now: h.clock.t }), { ...budgetStatus(getRule(r.id), { now: h.clock.t }), spentUsd: 5, unknown: 1, reached: false });
+  await openPr(h, 2);
+  assert.equal(h.calls.start.length, 2);
+  await openPr(h, 3);
+  assert.equal(listEvents({ status: 'queued' })[0].reason, 'monthly-budget');
+});
+
+test('engine: a run started last month and still running does not count this month', async () => {
+  const h = harness({ clock: { t: Date.parse('2026-11-02T10:00:00Z') } });
+  const r = reviewRule(5);
+  putEvent(r, 90, { status: 'done', cost_usd: 30, started_at: '2026-10-31T23:59:00.000Z', created_at: '2026-10-31T23:59:00.000Z' });
+  await openPr(h, 1);
+  assert.equal(h.calls.start.length, 1);
+});
+
+test('engine: the recheck before the claim keeps a queued event queued when another claimed the room during its read', async () => {
+  const h = harness();
+  const r = reviewRule(5);
+  await openPr(h, 1);
+  await openPr(h, 2);
+  updateRule(r.id, { limits: { dailyRuns: 50, maxConcurrent: 5, maxCostUsd: 5, monthlyBudgetUsd: 8 } });
+  const orig = h.deps.host.getPr;
+  h.deps.host.getPr = async (a) => {
+    const out = await orig(a);
+    putEvent(getRule(r.id), 91, { status: 'running', cost_usd: 1 });
+    return out;
+  };
+  await h.engine.tick();
+  assert.equal(h.calls.start.length, 1);
+  assert.deepEqual(listEvents({ status: 'queued' }).map((e) => [e.number, e.reason]), [[2, 'monthly-budget']]);
+});
+
+test('engine: Start now still starts a budget-held event', async () => {
+  const h = harness();
+  reviewRule(5);
+  await openPr(h, 1);
+  await openPr(h, 2);
+  const held = listEvents({ status: 'queued' })[0];
+  const out = await h.engine.startNow(held.id);
+  assert.equal(out.ok, true);
+  assert.equal(h.calls.start.length, 2);
+});
+
+test('engine: a review rule with no budget starts whatever it spent', async () => {
+  const h = harness();
+  const r = reviewRule(undefined);
+  putEvent(r, 1, { cost_usd: 900 });
+  await openPr(h, 1);
+  assert.equal(h.calls.start.length, 1);
+  assert.equal('monthlyBudgetUsd' in getRule(r.id).limits, false);
 });

@@ -180,3 +180,40 @@ test("docs: the review rule's Default and its set on the ready-made review", () 
   assert.ok(automations.includes('`wf_default`'));
   assert.ok(automations.includes('Strict'));
 });
+
+test('docs: the monthly review budget is in Settings, Cost and How the run ends', () => {
+  const page = read('docs/pr-review.md');
+  assert.ok(page.includes('| `PR_REVIEW_MONTHLY_BUDGET_USD` | not set |'));
+  assert.ok(page.includes('`pr-review-cost-N`') && page.includes('cost not known'));
+  assert.ok(page.includes('| Monthly budget reached | neutral | Monthly review budget reached |'));
+  assert.ok(page.includes('| Budget list unreadable | neutral | Monthly review budget could not be checked |'));
+  assert.ok(read('docs/git-automations.md').includes('**Monthly review budget:**'));
+});
+
+test('docs: Re-run failed jobs does not check the budget again, adding the label does', () => {
+  assert.ok(read('docs/pr-review.md').includes('"Re-run failed jobs" does not check the budget again; adding the trigger label does.'));
+});
+
+test('docs: a blank line comes before How the run ends', () => {
+  assert.ok(read('docs/pr-review.md').includes('\n\n### How the run ends'));
+});
+
+test('docs: PATCH limits resets an omitted limit to its default and removes the monthly review budget', () => {
+  const sentence = 'A PATCH of limits replaces them: a limit left out, null or empty goes back to its default, and the monthly review budget, which has none, is removed.';
+  const page = read('docs/git-automations.md');
+  assert.ok(page.split(sentence).length - 1 >= 2);
+});
+
+test('docs: the budget paragraph names the attempt window, the partial re-run, the exceptions and the recorded cost rule', () => {
+  const page = read('docs/pr-review.md');
+  assert.ok(page.includes("was created while that attempt's Review job ran (between its start and its end)"));
+  assert.ok(page.includes('An attempt whose Review job was not run again (a partial re-run lists it with its first start) counts once.'));
+  assert.ok(page.includes('unless its Review job was skipped, the budget held it back, or it comes from a fork'));
+  assert.ok(page.includes('a review the gate skipped records 0'));
+});
+
+test('docs: runs in progress holding the budget are described', () => {
+  const page = read('docs/git-automations.md');
+  assert.ok(page.includes('When runs in progress hold the budget, the reason says what is spent, what is held for running reviews and the limit, and the review starts when a review ends.'));
+  assert.ok(page.includes('heldUsd, running'));
+});
