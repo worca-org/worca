@@ -85,7 +85,7 @@ and optionally:
   reports a sync files under a maintainer's account, for example a `source: users` label. See
   [Who can start a run](#who-can-start-a-run).
 - **Limits**: runs per day (default 10), a cost cap per run (default $5) and how many event runs may
-  run at once in the project (default 1).
+  run at once in the project (default 1). A rule that reviews pull requests also has an optional **monthly review budget**.
 - **Guardrail set**: the Add rule dialog always shows it, with Confined preselected, and sends it for
   "review it" with a workflow other than Default or a reply workflow. A review rule that names a workflow or a reply
   workflow and is saved without a set gets Confined from the server. The ready-made review (no workflow named) runs with Strict when the rule's set is Confined.
@@ -98,7 +98,7 @@ and optionally:
 
 Each switch and each rule shows its limits on a line of their own. **Edit limits** changes them: on every rule, and
 on a switch once it has been turned on (before that it shows the defaults it starts with). Runs per day accepts 1 to
-200, the cost cap $0.10 to $1000, runs at a time 1 to 10; anything else is refused. When a limit is reached:
+200, the cost cap $0.10 to $1000, runs at a time 1 to 10, the monthly review budget $0.10 to $100000 (review rules only; empty means none); anything else is refused. When a limit is reached:
 
 - **Runs at a time:** the event waits in the queue and starts when a run ends. A PR review or reply run that pauses
   reads Paused with the run's reason, writes one notice and no longer holds a slot; Resume continues it
@@ -106,6 +106,12 @@ on a switch once it has been turned on (before that it shows the defaults it sta
   ends. Archiving or deleting the paused run ends its event like a stopped run.
 - **Runs per day:** the event waits in the queue and starts the next day (the count resets at midnight UTC). A run
   counts on the day it starts, so a backlog drains at the daily limit, not all at once.
+- **Monthly review budget:** a dollar limit on all runs this rule started in the calendar month (UTC), re-reviews and
+  replies included. It counts each run's recorded cost; a run that is still live, and a finished run with no recorded
+  cost, count at the rule's cost cap per run (the rule says "cost not known for N runs"; a run whose true cost is zero
+  is recorded as no cost, so it counts at the cap too). A run counts in the month it started. Once the sum reaches the
+  budget, a new review or reply waits with the reason "Monthly review budget reached" and starts by itself when the month
+  changes or the budget is raised. A run that starts below the budget may pass it by at most its own cost cap.
 - **Cost cap:** a run that passes it is stopped and its event fails.
 
 ### Waiting
@@ -113,8 +119,8 @@ on a switch once it has been turned on (before that it shows the defaults it sta
 The **Waiting** section of each Automations tab (and of Settings › Automations, across projects and workspaces)
 lists what waits, in the order it starts: oldest first, each with why it waits and when it starts. Before an item
 starts, Worca reads it again: one closed meanwhile is dropped, and a review of a PR that has a newer push gives way to
-the newer one. **Start now** starts an item at once, past the line and the limits (it still counts toward the day's
-runs). **Remove** takes it out; it never starts. A rule holds at most 100 waiting items: past that a new one is
+the newer one. **Start now** starts an item at once, past the line and the limits, the monthly review budget included (it still counts toward the day's
+runs and the month's spend). **Remove** takes it out; it never starts. A rule holds at most 100 waiting items: past that a new one is
 skipped as "too many waiting". Waiting items are kept by the automation, not as scheduled runs: they become runs only
 when they start, with the issue or PR read fresh.
 
@@ -424,10 +430,10 @@ GitHub App). Per-project GitHub identities (#705) will be used once they exist.
 
 | Route | |
 |---|---|
-| `GET /api/automations?projectDir=` | `{ scope: 'project', rules, events, queue, autoHandle, repo, forge, overriddenBy, switches, templates, defaultLimits, webhook, azureWebhook, polling }`; `overriddenBy` is `[{ workspaceId, name, events }]`, the workspaces whose rules take this repository's events over |
+| `GET /api/automations?projectDir=` | `{ scope: 'project', rules (a review rule with a budget carries `budget: { spentUsd, limitUsd, unknown, reached, resetsAt }`), events, queue, autoHandle, repo, forge, overriddenBy, switches, templates, defaultLimits, webhook, azureWebhook, polling }`; `overriddenBy` is `[{ workspaceId, name, events }]`, the workspaces whose rules take this repository's events over |
 | `GET /api/automations?workspaceId=` | `{ scope: 'workspace', workspaceId, name, repos: [{ name, projectKey, repo, forge }], rules, events, autoHandle, … }` |
 | `GET /api/automations` | Every rule and the latest events (the overview); a workspace's are keyed `workspaces/<id>` |
-| `POST /api/automations/rules` | `{ projectDir \| workspaceId, event, action, workflowId?, filter?, limits?, options?, guardrailsId?, enabled? }` → 201 `{ rule }` (`rule.scope` is `project` or `workspace`); `action` is `run`, `triage`, `propose`, `fix` or `review`; `options` is `{ comments?, debounceMinutes?, labelMap?, labelGroups?, createLabels? }` |
+| `POST /api/automations/rules` | `{ projectDir \| workspaceId, event, action, workflowId?, filter?, limits? (`limits.monthlyBudgetUsd`, review rules only), options?, guardrailsId?, enabled? }` → 201 `{ rule }` (`rule.scope` is `project` or `workspace`); `action` is `run`, `triage`, `propose`, `fix` or `review`; `options` is `{ comments?, debounceMinutes?, labelMap?, labelGroups?, createLabels? }` |
 | `PATCH /api/automations/rules/:id` | `{ enabled?, filter?, limits?, options?, workflowId?, guardrailsId? }` (an Auto-handle switch's rule too); a limit or option outside its range → 400; `options` merge into the rule's; `workflowId` on a `review` rule names its workflow; `null` clears it |
 | `DELETE /api/automations/rules/:id` | |
 | `PUT /api/automations/auto-handle` | `{ projectDir \| workspaceId, key: propose \| fix \| review, on }` → `{ autoHandle }` |

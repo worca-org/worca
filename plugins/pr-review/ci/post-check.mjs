@@ -1,4 +1,4 @@
-// Usage: --result <dir> --pr <url> --head <sha> --repo <owner/name> --fork <true|false> [--comment-only true].
+// Usage: --result <dir> --pr <url> --head <sha> --repo <owner/name> --fork <true|false> [--comment-only true] [--budget <json>].
 // Exit: 0 once the check is published, 1 when the check-run call fails, 2 on a bad argument.
 import { readFileSync, statSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { parseOutcomeText, checkFor } from './outcome.mjs';
+import { parseHeld, budgetCheck } from './budget.mjs';
 
 const MAX_OUTCOME_BYTES = 1024;
 const MAX_VERDICT_BYTES = 1024 * 1024;
@@ -60,9 +61,16 @@ export async function main(argv, { spawn = spawnSync } = {}) {
     return 2;
   }
 
+  let held = null;
+  try { held = parseHeld(arg(argv, '--budget')); } catch {
+    process.stderr.write('post-check: --budget is not a valid budget decision\n');
+    return 2;
+  }
+
   let outcome = null;
   let post;
   let verdictField;
+  if (held && !fork) return publish(spawn, repo, head, { conclusion: 'neutral', ...budgetCheck(held) });
   if (!fork) {
     outcome = readOutcome(result);
     if (outcome?.outcome === 'verdict') {
@@ -75,7 +83,10 @@ export async function main(argv, { spawn = spawnSync } = {}) {
     }
   }
 
-  const check = checkFor({ fork, outcome, post, verdictField });
+  return publish(spawn, repo, head, checkFor({ fork, outcome, post, verdictField }));
+}
+
+function publish(spawn, repo, head, check) {
   const gh = spawn('gh', [
     'api', `repos/${repo}/check-runs`, '-X', 'POST',
     '-f', 'name=PR review',

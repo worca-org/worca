@@ -180,3 +180,12 @@ test("docs: the review rule's Default and its set on the ready-made review", () 
   assert.ok(automations.includes('`wf_default`'));
   assert.ok(automations.includes('Strict'));
 });
+
+test('docs: the monthly review budget is in Settings, Cost and How the run ends', () => {
+  const page = read('docs/pr-review.md');
+  assert.ok(page.includes('| `PR_REVIEW_MONTHLY_BUDGET_USD` | not set |'));
+  assert.ok(page.includes('`pr-review-cost-N`') && page.includes('cost not known'));
+  assert.ok(page.includes('| Monthly budget reached | neutral | Monthly review budget reached |'));
+  assert.ok(page.includes('| Budget list unreadable | neutral | Monthly review budget could not be checked |'));
+  assert.ok(read('docs/git-automations.md').includes('**Monthly review budget:**'));
+});

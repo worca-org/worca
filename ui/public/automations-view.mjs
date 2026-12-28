@@ -28,6 +28,7 @@ const STATUS = Object.freeze({
 const REASONS = Object.freeze({
   'untrusted-author': 'author is not a collaborator (add the trigger label to start it)', draft: 'a draft',
   filtered: 'labels do not match', missed: 'opened while Worca was off', closed: 'closed', 'daily-cap': 'daily limit reached · starts the next day',
+  'monthly-budget': 'monthly review budget reached · starts next month',
   concurrency: 'waiting for a free slot', 'rule-off': 'rule turned off', 'queue-full': 'too many waiting (100)', removed: 'removed from the queue',
   superseded: 'a newer push replaced it', 'label-stale': 'pushed after the trigger label (add it again to review the new push)',
   question: 'a question · commented, no run', 'needs-info': 'unclear · asked for details, no run',
@@ -59,19 +60,37 @@ export function ruleSummary(rule, workflowNames = {}) {
   return { title: `${EVENT_WORDS[rule.event] || rule.event} → ${what}`, detail: bits.join(' · '), limits: limitsLine(rule.limits) };
 }
 
-function limitsRow(doc, limits, onEdit) {
+function limitsRow(doc, limits, onEdit, budget = null) {
   const row = h(doc, 'div', 'automations-limits');
-  row.append(h(doc, 'span', 'hint', `Limits: ${limitsLine(limits)}`));
+  row.append(h(doc, 'span', 'hint', `Limits: ${limitsLine(budget && limits ? { ...limits, monthlyBudgetUsd: undefined } : limits)}`));
   if (onEdit) row.append(button(doc, 'Edit limits', { size: 'sm', variant: 'quiet', onClick: onEdit }));
-  return row;
+  if (!budget) return row;
+  const wrap = h(doc, 'div', 'automations-budget');
+  if (budget.reached) wrap.append(h(doc, 'span', 'badge amber', 'Budget reached'), ' ');
+  wrap.append(h(doc, 'small', 'hint', budgetLine(budget)));
+  const both = h(doc, 'div');
+  both.append(row, wrap);
+  return both;
 }
 
 const AUTO_HANDLE_KEY = Object.freeze({ 'issue.opened:propose': 'propose', 'issue.opened:fix': 'fix', 'pr.opened:review': 'review' });
 export const autoHandleKey = (r) => AUTO_HANDLE_KEY[`${r.event}:${r.action}`] || null;
 export function limitsLine(l) {
   if (!l) return '';
-  return `Max ${l.dailyRuns} run${l.dailyRuns === 1 ? '' : 's'}/day · $${l.maxCostUsd} per run · ${l.maxConcurrent} at a time`;
+  return `Max ${l.dailyRuns} run${l.dailyRuns === 1 ? '' : 's'}/day · $${l.maxCostUsd} per run · ${l.maxConcurrent} at a time`
+    + (typeof l.monthlyBudgetUsd === 'number' ? ` · $${l.monthlyBudgetUsd} a month` : '');
 }
+const unknownSuffix = (b) => (b.unknown > 0 ? ` · cost not known for ${b.unknown} run${b.unknown === 1 ? '' : 's'}` : '');
+const resetsLine = (b) => {
+  const d = new Date(b.resetsAt);
+  return `starts ${d.getUTCDate()} ${d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' })} 00:00 UTC`;
+};
+const spentOf = (b) => `${fmtUsd(b.spentUsd, { round: 'fixed' })} of ${fmtUsd(b.limitUsd, { round: 'fixed' })}`;
+export function budgetLine(b) {
+  if (!b) return '';
+  return b.reached ? `Monthly review budget reached · ${spentOf(b)} · ${resetsLine(b)}${unknownSuffix(b)}` : `This month ${spentOf(b)}${unknownSuffix(b)}`;
+}
+export const BUDGET_WAIT_TIP = 'It starts when the month changes (UTC) or the budget is raised.';
 
 export function ruleGuardrailField(sets) {
   if (!Array.isArray(sets) || !sets.some((s) => s.id === 'confined')) return null;
@@ -158,7 +177,10 @@ export function prControl(doc, e) {
   return b;
 }
 
-export function waitLine(e, now = Date.now()) {
+export function waitLine(e, now = Date.now(), budget = null) {
+  if (e.reason === 'monthly-budget') {
+    return `Waiting · Monthly review budget reached${budget ? ` · ${spentOf(budget)} · ${resetsLine(budget)}` : ''}`;
+  }
   if (e.reason === 'daily-cap') {
     const next = new Date(now); next.setUTCHours(24, 0, 0, 0);
     const h = Math.max(1, Math.round((next.getTime() - now) / 3_600_000));
@@ -168,7 +190,9 @@ export function waitLine(e, now = Date.now()) {
 }
 const DAILY_WAIT_TIP = 'It starts if the next day\'s limit allows; otherwise it waits another day.';
 
-function waitingSection(doc, queue = [], cb = {}, { names = null } = {}) {
+const budgetsOf = (data) => new Map((data.rules || []).filter((r) => r.budget).map((r) => [r.id, r.budget]));
+
+function waitingSection(doc, queue = [], cb = {}, { names = null, budgets = new Map() } = {}) {
   const sec = h(doc, 'div', 'automations-queue drows');
   sec.append(h(doc, 'h3', '', queue.length ? `Waiting (${queue.length})` : 'Waiting'));
   if (!queue.length) { sec.append(h(doc, 'div', 'hist-empty', AUTOMATIONS_EMPTY_QUEUE)); return sec; }
@@ -181,8 +205,9 @@ function waitingSection(doc, queue = [], cb = {}, { names = null } = {}) {
     const link = h(doc, 'a', '', `${e.kind === 'pr' ? 'PR' : isAzure(e.repo) ? 'Work item' : 'Issue'} #${e.number}`);
     if (/^https:\/\/(github\.com|dev\.azure\.com)\//.test(String(e.url || ''))) { link.href = e.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; }
     top.append(link, ' ', h(doc, 'span', '', e.title || ''));
-    const line = h(doc, 'small', 'hint', [waitLine(e), ACTION_WORDS[e.phase === 'fix' ? 'fix' : e.action] || ''].filter(Boolean).join(' · '));
+    const line = h(doc, 'small', 'hint', [waitLine(e, Date.now(), budgets.get(e.ruleId)), ACTION_WORDS[e.phase === 'fix' ? 'fix' : e.action] || ''].filter(Boolean).join(' · '));
     if (e.reason === 'daily-cap') line.title = DAILY_WAIT_TIP;
+    if (e.reason === 'monthly-budget') line.title = BUDGET_WAIT_TIP;
     row.append(top, line);
     const acts = h(doc, 'div', 'pl-actions');
     if (cb.onStartNow) acts.append(setRunButton(button(doc, null, { size: 'sm', onClick: () => cb.onStartNow(e) }), 'Start now'));
@@ -239,7 +264,7 @@ export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {})
     const own = (data.rules || []).find((r) => r.origin === 'auto-handle' && autoHandleKey(r) === s.key);
     const help = h(doc, 'div', 'automations-switch-help');
     help.append(h(doc, 'p', 'hint', (ws && WORKSPACE_HELP[s.key]) || s.help || ''),
-      limitsRow(doc, own?.limits || data.defaultLimits, own && cb.onEditLimits ? () => cb.onEditLimits(own) : null));
+      limitsRow(doc, own?.limits || data.defaultLimits, own && cb.onEditLimits ? () => cb.onEditLimits(own) : null, own?.budget));
     ah.append(help);
   }
   ah.append(h(doc, 'p', 'hint', azure
@@ -262,7 +287,7 @@ export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {})
     if (!r.enabled) top.append(h(doc, 'span', 'badge grey', 'Off'));
     row.append(top);
     if (s.detail) row.append(h(doc, 'small', 'hint', s.detail));
-    row.append(limitsRow(doc, r.limits, cb.onEditLimits ? () => cb.onEditLimits(r) : null));
+    row.append(limitsRow(doc, r.limits, cb.onEditLimits ? () => cb.onEditLimits(r) : null, r.budget));
     const acts = h(doc, 'div', 'pl-actions');
     acts.append(button(doc, r.enabled ? 'Turn off' : 'Turn on', { size: 'sm', onClick: () => cb.onToggleRule?.(r, !r.enabled) }));
     acts.append(button(doc, 'Delete', { size: 'sm', onClick: () => cb.onDeleteRule?.(r) }));
@@ -271,7 +296,7 @@ export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {})
   }
   root.append(rules);
 
-  root.append(waitingSection(doc, data.queue || [], cb));
+  root.append(waitingSection(doc, data.queue || [], cb, { budgets: budgetsOf(data) }));
 
   const evs = h(doc, 'div', 'automations-events drows');
   evs.append(h(doc, 'h3', '', 'Recent'));
@@ -316,7 +341,7 @@ export function renderAutomationsOverview(doc, data, projects = [], cb = {}) {
   }
   root.append(list);
 
-  root.append(waitingSection(doc, data.queue || [], cb, { names }));
+  root.append(waitingSection(doc, data.queue || [], cb, { names, budgets: budgetsOf(data) }));
 
   const evs = h(doc, 'div', 'automations-events drows');
   evs.append(h(doc, 'h3', '', 'Recent'));

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
-import { prControl, waitLine, renderAutomations, eventStatus, ruleSummary, ruleGuardrailField, ruleGuardrailsId } from '../ui/public/automations-view.mjs';
+import { prControl, waitLine, limitsLine, budgetLine, BUDGET_WAIT_TIP, renderAutomations, eventStatus, ruleSummary, ruleGuardrailField, ruleGuardrailsId } from '../ui/public/automations-view.mjs';
 
 const trackDom = useDomRelease(afterEach);
 const domOf = () => trackDom(new JSDOM('<!doctype html><body></body>'));
@@ -160,4 +160,41 @@ test('rule form: the guardrail set field lists the sets, preselects Confined, an
 
 test('eventStatus: a paused review reads Paused in amber with the run\'s reason', () => {
   assert.deepEqual(eventStatus({ status: 'paused', reason: 'script_failed: gate' }), { word: 'Paused', family: 'amber', reason: 'script_failed: gate' });
+});
+
+const reachedBudget = { spentUsd: 52.1, limitUsd: 50, unknown: 1, reached: true, resetsAt: '2027-01-01T00:00:00.000Z' };
+const openBudget = { spentUsd: 12.4, limitUsd: 50, unknown: 2, reached: false, resetsAt: '2027-01-01T00:00:00.000Z' };
+
+test('limitsLine: a monthly budget adds "$50 a month"', () => {
+  const l = { dailyRuns: 10, maxCostUsd: 5, maxConcurrent: 1 };
+  assert.equal(limitsLine(l), 'Max 10 runs/day · $5 per run · 1 at a time');
+  assert.equal(limitsLine({ ...l, monthlyBudgetUsd: 50 }), 'Max 10 runs/day · $5 per run · 1 at a time · $50 a month');
+});
+
+test('budgetLine: under, reached, cost not known, no colon forms', () => {
+  assert.equal(budgetLine(null), '');
+  assert.equal(budgetLine(openBudget), 'This month $12.40 of $50.00 · cost not known for 2 runs');
+  assert.equal(budgetLine({ ...openBudget, unknown: 0 }), 'This month $12.40 of $50.00');
+  assert.equal(budgetLine(reachedBudget), 'Monthly review budget reached · $52.10 of $50.00 · starts 1 Jan 00:00 UTC · cost not known for 1 run');
+  assert.ok(!budgetLine(reachedBudget).includes(': '));
+});
+
+test('waitLine: monthly budget names spent, limit and the next month', () => {
+  assert.equal(waitLine({ reason: 'monthly-budget' }, Date.now(), reachedBudget), 'Waiting · Monthly review budget reached · $52.10 of $50.00 · starts 1 Jan 00:00 UTC');
+  assert.equal(waitLine({ reason: 'monthly-budget' }), 'Waiting · Monthly review budget reached');
+});
+
+test('Waiting row: a monthly-budget row carries the budget tooltip; the rule card shows the badge and the budget line', () => {
+  const doc = domOf().window.document;
+  const rule = { id: 'r1', origin: 'rule', event: 'pr.opened', action: 'review', enabled: true, filter: {}, options: {}, budget: reachedBudget,
+    limits: { dailyRuns: 10, maxCostUsd: 5, maxConcurrent: 1, monthlyBudgetUsd: 50 } };
+  const root = renderAutomations(doc, { scope: 'project', repo: 'o/r', forge: 'github', rules: [rule], events: [], switches: [],
+    queue: [{ id: 'e1', ruleId: 'r1', number: 3, title: 'PR', kind: 'pr', action: 'review', reason: 'monthly-budget' }] });
+  const line = root.querySelector('.automations-waiting .hint');
+  assert.match(line.textContent, /^Waiting · Monthly review budget reached · \$52\.10 of \$50\.00 · starts 1 Jan 00:00 UTC/);
+  assert.equal(line.title, BUDGET_WAIT_TIP);
+  const card = root.querySelector('.automations-rule');
+  assert.doesNotMatch(card.textContent, /a month/);
+  assert.equal(card.querySelector('.badge.amber').textContent, 'Budget reached');
+  assert.match(card.textContent, /Monthly review budget reached · \$52\.10 of \$50\.00/);
 });
