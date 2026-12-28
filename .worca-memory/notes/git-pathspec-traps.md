@@ -1,8 +1,8 @@
 ---
 name: git-pathspec-traps
 description: Read before you hand file names or excludes to git (add, rm --cached, diff, clean, ls-tree), or move a branch that is open in a person's folder forward or back
-paths: src/core/worktree.mjs, src/core/run-teardown.mjs, src/core/run-harness.mjs, src/core/run-only-files.mjs, src/core/git-sync.mjs, src/core/tasks/put-in.mjs, src/core/tasks/open-changes.mjs
-updated: 2026-12-28T08:00:30.785Z
+paths: src/core/secret-paths.mjs, src/core/worktree.mjs, src/core/run-teardown.mjs, src/core/run-harness.mjs, src/core/run-only-files.mjs, src/core/git-sync.mjs, src/core/tasks/put-in.mjs, src/core/tasks/open-changes.mjs
+updated: 2026-12-28T08:20:28.593Z
 author: Denislav Prinov
 ---
 Probed with git on macOS.
@@ -32,3 +32,10 @@ Probed with git on macOS.
   index-only content.
 - **An exclude does not take a file out of a private index:** with `GIT_INDEX_FILE` = a copy of the person's index, `git add -A -- . ':(exclude).env'`
   and `write-tree` still hold an `.env` that was staged before. Set such paths back to HEAD's entry (or remove them) before `write-tree`.
+- **Joining a branch whose work was taken out of main erases that work, exit 0** (tried): its commits are already in main's history, so `merge-tree` or a
+  merge of main into the branch takes only the revert. First commit the way from the take-out's after-state back to its before-state on the newest main,
+  then join with that commit. The same holds for a stacked branch: reverting both needs the start of the LOWEST one, the upper one's start holds the lower work.
+- **`merge-tree --write-tree` of a snapshot commit made on another branch's HEAD needs `--merge-base=<that HEAD>`** (git 2.40), else it brings that
+  branch's commits along and calls a conflict clean.
+- **`secretPathsFor(project)` with a registry row gives only the six built-in patterns** (rows have no `secretPaths`): pass
+  `{ secretPaths: resolveSetting("secretPaths", { projectDir, projectKey }).value }`, as `src/core/exec-env/harness-exec.mjs` does.
