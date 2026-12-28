@@ -13,6 +13,11 @@ test('flag: prReview has graduated and feature-flags.md says so', () => {
   assert.ok(lines.some((l) => l.startsWith('The PR review flag has graduated')));
 });
 
+test('docs: the fix-conflicts command is documented', () => {
+  assert.ok(read('docs/pr-review.md').includes('/worca fix conflicts'));
+  assert.ok(read('docs/git-automations.md').includes('fixConflicts'));
+});
+
 test('docs: the feature page exists and is in the docs index', () => {
   assert.ok(existsSync(new URL('../docs/pr-review.md', import.meta.url)));
   assert.ok(read('docs/README.md').includes('](pr-review.md)'));

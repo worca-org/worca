@@ -17,6 +17,7 @@ export function runVerdicts(pipelineId) {
 
 const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
 const clean = (s) => s.replace(CONTROL, '');
+export const cleanText = clean;
 
 export function parseVerdictText(text) {
   const raw = String(text ?? '');

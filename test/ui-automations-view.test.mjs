@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
-import { prControl, waitLine, limitsLine, budgetLine, budgetTip, budgetEditField, BUDGET_ADD_FIELD, budgetLimits, BUDGET_WAIT_TIP, renderAutomations, eventStatus, ruleSummary, ruleGuardrailField, ruleGuardrailsId } from '../ui/public/automations-view.mjs';
+import { prControl, waitLine, limitsLine, budgetLine, budgetTip, budgetEditField, BUDGET_ADD_FIELD, budgetLimits, BUDGET_WAIT_TIP, renderAutomations, eventStatus, ruleSummary, ruleGuardrailField, ruleGuardrailsId, FIX_CONFLICTS_FIELD, reviewOptions } from '../ui/public/automations-view.mjs';
 
 const trackDom = useDomRelease(afterEach);
 const domOf = () => trackDom(new JSDOM('<!doctype html><body></body>'));
@@ -241,4 +241,21 @@ test('budgetEditField, BUDGET_ADD_FIELD and budgetLimits', () => {
   assert.deepEqual(budgetLimits('review', { monthlyBudgetUsd: '' }), {});
   assert.deepEqual(budgetLimits('review', { monthlyBudgetUsd: '  ' }), {});
   assert.deepEqual(budgetLimits('review', { monthlyBudgetUsd: '7' }), { monthlyBudgetUsd: '7' });
+});
+
+test('reviewOptions: the switch is stored only when on, and only with comments', () => {
+  assert.deepEqual(reviewOptions({ comments: 'no', fixConflicts: 'yes' }), {});
+  assert.deepEqual(reviewOptions({ comments: 'yes', replyWorkflowId: 'none', fixConflicts: '' }), { comments: true });
+  assert.deepEqual(reviewOptions({ comments: 'yes', replyWorkflowId: 'wf_r', fixConflicts: 'yes' }), { comments: true, replyWorkflowId: 'wf_r', fixConflicts: true });
+  assert.equal(FIX_CONFLICTS_FIELD.switch, true);
+  assert.match(FIX_CONFLICTS_FIELD.hint, /runs the pull request's tests on this machine/);
+});
+
+test('ruleSummary names the fix-conflicts offer once; eventStatus has words for attempts', () => {
+  const rule = { event: 'pr.opened', action: 'review', options: { comments: true, fixConflicts: true } };
+  assert.equal(ruleSummary(rule).detail.split('offers to fix conflicts').length, 2);
+  assert.equal(ruleSummary({ ...rule, options: { comments: true } }).detail.includes('offers to fix'), false);
+  assert.deepEqual(eventStatus({ status: 'resolving' }), { word: 'Fixing conflicts', family: 'blue', reason: '' });
+  assert.equal(eventStatus({ status: 'ignored', reason: 'not-allowed' }).reason, 'no write access · no answer posted');
+  assert.equal(eventStatus({ status: 'offered' }).word, 'Offered a fix');
 });

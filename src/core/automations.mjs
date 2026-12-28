@@ -85,7 +85,7 @@ export function normalizeOptions(raw = {}) {
   return {
     comments: o.comments === true,
     debounceMinutes: Number.isFinite(n) && n >= DEBOUNCE_RANGE.min && n <= DEBOUNCE_RANGE.max ? Math.round(n * 10) / 10 : null,
-    ...(typeof o.replyWorkflowId === 'string' && o.replyWorkflowId.trim() ? { replyWorkflowId: o.replyWorkflowId.trim() } : {}),
+    ...(typeof o.replyWorkflowId === 'string' && o.replyWorkflowId.trim() ? { replyWorkflowId: o.replyWorkflowId.trim() } : {}), ...(o.fixConflicts === true ? { fixConflicts: true } : {}),
     ...normalizeLabelOptions(o),
   };
 }
@@ -110,7 +110,7 @@ export function optionsError(raw, { event, action } = {}) {
   if (raw == null) return null;
   if (typeof raw !== 'object' || Array.isArray(raw)) return 'options must be an object';
   if (raw.comments !== undefined && typeof raw.comments !== 'boolean') return 'options.comments must be true or false';
-  const prReviewRule = event === 'pr.opened' && action === 'review';
+  const prReviewRule = event === 'pr.opened' && action === 'review'; if (raw.fixConflicts !== undefined && raw.fixConflicts !== null && (typeof raw.fixConflicts !== 'boolean' || (raw.fixConflicts && !(prReviewRule && raw.comments === true)))) return raw.fixConflicts === true || raw.fixConflicts === false ? 'fixConflicts needs a pull request review rule that runs again on comments' : 'options.fixConflicts must be true or false';
   if (raw.comments === true && !(event === 'issue.opened' && (action === 'run' || action === 'triage')) && !prReviewRule) {
     return 'options.comments works on "Issue opened" rules that run a workflow, and on "PR opened" review rules';
   }
@@ -484,7 +484,7 @@ export function settleFollowUp(eventId, { now = Date.now() } = {}) {
 }
 
 export function runsStartedSince(ruleId, sinceMs) {
-  return getDb().prepare(`SELECT COUNT(*) AS n FROM automation_events WHERE rule_id = ?
+  return getDb().prepare(`SELECT COUNT(*) AS n FROM automation_events WHERE rule_id = ? AND COALESCE(action, '') <> 'resolve'
       AND ((run_id IS NOT NULL AND COALESCE(started_at, created_at) >= ?) OR (status = 'starting' AND run_id IS NULL))`)
     .get(ruleId, nowIso(sinceMs)).n;
 }

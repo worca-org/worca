@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { getDb, tx } from './db.mjs';
 import { WATCH_MARKER } from './pr-watch.mjs';
+import { isFixCommand, isFreshComment } from './pr-resolve.mjs';
 import {
   AUTOMATION_MARKER, CONVERSATION_LIMITS, activityLadder, baseSubject, commentActivity, debounceMsOf, forgeOfRepo, getCursor, getEvent,
   isBotComment, isOwnComment, isTriggerComment, isTrustedCommenter, latestRound, postedCommentIds, quote, setCursor,
@@ -97,11 +98,11 @@ export function asComment(review, reason) {
   return { ...review, event: 'COMMENT', body: `${review.body}\n\n_Worca asked for changes, but the host refused it (${why}). This review is posted as a comment._` };
 }
 
-export async function postReview({ host, repo, number, commitId = null, projectDir = null, reviews, verdictFields = false, post = true }) {
+export async function postReview({ host, repo, number, commitId = null, projectDir = null, reviews, verdictFields = false, post = true, tail = null }) {
   const files = host ? await host.prFiles?.({ projectDir, repo, number }) : null;
   let review = buildReview(reviews, { files: files?.ok ? files.files : null, verdictFields });
   if (!post || !host) return { ok: true, posted: false, review, changesRequested: review.event === 'REQUEST_CHANGES' };
-  const send = () => host.review({ projectDir, repo, number, commitId, review });
+  const send = () => host.review({ projectDir, repo, number, commitId, review: tail ? { ...review, body: `${review.body}\n\n${tail}` } : review });
   let r = await send();
   if (!r?.ok && r?.status === 422 && review.comments.length) {
     review = foldReview(review);
@@ -144,11 +145,27 @@ export function createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNu
     return (await rulesFor(ev0)).filter((x) => x.rule.options?.comments && x.rule.action === 'review' && (!ruleIds || ruleIds.has(x.rule.id)));
   }
 
+  async function takeFixCommand({ repo, number, comment, rules, own, via }) {
+    if (isAzure(repo) || !isFixCommand(comment.body)) return rules;
+    const fixers = rules.filter((x) => x.rule.options?.fixConflicts).sort((a, b) => (a.rule.id < b.rule.id ? -1 : a.rule.id > b.rule.id ? 1 : 0));
+    if (!fixers.length) return rules;
+    const known = postedCommentIds(repo, [comment.id]).has(String(comment.id));
+    if (isFreshComment(comment) && !known && !isBotComment(comment) && !isOwnComment(comment, { ownLogins: own.logins })
+      && !String(comment.body || '').includes(AUTOMATION_MARKER)) {
+      try { await deps.fixConflictsCommand?.({ rule: fixers[0].rule, repo, number: Number(number), comment, via }); }
+      catch (err) { log(`automations: /worca fix conflicts on ${repo}#${number}: ${err?.message || err}`); }
+    }
+    const taken = new Set(fixers.map((x) => x.rule.id));
+    return rules.filter((x) => !taken.has(x.rule.id));
+  }
+
   async function handlePrComment({ repo, number, comment }, { via, ruleIds }) {
-    const rules = await prCommentRules(repo, number, ruleIds);
+    let rules = await prCommentRules(repo, number, ruleIds);
     if (!rules.length) return 0;
     const own = await ownOf(repo);
     if (isAzure(repo) && !own.complete) return 0;
+    rules = await takeFixCommand({ repo, number, comment, rules, own, via });
+    if (!rules.length) return 0;
     const postedIds = postedCommentIds(repo, [comment.id]);
     const at = Date.parse(comment.created_at || '');
     let n = 0;
@@ -177,10 +194,12 @@ export function createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNu
     if (!repo || !comment) return 0;
     const n = Number(number ?? comment.number);
     if (!Number.isFinite(n)) return 0;
-    const rules = await prCommentRules(repo, n);
+    let rules = await prCommentRules(repo, n);
     if (!rules.length) return 0;
     const own = await ownOf(repo);
     if (isAzure(repo) && !own.complete) return 0;
+    rules = await takeFixCommand({ repo, number: n, comment, rules, own, via });
+    if (!rules.length) return 0;
     const postedIds = postedCommentIds(repo, [comment.id]);
     const threadId = String(comment.threadId ?? comment.id);
     const first = String(comment.id) === threadId;
@@ -255,9 +274,13 @@ export function createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNu
     if (event.posted) return upd(event.id, { status: 'done' });
     const reviews = (await deps.reviews?.(pipelineId)) || [];
     if (!reviews.length) return fail(event, rule, 'run-failed', 'the run wrote no review');
+    let tail = null;
+    try { tail = (await deps.conflictNote?.({ rule, event, host: H(event.repo) })) || null; }
+    catch (err) { log(`automations: conflict note on ${event.url}: ${err?.message || err}`); }
     const out = await postReview({ host: H(event.repo), repo: event.repo, number: event.number, commitId: event.headSha,
-      projectDir: rule.projectDir, reviews, verdictFields: reviewRuleNamesWorkflow(rule) && Boolean(rule.workflowId) });
+      projectDir: rule.projectDir, reviews, verdictFields: reviewRuleNamesWorkflow(rule) && Boolean(rule.workflowId), tail });
     if (!out.ok) { log(`automations: review on ${event.url}: ${out.error}`); return event; }
+    try { await deps.conflictPosted?.({ rule, event, tail }); } catch (err) { log(`automations: offer memory on ${event.url}: ${err?.message || err}`); }
     if (out.vote?.ok === false) log(`automations: review on ${event.url}: the request for changes was not recorded: ${out.vote.error}`);
     const next = upd(event.id, { status: 'done', posted: true });
     notify('done', next, rule, out.changesRequested ? `Review posted on PR #${event.number}, changes requested.` : `Review posted on PR #${event.number}.`);

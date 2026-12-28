@@ -96,3 +96,8 @@ test('runVerdicts: only the implementation review verdicts of the run', async ()
   assert.equal(out.length, 1);
   assert.equal(out[0].summary, 'impl');
 });
+
+test('cleanText strips control characters and keeps text and newlines', async () => {
+  const { cleanText } = await import('../src/core/pr-post.mjs');
+  assert.equal(cleanText('a\u0000b\u001bc\u007fd\ne\tf'), 'abcd\ne\tf');
+});

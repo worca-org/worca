@@ -125,6 +125,23 @@ test('rules: a monthly budget is saved on a review rule, refused on a propose ru
   await call('DELETE', `/api/automations/rules/${run.rule.id}`);
 });
 
+test('rules: fixConflicts is stored on a review rule that re-runs on comments, and refused without comments', async () => {
+  const post = (options) => call('POST', '/api/automations/rules', { projectDir: repo, event: 'pr.opened', action: 'review', options });
+  const c = await post({ comments: true, fixConflicts: true });
+  assert.equal(c.status, 201);
+  const { rule } = await c.json();
+  assert.equal(rule.options.fixConflicts, true);
+  const listed = await (await call('GET', `/api/automations?projectDir=${encodeURIComponent(repo)}`)).json();
+  assert.equal(listed.rules.find((r) => r.id === rule.id).options.fixConflicts, true);
+  const bad = await post({ fixConflicts: true });
+  assert.equal(bad.status, 400);
+  assert.match((await bad.json()).error, /fixConflicts needs a pull request review rule that runs again on comments/);
+  const off = await (await post({ comments: true })).json();
+  assert.equal('fixConflicts' in off.rule.options, false);
+  await call('DELETE', `/api/automations/rules/${rule.id}`);
+  await call('DELETE', `/api/automations/rules/${off.rule.id}`);
+});
+
 test('GET /api/automations: a review rule with a budget carries budget {spentUsd, heldUsd, running, limitUsd, unknown, reached, resetsAt}; others carry none', async () => {
   const mk = async (body) => (await (await call('POST', '/api/automations/rules', { projectDir: repo, ...body })).json()).rule;
   const withBudget = await mk({ event: 'pr.opened', action: 'review', limits: { monthlyBudgetUsd: 50 } });

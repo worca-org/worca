@@ -63,6 +63,7 @@ export function azurePull(c, pr) {
     created_at: pr.creationDate || null,
     updated_at: pr.creationDate || null,
     pull_request: {},
+    mergeable: pr.mergeStatus === 'conflicts' ? false : pr.mergeStatus === 'succeeded' ? true : null,
     head: { sha: pr.lastMergeSourceCommit?.commitId || null, ref: branchOf(pr.sourceRefName),
       repo: { full_name: pr.forkSource ? `${repoSlug(c)}:fork` : repoSlug(c) } },
     base: { ref: branchOf(pr.targetRefName), repo: { full_name: repoSlug(c) } },

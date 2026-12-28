@@ -23,6 +23,8 @@ const ACTION_WORDS = Object.freeze({ run: 'Run a workflow', triage: 'Run a workf
 const TRIAGE_WORDS = Object.freeze({ bug: 'bug', feature: 'feature request', question: 'question', unclear: 'unclear' });
 const STATUS = Object.freeze({
   skipped: ['Skipped', 'grey'], debouncing: ['Waiting for quiet', 'grey'], queued: ['Queued', 'grey'], starting: ['Starting', 'blue'], running: ['Running', 'blue'],
+  resolving: ['Fixing conflicts', 'blue'], checking: ['Checking', 'grey'], refused: ['Refused', 'grey'], ignored: ['Ignored', 'grey'],
+  offered: ['Offered a fix', 'grey'], cleared: ['Conflict gone', 'grey'],
   'awaiting-approval': ['Waiting for approval', 'amber'], paused: ['Paused', 'amber'], done: ['Done', 'green'], failed: ['Failed', 'red'],
 });
 const REASONS = Object.freeze({
@@ -31,6 +33,11 @@ const REASONS = Object.freeze({
   'monthly-budget': 'monthly review budget reached · starts next month',
   concurrency: 'waiting for a free slot', 'rule-off': 'rule turned off', 'queue-full': 'too many waiting (100)', removed: 'removed from the queue',
   superseded: 'a newer push replaced it', 'label-stale': 'pushed after the trigger label (add it again to review the new push)',
+  'not-allowed': 'no write access · no answer posted', 'permission-unread': 'the commenter\'s access could not be read · no answer posted',
+  fork: 'a pull request from a fork', merged: 'the pull request is merged', 'no-conflict': 'no conflict any more', 'watch-busy': 'Watch PR is on it',
+  attempts: 'this pull request had 2 attempts', busy: 'another fix is at work', moved: 'the branch moved', commits: 'not exactly one merge commit',
+  markers: 'conflict markers left', unrelated: 'files outside the conflict changed', tests: 'the tests failed or were not reported',
+  'push-refused': 'the push was refused', 'fetch-failed': 'the branches could not be read', 'cost-cap': 'cost cap reached', interrupted: 'interrupted',
   question: 'a question · commented, no run', 'needs-info': 'unclear · asked for details, no run',
   comment: 'a comment asked for another round',
 });
@@ -56,6 +63,7 @@ export function ruleSummary(rule, workflowNames = {}) {
   const mapped = Object.entries(o.labelMap || {});
   if (mapped.length) bits.push(`labels ${mapped.slice(0, 4).map(([k, v]) => `${k} → “${v}”`).join(', ')}${mapped.length > 4 ? ` +${mapped.length - 4}` : ''}`);
   if (o.labelGroups?.length) bits.push(`one label per group ${o.labelGroups.map((g) => `“${g.trim()}…”`).join(', ')}`);
+  if (rule.action === 'review' && o.fixConflicts) bits.push('offers to fix conflicts');
   if (rule.action === 'review' && o.replyWorkflowId) bits.push(`answers review threads with ${workflowNames[o.replyWorkflowId] || o.replyWorkflowId}`);
   return { title: `${EVENT_WORDS[rule.event] || rule.event} → ${what}`, detail: bits.join(' · '), limits: limitsLine(rule.limits) };
 }
@@ -100,6 +108,16 @@ export const BUDGET_ADD_FIELD = Object.freeze({ id: 'monthlyBudgetUsd', label: '
 export const budgetEditField = (rule) => (rule.action === 'review' ? [{ id: 'monthlyBudgetUsd', label: 'Monthly review budget (USD)', value: String(rule.limits?.monthlyBudgetUsd ?? ''), placeholder: 'none',
   hint: '0.1 to 100000, empty for none. Past it, new reviews and replies wait until the month changes (UTC) or the budget is raised.' }] : []);
 export const budgetLimits = (action, v, { keepEmpty = false } = {}) => (action !== 'review' || (!keepEmpty && !String(v.monthlyBudgetUsd ?? '').trim()) ? {} : { monthlyBudgetUsd: v.monthlyBudgetUsd });
+
+export const FIX_CONFLICTS_FIELD = Object.freeze({ id: 'fixConflicts', switch: true,
+  label: 'Offer to fix merge conflicts (GitHub, PR review rules that run again on comments)',
+  hint: 'When a reviewed pull request conflicts, the review offers a fix. A collaborator with write access replies /worca fix conflicts. Worca merges the base branch, runs the pull request\'s tests on this machine and pushes one merge commit.' });
+
+export function reviewOptions(v) {
+  if (v.comments !== 'yes') return {};
+  return { comments: true, ...(v.replyWorkflowId && v.replyWorkflowId !== 'none' ? { replyWorkflowId: v.replyWorkflowId } : {}),
+    ...(v.fixConflicts === 'yes' ? { fixConflicts: true } : {}) };
+}
 
 export function ruleGuardrailField(sets) {
   if (!Array.isArray(sets) || !sets.some((s) => s.id === 'confined')) return null;

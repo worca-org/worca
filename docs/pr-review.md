@@ -132,6 +132,11 @@ criteria files apply, and the base branch's copy wins). It has three placeholder
 Only an issue posted inline has a thread. An issue that was folded into the review body is answered by a new review
 round, which a conversation comment on the PR queues. The CI trigger does not answer comments.
 
+A review of a pull request that conflicts with its base branch ends with one line about it. On GitHub, when the rule has
+the option `fixConflicts` on, that line offers a fix once per conflict, and a collaborator with write access answers
+`/worca fix conflicts`. Worca then merges the base branch in a private worktree, checks the result in code, pushes one
+normal merge commit without force and comments. See [On pull requests](git-automations.md#on-pull-requests).
+
 ## The plugin and its gate
 
 The `pr-review` plugin ships a workflow and a gate script. Install it from the Marketplace page's Browse tab, or with
@@ -424,6 +429,8 @@ A copy does not receive plugin updates.
 
 The workflow `.github/workflows/pr-review.yml` reviews same-repository pull requests headless with Worca and reports
 in a check named `PR review`. The job is off until the repository sets `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF`; then the label starts a review.
+
+The CI job never offers to fix conflicts and never reads the command: nothing there can answer.
 
 ### Jobs
 
