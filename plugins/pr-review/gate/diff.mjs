@@ -111,3 +111,24 @@ export function parseUnifiedDiff(text, paths = null) {
   for (const p of (paths || []).slice(sections)) entries.push({ key: p, file: { status: 'M', added: [], removed: [] } });
   return new Map(entries.map((e) => [e.key, e.file]));
 }
+
+// Why: a reader that numbers the diff file's own lines gives a place that is not in the new file.
+export function numberDiff(text) {
+  let oldLeft = 0;
+  let newLeft = 0;
+  let at = 0;
+  const pad = (n) => String(n).padStart(6);
+  return text.split('\n').map((line, i, all) => {
+    if (i === all.length - 1 && line === '') return line;
+    if (oldLeft > 0 || newLeft > 0) {
+      if (line.startsWith('\\')) return `${pad('')} ${line}`;
+      if (line.startsWith('-')) { oldLeft--; return `${pad('')} ${line}`; }
+      if (!line.startsWith('+')) oldLeft--;
+      newLeft--;
+      return `${pad(at++)} ${line}`;
+    }
+    const h = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (h) { oldLeft = Number(h[1] ?? 1); at = Number(h[2]); newLeft = Number(h[3] ?? 1); }
+    return `${pad('')} ${line}`;
+  }).join('\n');
+}

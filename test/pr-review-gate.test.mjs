@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseUnifiedDiff, parseNameStatus } from '../plugins/pr-review/gate/diff.mjs';
+import { numberDiff, parseUnifiedDiff, parseNameStatus } from '../plugins/pr-review/gate/diff.mjs';
 import { globToRegExp, matchesAny } from '../plugins/pr-review/gate/glob.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import gate, { resolveBase } from '../plugins/pr-review/scripts/pr-review-gate.mjs';
@@ -857,4 +857,20 @@ test('hold: a link the pull request adds gives a blocking verdict and the held n
   assert.doesNotMatch(held, /\/etc|x`y/);
   const bad = holdEnv({ version: 2 });
   await assert.rejects(() => hold(bad.env), /prReviewHold: the gate's scan is missing or not version 1/);
+});
+
+test('the diff for the reviewers carries the line numbers of the new file', () => {
+  const text = [
+    'diff --git a/a.js b/a.js', '--- a/a.js', '+++ b/a.js',
+    '@@ -10,4 +20,4 @@ fn', ' keep', '--- was a decrement', '+++ is an increment', ' keep2', ' keep3',
+    '\\ No newline at end of file',
+    'diff --git a/new.js b/new.js', 'new file mode 100644', '--- /dev/null', '+++ b/new.js',
+    '@@ -0,0 +1,2 @@', '+one', '+two',
+    'diff --git a/gone.js b/gone.js', '@@ -1 +0,0 @@', '-old',
+  ].join('\n');
+  const out = numberDiff(text).split('\n');
+  const at = (s) => out.find((l) => l.endsWith(` ${s}`)).slice(0, 6).trim();
+  assert.deepEqual([' keep', '+++ is an increment', ' keep2', ' keep3', '+one', '+two'].map(at), ['20', '21', '22', '23', '1', '2']);
+  for (const s of ['--- was a decrement', '-old', '+++ b/a.js', '--- /dev/null', '@@ -0,0 +1,2 @@']) assert.equal(at(s), '', s);
+  assert.deepEqual(out.map((l) => l.slice(7)), text.split('\n'), 'the diff itself is unchanged');
 });
