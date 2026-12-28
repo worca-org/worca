@@ -112,7 +112,6 @@ export function parseUnifiedDiff(text, paths = null) {
   return new Map(entries.map((e) => [e.key, e.file]));
 }
 
-// Why: a reader that numbers the diff file's own lines gives a place that is not in the new file.
 export function numberDiff(text) {
   let oldLeft = 0;
   let newLeft = 0;

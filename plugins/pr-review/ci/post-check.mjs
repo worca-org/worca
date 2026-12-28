@@ -35,7 +35,6 @@ function readVerdictField(dir) {
   } catch { return undefined; }
 }
 
-// Why: `worca pr post` reads other spellings as request_changes too, so every verdict but `comment` is replaced.
 function commentCopyOf(dir) {
   try {
     const file = join(dir, 'verdict.json');

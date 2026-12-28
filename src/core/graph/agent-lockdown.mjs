@@ -149,7 +149,6 @@ export function applyLockdown(opts, full, { worcaHome = null, env = process.env 
     pluginDirs: undefined,
     addDirs: undefined,
     strictMcpConfig: true,
-    // Why: The project source would bring back the checkout's own settings.
     ...(checkoutFree ? { settingSources: [], noSettingSources: true } : { settingSources: ['project'] }),
     ...(userSetup ? { pluginsOff: true, runLoadsUserSettings: true } : {}),
     disableSlashCommands: true,

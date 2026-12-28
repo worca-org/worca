@@ -19,7 +19,6 @@ function areaOf(path, areas) {
   return 'code';
 }
 
-// Why: the lines are the pull request's; a pattern's time grows faster than the line, so a long one is read in parts.
 function partsOf(text) {
   if (text.length <= MAX_PART) return [text];
   const parts = [];
