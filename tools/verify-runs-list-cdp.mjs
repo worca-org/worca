@@ -109,6 +109,8 @@ async function resizeProof(at) {
   check((await valueNow()) === 600 && (await listW()) === 600, `${at}: a drag sets the list to 600px`, `value ${await valueNow()}, list ${await listW()}px`);
   await cdp('Page.reload');
   await waitFor("document.querySelectorAll('#runs-list .runs-item').length >= 5", `the list after a reload at ${at}`);
+  // Why: right after a reload the pane can still be unlaid-out (0px), so wait for layout, not a fixed time.
+  await waitFor("document.querySelector('#runs-shell .runs-list-pane')?.getBoundingClientRect().width > 0", `the list pane after a reload at ${at}`).catch(() => {});
   await sleep(400);
   check((await listW()) === 600, `${at}: the width survives a reload`, `list ${await listW()}px`);
   await audit(`the list at 600px, ${at}`);
