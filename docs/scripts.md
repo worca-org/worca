@@ -92,6 +92,52 @@ A `node` script that skips one fails with `output "<port>" was not written`. A
 `shell` script's unwritten md outputs receive its captured report. Two ports may
 share one filename, which is how the built-in `shell` feeds both `log` and `fail`.
 
+## The same step in words
+
+The optional sidecar key `byHand` says in words what the script does, for a place that cannot run it. Plain text or
+Markdown, up to 4000 characters:
+
+```json
+{ "key": "discardTests", "byHand": "Remove the test files this run created, and nothing else. …" }
+```
+
+A workflow exported as a Claude Code skill carries this text as a step, at the card's place in the order, together with
+the params you changed on the card. After a loop the step says to do it once, when the loop has ended. The skill also
+notes at its start what was there before the run. Without `byHand`, with a `verdict`, or inside a loop, the card stops
+that export. Script cards never stop the other two exports. The script page has no field for the key and keeps it when
+you save.
+
+## Discard tests
+
+The built-in **Discard tests** card stands last in a workflow and removes the test files the run created. A workflow
+without the card keeps them. It costs nothing and works the same on a mock run.
+
+- **What goes**: test files that are new since the run started. The card's **Test files** param lists what counts, with
+  spaces between the entries:
+  - `tests/` is a folder with everything in it. It counts at the top of the project, beside a package manifest, and
+    directly in `src` when it holds a test. Elsewhere it does not: pages under `app/tests/` are the product.
+  - `testdata/**` is a folder that counts everywhere. `**` crosses folders, `*` does not.
+  - `*.test.js` is the name of a test file. Outside the folders above, something in the file must also show a test, such
+    as `describe(`, `@Test` or the import of a test framework. So a Django command `test_email.py` stays.
+- **What stays**: every file from before the run, also a changed, moved or renamed one, and every test that came in with
+  a merge. A new test file stays when it took the place of an old test or holds lines that came out of one, and when a
+  changed file that stays names it. When in doubt a file stays, and the report says why. Files in `node_modules`,
+  `vendor` and `.venv` are never touched.
+- **When the tests were the task**: a run that changed nothing but tests, docs, package manifests and the configuration
+  of tests, build and CI keeps all of them. Dotfiles, `*.config.*` files and paths with the word `test`, such as
+  `src/setupTests.ts`, do not count as a change of the product. In a workspace this counts over all projects together.
+- **The copy**: the files are saved first, as `discarded/discarded-tests.patch` in the run's folder (one per project in
+  a workspace), and listed among the run's files. The report has the `git apply` line that brings them back. If the copy
+  cannot be written or would not bring the files back, nothing is deleted and the card fails.
+
+The card cannot see two things. A person's test that the run brought in with a cherry-pick, a revert or a squash merge
+looks like the run's own and goes. So does a new `conftest.py` or Go helper that a changed old test uses without naming
+it. Both are in the copy. If your product has a folder with a test folder's name at the top of the project, take that
+entry out of the list.
+
+The report also names the old test files that grew. On the bench the card only lists what a run would remove. On a
+machine without git it removes nothing.
+
 ## Setting params from a wire
 
 A card's params are normally fixed in its **Params** popover. To let an upstream node choose them at run

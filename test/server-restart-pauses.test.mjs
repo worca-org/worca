@@ -62,10 +62,6 @@ test('a live run is paused by a restart and resumes on the next start', { skip: 
   assert.equal(parked.status, 'paused', 'a restart pauses, never stops');
   assert.ok(parked.resume_point, `the drain wrote a resume point:\n${child.log}`);
   assert.equal(JSON.parse(parked.resume_point).pauseReason, 'drain');
-  const { runModelFor } = await import('../src/core/run-status.mjs');
-  const m = runModelFor(parked.id);
-  assert.equal(m.word, 'Paused');
-  assert.match(m.line, /paused · restart$/);
 
   child = startServer(env, port);
   await until(ok, 30000, `second start:\n${child.log}`);

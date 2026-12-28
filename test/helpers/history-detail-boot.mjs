@@ -10,8 +10,6 @@ import { MAX_FILE_SECTION_CODE_UNITS } from '../../src/shared/diff-view.mjs';
 import { MAX_HIGHLIGHT_INPUT_BYTES } from '../../ui/public/syntax-highlight.mjs';
 import { readIndexHtml } from '../../src/core/read-index-html.mjs';
 
-export const WINDOW = 5000;
-
 export const appPath = fileURLToPath(new URL('../../ui/public/app.js', import.meta.url));
 
 export const PROJECT = '/tmp/proj';
@@ -106,18 +104,6 @@ export const RESULTS = {
   newFiles: [], changedFiles: [], keyThingsToCheck: [], nitpicks: [],
 };
 
-export const retainedRow = (over = {}) => ({
-  ...ROW,
-  retainedWork: {
-    reason: 'commit_failed',
-    members: [{
-      projectKey: KEY, branch: ROW.branch, worktreeDir: '/tmp/wt',
-      step: 'commit', message: 'pre-commit hook failed', at: '2026-08-17T21:00:00Z',
-    }],
-  },
-  ...over,
-});
-
 export const DAY = 86400000;
 export const okBudget = () => ({
   pipelineLimitUsd: 5, totalLimitUsd: 50, resetPeriod: 'monthly',
@@ -125,7 +111,6 @@ export const okBudget = () => ({
   msUntilReset: 4 * DAY, windowSpendUsd: 12.5, allTimeSpendUsd: 12.5,
   remainingUsd: 37.5, blocked: false,
 });
-export const blockedBudget = () => ({ ...okBudget(), windowSpendUsd: 50, remainingUsd: 0, blocked: true });
 
 export const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 export const fail = (status, body) => Promise.resolve({ ok: false, status, json: async () => body });
@@ -167,13 +152,6 @@ export async function openDetail(ctx, where = 'details/diff') {
   await settle(ctx.window);
 }
 
-export async function deliverRows(ctx, rows) {
-  ctx.box.rows = rows;
-  ctx.window.__np?.resetHistoryReload?.();
-  ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'pipelines-changed' }) });
-  await settle(ctx.window, 6);
-}
-
 export const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true }));
 
 export const TABS_DETAIL = {
@@ -191,13 +169,6 @@ export const TABS_DETAIL = {
     answers: [],
   },
   artifacts: [{ kind: 'live-log', relPath: 'live-log.ndjson' }],
-};
-
-export const tabsOf = (doc) => [...doc.querySelectorAll('#hist-detail .hd-tab')];
-export const secOf = (doc, key) => doc.querySelector(`#hist-detail .hd-sec[data-sec="${key}"]`);
-export const badgeOf = (doc, key) => {
-  const b = doc.querySelector(`#hist-detail .hd-tab[data-sec="${key}"] .hd-tab-badge`);
-  return b ? b.textContent : null;
 };
 
 export const PATCH = `diff --git a/src/a.js b/src/a.js
@@ -231,7 +202,6 @@ export const filesOf = (doc) => [...doc.querySelectorAll('#hist-detail .hd-diff-
 export const fileOf = (doc, path, project = '') => filesOf(doc).find((button) => (
   button.dataset.path === path && button.dataset.project === project
 ));
-export const paneOf = (doc) => doc.querySelector('#hist-detail .hd-diff-pane');
 
 export { confirmDialog, settle, proposalFor, MAX_FILE_SECTION_CODE_UNITS, MAX_HIGHLIGHT_INPUT_BYTES };
 

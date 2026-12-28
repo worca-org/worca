@@ -1,11 +1,10 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   existsSync, readdirSync, readFileSync, readlinkSync,
   mkdirSync, rmSync, symlinkSync, renameSync, unlinkSync,
 } from 'node:fs';
-import { join, resolve, isAbsolute } from 'node:path';
+import { join, resolve, isAbsolute, basename } from 'node:path';
 import { WORCA_PLUGIN_APIS, WORCA_ASK_FORMS_API } from './plugin-api.mjs';
 import { atomicTmpName } from './fs-atomic.mjs';
 import { pathInside } from './fs-scope.mjs';
@@ -39,10 +38,154 @@ import { agentIdentity } from './agent-user.mjs';
 import { gitAvailable } from './git-available.mjs';
 import { withNoGitPath } from './nogit-stub.mjs';
 import { runNpm } from './npm-command.mjs';
+import { killTree, trackChild } from './graph/script-runner.mjs';
 
-const execFileP = promisify(execFile);
-const defaultExec = (cmd, args, opts = {}) =>
-  execFileP(cmd, args, { maxBuffer: 16 * 1024 * 1024, ...opts });
+export const PLUGIN_EXEC_LIMITS = Object.freeze({ stepMs: 120_000, setupMs: 600_000 });
+
+const GIT_VALUE_OPTIONS = new Set(['--git-dir', '-c', '-C']);
+
+export function pluginStepName(cmd, args) {
+  const shellForm = /^npm (\S+)/.exec(String(cmd));
+  if (shellForm && !args) return `npm ${shellForm[1]}`;
+  const base = basename(String(cmd)).replace(/\.(exe|cmd)$/i, '');
+  const list = Array.isArray(args) ? args : [];
+  if (base === 'git') {
+    for (let i = 0; i < list.length; i++) {
+      if (GIT_VALUE_OPTIONS.has(list[i])) { i++; continue; }
+      if (!String(list[i]).startsWith('-')) return `git ${list[i]}`;
+    }
+    return 'git';
+  }
+  if (base === 'npm' || base === 'uv') return list[0] ? `${base} ${list[0]}` : base;
+  if (/npm-cli\.js$/i.test(String(list[0] ?? ''))) return list[1] ? `npm ${list[1]}` : 'npm';
+  return base;
+}
+
+export function stepLimitText(ms) {
+  if (ms >= 60_000 && ms % 60_000 === 0) {
+    const n = ms / 60_000;
+    return `${n} minute${n === 1 ? '' : 's'}`;
+  }
+  const n = Math.max(1, Math.round(ms / 1000));
+  return `${n} second${n === 1 ? '' : 's'}`;
+}
+
+const KILL_WAIT_MS = 2000;
+const GIT_TERM_GRACE_MS = 1_000;
+
+const liveGitChildren = new Set();
+const stillRunning = (child) => child.exitCode === null && child.signalCode === null;
+process.on('exit', () => {
+  for (const child of liveGitChildren) if (stillRunning(child)) child.kill('SIGTERM');
+});
+
+export function pluginExec({
+  stepMs = PLUGIN_EXEC_LIMITS.stepMs, setupMs = PLUGIN_EXEC_LIMITS.setupMs, spawn: spawnChild = spawn,
+} = {}) {
+  return (cmd, args, opts = {}) => new Promise((resolvePromise, reject) => {
+    const step = pluginStepName(cmd, args);
+    const ms = step === 'npm ci' || step === 'uv sync' ? setupMs : stepMs;
+    const isGit = step === 'git' || step.startsWith('git ');
+    const env = isGit ? { ...(opts.env ?? process.env), GIT_TERMINAL_PROMPT: '0' } : opts.env;
+    const ownGroup = !isGit && process.platform !== 'win32';
+    const gentle = isGit && process.platform !== 'win32';
+    let settled = false;
+    let timer = null;
+    let release = () => {};
+    let unhook = () => {};
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      release();
+      unhook();
+      fn(value);
+    };
+    const { maxBuffer = 16 * 1024 * 1024, ...spawnOpts } = opts;
+    let child;
+    try {
+      child = spawnChild(cmd, args ?? [], {
+        ...spawnOpts, env, detached: ownGroup, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    const endStep = () => {
+      if (!gentle) { killTree(child); return; }
+      if (!stillRunning(child)) return;
+      child.kill('SIGTERM');
+      setTimeout(() => { if (stillRunning(child)) child.kill('SIGKILL'); }, GIT_TERM_GRACE_MS).unref();
+    };
+    child.on('error', (err) => finish(reject, err));
+    let stdout = '';
+    let stderr = '';
+    let size = 0;
+    const collect = (which) => (chunk) => {
+      size += chunk.length;
+      if (size > maxBuffer) {
+        endStep();
+        finish(reject, Object.assign(new Error('maxBuffer exceeded'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', stdout, stderr }));
+        return;
+      }
+      if (which === 'out') stdout += chunk; else stderr += chunk;
+    };
+    child.stdout?.setEncoding('utf8').on('data', collect('out'));
+    child.stderr?.setEncoding('utf8').on('data', collect('err'));
+    child.on('close', (code, signal) => {
+      if (code === 0) { finish(resolvePromise, { stdout, stderr }); return; }
+      const line = [cmd, ...(args ?? [])].join(' ');
+      finish(reject, Object.assign(new Error(`Command failed: ${line}\n${stderr}`), {
+        code, killed: signal !== null, signal, cmd: line, stdout, stderr,
+      }));
+    });
+    if (gentle) {
+      liveGitChildren.add(child);
+      release = () => { liveGitChildren.delete(child); };
+    } else {
+      release = trackChild(child);
+    }
+    const hooks = ['SIGINT', 'SIGTERM', 'SIGHUP'].map((sig) => {
+      const onSignal = () => {
+        unhook();
+        endStep();
+        // Why: ending the child's own group is not enough; without another handler the signal must still end this process.
+        if (process.listenerCount(sig) === 0) process.kill(process.pid, sig);
+      };
+      process.once(sig, onSignal);
+      return [sig, onSignal];
+    });
+    unhook = () => { for (const [sig, fn] of hooks) process.removeListener(sig, fn); };
+    timer = setTimeout(() => {
+      if (settled) return;
+      const timedOut = () => Object.assign(
+        new Error(`${step} did not finish within ${stepLimitText(ms)}.`),
+        { code: 'STEP_TIMED_OUT', step, limitMs: ms, killed: true },
+      );
+      const settleTimedOut = () => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        finish(reject, timedOut());
+      };
+      endStep();
+      if (!gentle) { child.stdout?.destroy(); child.stderr?.destroy(); }
+      if (!stillRunning(child)) { settleTimedOut(); return; }
+      const wait = setTimeout(settleTimedOut, gentle ? GIT_TERM_GRACE_MS + KILL_WAIT_MS : KILL_WAIT_MS);
+      child.once('exit', () => { clearTimeout(wait); settleTimedOut(); });
+    }, ms);
+  });
+}
+
+const defaultExec = pluginExec();
+
+function stoppedAs(verb, name) {
+  return (err) => {
+    if (err?.code !== 'STEP_TIMED_OUT') throw err;
+    throw Object.assign(new Error(`${verb} "${name}" stopped: ${err.message} Try again.`), {
+      code: err.code, step: err.step, limitMs: err.limitMs,
+    });
+  };
+}
 
 const IS_WINDOWS = process.platform === 'win32';
 
@@ -300,6 +443,19 @@ function cleanupFailedVersion(name, versionDir, prevCurrent) {
   }
 }
 
+function dropOwnVersion(name, versionDir) {
+  const target = currentTarget(name);
+  if (target && resolve(pluginDir(name), target) === versionDir) return;
+  rmSync(versionDir, { recursive: true, force: true });
+}
+
+let opQueue = Promise.resolve();
+function oneAtATime(task) {
+  const run = opQueue.then(task);
+  opQueue = run.catch(() => {});
+  return run;
+}
+
 function refusalLines(problems, prefix = '  - ') {
   const errorsOnly = problems.filter((p) => p.level === 'error');
   return (errorsOnly.length ? errorsOnly : problems).map((p) => `${prefix}${p.message}`);
@@ -322,7 +478,11 @@ function precheck(versionDir, manifest) {
 
 export const COMMIT_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-export async function installPlugin({ repoUrl, subdir = '', name, sha, marketplace } = {}, { exec = defaultExec } = {}) {
+export function installPlugin(args = {}, opts = {}) {
+  return oneAtATime(() => installPluginNow(args, opts).catch(stoppedAs('Installing', args.name)));
+}
+
+async function installPluginNow({ repoUrl, subdir = '', name, sha, marketplace } = {}, { exec = defaultExec } = {}) {
   if (!name) throw new Error('installPlugin: name is required');
   const lock = pluginsLockToChange();
   if (lock[name]) throw new Error(`plugin "${name}" is already installed`);
@@ -331,14 +491,20 @@ export async function installPlugin({ repoUrl, subdir = '', name, sha, marketpla
   const pin = sha || added.sha;
   const { versionDir, warnings } = await exportVersion(name, pin, { exec, repoUrl, subdir });
   const prevCurrent = currentTarget(name);
+  let refused = false;
   try {
     const manifest = validated(name, versionDir);
     await runSetup(versionDir, manifest, { exec });
     await shareVersionDir(name, versionDir, exec);
     precheck(versionDir, manifest);
     const inventory = buildInstallInventory(versionDir);
+    const fresh = pluginsLockToChange();
+    if (fresh[name]) {
+      refused = true;
+      throw new Error(`plugin "${name}" is already installed`);
+    }
     swapCurrent(name, join('versions', pin.slice(0, 7)));
-    lock[name] = {
+    fresh[name] = {
       repo: repoUrl, subdir, pinnedSha: pin,
       version: manifest.version ?? pin.slice(0, 7),
       enabled: true, installedAt: new Date().toISOString(),
@@ -346,7 +512,7 @@ export async function installPlugin({ repoUrl, subdir = '', name, sha, marketpla
       ...(marketplace ? { marketplace } : {}),
       ...(ref ? { ref } : {}),
     };
-    writePluginsLock(lock);
+    writePluginsLock(fresh);
     let workflowSkips = null;
     try {
       const wf = await importPluginWorkflows(name, versionDir);
@@ -361,7 +527,8 @@ export async function installPlugin({ repoUrl, subdir = '', name, sha, marketpla
     const ignored = ignoredContributions(name, versionDir, workflowSkips ? { workflowSkips } : {});
     return { ok: true, inventory, warnings, ignored };
   } catch (err) {
-    cleanupFailedVersion(name, versionDir, prevCurrent);
+    if (refused) dropOwnVersion(name, versionDir);
+    else cleanupFailedVersion(name, versionDir, prevCurrent);
     throw err;
   }
 }
@@ -373,7 +540,11 @@ function stalePreview(name, expectSha, candidateSha) {
   );
 }
 
-export async function updatePlugin(name, { exec = defaultExec, expectSha = null } = {}) {
+export function updatePlugin(name, opts = {}) {
+  return oneAtATime(() => updatePluginNow(name, opts).catch(stoppedAs('Updating', name)));
+}
+
+async function updatePluginNow(name, { exec = defaultExec, expectSha = null } = {}) {
   const lock = pluginsLockToChange();
   const entry = lock[name];
   if (!entry) throw new Error(`plugin "${name}" is not installed`);
@@ -385,6 +556,7 @@ export async function updatePlugin(name, { exec = defaultExec, expectSha = null 
   const prevCurrent = currentTarget(name);
   const mcpBefore = readManifestAt(pluginCurrentDir(name))?.mcpServers ?? {};
   const removedSkills = cand.manifestDelta?.removedSkills ?? [];
+  let refused = false;
   try {
     const manifest = validated(name, versionDir);
     const mcpDelta = mcpServerDelta(mcpBefore, manifest.mcpServers);
@@ -394,15 +566,23 @@ export async function updatePlugin(name, { exec = defaultExec, expectSha = null 
     precheck(versionDir, manifest);
     const inventory = buildInstallInventory(versionDir);
     const sha7 = cand.candidateSha.slice(0, 7);
+    const fresh = pluginsLockToChange();
+    const current = fresh[name];
+    if (!current || current.linked) {
+      refused = true;
+      throw new Error(current
+        ? `plugin "${name}" is dev-linked; update the working dir instead`
+        : `plugin "${name}" is not installed`);
+    }
     swapCurrent(name, join('versions', sha7));
-    lock[name] = {
-      ...entry, pinnedSha: cand.candidateSha,
+    fresh[name] = {
+      ...current, pinnedSha: cand.candidateSha,
       version: manifest.version ?? sha7,
       updatedAt: new Date().toISOString(),
       lockfileHash: sha256File(join(versionDir, 'package-lock.json')),
     };
-    writePluginsLock(lock);
-    gcVersions(name, [sha7, entry.pinnedSha.slice(0, 7)]);
+    writePluginsLock(fresh);
+    gcVersions(name, [sha7, current.pinnedSha.slice(0, 7)]);
     let workflowSkips = null;
     try {
       const wf = await importPluginWorkflows(name, versionDir);
@@ -417,7 +597,8 @@ export async function updatePlugin(name, { exec = defaultExec, expectSha = null 
     const ignored = ignoredContributions(name, versionDir, workflowSkips ? { workflowSkips } : {});
     return { ok: true, updated: true, inventory, warnings, ignored, ...cand };
   } catch (err) {
-    cleanupFailedVersion(name, versionDir, prevCurrent);
+    if (refused) dropOwnVersion(name, versionDir);
+    else cleanupFailedVersion(name, versionDir, prevCurrent);
     throw err;
   }
 }
@@ -500,7 +681,11 @@ export function pluginReferences(name) {
     || cmpCodeUnits(a.label, b.label) || cmpCodeUnits(a.contribution, b.contribution));
 }
 
-export async function uninstallPlugin(name, { purge = false } = {}) {
+export function uninstallPlugin(name, opts = {}) {
+  return oneAtATime(() => uninstallPluginNow(name, opts));
+}
+
+async function uninstallPluginNow(name, { purge = false } = {}) {
   const lock = pluginsLockToChange();
   const entry = lock[name];
   if (!entry) throw new Error(`plugin "${name}" is not installed`);
@@ -532,9 +717,10 @@ export async function uninstallPlugin(name, { purge = false } = {}) {
   clearBindingsForPlugin(name);
   rmLink(pluginCurrentDir(name));
   rmSync(join(pluginDir(name), 'versions'), { recursive: true, force: true });
-  delete lock[name];
-  writePluginsLock(lock);
-  if (entry.repo && !Object.values(lock).some((e) => e && e.repo === entry.repo)) {
+  const fresh = pluginsLockToChange();
+  delete fresh[name];
+  writePluginsLock(fresh);
+  if (entry.repo && !Object.values(fresh).some((e) => e && e.repo === entry.repo)) {
     rmSync(repoCacheDir(entry.repo), { recursive: true, force: true });
     removeSnapshotRoot(entry.repo);
   }

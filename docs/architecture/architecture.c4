@@ -452,7 +452,7 @@ model {
           description 'Turns hidden decisions into up to 8 multiple-choice questions; asks none when the task is clear.'
         }
         planner = agent 'Plan' {
-          description 'Explores the codebase and writes a design-level implementation plan: contracts, invariants and a test list.'
+          description 'Explores the codebase and writes a design-level implementation plan: contracts and invariants.'
         }
         refiner = agent 'Refine Plan' {
           #gate
@@ -463,7 +463,7 @@ model {
           description 'Splits a plan into tasks, one implementer each.'
         }
         implementer = agent 'Implementation' {
-          description 'Follows the approved plan with no deviation, using TDD (red-green-refactor).'
+          description 'Follows the approved plan with no deviation, working test-first.'
         }
         reviewer = agent 'Review Implementation' {
           #gate
@@ -522,10 +522,14 @@ model {
     // ── Built-in workflows (graphs of typed ports) ──
 
     wfDefault = workflow 'Default workflow' {
-      description 'wf_default: Clarify → Plan → Refine → Implement → Review, looping until the work clears its quality gates.'
+      description 'wf_default: Clarify → Plan → Refine → Implement → Review, looping until the work clears its quality gates, then Discard tests.'
 
       task = flow 'Task' {
         description 'The prompt, or a markdown brief.'
+      }
+      discardTests = script 'Discard tests' {
+        description 'Saves the test files the run created as a patch, then removes them.'
+        technology 'scripts/discard-tests.mjs'
       }
       end = flow 'End' {
         description 'Work committed to the run\'s worca-cc/… branch, ready for Create PR.'
@@ -725,7 +729,8 @@ model {
   worca.agents.coding.implementer -> worca.agents.coding.reviewer 'done'
   worca.agents.coding.refiner -[loop]-> worca.agents.coding.refiner 'revise (max 3 cycles)'
   worca.agents.coding.reviewer -[loop]-> worca.agents.coding.implementer 'review → fix (max 3 cycles)'
-  worca.agents.coding.reviewer -> worca.wfDefault.end 'pass'
+  worca.agents.coding.reviewer -> worca.wfDefault.discardTests 'pass → done'
+  worca.wfDefault.discardTests -> worca.wfDefault.end 'pass'
 
   worca.agents.coding.clarify -> developer 'asks clarify questions'
   worca.agents.coding.reviewer -> developer 'asks to approve another cycle when the loop budget runs out'
@@ -977,11 +982,11 @@ views {
 
   view defaultWorkflow of worca.wfDefault {
     title 'Default workflow'
-    description 'Five agents wired by typed ports. Dashed amber is the review → fix loop; the refiner also loops on itself.'
+    description 'Five agents and a script wired by typed ports. Dashed amber is the review → fix loop; the refiner also loops on itself.'
 
     include
       developer,
-      worca.wfDefault.task, worca.wfDefault.end,
+      worca.wfDefault.task, worca.wfDefault.discardTests, worca.wfDefault.end,
       worca.agents.coding.clarify, worca.agents.coding.planner, worca.agents.coding.refiner,
       worca.agents.coding.implementer, worca.agents.coding.reviewer
     autoLayout LeftRight

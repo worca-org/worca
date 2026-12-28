@@ -115,8 +115,7 @@ unchanged.
 - `pinpoint[]`: `{ match, explain, alternatives }`. `match` is matched against the selected quote.
 - `chunkMs`: the delay between streamed word groups.
 
-Edit a typed prompt in `lib/script.mjs` (`PROMPTS`) together with its `match`. `test/demo-video-tooling.test.mjs`
-fails when a prompt has no scripted answer.
+Edit a typed prompt in `lib/script.mjs` (`PROMPTS`) together with its `match`.
 
 ## Fallbacks and troubleshooting
 

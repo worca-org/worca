@@ -1,6 +1,6 @@
 ---
 name: worca-ui
-description: Use before you add or change anything under ui/public — a screen, a dialog, a button, a field, a chip, a card, a stylesheet or the markup that builds them — and when a test or CI says "New look on a library component in feature CSS". Covers the rule that feature CSS places a library component and never changes how it looks, which library class to use for what, how to add a variant, and how to run the checks.
+description: Use before you add or change anything under ui/public — a screen, a dialog, a button, a field, a chip, a card, a stylesheet or the markup that builds them — and when `npm run check` says "New look on a library component in feature CSS". Covers the rule that feature CSS places a library component and never changes how it looks, which library class to use for what, how to add a variant, and how to run the checks.
 ---
 
 # Worca UI: use the library, place it, never repaint it
@@ -16,8 +16,8 @@ description: Use before you add or change anything under ui/public — a screen,
 font or shadow, and it may not redefine `--r-*` or `--h-*`. If the library has no look for what you need, add it to the
 library (below) — do not paint it in the feature.
 
-CI fails a new violation (`test/ui-library-look.test.mjs`). Old ones sit on a list that only shrinks; never add to it
-and never regenerate it to get green.
+`npm run check` refuses a new violation. What `origin/dev` already has passes, so there is no list to keep. When you touch
+an old one, clean it.
 
 ## Use this for that
 
@@ -52,25 +52,16 @@ One change, in this order:
 2. **Registry**: add the class to the component's `variants`, `sizes`, `shapes` or `tones` in `tools/kit/registry.mjs`.
    The look checks read it; a class missing there counts as local.
 3. **Guide**: say what it is and when to use it in the component's section of `docs/design-system.md`.
-4. **Test**: a case in the component's test (for a button, `test/button-audit.test.mjs`), plus the guide check that pins
-   the numbers (`test/ui-design-language.test.mjs`).
 Then use the class in the markup and delete the feature CSS that painted it by hand.
 
 ## Run the checks
 
-Run only the files that cover what you changed, each named (never the whole suite, never a glob):
 ```
-node --test test/ui-library-look.test.mjs
-node --test test/ui-design-language.test.mjs
-node --test test/button-audit.test.mjs
+npm run check
 ```
-- `npm run ui:debt` prints the offender counts per feature. `npm run ui:debt -- --prune` drops list entries whose code is
-  gone and lowers the feature's ceiling in `start-counts.json` to what is left (a stale entry fails the test, so a cleanup
-  removes its own lines). `-- --move <old.css> <new.css>` follows a
-  moved stylesheet.
-- `npm run verify:styles -- --base <git ref>` compares every computed style of the main pages against another commit:
-  the proof that a library change did not move a look.
-- `npm run verify:theme` checks contrast in light and dark.
+- `look` names the file, the selector, the property and the class to use instead. `tokens` names a colour or a corner that
+  is typed instead of taken from a token.
+- No test for a look: open the page, and `/kit` when the library changed, in light and dark, before and after.
 
 ## Know the misses
 

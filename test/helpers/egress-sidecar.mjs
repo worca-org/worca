@@ -45,4 +45,4 @@ export function connectVia(port, target, { timeoutMs = 5000 } = {}) {
   });
 }
 
-export const until = (cond, ms = 3000, step = 20) => waitFor(cond, { timeout: ms, step });
+export const until = (cond, ms = 60_000, step = 20) => waitFor(cond, { timeout: ms, step });

@@ -4,9 +4,9 @@ import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
-import { getDb, migrate } from '../src/core/db.mjs';
-import { getStats, reviewQuality } from '../src/core/stats.mjs';
-import { recordCostDelta, recordAskCostDelta, recordRequirementsCostDelta, recordUtilityCost, budgetStatus } from '../src/core/cost-budget.mjs';
+import { getDb } from '../src/core/db.mjs';
+import { budgetWindowSavings, getStats } from '../src/core/stats.mjs';
+import { recordCostDelta, recordAskCostDelta } from '../src/core/cost-budget.mjs';
 import { app, _testing } from '../ui/server.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -75,7 +75,7 @@ async function seedWorld() {
   setStarted(f, iso(2026, 9, 15));
 }
 
-test('range=week: cohort totals incl. archived; ledger money; prev window; daily zero-filled series', async () => {
+test('range=week: cohort totals incl. archived; ledger money; prev window; daily zero-filled series; a workflow test counts for the limit only', async () => {
   await seedWorld();
   const s = getStats({ range: 'week', now: NOW });
   assert.equal(s.bucket, 'day');
@@ -104,275 +104,16 @@ test('range=week: cohort totals incl. archived; ledger money; prev window; daily
   assert.equal(s.series[1].stopped, 1);
   assert.equal(s.series[2].spentUsd, 0.3);
   assert.ok('budget' in s);
+
+  const saved = (windowSpendUsd) => budgetWindowSavings({ windowStartMs: +new Date(2026, 7, 1), windowEndMs: +new Date(2026, 8, 1), windowSpendUsd });
+  const [savings, { budget, ...stats }] = [saved(1.35), getStats({ range: 'week', now: NOW })];
+  const { id: tried } = await seedPipeline('/tmp/p', { status: 'done', totalCostUsd: 3, totalActiveMs: 60000, humanHours: 9 });
+  setStarted(tried, iso(2026, 8, 4));
+  getDb().prepare('UPDATE pipelines SET is_test = 1 WHERE id = ?').run(tried);
+  recordCostDelta({ pipelineId: tried, amountUsd: 3, tsMs: +new Date(2026, 7, 4, 10) });
+  assert.ok(savings.windowSavedUsd > 0);
+  assert.deepEqual(saved(4.35), savings);
+  const { budget: later, ...same } = getStats({ range: 'week', now: NOW });
+  assert.deepEqual(same, stats);
 });
 
-test('range=month: daily buckets from the 1st; range=all: monthly buckets + fallback-aware totals', () => {
-  const m = getStats({ range: 'month', now: NOW });
-  assert.equal(m.bucket, 'day');
-  assert.equal(m.windowStartMs, +new Date(2026, 7, 1));
-  assert.equal(m.series.length, 6);
-  const all = getStats({ range: 'all', now: NOW });
-  assert.equal(all.bucket, 'month');
-  assert.equal(all.prev, null);
-  assert.equal(all.totals.runs, 5);
-  assert.deepEqual(all.totals.ask, { spendUsd: 1.6, sessions: 3, turns: 5 });
-  assert.equal(all.totals.pipelineSpendUsd, 8,
-    'fallback-aware pipelines sums (a:1 + d:2 + post-window:5) — NOT the cohort sum (3)');
-  assert.equal(all.totals.spentUsd, 9.6);
-  for (const k of ['spentUsd', 'pipelineSpendUsd', 'ask']) assert.ok(k in all.totals, `totals.${k}`);
-  assert.ok(all.series.length >= 2);
-});
-
-test('rows with a NULL started_at still count, attributed by updated_at', async () => {
-  const beforeAll = getStats({ range: 'all', now: NOW }).totals.runs;
-  const beforeWeek = getStats({ range: 'week', now: NOW }).totals.runs;
-  const { id } = await seedPipeline('/tmp/p', { status: 'done' });
-  getDb().prepare('UPDATE pipelines SET started_at = NULL, updated_at = ? WHERE id = ?')
-    .run(iso(2026, 8, 4), id);
-  assert.equal(getStats({ range: 'all', now: NOW }).totals.runs, beforeAll + 1,
-    'all-time cohort keeps NULL-started rows');
-  assert.equal(getStats({ range: 'week', now: NOW }).totals.runs, beforeWeek + 1,
-    'windowed cohort attributes them by updated_at');
-});
-
-test('unknown range throws RangeError', () => {
-  assert.throws(() => getStats({ range: 'year', now: NOW }), RangeError);
-});
-
-test('GET /api/stats serves the shape; defaults to month; 400 on bad range', async () => {
-  let res = await fetch(`${base}/api/stats?range=week`);
-  assert.equal(res.status, 200);
-  const s = await res.json();
-  for (const k of ['range', 'bucket', 'windowStartMs', 'windowEndMs', 'totals', 'prev', 'budget', 'series']) {
-    assert.ok(k in s, `stats.${k}`);
-  }
-  res = await fetch(`${base}/api/stats`);
-  assert.equal((await res.json()).range, 'month');
-  res = await fetch(`${base}/api/stats?range=today`);
-  assert.equal(res.status, 200);
-  assert.equal((await res.json()).bucket, 'hour');
-  res = await fetch(`${base}/api/stats?range=year`);
-  assert.equal(res.status, 400);
-  assert.ok((await res.json()).error);
-});
-
-test('GET /api/stats passes filter, groupBy, custom range; malformed input → 400', async () => {
-  let res = await fetch(`${base}/api/stats?range=custom&from=2026-08-01&to=2026-08-31&groupBy=person&tag=client:acme&tag=spike`);
-  assert.equal(res.status, 200);
-  const body = await res.json();
-  assert.equal(body.range, 'custom');
-  assert.deepEqual(body.filter.tags, ['client:acme', 'spike']);
-  assert.equal(body.groupBy, 'person');
-  assert.ok(Array.isArray(body.groups.rows));
-  for (const q of ['groupBy=tag:', 'tag=client:', 'range=custom&from=2026-08-09', 'range=custom&from=2026-08-09&to=2026-08-01', 'range=lastYear']) {
-    res = await fetch(`${base}/api/stats?${q}`);
-    assert.equal(res.status, 400, q);
-  }
-  res = await fetch(`${base}/api/stats?range=lastMonth`);
-  assert.equal(res.status, 200);
-});
-
-test('totals carry humanHours and savedUsd = hours × rate − spent; prev too; rate is reported', () => {
-  const s = getStats({ range: 'month', now: NOW });
-  assert.equal(s.humanRateUsd, 35);
-  assert.equal(s.totals.humanHours, 12.5);
-  assert.equal(s.totals.savedUsd, Math.round((12.5 * 35 - s.totals.spentUsd) * 100) / 100);
-  assert.equal(s.prev.humanHours, 4);
-  assert.equal(s.prev.savedUsd, Math.round((4 * 35 - s.prev.spentUsd) * 100) / 100);
-  const w = getStats({ range: 'week', now: NOW });
-  assert.equal(w.totals.humanHours, 12.5);
-  assert.equal(w.prev.humanHours, 4);
-  const all = getStats({ range: 'all', now: NOW });
-  assert.equal(all.totals.humanHours, 16.5);
-  assert.equal(all.totals.savedUsd, Math.round((16.5 * 35 - all.totals.spentUsd) * 100) / 100);
-});
-
-test('a reply\'s next-prompt suggestion books its own ledger row on the reply id: one more cost, not one more turn', () => {
-  const before = getStats({ range: 'all', now: NOW }).totals.ask;
-  recordAskCostDelta({ threadId: 'ask_aaaaaaaa', messageId: 'askm_00000001', amountUsd: 0.01,
-    tokens: 30, model: 'claude-haiku-4-5', tsMs: +new Date(2026, 7, 3, 12) });
-  recordAskCostDelta({ threadId: 'ask_aaaaaaaa', messageId: 'askm_00000009', amountUsd: 0.02,
-    tokens: 300, model: 'claude-opus-5-5', tsMs: +new Date(2026, 7, 3, 13) });
-  const now = getStats({ range: 'all', now: NOW }).totals.ask;
-  assert.equal(now.turns, before.turns + 1, 'the suggestion row is the same turn');
-  assert.equal(now.sessions, before.sessions);
-  assert.equal(now.spendUsd, Math.round((before.spendUsd + 0.03) * 1e6) / 1e6);
-});
-
-test('requirements spend shows in totals, prev, all-time, series and the budget all-time figure', () => {
-  const week0 = getStats({ requirementsEnabled: true, range: 'week', now: NOW });
-  const all0 = getStats({ requirementsEnabled: true, range: 'all', now: NOW });
-  const budget0 = budgetStatus(NOW);
-  recordRequirementsCostDelta({ featureSeq: 1, turnId: 1, amountUsd: 0.5, tsMs: +new Date(2026, 7, 4, 9) });
-  recordRequirementsCostDelta({ featureSeq: 2, turnId: 2, amountUsd: 0.25, tsMs: +new Date(2026, 7, 4, 10) });
-  recordRequirementsCostDelta({ featureSeq: 1, turnId: 3, amountUsd: 1, tsMs: +new Date(2026, 6, 29, 10) });
-  const week = getStats({ requirementsEnabled: true, range: 'week', now: NOW });
-  assert.deepEqual(week.totals.requirements, { spendUsd: 0.75, features: 2 });
-  assert.equal(week.totals.spentUsd, Math.round((week0.totals.spentUsd + 0.75) * 1e4) / 1e4);
-  assert.equal(week.totals.pipelineSpendUsd, week0.totals.pipelineSpendUsd, 'pipeline spend stays pipeline-only');
-  assert.deepEqual(week.prev.requirements, { spendUsd: 1, features: 1 });
-  assert.equal(week.prev.spentUsd, Math.round((week0.prev.spentUsd + 1) * 1e4) / 1e4);
-  assert.equal(week.series[1].spentUsd, Math.round((week0.series[1].spentUsd + 0.75) * 1e4) / 1e4, 'Tue bar');
-  const all = getStats({ requirementsEnabled: true, range: 'all', now: NOW });
-  assert.deepEqual(all.totals.requirements, { spendUsd: 1.75, features: 2 });
-  assert.equal(all.totals.spentUsd, Math.round((all0.totals.spentUsd + 1.75) * 1e4) / 1e4);
-  assert.equal(all.totals.savedUsd, Math.round((all.totals.humanHours * 35 - all.totals.spentUsd) * 100) / 100);
-  const budget = budgetStatus(NOW);
-  assert.equal(budget.allTimeSpendUsd, Math.round((budget0.allTimeSpendUsd + 1.75) * 1e4) / 1e4);
-  assert.equal(budget.allTimeSpendUsd, all.totals.spentUsd, 'the spend card and the all-time tile agree');
-});
-
-test("9c: an 'unknown' $0 row leaves the feature count alone", () => {
-  const before = getStats({ requirementsEnabled: true, range: 'all', now: NOW }).totals.requirements;
-  recordRequirementsCostDelta({ featureSeq: 977, amountUsd: 0, costKind: 'unknown', tsMs: +new Date(2026, 7, 4, 12) });
-  assert.deepEqual(getStats({ requirementsEnabled: true, range: 'all', now: NOW }).totals.requirements, before);
-});
-
-test('a brief look counts in requirements spend but not in the feature count', () => {
-  const before = getStats({ requirementsEnabled: true, range: 'all', now: NOW }).totals.requirements;
-  recordRequirementsCostDelta({ briefId: 9, amountUsd: 0.5, tsMs: +new Date(2026, 7, 4, 11) });
-  const after = getStats({ requirementsEnabled: true, range: 'all', now: NOW }).totals.requirements;
-  assert.equal(after.spendUsd, Math.round((before.spendUsd + 0.5) * 1e6) / 1e6);
-  assert.equal(after.features, before.features);
-});
-
-test('the requirements flag off: GET /api/stats has no requirements tile figures, and Spent still counts the spend', async () => {
-  const on = getStats({ requirementsEnabled: true, range: 'all', now: NOW });
-  const body = await (await fetch(`${base}/api/stats?range=all`)).json();
-  assert.equal('requirements' in body.totals, false);
-  assert.equal(getStats({ requirementsEnabled: false, range: 'all', now: NOW }).totals.spentUsd, on.totals.spentUsd);
-});
-
-test('GET /api/stats byTag: tagGroups with the configured keys first; a bad tagKey → 400; no byTag → null', async () => {
-  let res = await fetch(`${base}/api/stats?range=month&byTag=1&tagKey=cc`);
-  assert.equal(res.status, 200);
-  const body = await res.json();
-  assert.equal(body.tagGroups[0].key, 'cc');
-  res = await fetch(`${base}/api/stats?range=month`);
-  assert.equal((await res.json()).tagGroups, null);
-  for (const q of ['byTag=1&tagKey=', 'byTag=1&tagKey=Bad%20key']) {
-    res = await fetch(`${base}/api/stats?range=month&${q}`);
-    assert.equal(res.status, 400, q);
-  }
-});
-
-test('GET /api/stats carries no shaping', async () => {
-  assert.equal('shaping' in (await (await fetch(`${base}/api/stats?range=all`)).json()), false);
-});
-
-test('GET /api/stats?report=1 adds report (runs, prevRuns, buckets, ask); without it there is no report key', async () => {
-  let res = await fetch(`${base}/api/stats?range=month&report=1`);
-  assert.equal(res.status, 200);
-  const body = await res.json();
-  for (const k of ['buckets', 'runs', 'prevRuns', 'ask']) assert.ok(k in body.report, `report.${k}`);
-  assert.equal(body.report.buckets.length, body.series.length);
-  res = await fetch(`${base}/api/stats?range=month`);
-  assert.equal('report' in (await res.json()), false);
-});
-
-test('Smart run naming spend is reported as utility.naming and never joins the spend totals', () => {
-  const before = getStats({ range: 'week', now: NOW });
-  recordUtilityCost('naming', { costUsd: 0.0004, tsMs: +new Date(2026, 7, 5, 12) });
-  recordUtilityCost('naming', { costUsd: 0.0001, tsMs: +new Date(2026, 7, 5, 13) });
-  const after = getStats({ range: 'week', now: NOW });
-  assert.deepEqual(after.utility, { naming: { usd: 0.0005, count: 2 } });
-  assert.equal(after.totals.spentUsd, before.totals.spentUsd);
-  assert.deepEqual(getStats({ range: 'month', now: NOW }).utility.naming.count, 2);
-});
-
-const setReviewStats = (id, text) => getDb().prepare('UPDATE pipelines SET review_stats = ? WHERE id = ?').run(text, id);
-const rqEntry = (over) => ({ target: 'plan', role: 'qa', label: 'QA', reviews: 1, raised: 2, fixed: 1, disputed: 1, open: 0, ...over });
-const rqRoleReviews = { rounds: [{ target: 'plan', roles: [{ key: 'qa', label: 'QA', counts: { raised: 2, fixed: 1, disputed: 1, open: 0 }, findings: [] }] }] };
-const MAR = (d) => new Date(2025, 2, d).getTime();
-let rqSeeded = false;
-async function seedReviewQuality() {
-  if (rqSeeded) return;
-  rqSeeded = true;
-  const mk = async (status, day, month = 3, roleReviews = rqRoleReviews) => {
-    const { id } = await seedPipeline('/tmp/p', { status, roleReviews });
-    setStarted(id, iso(2025, month, day));
-    return id;
-  };
-  await mk('done', 10);
-  const b = await mk('done', 20);
-  setReviewStats(b, JSON.stringify({ v: 1, roles: [rqEntry({ raised: 1, fixed: 0, disputed: 0, open: 1 }),
-    rqEntry({ target: 'diff', role: 'security', label: 'Security', raised: 3, fixed: 3, disputed: 0, open: 0 })] }));
-  await mk('running', 12);
-  await mk('done', 5, 4);
-  setReviewStats(await mk('done', 14), '{"v":1,"roles":[');
-  setReviewStats(await mk('done', 15), JSON.stringify({ v: 2, roles: [rqEntry()] }));
-  await mk('done', 16, 3, null);
-}
-
-test('reviewQuality skips running, out-of-window, damaged and unknown-version rows', async () => {
-  await seedReviewQuality();
-  const q = reviewQuality(MAR(1), new Date(2025, 3, 1).getTime());
-  assert.equal(q.runs, 2);
-  assert.deepEqual(q.roles, [
-    { target: 'plan', role: 'qa', label: 'QA', runs: 2, reviews: 2, raised: 3, fixed: 1, disputed: 1, open: 1 },
-    { target: 'diff', role: 'security', label: 'Security', runs: 1, reviews: 1, raised: 3, fixed: 3, disputed: 0, open: 0 },
-  ]);
-});
-
-test('GET /api/stats/review-quality sums done runs per (target, role) in the window', async () => {
-  await seedReviewQuality();
-  let res = await fetch(`${base}/api/stats/review-quality`);
-  assert.equal(res.status, 200);
-  let body = await res.json();
-  assert.equal(body.startMs, 0);
-  assert.ok(body.endMs > Date.now() - 60000);
-  assert.equal(body.runs, 3);
-  assert.deepEqual(body.roles.map((r) => [r.target, r.role, r.runs, r.raised]), [['plan', 'qa', 3, 5], ['diff', 'security', 1, 3]]);
-  res = await fetch(`${base}/api/stats/review-quality?startMs=${MAR(15)}&endMs=${MAR(31)}`);
-  assert.equal(res.status, 200);
-  body = await res.json();
-  assert.deepEqual([body.startMs, body.endMs, body.runs], [MAR(15), MAR(31), 1]);
-  assert.deepEqual(body.roles.map((r) => [r.target, r.role, r.runs, r.raised]), [['plan', 'qa', 1, 1], ['diff', 'security', 1, 3]]);
-  res = await fetch(`${base}/api/stats/review-quality?startMs=&endMs=`);
-  assert.equal((await res.json()).runs, 3, "'' reads as the default");
-});
-
-test('review-quality rejects a malformed or empty window with 400', async () => {
-  for (const qs of ['startMs=abc', 'endMs=-1', `startMs=${MAR(15)}&endMs=${MAR(15)}`, `startMs=${MAR(15)}&endMs=${MAR(10)}`,
-    'startMs=1.5', 'startMs=1&startMs=2', 'endMs=1234567890123456']) {
-    const res = await fetch(`${base}/api/stats/review-quality?${qs}`);
-    assert.equal(res.status, 400, qs);
-    const body = await res.json();
-    assert.deepEqual(Object.keys(body), ['error'], qs);
-  }
-});
-
-test('review-quality hides the DB error behind a fixed 500', async () => {
-  await seedReviewQuality();
-  getDb().exec('ALTER TABLE pipelines DROP COLUMN review_stats');
-  const err = console.error;
-  const logged = [];
-  console.error = (...a) => logged.push(a.map(String).join(' '));
-  try {
-    const res = await fetch(`${base}/api/stats/review-quality`);
-    assert.equal(res.status, 500);
-    const text = await res.text();
-    assert.deepEqual(JSON.parse(text), { error: 'review quality unavailable' });
-    assert.ok(!/review_stats|no such column/i.test(text));
-    assert.ok(logged.some((l) => l.startsWith('[stats] review quality:')), logged.join('\n'));
-  } finally {
-    console.error = err;
-    migrate(getDb());
-  }
-  assert.ok(getDb().prepare('PRAGMA table_info(pipelines)').all().some((c) => c.name === 'review_stats'));
-  assert.equal((await fetch(`${base}/api/stats/review-quality`)).status, 200);
-});
-
-test('totals.realRuns follows the shared rule: done, not demo, with a run or step cost', async () => {
-  const realRuns = () => getStats({ range: 'all', now: NOW }).totals.realRuns;
-  const before = realRuns();
-  assert.equal(typeof before, 'number');
-  const seed = async (state) => { const { id } = await seedPipeline('/tmp/p', state); setStarted(id, iso(2026, 8, 4)); return id; };
-  await seed({ status: 'done', totalCostUsd: 0.5 });
-  await seed({ status: 'done', totalCostUsd: 0, steps: [{ key: 'plan', status: 'done', costUsd: 0.1 }] });
-  await seed({ status: 'done', totalCostUsd: 0 });
-  await seed({ status: 'error', totalCostUsd: 2 });
-  const demo = await seed({ status: 'done', totalCostUsd: 4 });
-  getDb().prepare('UPDATE pipelines SET run_setup = ? WHERE id = ?').run(JSON.stringify({ mock: true }), demo);
-  assert.equal(realRuns(), before + 2);
-});

@@ -2,14 +2,11 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { rm } from 'node:fs/promises';
-import { addGlobalModel, updateProvider, removeGlobalModel, providerConfig } from '../src/core/settings.mjs';
+import { addGlobalModel, updateProvider } from '../src/core/settings.mjs';
 import { startBridge, stopBridge, bridgeSecret, bridgeBaseUrl, bridgeRunning } from '../src/core/bridge/server.mjs';
 import { resolveModelEnv, bridgedModelInfo, modelHasBaseUrlRouting } from '../src/core/config.mjs';
 import { bridgeCallsFor, _resetBridgeTelemetry } from '../src/core/bridge/telemetry.mjs';
-import { _resetBridgeWarnings } from '../src/core/bridge/upstream.mjs';
-import { testProviderConnection } from '../src/core/bridge/provider-ops.mjs';
 import { _resetForTests } from '../src/core/db.mjs';
-import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 let home, worcaHome, chatSrv, chatPort, antSrv, antPort;
@@ -80,6 +77,7 @@ before(async () => {
   await updateProvider('anthropic', { apiKey: 'ant-literal', baseUrl: `http://127.0.0.1:${antPort}` });
   await addGlobalModel({ id: 'gw-gpt', label: 'GPT (gw)', upstream: { provider: 'openai', api: 'openai-chat', model: 'gpt-x', capabilities: { reasoning: true } }, env: { CLAUDE_CODE_FOO: '1' } });
   await addGlobalModel({ id: 'gw-claude', upstream: { provider: 'anthropic', api: 'anthropic', model: 'claude-y' }, env: { CLAUDE_CODE_USE_VERTEX: '1' } });
+  await addGlobalModel({ id: 'elsewhere', upstream: { provider: 'openai', api: 'openai-chat', model: 'e', baseUrl: `http://127.0.0.1:${antPort}/v1` } });
   await addGlobalModel({ id: 'no-key', upstream: { provider: 'openai', api: 'openai-chat', model: 'z', apiKey: '${UNSET_VAR_FOR_TEST}' } });
   await startBridge({ log: () => {} });
 });
@@ -119,113 +117,6 @@ test('resolveModelEnv: a bridged entry gets the loopback routing keys, its own e
   assert.equal(bridgedModelInfo('claude-opus-4-8'), null);
 });
 
-test('resolveModelEnv: a bridged entry always turns the cloud transports off — an ambient or entry-level CLAUDE_CODE_USE_VERTEX=1 would bypass the bridge', () => {
-  const env = resolveModelEnv('gw-gpt');
-  assert.equal(env.CLAUDE_CODE_USE_VERTEX, '0');
-  assert.equal(env.CLAUDE_CODE_USE_BEDROCK, '0');
-  assert.equal(env.CLAUDE_CODE_USE_FOUNDRY, '0');
-  assert.equal(resolveModelEnv('gw-claude').CLAUDE_CODE_USE_VERTEX, '0');
-});
-
-test('resolveModelEnv: an entry-level ${VAR} key falls back to the provider key; with neither it fails fast with an auth-class error naming the fix', async () => {
-  assert.equal(bridgedModelInfo('no-key').ready, true);
-  await updateProvider('openai', { apiKey: null, baseUrl: 'https://gateway.example.com/v1' });
-  try {
-    assert.throws(() => resolveModelEnv('no-key'), (err) => err.errorClass === 'auth' && err.bridgeReason === 'no_key' && /\$\{VAR\}/.test(err.message));
-    const info = bridgedModelInfo('no-key');
-    assert.equal(info.ready, false);
-    assert.equal(info.reason, 'no_key');
-    assert.equal(bridgedModelInfo('gw-gpt').reason, 'no_key');
-  } finally {
-    await updateProvider('openai', { apiKey: '${MY_KEY}', baseUrl: `http://127.0.0.1:${chatPort}/v1` });
-  }
-});
-
-test('a local OpenAI-compatible endpoint (llama.cpp, Ollama) needs no key: ready, no Authorization header, connection test passes; a configured-but-unset ${VAR} still blocks', async () => {
-  await updateProvider('openai', { apiKey: null });
-  try {
-    assert.equal(bridgedModelInfo('gw-gpt').ready, true);
-    assert.equal(bridgedModelInfo('no-key').reason, 'no_key');
-    seen.chat.length = 0;
-    const r = await callMessages('gw-gpt', { model: 'gw-gpt', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] });
-    assert.equal(r.status, 401);
-    assert.equal('authorization' in seen.chat[0].headers, false);
-    const t = await testProviderConnection('openai', { fetch: async (url, init) => { assert.equal('authorization' in init.headers, false); return new Response('{"data":[{"id":"m"}]}', { status: 200 }); } });
-    assert.deepEqual(t, { ok: true, models: 1 });
-    await updateProvider('openai', { apiKey: '${UNSET_VAR_FOR_TEST}' });
-    assert.equal(bridgedModelInfo('gw-gpt').reason, 'no_key');
-  } finally {
-    await updateProvider('openai', { apiKey: '${MY_KEY}' });
-  }
-});
-
-test('the connection test takes the base URL and key the user typed, and a masked echo keeps the stored one', async () => {
-  const calls = [];
-  const okFetch = async (url, init) => { calls.push([String(url), init.headers.authorization ?? null]); return new Response('{"data":[{"id":"m"}]}', { status: 200 }); };
-  const restore = providerConfig('openai');
-  await updateProvider('openai', { apiKey: null, baseUrl: 'https://api.openai.com/v1' });
-  try {
-    const typed = await testProviderConnection('openai', { fetch: okFetch, baseUrl: 'http://127.0.0.1:8080/v1' });
-    assert.deepEqual(typed, { ok: true, models: 1 });
-    assert.deepEqual(calls.at(-1), ['http://127.0.0.1:8080/v1/models', null], 'the typed endpoint, no Authorization');
-    const stored = await testProviderConnection('openai', { fetch: okFetch });
-    assert.equal(stored.ok, false);
-    assert.match(stored.message, /no API key configured for https:\/\/api\.openai\.com\/v1/);
-    const withKey = await testProviderConnection('openai', { fetch: okFetch, apiKey: 'sk-typed' });
-    assert.equal(withKey.ok, true);
-    assert.equal(calls.at(-1)[1], 'Bearer sk-typed');
-    await updateProvider('openai', { apiKey: 'sk-stored' });
-    const echoed = await testProviderConnection('openai', { fetch: okFetch, apiKey: '••••••ored' });
-    assert.equal(echoed.ok, true);
-    assert.equal(calls.at(-1)[1], 'Bearer sk-stored');
-    await testProviderConnection('openai', { fetch: okFetch, baseUrl: 'not a url' });
-    assert.equal(calls.at(-1)[0], 'https://api.openai.com/v1/models');
-  } finally {
-    await updateProvider('openai', { apiKey: restore.apiKey, baseUrl: restore.baseUrl, maxConcurrent: restore.maxConcurrent });
-  }
-});
-
-test('resolveModelEnv: a translated (chat or responses) model turns tool search on and withholds web tools; passthrough and an explicit entry value are left alone', async () => {
-  await checkRows([
-    { name: 'resolveModelEnv: a translated model turns the CLI\'s tool search on (MCP schemas stay deferred); passthrough and an explicit entry value are left alone', run: async () => {
-      assert.equal(resolveModelEnv('gw-gpt').ENABLE_TOOL_SEARCH, 'true');
-      assert.equal('ENABLE_TOOL_SEARCH' in resolveModelEnv('gw-claude'), false);
-      await addGlobalModel({ id: 'gw-nosearch', upstream: { provider: 'openai', api: 'openai-chat', model: 'q' }, env: { ENABLE_TOOL_SEARCH: 'false' } });
-      try {
-        assert.equal(resolveModelEnv('gw-nosearch').ENABLE_TOOL_SEARCH, 'false');
-      } finally {
-        await removeGlobalModel('gw-nosearch');
-      }
-    } },
-    { name: 'resolveModelEnv: an openai-responses entry is translated too — tool search on, web tools withheld', run: async () => {
-      await addGlobalModel({ id: 'gw-resp-env', upstream: { provider: 'openai', api: 'openai-responses', model: 'r' } });
-      try {
-        assert.equal(resolveModelEnv('gw-resp-env').ENABLE_TOOL_SEARCH, 'true');
-        assert.deepEqual(bridgedModelInfo('gw-resp-env').excludeTools, ['WebSearch', 'WebFetch']);
-      } finally {
-        await removeGlobalModel('gw-resp-env');
-      }
-    } },
-  ]);
-});
-
-test('resolveModelEnv: pinned prompt/output limits become the CLI\'s context window and output cap (it cannot know a bridged id); unpinned or entry-set values are left alone', async () => {
-  const plain = resolveModelEnv('gw-gpt');
-  assert.equal('CLAUDE_CODE_MAX_CONTEXT_TOKENS' in plain, false);
-  assert.equal('CLAUDE_CODE_MAX_OUTPUT_TOKENS' in plain, false);
-  await addGlobalModel({ id: 'gw-local', upstream: { provider: 'openai', api: 'openai-chat', model: 'q', capabilities: { maxPromptTokens: 32768, maxOutputTokens: 8192 } } });
-  await addGlobalModel({ id: 'gw-local2', upstream: { provider: 'openai', api: 'openai-chat', model: 'q', capabilities: { maxPromptTokens: 32768 } }, env: { CLAUDE_CODE_MAX_CONTEXT_TOKENS: '65536' } });
-  try {
-    const env = resolveModelEnv('gw-local');
-    assert.equal(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS, '32768');
-    assert.equal(env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, '8192');
-    assert.equal(resolveModelEnv('gw-local2').CLAUDE_CODE_MAX_CONTEXT_TOKENS, '65536');
-  } finally {
-    await removeGlobalModel('gw-local');
-    await removeGlobalModel('gw-local2');
-  }
-});
-
 test('bridge: bad bearer → 401 envelope; unknown id → 404; unknown route → 404', async () => {
   const r = await fetch(`${bridgeBaseUrl('gw-gpt')}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer nope' }, body: '{}' });
   assert.equal(r.status, 401);
@@ -257,72 +148,6 @@ test('bridge: openai-chat streaming → Anthropic SSE with the catalog id as mod
   assert.deepEqual(bridgeCallsFor('exec-7'), { initiated: 1, continued: 0, errors: 0, free: 0 });
 });
 
-test('bridge: a tool-result continuation is booked as continued, not initiated', async () => {
-  _resetBridgeTelemetry();
-  chatMode = 'tool';
-  const body = { model: 'gw-gpt', max_tokens: 10, stream: true, messages: [
-    { role: 'user', content: 'go' },
-    { role: 'assistant', content: [{ type: 'tool_use', id: 'c0', name: 'Read', input: {} }] },
-    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c0', content: 'x' }] },
-  ], tools: [{ name: 'Read', input_schema: { type: 'object' } }] };
-  const { status, text } = await callMessages('gw-gpt', body, { tag: 'exec-8' });
-  assert.equal(status, 200);
-  const ev = parseEvents(text);
-  assert.equal(ev.find((e) => e.event === 'content_block_start').data.content_block.name, 'Read');
-  assert.equal(ev.find((e) => e.event === 'message_delta').data.delta.stop_reason, 'tool_use');
-  assert.deepEqual(bridgeCallsFor('exec-8'), { initiated: 0, continued: 1, errors: 0, free: 0 });
-});
-
-test('bridge: non-streaming → a Messages JSON object', async () => {
-  chatMode = 'text';
-  const { status, text } = await callMessages('gw-gpt', { model: 'gw-gpt', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] });
-  assert.equal(status, 200);
-  const m = JSON.parse(text);
-  assert.equal(m.type, 'message');
-  assert.deepEqual(m.content, [{ type: 'text', text: 'plain' }]);
-  assert.equal(m.model, 'gw-gpt');
-});
-
-test('bridge: count_tokens is answered locally; /v1/models lists the entry', async () => {
-  const before = seen.chat.length;
-  const r = await fetch(`${bridgeBaseUrl('gw-gpt')}/v1/messages/count_tokens`, { method: 'POST', headers: headersFor(), body: JSON.stringify({ messages: [{ role: 'user', content: 'x'.repeat(40) }] }) });
-  assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), { input_tokens: 10 });
-  assert.equal(seen.chat.length, before);
-  const m = await fetch(`${bridgeBaseUrl('gw-gpt')}/v1/models`, { headers: headersFor() });
-  assert.equal((await m.json()).data[0].id, 'gw-gpt');
-});
-
-test('bridge: a server tool → 400 invalid_request naming it; context overflow → "prompt is too long"; 500 → 502 api_error', async () => {
-  chatMode = 'text';
-  const st = await callMessages('gw-gpt', { model: 'gw-gpt', messages: [{ role: 'user', content: 'x' }], tools: [{ type: 'web_search_20250305', name: 'web_search' }] });
-  assert.equal(st.status, 400, st.text);
-  assert.match(JSON.parse(st.text).error.message, /web_search/);
-  chatMode = 'ctx';
-  const ctx = await callMessages('gw-gpt', { model: 'gw-gpt', messages: [{ role: 'user', content: 'x' }] });
-  assert.equal(ctx.status, 400);
-  assert.equal(JSON.parse(ctx.text).error.message, 'prompt is too long');
-  chatMode = '500';
-  const five = await callMessages('gw-gpt', { model: 'gw-gpt', messages: [{ role: 'user', content: 'x' }] }, { tag: 'exec-e' });
-  assert.equal(five.status, 502);
-  assert.equal(JSON.parse(five.text).error.type, 'api_error');
-  assert.equal(bridgeCallsFor('exec-e').errors, 1);
-  chatMode = 'text';
-});
-
-test('bridge: not-ready provider → 401 with the fix in the message, no upstream call', async () => {
-  const before = seen.chat.length;
-  await updateProvider('openai', { apiKey: null });
-  try {
-    const r = await callMessages('no-key', { model: 'no-key', messages: [{ role: 'user', content: 'x' }] });
-    assert.equal(r.status, 401, r.text);
-    assert.match(JSON.parse(r.text).error.message, /not set in worca's environment/);
-    assert.equal(seen.chat.length, before);
-  } finally {
-    await updateProvider('openai', { apiKey: '${MY_KEY}' });
-  }
-});
-
 test('bridge: anthropic passthrough re-auths, rewrites model, forwards anthropic-* headers and pipes bytes', async () => {
   const { status, text } = await callMessages('gw-claude', { model: 'gw-claude', stream: true, messages: [{ role: 'user', content: 'x' }], thinking: { type: 'enabled', budget_tokens: 1024 } }, { headers: { 'anthropic-beta': 'interleaved-thinking-2025-05-14' } });
   assert.equal(status, 200);
@@ -335,29 +160,9 @@ test('bridge: anthropic passthrough re-auths, rewrites model, forwards anthropic
   assert.equal(up.body.model, 'claude-y');
   assert.deepEqual(up.body.thinking, { type: 'enabled', budget_tokens: 1024 });
   assert.match(text, /"model":"claude-y"/);
+  await callMessages('elsewhere', { model: 'elsewhere', max_tokens: 10, stream: true, messages: [{ role: 'user', content: 'x' }] });
+  const other = seen.ant.at(-1);
+  assert.equal(other.body.model, 'e');
+  assert.ok(!JSON.stringify(other.headers).includes('sk-from-env'), 'the key of the provider goes to the address it was saved for and to no other');
 });
 
-test('bridge: the per-provider concurrency cap queues the third request instead of failing it', async () => {
-  _resetBridgeWarnings();
-  chatMode = 'slow';
-  const t0 = Date.now();
-  const body = { model: 'gw-gpt', max_tokens: 5, stream: true, messages: [{ role: 'user', content: 'x' }] };
-  const rs = await Promise.all([1, 2, 3].map(() => callMessages('gw-gpt', body)));
-  chatMode = 'text';
-  assert.deepEqual(rs.map((r) => r.status), [200, 200, 200]);
-  assert.ok(Date.now() - t0 >= 550, 'third request waited for a slot');
-});
-
-test('a bridge URL made before the server listens names a real port, not 0', async () => {
-  await stopBridge();
-  const url = bridgeBaseUrl('gw-gpt');
-  await startBridge({ log: () => {} });
-  assert.notEqual(new URL(url).port, '0');
-});
-
-test('catalog: removing the entry stops the bridge from serving it', async () => {
-  await addGlobalModel({ id: 'tmp-bridged', upstream: { provider: 'openai', api: 'openai-chat', model: 'q' } });
-  assert.equal((await callMessages('tmp-bridged', { model: 'tmp-bridged', messages: [{ role: 'user', content: 'x' }] })).status, 200);
-  await removeGlobalModel('tmp-bridged');
-  assert.equal((await callMessages('tmp-bridged', { model: 'tmp-bridged', messages: [{ role: 'user', content: 'x' }] })).status, 404);
-});

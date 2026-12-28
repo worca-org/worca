@@ -1,4 +1,5 @@
 import { prTargetsOfRun } from '../../src/core/runs/run-history.mjs';
+import { pauseDetailLine } from '../../src/shared/cli-finding.mjs';
 import { findPipelineRowById } from '../../src/core/runs/run-rows.mjs';
 import { onDiffCommentsChanged } from '../../src/core/diff-comments.mjs';
 import { redactAskText } from '../../src/core/ask/redact.mjs';
@@ -221,6 +222,7 @@ function wireRun(entry) {
       if (name === 'log' && payload && payload.level === 'debug' && payload.executionId && String(payload.text || '').startsWith('→ ')) noteActivity(entry, payload);
       if (name === 'state' && payload && typeof payload === 'object') {
         if (payload.status) entry.status = payload.status;
+        if (entry.status === 'paused' && typeof payload.pauseDetail === 'string') entry.pauseDetail = payload.pauseDetail;
         if (typeof payload.id === 'string' && payload.id) {
           const first = !entry.pipelineId;
           entry.pipelineId = payload.id;
@@ -238,7 +240,7 @@ function wireRun(entry) {
             status: name === 'error' ? 'error' : ((payload && payload.status) || 'done'),
             pipelineId: entry.pipelineId || null,
             reason: (payload && payload.reason) || null,
-            detail: (payload && (payload.detail || payload.message)) || null,
+            detail: (payload && pauseDetailLine(payload.detail || payload.message || '')) || null,
             limitEngine: (payload && payload.limitEngine) || null,
           });
           ctx.emitChanged('schedules-changed', 'outcome');

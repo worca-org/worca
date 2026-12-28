@@ -40,14 +40,6 @@ a.tab.mdl-tab{text-decoration:none;}
 .mdl-mark.sm.own{width:18px;height:18px;border-radius:var(--r-xs);}
 .mdl-mark.sm.own img{width:13px;height:13px;}
 
-.mdl-st{display:inline-flex;align-items:center;gap:7px;font-size:var(--fs-meta);font-weight:500;color:var(--ink-2);white-space:nowrap;}
-.mdl-st::before{content:'';width:8px;height:8px;border-radius:50%;background:var(--slate);flex:none;}
-.mdl-st.ok::before{background:var(--green);}
-.mdl-st.need{color:var(--ink);}
-.mdl-st.need::before{background:var(--amber);}
-.mdl-st.fail{color:var(--red-ink-strong);}
-.mdl-st.fail::before{background:var(--red);}
-.mdl-st.off::before{color:var(--slate);background:none;box-shadow:inset 0 0 0 2px currentColor;}
 
 .mdl-best{background:linear-gradient(135deg,var(--best-a),var(--best-b));background-color:var(--best-a);color:var(--on-mark);}
 .mdl-grp-toggle > .badge.blue,.mdl-hx-t > .badge.blue{color:var(--blue-ink-strong);}
@@ -103,7 +95,7 @@ a.tab.mdl-tab{text-decoration:none;}
 .mdl-grp-body > .mdl-sub-h:first-child{border-top:0;}
 .mdl-sub-name{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .mdl-sub-h > .badge{flex:none;}
-.mdl-sub-h > .mdl-st{margin-left:auto;font-weight:500;}
+.mdl-sub-h > .mdl-st{margin-left:auto;}
 .mdl-sub-h > .mdl-fix{flex:none;margin-left:10px;color:var(--ink);font-weight:500;}
 .mdl-sub-h > .mdl-hide{flex:none;margin-left:auto;gap:10px;font-weight:500;}
 .mdl-sub-h > .mdl-st ~ .mdl-hide{margin-left:10px;}
@@ -162,10 +154,6 @@ a.tab.mdl-tab{text-decoration:none;}
 .mdl-hx-t.on .mdl-hx-state.mdl-st::before{margin-top:calc(.5lh - 3px);}
 .mdl-hx-t.best.on .mdl-hx-state{padding-right:32px;}
 .mdl-hx-name{max-width:100%;font-size:var(--fs-meta);font-weight:600;line-height:var(--lh-title);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.mdl-hx-state{font-size:var(--fs-caption);}
-.mdl-hx-state.mdl-st{gap:5px;}
-.mdl-hx-state.mdl-st::before{width:6px;height:6px;}
-.mdl-hx-state.mdl-st.off::before{box-shadow:inset 0 0 0 1.5px currentColor;}
 .mdl-hx-t.off .mdl-hx-name,.mdl-hx-t:disabled .mdl-hx-name{color:var(--ink-2);font-weight:500;}
 .mdl-hx-t.off .mdl-mark img,.mdl-hx-t:disabled .mdl-mark img{opacity:.5;}
 .mdl-hx-t.best{grid-column:span 2;grid-row:span 2;padding:16px;}

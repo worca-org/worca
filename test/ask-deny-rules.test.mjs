@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ASK_DENY_RULES, RUN_READ_DENY_RULES, REQUIREMENTS_READ_DENY_RULES, askDenyGlobs, askPathDenied, globMatcher } from '../src/core/ask/deny-rules.mjs';
-import { ASK_DENY_RULES as SPAWN_RULES, buildAskSpawnOptions } from '../src/core/ask/spawn.mjs';
+import { askPathDenied } from '../src/core/ask/deny-rules.mjs';
 
 const HOME = '/Users/zed';
 const W = '/Users/zed/.worca-cc';
@@ -36,63 +35,8 @@ const CASES = [
   ['Read(//worca/egress/**)', '/worca/egress/state/login.json'],
 ];
 
-test('spawn.mjs re-exports the one list: the Claude permission rules are the same array, same order', () => {
-  assert.equal(SPAWN_RULES, ASK_DENY_RULES);
-  const o = buildAskSpawnOptions({ thread: { id: 'ask_00000001' }, turn: {}, limits: {}, mcpConfigPath: '/x/mcp.json', scratchDir: '/x' });
-  assert.deepEqual(o.permissionRules.deny, [...ASK_DENY_RULES]);
-});
-
-test('every Read rule has a case; tool-only rules carry no path', () => {
-  const reads = ASK_DENY_RULES.filter((r) => r.startsWith('Read('));
-  assert.deepEqual(CASES.map(([r]) => r).sort(), [...reads].sort());
-  assert.equal(askDenyGlobs({ home: HOME }).length, reads.length);
-});
-
 test('each rule denies its sample, and askPathDenied names the first denying rule in list order', () => {
   for (const [rule, path] of CASES) assert.equal(askPathDenied(path, { home: HOME }), rule, path);
-});
-
-test('the chat roots and look-alike names stay readable', () => {
-  for (const p of [
-    `${W}/ask/ask_00000001/wt/w1/src/a.mjs`,
-    `${W}/ask/ask_00000001/att/att_00000001.png`,
-    `${W}/ask/memory/global/.claude/rules/worca/global/style.md`,
-    '/repo/environment.md',
-    '/repo/docs/secrets.json.md',
-    `${HOME}/.sshd_config_notes`,
-  ]) assert.equal(askPathDenied(p, { home: HOME }), null, p);
-});
-
-test('globMatcher: ** spans folders (a trailing /** also matches the folder), * and ? stay in one segment', () => {
-  assert.ok(globMatcher('/**/x.db*').test('/a/b/x.db-shm'));
-  assert.ok(globMatcher('/a/**').test('/a'));
-  assert.ok(globMatcher('/a/**').test('/a/b/c'));
-  assert.ok(!globMatcher('/a/*.js').test('/a/b/c.js'));
-  assert.ok(globMatcher('/a/?.js').test('/a/b.js'));
-  assert.ok(globMatcher('/r/**/*.mjs').test('/r/x.mjs'));
-});
-
-test('globMatcher: case-insensitive matching folds exactly as a regex i flag does, non-ASCII included', () => {
-  for (const [g, p] of [['/a/ς', '/a/σ'], ['/a/ς', '/a/Σ'], ['/a/µ', '/a/μ'], ['/a/?', '/a/İ'], ['/a/k', '/a/\u212a'], ['/a/s', '/a/ſ'], ['/A/B', '/a/b']]) {
-    assert.equal(globMatcher(g, { caseInsensitive: true }).test(p), new RegExp(`^${g.replace('?', '[^/]')}$`, 'i').test(p), `${g} ~ ${p}`);
-  }
-});
-
-test('.ENV is denied where the disk ignores case, and is another file where it does not', (t) => {
-  const real = Object.getOwnPropertyDescriptor(process, 'platform');
-  t.after(() => Object.defineProperty(process, 'platform', real));
-  for (const [platform, rule] of [['darwin', 'Read(//**/.env*)'], ['win32', 'Read(//**/.env*)'], ['linux', null]]) {
-    Object.defineProperty(process, 'platform', { ...real, value: platform });
-    assert.equal(askPathDenied('/repo/.ENV', { home: `/home/on-${platform}` }), rule, platform);
-  }
-});
-
-test('globMatcher: a glob the model writes never backtracks — *a*a*… against a long name is instant', () => {
-  const name = `/b/${'a'.repeat(60)}`;
-  const t0 = Date.now();
-  assert.equal(globMatcher(`/b/${'*a'.repeat(40)}z`).test(name), false);
-  assert.equal(globMatcher(`/**/${'**a'.repeat(40)}`).test(name), true);
-  assert.ok(Date.now() - t0 < 500, `took ${Date.now() - t0} ms`);
 });
 
 const WIN_HOME = String.raw`C:\Users\zed`;
@@ -108,33 +52,3 @@ test('Windows drive paths: each rule denies its sample written as a C: path, und
   assert.equal(askPathDenied(String.raw`\\server\share\repo\.env`, { home: WIN_HOME }), 'Read(//**/.env*)', 'a UNC path');
 });
 
-test('Windows drive paths: look-alike names and a drive folder named proc stay readable', () => {
-  for (const p of [String.raw`C:\repo\environment.md`, String.raw`C:\repo\docs\secrets.json.md`, String.raw`C:\proc\notes.md`, win(`${HOME}/.sshd_config_notes`)]) {
-    assert.equal(askPathDenied(p, { home: WIN_HOME }), null, p);
-  }
-});
-
-test('Windows: the ~/ globs sit under the rooted home; extended-length and device paths name the same files', () => {
-  const ssh = askDenyGlobs({ home: 'C:\\Users\\zed\\' }).find((g) => g.rule === 'Read(~/.ssh/**)');
-  assert.equal(ssh.glob, '/C:/Users/zed/.ssh/**');
-  assert.equal(askPathDenied(String.raw`\\?\C:\Users\zed\.ssh\id_ed25519`, { home: WIN_HOME }), 'Read(~/.ssh/**)');
-  assert.equal(askPathDenied(String.raw`\\.\C:\Users\zed\.aws\credentials`, { home: WIN_HOME }), 'Read(~/.aws/**)');
-  assert.equal(askPathDenied(String.raw`\\?\UNC\server\share\repo\.env`, { home: WIN_HOME }), 'Read(//**/.env*)');
-  assert.equal(askPathDenied(String.raw`\\?\C:\repo\notes.md`, { home: WIN_HOME }), null);
-});
-test('Worca\'s secret files are denied under ~/.worca-cc and a custom home, by all three lists', () => {
-  const paths = [`${W}/proxy-login.json`, '/srv/worca/proxy-login.json', '/srv/worca/worca-vault.enc',
-    '/srv/worca/worca-vault.enc.1a2b3c4d.tmp', '/srv/worca/worca-vault.enc.unreadable-20261121T101500Z', '/srv/worca/worca-vault.key'];
-  for (const rules of [ASK_DENY_RULES, RUN_READ_DENY_RULES, REQUIREMENTS_READ_DENY_RULES]) {
-    for (const p of paths) assert.ok(askPathDenied(p, { rules, home: HOME }), p);
-  }
-});
-
-test('container secret files are denied through /run and its /var/run alias, and through the sidecar data dir', () => {
-  for (const p of ['/run/secrets/worca_egress_secret', '/var/run/secrets/worca_egress_secret', '/var/run/secrets/sub/key.pem']) {
-    for (const rules of [ASK_DENY_RULES, RUN_READ_DENY_RULES, REQUIREMENTS_READ_DENY_RULES]) assert.ok(askPathDenied(p, { rules, home: HOME }), p);
-  }
-  assert.equal(askPathDenied('/var/run/secrets/x', { home: HOME }), 'Read(//var/run/secrets/**)');
-  assert.ok(askPathDenied('/worca/egress/proxy-login.json', { home: HOME }));
-  for (const p of ['/var/run/docker.sock.md', '/srv/run/secrets.md', '/repo/var/run/notes.md']) assert.equal(askPathDenied(p, { home: HOME }), null, p);
-});

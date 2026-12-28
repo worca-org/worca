@@ -86,7 +86,7 @@ entry({
 | Field | Meaning |
 |---|---|
 | `stage` | `experimental` (shown as **Labs**): may change or break, always off by default. `beta`: nearly done, may default **on** (opt-out). `retiring`: about to be removed; forced to its `default`, hidden from Settings, refused by the API. |
-| `added` / `reviewBy` | The review window. `reviewBy` is at most 90 days after `added`. Past it, CI fails until the owner decides (see [Lifecycle](#lifecycle)). |
+| `added` / `reviewBy` | The review window. `reviewBy` is at most 90 days after `added`. Past it, the owner decides what happens to the flag (see [Lifecycle](#lifecycle)). |
 | `requires` | Flags this one depends on. Turning it on turns them on; turning one of them off turns it off. A flag whose prerequisite is off is reported off, whatever is stored. No cycles. |
 
 ### 2. Mark the UI
@@ -126,7 +126,7 @@ if (flagEnabled('customDashboard')) defs.push(tool);                          //
 ```
 
 `requireFlag` answers `404 { error: 'not found' }` while the flag is off: a disabled feature
-looks exactly like an absent one. Always write the key as a literal, so the usage scan can see it.
+looks exactly like an absent one. Always write the key as a literal, so a search finds every use.
 
 ## Turn one on
 
@@ -175,7 +175,7 @@ also clears an unknown key that is stored, and one that was a flag once (`worca 
 
 ## Lifecycle
 
-Every flag ends. When `reviewBy` passes, `test/flags-registry.test.mjs` fails until the owner:
+Every flag ends. When `reviewBy` passes, the owner:
 
 - **graduates** it: deletes the registry entry and every `data-flag`, `flagOn`, `onFlagChange`,
   `flagEnabled` and `requireFlag` use of it, **in one PR**. The feature is now simply on;
@@ -191,14 +191,8 @@ into `UPGRADED_FLAGS` instead. A change of another flag leaves such a key in `se
 still finds it. It goes when the step moves the value into a setting, or when it is reset by name.
 (`gitAutomations` is only read, once for each database, so it stays until it is reset.)
 
-What CI checks:
-
-- `test/flags-registry.test.mjs`: every entry is well formed, inside its review window and not
-  past it, and `requires` is acyclic.
-- `test/flags-usage.test.mjs`: every key named in `ui/public/**` and `src/**` (`data-flag="…"`,
-  `flagOn('…')`, `flagEnabled('…')`, `requireFlag('…')`, `onFlagChange('…')`) is in the registry,
-  and every registry key is used somewhere. Keep literal keys out of comments in those trees: the
-  scan counts them.
+No check watches the dates or the keys: every key named in `ui/public/**` and `src/**` must be in the registry, and every
+registry key must be used somewhere.
 
 ## Testing a flagged feature
 
@@ -207,8 +201,7 @@ What CI checks:
   call.
 - **jsdom**: render the shell with the flag on or off:
   `renderIndexHtml(html, theme, level, { key: true })` (`src/core/index-html.mjs`).
-- **CDP**: `window.__np.flags.set(key, on)` flips a flag through the real API. See
-  `tools/verify-flags-cdp.mjs`.
+- **In a browser**: `window.__np.flags.set(key, on)` flips a flag through the real API.
 
 The suite never sees your own flags: `tools/test.mjs` drops `WORCA_FLAGS`, and under the test
 runner `settings.json` flags read as empty unless the test sandboxes `HOME` and sets

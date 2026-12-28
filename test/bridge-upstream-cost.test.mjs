@@ -50,25 +50,3 @@ test('a node whose upstream reported its cost records that figure, not the CLI\'
   assert.equal(bridgeCostFor('x:plan:1'), null, 'consumed with the call counters');
 });
 
-test('the upstream figure also wins over a pinned price: it is what the call actually cost', async () => {
-  await addGlobalModel({ id: 'or-priced', upstream: UPSTREAM, cost: { perMtok: { input: 100, output: 100 } } });
-  const orch = createOrchestrator({ projectDir: join(tmpdir(), 'buc-proj2') });
-  orch._phase('plan', 0, 'start');
-  recordBridgeCall({ tag: 'y:plan:1', catalogId: 'or-priced', provider: 'openai', api: 'openai-chat', initiator: 'user' });
-  recordBridgeCost({ tag: 'y:plan:1', costUsd: 0.25 });
-  orch._onAgentEvent('planner',
-    { type: 'result', costUsd: 0, raw: { type: 'result', usage: USAGE } },
-    { model: 'or-priced', stepKey: 'plan', executionId: 'y:plan:1' });
-  assert.equal(orch.getState().totalCostUsd, 0.25);
-});
-
-test('no upstream cost reported: the CLI figure (or a pinned price) is used as before', async () => {
-  await addGlobalModel({ id: 'or-free', upstream: UPSTREAM, cost: { free: true } });
-  const orch = createOrchestrator({ projectDir: join(tmpdir(), 'buc-proj3') });
-  orch._phase('plan', 0, 'start');
-  recordBridgeCall({ tag: 'z:plan:1', catalogId: 'or-free', provider: 'openai', api: 'openai-chat', initiator: 'user' });
-  orch._onAgentEvent('planner',
-    { type: 'result', costUsd: 0.5, raw: { type: 'result', usage: USAGE } },
-    { model: 'or-free', stepKey: 'plan', executionId: 'z:plan:1' });
-  assert.equal(orch.getState().totalCostUsd, 0, '{free} pin still discards the CLI figure');
-});

@@ -2516,7 +2516,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const a = make('a', 'ask-notice-link', 'Set up…');
       a.href = '#';
       a.setAttribute('data-ask-claude-setup', '');
-      a.addEventListener('click', (e) => { e.preventDefault(); openEngineSetup('claude'); });
+      a.addEventListener('click', (e) => { e.preventDefault(); openEngineSetup(b.setupEngine || 'claude'); });
       n.appendChild(a);
     }
     if (b.mcp) {

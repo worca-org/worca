@@ -1,0 +1,18 @@
+{
+  "key": "pastMistakes",
+  "metaVersion": 2,
+  "displayName": "Past mistakes",
+  "description": "Reads the finished runs of the project (or of the workspace) and lists what reviews and web UI tests found, which runs repaired something and where discarded tests lie. No model call; runs with worca's privileges.",
+  "domain": "coding",
+  "color": "slate",
+  "icon": "<path d=\"M4 12a8 8 0 1 0 2.6-5.9M4 4v4h4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M12 8v4l3 2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+  "order": 45,
+  "runtime": "node",
+  "file": "past-mistakes.mjs",
+  "byHand": "Look for mistakes that came back. Read the project's history for changes that fix something, and any reviews kept with the project. Write them down with the date, how serious each was, what broke and the file. When there is nothing to find, say so.",
+  "inputs": [ { "id": "task", "type": "md", "required": false } ],
+  "outputs": [ { "id": "mistakes", "type": "md", "when": "always", "filename": "past-mistakes.md" } ],
+  "params": [
+    { "id": "runs", "type": "number", "label": "How many past runs to read, newest first", "default": 100 }
+  ]
+}

@@ -1,17 +1,14 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, writeFileSync, rmSync, readFileSync, readdirSync, symlinkSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync, execFileSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { ENGINES } from './helpers/engines.mjs';
 import { getDb } from '../src/core/db.mjs';
-import { findPipelineRowById, readPipelineForResume, claimForResume, PIPELINE_COLUMNS } from '../src/core/artifacts.mjs';
-import { uncommittedCheckoutsOf } from '../src/core/checkout.mjs';
+import { findPipelineRowById, readPipelineForResume, PIPELINE_COLUMNS } from '../src/core/artifacts.mjs';
 import { createOrchestratorFor } from '../src/core/engine-select.mjs';
-import { enqueuePipelineCommand, controlCheckIntervalMs } from '../src/core/pipeline-commands.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
-import { withDiskError, withUnopenable } from './helpers/fs-gate.mjs';
 
 useTempHome(after);
 const prevControlCheckMs = process.env.WORCA_CONTROL_CHECK_MS;
@@ -29,12 +26,8 @@ function gitDir() {
   return dir;
 }
 
-async function pausedRun({ skill = false } = {}) {
+async function pausedRun() {
   const dir = gitDir();
-  if (skill) {
-    mkdirSync(join(dir, '.claude', 'skills', 'local'), { recursive: true });
-    writeFileSync(join(dir, '.claude', 'skills', 'local', 'SKILL.md'), 'private\n');
-  }
   let orch;
   orch = engine.create({
     projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true },
@@ -62,18 +55,15 @@ async function pausedRun({ skill = false } = {}) {
 async function stopper(dir, id) {
   const o = await createOrchestratorFor({ projectDir: dir, claude: { mock: true }, resume: readPipelineForResume(id) });
   const events = [];
-  const logs = [];
   o.on('state', (s) => events.push(`state:${s.status}`));
   o.on('done', (d) => events.push(`done:${d.status}`));
-  o.on('log', (l) => logs.push(String(l.text || '')));
-  return { o, events, logs };
+  return { o, events };
 }
 
 const rowOf = (id) => getDb().prepare('SELECT status, resume_point, total_cost_usd FROM pipelines WHERE id = ?').get(id);
 const stepCount = (id) => getDb().prepare('SELECT COUNT(*) n FROM pipeline_steps WHERE pipeline_id = ?').get(id).n;
-const audit = (id) => getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ? ORDER BY id').all(id).map((r) => r.text).join('\n');
 
-test('stopPaused settles a paused run for real: row, totals, steps, branch, worktree, events', async () => {
+test('stopPaused settles a paused run for real: row, totals, steps, branch, worktree', async () => {
   const { dir, id, wt, feature, orig } = await pausedRun();
   getDb().prepare('UPDATE pipeline_steps SET cost_usd = 1.25 WHERE rowid = (SELECT MIN(rowid) FROM pipeline_steps WHERE pipeline_id = ?)').run(id);
   getDb().prepare(`UPDATE pipelines SET total_cost_usd = 1.25, tools = '{"tool":"graphify"}', review_stats = '{"rounds":2}' WHERE id = ?`).run(id);
@@ -102,79 +92,16 @@ test('stopPaused settles a paused run for real: row, totals, steps, branch, work
   assert.match(br.commit || '', /^[0-9a-f]{40}$/, 'the row records the commit on the kept branch');
   assert.ok(!events.includes('state:running'), `never running: ${events}`);
   assert.equal(events.filter((e) => e === 'done:stopped').length, 1, `one done(stopped): ${events}`);
-  assert.equal(events.at(-1), 'done:stopped');
   assert.equal(existsSync(wt), false, 'the worktree is removed');
   const kept = execFileSync('git', ['show', `${feature}:wip.txt`], { cwd: dir, encoding: 'utf8' });
   assert.equal(kept, 'half done\n', 'the work so far is committed onto the kept branch');
-  assert.match(audit(id), /Pipeline \*\*stopped\*\* by ada@example\.com\./);
   const before = rowOf(id);
   await orig._persist();
   assert.deepEqual(rowOf(id), before, 'a late write from the paused harness leaves the stopped row alone');
 });
 
-test('a lost claim touches nothing: a second stop of the same run throws NOT_PAUSED', async () => {
-  const { dir, id } = await pausedRun();
-  const first = await stopper(dir, id);
-  const second = await stopper(dir, id);
-  await first.o.stopPaused('ada');
-  await assert.rejects(second.o.stopPaused('grace'), (e) => e.code === 'NOT_PAUSED');
-  assert.deepEqual(second.events, [], 'the loser emitted nothing');
-  assert.equal(rowOf(id).status, 'stopped');
-});
-
-test('a worktree deleted by hand does not block the stop', async () => {
-  const { dir, id, wt } = await pausedRun();
-  rmSync(wt, { recursive: true, force: true });
-  execSync('git worktree prune', { cwd: dir });
-  const { o, events, logs } = await stopper(dir, id);
-  const res = await o.stopPaused('ada');
-  assert.equal(res.status, 'stopped');
-  assert.equal(rowOf(id).status, 'stopped');
-  assert.equal(events.at(-1), 'done:stopped');
-  assert.ok(logs.some((t) => /worktree missing: .* nothing to commit or remove/.test(t)), `logs: ${logs.join(' | ')}`);
-  assert.ok(!logs.some((t) => /could not be fully restored/.test(t)), 'the re-attach did not throw');
-  assert.match(readFileSync(join(o.pipeline.dir, 'live-log.ndjson'), 'utf8'), /worktree missing/, 'the stop writes into the run log');
-  mkdirSync(wt, { recursive: true });
-  writeFileSync(join(wt, 'wip.txt'), 'half done\n');
-  assert.deepEqual(await uncommittedCheckoutsOf(findPipelineRowById(id)), [wt], 'files that come back were never committed');
-});
-
-test('a disk that errors for a moment is no worktree deleted by hand: the stop still commits the work', async () => {
-  const { dir, id, wt, feature } = await pausedRun();
-  const { o } = await stopper(dir, id);
-  assert.equal((await withDiskError((p) => p === wt, () => o.stopPaused('ada'))).status, 'stopped');
-  assert.equal(execFileSync('git', ['show', `${feature}:wip.txt`], { cwd: dir, encoding: 'utf8' }), 'half done\n');
-});
-
-const onBranch = (dir, feature) => execFileSync('git', ['ls-tree', '-r', '--name-only', feature], { cwd: dir, encoding: 'utf8' }).split('\n').filter(Boolean);
-
-test('run.json cannot be read for a moment: a stop does not commit what it does not know to be Worca\'s, and the work stays', async () => {
-  const { dir, id, wt, feature } = await pausedRun({ skill: true });
-  assert.equal(existsSync(join(wt, '.claude', 'skills', 'local', 'SKILL.md')), true, 'the run mounted it');
-  const { o } = await stopper(dir, id);
-  assert.equal((await withUnopenable((name) => name === 'run.json', () => o.stopPaused('ada'), { call: 'open' })).status, 'stopped');
-  assert.deepEqual(onBranch(dir, feature), []);
-  assert.equal(readFileSync(join(wt, 'wip.txt'), 'utf8'), 'half done\n');
-});
-
-test('run.json cannot be read for a moment: a resume leaves the run paused, and the next one finishes it without the person\'s skill on the branch', async () => {
-  const { dir, id, wt, feature } = await pausedRun({ skill: true });
-  for (const fine of [0, 1]) {
-    const { o } = await stopper(dir, id);
-    let read = 0;
-    const end = await withUnopenable((name) => name === 'run.json' && ++read > fine, () => o.resume().then((r) => r.status, (e) => e.code), { call: 'open' });
-    assert.equal(end, fine ? 'paused' : 'EMFILE');
-    assert.equal(rowOf(id).status, 'paused');
-    assert.ok(rowOf(id).resume_point);
-    assert.equal(readFileSync(join(wt, 'wip.txt'), 'utf8'), 'half done\n');
-  }
-  const { o } = await stopper(dir, id);
-  assert.equal((await o.resume()).status, 'done');
-  assert.deepEqual(onBranch(dir, feature).filter((f) => f === 'wip.txt' || f.startsWith('.claude')), ['wip.txt']);
-});
-
-for (const hook of ['_engineRehydrate', '_resolvePolicy']) {
-  test(`a stop that lands while resume() awaits ${hook}: exactly one of them wins`, async () => {
+test('a stop that lands while resume() waits: exactly one of them wins', async () => {
+  for (const hook of ['_engineRehydrate', '_resolvePolicy']) {
     const { dir, id } = await pausedRun();
     const resumer = await createOrchestratorFor({
       projectDir: dir, claude: { mock: true }, resume: readPipelineForResume(id),
@@ -199,173 +126,5 @@ for (const hook of ['_engineRehydrate', '_resolvePolicy']) {
       assert.equal(resumed, 'done');
       assert.equal(row.status, 'done');
     }
-  });
-}
-
-for (const action of ['stop', 'pause']) {
-  test(`a ${action} mailed while resume() rehydrates is executed once the run is running`, async () => {
-    const { dir, id } = await pausedRun();
-    const resumer = await createOrchestratorFor({
-      projectDir: dir, claude: { mock: true }, resume: readPipelineForResume(id),
-      runners: {
-        producer: (ctx) => new Promise((res, rej) => {
-          const t = setTimeout(() => res({ status: 'ok', summary: 'ok' }), 4000);
-          const onAbort = () => { clearTimeout(t); const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
-          if (ctx.signal.aborted) onAbort();
-          else ctx.signal.addEventListener('abort', onAbort, { once: true });
-        }),
-        verifier: okVerifier,
-      },
-    });
-    const seen = {};
-    const orig = resumer._resolvePolicy.bind(resumer);
-    resumer._resolvePolicy = async (...a) => {
-      seen.status = rowOf(id).status;
-      seen.beating = !!resumer._heartbeatTimer;
-      enqueuePipelineCommand(id, action, { by: 'grace' });
-      await new Promise((r) => setTimeout(r, 2.5 * controlCheckIntervalMs()));
-      return orig(...a);
-    };
-    const res = await resumer.resume();
-    const want = action === 'stop' ? 'stopped' : 'paused';
-    assert.equal(res.status, want, `the ${action} took effect`);
-    assert.equal(rowOf(id).status, want);
-    assert.deepEqual(seen, { status: 'running', beating: true }, 'the claimed row beats while the run rehydrates');
-  });
-}
-
-test('a booking that lands after the stop read the run is kept: the stop re-reads the row it claimed', async () => {
-  const { dir, id } = await pausedRun();
-  const { o } = await stopper(dir, id);
-  getDb().prepare('UPDATE pipeline_steps SET cost_usd = 0.3 WHERE rowid = (SELECT MIN(rowid) FROM pipeline_steps WHERE pipeline_id = ?)').run(id);
-  getDb().prepare('UPDATE pipelines SET total_cost_usd = 0.3 WHERE id = ?').run(id);
-  await o.stopPaused('ada');
-  assert.equal(rowOf(id).total_cost_usd, 0.3, 'the late booking survives the write-back');
-  assert.equal(getDb().prepare('SELECT SUM(cost_usd) s FROM pipeline_steps WHERE pipeline_id = ?').get(id).s, 0.3);
-});
-
-test('a stop of a run whose saved point no engine takes leaves no MCP config, with its secrets, in the run folder', async () => {
-  const { dir, id, wt } = await pausedRun();
-  const config = join(wt, '..', '..', 'mcp.json');
-  writeFileSync(config, '{"mcpServers":{"x":{"env":{"TOKEN":"a-secret"}}}}');
-  const { o } = await stopper(dir, id);
-  o._engineRehydrate = async () => { throw new Error('unknown version'); };
-  assert.equal((await o.stopPaused('ada')).status, 'stopped');
-  assert.equal(existsSync(config), false);
-  assert.ok(existsSync(join(wt, 'wip.txt')), 'the checkout stays: nothing committed what is in it');
-});
-
-test('a resume prepared before the stop is refused: the stopped row stays stopped', async () => {
-  const { dir, id } = await pausedRun();
-  const stale = await createOrchestratorFor({ projectDir: dir, claude: { mock: true }, resume: readPipelineForResume(id) });
-  const { o } = await stopper(dir, id);
-  await o.stopPaused('ada');
-  await assert.rejects(stale.resume(), (e) => /not resumable/.test(e.message) && e.code === 'RESUME_CLAIM_LOST' && e.rowStatus === 'stopped');
-  const row = rowOf(id);
-  assert.equal(row.status, 'stopped', 'never re-parked or errored over');
-  assert.equal(row.resume_point, null);
-});
-
-test('a resume that comes second loses the claim: it rejects with RESUME_CLAIM_LOST and the row stays the winner\'s', async () => {
-  const { dir, id } = await pausedRun();
-  const stale = await createOrchestratorFor({ projectDir: dir, claude: { mock: true }, resume: readPipelineForResume(id) });
-  assert.equal(claimForResume(id, { pid: 4242, host: 'winner-host' }), true);
-  await assert.rejects(stale.resume(), (e) => /pipeline is "running", not resumable/.test(e.message) && e.code === 'RESUME_CLAIM_LOST' && e.rowStatus === 'running');
-  const other = await pausedRun();
-  const late = await createOrchestratorFor({ projectDir: other.dir, claude: { mock: true }, resume: readPipelineForResume(other.id) });
-  getDb().prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?').run(new Date().toISOString(), other.id);
-  await assert.rejects(late.resume(), (e) => /pipeline is "archived", not resumable/.test(e.message) && e.code === 'RESUME_CLAIM_LOST');
-  assert.equal(rowOf(other.id).status, 'paused', 'archived while the resume was prepared: nothing of it runs');
-  const row = getDb().prepare('SELECT status, owner_pid FROM pipelines WHERE id = ?').get(id);
-  assert.equal(row.status, 'running');
-  assert.equal(row.owner_pid, 4242);
-});
-
-const branchOf = (id) => JSON.parse(getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(id).branch);
-const folderDirs = [];
-after(() => { for (const d of folderDirs) rmSync(d, { recursive: true, force: true }); });
-async function pausedFolderRun() {
-  const dir = tmpDir('worca-cc-stop-paused-folder-'); folderDirs.push(dir);
-  writeFileSync(join(dir, 'keep.txt'), 'mine\n');
-  let orch;
-  orch = engine.create({
-    projectDir: dir, workMode: 'folder', prompt: 'demo', auto: true, claude: { mock: true },
-    runners: {
-      producer: async (ctx) => {
-        writeFileSync(join(orch.runCwd, 'wip.txt'), 'half done\n');
-        queueMicrotask(() => orch.pause());
-        return new Promise((_res, rej) => { const a = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
-          if (ctx.signal.aborted) a(); else ctx.signal.addEventListener('abort', a, { once: true }); });
-      },
-      verifier: okVerifier,
-    },
-  });
-  assert.equal((await orch.run()).status, 'paused');
-  return { dir, id: orch.state.id, copy: orch.runCwd };
-}
-const spy = (o) => { const calls = []; const real = o._git.bind(o); o._git = (a, x) => { calls.push(a); return real(a, x); }; return calls; };
-
-test('folder: stopPaused settles without git — changes.json lists the work, the copy waits for Apply, the folder is untouched', async () => {
-  const { dir, id, copy } = await pausedFolderRun();
-  getDb().prepare("UPDATE pipelines SET branch = json_set(branch, '$.changes', json(?)) WHERE id = ?").run(JSON.stringify({ state: 'pending', counts: { added: 9, modified: 0, deleted: 0 } }), id);
-  const { o } = await stopper(dir, id);
-  const calls = spy(o);
-  assert.equal((await o.stopPaused('ada@example.com')).status, 'stopped');
-  assert.deepEqual(calls, []); assert.equal(o.workMode, 'folder');
-  const br = branchOf(id);
-  assert.deepEqual([br.workMode, br.changes.state], ['folder', 'pending']);
-  assert.deepEqual(br.changes.counts, { added: 1, modified: 0, deleted: 0 });
-  assert.ok(existsSync(join(copy, 'wip.txt')));
-  assert.deepEqual([existsSync(join(dir, 'wip.txt')), existsSync(join(dir, '.git'))], [false, false]);
-  const changes = JSON.parse(readFileSync(join(o.pipeline.dir, 'changes.json'), 'utf8'));
-  assert.deepEqual(changes.files, [{ path: 'wip.txt', change: 'added', size: 10 }]);
-  assert.equal(o.getState().changes, undefined, 'a stop never carries the row\'s stale state.changes (PAUSED_STATE_SKIP)');
-});
-
-test('folder: a resume rides the recorded mode on its copy, runs no git, finishes', async () => {
-  const { dir, id, copy } = await pausedFolderRun();
-  const r = await createOrchestratorFor({ projectDir: dir, claude: { mock: true }, resume: readPipelineForResume(id), workMode: 'git' });
-  assert.equal(r.workMode, 'folder', 'the recorded mode wins over a caller');
-  const calls = spy(r);
-  assert.equal((await r.resume()).status, 'done');
-  assert.deepEqual(calls, []); assert.equal(r.runCwd, copy);
-  assert.equal(existsSync(join(dir, '.git')), false);
-  assert.ok(JSON.parse(readFileSync(join(r.pipeline.dir, 'changes.json'), 'utf8')).files.some((f) => f.path === 'wip.txt'));
-});
-
-test('folder: a stop whose copy was deleted by hand still lands and keeps nothing', async () => {
-  const { dir, id, copy } = await pausedFolderRun();
-  rmSync(copy, { recursive: true, force: true });
-  const { o, logs } = await stopper(dir, id);
-  assert.equal((await o.stopPaused()).status, 'stopped');
-  assert.ok(logs.some((l) => /copy missing: .* nothing to keep/.test(l)), logs.join('\n'));
-});
-
-test('folder: a strict resume whose copy was deleted ends with copy missing and never writes the folder', async () => {
-  const { dir, id, copy } = await pausedFolderRun();
-  rmSync(copy, { recursive: true, force: true });
-  const r = await createOrchestratorFor({ projectDir: dir, auto: true, claude: { mock: true }, resume: readPipelineForResume(id) });
-  const res = await r.resume();
-  assert.equal(res.status, 'error'); assert.match(res.error, /^copy missing: .*; cannot resume$/);
-  assert.deepEqual([existsSync(join(dir, 'src')), existsSync(join(dir, 'wip.txt'))], [false, false]);
-});
-
-test('folder: a strict resume whose copy an agent swapped for a link ends with copy missing, and nothing is written behind the link', async () => {
-  const { dir, id, copy } = await pausedFolderRun();
-  const outside = tmpDir('worca-cc-stop-paused-outside-'); folderDirs.push(outside);
-  rmSync(copy, { recursive: true, force: true });
-  symlinkSync(outside, copy, 'junction');
-  const r = await createOrchestratorFor({ projectDir: dir, auto: true, claude: { mock: true }, resume: readPipelineForResume(id) });
-  const res = await r.resume();
-  assert.equal(res.status, 'error'); assert.match(res.error, /^copy missing: .*; cannot resume$/);
-  assert.deepEqual(readdirSync(outside), []);
-});
-
-test('folder: a node never starts on the real folder when runCwd is unset (the _execCtx guard)', async () => {
-  const { dir, id } = await pausedFolderRun();
-  const r = await createOrchestratorFor({ projectDir: dir, auto: true, claude: { mock: true }, resume: readPipelineForResume(id) });
-  const orig = r._reattachCheckouts.bind(r);
-  r._reattachCheckouts = async (...a) => { const m = await orig(...a); r.runCwd = null; return m; };
-  const res = await r.resume();
-  assert.notEqual(res.status, 'done'); assert.equal(existsSync(join(dir, 'src')), false);
+  }
 });

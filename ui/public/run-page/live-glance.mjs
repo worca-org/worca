@@ -76,7 +76,7 @@ export function askHeading(r, pq) {
   const who = pq.nodeId ? nodeLabel(r.stepper, pq.nodeId) : '';
   if (ownHead(pq)) {
     const k = askKindOf(pq);
-    return k === 'gate' ? gateTitle(who) : k === 'recovery' ? recoveryTitle(who) : AGREEMENT_TITLE;
+    return k === 'gate' ? gateTitle(who) : k === 'recovery' ? recoveryTitle(who, pq.recovery) : AGREEMENT_TITLE;
   }
   const n = Array.isArray(pq.questions) ? pq.questions.length : (Array.isArray(pq.issues) ? pq.issues.length : 1);
   switch (pq.kind) {

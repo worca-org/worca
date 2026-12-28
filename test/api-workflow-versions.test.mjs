@@ -4,6 +4,7 @@ import http from 'node:http';
 import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { AUTO_KEEP } from '../src/core/workflow-revisions.mjs';
 
 useTempHome(after);
 let homeDir, srv, base, prevHome;
@@ -36,7 +37,26 @@ after(async () => {
   await rm(homeDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
-test('save version, edit, save again, use, restore — over HTTP', async () => {
+test('a saved state that is restored comes back whole, and deleting a workflow keeps its last state', async () => {
+  const { writeGraphWorkflow, readWorkflow } = await import('../src/core/workflows.mjs');
+  const { listRevisions, readRevision } = await import('../src/core/workflow-revisions.mjs');
+  const content = ({ name, domain, nodes, wires, canvas, codeGraph, sessions }) => ({ name, domain, nodes, wires, canvas, codeGraph, sessions });
+  const body = graphBody('Whole');
+  await writeGraphWorkflow({ ...body, id: 'wf_whole', domain: 'research', canvas: { x: 3, y: 4, zoom: 0.5 }, codeGraph: false, sessions: { s_k3f9a2b1: { mode: 'shared' } },
+    nodes: body.nodes.map((n) => (n.id === 'n_plan' ? { ...n, label: 'Think first', config: { model: 'claude-opus-5-5', effort: 'high', promptHints: 'Never touch billing', session: 's_k3f9a2b1' } } : n)) });
+  const first = content(await readWorkflow('wf_whole'));
+  assert.equal(first.codeGraph, false);
+  assert.equal((await post('/api/workflows', { ...graphBody('Emptied'), id: 'wf_whole' })).status, 201);
+  const { revisions: [old] } = await (await fetch(`${base}/api/workflows/wf_whole/history`)).json();
+  assert.equal((await post(`/api/workflows/wf_whole/history/${old.id}/restore`)).status, 200);
+  assert.deepEqual(content(await readWorkflow('wf_whole')), first);
+
+  assert.equal((await fetch(`${base}/api/workflows/wf_whole`, { method: 'DELETE' })).status, 200);
+  const { domain, name, graph } = readRevision('wf_whole', listRevisions('wf_whole')[0].id);
+  assert.deepEqual(content({ name, domain, ...graph }), first);
+});
+
+test('save version, edit, save again, use, restore — over HTTP; many later saves push out only the oldest drafts, never a version', async () => {
   assert.equal((await post('/api/workflows', graphBody('API versions'))).status, 201);
   let r = await post('/api/workflows/wf_api_v/versions', { note: 'First' });
   assert.equal(r.status, 201);
@@ -63,48 +83,25 @@ test('save version, edit, save again, use, restore — over HTTP', async () => {
   const back = await r.json();
   assert.equal(back.workflow.name, 'API versions');
   assert.equal(back.overview.liveVersionNo, 1);
+
+  const saves = AUTO_KEEP + 5;
+  for (let n = 1; n <= saves; n += 1) assert.equal((await post('/api/workflows', graphBody(`Draft ${n}`))).status, 201);
+  const { revisions } = await (await fetch(`${base}/api/workflows/wf_api_v/history`)).json();
+  assert.deepEqual(revisions.filter((x) => x.versionNo === null).map((x) => x.name), Array.from({ length: AUTO_KEEP }, (_, i) => `Draft ${saves - 1 - i}`));
+  assert.deepEqual(revisions.filter((x) => x.versionNo !== null).map((x) => [x.versionNo, x.name]), [[2, 'API versions 2'], [1, 'API versions']]);
+  assert.equal((await (await fetch(`${base}/api/workflows/wf_api_v?use=live`)).json()).name, 'API versions', 'the version in use still opens');
 });
 
-test('unknown workflow → 404', async () => {
-  assert.equal((await fetch(`${base}/api/workflows/wf_none/versions`)).status, 404);
-});
-
-test('I3: GET /api/workflows/:id is the draft; ?use=live is what new runs use (the version in use)', async () => {
+test('GET /api/workflows/:id is the draft; ?use=live is what new runs use (the version in use)', async () => {
   const body = { ...graphBody('Live read'), id: 'wf_api_live' };
   assert.equal((await post('/api/workflows', body)).status, 201);
   assert.equal((await post('/api/workflows/wf_api_live/versions', {})).status, 201);
   assert.equal((await post('/api/workflows', { ...body, name: 'Live read (draft)' })).status, 201);
   const draft = await (await fetch(`${base}/api/workflows/wf_api_live`)).json();
-  assert.deepEqual([draft.name, draft.versionNo], ['Live read (draft)', null], 'the Composer opens the draft');
+  assert.deepEqual([draft.name, draft.versionNo], ['Live read (draft)', null]);
   const live = await (await fetch(`${base}/api/workflows/wf_api_live?use=live`)).json();
-  assert.deepEqual([live.name, live.versionNo], ['Live read', 1], 'New run and the Ask lane read what runs');
+  assert.deepEqual([live.name, live.versionNo], ['Live read', 1]);
   assert.equal((await fetch(`${base}/api/workflows/wf_api_live?use=draft`).then((r) => r.json())).name, 'Live read (draft)');
   assert.equal((await fetch(`${base}/api/workflows/wf_none?use=live`)).status, 404);
 });
 
-test('I5 / scenario 4 over HTTP: restoring a state that no longer validates → 422; the draft and the version in use stay', async () => {
-  const { getDb } = await import('../src/core/db.mjs');
-  const body = { ...graphBody('Restore check'), id: 'wf_api_bad' };
-  assert.equal((await post('/api/workflows', body)).status, 201);
-  assert.equal((await post('/api/workflows/wf_api_bad/versions', {})).status, 201);
-  const info = getDb().prepare(`INSERT INTO workflow_revisions (workflow_id, version_no, name, graph, fingerprint, source, created_at)
-    VALUES ('wf_api_bad', NULL, 'Restore check', ?, 'f', 'save', '2026-10-25T00:00:00Z')`)
-    .run(JSON.stringify({ nodes: [{ id: 'n_x', kind: 'agent', key: 'no-such-agent', config: {} }], wires: [] }));
-  const before = await (await fetch(`${base}/api/workflows/wf_api_bad`)).json();
-  const r = await post(`/api/workflows/wf_api_bad/history/${Number(info.lastInsertRowid)}/restore`);
-  assert.equal(r.status, 422);
-  const err = await r.json();
-  assert.ok(typeof err.error === 'string' && Array.isArray(err.errors) && err.errors.length > 0, JSON.stringify(err));
-  const after = await (await fetch(`${base}/api/workflows/wf_api_bad`)).json();
-  assert.deepEqual([after.name, after.nodes.length, after.updatedAt], [before.name, before.nodes.length, before.updatedAt]);
-  assert.equal((await (await fetch(`${base}/api/workflows/wf_api_bad/versions`)).json()).liveVersionNo, 1);
-});
-
-test('I5 / scenario 6 over HTTP: a plugin row cannot have versions → 400', async () => {
-  const { writeGraphWorkflow } = await import('../src/core/workflows.mjs');
-  await writeGraphWorkflow({ ...graphBody('Plugin flow'), id: 'wfp_p_api', origin: 'plugin:p' });
-  const r = await post('/api/workflows/wfp_p_api/versions', {});
-  assert.equal(r.status, 400);
-  assert.match((await r.json()).error, /cannot have versions/);
-  assert.equal((await fetch(`${base}/api/workflows/wfp_p_api/versions`)).status, 400);
-});

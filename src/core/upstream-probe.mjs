@@ -3,16 +3,20 @@ import { copilotApiHost } from './bridge/providers/copilot.mjs';
 import { providerConfig } from './settings.mjs';
 import { resolveModelEnv } from './config.mjs';
 import { brokerEnabled, slotOfBaseUrl, cachedBrokerInfo } from './broker-client.mjs';
+import { readUserSignIn } from './engines/claude-sign-in.mjs';
 
 export const ANTHROPIC_API = 'https://api.anthropic.com';
 export const PROBE_TIMEOUT_MS = 5_000;
 const UNREACHABLE_STATUS = new Set([502, 503, 504]);
 const PROVIDER_MODE_KEYS = ['CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'];
 const DEFAULT_BASE = { openai: 'https://api.openai.com/v1', anthropic: ANTHROPIC_API };
-const DEFAULT_DEPS = { findBridgedEntry, resolveModelEnv, providerConfig, copilotApiHost, brokerEnabled, slotOfBaseUrl, cachedBrokerInfo };
+const DEFAULT_DEPS = { findBridgedEntry, resolveModelEnv, providerConfig, copilotApiHost, brokerEnabled, slotOfBaseUrl, cachedBrokerInfo, userEnv: () => readUserSignIn().env };
 
 const isOn = (v) => typeof v === 'string' && v !== '' && !/^(0|false)$/i.test(v.trim());
 const originOf = (url) => { try { return new URL(url).origin; } catch { return null; } };
+export function isDefaultAnthropicBase(url) {
+  try { return new URL(String(url).trim()).origin === ANTHROPIC_API; } catch { return false; }
+}
 const target = (url, via) => { const origin = originOf(url); return origin && origin !== 'null' ? { origin, via } : null; };
 
 function brokerUpstream(deps, { id = null, protocol = null } = {}) {
@@ -20,6 +24,8 @@ function brokerUpstream(deps, { id = null, protocol = null } = {}) {
   const s = (id && slots.find((x) => x.id === id)) || (protocol && slots.find((x) => x.protocol === protocol));
   return s && typeof s.upstream === 'string' ? s.upstream : null;
 }
+
+const settingsFileName = (env) => (String(env?.CLAUDE_CONFIG_DIR ?? '').trim() ? 'settings.json in CLAUDE_CONFIG_DIR' : '~/.claude/settings.json');
 
 export function probeTargetForModel(modelId, { env = process.env, deps = DEFAULT_DEPS } = {}) {
   try {
@@ -43,8 +49,14 @@ export function probeTargetForModel(modelId, { env = process.env, deps = DEFAULT
       return target(base, 'env');
     }
     if (deps.brokerEnabled(env)) return target(brokerUpstream(deps, { protocol: 'anthropic' }) || ANTHROPIC_API, 'broker');
-    if (PROVIDER_MODE_KEYS.some((k) => isOn(env[k]))) return null;
-    if (env.ANTHROPIC_BASE_URL) return target(env.ANTHROPIC_BASE_URL, 'ambient');
+    const fileEnv = (typeof deps.userEnv === 'function' ? deps.userEnv() : null) || {};
+    if (PROVIDER_MODE_KEYS.some((k) => isOn(env[k]) || isOn(fileEnv[k]))) return null;
+    const fromFile = typeof fileEnv.ANTHROPIC_BASE_URL === 'string' && fileEnv.ANTHROPIC_BASE_URL.trim() ? fileEnv.ANTHROPIC_BASE_URL : null;
+    const ambient = fromFile || env.ANTHROPIC_BASE_URL;
+    if (ambient && !isDefaultAnthropicBase(ambient)) {
+      const t = target(ambient, 'ambient');
+      return t && { ...t, variable: 'ANTHROPIC_BASE_URL', ...(fromFile ? { file: settingsFileName(env) } : {}) };
+    }
     return { origin: ANTHROPIC_API, via: 'default' };
   } catch {
     return null;

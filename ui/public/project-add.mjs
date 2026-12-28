@@ -1,3 +1,5 @@
+import { folderNote } from '../../src/shared/cli-finding.mjs';
+
 export const PROBE_DEBOUNCE_MS = 150;
 
 export function defaultAddMode({ asked = null, path = '', git = true } = {}) {
@@ -21,7 +23,7 @@ function rootAction(probe) {
 }
 const withAction = (m, a) => (a ? { ...m, action: a } : m);
 
-export function detectModel(probe, { git = true } = {}) {
+function baseModel(probe, { git = true } = {}) {
   if (!probe || typeof probe !== 'object' || typeof probe.exists !== 'boolean') return { chips: [], refused: false, useGit: false };
   if (!probe.exists) return { chips: [{ text: 'Not found', tone: 'warn' }], refused: true, useGit: false };
   if (!probe.isDir) return { chips: [{ text: 'Not a folder', tone: 'warn' }], refused: true, useGit: false };
@@ -39,4 +41,11 @@ export function detectModel(probe, { git = true } = {}) {
   const files = filesLabel(probe.files, probe.filesCapped);
   if (files) chips.push({ text: files, tone: 'files' });
   return { chips, refused: false, useGit: !!git };
+}
+
+export function detectModel(probe, opts) {
+  const model = baseModel(probe, opts);
+  if (model.refused || !probe?.otherSide) return model;
+  const note = [model.note, folderNote(probe.otherSide)].filter(Boolean).join(' ');
+  return note ? { ...model, note } : model;
 }

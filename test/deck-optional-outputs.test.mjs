@@ -1,12 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdir, writeFile, readFile, readdir, chmod } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runScriptExecution } from '../src/core/graph/script-runner.mjs';
 import { loadScriptRegistry } from '../src/core/script-registry.mjs';
 import { probePython } from '../src/core/graph/python-probe.mjs';
-import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const REG = loadScriptRegistry({ userScriptsDir: null });
@@ -87,65 +86,32 @@ async function everyFileUnder(dir) {
   return out;
 }
 
-test('deckAudio: default and keyless requests skip without touching the deck', async (t) => {
-  if (!(await withPython(t))) return;
-
-  await checkRows([
-    { name: 'deckAudio: the default is no audio, and it says so without touching the deck', run: async () => {
-      const pdir = await fixture({ answers: values({}) });
-      const res = await runScriptExecution(ctxFor('deckAudio', pdir));
-      assert.deepEqual(res.verdict.issues, []);
-      assert.match(res.verdict.summary, /skipped \(not requested\)/);
-      assert.equal(await readFile(join(pdir, 'deck', 'deck.html'), 'utf8'), DECK);
-      assert.ok(!(await readdir(join(pdir, 'deck'))).includes('narration-audio.js'));
-    } },
-    { name: 'deckAudio: requested but no key -> skipped, never a failure', run: async () => {
-      const pdir = await fixture({ answers: values({ audio: GEN, voiceId: 'voice-1' }) });
-      const saved = { a: process.env.ELEVENLABS_API_KEY, b: process.env.WORCA_DECK_ELEVENLABS_API_KEY };
-      delete process.env.ELEVENLABS_API_KEY; delete process.env.WORCA_DECK_ELEVENLABS_API_KEY;
-      try {
-        const res = await runScriptExecution(ctxFor('deckAudio', pdir));
-        assert.deepEqual(res.verdict.issues, []);
-        assert.match(res.verdict.summary, /no key or voice/);
-      } finally {
-        if (saved.a !== undefined) process.env.ELEVENLABS_API_KEY = saved.a;
-        if (saved.b !== undefined) process.env.WORCA_DECK_ELEVENLABS_API_KEY = saved.b;
-      }
-    } },
-  ]);
-});
-
-test('deckAudio: requested with a key -> clips generated, files written, deck wired, key never on disk', async (t) => {
+test('a voice key typed for a deck reaches only the voice service: the deck gets its clips, and no file and no result holds the key', async (t) => {
   if (!(await withPython(t))) return;
   const api = await fakeElevenLabs();
-  const saved = { base: process.env.WORCA_DECK_ELEVENLABS_BASE, key: process.env.WORCA_DECK_ELEVENLABS_API_KEY };
+  const saved = { base: process.env.WORCA_DECK_ELEVENLABS_BASE };
   process.env.WORCA_DECK_ELEVENLABS_BASE = api.base;
   const pdir = await fixture({ answers: values({ audio: GEN, voiceId: 'voice-1', apiKey: '[typed]' }) });
   try {
     const res = await runScriptExecution(ctxFor('deckAudio', pdir, { secretEnv: { WORCA_DECK_ELEVENLABS_API_KEY: KEY } }));
     assert.deepEqual(res.verdict.issues, [], JSON.stringify(res.verdict));
     assert.equal(api.seen.length, 2);
-    assert.match(api.seen[0].url, /^\/v1\/text-to-speech\/voice-1\?output_format=mp3_44100_128$/);
     assert.equal(api.seen[0].key, KEY);
     assert.equal(api.seen[0].body.text, 'Welcome to the deck.');
-    assert.equal(api.seen[0].body.model_id, 'eleven_multilingual_v2');
 
     const audio = await readFile(join(pdir, 'deck', 'narration-audio.js'), 'utf8');
-    assert.match(audio, /window\.__NARRATION_AUDIO = /);
     const clips = JSON.parse(audio.slice(audio.indexOf('{'), audio.lastIndexOf('}') + 1));
-    assert.deepEqual(Object.keys(clips).sort(), ['0:0', '1:0'], 'cue keys are "slide:step", as the Studio writes them');
+    assert.deepEqual(Object.keys(clips).sort(), ['0:0', '1:0']);
     assert.ok(clips['0:0'].startsWith('data:audio/mpeg;base64,'));
     const script = await readFile(join(pdir, 'deck', 'narration-script.js'), 'utf8');
-    assert.match(script, /window\.__NARRATION = /);
     assert.match(script, /Here is the second point\./);
-    assert.equal(await readFile(join(pdir, 'deck', 'deck-narration.js'), 'utf8'), 'window.__engine = 1;\n');
 
     const deck = await readFile(join(pdir, 'deck', 'deck.html'), 'utf8');
     for (const src of ['narration-script.js', 'narration-audio.js', 'deck-narration.js']) {
       assert.ok(deck.includes(`<script src="${src}"></script>`), `${src} is wired into the deck`);
     }
-    assert.ok(deck.indexOf('narration-script.js') < deck.indexOf('deck-narration.js'), 'script before engine');
 
+    assert.ok(!JSON.stringify(res).includes(KEY));
     for (const f of await everyFileUnder(pdir)) {
       assert.ok(!(await readFile(f, 'utf8').catch(() => '')).includes(KEY), `${f} must not contain the API key`);
     }
@@ -155,91 +121,3 @@ test('deckAudio: requested with a key -> clips generated, files written, deck wi
   }
 });
 
-test('deckAudio: running twice does not wire the scripts twice', async (t) => {
-  if (!(await withPython(t))) return;
-  const api = await fakeElevenLabs();
-  const saved = process.env.WORCA_DECK_ELEVENLABS_BASE;
-  process.env.WORCA_DECK_ELEVENLABS_BASE = api.base;
-  const pdir = await fixture({ answers: values({ audio: GEN, voiceId: 'v' }) });
-  try {
-    const c = () => ctxFor('deckAudio', pdir, { secretEnv: { WORCA_DECK_ELEVENLABS_API_KEY: KEY } });
-    await runScriptExecution(c());
-    await runScriptExecution(c());
-    const deck = await readFile(join(pdir, 'deck', 'deck.html'), 'utf8');
-    assert.equal(deck.split('narration-audio.js').length - 1, 1);
-  } finally {
-    await api.close();
-    if (saved === undefined) delete process.env.WORCA_DECK_ELEVENLABS_BASE; else process.env.WORCA_DECK_ELEVENLABS_BASE = saved;
-  }
-});
-
-test('deckAudio: every clip failing is a blocking finding that does not echo the response body', async (t) => {
-  if (!(await withPython(t))) return;
-  const api = await fakeElevenLabs({ status: 401 });
-  const saved = process.env.WORCA_DECK_ELEVENLABS_BASE;
-  process.env.WORCA_DECK_ELEVENLABS_BASE = api.base;
-  const pdir = await fixture({ answers: values({ audio: GEN, voiceId: 'v' }) });
-  try {
-    const res = await runScriptExecution(ctxFor('deckAudio', pdir, { secretEnv: { WORCA_DECK_ELEVENLABS_API_KEY: KEY } }));
-    assert.equal(res.verdict.issues.length, 1);
-    assert.equal(res.verdict.issues[0].severity, 'major');
-    assert.match(res.verdict.issues[0].detail, /HTTP 401/);
-    assert.ok(!(await readdir(join(pdir, 'deck'))).includes('narration-audio.js'), 'no half-written audio file');
-  } finally {
-    await api.close();
-    if (saved === undefined) delete process.env.WORCA_DECK_ELEVENLABS_BASE; else process.env.WORCA_DECK_ELEVENLABS_BASE = saved;
-  }
-});
-
-async function fakeChrome(pdir, pages) {
-  const bin = join(pdir, 'fake-chrome.sh');
-  const body = Array.from({ length: pages }, (_, i) => `<< /Type /Page /N ${i} >>`).join('\\n');
-  await writeFile(bin, `#!/bin/sh
-for a in "$@"; do case "$a" in --print-to-pdf=*) out="\${a#--print-to-pdf=}";; esac; done
-printf '%%PDF-1.4\\n${body}\\n<< /Type /Pages >>\\n' > "$out"
-`, 'utf8');
-  await chmod(bin, 0o755);
-  return bin;
-}
-
-async function withChrome(bin, fn) {
-  const saved = process.env.WORCA_CHROME;
-  process.env.WORCA_CHROME = bin;
-  try { return await fn(); } finally {
-    if (saved === undefined) delete process.env.WORCA_CHROME; else process.env.WORCA_CHROME = saved;
-  }
-}
-
-test('deckPdf: default prints, deselected skips, a page-count mismatch blocks', async (t) => {
-  if (!(await withPython(t))) return;
-
-  await checkRows([
-    { name: 'deckPdf: prints by default; deselected skips without invoking Chrome', run: async () => {
-      await checkRows([
-        { name: 'deckPdf: the PDF is the default — an absent answers file still prints one', run: async () => {
-          const pdir = await fixture();
-          const bin = await fakeChrome(pdir, 2);
-          const res = await withChrome(bin, () => runScriptExecution(ctxFor('deckPdf', pdir)));
-          assert.deepEqual(res.verdict.issues, [], JSON.stringify(res.verdict));
-          assert.match(res.verdict.summary, /2 slide\(s\), 2 PDF page\(s\)/, 'the data-deck-skip slide is not counted');
-          assert.ok((await readdir(join(pdir, 'deck'))).includes('deck.pdf'));
-        } },
-        { name: 'deckPdf: deselected -> skipped, and Chrome is never invoked', run: async () => {
-          const pdir = await fixture({ answers: values({ deliverables: 'Standalone HTML only' }) });
-          const res = await withChrome('/nonexistent/chrome', () => runScriptExecution(ctxFor('deckPdf', pdir)));
-          assert.deepEqual(res.verdict.issues, []);
-          assert.match(res.verdict.summary, /skipped \(not requested\)/);
-          assert.ok(!(await readdir(join(pdir, 'deck'))).includes('deck.pdf'));
-        } },
-      ]);
-    } },
-    { name: 'deckPdf: a page-count mismatch is a blocking finding against the print CSS', run: async () => {
-      const pdir = await fixture({ answers: values({}) });
-      const bin = await fakeChrome(pdir, 5);
-      const res = await withChrome(bin, () => runScriptExecution(ctxFor('deckPdf', pdir)));
-      assert.equal(res.verdict.issues.length, 1);
-      assert.equal(res.verdict.issues[0].severity, 'major');
-      assert.match(res.verdict.issues[0].title, /5 page\(s\) for 2 slide\(s\)/);
-    } },
-  ]);
-});

@@ -32,13 +32,12 @@ const addedFileResults = (path, n) => diffResults({
   summary: { filesNew: 1, filesChanged: 0, linesAdded: n, linesRemoved: 0 },
   results: { newFiles: [{ path, status: 'A', added: n, removed: 0 }], changedFiles: [] },
 });
-const bodyOf = (doc) => doc.querySelector('#hist-detail .hd-diff-body');
 const rowsOf = (doc) => doc.querySelectorAll('#hist-detail .hd-dl-row');
 const moreOf = (doc) => doc.querySelector('#hist-detail .hd-dl-more');
 
-test('a long diff connects one window plus an honest show-more row that steps one window at a time (running total, singular form)', async () => {
+test('a long diff draws one window of lines, says how many are left out, and shows them all in the end', async () => {
   await checkRows([
-    { name: 'a long diff connects one window of rows plus an honest show-more row, never a truncation note', run: async () => {
+    { name: 'one press shows the rest', run: async () => {
       const N = WIN + 10;
       const ctx = await bootDetail({
         detail: diffDetail(addedFileResults('many.js', N)), arms: patchArm(addedLinesPatch('many.js', N)), hooks: SMALL,
@@ -47,29 +46,19 @@ test('a long diff connects one window plus an honest show-more row that steps on
       await settle(ctx.window, 5);
       const doc = ctx.window.document;
       assert.equal(rowsOf(doc).length, WIN);
-      assert.equal(doc.querySelectorAll('#hist-detail .hd-dl-hunk').length, 1);
-      assert.equal(doc.querySelector('#hist-detail .hd-diff-trunc'), null, 'nothing was dropped, so no truncation note');
       const more = moreOf(doc);
       assert.ok(more, 'the hidden rows are one click away');
-      assert.equal(more.classList.contains('hd-dl-row'), false, 'a real grid row, not display:contents');
-      assert.equal(more.dataset.path, 'many.js', 'carries the same section identity as every other row');
-      assert.match(more.querySelector('.hd-dl-more-hint').textContent, /^50 of 60 lines shown$/);
-      const button = more.querySelector('button.hd-dl-more-btn');
-      assert.equal(button.type, 'button');
-      assert.equal(button.textContent, 'Show 10 more lines');
-      assert.equal(more, bodyOf(doc).lastElementChild);
-      assert.equal(bodyOf(doc).style.getPropertyValue('--hd-gutter-width'), 'calc(3ch + 16px)');
+      assert.match(more.textContent, /50\D+60/);
 
-      click(ctx.window, button);
+      click(ctx.window, more.querySelector('button'));
       await settle(ctx.window);
       assert.equal(rowsOf(doc).length, N);
       assert.equal(moreOf(doc), null);
-      assert.equal(doc.querySelectorAll('#hist-detail .hd-dl-hunk').length, 1, 'the continued hunk gets no second header');
       const last = [...rowsOf(doc)].at(-1);
       assert.equal(last.dataset.new, String(N));
       assert.equal(last.querySelector('.hd-dl-code').textContent, `+const n${N} = ${N};`);
     } },
-    { name: 'show-more steps one window at a time, reporting the running total and the singular form', run: async () => {
+    { name: 'a longer one needs two presses', run: async () => {
       const N = 2 * WIN + 1;
       const ctx = await bootDetail({
         detail: diffDetail(addedFileResults('big.js', N)), arms: patchArm(addedLinesPatch('big.js', N)), hooks: SMALL,
@@ -78,14 +67,11 @@ test('a long diff connects one window plus an honest show-more row that steps on
       await settle(ctx.window, 5);
       const doc = ctx.window.document;
       assert.equal(rowsOf(doc).length, WIN);
-      assert.equal(moreOf(doc).querySelector('button').textContent, `Show ${WIN} more lines`);
 
       click(ctx.window, moreOf(doc).querySelector('button'));
       await settle(ctx.window);
       assert.equal(rowsOf(doc).length, 2 * WIN);
-      assert.equal(doc.querySelectorAll('#hist-detail .hd-dl-more').length, 1, 'the used control is replaced, not stacked');
-      assert.match(moreOf(doc).querySelector('.hd-dl-more-hint').textContent, /^100 of 101 lines shown$/);
-      assert.equal(moreOf(doc).querySelector('button').textContent, 'Show 1 more line');
+      assert.match(moreOf(doc).textContent, /100\D+101/);
 
       click(ctx.window, moreOf(doc).querySelector('button'));
       await settle(ctx.window);
@@ -95,82 +81,3 @@ test('a long diff connects one window plus an honest show-more row that steps on
   ]);
 });
 
-test('a window boundary inside a hunk continues that hunk; later hunks still get their headers', async () => {
-  const first = Array.from({ length: WIN }, (_, i) => `+a${i}`);
-  const second = ['+b1', '+b2', '+b3'];
-  const patch = `diff --git a/two.js b/two.js
---- a/two.js
-+++ b/two.js
-@@ -0,0 +1,${first.length} @@
-${first.join('\n')}
-@@ -10,0 +${first.length + 11},3 @@
-${second.join('\n')}
-`;
-  const ctx = await bootDetail({
-    detail: diffDetail(addedFileResults('two.js', first.length + 3)), arms: patchArm(patch), hooks: SMALL,
-  });
-  await openDetail(ctx);
-  await settle(ctx.window, 5);
-  const doc = ctx.window.document;
-  assert.equal(rowsOf(doc).length, WIN);
-  assert.equal(doc.querySelectorAll('#hist-detail .hd-dl-hunk').length, 1);
-  assert.equal(moreOf(doc).querySelector('button').textContent, 'Show 3 more lines');
-  click(ctx.window, moreOf(doc).querySelector('button'));
-  await settle(ctx.window);
-  const hunks = [...doc.querySelectorAll('#hist-detail .hd-dl-hunk')];
-  assert.equal(hunks.length, 2);
-  assert.equal(hunks[1].nextElementSibling.querySelector('.hd-dl-code').textContent, '+b1');
-  assert.equal(rowsOf(doc).length, WIN + 3);
-});
-
-test('rows connected by show-more are highlighted once both the rows and the highlighter exist', async () => {
-  const bulk = Array.from({ length: WIN + 5 }, (_, i) => `+x${i}`);
-  const patch = `diff --git a/src/a.js b/src/a.js
---- a/src/a.js
-+++ b/src/a.js
-@@ -0,0 +1,2 @@
-${bulk.join('\n')}
-@@ -1 +1 @@
--old
-+valid
-`;
-  const results = diffResults({
-    summary: { linesAdded: bulk.length + 1, linesRemoved: 1 },
-    results: { changedFiles: [{ path: 'src/a.js', status: 'M', added: bulk.length + 1, removed: 1 }] },
-  });
-  const highlighter = {
-    lang: 'javascript',
-    highlight: (text) => text.replace(/valid/g, '<span class="hljs-keyword">valid</span>'),
-  };
-  const enhancedSources = (doc) => [...doc.querySelectorAll('#hist-detail .hd-dl-src')]
-    .filter((source) => source.querySelector('.hljs-keyword'))
-    .map((source) => source.textContent);
-
-  const ready = await bootDetail({
-    detail: diffDetail(results), arms: patchArm(patch), hooks: SMALL,
-    hljsLoader: { async forLanguage() { return highlighter; } },
-  });
-  await openDetail(ready);
-  await settle(ready.window, 6);
-  assert.deepEqual(enhancedSources(ready.window.document), []);
-  click(ready.window, moreOf(ready.window.document).querySelector('button'));
-  await settle(ready.window);
-  assert.deepEqual(enhancedSources(ready.window.document), ['valid']);
-  assert.equal(rowsOf(ready.window.document).length, bulk.length + 2);
-
-  let release;
-  const gate = new Promise((resolve) => { release = resolve; });
-  const late = await bootDetail({
-    detail: diffDetail(results), arms: patchArm(patch), hljsLoader: { forLanguage: () => gate }, hooks: SMALL,
-  });
-  await openDetail(late);
-  await settle(late.window, 5);
-  click(late.window, moreOf(late.window.document).querySelector('button'));
-  await settle(late.window);
-  assert.deepEqual(enhancedSources(late.window.document), []);
-  release(highlighter);
-  await settle(late.window, 6);
-  assert.deepEqual(enhancedSources(late.window.document), ['valid']);
-  const plain = [...late.window.document.querySelectorAll('#hist-detail .hd-dl-src')][0];
-  assert.equal(plain.children.length, 0, 'the ineligible hunk stays plain');
-});

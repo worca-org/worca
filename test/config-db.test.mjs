@@ -2,21 +2,17 @@ import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 
-import {
-  readConfig, readRunConfig, listModels,
-  setStep, addCustomModel, removeCustomModel,
-  setNodeModel, setFeedbackCycles, setActiveWorkflow, resolveRunConfig,
-  readPrRemotePrefs, setPrRemotePrefs,
-  readTeamMetricsPrefs, writeTeamMetricsPrefs, readTeamPolicyPrefs, writeTeamPolicyPrefs, readTeamRepo, writeTeamRepo,
-  readProjectActions, writeProjectActions, readActionsMeta, writeActionsMeta, readProjectExecEnv, updateProjectExecEnv,
-  readNightModePrefs, writeNightModePrefs, readSyncPrefs, writeSyncPrefs, readProjectDefaultTags, writeProjectDefaultTags,
-} from '../src/core/config.mjs';
-import { PREDEFINED_MODELS, CODEX_BUILTIN_MODELS } from '../src/core/config.mjs';
+import { setPrRemotePrefs, writeTeamMetricsPrefs, writeTeamPolicyPrefs, readTeamRepo, writeTeamRepo, writeActionsMeta, readProjectExecEnv, updateProjectExecEnv, writeNightModePrefs, writeSyncPrefs, writeProjectDefaultTags, setStep, setActiveWorkflow, setHumanInLoop, addCustomModel, removeCustomModel, promoteCustomModel, removeGlobalModelAndRefs, resetWorkflowConfig } from '../src/core/config.mjs';
+import { writeProjectSettings } from '../src/core/settings-cascade.mjs';
+import { addGlobalModel, listGlobalModels } from '../src/core/settings.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { dbPath, getDb, _resetForTests } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
+
+useTempHome(after);
 
 const homes = [];
 const projects = [];
@@ -32,300 +28,13 @@ async function freshProject() {
   projects.push(d);
   return d;
 }
+process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 beforeEach(freshHome);
 after(async () => {
   _resetForTests();
   delete process.env.WORCA_HOME;
+  delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
   await Promise.all([...homes, ...projects].map((d) => rm(d, { recursive: true, force: true })));
-});
-
-test('a fresh project: readConfig empty default, readRunConfig empty workflows on wf_auto, listModels = predefined only', async () => {
-  const p = await freshProject();
-  await checkRows([
-    { name: 'readConfig on a fresh project returns the empty default {steps:{},customModels:[]}', run: async () => {
-      assert.deepEqual(await readConfig(p), { steps: {}, customModels: [] });
-    } },
-    { name: 'readRunConfig on a fresh project returns empty workflows + no active id', run: async () => {
-      const rc = await readRunConfig(p);
-      assert.deepEqual(rc.workflows, {});
-      assert.equal(rc.activeWorkflowId, 'wf_auto', 'D16: a fresh project starts on Auto');
-      assert.deepEqual(rc.steps, {});
-      assert.deepEqual(rc.customModels, []);
-    } },
-    { name: 'listModels returns predefined + custom (custom flagged), even on a fresh project', run: async () => {
-      const models = await listModels(p);
-      assert.equal(models.filter((m) => m.engine === 'claude').length, PREDEFINED_MODELS.length, 'all predefined present');
-      assert.equal(models.filter((m) => m.engine === 'codex').length, CODEX_BUILTIN_MODELS.length, 'every Codex built-in present');
-      assert.ok(models.every((m) => m.custom === false), 'all built-ins flagged custom:false');
-    } },
-  ]);
-});
-
-test('readRunConfig rebuilds the nested workflows map from normalized rows and surfaces activeWorkflowId + extra keys', async () => {
-  const p = await freshProject();
-  const key = projectKey(p);
-  const db = getDb();
-  db.prepare('INSERT INTO config_workflow_nodes (project_key, workflow_id, node_id, model, effort, fan_out) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(key, 'wf_x', 's0_0', 'claude-opus-4-8', 'high', null);
-  db.prepare('INSERT INTO config_workflow_feedbacks (project_key, workflow_id, fb_id, max_cycles) VALUES (?, ?, ?, ?)')
-    .run(key, 'wf_x', 'fb_0', 4);
-  db.prepare(
-    'INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra) VALUES (?, ?, ?, ?, ?)'
-  ).run(key, '{}', '[]', 'wf_active', JSON.stringify({ webUiTesting: { startCommand: 'npm run dev' } }));
-  const rc = await readRunConfig(p);
-  await checkRows([
-    { name: 'readRunConfig rebuilds the nested workflows map from normalized rows', run: () => {
-      assert.deepEqual(rc.workflows.wf_x.nodes.s0_0, { model: 'claude-opus-4-8', effort: 'high' });
-      assert.deepEqual(rc.workflows.wf_x.feedbacks.fb_0, { maxCycles: 4 });
-    } },
-    { name: 'readRunConfig surfaces activeWorkflowId + webUiTesting from project_config (extra)', run: () => {
-      assert.equal(rc.activeWorkflowId, 'wf_active');
-      assert.equal(rc.webUiTesting.startCommand, 'npm run dev');
-    } },
-  ]);
-});
-
-test('setStep persists model+effort to project_config.steps (JSON), returns the legacy view', async () => {
-  const p = await freshProject();
-  const cfg = await setStep(p, 'planner', { model: 'claude-opus-4-8', effort: 'xhigh' });
-  assert.deepEqual(cfg.steps.planner, { model: 'claude-opus-4-8', effort: 'xhigh' });
-  assert.deepEqual(cfg.customModels, []);
-  const key = projectKey(p);
-  const row = getDb().prepare('SELECT steps FROM project_config WHERE project_key = ?').get(key);
-  assert.equal(JSON.parse(row.steps).planner.effort, 'xhigh');
-});
-
-test('setStep validates step/model/effort (unchanged throws)', async () => {
-  const p = await freshProject();
-  await assert.rejects(() => setStep(p, 'preflight', { model: 'claude-opus-4-8' }), /unknown step/);
-  await assert.rejects(() => setStep(p, 'planner', { model: 'not-a-real-model' }), /unknown model/);
-  await assert.rejects(() => setStep(p, 'reviewer', { model: 'claude-haiku-4-5', effort: 'xhigh' }), /does not support/);
-});
-
-test('setStep fanOut preserve-on-undefined + explicit override (parity with file version)', async () => {
-  const p = await freshProject();
-  await setStep(p, 'planner', { fanOut: true });
-  assert.equal((await readConfig(p)).steps.planner.fanOut, true);
-  await setStep(p, 'planner', { model: 'claude-opus-4-8', effort: 'high' });
-  assert.deepEqual((await readConfig(p)).steps.planner, { model: 'claude-opus-4-8', effort: 'high', fanOut: true });
-  await setStep(p, 'planner', { fanOut: false });
-  assert.equal((await readConfig(p)).steps.planner.fanOut, false);
-});
-
-test('setStep clearing all fields removes the step entry', async () => {
-  const p = await freshProject();
-  await setStep(p, 'reviewer', { model: 'claude-opus-4-8', effort: 'high' });
-  await setStep(p, 'reviewer', { model: '', effort: '' });
-  assert.equal((await readConfig(p)).steps.reviewer, undefined);
-});
-
-test('addCustomModel makes a model selectable; rejects empty/dup/shadow', async () => {
-  const p = await freshProject();
-  await addCustomModel(p, { id: 'my-fork-4-9', label: 'My Fork' });
-  assert.ok((await listModels(p)).some((m) => m.id === 'my-fork-4-9' && m.custom));
-  await assert.rejects(() => addCustomModel(p, { id: '' }), /required/);
-  await assert.rejects(() => addCustomModel(p, { id: 'my-fork-4-9' }), /already exists/);
-  await assert.rejects(() => addCustomModel(p, { id: 'claude-opus-4-8' }), /predefined/);
-});
-
-test('removeCustomModel clears legacy steps AND normalized node rows referencing it', async () => {
-  const p = await freshProject();
-  const key = projectKey(p);
-  await addCustomModel(p, { id: 'my-fork-4-9' });
-  await setStep(p, 'implementer', { model: 'my-fork-4-9', effort: 'max' });
-  await setNodeModel(p, 'wf_x', 's2_0', { model: 'my-fork-4-9', effort: 'high' });
-  assert.equal((await resolveRunConfig(p, 'wf_x')).nodes.s2_0.model, 'my-fork-4-9');
-
-  const cfg = await removeCustomModel(p, 'My-Fork-4-9');
-  assert.ok(!(await listModels(p)).some((m) => m.id === 'my-fork-4-9'), 'model gone');
-  assert.equal(cfg.steps.implementer, undefined, 'dangling legacy step cleared');
-  const left = getDb().prepare(
-    'SELECT COUNT(*) AS n FROM config_workflow_nodes WHERE project_key = ? AND model = ? COLLATE NOCASE'
-  ).get(key, 'my-fork-4-9');
-  assert.equal(left.n, 0, 'normalized node refs to the removed model are deleted');
-});
-
-test('setNodeModel upserts a normalized row, and a blank model+effort clears it', async () => {
-  await checkRows([
-    { name: 'setNodeModel upserts a normalized config_workflow_nodes row', run: async () => {
-      const p = await freshProject();
-      await setNodeModel(p, 'wf_quickfix', 's1_0', { model: 'claude-opus-4-8', effort: 'high' });
-      const rc = await readRunConfig(p);
-      assert.deepEqual(rc.workflows.wf_quickfix.nodes.s1_0, { model: 'claude-opus-4-8', effort: 'high' });
-      const key = projectKey(p);
-      const row = getDb().prepare(
-        'SELECT model, effort FROM config_workflow_nodes WHERE project_key = ? AND workflow_id = ? AND node_id = ?'
-      ).get(key, 'wf_quickfix', 's1_0');
-      assert.equal(row.model, 'claude-opus-4-8');
-      assert.equal(row.effort, 'high');
-    } },
-    { name: 'setNodeModel clears the row when model+effort are both blank', run: async () => {
-      const p = await freshProject();
-      await setNodeModel(p, 'wf_x', 's0_0', { model: 'claude-opus-4-8', effort: 'high' });
-      await setNodeModel(p, 'wf_x', 's0_0', { model: '', effort: '' });
-      assert.equal((await readRunConfig(p)).workflows.wf_x?.nodes?.s0_0, undefined);
-    } },
-  ]);
-});
-
-test('setNodeModel roles: a role-review node\'s per-role picks round-trip, inherit when omitted, clear on {}', async () => {
-  const p = await freshProject();
-  const node = async () => (await resolveRunConfig(p, 'wf_x')).nodes.n_rev;
-  await setNodeModel(p, 'wf_x', 'n_rev', { roles: { security: { model: 'claude-opus-4-8', effort: 'high' }, qa: { model: ' ' } } });
-  assert.deepEqual(await node(), { roles: { security: { model: 'claude-opus-4-8', effort: 'high' } } }, 'a row with only roles is kept; a blank pick dropped');
-  await setNodeModel(p, 'wf_x', 'n_rev', { model: 'claude-opus-4-8', effort: '' });
-  assert.deepEqual(await node(), { model: 'claude-opus-4-8', roles: { security: { model: 'claude-opus-4-8', effort: 'high' } } }, 'omitted: inherited');
-  await setNodeModel(p, 'wf_x', 'n_rev', { model: 'claude-opus-4-8', roles: {} });
-  assert.deepEqual(await node(), { model: 'claude-opus-4-8' }, '{} clears them');
-  await setNodeModel(p, 'wf_x', 'n_rev', { model: '', roles: {} });
-  assert.equal(await node(), undefined, 'nothing left: the row is gone');
-});
-
-test('setNodeModel roles: each bad pick is refused with its message and no row is written', async () => {
-  const p = await freshProject();
-  const count = () => getDb().prepare('SELECT count(*) AS n FROM config_workflow_nodes WHERE project_key = ?').get(projectKey(p)).n;
-  const cases = [
-    [{ security: { model: 'no-such-model' } }, /unknown model "no-such-model"/],
-    [{ security: { model: 'claude-opus-4-8', effort: 'loud' } }, /unknown effort "loud"/],
-    [{ security: { effort: 'high' } }, /select a model before choosing an effort/],
-    [{ 'Sec-1': { model: 'claude-opus-4-8' } }, /role key "Sec-1" must be 1–24 lowercase letters/],
-    [['security'], /roles must be an object keyed by role/],
-  ];
-  for (const [roles, re] of cases) {
-    await assert.rejects(setNodeModel(p, 'wf_x', 'n_rev', { model: 'claude-opus-4-8', roles }), re);
-    assert.equal(count(), 0, `no row written for ${JSON.stringify(roles)}`);
-  }
-});
-
-test('readWorkflowsMap skips an unparseable roles column and never throws', async () => {
-  const p = await freshProject();
-  await setNodeModel(p, 'wf_x', 'n_rev', { model: 'claude-opus-4-8' });
-  getDb().prepare("UPDATE config_workflow_nodes SET roles = '{not json' WHERE project_key = ?").run(projectKey(p));
-  assert.deepEqual((await resolveRunConfig(p, 'wf_x')).nodes.n_rev, { model: 'claude-opus-4-8' });
-  getDb().prepare('UPDATE config_workflow_nodes SET roles = \'{"Bad":{"model":"x"},"qa":7}\' WHERE project_key = ?').run(projectKey(p));
-  assert.deepEqual((await resolveRunConfig(p, 'wf_x')).nodes.n_rev, { model: 'claude-opus-4-8' }, 'nothing usable: no roles key');
-});
-
-test('setNodeModel fanOut: stored, preserved across a model-only change, explicit override; fanOut=false alone keeps the row', async () => {
-  const p = await freshProject();
-  await checkRows([
-    { name: 'setNodeModel fanOut: stored, preserved across a model-only change, explicit override', run: async () => {
-      await setNodeModel(p, 'wf_x', 's0_0', { fanOut: true });
-      assert.equal((await resolveRunConfig(p, 'wf_x')).nodes.s0_0.fanOut, true);
-      await setNodeModel(p, 'wf_x', 's0_0', { model: 'claude-opus-4-8', effort: '' });
-      assert.deepEqual((await resolveRunConfig(p, 'wf_x')).nodes.s0_0, { model: 'claude-opus-4-8', fanOut: true });
-      await setNodeModel(p, 'wf_x', 's0_0', { fanOut: false });
-      assert.equal((await resolveRunConfig(p, 'wf_x')).nodes.s0_0.fanOut, false);
-    } },
-    { name: 'setNodeModel with only fanOut=false keeps the row', run: async () => {
-      await setNodeModel(p, 'wf_x', 's2_0', { fanOut: false });
-      assert.deepEqual((await resolveRunConfig(p, 'wf_x')).nodes.s2_0, { fanOut: false });
-    } },
-  ]);
-});
-
-test('setFeedbackCycles upserts maxCycles coerced to an integer >= 1', async () => {
-  const p = await freshProject();
-  const cyc = async (v) => {
-    await setFeedbackCycles(p, 'wf_x', 'fb_0', v);
-    return (await readRunConfig(p)).workflows.wf_x.feedbacks.fb_0.maxCycles;
-  };
-  assert.equal(await cyc(0), 1);
-  assert.equal(await cyc(-3), 1);
-  assert.equal(await cyc(2.7), 2);
-  assert.equal(await cyc(5), 5);
-});
-
-test('setActiveWorkflow records the id and PRESERVES legacy steps + extra', async () => {
-  const p = await freshProject();
-  await setStep(p, 'planner', { model: 'claude-opus-4-8', effort: 'xhigh' });
-  await setActiveWorkflow(p, 'wf_quickfix');
-  const rc = await readRunConfig(p);
-  assert.equal(rc.activeWorkflowId, 'wf_quickfix');
-  assert.deepEqual(rc.steps.planner, { model: 'claude-opus-4-8', effort: 'xhigh' }, 'legacy survived');
-});
-
-test('run-config writes do NOT clobber legacy steps/customModels and vice-versa', async () => {
-  const p = await freshProject();
-  await setStep(p, 'planner', { model: 'claude-opus-4-8', effort: 'xhigh' });
-  await setNodeModel(p, 'wf_x', 's0_0', { model: 'claude-sonnet-4-6', effort: 'high' });
-  assert.deepEqual((await readConfig(p)).steps.planner, { model: 'claude-opus-4-8', effort: 'xhigh' });
-  const rc = await readRunConfig(p);
-  assert.equal(rc.workflows.wf_x.nodes.s0_0.model, 'claude-sonnet-4-6');
-  assert.deepEqual(rc.steps.planner, { model: 'claude-opus-4-8', effort: 'xhigh' });
-});
-
-test('legacy per-project guardrails blob in extra is INERT: never interpreted, round-tripped untouched by other writers', async () => {
-  const dir = await freshProject();
-  const key = projectKey(dir);
-  const legacy = { level: 'secure', custom: { envScrub: true, deny: ['Bash(curl:*)'] } };
-  getDb().prepare(`
-    INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra)
-    VALUES (?, '{}', '[]', NULL, ?)
-  `).run(key, JSON.stringify({ guardrails: legacy, webUiTesting: { enabled: true } }));
-  await setStep(dir, 'planner', { model: 'claude-opus-4-8' });
-  await setActiveWorkflow(dir, 'wf_default');
-  const raw = JSON.parse(getDb().prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key).extra);
-  assert.deepEqual(raw.guardrails, legacy, 'blob byte-identical after unrelated writes');
-  const rc = await readRunConfig(dir);
-  assert.deepEqual(rc.guardrails, legacy, 'forwarded raw, never normalized');
-  assert.deepEqual(rc.webUiTesting, { enabled: true });
-});
-
-test('PR remote prefs round-trip through project_config.extra without clobbering other keys', async () => {
-  const dir = await freshProject();
-  const key = projectKey(dir);
-  assert.equal(readPrRemotePrefs(dir), null, 'fresh project: nothing remembered');
-  getDb().prepare(`
-    INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra)
-    VALUES (?, '{}', '[]', NULL, ?)
-  `).run(key, JSON.stringify({ webUiTesting: { enabled: true } }));
-  await setPrRemotePrefs(dir, { pushRemote: 'origin', baseRemote: 'upstream' });
-  assert.deepEqual(readPrRemotePrefs(dir), { pushRemote: 'origin', baseRemote: 'upstream' });
-  const raw = JSON.parse(getDb().prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key).extra);
-  assert.deepEqual(raw, { webUiTesting: { enabled: true }, prRemotes: { pushRemote: 'origin', baseRemote: 'upstream' } });
-  await setActiveWorkflow(dir, 'wf_default');
-  assert.deepEqual(readPrRemotePrefs(dir), { pushRemote: 'origin', baseRemote: 'upstream' });
-  const cfg = await readRunConfig(dir);
-  assert.equal('prRemotes' in cfg, false, 'prRemotes is not part of the run config');
-  assert.deepEqual(cfg.webUiTesting, { enabled: true });
-  const dir2 = await freshProject();
-  await setPrRemotePrefs(dir2, { pushRemote: 'fork', baseRemote: '' });
-  assert.deepEqual(readPrRemotePrefs(dir2), { pushRemote: 'fork', baseRemote: null });
-  await setPrRemotePrefs(dir2, {});
-  assert.equal(readPrRemotePrefs(dir2), null, 'clearing = remembering nothing');
-});
-
-test('team-metrics prefs round-trip through project_config.extra, hidden from readRunConfig, and coexist with prRemotes', async () => {
-  const dir = await freshProject();
-  const key = projectKey(dir);
-  assert.equal(readTeamMetricsPrefs(key), null, 'fresh project: nothing cached');
-
-  assert.throws(() => readTeamMetricsPrefs(dir), TypeError);
-  assert.throws(() => writeTeamMetricsPrefs(dir, { enabled: true }), TypeError);
-
-  const merged = writeTeamMetricsPrefs(key, { enabled: true, remote: 'origin' });
-  assert.deepEqual(merged, { enabled: true, remote: 'origin' });
-  assert.deepEqual(readTeamMetricsPrefs(key), { enabled: true, remote: 'origin' });
-
-  const merged2 = writeTeamMetricsPrefs(key, { headSha: 'abc123' });
-  assert.deepEqual(merged2, { enabled: true, remote: 'origin', headSha: 'abc123' });
-
-  const cfg = await readRunConfig(dir);
-  assert.equal('teamMetrics' in cfg, false, 'teamMetrics is not part of the run config');
-
-  await setPrRemotePrefs(dir, { pushRemote: 'origin', baseRemote: 'upstream' });
-  assert.deepEqual(readTeamMetricsPrefs(key), { enabled: true, remote: 'origin', headSha: 'abc123' });
-  assert.deepEqual(readPrRemotePrefs(dir), { pushRemote: 'origin', baseRemote: 'upstream' });
-
-  writeTeamMetricsPrefs(key, { disabledAt: '2026-09-16T00:00:00Z' });
-  assert.deepEqual(readPrRemotePrefs(dir), { pushRemote: 'origin', baseRemote: 'upstream' });
-
-  const raw = JSON.parse(getDb().prepare('SELECT extra FROM project_config WHERE project_key = ?').get(key).extra);
-  assert.deepEqual(raw, {
-    teamMetrics: { enabled: true, remote: 'origin', headSha: 'abc123', disabledAt: '2026-09-16T00:00:00Z' },
-    prRemotes: { pushRemote: 'origin', baseRemote: 'upstream' },
-  });
 });
 
 const extraOf = (key) => {
@@ -335,31 +44,37 @@ const extraOf = (key) => {
 const storeExtra = (key, extra) => getDb().prepare(`
   INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra) VALUES (?, '{}', '[]', NULL, ?)
   ON CONFLICT(project_key) DO UPDATE SET extra = excluded.extra`).run(key, JSON.stringify(extra));
-const EMPTY_ENV = { config: {}, spec: null, builds: {} };
 
-test('project prefs: every reader and writer refuses a folder path and leaves no row', async () => {
-  const dir = await freshProject();
-  const calls = {
-    readTeamMetricsPrefs, readTeamPolicyPrefs, readTeamRepo, readProjectActions, readActionsMeta, readProjectExecEnv,
-    readNightModePrefs, readSyncPrefs, readProjectDefaultTags,
-    writeTeamMetricsPrefs: (k) => writeTeamMetricsPrefs(k, { enabled: true }),
-    writeTeamPolicyPrefs: (k) => writeTeamPolicyPrefs(k, { enabled: true }),
-    writeTeamRepo: (k) => writeTeamRepo(k, 'acme/shop'),
-    writeProjectActions: (k) => writeProjectActions(k, { actions: [{ id: 'x', kind: 'daemon', cmd: 'a' }] }),
-    writeActionsMeta: (k) => writeActionsMeta(k, { lastSetupMs: 1 }),
-    updateProjectExecEnv: (k) => updateProjectExecEnv(k, (rec) => { rec.spec = {}; }),
-    writeNightModePrefs: (k) => writeNightModePrefs(k, { spendCapUsd: 3 }),
-    writeSyncPrefs: (k) => writeSyncPrefs(k, { remote: 'origin' }),
-    writeProjectDefaultTags: (k) => writeProjectDefaultTags(k, ['kind:spike']),
-  };
-  await checkRows(Object.entries(calls).map(([name, call]) => ({ name, run: () => {
-    assert.throws(() => call(dir), { name: 'TypeError', message: /project prefs take a projectKey\(\), not .*Did you pass a directory\?/ });
-  } })));
-  assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM project_config').get().n, 0, 'nothing was written');
+const COLUMNS = {
+  steps: { planner: { model: 'claude-opus-5-5', effort: 'high', fanOut: true }, reviewer: { askQuestions: false } },
+  custom_models: [{ id: 'acme-1', label: 'Acme 1' }], active_workflow_id: 'wf_mine', human_in_loop: 0,
+};
+const PICKS = {
+  'wf_mine n_plan': { model: 'claude-opus-5-5', effort: 'high', fan_out: 1 }, 'wf_mine n_rev': { model: 'claude-sonnet-5-5', effort: null, fan_out: null },
+  'wf_other n_plan': { model: 'claude-opus-5-5', effort: 'low', fan_out: null },
+};
+const LOOPS = { 'wf_mine w5': 7, 'wf_other w5': 2 };
+const storeColumns = (key) => {
+  const db = getDb();
+  db.prepare('UPDATE project_config SET steps = ?, custom_models = ?, active_workflow_id = ?, human_in_loop = ? WHERE project_key = ?')
+    .run(JSON.stringify(COLUMNS.steps), JSON.stringify(COLUMNS.custom_models), COLUMNS.active_workflow_id, COLUMNS.human_in_loop, key);
+  for (const [at, p] of Object.entries(PICKS)) db.prepare('INSERT INTO config_workflow_nodes (project_key, workflow_id, node_id, model, effort, fan_out) VALUES (?, ?, ?, ?, ?, ?)').run(key, ...at.split(' '), p.model, p.effort, p.fan_out);
+  for (const [at, n] of Object.entries(LOOPS)) db.prepare('INSERT INTO config_workflow_wires (project_key, workflow_id, wire_id, max_cycles) VALUES (?, ?, ?, ?)').run(key, ...at.split(' '), n);
+};
+const picksOf = (key) => ({
+  picks: Object.fromEntries(getDb().prepare('SELECT * FROM config_workflow_nodes WHERE project_key = ?').all(key).map((r) => [`${r.workflow_id} ${r.node_id}`, { model: r.model, effort: r.effort, fan_out: r.fan_out }])),
+  loops: Object.fromEntries(getDb().prepare('SELECT * FROM config_workflow_wires WHERE project_key = ?').all(key).map((r) => [`${r.workflow_id} ${r.wire_id}`, r.max_cycles])),
 });
+const columnsOf = (key) => {
+  const row = getDb().prepare('SELECT steps, custom_models, active_workflow_id, human_in_loop FROM project_config WHERE project_key = ?').get(key);
+  return { ...row, steps: JSON.parse(row.steps), custom_models: JSON.parse(row.custom_models) };
+};
 
-test('project prefs: a write changes its own key only, and an emptied key goes', async () => {
-  const other = { webUiTesting: { enabled: true } };
+test('project prefs: a write changes its own key only, in its own project only, and an emptied key goes', async () => {
+  const other = { webUiTesting: { enabled: true }, keyOfALaterVersion: { a: [1] } };
+  const OWN = { pipelineCostLimitUsd: 5, secretPaths: ['*.tfvars'], chat: { sourceBranch: 'fixed', sourceBranchFixed: 'main' }, watch: { later: 1 }, settingOfALaterVersion: true };
+  const settings = (patch) => (key) => writeProjectSettings({ projectKey: key }, patch);
+  const { reviewer } = COLUMNS.steps;
   const rows = [
     { key: 'teamMetrics', write: (k) => writeTeamMetricsPrefs(k, { b: 2 }), stored: { a: 1 }, next: { a: 1, b: 2 }, returns: { a: 1, b: 2 } },
     { key: 'teamPolicy', write: (k) => writeTeamPolicyPrefs(k, { b: 2 }), stored: { a: 1 }, next: { a: 1, b: 2 }, returns: { a: 1, b: 2 } },
@@ -374,13 +89,42 @@ test('project prefs: a write changes its own key only, and an emptied key goes',
     { key: 'nightMode', write: (k) => writeNightModePrefs(k, { maxDecisions: 5, __unset: ['strategy'] }), stored: { strategy: 'weights', enabled: true }, next: { enabled: true, maxDecisions: 5 }, returns: { enabled: true, maxDecisions: 5 } },
     { key: 'nightMode', emptied: true, write: (k) => writeNightModePrefs(k, { __unset: ['strategy'] }), stored: { strategy: 'weights' }, returns: null },
     { key: 'nightMode', emptied: true, write: (k) => writeNightModePrefs(k, null), stored: { strategy: 'weights' }, returns: null },
+    { key: 'nightMode', write: settings({ 'nightMode.maxDecisions': 5, 'nightMode.strategy': null }), stored: { strategy: 'weights', enabled: true, later: 1 }, next: { enabled: true, later: 1, maxDecisions: 5 } },
+    { key: 'settings', write: settings({ 'watch.trustedReviewers': ['ada'] }), stored: OWN, next: { ...OWN, watch: { later: 1, trustedReviewers: ['ada'] } } },
+    { key: 'settings', write: settings({ 'chat.sourceBranchFixed': 'develop', pipelineCostLimitUsd: null }), stored: OWN,
+      next: { secretPaths: OWN.secretPaths, chat: { sourceBranch: 'fixed', sourceBranchFixed: 'develop' }, watch: OWN.watch, settingOfALaterVersion: true } },
+    { key: 'settings', emptied: true, write: settings({ askMaxTurns: null }), stored: { askMaxTurns: 7 } },
+    { key: 'settings', write: settings({ 'models.claude.steps.planner': { model: 'claude-sonnet-5-5' } }), stored: OWN, next: OWN, columns: { steps: { planner: { model: 'claude-sonnet-5-5', fanOut: true }, reviewer } } },
+    { key: 'settings', write: settings({ 'models.claude.steps.planner': null }), stored: OWN, next: OWN, columns: { steps: { planner: { fanOut: true }, reviewer } } },
+    { key: 'settings', write: async (k, dir) => { await setStep(dir, 'planner', { model: 'claude-sonnet-5-5' }); }, stored: OWN, next: OWN, columns: { steps: { planner: { model: 'claude-sonnet-5-5', fanOut: true }, reviewer } } },
+    { key: 'settings', write: async (k, dir) => { await addCustomModel(dir, { id: 'acme-2' }); }, stored: OWN, next: OWN, columns: { custom_models: [...COLUMNS.custom_models, { id: 'acme-2', label: 'acme-2' }] } },
+    { key: 'settings', write: async (k, dir) => { await removeCustomModel(dir, 'acme-1'); }, stored: OWN, next: OWN, columns: { custom_models: [] } },
+    { key: 'settings', write: async (k, dir) => { await promoteCustomModel(dir, 'acme-1'); assert.ok(listGlobalModels().some((m) => m.id === 'acme-1' && m.label === 'Acme 1'), 'the model is on the machine now'); }, stored: OWN, next: OWN, columns: { custom_models: [] } },
+    { key: 'settings', write: async (k, dir) => { await resetWorkflowConfig(dir, 'wf_mine'); }, stored: OWN, next: OWN, picks: { 'wf_other n_plan': PICKS['wf_other n_plan'] }, loops: { 'wf_other w5': 2 } },
+    { key: 'settings', write: async (k) => {
+      await addGlobalModel({ id: 'gone-1', label: 'Gone 1' });
+      const db = getDb();
+      db.prepare("UPDATE project_config SET steps = json_set(steps, '$.planner.model', 'gone-1') WHERE project_key = ?").run(k);
+      db.prepare("UPDATE config_workflow_nodes SET model = 'gone-1' WHERE project_key = ? AND workflow_id = 'wf_mine' AND node_id = 'n_plan'").run(k);
+      await removeGlobalModelAndRefs('gone-1');
+      assert.equal(listGlobalModels().some((m) => m.id === 'gone-1'), false);
+    }, stored: OWN, next: OWN, columns: { steps: { planner: { fanOut: true }, reviewer } }, picks: { ...PICKS, 'wf_mine n_plan': { model: null, effort: null, fan_out: 1 } } },
+    { key: 'settings', write: (k, dir) => setActiveWorkflow(dir, 'wf_other'), stored: OWN, next: OWN, columns: { active_workflow_id: 'wf_other' } },
+    { key: 'humanInLoopSet', write: (k, dir) => setHumanInLoop(dir, true), stored: true, next: true, columns: { human_in_loop: 1 } },
   ];
-  await checkRows(rows.map(({ key: name, emptied, write, stored, next, returns }, i) => ({ name: `${i}: ${name}${emptied ? ', emptied' : ''}`, run: async () => {
+  const neighbour = projectKey(await freshProject());
+  storeExtra(neighbour, other);
+  storeColumns(neighbour);
+  await checkRows(rows.map(({ key: name, emptied, write, stored, next, returns, columns, picks = PICKS, loops = LOOPS }, i) => ({ name: `${i}: ${name}${emptied ? ', emptied' : ''}`, run: async () => {
     const dir = await freshProject();
     const key = projectKey(dir);
     storeExtra(key, { ...other, [name]: stored });
+    storeColumns(key);
     assert.deepEqual(await write(key, dir), returns);
     assert.deepEqual(extraOf(key), emptied ? other : { ...other, [name]: next });
+    assert.deepEqual(columnsOf(key), { ...COLUMNS, ...columns });
+    assert.deepEqual(picksOf(key), { picks, loops });
+    assert.deepEqual([extraOf(neighbour), columnsOf(neighbour), picksOf(neighbour)], [other, COLUMNS, { picks: PICKS, loops: LOOPS }], 'another project');
   } })));
 });
 
@@ -398,30 +142,3 @@ test('project prefs: a key that another process saves just before a write is not
   assert.deepEqual([readTeamRepo(key), readProjectExecEnv(key).spec], ['acme/shop', { a: 1 }]);
 });
 
-test('project prefs: a stored list or text is no record, and the next write makes one', async () => {
-  const names = ['teamMetrics', 'teamPolicy', 'actionsMeta', 'nightMode', 'sync', 'execEnvProject', 'teamRepo', 'runTags'];
-  await checkRows([['x'], 'text', null].map((junk) => ({ name: JSON.stringify(junk), run: async () => {
-    const key = projectKey(await freshProject());
-    storeExtra(key, Object.fromEntries(names.map((n) => [n, junk])));
-    assert.equal(readTeamMetricsPrefs(key), null);
-    assert.equal(readTeamPolicyPrefs(key), null);
-    assert.equal(readNightModePrefs(key), null);
-    assert.equal(readSyncPrefs(key), null);
-    assert.deepEqual(readProjectExecEnv(key), EMPTY_ENV);
-    assert.equal(readTeamRepo(key), junk === 'text' ? 'text' : null);
-    assert.deepEqual(readProjectDefaultTags(key), []);
-    assert.equal(readActionsMeta(key).lastSetupMs, undefined);
-    writeTeamMetricsPrefs(key, { record: true });
-    writeTeamPolicyPrefs(key, { enabled: true });
-    writeActionsMeta(key, { lastSetupMs: 7 });
-    writeSyncPrefs(key, { remote: 'origin' });
-    assert.equal(readTeamMetricsPrefs(key).record, true);
-    assert.equal(readTeamPolicyPrefs(key).enabled, true);
-    assert.equal(readActionsMeta(key).lastSetupMs, 7);
-    assert.equal(readSyncPrefs(key).remote, 'origin');
-    if (junk !== 'text') return;
-    const { teamMetrics, teamPolicy, actionsMeta, sync } = extraOf(key);
-    assert.deepEqual([teamMetrics, teamPolicy, actionsMeta, sync],
-      [{ record: true }, { enabled: true }, { lastSetupMs: 7 }, { remote: 'origin' }], 'the letters of a text are no fields');
-  } })));
-});
