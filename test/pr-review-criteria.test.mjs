@@ -10,6 +10,8 @@ import { validateTemplate } from '../plugins/pr-review/assemble/template.mjs';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', 'plugins', 'pr-review');
 const read = (name) => JSON.parse(readFileSync(join(DEFAULTS_DIR, name), 'utf8'));
 
+const withoutButtonName = (text) => text.replaceAll(/\bApprove and run\b/g, '');
+
 function walk(dir, out = []) {
   for (const e of readdirSync(dir)) {
     const p = join(dir, e);
@@ -46,9 +48,14 @@ test("defaults: no person's name, handle or home path", () => {
     /\bapprov/i,
   ];
   for (const file of walk(ROOT)) {
-    const text = readFileSync(file, 'utf8');
+    const text = withoutButtonName(readFileSync(file, 'utf8'));
     for (const rx of forbidden) assert.doesNotMatch(text, rx, `${file} matches ${rx}`);
   }
+});
+
+test('the approve allowance is exactly the button name', () => {
+  assert.doesNotMatch(withoutButtonName('click "Approve and run" now'), /\bapprov/i);
+  for (const bad of ['approves', 'Approve and running', 'approved', 'approve and run']) assert.match(withoutButtonName(bad), /\bapprov/i, bad);
 });
 
 test('defaults: no product-specific hunting targets', () => {

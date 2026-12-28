@@ -442,7 +442,7 @@ A copy does not receive plugin updates.
 The workflow `.github/workflows/pr-review.yml` reviews same-repository pull requests headless with Worca and reports
 in a check named `PR review`. The job is off until the repository sets `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF`; then the label starts a review.
 
-The CI job never offers to fix conflicts and never reads the command: nothing there can answer.
+The review job never offers to fix conflicts. The command `/worca fix conflicts` is answered by its own workflow: see [Fix conflicts from GitHub](#fix-conflicts-from-github).
 
 ### Jobs
 
@@ -576,6 +576,38 @@ A reply that says `fixed` or `withdrawn` also collapses the first comment of the
 Limits: 3 threads per run (the oldest first), 10 answers a day per pull request, and the monthly budget. When the budget holds a due reply back, one comment per pull request and month says so. `PR_REVIEW_REPLIES` set to `false` turns it off.
 
 GitHub sends no signal while the pull request conflicts with its base, so such a reply is answered with the next signal. Pull requests from forks are not answered.
+
+### Fix conflicts from GitHub
+
+The workflow `.github/workflows/pr-review-fix.yml` fixes the merge conflicts of a pull request when a person comments
+`/worca fix conflicts` on it. It pushes one merge commit, with the base branch as its second parent, to the pull request's
+own branch, or posts one comment that says why it did not. It never merges the pull request, and no other Worca install runs.
+
+**Turn it on.** Set the repository variable `PR_REVIEW_FIX_CONFLICTS` to `true`, next to the review's own settings:
+`PR_REVIEW_IMAGE`, `PR_REVIEW_PLUGIN_REF` and the model key secret. Without all of them nothing starts.
+
+**Who may ask.** A person with write, maintain or admin access, in a new comment that has not been edited and whose first
+line is the command. Bots, edited comments and other comments get no answer. The permission is read first: without it nothing is counted and nothing is posted. Pull requests from forks are refused.
+
+**What it needs.** A tests file named `fix.json` in the folder `PR_REVIEW_CRITERIA_DIR` (default `.worca/pr-review`) on the
+base branch, with `version`, `setup`, `test` and `timeoutMs`. Worca runs these on the merge before it pushes anything.
+
+**The jobs.** Each holds only what it needs.
+- **Decide** reads the comment, the pull request, the permission and the limits, with a read token.
+- **Resolve** starts the merge, runs the plugin workflow `wfp_pr-review_fix` with the Confined guardrail set, whose agents only read and edit files (only the files in conflict go into the commit),
+  then builds the merge commit in code and uploads it as a bundle of one commit. It holds the model key and never runs the
+  pull request's code.
+- **Test** runs the tests of `fix.json` on that commit with no key and no write token. The checkout, the bundle and the plugin are mounted read-only.
+- **Push** is the only job that writes. It checks the pull request again and pushes the tested commit to its branch, with
+  the workflow's own token, then posts the success comment.
+- **Answer** posts the one comment for every refusal and failure.
+
+**Limits.** Two attempts for a pull request, ten a day, and one fix at a time. An attempt is a Resolve job that started, counted on the day it started; a fix is running until its Push job ends. The cost
+of a run is limited to the lower of 5 dollars and `PR_REVIEW_COST_LIMIT_USD`. With `PR_REVIEW_MONTHLY_BUDGET_USD` set, a
+budget that cannot be read holds the fix back. A command while another fix runs gets the busy answer, and a re-run of only the failed jobs needs the command again.
+
+**Approve and run.** A push made with the workflow's own token starts no other workflows. The checks on the new commit
+wait until someone with write access clicks "Approve and run" on the pull request, and the success comment says so.
 
 ## Browser evidence (CI)
 

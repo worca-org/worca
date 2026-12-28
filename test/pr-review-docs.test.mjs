@@ -260,3 +260,13 @@ test('docs: the budget tally and the rate-limit row are described', () => {
   assert.ok(page.includes('`pr-review-budget-tally`'));
   assert.ok(page.includes('| GitHub API rate limit reached | neutral | GitHub API rate limit reached |'));
 });
+
+test('docs: fix conflicts from GitHub is documented and linked', () => {
+  const page = read('docs/pr-review.md');
+  const at = page.indexOf('### Fix conflicts from GitHub');
+  assert.ok(at > 0);
+  const section = page.slice(at);
+  for (const word of ['PR_REVIEW_FIX_CONFLICTS', 'fix.json', 'Approve and run', 'never merges', 'Confined']) assert.ok(section.includes(word), word);
+  assert.ok(page.includes('(#fix-conflicts-from-github)'));
+  assert.ok(read('docs/git-automations.md').includes('pr-review.md#fix-conflicts-from-github'));
+});

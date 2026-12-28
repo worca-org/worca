@@ -292,7 +292,8 @@ only get that plain line, and Azure DevOps comments are not read for the command
   `TMPDIR`, `GIT_CONFIG_NOSYSTEM` and `GIT_TERMINAL_PROMPT`: no key and no token in the environment, but the rights of
   the user who runs Worca, so they can reach what this user can reach. Their processes are ended and the folder is
   removed afterwards. Use it only for pull requests from people you trust; for others, use the GitHub way: run the fix
-  on GitHub with the `ci/conflict.mjs` script of the pr-review plugin, in a runner you trust.
+  on GitHub with the `ci/conflict.mjs` script of the pr-review plugin, in a runner you trust. The GitHub way is the workflow described in
+  [Fix conflicts from GitHub](pr-review.md#fix-conflicts-from-github).
 - The checks, the merge commit and the push happen in a new empty repository, made after the run and made again after
   the tests, that has none of the project's config, hooks, attributes or replace refs. Before anything is pushed, Worca
   checks in code: the pull request's branch did not move, the private refs match the record, the run made one merge

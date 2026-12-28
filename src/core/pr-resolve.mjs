@@ -15,7 +15,7 @@ import { runShellStep } from './workflow-tests/shell-step.mjs';
 
 export { RESOLVE_LIMITS, COMMAND_TEXT, WRITE_ROLES, mergeableOf, refusalText, readFixConfig, validateFixConfig };
 
-const WORCA_IDENTITY = Object.freeze({ name: 'Worca', email: 'worca@localhost' });
+export const WORCA_IDENTITY = Object.freeze({ name: 'Worca', email: 'worca@localhost' });
 const ENDED = new Set(['done', 'error', 'stopped', 'failed', 'interrupted', 'aborted', 'complete', 'completed']);
 const DONE = new Set(['done', 'complete', 'completed']);
 const FIX_COMMAND_RE = /^\/worca[ \t]+fix[ \t]+conflicts[ \t]*$/i;

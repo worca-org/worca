@@ -1,0 +1,97 @@
+{
+  "name": "PR review: fix conflicts",
+  "version": 2,
+  "domain": "coding",
+  "nodes": [
+    {
+      "id": "n_task",
+      "kind": "task",
+      "x": 40,
+      "y": 200,
+      "config": {}
+    },
+    {
+      "id": "n_impl",
+      "kind": "agent",
+      "key": "prReviewFixResolve",
+      "x": 320,
+      "y": 200,
+      "config": {}
+    },
+    {
+      "id": "n_review",
+      "kind": "agent",
+      "key": "prReviewFixReview",
+      "x": 600,
+      "y": 200,
+      "config": {}
+    },
+    {
+      "id": "n_end",
+      "kind": "end",
+      "x": 880,
+      "y": 200,
+      "config": {}
+    }
+  ],
+  "wires": [
+    {
+      "id": "w1",
+      "from": {
+        "node": "n_task",
+        "port": "task"
+      },
+      "to": {
+        "node": "n_impl",
+        "port": "plan"
+      }
+    },
+    {
+      "id": "w2",
+      "from": {
+        "node": "n_task",
+        "port": "task"
+      },
+      "to": {
+        "node": "n_review",
+        "port": "plan"
+      }
+    },
+    {
+      "id": "w3",
+      "from": {
+        "node": "n_impl",
+        "port": "done"
+      },
+      "to": {
+        "node": "n_review",
+        "port": "done"
+      }
+    },
+    {
+      "id": "w4",
+      "from": {
+        "node": "n_review",
+        "port": "review"
+      },
+      "to": {
+        "node": "n_impl",
+        "port": "fix"
+      },
+      "config": {
+        "maxCycles": 3
+      }
+    },
+    {
+      "id": "w5",
+      "from": {
+        "node": "n_review",
+        "port": "pass"
+      },
+      "to": {
+        "node": "n_end",
+        "port": "result"
+      }
+    }
+  ]
+}
