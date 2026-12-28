@@ -41,3 +41,14 @@
 @keyframes ring-pulse{0%,100%{opacity:1;}50%{opacity:.45;}}
 .status-ring.is-pulse{animation:ring-pulse 2.2s ease-in-out infinite;}
 @media (prefers-reduced-motion: reduce){.status-ring.is-pulse{animation:none;}.status-ring .ring-arc{transition:none;}}
+.mdl-st{display:inline-flex;align-items:center;gap:7px;font-size:var(--fs-meta);font-weight:500;color:var(--ink-2);white-space:nowrap;}
+.mdl-st::before{content:'';width:8px;height:8px;border-radius:50%;background:var(--slate);flex:none;}
+.mdl-st.ok::before{background:var(--green);}
+.mdl-st.need{color:var(--ink);}
+.mdl-st.need::before{background:var(--amber);}
+.mdl-st.fail{color:var(--red-ink-strong);}
+.mdl-st.fail::before{background:var(--red);}
+.mdl-st.off::before{color:var(--slate);background:none;box-shadow:inset 0 0 0 2px currentColor;}
+.mdl-st-sm{font-size:var(--fs-caption);gap:5px;}
+.mdl-st-sm::before{width:6px;height:6px;}
+.mdl-st-sm.off::before{box-shadow:inset 0 0 0 1.5px currentColor;}

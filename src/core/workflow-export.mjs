@@ -21,6 +21,7 @@ import { defaultRoot } from './settings.mjs';
 import { buildGraphManifest } from '../shared/graph/manifest.mjs';
 import { withCommentRule } from './comment-rule.mjs';
 import { portsOf, findPort } from '../shared/graph/ports.mjs';
+import { classifyLoops } from '../shared/graph/loops.mjs';
 
 const FRONTMATTER_RE = /^---\s*\n([\s\S]*?)\n---\n?/;
 
@@ -52,6 +53,8 @@ function customChannelBasename(channel, { cycle = 1, channelDefs } = {}) {
 }
 
 function collectChannelDefs() { return {}; }
+
+const agentSteps = (steps) => steps.map((group) => group.filter((node) => !node.byHand));
 
 export function distinctAgents(steps) {
   const seen = [];
@@ -214,7 +217,7 @@ function producerFileFor(graph, srcNodeId, srcPortId, cycle, channelDefs, seen) 
   if (!tnode) return undefined;
   if (tnode.kind === 'task') return 'prompt.md';
   if (tnode.kind === 'end') return undefined;
-  if (tnode.kind === 'agent') {
+  if (tnode.kind === 'agent' || tnode.kind === 'script') {
     const key = graph.nodes[srcNodeId]?.key || tnode.key;
     return outputConsoleFile(key, findPort(portsOf(graph.ports, tnode), srcPortId, 'out'), cycle, channelDefs);
   }
@@ -242,6 +245,11 @@ function deriveNodeIo(graph, tnode, nodeKey, { cycle = 1, channelDefs } = {}) {
   return { reads, writes };
 }
 
+function changedParams({ meta, params }) {
+  return (meta.params || []).filter((p) => params[p.id] !== undefined && params[p.id] !== p.default)
+    .map((p) => `${p.label || p.id}: \`${String(params[p.id]).replace(/\s+/g, ' ')}\``);
+}
+
 async function buildExportSet({ workflowId, destination, projectDir, slug, includeAgents = true, repoRoot, use = 'draft' }) {
   const row = await readWorkflow(workflowId);
   const tpl = exportContentOf(row, use);
@@ -255,19 +263,23 @@ async function buildExportSet({ workflowId, destination, projectDir, slug, inclu
   const channelDefs = collectChannelDefs(registry);
 
   const graph = await resolveGraph(destination === 'project' ? projectDir : null, workflowId, registry, undefined, { use });
-  const scriptNodes = (graph.template.nodes || []).filter((n) => n && n.kind === 'script');
-  if (scriptNodes.length) {
-    const names = scriptNodes.map((n) => `${graph.nodes[n.id]?.meta?.displayName || n.key} (${n.id})`);
+  const { sccOf } = classifyLoops(graph.template, graph.ports);
+  const inLoop = (id) => (graph.template.nodes || []).some((n) => n && n.id !== id && sccOf.get(n.id) === sccOf.get(id));
+  const refused = (graph.template.nodes || []).filter((n) => n && n.kind === 'script')
+    .filter((n) => !graph.nodes[n.id]?.meta?.byHand || graph.nodes[n.id].meta.verdict || inLoop(n.id));
+  if (refused.length) {
+    const names = refused.map((n) => `${graph.nodes[n.id]?.meta?.displayName || n.key} (${n.id})`);
     throw Object.assign(err(`export to Claude Code does not carry script cards yet: ${names.join(', ')}`, 'UNSUPPORTED'),
-      { nodes: scriptNodes.map((n) => n.id) });
+      { nodes: refused.map((n) => n.id) });
   }
   const manifest = buildGraphManifest(graph.template, graph.agentsByKey,
-    { overlays: { nodes: graph.nodes, wires: graph.wires } });
+    { overlays: { nodes: graph.nodes, wires: graph.wires }, scripts: graph.scriptsByKey });
   const tnodeById = new Map((graph.template.nodes || []).map((n) => [n.id, n]));
   const offClaude = (rn) => typeof rn.engine === 'string' && rn.engine !== 'claude';
   const enrich = (cell) => {
     const rn = graph.nodes[cell.id] || {};
     const io = deriveNodeIo(graph, tnodeById.get(cell.id), rn.key, { channelDefs });
+    if (rn.kind === 'script') return { nodeId: cell.id, uiPhase: cell.label, byHand: rn.meta.byHand, settings: changedParams(rn), ...io };
     return {
       nodeId: cell.id, key: rn.key, uiPhase: cell.uiPhase,
       tools: Array.isArray(rn.tools) ? rn.tools : [],
@@ -284,7 +296,7 @@ async function buildExportSet({ workflowId, destination, projectDir, slug, inclu
 
   const warnings = [];
 
-  for (const group of resolved.steps) {
+  for (const group of agentSteps(resolved.steps)) {
     for (const node of group) {
       if (registry[node.key]?.scope === 'workspace-only') {
         throw err(
@@ -304,7 +316,7 @@ async function buildExportSet({ workflowId, destination, projectDir, slug, inclu
     }
   }
 
-  const nodes = resolved.steps.map((group) => group.map((node) => applyCapabilityLayer(node)));
+  const nodes = resolved.steps.map((group) => group.map((node) => (node.byHand ? node : applyCapabilityLayer(node))));
 
   const nodeById = new Map();
   for (const g of resolved.steps) for (const n of g) nodeById.set(n.nodeId, n);
@@ -320,7 +332,7 @@ async function buildExportSet({ workflowId, destination, projectDir, slug, inclu
     };
   });
 
-  const keys = distinctAgents(resolved.steps);
+  const keys = distinctAgents(agentSteps(resolved.steps));
   const agents = keys.map((key) => {
     const meta = registry[key] || {};
     const stem = assertName(String(meta.agentFile || `${key}.md`).replace(/\.md$/, ''), 'agent name');
@@ -390,15 +402,20 @@ function makeSkillMd(set, nameFor) {
     '# 2. Run-local artifacts: saved on disk, never committed.',
     'RUN_DIR="ai-artifacts/pipelines/$(date +%Y-%m-%d)-' + slug + '"',
     'mkdir -p "$RUN_DIR"',
+    ...(nodes.flat().some((n) => n.byHand) ? ['',
+      '# 3. What was there before this run, for a later step.',
+      '{ git rev-parse HEAD && git status --porcelain -uall; } > "$RUN_DIR/before.txt" 2>/dev/null ||',
+      '  find . \\( -name .git -o -name ai-artifacts \\) -prune -o \\( -type f -o -type l \\) -print > "$RUN_DIR/before.txt"'] : []),
     '```',
     'All `$RUN_DIR/...` paths below are absolute once `$RUN_DIR` is resolved. Write the user prompt to `$RUN_DIR/prompt.md` first.', '');
 
+  const isAfterLoop = (i) => loops.some((fb) => resolved.steps.slice(0, i).flat().some((n) => n.nodeId === fb.from));
   resolved.steps.forEach((group, i) => {
-    const flat = nodes[i];
-    L.push(`## Step ${i + 1}${flat.length > 1 ? ' (dispatch all nodes in parallel)' : ''}`, '');
-    flat.forEach((n) => {
+    const [agents, own] = [agentSteps([nodes[i]])[0], nodes[i].filter((n) => n.byHand)];
+    const render = (f) => (f ? `\`$RUN_DIR/${f}\`` : 'the working tree');
+    L.push(`## Step ${i + 1}${agents.length > 1 ? ' (dispatch all nodes in parallel)' : ''}`, '');
+    agents.forEach((n) => {
       const dispatch = nameFor(n.key);
-      const render = (f) => (f ? `\`$RUN_DIR/${f}\`` : 'the working tree');
       const readsLine = (n.reads || []).map(render).join(', ') || '(the user prompt)';
       const writesLine = (n.writes || []).map(render).join(', ') || '(none)';
       L.push(`### Dispatch \`${dispatch}\``);
@@ -415,6 +432,15 @@ function makeSkillMd(set, nameFor) {
           '  and pass that path into every later node that consumes `clarify`.');
       }
       L.push('');
+    });
+    own.forEach((n) => {
+      L.push(`### ${n.uiPhase}`,
+        `- Do this step yourself, in this session, without a subagent${agents.length ? ', once every subagent of this step is done' : ''}.`,
+        `- Consumes: ${n.reads.map(render).join(', ') || '(nothing)'}`,
+        `- Produces: ${n.writes.map(render).join(', ') || '(none)'}`,
+        ...(isAfterLoop(i) ? ['- Do it once, when every feedback loop among the steps above has ended.'] : []),
+        '- What was there before this run is in `$RUN_DIR/before.txt`: its commit and the files not committed yet, or every file when there is no git.',
+        ...n.settings.map((s) => `- ${s}`), '', n.byHand, '');
     });
   });
 
@@ -576,7 +602,7 @@ async function classifyTargets(set, nameFor, { agentsOnly = false } = {}) {
   }
   if (set.includeAgents) {
     const nodeByKey = new Map();
-    for (const g of set.nodes) for (const n of g) if (!nodeByKey.has(n.key)) nodeByKey.set(n.key, n);
+    for (const g of agentSteps(set.nodes)) for (const n of g) if (!nodeByKey.has(n.key)) nodeByKey.set(n.key, n);
     for (const a of set.agents) {
       const finalName = nameFor(a.key);
       const body = await makeAgentMd(a, nodeByKey.get(a.key), finalName, set.agentSrcCache);

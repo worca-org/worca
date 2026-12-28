@@ -70,6 +70,10 @@ export function isRemoteMode(cfg) {
   return cfg.allowedHosts.some((h) => !LOCAL_HOSTNAMES.has(h));
 }
 
+export function remoteModeOf(env = process.env) {
+  try { return isRemoteMode(readRemoteAccessConfig(env)); } catch { return false; }
+}
+
 export function checkRemoteAccessConfig(cfg, { bindHost = '127.0.0.1', gateways = [] } = {}) {
   const errors = [];
   const warnings = [];

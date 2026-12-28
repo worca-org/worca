@@ -13,6 +13,7 @@ import { evaluateAddedProject } from '../../../src/core/repo-readiness/projects.
 import { readinessEnabled } from '../../../src/core/repo-readiness/evaluate.mjs';
 import { assertChatSourceBranchInput, getProjectsRoot } from '../../../src/core/settings.mjs';
 import { applyCreationSourceBranch } from '../../../src/core/settings-cascade.mjs';
+import { linkedFolderSide } from '../../../src/core/wsl-side.mjs';
 import path from 'node:path';
 import { HARDENED_CLONE_ONLY_TEXT, isHardenedBox } from '../../../src/core/security-posture.mjs';
 import { readProjectActions, writeProjectActions } from '../../../src/core/config.mjs';
@@ -61,11 +62,18 @@ app.post('/api/projects/:key/dev-server', async (req, res) => {
   }
 });
 
+async function sideOf() {
+  try { return await ctx.sideContext(); } catch { return null; }
+}
+
 async function projectsForApi(list) {
   const { available } = await gitState();
+  const side = await sideOf();
   return list.map((p) => {
     const made = p.exists ? worcaNestedRepoOf(p.path) : null;
+    const otherSide = p.exists ? linkedFolderSide(p.path, side) : null;
     return { ...p, workMode: effectiveWorkMode(p.vcs, available), displayPath: displayPath(p.path), ownedFolder: ownsProjectFolder(p),
+      ...(otherSide ? { otherSide } : {}),
       ...(made ? { nestedRepo: { repoRoot: made.repoRoot, hint: worcaNestedRepoHint(p.path, made) } } : {}),
       ...(teamMemoryAvailability(p.key).offer ? { teamMemoryOffer: true } : {}) };
   });
@@ -176,6 +184,8 @@ app.get('/api/projects/probe', async (req, res) => {
     if (out.repoRoot && ctx.fsLimitedHere(req) && !(await checkInside(out.repoRoot, await ctx.fsAllowedRoots())).inside) {
       delete out.repoRoot; delete out.nestedHint;
     }
+    const otherSide = linkedFolderSide(normalizeProjectPath(raw), await sideOf());
+    if (otherSide) out.otherSide = otherSide;
     return res.json(out);
   } catch (err) { return projectAddFail(res, err); }
 });

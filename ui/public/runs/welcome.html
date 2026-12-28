@@ -42,12 +42,13 @@
       </div>
     </div>
 
-    <div id="engine-setup-modal" class="viewer-modal hidden" role="dialog" aria-modal="true" aria-labelledby="engine-setup-title">
+    <div id="engine-setup-modal" class="viewer-modal hidden" role="dialog" aria-modal="true" aria-labelledby="engine-setup-title" aria-describedby="engine-setup-state engine-setup-guide">
       <div class="card ob-setup dlg">
         <div class="dlg-head">
           <div class="card-head">
-            <h2 id="engine-setup-title">Connect Claude Code</h2>
-            <button type="button" id="engine-setup-close" class="btn">Close</button>
+            <span id="engine-setup-mark"></span>
+            <h2 id="engine-setup-title">Claude Code</h2>
+            <span id="engine-setup-state" class="mdl-st off">Checking…</span>
           </div>
         </div>
         <div class="dlg-body">
@@ -57,6 +58,7 @@
         <div class="dlg-foot">
           <div class="stop-actions">
             <a id="engine-setup-docs" class="ob-setup-docs-link" href="#" target="_blank" rel="noopener noreferrer">Docs <span aria-hidden="true">↗</span></a>
+            <button type="button" id="engine-setup-close" class="btn">Close</button>
             <button type="button" id="engine-setup-check" class="btn btn-primary">Check again</button>
           </div>
         </div>

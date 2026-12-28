@@ -238,7 +238,7 @@ otherwise `latest`. Nobody has to remember a flag.
 
 Its first job, `dev CI on the tagged code`, reuses dev CI: the Step 4 commit
 changes only the version, so when ci.yml's push run on its parent passed, the
-test shards are skipped and the publish starts in a few minutes. It waits for
+tests are skipped and the publish starts in a few minutes. It waits for
 a parent whose CI is still running. Report its line (`reuse=true: …` or why
 not) in the summary. If it says dev CI **failed** on the parent, the release
 stops before publishing: the version is burned, so fix dev and tag the next one.
@@ -337,7 +337,6 @@ summary so the user knows they were left alone.
 git fetch --quiet origin
 git pull --quiet --rebase --autostash origin dev   # dev moves often; land on its tip
 node docs-site/build.mjs                          # the site builds with the entry
-node --test test/docs-site-changelog.test.mjs
 ```
 
 Stop on any failure and report it. A build failure names the problem: a

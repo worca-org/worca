@@ -114,7 +114,11 @@ point with the pending proposal, so a pause, a cost cap or a server restart resu
 into the same proposal without a second classifier call; Accept re-checks for a twin
 before saving a row. The recipe guide (`src/core/auto/recipes.mjs`) is an additive
 ladder (implementer only, + reviewer, + clarify/planner, + refiner) with the web
-test pair, the decomposer and the plan reviewer as signal-gated modifiers.
+test pair, the decomposer and the plan reviewer as signal-gated modifiers. A stage of a
+shape names an agent, or a script with fixed ports (`{ "script": "<key>" }`). The
+classifier may not choose a script: Worca itself adds `discardTests` as the last stage
+when an agent of the shape has `sideEffect: 'code'`, unless the classifier answered
+`testsWanted: true` (`finishShape`, `src/core/auto/recipes.mjs`).
 
 **Which harness decides.** The classifier is a helper job, like titles and summaries:
 it runs on the run's default harness when that harness runs helpers (Claude Code, Codex,

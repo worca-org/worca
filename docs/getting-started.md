@@ -200,11 +200,3 @@ made-up examples; opening it never changes anything in your workspace or project
   `workspaces-changed`, `team-metrics-changed`, `team-policy-changed`,
   `onboarding-changed`, on a run
   finishing, on an Ask turn ending and on a Workflows save (coalesced, 250 ms).
-
-## Tests
-
-`test/onboarding-status.test.mjs` (probes), `test/api-onboarding.test.mjs`
-(routes), `test/ui-getting-started.test.mjs` (shelf, pill, welcome bindings),
-`test/ui-guide-spot.test.mjs` (attach, exits, re-acquire, fallbacks),
-`test/ui-onboarding-shell.test.mjs` (shell markup, the first visit) and
-`test/ui-onboarding-shell-shared.test.mjs` (Hide / Show again, guides across views).

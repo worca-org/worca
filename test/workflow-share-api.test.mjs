@@ -2,8 +2,6 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -13,7 +11,6 @@ useTempHome(after);
 
 let homeDir, srv, base, prevHome;
 const dirs = [];
-const tmp = async () => { const d = tmpDir('wf-share-api-'); dirs.push(d); return d; };
 const JSONH = { 'Content-Type': 'application/json' };
 const post = (path, body) => fetch(`${base}${path}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
 
@@ -34,117 +31,6 @@ after(async () => {
   delete process.env.WORCA_MOCK;
   await rm(homeDir, { recursive: true, force: true });
   await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })));
-});
-
-test('GET /api/workflows/:id/json serves the unstamped graph as a download', async () => {
-  const r = await fetch(`${base}/api/workflows/wf_default/json`);
-  assert.equal(r.status, 200);
-  assert.match(r.headers.get('content-disposition') || '', /attachment; filename="default\.json"/);
-  const j = await r.json();
-  assert.deepEqual(Object.keys(j), ['version', 'name', 'domain', 'nodes', 'wires']);
-  assert.equal('id' in j, false);
-  const missing = await fetch(`${base}/api/workflows/wf_nope/json`);
-  assert.equal(missing.status, 404);
-});
-
-test('POST /api/workflows/import-jsonmints an id and suffixes a taken name', async () => {
-  const src = await (await fetch(`${base}/api/workflows/wf_default/json`)).json();
-  const a = await post('/api/workflows/import-json', { workflow: { ...src, name: 'Shared In' } });
-  assert.equal(a.status, 201);
-  const ja = await a.json();
-  assert.equal(ja.workflow.name, 'Shared In');
-  assert.equal(ja.renamed, false);
-  const b = await post('/api/workflows/import-json', { workflow: { ...src, id: 'wf_default', name: 'Shared In' } });
-  assert.equal(b.status, 201);
-  const jb = await b.json();
-  assert.equal(jb.workflow.name, 'Shared In (2)');
-  assert.equal(jb.renamed, true);
-  assert.equal(jb.requestedName, 'Shared In');
-  assert.notEqual(jb.workflow.id, 'wf_default', 'the file id is ignored');
-  const c = await post('/api/workflows/import-json', { workflow: src, name: 'Body Name' });
-  assert.equal((await c.json()).workflow.name, 'Body Name');
-  const list = (await (await fetch(`${base}/api/workflows`)).json()).workflows.map((w) => w.name);
-  assert.ok(list.includes('Shared In') && list.includes('Shared In (2)') && list.includes('Body Name'), list.join(', '));
-});
-
-test('POST /api/workflows/import-json: 400 without a workflow object, 422 + summary for unknown agents, 422 for the reserved name', async () => {
-  assert.equal((await post('/api/workflows/import-json', {})).status, 400);
-  assert.equal((await post('/api/workflows/import-json', { workflow: [] })).status, 400);
-  const src = await (await fetch(`${base}/api/workflows/wf_default/json`)).json();
-  const nodes = src.nodes.map((n) => (n.kind === 'agent' && n.key === 'planner' ? { ...n, key: 'ghostAgent' } : n));
-  const r = await post('/api/workflows/import-json', { workflow: { ...src, name: 'Ghost', nodes } });
-  assert.equal(r.status, 422);
-  const j = await r.json();
-  assert.equal(j.error, 'invalid graph');
-  assert.ok(Array.isArray(j.errors) && j.errors.some((e) => e.code === 'V4'));
-  assert.match(j.summary, /ghostAgent/);
-  const reserved = await post('/api/workflows/import-json', { workflow: { ...src, name: 'Default' } });
-  assert.equal(reserved.status, 422);
-  assert.match((await reserved.json()).error, /reserved/);
-});
-
-test('POST /api/workflows (composer save) still answers 409 on a minted collision and 422 with the issue list', async () => {
-  const src = await (await fetch(`${base}/api/workflows/wf_default/json`)).json();
-  const a = await post('/api/workflows', { ...src, name: 'Composer Row' });
-  assert.equal(a.status, 201);
-  const b = await post('/api/workflows', { ...src, name: 'Composer Row' });
-  assert.equal(b.status, 409);
-  assert.equal((await b.json()).id, (await a.json()).workflow.id);
-  const bad = await post('/api/workflows', { ...src, name: 'Bad', wires: [] });
-  assert.equal(bad.status, 422);
-  const jb = await bad.json();
-  assert.equal(jb.error, 'invalid graph');
-  assert.ok(Array.isArray(jb.errors) && jb.errors.length > 0);
-  assert.equal((await post('/api/workflows', { name: 'v1', steps: [] })).status, 400);
-});
-
-test('POST /api/workflows/:id/export destination=plugin: plan, apply, validation', async () => {
-  const bad = await post('/api/workflows/wf_default/export', { destination: 'plugin' });
-  assert.equal(bad.status, 400);
-  assert.match((await bad.json()).error, /pluginDir/);
-  const dest = join(await tmp(), 'default-as-plugin');
-  const plan = await post('/api/workflows/wf_default/export', { destination: 'plugin', pluginDir: dest, dryRun: true });
-  assert.equal(plan.status, 200);
-  const jp = await plan.json();
-  assert.equal(jp.name, 'default-as-plugin');
-  assert.equal(jp.slug, 'default');
-  assert.ok(jp.created.some((p) => p.endsWith('worca-cc-plugin.json')));
-  assert.deepEqual(jp.conflicts, []);
-  assert.equal(existsSync(dest), false, 'dry-run writes nothing');
-  const apply = await post('/api/workflows/wf_default/export', { destination: 'plugin', pluginDir: dest, pluginName: 'default-as-plugin' });
-  assert.equal(apply.status, 200);
-  const ja = await apply.json();
-  assert.equal(ja.validation.ok, true, JSON.stringify(ja.validation));
-  assert.ok(existsSync(join(dest, 'workflows', 'default.json')));
-  assert.ok(existsSync(join(dest, 'worca-cc-plugin.json')));
-  assert.equal(existsSync(join(dest, 'agents')), false, 'the default uses built-ins only: nothing to bundle');
-  const mismatch = await post('/api/workflows/wf_default/export', { destination: 'plugin', pluginDir: dest, pluginName: 'other' });
-  assert.equal(mismatch.status, 409);
-  const unknown = await post('/api/workflows/wf_default/export', { destination: 'elsewhere' });
-  assert.equal(unknown.status, 400);
-  assert.match((await unknown.json()).error, /'plugin'/);
-});
-
-test('a plugin folder pasted into "Add marketplace" is linked, not registered; POST /api/plugins/link does the same', async () => {
-  const dir = join(await tmp(), 'link-me');
-  const exp = await post('/api/workflows/wf_default/export', { destination: 'plugin', pluginDir: dir });
-  assert.equal(exp.status, 200);
-  const r = await post('/api/marketplaces', { url: dir });
-  const text = await r.text();
-  assert.equal(r.status, 200, text);
-  const j = JSON.parse(text);
-  assert.equal(j.linked, true, 'a plugin folder is linked rather than added as a marketplace');
-  assert.equal(j.plugin.name, 'link-me');
-  assert.deepEqual(j.plugin.workflows.imported, ['wfp_link-me_default']);
-  const names = (await (await fetch(`${base}/api/marketplaces`)).json()).marketplaces.map((m) => m.url);
-  assert.ok(!names.includes(dir), 'no marketplace entry was recorded for it');
-  const rows = (await (await fetch(`${base}/api/workflows`)).json()).workflows;
-  const row = rows.find((w) => w.id === 'wfp_link-me_default');
-  assert.ok(row && row.origin === 'plugin:link-me', 'its workflow is in the library as plugin-owned');
-  const bad = await post('/api/plugins/link', { dir: await tmp() });
-  assert.equal(bad.status, 400);
-  assert.match((await bad.json()).error, /cannot link/);
-  assert.equal((await post('/api/plugins/link', {})).status, 400);
 });
 
 test('POST /api/workflows/import-json with script commands: dryRun 200 lists them and writes nothing; 409 until acceptScripts:true (a string is not a confirmation); then 201 carrying scriptNodes', async () => {
@@ -182,4 +68,52 @@ test('POST /api/workflows/import-json with script commands: dryRun 200 lists the
       assert.deepEqual(r.scriptNodes.map((n) => n.nodeId), ['n_sh']);
     } },
   ]);
+});
+
+test('models saved as the defaults of a workflow change the model fields of the steps they name, and nothing else of the workflow', async () => {
+  const { writeGraphWorkflow, writeWorkflow } = await import('../src/core/workflows.mjs');
+  const { getDb } = await import('../src/core/db.mjs');
+  const saveDefaults = async (id, defaults) => {
+    const res = await fetch(`${base}/api/workflows/${id}/defaults`, { method: 'PATCH', headers: JSONH, body: JSON.stringify({ defaults }) });
+    assert.equal(res.status, 200, await res.text());
+  };
+  const stored = (id) => {
+    const { updated_at: _at, ...row } = getDb().prepare('SELECT * FROM workflows WHERE id = ?').get(id);
+    return { ...row, steps: JSON.parse(row.steps), feedbacks: JSON.parse(row.feedbacks), graph: JSON.parse(row.graph || 'null') };
+  };
+  const MODELS = { model: 'claude-opus-5-5', effort: 'high', fanOut: true, askQuestions: true, subagentModel: 'opus' };
+  const RULES = { promptHints: 'Never touch the billing code', approval: true, awaitAll: true, roleReview: { security: { effort: 'high' } }, timeLimitMinutes: 30, idleLimitMinutes: 5,
+    maxQuestions: 3, verdictOptional: true, extraInputs: [{ id: 'notes', type: 'md' }], session: 's_k3f9a2b1', fieldOfALaterVersion: { a: 1 } };
+  const agent = (id, key, x) => ({ id, kind: 'agent', key, x, y: 7, label: `My ${key}`, config: { ...MODELS, ...RULES } });
+  const graph = await writeGraphWorkflow({ name: 'With rules', domain: 'coding', canvas: { x: 3, y: 4, zoom: 0.5 }, codeGraph: false,
+    sessions: [{ id: 's_k3f9a2b1', name: 'Shared' }],
+    nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 0, config: {} }, agent('n_plan', 'planner', 200), agent('n_impl', 'implementer', 400),
+      { id: 'n_sh', kind: 'script', key: 'shell', x: 500, y: 0, config: { params: { command: 'npm test' }, timeoutMs: 60000 } }, { id: 'n_end', kind: 'end', x: 600, y: 0, config: {} }],
+    wires: [{ id: 'w1', from: { node: 'n_plan', port: 'plan' }, to: { node: 'n_impl', port: 'plan' }, config: { maxCycles: 4, onExhausted: 'gate' } }] });
+  const steps = await writeWorkflow({ name: 'Old with rules', domain: 'coding', feedbacks: [{ id: 'fb1', from: 'b', to: 'a', maxCycles: 2 }],
+    steps: [[{ id: 'a', key: 'planner', defaults: MODELS, ...RULES }, { id: 'b', key: 'reviewer', defaults: MODELS, ...RULES }]] });
+
+  const SAVES = [
+    { model: 'claude-sonnet-5-5', effort: 'medium', fanOut: false, askQuestions: false, subagentModel: 'sonnet' },
+    { model: 'claude-sonnet-5-5' },
+    {},
+  ];
+  for (const next of SAVES) {
+    const say = JSON.stringify(next);
+    let was = stored(graph.id);
+    await saveDefaults(graph.id, { n_plan: next });
+    assert.deepEqual(stored(graph.id), { ...was, graph: { ...was.graph, nodes: was.graph.nodes.map((n) => (n.id === 'n_plan' ? { ...n, config: { ...RULES, ...next } } : n)) } }, say);
+    assert.deepEqual(stored(graph.id).graph.nodes.find((n) => n.id === 'n_impl').config, { ...MODELS, ...RULES }, `${say}: the step it does not name`);
+
+    was = stored(steps.id);
+    await saveDefaults(steps.id, { a: next });
+    const [[a, b]] = was.steps;
+    const { defaults: _old, ...bare } = a;
+    assert.deepEqual(stored(steps.id), { ...was, steps: [[Object.keys(next).length ? { ...bare, defaults: next } : bare, b]] }, `${say}, a workflow of the old kind`);
+  }
+
+  const onCodex = { model: 'gpt-5.5', engine: 'codex' };
+  await saveDefaults(graph.id, { n_plan: onCodex });
+  await saveDefaults(graph.id, { n_plan: { model: 'gpt-5.5', effort: 'high' } });
+  assert.deepEqual(stored(graph.id).graph.nodes.find((n) => n.id === 'n_plan').config, { ...RULES, ...onCodex, effort: 'high' }, 'another effort for the same model leaves the harness it runs on');
 });

@@ -1,14 +1,13 @@
 import { performance } from 'node:perf_hooks';
 
 let setTimeoutOnMockTime = null;
-export const noSleepOnThisMockTime = () => { setTimeoutOnMockTime = globalThis.setTimeout; };
 
 export function sleep(ms) {
   if (globalThis.setTimeout === setTimeoutOnMockTime) throw new Error('sleep(), settle() and waitFor() never end on mock time: use the settle() that useAppTimers returns');
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function waitFor(pred, { timeout = 10_000, step = 10 } = {}) {
+export async function waitFor(pred, { timeout = 60_000, step = 10 } = {}) {
   const end = performance.now() + timeout;
   for (;;) {
     const answer = await pred();

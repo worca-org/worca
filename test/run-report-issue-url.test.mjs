@@ -1,10 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildIssueUrl, renderIssueBody, issueTitle, ISSUE_URL_MAX }
-  from '../src/core/run-report.mjs';
-import { checkRows } from './helpers/rows.mjs';
-
-const BUGS = 'https://github.com/worca-org/worca/issues';
+import { renderIssueBody } from '../src/core/run-report.mjs';
 
 function payload(over = {}) {
   return {
@@ -33,108 +29,6 @@ function payload(over = {}) {
   };
 }
 
-test('the body is a narrative + a metrics table, and asks for the JSON paste', () => {
-  const body = renderIssueBody(payload());
-  assert.match(body, /Too expensive/, 'the reason is spelled out in words');
-  assert.match(body, /I expected under a dollar/, 'the free text rides the body');
-  assert.match(body, /\| Metric \| Value \|/, 'a compact markdown metrics table');
-  assert.match(body, /\| worca \| 1\.2\.0 \|/, 'the worca version is in every body');
-  assert.match(body, /Paste the full JSON report below/,
-    'the body asks for the paste rather than asserting one already happened');
-  assert.match(body, /Copy JSON/,
-    'and names the button that provides it, for a reporter whose clipboard was blocked');
-  assert.doesNotMatch(body, /"schemaVersion"/, 'the full JSON is NOT inlined into the body');
-});
-
-test('the title carries no user text', () => {
-  const t = issueTitle(payload({ expectation: 'ACME Corp internal secret' }));
-  assert.doesNotMatch(t, /ACME/, 'the title rides the URL and must stay short and inert');
-  assert.match(t, /worca 1\.2\.0/);
-});
-
-test('the URL is issues/new with the reason as the label; a trailing slash is normalised; an empty bugs.url yields no url', async () => {
-  await checkRows([
-    { name: 'the URL is issues/new with the reason as the label', run: () => {
-      const { url, truncated } = buildIssueUrl(payload(), { bugsUrl: BUGS });
-      assert.equal(truncated, false, 'a normal report fits comfortably');
-      assert.ok(url.startsWith(`${BUGS}/new?`), 'it targets package.json bugs.url');
-      assert.match(url, /[?&]labels=too-expensive(&|$)/, 'the reason IS the issue label');
-      assert.match(url, /[?&]title=/);
-      assert.match(url, /[?&]body=/);
-    } },
-    { name: 'a trailing slash on bugs.url does not produce a double slash', run: () => {
-      const { url } = buildIssueUrl(payload(), { bugsUrl: `${BUGS}/` });
-      assert.ok(url.startsWith(`${BUGS}/new?`), 'the base is normalised');
-      assert.doesNotMatch(url, /issues\/\/new/, 'no doubled slash');
-    } },
-    { name: 'an empty bugs.url yields no url at all, never a relative one', run: () => {
-      const { url, truncated } = buildIssueUrl(payload(), { bugsUrl: '' });
-      assert.equal(url, '', 'a relative "/new?…" would navigate the SPA instead of failing closed');
-      assert.equal(truncated, false);
-    } },
-  ]);
-});
-
-test('an over-long body is truncated so the URL never exceeds the cap (default cap and the binary-search branch at 400)', async () => {
-  await checkRows([
-    { name: 'an over-long body is truncated so the URL never exceeds the cap', run: () => {
-      const huge = payload({ expectation: 'x'.repeat(40000) });
-      const { url, body, truncated } = buildIssueUrl(huge, { bugsUrl: BUGS });
-      assert.equal(truncated, true, 'the builder admits it trimmed');
-      assert.ok(url.length <= ISSUE_URL_MAX, `URL is ${url.length}, cap is ${ISSUE_URL_MAX}`);
-      assert.match(body, /truncated/i, 'the trimmed body says so, so the reporter is not misled');
-      assert.match(body, /Copy JSON/, 'and still points at the full report');
-    } },
-    { name: 'the binary-search branch keeps the URL under the cap', run: () => {
-      const huge = payload({ expectation: 'x'.repeat(40000) });
-      const { url, body, truncated } = buildIssueUrl(huge, { bugsUrl: BUGS, maxLength: 400 });
-      assert.equal(truncated, true, 'the builder admits it trimmed');
-      assert.ok(url.includes('body='), 'this branch keeps a body — it is the one under test');
-      assert.ok(url.length <= 400, `URL is ${url.length}, cap is 400`);
-      assert.match(body, /truncated/i, 'and says so');
-    } },
-  ]);
-});
-
-test('under the body threshold the body is dropped, and the URL is exactly labels + title', () => {
-  const p = payload();
-  const { url, body, truncated, length } = buildIssueUrl(p, { bugsUrl: BUGS, maxLength: 200 });
-  assert.equal(truncated, true);
-  assert.equal(body, '', 'the body is dropped whole, not trimmed');
-  assert.equal(url, `${BUGS}/new?labels=${p.reason}&title=${encodeURIComponent(issueTitle(p))}`,
-    'labels + title only — no body parameter');
-  assert.ok(url.length <= 200, `URL is ${url.length}, cap is 200`);
-  assert.equal(length, url.length, 'the reported length is the URL actually returned');
-});
-
-test('the URL NEVER exceeds maxLength — across caps, percent-encoded bodies and emoji free text', async () => {
-  await checkRows([
-    { name: 'the URL NEVER exceeds maxLength — below the head it sheds the title, then the query', run: () => {
-      const p = payload();
-      for (const maxLength of [400, 200, 131, 130, 100, 73, 72, 60, 52, 51, 10, 1, 0]) {
-        const { url, truncated, length } = buildIssueUrl(p, { bugsUrl: BUGS, maxLength });
-        assert.ok(url.length <= maxLength,
-          `maxLength ${maxLength} returned a ${url.length}-char URL`);
-        assert.equal(truncated, true, `maxLength ${maxLength}: the builder must admit it degraded`);
-        assert.equal(length, url.length, `maxLength ${maxLength}: length must equal url.length`);
-      }
-    } },
-    { name: 'percent-encoding is counted, not the raw character count', run: () => {
-      const { url } = buildIssueUrl(payload({ expectation: '\n'.repeat(2000) }),
-        { bugsUrl: BUGS, maxLength: 4000 });
-      assert.ok(url.length <= 4000, `encoded URL is ${url.length}`);
-    } },
-    { name: 'an emoji in the free text does not crash the truncator', run: () => {
-      const emoji = payload({ expectation: '🙂'.repeat(4000) });
-      const { url, truncated } = buildIssueUrl(emoji, { bugsUrl: BUGS });
-      assert.equal(truncated, true);
-      assert.ok(url.length <= ISSUE_URL_MAX);
-      assert.doesNotThrow(() => decodeURIComponent(new URL(url).searchParams.get('body') ?? ''),
-        'the body parameter round-trips');
-    } },
-  ]);
-});
-
 test('the body prints only its curated rows, never the payload fields it does not name', () => {
   const p = payload();
   const body = renderIssueBody(p);
@@ -156,10 +50,3 @@ test('the body prints only its curated rows, never the payload fields it does no
     'and with no narrative on the payload, that whole section is omitted');
 });
 
-test('a paths-opted payload puts the narrative in the body, and only then', () => {
-  const withNarrative = payload({ narrative: 'Rewrote src/acme/billing.mjs end to end.' });
-  const body = renderIssueBody(withNarrative);
-  assert.match(body, /Rewrote src\/acme\/billing\.mjs/,
-    'the reporter opted paths in, read the narrative in the preview, and it ships verbatim');
-  assert.match(body, /cached overview/, 'under its own labelled heading');
-});

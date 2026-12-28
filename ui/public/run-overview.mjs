@@ -7,6 +7,7 @@ import { RUN_STATES } from '../../src/shared/run-model.mjs';
 import { ledgerRows } from '../../src/shared/run-steps.mjs';
 import { rowMs } from './graph/run-decor.mjs';
 import { plural } from '../../src/shared/text.mjs';
+import { appendInline } from './engine-setup.mjs';
 
 const okHref = (u) => typeof u === 'string' && (/^#/.test(u) || isSafeHref(u));
 const countOf = (v) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? n : 0; };
@@ -163,7 +164,7 @@ function needParts(host) {
     tx.append(text, more);
   }
   if (!details.id) details.id = `rov-need-details-${++needSeq}`;
-  return { ic, text, more, acts, details };
+  return { ic, tx, text, more, acts, details };
 }
 
 function detailsBody(doc, details, h) {
@@ -284,8 +285,15 @@ export function paintRovNeed(host, need, h = {}) {
     setHidden(p.more, !need.more);
     p.details.replaceChildren();
     setHidden(p.details, true);
+    for (const old of [...p.tx.children].filter((c) => c.classList.contains('rov-need-note'))) old.remove();
     if (!need.custom) {
       setText(p.text, need.text);
+      if (need.note) {
+        const box = node(doc, 'div', 'finding-text rov-need-note');
+        box.appendChild(appendInline(doc, node(doc, 'p', 'finding-cause'), need.note.cause));
+        if (need.note.fix) box.appendChild(appendInline(doc, node(doc, 'p', 'finding-fix'), need.note.fix));
+        p.tx.appendChild(box);
+      }
       const title = need.oneLine ? String(need.text ?? '') : String(need.title ?? '');
       if (title) p.text.title = title; else p.text.removeAttribute('title');
       const row = { details: p.details };

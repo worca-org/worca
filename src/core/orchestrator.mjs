@@ -51,9 +51,9 @@ import { resolveDefragModel, agentPairText } from './memory-defrag-model.mjs';
 import { roleOf, resolveJobModel, JobModelRefusal } from './model-roles.mjs';
 import { describeScanModels, pickEngine } from './workspace-scan-run.mjs';
 import { pinsSubagentModel } from '../shared/engine-switch.mjs';
-import { assembleShape, normalizeShape, ShapeError } from '../shared/graph/assemble.mjs';
+import { assembleShape, ShapeError } from '../shared/graph/assemble.mjs';
 import { blockingIssues } from '../shared/graph/verdict.mjs';
-import { RECIPE_SHAPES } from './auto/recipes.mjs';
+import { fallbackShape } from './auto/recipes.mjs';
 import { fingerprintProject, fingerprintWorkspace } from './auto/fingerprint.mjs';
 import { classifyTask, ClassifierError, TASK_TEXT_CAP } from './auto/classify.mjs';
 import { readPlanCopy } from './run-plan.mjs';
@@ -71,6 +71,7 @@ import { forgetMissingArtifacts, indexedNamesUnder, forgetOtherKinds } from './r
 import { readAskFile } from './protocol.mjs';
 import { prepareFormWithRepair, formAnswerValidator, splitSecretAnswers } from './ask-forms.mjs';
 import { classifyError } from './recoverable-error.mjs';
+import { stepFailure, stepPauseDetail } from './run-step-failure.mjs';
 import { withRecoveryRetry, RETRYABLE_CLASSES, HELPER_RETRY_ATTEMPTS } from './recovery-backoff.mjs';
 import { resolveFailure, markTerminal, isTerminal } from './failure-policy.mjs';
 import { byActor, actorLabel } from './identity.mjs';
@@ -347,6 +348,7 @@ export class GraphOrchestrator extends RunHarness {
         if (err instanceof ClassifierError && !pending && RETRYABLE_CLASSES.includes(classifyError(err))) {
           return await this._autoFallbackDefault({ err, registry, round, nodeModel: requireModel ? model : null });
         }
+        if (err instanceof ClassifierError && classifyError(err) == null) await this._cliFindingFor(err, helperEngineFor(this.claude.engine || 'claude'));
         if (err instanceof ClassifierError || err instanceof ShapeError) {
           this._log('orchestrator', 'warn', `auto: classifier failed: ${firstLine(err.detail || err.message)}`);
           if (isClaudeSignedOutError(err.detail || err.message)) err.message = CLAUDE_SIGNED_OUT_MESSAGE;
@@ -402,7 +404,7 @@ export class GraphOrchestrator extends RunHarness {
     try {
       classified = await classify(input);
       try {
-        assembled = assembleShape(classified.shape, { registry, humanInLoop: this.humanInLoop });
+        assembled = assembleShape(classified.shape, { registry, scripts: this.scriptRegistry, humanInLoop: this.humanInLoop });
       } catch (err) {
         if (!(err instanceof ShapeError) || classified.replayed) throw err;
         const note = `The previous shape could not be assembled: ${err.issues.map((i) => i.message).join('; ')}. Fix it and reply with the full shape.`;
@@ -410,7 +412,7 @@ export class GraphOrchestrator extends RunHarness {
         again.costUsd = (Number(again.costUsd) || 0) + (Number(classified.costUsd) || 0);
         again.usage = sumUsage(classified.usage, again.usage);
         classified = again;
-        assembled = assembleShape(classified.shape, { registry, humanInLoop: this.humanInLoop });
+        assembled = assembleShape(classified.shape, { registry, scripts: this.scriptRegistry, humanInLoop: this.humanInLoop });
       }
     } catch (err) {
       const spent = (Number(classified?.costUsd) || 0) + (Number(err?.costUsd) || 0);
@@ -436,7 +438,7 @@ export class GraphOrchestrator extends RunHarness {
     const proposal = buildProposal({
       round, shape: assembled.shape, template,
       match: match ? { id: match.candidate.id, name: match.candidate.name } : null,
-      tunables, registry, models,
+      tunables, registry, scripts: this.scriptRegistry, models,
       warnings: [...(classified.warnings || []), ...assembled.warnings],
       costUsd: this._auto.costUsd, fingerprint, ignoredProjectOverrides,
       isWorkspace: this.isWorkspace, members: this.isWorkspace ? this.members.map((m) => m.projectName || m.projectKey) : [],
@@ -556,8 +558,7 @@ export class GraphOrchestrator extends RunHarness {
   async _autoFallbackDefault({ err, registry, round, nodeModel = null }) {
     const cause = firstLine(err?.detail || err?.message);
     const cls = classifyError(err);
-    const recipe = RECIPE_SHAPES.find((r) => r.id === (this.humanInLoop ? 'prompt' : 'plan-partial'));
-    const assembled = assembleShape(normalizeShape(jsonClone(recipe.shape)), { registry, humanInLoop: this.humanInLoop });
+    const assembled = assembleShape(fallbackShape(registry, { humanInLoop: this.humanInLoop }), { registry, scripts: this.scriptRegistry, humanInLoop: this.humanInLoop });
     if (nodeModel) {
       for (const n of assembled.template.nodes || []) {
         if (n.kind === 'agent') assembled.tunables[n.id] = { ...(assembled.tunables[n.id] || {}), model: nodeModel, effort: '' };
@@ -1558,13 +1559,11 @@ export class GraphOrchestrator extends RunHarness {
         if (isAbort(err) || isPause(err)) throw err;
         if (this.abort.signal.aborted || this.state.status === 'stopped') throw err;
         if (isExecEnvFatal(err)) throw markTerminal(err);
-        const cls = classifyError(err);
-        const verdict = await this._recover({ node: { key: nc.key || ctx.nodeId }, cls, err, attempt,
-          model: nc.kind === 'agent' ? (ctx.claudeOpts?.model ?? null) : null });
+        const { cls, verdict } = await stepFailure(this, err, nc, ctx, attempt);
         if (this.pauseRequested) throw pauseErr();
         if (this.abort.signal.aborted || this.state.status === 'stopped') throw err;
         if (verdict.outcome === 'retry') { if (verdict.reset) attempt = 0; this._execStep(ctx, 'start'); continue; }
-        if (verdict.outcome === 'pause') { this._pauseFor(verdict.reason, err, { nc, ctx, cls }); throw pauseErr(); }
+        if (verdict.outcome === 'pause') { this._pausedNodeKind = nc.kind; this._pauseFor(verdict.reason, err, { nc, ctx, cls, detail: stepPauseDetail(err, cls) }); throw pauseErr(); }
         throw markTerminal(err);
       }
     }

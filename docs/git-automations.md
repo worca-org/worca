@@ -280,7 +280,8 @@ needs it; open it in the Workflows view and edit it like any other. Worca never 
 | Approved plan → implement and open a draft PR | The fix after an approval: Implement ⇄ Review on the approved plan, no planner |
 | PR → review | Automatic review |
 
-None of them has a Clarify step: nobody is watching an event run.
+None of them has a Clarify step: nobody is watching an event run. The two that open a draft PR end with the card
+**Discard tests**, so the PR brings no new test files ([Tests of a run](runs.md#tests-of-a-run)).
 
 ## Delivery
 

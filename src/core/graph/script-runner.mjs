@@ -103,8 +103,7 @@ export function buildEnvelope(ctx) {
     if (!p) continue;
     outs[p.id] = { type: p.type, path: p.type === 'void' ? null : (outputs[p.id]?.path ?? null) };
   }
-  const detached = Boolean(ctx.runRoot) && Boolean(ctx.workspace);
-  const repos = detached && Array.isArray(ctx.repos) && ctx.repos.length
+  const repos = ctx.workspace && Array.isArray(ctx.repos) && ctx.repos.length
     ? ctx.repos.map((r) => ({ key: r.projectKey, dir: r.dir, ...(r.checkpointRef ? { checkpointRef: r.checkpointRef } : {}),
       ...(r.workMode === 'folder' ? { workMode: 'folder', changesPatch: r.changesPatch ?? null } : {}) }))
     : null;
@@ -264,6 +263,11 @@ const KILL_GRACE_MS = 2000;
 
 const live = new Map();
 process.on('exit', () => { for (const [child, platform] of live) killTree(child, platform); });
+
+export function trackChild(child, platform = process.platform) {
+  live.set(child, platform);
+  return () => { live.delete(child); };
+}
 
 export function spawnScript({ file, args, cwd, env, stdin = null, timeoutMs, signal, onLine, stdoutMode, platform = process.platform, execEnv = null }) {
   const remote = execEnv?.remote ? execEnv : null;

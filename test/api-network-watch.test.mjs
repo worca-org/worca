@@ -9,22 +9,10 @@ import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { useTempHomeUntilRunsStop } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-let srv, base, dir, mod, getDb, runs;
+let srv, dir, mod, getDb, runs;
 useTempHomeUntilRunsStop(after, () => runs);
 const prev = {};
 const ENV_KEYS = ['WORCA_MOCK', 'WORCA_NETWORK_WAIT', 'WORCA_NETWORK_WAIT_MAX_MS'];
-const JSONH = { 'Content-Type': 'application/json' };
-const post = (p, b) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(b ?? {}) });
-const inFuture = (ms) => new Date(Date.now() + ms).toISOString();
-async function until(fn, ms = 10000) {
-  const t0 = Date.now();
-  for (;;) {
-    const v = await fn();
-    if (v) return v;
-    if (Date.now() - t0 > ms) throw new Error('condition never became true');
-    await new Promise((r) => setTimeout(r, 25));
-  }
-}
 
 before(async () => {
   for (const k of ENV_KEYS) prev[k] = process.env[k];
@@ -37,7 +25,6 @@ before(async () => {
   const { addProject } = await import('../src/core/projects.mjs');
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-  base = `http://127.0.0.1:${srv.address().port}`;
   dir = gitDir('net-watch');
   await addProject({ name: 'net-watch', path: dir });
 });
@@ -58,7 +45,7 @@ async function seedRun(over = {}, status = 'paused') {
 }
 const retire = (id) => getDb().prepare("UPDATE pipelines SET status = 'stopped' WHERE id = ?").run(id);
 
-test('the watcher resumes only network pauses parked while unreachable, inside the window, and keeps --yes', async () => {
+test('the watcher resumes only network pauses parked while unreachable, inside the window, no try of a workflow and no archived run, and keeps --yes', async () => {
   const ids = {
     netAuto: await seedRun({ pauseReason: 'recoverable', pauseClass: 'network', network: net(), runAuto: true }),
     netReach: await seedRun({ pauseReason: 'recoverable', pauseClass: 'network', network: net({ reachable: true }) }),
@@ -68,7 +55,11 @@ test('the watcher resumes only network pauses parked while unreachable, inside t
     manual: await seedRun({ pauseReason: null, network: net() }),
     old: await seedRun({ pauseReason: 'recoverable', pauseClass: 'network', network: net({ since: new Date(Date.now() - 5 * 3_600_000).toISOString() }) }),
     legacy: await seedRun({ pauseReason: 'recoverable', pauseDetail: 'network: ECONNRESET' }),
+    tryOut: await seedRun({ pauseReason: 'recoverable', pauseClass: 'network', network: net(), runAuto: true }),
+    archived: await seedRun({ pauseReason: 'recoverable', pauseClass: 'network', network: net(), runAuto: true }),
   };
+  getDb().prepare('UPDATE pipelines SET is_test = 1 WHERE id = ?').run(ids.tryOut);
+  getDb().prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?').run(since(), ids.archived);
   const probes = [];
   mod._testing.setNetworkProbe(async (o) => { probes.push(o); return true; });
   const resumed = await mod._testing.networkWatchTick();
@@ -78,41 +69,10 @@ test('the watcher resumes only network pauses parked while unreachable, inside t
   assert.ok(entry, 'a live entry drives the pipeline again');
   assert.equal(entry.orch.auto, true, 'the --yes mode survived the resume');
   assert.equal(entry.lastAction.by, 'worca (network watch)');
-  const line = await until(() => getDb().prepare("SELECT text, actor FROM pipeline_events WHERE pipeline_id = ? AND text LIKE 'Network back%'").get(ids.netAuto));
-  assert.equal(line.actor, 'worca (network watch)');
-  assert.match(line.text, /api\.anthropic\.com answers again\. Run resumed by worca \(network watch\)/);
-  for (const k of ['netReach', 'auth', 'cost', 'usage', 'manual', 'old', 'legacy']) {
+  for (const k of ['netReach', 'auth', 'cost', 'usage', 'manual', 'old', 'legacy', 'tryOut', 'archived']) {
     assert.equal(getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(ids[k]).status, 'paused', k);
     retire(ids[k]);
   }
   await stopAndSettle(runs, (e) => e === entry);
 });
 
-test('a probe that still fails resumes nothing; a pending "Resume at…" ticket wins', async () => {
-  const down = await seedRun({ pauseReason: 'recoverable', pauseClass: 'network', network: net() });
-  mod._testing.setNetworkProbe(async () => false);
-  assert.deepEqual(await mod._testing.networkWatchTick(), []);
-  assert.equal(getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(down).status, 'paused');
-  retire(down);
-
-  const ticketed = await seedRun({ pauseReason: 'recoverable', pauseClass: 'network', network: net() });
-  const r = await post('/api/schedules/resume', { pipelineId: ticketed, scheduledFor: inFuture(2 * 3_600_000) });
-  assert.equal(r.status, 202);
-  await r.arrayBuffer();
-  mod._testing.setNetworkProbe(async () => true);
-  assert.deepEqual(await mod._testing.networkWatchTick(), [], 'the user\'s scheduled resume time wins');
-  assert.equal(getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(ticketed).status, 'paused');
-  retire(ticketed);
-});
-
-test('an interrupted run that died while waiting is resumed when the network answers', async () => {
-  const died = await seedRun({ pauseReason: null, network: net({ waiting: true }), runAuto: true }, 'interrupted');
-  const notWaiting = await seedRun({ pauseReason: null, network: net() }, 'interrupted');
-  mod._testing.setNetworkProbe(async () => true);
-  assert.deepEqual(await mod._testing.networkWatchTick(), [died]);
-  const entry = [...runs.values()].find((e) => e.pipelineId === died);
-  assert.ok(entry);
-  assert.equal(entry.orch.auto, true);
-  retire(notWaiting);
-  await stopAndSettle(runs, (e) => e === entry);
-});

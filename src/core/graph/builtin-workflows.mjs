@@ -28,7 +28,8 @@ export const GRAPH_DEFAULT_WORKFLOW = deepFreeze({
     { id: 'n_refine', kind: 'agent', key: 'refiner', x: 880, y: 200, config: {} },
     { id: 'n_impl', kind: 'agent', key: 'implementer', x: 1160, y: 200, config: {} },
     { id: 'n_review', kind: 'agent', key: 'reviewer', x: 1440, y: 200, config: {} },
-    { id: 'n_end', kind: 'end', x: 1720, y: 200, config: {} },
+    { id: 'n_discard', kind: 'script', key: 'discardTests', x: 1720, y: 200, config: {} },
+    { id: 'n_end', kind: 'end', x: 2000, y: 200, config: {} },
   ],
   wires: [
     { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_clarify', port: 'task' } },
@@ -40,7 +41,8 @@ export const GRAPH_DEFAULT_WORKFLOW = deepFreeze({
     { id: 'w7', from: { node: 'n_refine', port: 'plan' }, to: { node: 'n_review', port: 'plan' } },
     { id: 'w8', from: { node: 'n_impl', port: 'done' }, to: { node: 'n_review', port: 'done' } },
     { id: 'w9', from: { node: 'n_review', port: 'review' }, to: { node: 'n_impl', port: 'fix' }, config: { maxCycles: 3 } },
-    { id: 'w10', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
+    { id: 'w10', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_discard', port: 'done' } },
+    { id: 'w_discard', from: { node: 'n_discard', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
   ],
 });
 
@@ -57,7 +59,8 @@ export const GRAPH_LEAN_WORKFLOW = deepFreeze({
     { id: 'n_plan', kind: 'agent', key: 'planner', x: 600, y: 200, config: { subagentModel: 'sonnet' } },
     { id: 'n_impl', kind: 'agent', key: 'implementer', x: 880, y: 200, config: {} },
     { id: 'n_review', kind: 'agent', key: 'reviewer', x: 1160, y: 200, config: {} },
-    { id: 'n_end', kind: 'end', x: 1440, y: 200, config: {} },
+    { id: 'n_discard', kind: 'script', key: 'discardTests', x: 1440, y: 200, config: {} },
+    { id: 'n_end', kind: 'end', x: 1720, y: 200, config: {} },
   ],
   wires: [
     { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_clarify', port: 'task' } },
@@ -67,7 +70,8 @@ export const GRAPH_LEAN_WORKFLOW = deepFreeze({
     { id: 'w7', from: { node: 'n_plan', port: 'plan' }, to: { node: 'n_review', port: 'plan' } },
     { id: 'w8', from: { node: 'n_impl', port: 'done' }, to: { node: 'n_review', port: 'done' } },
     { id: 'w9', from: { node: 'n_review', port: 'review' }, to: { node: 'n_impl', port: 'fix' }, config: { maxCycles: 2 } },
-    { id: 'w10', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
+    { id: 'w10', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_discard', port: 'done' } },
+    { id: 'w_discard', from: { node: 'n_discard', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
   ],
 });
 
@@ -176,14 +180,16 @@ export const GRAPH_PR_FIX_WORKFLOW = deepFreeze({
     { id: 'n_task', kind: 'task', x: 40, y: 200, config: {} },
     { id: 'n_impl', kind: 'agent', key: 'implementer', x: 320, y: 200, config: {} },
     { id: 'n_review', kind: 'agent', key: 'reviewer', x: 600, y: 200, config: {} },
-    { id: 'n_end', kind: 'end', x: 880, y: 200, config: {} },
+    { id: 'n_discard', kind: 'script', key: 'discardTests', x: 880, y: 200, config: {} },
+    { id: 'n_end', kind: 'end', x: 1160, y: 200, config: {} },
   ],
   wires: [
     { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_impl', port: 'plan' } },
     { id: 'w2', from: { node: 'n_task', port: 'task' }, to: { node: 'n_review', port: 'plan' } },
     { id: 'w3', from: { node: 'n_impl', port: 'done' }, to: { node: 'n_review', port: 'done' } },
     { id: 'w4', from: { node: 'n_review', port: 'review' }, to: { node: 'n_impl', port: 'fix' }, config: { maxCycles: 3 } },
-    { id: 'w5', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
+    { id: 'w5', from: { node: 'n_review', port: 'pass' }, to: { node: 'n_discard', port: 'done' } },
+    { id: 'w_discard', from: { node: 'n_discard', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
   ],
 });
 

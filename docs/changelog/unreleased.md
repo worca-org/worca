@@ -3,6 +3,138 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## The tests of a run go when it is done
+
+**Worca's agents still work test-first, but the workflows that come with Worca no longer leave the new ones
+in your project.**
+
+The workflows that write code have a new last card, **Discard tests**: Default, Lean, Build a plan, the fix runs of Watch
+PR and of the Git automations, and the ones Auto makes. It removes the test files the run created, and only those. Tests
+your project already had stay, a new file stays when in doubt, and a run that changed nothing but tests keeps them all. The
+removed files are saved in the run's folder as `discarded/discarded-tests.patch`, and the card's report has the
+`git apply` command that brings them back. A run that stops or fails before the card still has its tests.
+
+A test you ask for together with other work goes too. To keep it, open the workflow with **Use as template**, delete the
+card, wire the step before it to End and save. Auto leaves the card out when your task asks for a test. To discard tests in
+a workflow of your own, put the card before End. Which files count as tests is a setting on the card. A workflow with the
+card can still be exported as a Claude Code skill: a script can say in its sidecar, under `byHand`, how to do its step
+without Worca.
+
+The update adds the card to workflows that came with Worca or that Auto or the chat made, if nobody changed them since.
+Workflows you built or changed in the editor stay as they are, also when you only picked another model.
+
+A review no longer asks for tests, unless you, the task or the plan did, and it leaves the new ones alone. It runs the
+change instead and tries to break it. An old test that was weakened or deleted without a good reason is still a finding.
+Plans say how to see that the change works, and name tests only when your task is about tests.
+
+A new workflow, **Tests from past runs**, looks back over the finished runs of a project. It adds a test only for a
+serious mistake that keeps coming back or got past the review, three at most. Often it adds none.
+
+Chips: Agents · Workflows · Scripts
+
+Read it: [Tests of a run](../runs.md#tests-of-a-run) · [Tests from past
+runs](../workflows.md#tests-from-past-runs) · [Scripts](../scripts.md)
+
+Pull requests (add each number when it opens):
+
+- The tests of a run go when it is done
+
+## Plugin installs no longer undo each other
+
+**Installing, updating and removing plugins now run one after another, and each changes only its own plugin.**
+
+A second install, a switch turned on or off, or a change made from the command line while a plugin is installing is now kept.
+Removing a plugin no longer deletes the shared download of a plugin that is still being installed from the same repository.
+An install or update whose download or setup never ends now stops after a time limit, says so where it was started, and lets the next one run.
+
+Chips: Marketplace · Plugins
+
+Pull requests (add each number when it opens):
+
+- Plugin installs no longer undo each other
+
+## Worca says when Windows and WSL are mixed
+
+**Worca now says when it runs in WSL and a project sits on the Windows drive, or the other way round, because the project then opens slower.**
+
+The setup assistant shows a Projects row that names the projects, with the fix: move them to a folder on Worca's own side.
+One notice appears at start, and closing it keeps it closed. The terminal prints a `warning:` line at every start, with or
+without the UI. A Windows CLI that cannot start from WSL now says it is the Windows version and to install it inside WSL,
+and the other way round, also when a variable points at a Linux link. Nothing is said when all is on one side, and no file on the other side is opened.
+
+Adding a folder from the other side shows a note before you save; the project is still added. The note clears as soon as the folder changes or the dialog opens again.
+
+When a variable such as `WORCA_CLAUDE_BIN` leads to the other side's CLI, Worca says to correct the variable and restart Worca, with no install commands and no Check again.
+
+WSL is found when Worca runs as a service or with `sudo`, and drives mounted with `virtiofs` count as Windows drives. A project folder that links to a Windows drive counts too, and nothing on the Windows side is opened to find out. A project whose folder is gone is no longer named.
+
+In the setup assistant the Projects row comes right after the CLI rows. A variable that points at a missing file or another program, or names a command that is not on the `PATH`, keeps its own cause and fix instead of being called the Windows version.
+
+Chips: Projects · Setup
+
+Read it: [Windows and WSL](../choose-a-setup.md#windows-and-wsl)
+
+Pull requests (add each number when it opens):
+
+- Worca says when Windows and WSL are mixed
+
+## Worca says why a CLI does not work
+
+**When a CLI cannot start, Worca now says what failed and how to fix it, and a run pauses at once instead of retrying.**
+
+A missing program, a variable that points at a file that is not there, another program, or a file that cannot be run
+each get one sentence for the cause and one for the fix, with the same words in the model list, the terminal, a failed
+run and a failed chat. The sentence names the variable, never its value. An automatic run no longer retries a CLI that
+cannot start; it pauses with the cause and fix, and a fix that needs a restart does not offer Retry.
+
+A configured path is shown as the command name in chat errors and paused runs. An earlier answer is shown at once while a
+new check runs, and opening the Claude dialog checks the sign-in again.
+
+When the model list could not be read as the page opened, the next look asks again instead of showing no state for a
+minute, and after Check again the Claude dialog shows that check's answer.
+
+A run or chat that fails for no known reason now also checks, in the background, whether your `~/.zshrc` or `~/.bashrc`
+replaces `git`, `node`, `npm` or `gh` with a function that fails inside Claude Code, and says so. A network wait names
+`ANTHROPIC_BASE_URL` (also when it is set in `~/.claude/settings.json`) instead of the host. `worca "<task>"` and
+`worca resume` print `worca: warning:` on stderr when a CLI cannot start.
+
+A failed chat reply never starts a proposed run. Each CLI names its own sign-in command, and only Claude Code says
+`/login`. The setup dialog says "installed" when the sign-in is not confirmed, and shows why. The recovery card says
+until when Worca retries by itself. Ctrl+C or SIGTERM during the shell file test leaves no shell and no folder behind.
+An error line shows the name of a secret variable, never its value.
+
+Every CLI waits for the network again and continues by itself; only Claude Code names `ANTHROPIC_BASE_URL`. The start
+notice still shows when the first engine check fails, because the page asks again. A Stop pressed during the address check
+ends the reply as stopped, and the shell file test leaves no temporary folder when Worca quits.
+
+One slow CLI no longer slows the page, and only the CLIs in use are started. Check again tests its own CLI. Nothing is
+checked on a shared install. Claude's own address is not reported as custom. Tests end with Worca, a sandbox start error
+is not blamed on the local CLI, and opening the dialog refreshes the Sign in hints.
+
+A failed script step keeps its own error. An answer about a CLI is checked again after a minute, so an installed CLI
+reads ready without Check again. The detail names no address or path, a missing interpreter on a script's first line is
+named, and a failed chat turn checks the CLI first. The shell file test keeps your shell options and leaves nothing
+running.
+
+A failed run's card now shows the cause and the fix, and offers Retry only when it can help. A network wait on
+`ANTHROPIC_BASE_URL` says to check your VPN and that Worca retries by itself. A paused run, also when Auto could not
+choose a workflow, shows the cause and fix. A failed chat reads one plain sentence, and a shell file finding comes after
+the error.
+
+The Connect dialog, the setup assistant, a notice at start and the Models page now show the same state word, cause and fix
+for a CLI you use. The dialog's Check again runs the server check, stays out of the way when only a restart helps, and
+clears the notice when the CLI works, and the Models page follows it. Models has a **Check Claude Code** item (each CLI's own name) in a group's ⋯ menu,
+and says **Not found** for a missing CLI. A CLI nobody uses is never warned about.
+
+The Connect dialog reads well at 400px, the notice stays closed when you closed it, and no engine answer shows a configured
+path.
+
+Chips: Models · Runs · Chat
+
+Pull requests (add each number when it opens):
+
+- Worca says why a CLI does not work
+
 ## Agents no longer fill your code with comments
 
 **Worca's agents no longer add comments to your code unless your task or your project asks for them, and they leave your
@@ -491,9 +623,7 @@ Pull requests (add each number when it opens):
 The panel's tab strip is as tall as the top bar, so its line meets the top bar's line on every page, in the narrow
 full-screen sheet too. The **+**, **Maximize** and **Hide** buttons sit on the tabs' middle. Beside a chat, the first
 bar of each tool (Terminal, Browser, Files, Design) is as tall as the chat's header, so the second line continues
-across as well. A new browser check, `npm run verify:tool-panel-head`, measures both lines and the buttons beside a
-chat at 1440px in light and dark, beside the project page, beside a live run page (where the tools' first bars keep
-their own height) and in the 800px sheet.
+across as well.
 
 Chips: Chat · Tools
 
@@ -630,7 +760,7 @@ The header row now reads the tools first: **Terminal**, **Browser** and **Files*
 
 A finished run's buttons now sit in the header row too, between Stop and ⋯, on every tab: **Try it** (and its next step, Setting up… then Start and Open), then the pull request button, **Create PR**, **Push** or **View PR ▾** (a workspace's **View PRs ▾**, with its Create PR while one is due), and a failed run's **Report**. Try it stays while the pull request is open, as it does once a run is ready. The branch's own buttons (How to merge, Link remote, Publish or Push changes, Update, Re-check, Fix in terminal, Discard or Apply to folder) stay at the end of the route's current row in Where the work is. A failed run with no route, which had Report as that card's only button, no longer shows the card.
 
-The fogged picture of the workflow is gone from the Overview, on a live and on a finished run, at every width: the **Workflow** tab is where a run's graph is. A new browser check, `npm run verify:run-page`, now opens a run on the full page at six widths, in light and dark, while it waits for an answer and once it is done, and checks the header, the tabs and the Overview's cards on each.
+The fogged picture of the workflow is gone from the Overview, on a live and on a finished run, at every width: the **Workflow** tab is where a run's graph is.
 
 Chips: Runs
 

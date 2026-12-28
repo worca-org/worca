@@ -19,10 +19,8 @@ import {
 } from '../src/core/update-check.mjs';
 import { UPDATE_EXIT_CODE, supervisorMatches, readUpdateRecord, writeUpdateRecord } from '../src/core/ui-update.mjs';
 import { isSharedInstall, updateEligibility, probeNpmGlobal, UPDATE_MESSAGES } from '../src/core/update-eligibility.mjs';
-import { listNetworkWaitRuns } from '../src/core/runs/run-ownership.mjs';
 import { countPipelines } from '../src/core/runs/run-history.mjs';
 import { readPipelineStateById } from '../src/core/runs/run-lookup.mjs';
-import { appendAuditById } from '../src/core/runs/run-record.mjs';
 import { getProjectByFolder, listProjects, normalizeProjectPath, countProjects, worcaHome } from '../src/core/projects.mjs';
 import { resumeTargetDirs } from '../src/core/run-resume.mjs';
 import { renderIndexHtml, INDEX_THEME_ANCHOR, FLAG_GATES_ANCHOR, SHELL_CSP } from '../src/core/index-html.mjs';
@@ -32,7 +30,7 @@ import { allFlags, flagEvents, flagEnabled, requireFlag } from '../src/core/flag
 import { createKeepAwake, countWorking } from '../src/core/keep-awake.mjs';
 import {
   updateCheckEnabled, theme as storedTheme, uiLevel as storedUiLevel, setUiLevel, defaultUiLevel, nightModeSettings, nightModeToggle,
-  nightModeHereSince, effectiveNetworkWait, networkProxySettings, migrateCorporateProxyFlag, tightenSettingsFileMode, keepAwakeEnabled,
+  nightModeHereSince, networkProxySettings, migrateCorporateProxyFlag, tightenSettingsFileMode, keepAwakeEnabled,
   migrateKeepAwakeFlag, migrateSecretVaultFlag, settingsToChange, onboardingPrefs, settingsProblem, warnSettingsProblem,
 } from '../src/core/settings.mjs';
 import { markServerProcess } from '../src/core/exec-env/build.mjs';
@@ -61,7 +59,7 @@ import {
   createExtensionPairing, decideExtensionRequest, extensionOrigin, EXTENSION_WS_PROTOCOL, TOKEN_PREFIX,
 } from '../src/core/extension-pairing.mjs';
 import { detectDeployment } from '../src/core/deployment.mjs';
-import { resolveIdentity, sharedNameOf, actorOf, byActor } from '../src/core/identity.mjs';
+import { resolveIdentity, sharedNameOf, actorOf } from '../src/core/identity.mjs';
 import { withBillTo } from '../src/core/billing.mjs';
 import { agentIdentity } from '../src/core/agent-user.mjs';
 import { createPageCapture } from '../src/core/page-capture.mjs';
@@ -113,15 +111,12 @@ import { graduateAutomations, verifyGithubSignature, recordDelivery } from '../s
 import { azureWebhookItems } from '../src/core/automation-azure.mjs';
 import { createPrAutoFinisher, setPrAutoFinisher } from '../src/core/pr-auto-finish.mjs';
 import { roundOrigin, nextRound } from '../src/core/run-rounds.mjs';
-import { createNetworkWatch, NETWORK_ACTOR } from '../src/core/network-wait.mjs';
-import { probeReachable, hostOf } from '../src/core/upstream-probe.mjs';
 import { PROJECT_KEY_RE } from '../src/core/store.mjs';
 import { startTeamMemoryBackground, teamMemoryEvents } from '../src/core/memory-team.mjs';
 import { ensureSetupMarker } from '../src/core/onboarding.mjs';
 import { seedBuiltinMarketplace } from '../src/core/marketplaces.mjs';
 import { readPluginConfig } from '../src/core/plugin-config.mjs';
 import { TokenBucket } from '../src/core/chat/rate-limiter.mjs';
-import { resumeTicketsFor } from '../src/core/scheduler.mjs';
 import { onNotification } from '../src/core/notifications.mjs';
 import { withheldProxyNotice } from '../src/core/plugin-shim.mjs';
 import { BUGS_URL } from '../src/core/run-report.mjs';
@@ -139,6 +134,8 @@ import { loadDevKit, stylePartsOf } from '../src/core/dev-kit.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCssEntry } from '../src/core/read-style-css.mjs';
 import { startQuietly } from '../src/core/boot-steps.mjs';
+import { createNetworkWatchRunner } from './server/network-watch.mjs';
+import { startBootCliWarnings, localSideContext } from '../src/core/cli-check.mjs';
 
 import { ROUTE_SEGMENTS } from './routes/index.mjs';
 import { createServerContext, provide } from './server/context.mjs';
@@ -995,34 +992,7 @@ function startAwayHoursWatch() {
   _awayWatchTimer.unref();
 }
 
-const NETWORK_WATCH_TICK_MS = 60_000;
-let _networkProbe = (origin) => probeReachable(origin);
-let _networkWatch = null;
-function networkWatch() {
-  return (_networkWatch ||= createNetworkWatch({
-    settings: () => effectiveNetworkWait(),
-    listRuns: () => listNetworkWaitRuns(),
-    hasResumeTicket: (id) => resumeTicketsFor(id).length > 0,
-    probe: (origin) => _networkProbe(origin),
-    resume: async (r) => {
-      const out = await resumeRun(r.id, {
-        by: NETWORK_ACTOR, auto: r.resumePoint.runAuto === true, resumeCause: 'network',
-        mock: serverMockMode(),
-      });
-      const since = new Date(r.resumePoint.network.since);
-      appendAuditById(r.id, `Network back: ${hostOf(r.resumePoint.network.origin)} answers again. Run resumed${byActor(NETWORK_ACTOR)} (waiting since ${since.toISOString().slice(11, 16)} UTC).`, { actor: NETWORK_ACTOR });
-      return out;
-    },
-    log: (m) => console.warn(`[worca-ui] network watch: ${m}`),
-  }));
-}
-let _networkWatchTimer = null;
-function startNetworkWatch() {
-  if (_networkWatchTimer) return;
-  networkWatch().tick().catch(() => {});
-  _networkWatchTimer = setInterval(() => { networkWatch().tick().catch(() => {}); }, NETWORK_WATCH_TICK_MS);
-  _networkWatchTimer.unref();
-}
+const networkWatch = createNetworkWatchRunner(ctx);
 
 const defaultChatFileFetch = (url, init) => fetch(url, init);
 let chatFileFetch = defaultChatFileFetch;
@@ -1116,6 +1086,8 @@ provide(ctx, {
   egressNow, proxyHost, SETUP_JOBS, get setupProbesOverride() { return setupProbesOverride; }, get setupDepsOverride() { return setupDepsOverride; },
   get setupRunning() { return setupRunning; }, set setupRunning(v) { setupRunning = v; },
 });
+
+provide(ctx, { sideContext: () => localSideContext({ remoteMode: REMOTE_MODE }) });
 
 let detectSystemProxyImpl = detectSystemProxy;
 provide(ctx, { get detectSystemProxyImpl() { return detectSystemProxyImpl; } });
@@ -1389,6 +1361,7 @@ if (isMain) {
     const port = server.address().port;
     const url = uiUrl({ host: HOST, port });
     console.log(`[worca-ui] listening on ${url} (bound to ${HOST})`);
+    startBootCliWarnings({ remoteMode: REMOTE_MODE, warn: (line) => console.warn(`[worca-ui] warning: ${line}`) });
     if (REMOTE_MODE) {
       const id = REMOTE_ACCESS.identity;
       const who = identityCheck ? `identity: ${id.provider} (${id.provider === 'issuer' ? id.issuer : id.teamDomain})` : 'identity: NOT CHECKED';
@@ -1443,7 +1416,7 @@ if (isMain) {
       console.log('[worca-ui] heartbeat: reporting to WORCA_HEARTBEAT_URL every 60 s');
     }
     startAwayHoursWatch();
-    startQuietly('network watch', () => startNetworkWatch());
+    startQuietly('network watch', () => networkWatch.start());
     const keptTimer = setInterval(() => {
       releaseKeptCheckouts({ busy: busyActionRunIds(), stopServices: stopCheckoutServices })
         .then(({ released }) => { if (released.length) emitChanged('pipelines-changed', 'updated'); })
@@ -1491,8 +1464,8 @@ export const _testing = {
   applySettingsPatch, applyProjectSettingsPatch, askChatActions, askChatSettings, askChatTurnDeps, askChangesAction,
   afterRunSettled,
   startAutoRescan, sweepRunRetention,
-  networkWatchTick: () => networkWatch().tick(),
-  setNetworkProbe(fn) { _networkProbe = fn; },
+  networkWatchTick: () => networkWatch.tick(),
+  setNetworkProbe(fn) { networkWatch.setProbe(fn); },
   setAutoRescan(on) { autoRescanOn = on !== false; },
   startRunHandler: async (req, res) => { const { status, body } = await startRun(req.body, originFrom(resolveIdentity(req), req)); return res.status(status).json(body); },
   scanRequest: async (req, res, target) => { const { status, body } = await scanStarter.start(target, { mock: req.body?.mock === true, starter: req }); return res.status(status).json(body); },

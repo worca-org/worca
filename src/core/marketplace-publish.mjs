@@ -142,7 +142,7 @@ export function describeVersion({ update, oldVersion, newVersion }) {
   return `${newVersion || oldVersion || 'unversioned'} (unchanged)`;
 }
 
-const USERINFO_URL_RE = /(?<=\b[a-z][a-z0-9+.-]*):\/\/[^\s/@:]+:[^\s/@]+@/i;
+const USERINFO_URL_RE = /:\/\/(?<=\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/i;
 const PRIVATE_KEY_RE = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/;
 const MAX_SCAN_BYTES = 2 * 1024 * 1024;
 

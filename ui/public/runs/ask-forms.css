@@ -212,6 +212,12 @@ button.af-gal-card:focus-visible{outline:2px solid var(--ink);outline-offset:2px
 .sev-suggestion .issue-sev{background:var(--blue-bg);color:var(--blue-ink);}
 .issue-title{font-weight:600;font-size:13px;}
 .issue-detail{font-size:var(--fs-meta);color:var(--ink-2);margin:2px 0 0;}
+.finding-text{font-size:13px;line-height:1.5;color:var(--ink-2);}
+.finding-text p{margin:0;}
+.finding-text .finding-fix{color:var(--ink);font-weight:600;}
+.finding-text .finding-hint{color:var(--ink-2);margin-top:4px;}
+.finding-text code{font-family:var(--mono);font-size:12px;background:var(--field);border-radius:var(--r-sm);padding:1px 5px;overflow-wrap:anywhere;}
+.recovery-finding{margin-bottom:14px;}
 .issue-loc{font-family:var(--mono);font-size:11px;color:var(--ink-2);margin-top:4px;}
 .gate-actions{display:flex;gap:10px;flex-wrap:wrap;}
 .gate-actions .btn{flex:1 1 auto;}

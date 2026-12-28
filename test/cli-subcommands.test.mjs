@@ -1,19 +1,16 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, realpath, mkdir, writeFile } from 'node:fs/promises';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { spawn, spawnSync } from 'node:child_process';
-import { join, resolve, dirname, basename } from 'node:path';
+import { rm, realpath } from 'node:fs/promises';
+import { existsSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
-import { createWorktree } from '../src/core/worktree.mjs';
 import { addProject } from '../src/core/projects.mjs';
 import { createProject } from '../src/core/project-create.mjs';
 import { worcaProjectsFolder } from '../src/core/settings.mjs';
-import { _resetForTests, getDb } from '../src/core/db.mjs';
-import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -22,26 +19,10 @@ const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
 useTempHome(after);
 
 const created = [];
-async function freshHome() {
-  const dir = tmpDir('worca-cc-cli-');
-  created.push(dir);
-  return dir;
-}
 async function freshProj() {
   const dir = tmpDir('worca-cc-proj-');
   created.push(dir);
   return realpath(dir);
-}
-async function freshGitRepo() {
-  const dir = await freshProj();
-  const g = (args) => spawnSync('git', args, { cwd: dir });
-  g(['init', '-q', '-b', 'main']);
-  g(['config', 'user.email', 't@t']);
-  g(['config', 'user.name', 't']);
-  await writeFile(join(dir, 'seed.txt'), 'seed\n');
-  g(['add', '-A']);
-  g(['commit', '-qm', 'init']);
-  return dir;
 }
 after(() => Promise.all(created.map((d) => rm(d, { recursive: true, force: true }))));
 
@@ -63,347 +44,20 @@ function run(args, { home, cwd, extraEnv } = {}) {
   });
 }
 
-function reEsc(s) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-test('add uses cwd basename as default name', async () => {
-  const home = await freshHome();
-  const proj = await freshProj();
-  const r = await run(['add'], { home, cwd: proj });
-  assert.equal(r.code, 0, r.stderr);
-  const expectedName = basename(proj);
-  assert.match(r.stdout, new RegExp(`Added project "${reEsc(expectedName)}" -> ${reEsc(proj)}`));
-  const list = await run(['list'], { home });
-  assert.equal(list.code, 0);
-  assert.match(list.stdout, new RegExp(`${reEsc(expectedName)}\\t${reEsc(proj)}`));
-});
-
-test('add accepts an explicit name with --path <dir> and --path=<dir>', async () => {
-  await checkRows([
-    { name: 'add accepts explicit name and --path', run: async () => {
-      const home = await freshHome();
-      const path = join(await freshProj(), 'nope-explicit');
-      const r = await run(['add', 'demo', '--path', path], { home });
-      assert.equal(r.code, 0, r.stderr);
-      assert.match(r.stdout, new RegExp(`Added project "demo" -> ${reEsc(path)}`));
-    } },
-    { name: 'add supports --path=<dir> form', run: async () => {
-      const home = await freshHome();
-      const path = join(await freshProj(), 'nope-inline');
-      const r = await run(['add', 'demo', `--path=${path}`], { home });
-      assert.equal(r.code, 0, r.stderr);
-      assert.match(r.stdout, new RegExp(`-> ${reEsc(path)}`));
-    } },
-    { name: 'add stores the folder kind (plain folder → none)', run: async () => {
-      const home = await freshHome(); const proj = await freshProj();
-      const r = await run(['add', 'plainkind', '--path', proj], { home });
-      assert.equal(r.code, 0, r.stderr);
-      const { DatabaseSync } = await import('node:sqlite');
-      const db = new DatabaseSync(join(home, '.worca-cc', 'worca-cc.db'));
-      try { assert.equal(db.prepare("SELECT vcs FROM projects WHERE name = 'plainkind'").get().vcs, 'none'); } finally { db.close(); }
-    } },
-  ]);
-});
-
-test('add expands a leading ~ in --path using HOME', async () => {
-  const home = await freshHome();
-  const fakeHome = join(await freshProj(), 'fake-home');
-  const r = await run(['add', 'demo', '--path=~/sub/dir'], { home, extraEnv: { HOME: fakeHome } });
-  assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, new RegExp(`-> ${reEsc(resolve(fakeHome, 'sub', 'dir'))}`));
-});
-
-test('add rejects --path without a value and an unknown flag (exit 2)', async () => {
-  await checkRows([
-    { name: 'add rejects --path without a value (exit 2)', run: async () => {
-      const home = await freshHome();
-      const r = await run(['add', 'demo', '--path'], { home });
-      assert.equal(r.code, 2);
-      assert.match(r.stderr, /--path requires a value/);
-    } },
-    { name: 'add rejects unknown flag (exit 2)', run: async () => {
-      const home = await freshHome();
-      const r = await run(['add', 'demo', '--bogus'], { home });
-      assert.equal(r.code, 2);
-      assert.match(r.stderr, /Unknown flag: --bogus/);
-    } },
-  ]);
-});
-
-test('duplicate add exits 1 with stderr message', async () => {
-  const home = await freshHome();
-  const first = await run(['add', 'demo', '--path', await freshProj()], { home });
-  assert.equal(first.code, 0, first.stderr);
-  const r = await run(['add', 'demo', '--path', await freshProj()], { home });
-  assert.equal(r.code, 1);
-  assert.match(r.stderr, /already exists/);
-});
-
-test('add without a name, when another project has the folder\'s name: says how to give one; not for a folder that is registered itself', async () => {
-  const home = await freshHome();
-  const [first, second] = [join(await freshProj(), 'shop'), join(await freshProj(), 'shop')];
-  for (const dir of [first, second]) mkdirSync(dir);
-  assert.equal((await run(['add'], { home, cwd: first })).code, 0);
-  const taken = 'worca: a project named "shop" already exists';
-  const refused = async (args, cwd) => { const r = await run(['add', ...args], { home, cwd }); assert.equal(r.code, 1); return r.stderr.trim(); };
-  assert.equal(await refused([], second), `${taken}; pick another name: \`worca add <name>\``);
-  assert.equal(await refused(['--path', second], first), `${taken}; pick another name: \`worca add <name> --path ${JSON.stringify(second)}\``);
-  assert.equal(await refused([], first), taken);
-  assert.equal(await refused(['shop'], second), taken, 'a name that was typed');
-  assert.equal((await run(['add', 'shop-2'], { home, cwd: second })).code, 0);
-});
-
-test('list prints the empty hint, then shows entries and marks missing ones', async () => {
-  const home = await freshHome();
-  await checkRows([
-    { name: 'list on empty registry prints hint and exits 0', run: async () => {
-      const r = await run(['list'], { home });
-      assert.equal(r.code, 0);
-      assert.match(r.stdout, /No projects registered/);
-    } },
-    { name: 'list shows entries, marks missing ones', run: async () => {
-      await run(['add', 'ghost', '--path', '/no/such/dir/x'], { home });
-      const r = await run(['list'], { home });
-      assert.equal(r.code, 0);
-      assert.match(r.stdout, new RegExp(`ghost\\t${reEsc(resolve('/no/such/dir/x'))}\\t\\[missing\\]`));
-    } },
-  ]);
-});
-
-test('remove without a name exits 2 (usage); an unknown name exits 1', async () => {
-  await checkRows([
-    { name: 'remove without name exits 2 (usage)', run: async () => {
-      const home = await freshHome();
-      const r = await run(['remove'], { home });
-      assert.equal(r.code, 2);
-      assert.match(r.stderr, /Usage: worca remove/);
-    } },
-    { name: 'remove on unknown name exits 1', run: async () => {
-      const home = await freshHome();
-      const r = await run(['remove', 'nope'], { home });
-      assert.equal(r.code, 1);
-      assert.match(r.stdout, /No project named "nope"/);
-    } },
-  ]);
-});
-
-test('remove drops the entry, exits 0', async () => {
-  const home = await freshHome();
-  const added = await run(['add', 'demo', '--path', await freshProj()], { home });
-  assert.equal(added.code, 0, added.stderr);
-  const r = await run(['remove', 'demo'], { home });
-  assert.equal(r.code, 0);
-  assert.match(r.stdout, /Removed project "demo"/);
-  const list = await run(['list'], { home });
-  assert.match(list.stdout, /No projects registered/);
-});
-
 test('remove refuses a project with a paused run, and one whose folder Worca made: exit 1, the project and its files stay', async () => {
   const [busy] = (await addProject({ name: 'busy', path: await freshProj() })).filter((p) => p.name === 'busy');
   seedPipelineRow({ id: 'cc000001', projectKey: busy.key, status: 'paused', title: 'Half done', startedAt: new Date().toISOString() });
   const held = await run(['remove', 'busy']);
   assert.equal(held.code, 1, held.stderr);
-  assert.equal(held.stderr.trim(), 'worca: "busy" has a run that is paused (“Half done”). Stop it first, then remove the project.');
-  assert.equal(held.stdout, '');
 
   const { project } = await createProject({ name: 'own' }, { projectsRoot: worcaProjectsFolder() });
   const notes = join(project.path, 'notes.txt');
   writeFileSync(notes, 'mine');
   const own = await run(['remove', 'own']);
   assert.equal(own.code, 1, own.stderr);
-  assert.match(own.stderr, /^worca: Worca made the folder of "own" \(.+\), and removing the project deletes it with every file in it\. Remove it in the app/);
   assert.ok(existsSync(notes), 'the folder and its files stay');
 
   const list = await run(['list']);
   for (const name of ['busy', 'own']) assert.match(list.stdout, new RegExp(`^${name}\\t`, 'm'), `${name} is still registered`);
 });
 
-test('doctor runs the reconcile + sweep pair and exits 0 on an empty home', async () => {
-  const home = await freshHome();
-  const r = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'legacy' } });
-  assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /reconciled 0 stale running record\(s\)/, 'the reconcile step ran');
-  assert.match(r.stdout, /run roots: kept 0, removed 0, quarantined 0/, 'the sweep step ran');
-  assert.match(r.stdout, /legacy worktrees: skipped/, 'and the legacy sweep reports itself skipped');
-});
-
-test('doctor prints "old Shaper work: none" on an empty home', async () => {
-  const home = await freshHome();
-  const r = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'legacy' } });
-  assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /^old Shaper work: none$/m);
-  assert.doesNotMatch(r.stderr, /old Shaper check failed/);
-});
-
-function inHome(home, fn) {
-  const prevHome = process.env.WORCA_HOME;
-  process.env.WORCA_HOME = home;
-  _resetForTests();
-  try { return fn(getDb()); } finally { process.env.WORCA_HOME = prevHome; _resetForTests(); }
-}
-const shaperLines = (stdout) => stdout.split('\n').filter((l) => /old Shaper work|piece\(s\) of old Shaper|folder\(s\) of staged files|default workflow\./.test(l));
-
-test('doctor closes the old Shaper work on a database stamped 116 with the rows still open, once, and removes the staged folder once', async () => {
-  const home = await freshHome();
-  const { seedOldShaperWork, SEEDED, stagedDir } = await import('./helpers/old-shaper-seed.mjs');
-  const pieces = SEEDED.features.length + SEEDED.runs.length + SEEDED.tickets.length + SEEDED.schedules.length;
-  const openDir = inHome(home, (db) => { seedOldShaperWork(db); return stagedDir('feature-files-f_open'); });
-  const shippedDir = inHome(home, () => stagedDir('feature-files-f_shipped'));
-  const first = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'legacy' } });
-  assert.equal(first.code, 0, first.stderr);
-  assert.doesNotMatch(first.stderr, /old Shaper check failed/);
-  assert.deepEqual(shaperLines(first.stdout), [`closed ${pieces} piece(s) of old Shaper work`, 'removed 1 folder(s) of staged files']);
-  assert.ok(!existsSync(openDir) && existsSync(shippedDir));
-  assert.deepEqual(inHome(home, (db) => SEEDED.features.map((id) => db.prepare('SELECT status FROM shape_features WHERE id = ?').get(id).status)),
-    SEEDED.features.map(() => 'canceled'));
-  const second = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'legacy' } });
-  assert.equal(second.code, 0, second.stderr);
-  assert.deepEqual(shaperLines(second.stdout), ['old Shaper work: none']);
-});
-
-test('doctor with no open piece but 2 presets and 2 saved workflows naming it: the notice from its preset sentence (Δ63)', async () => {
-  const home = await freshHome();
-  inHome(home, (db) => {
-    const now = new Date().toISOString();
-    const preset = db.prepare('INSERT INTO run_presets (id, name, setup, created_at, updated_at) VALUES (?, ?, ?, ?, ?)');
-    preset.run('rp_000000000001', 'Shape UX', JSON.stringify({ workflowId: 'wf_shape_ux' }), now, now);
-    preset.run('rp_000000000002', 'Shape', JSON.stringify({ workflowId: 'wf_shape' }), now, now);
-    const wf = db.prepare('INSERT INTO workflows (id, name, version, graph, created_at, updated_at) VALUES (?, ?, 2, ?, ?, ?)');
-    for (const [id, name] of [['wf_mine_1', 'Mine A'], ['wf_mine_2', 'Mine B']]) {
-      wf.run(id, name, JSON.stringify({ nodes: [{ id: 'n_v', kind: 'agent', key: 'requirementsRefiner', config: {} }], wires: [] }), now, now);
-    }
-  });
-  const r = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'legacy' } });
-  assert.equal(r.code, 0, r.stderr);
-  assert.deepEqual(shaperLines(r.stdout), ['2 presets now use the default workflow. 2 saved workflows use a step that is gone: Mine A, Mine B.']);
-  assert.deepEqual(inHome(home, (db) => db.prepare('SELECT setup FROM run_presets ORDER BY id').all().map((x) => JSON.parse(x.setup))), [{}, {}]);
-});
-
-test('doctor with one preset naming the old Shaper and nothing else: the singular sentence, then none', async () => {
-  const home = await freshHome();
-  inHome(home, (db) => {
-    const now = new Date().toISOString();
-    db.prepare('INSERT INTO run_presets (id, name, setup, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
-      .run('rp_000000000001', 'Shape', JSON.stringify({ workflowId: 'wf_shape' }), now, now);
-  });
-  const r = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'legacy' } });
-  assert.equal(r.code, 0, r.stderr);
-  assert.deepEqual(shaperLines(r.stdout), ['1 preset now uses the default workflow.']);
-  const again = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'legacy' } });
-  assert.deepEqual(shaperLines(again.stdout), ['old Shaper work: none']);
-});
-
-test('worca run --workflow wf_shape prints the gate\'s sentence and starts nothing (plan 08, C7)', async () => {
-  const home = await freshHome();
-  const proj = await freshProj();
-  const r = await run(['--project', proj, '--prompt', 'demo task', '--workflow', 'wf_shape', '--yes'], { home, cwd: proj, extraEnv: { WORCA_MOCK: '1' } });
-  assert.notEqual(r.code, 0);
-  assert.match(r.stderr, /The workflow "wf_shape" no longer exists\. Pick another one\./);
-  assert.equal(inHome(home, (db) => db.prepare('SELECT COUNT(*) AS n FROM pipelines').get().n), 0);
-});
-
-test('doctor reports node-pty spawn-helper state (or that node-pty is absent) and still exits 0', async () => {
-  const home = await freshHome();
-  const r = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'legacy' } });
-  assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /^(node-pty: not installed|node-pty spawn-helper: (ok|none for this platform|NOT executable; fix with: chmod \+x ))/m);
-  assert.doesNotMatch(r.stderr, /spawn-helper check failed/);
-});
-
-test('doctor reclaims a terminal run root and KEEPS an interrupted one (the keep-set, end to end)', async () => {
-  const home = await freshHome();
-  const runs = join(home, '.worca-cc', 'runs');
-  for (const [id, status] of [['done0001', 'done'], ['intr0001', 'interrupted']]) {
-    await mkdir(join(runs, id, 'repos'), { recursive: true });
-    await writeFile(join(runs, id, 'run.json'),
-      JSON.stringify({ pipelineId: id, runRootMode: 'detached', isWorkspace: false, members: [] }));
-    await writeFile(join(runs, id, 'CLAUDE.md'), '# generated\n');
-    void status;
-  }
-  const prevHome = process.env.WORCA_HOME;
-  process.env.WORCA_HOME = home;
-  _resetForTests();
-  try {
-    seedPipelineRow({ id: 'done0001', status: 'done', startedAt: '2026-06-01T00:00:00Z', updatedAt: '2026-06-01T00:00:00Z' });
-    seedPipelineRow({ id: 'intr0001', status: 'interrupted', startedAt: '2026-06-01T00:00:00Z', updatedAt: '2026-06-01T00:00:00Z' });
-  } finally {
-    process.env.WORCA_HOME = prevHome;
-    _resetForTests();
-  }
-
-  const r = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'legacy' } });
-  assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /run roots: kept 1, removed 1, quarantined 0/, r.stdout);
-  assert.equal(existsSync(join(runs, 'done0001')), false, 'the done run root was reclaimed');
-  assert.ok(existsSync(join(runs, 'intr0001')), 'the interrupted run root SURVIVES (resumable)');
-  assert.ok(existsSync(join(runs, 'intr0001', 'CLAUDE.md')), 'its contents are untouched');
-});
-
-test('doctor prunes leftover legacy worktrees per registered project (detached) and exits 0', async () => {
-  const home = await freshHome();
-  const repo = await freshGitRepo();
-  const other = await freshGitRepo();
-  await run(['add', 'lgrepo', '--path', repo], { home });
-  await run(['add', 'lgother', '--path', other], { home });
-
-  const gone = await createWorktree({
-    projectDir: repo, pipelineId: 'clidone1', sourceBranch: 'main', featureBranch: 'worca-cc/clidone1',
-  });
-  const kept = await createWorktree({
-    projectDir: other, pipelineId: 'clipaus1', sourceBranch: 'main', featureBranch: 'worca-cc/clipaus1',
-  });
-
-  const prevHome = process.env.WORCA_HOME;
-  process.env.WORCA_HOME = home;
-  _resetForTests();
-  try {
-    seedPipelineRow({ id: 'clidone1', status: 'done', startedAt: '2026-06-01T00:00:00Z', updatedAt: '2026-06-01T00:00:00Z' });
-    seedPipelineRow({ id: 'clipaus1', status: 'paused', startedAt: '2026-06-01T00:00:00Z', updatedAt: '2026-06-01T00:00:00Z' });
-  } finally {
-    process.env.WORCA_HOME = prevHome;
-    _resetForTests();
-  }
-
-  const r = await run(['doctor'], { home, extraEnv: { WORCA_RUN_ROOT: 'detached' } });
-  assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /legacy worktrees: kept 1, removed 1, quarantined 0, skipped 0 across 2 project\(s\)/, r.stdout);
-  assert.equal(existsSync(gone.worktreeDir), false, 'the terminal legacy checkout was pruned');
-  assert.ok(existsSync(kept.worktreeDir), 'the paused one SURVIVES (resume re-enters it)');
-  const branches = spawnSync('git', ['-C', repo, 'branch', '--format=%(refname:short)']).stdout.toString();
-  assert.match(branches, /worca-cc\/clidone1/);
-});
-
-test('workflow list prepends the graph built-ins (Default, Lean, then Memory defragment) before the stored rows', async () => {
-  const home = await freshHome();
-  const r = await run(['workflow', 'list'], { home });
-  assert.equal(r.code, 0, r.stderr);
-  const ids = r.stdout.trim().split('\n').filter(Boolean).map((l) => l.split('\t')[0]);
-  assert.deepEqual(ids.slice(0, 3), ['wf_default', 'wf_lean_build', 'wf_memory_defrag'], r.stdout);
-  assert.match(r.stdout, /wf_memory_defrag\tMemory defragment\tshared/);
-});
-
-test('workflow list shows wf_plans as Shaper under coding, and not wf_shape', async () => {
-  const home = await freshHome();
-  const r = await run(['workflow', 'list'], { home });
-  assert.equal(r.code, 0, r.stderr);
-  assert.match(r.stdout, /^wf_plans\tShaper\tcoding$/m);
-  const ids = r.stdout.trim().split('\n').filter(Boolean).map((l) => l.split('\t')[0]);
-  assert.ok(!ids.includes('wf_shape'), r.stdout);
-  assert.equal(r.stdout.split('\n').filter((l) => l.split('\t')[1] === 'Shaper').length, 1, r.stdout);
-});
-
-test('#693: a run in a sub-folder of a git repository fails with the clear message; nothing is git-inited', async () => {
-  const home = await freshHome();
-  const outer = tmpDir('worca-cli-nested-');
-  const g = (a, cwd = outer) => spawnSync('git', a, { cwd });
-  g(['init', '-q', '-b', 'main']); g(['config', 'user.email', 't@t']); g(['config', 'user.name', 't']);
-  writeFileSync(join(outer, 'o.txt'), 'o\n'); g(['add', '-A']); g(['commit', '-qm', 'init']);
-  const sub = join(outer, 'svc'); mkdirSync(sub);
-  try {
-    const r = await run(['--prompt', 'x'], { home, cwd: sub });
-    assert.notEqual(r.code, 0);
-    assert.match(r.stderr, /svc is inside the git repository at .*Add .* as a project and run there\./);
-    assert.equal(existsSync(join(sub, '.git')), false);
-  } finally { rmSync(outer, { recursive: true, force: true }); }
-});

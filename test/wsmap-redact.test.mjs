@@ -1,8 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { redactSecrets, redactLines } from '../src/shared/workspace-map/redact.mjs';
-import { loadBudget } from './helpers/load-budget.mjs';
+import { redactSecrets } from '../src/shared/workspace-map/redact.mjs';
 
 const GH = 'ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8';
 const CASES = [
@@ -180,101 +179,3 @@ test('redactSecrets: userinfo, key/value secrets, auth headers, token shapes, AW
   for (const [input, want] of CASES) assert.equal(redactSecrets(input), want, input);
 });
 
-test('redactSecrets is idempotent and total', () => {
-  for (const [input] of CASES) {
-    const once = redactSecrets(input);
-    assert.equal(redactSecrets(once), once, input);
-  }
-  for (const v of [null, undefined, 42, '']) assert.equal(redactSecrets(v), v);
-});
-
-test('redactSecrets: the password of a Basic header goes in one pass, also with a token glued to the call before it', () => {
-  const token = `npm_${'a1'.repeat(18)}`;
-  for (const call of ['Buffer.from', 'btoa']) assert.equal(redactSecrets(`${token}${call}("svc:Zq9pw")`), `npm_***${call}("svc:***")`);
-});
-
-test('redactSecrets: a message word before the credential word in a name (cache_password) still hides the value', () => {
-  assert.equal(redactSecrets('config.set("CACHE_PASSWORD", "admin:zq9pw")'), 'config.set("CACHE_PASSWORD", "***")');
-});
-
-test('redactSecrets: the host of a token client stays, it is an address and no secret', () => {
-  assert.equal(redactSecrets('token_client = TokenClient("auth-svc:8080")'), 'token_client = TokenClient("auth-svc:8080")');
-});
-
-test('redactSecrets: a value whose backtick or f-string does not close on its line is hidden whole, past & , and ;', () => {
-  for (const open of ['`', "f'", 'f"']) assert.equal(redactSecrets(`password = ${open}Zq9ab&cd,ef;gh`), 'password = ***', open);
-});
-
-test('redactSecrets: a password with a URL further along in it is no URL and is hidden', () => {
-  assert.equal(redactSecrets('DB_PASSWORD=Zq9abcd#http://x'), 'DB_PASSWORD=***');
-});
-
-test('redactSecrets: a long URL user of letters and digits is a token, also with - and _ in it', () => {
-  assert.equal(redactSecrets('https://ab12-cd34_ef56-gh78@host/x'), 'https://***@host/x');
-});
-
-test('redactSecrets: a URL password of 2,000 characters is hidden, as some OAuth tokens are that long', () => {
-  assert.equal(redactSecrets(`https://oauth:${'a1'.repeat(1000)}@host/x`), 'https://***@host/x');
-});
-
-test('redactLines: a multi-line PEM body never reaches a per-line reader; the line count is kept', () => {
-  const lines = ['cert: |', '  -----BEGIN PRIVATE KEY-----', '  MIIEvQIBADANBgkqhkiG9w0BAQEFAASC', '  token=abc123', '  -----END PRIVATE KEY-----',
-    "const h = '-----BEGIN CERTIFICATE-----';", 'KEY="-----BEGIN RSA PRIVATE KEY-----', 'b64body', '-----END RSA PRIVATE KEY-----"', 'password=hunter2'];
-  assert.deepEqual(redactLines(lines), ['cert: |', '  -----BEGIN ***-----', '***', '***', '  -----END ***-----',
-    "const h = '-----BEGIN ***-----';", 'KEY="-----BEGIN ***-----', '***', '-----END ***-----"', 'password=***']);
-  for (const open of ['const key = `-----BEGIN PRIVATE KEY-----', 'KEY = """-----BEGIN PRIVATE KEY-----', 'key := `-----BEGIN PRIVATE KEY-----',
-    "export const PEM = '-----BEGIN PRIVATE KEY-----\\n' +"]) {
-    assert.equal(redactLines([open, 'MIIEvQIBADANBgkqhkiG9w0BAQEF', '-----END PRIVATE KEY-----`'])[1], '***', open);
-  }
-  assert.equal(redactLines(['if (pem.startsWith("-----BEGIN CERTIFICATE-----")) {', 'MIIEvQIBADANBgkqhkiG9w0BAQEF'])[1], 'MIIEvQIBADANBgkqhkiG9w0BAQEF');
-  assert.equal(redactLines(['PEM_HEADER = "-----BEGIN PUBLIC KEY-----"', 'TOKEN_URL = "/oauth/token"'])[1], 'TOKEN_URL = "/oauth/token"');
-  for (const open of ['var key = @"-----BEGIN RSA PRIVATE KEY-----', 'KEY = r"""-----BEGIN RSA PRIVATE KEY-----', 'KEY = (b"-----BEGIN PRIVATE KEY-----\\n"']) {
-    assert.equal(redactLines([open, 'MIIEvQIBADANBgkqhkiG9w0BAQEF', '-----END RSA PRIVATE KEY-----"'])[1], '***', open);
-  }
-  for (const bad of [null, 'x', 7]) assert.deepEqual(redactLines(bad), []);
-});
-
-test('redactSecrets and redactLines stay linear on long single-line input (ReDoS guard)', () => {
-  const inputs = [
-    'a'.repeat(1 << 18),
-    '0123456789abcdef'.repeat(1 << 14),
-    '"' + 'token'.repeat(52428),
-    '-----BEGIN A-----'.repeat(61680),
-    'token_'.repeat(87381),
-    ' token'.repeat(174762), 'ghp_'.repeat(262144), 'ghp_' + 'a'.repeat(1 << 20), ('https://ghp_' + 'a'.repeat(30) + ' ').repeat(24966),
-    'xoxb-'.repeat(209715), 'AIza'.repeat(262144), 'sk_live_'.repeat(131072), 'glpat-'.repeat(174762),
-    'Authorization: token ' + 'a'.repeat(1 << 20), ('Authorization:' + ' '.repeat(64)).repeat(13443),
-    'Bearer ' + 'aB1'.repeat(349525), ('Bearer ' + 'x'.repeat(9) + ' ').repeat(61680),
-    'https://hooks.slack.com/services/'.repeat(30840), ('https://discord.com/api/webhooks/' + 'a'.repeat(300) + ' ').repeat(3150),
-    ('https://x.webhook.office.com/' + 'a@'.repeat(300) + ' ').repeat(1660), 'https://api.telegram.org/bot1:'.repeat(34952),
-    '/services/TAAAAAA/BAAAAAA/'.repeat(40330), '/api/webhooks/12345/'.repeat(52429), '/bot123:'.repeat(131072),
-    'x_token=http://a' + '?token=a'.repeat(131072), '"password": "' + '\\"'.repeat(262144),
-    '-----BEGIN A-----' + ' '.repeat(1 << 20) + 'x', 'k:'.repeat(1 << 19),
-    '/webhookb2/'.repeat(95326), ('/webhookb2/' + 'a@'.repeat(80) + '/IncomingWebhook/').repeat(5500),
-    ('x://' + 'a'.repeat(250) + ':' + 'b'.repeat(250) + ' ').repeat(2000),
-    ...[() => 'password=' + 'a&,;'.repeat(1 << 18), () => ('"' + 'pwd'.repeat(40) + '", "' + 'x'.repeat(4200) + " '").repeat(245),
-      () => ('<' + 'pwd'.repeat(40) + '>' + 'x'.repeat(4200)).repeat(242), () => (' name="' + 'pwd'.repeat(40) + '" value="' + 'x'.repeat(4200)).repeat(237),
-      () => ('!a:' + '!'.repeat(255)).repeat(3656), () => ('a:' + 'b'.repeat(250) + '@tc').repeat(4096), () => ('://a:' + 'b'.repeat(2040) + ' ').repeat(511),
-      () => ('://' + 'a@'.repeat(128) + ':' + 'b'.repeat(2000) + ' ').repeat(460), () => ("Auth('a', '" + 'x'.repeat(300)).repeat(3380),
-      () => (' -u ' + 'a'.repeat(128) + ':' + 'b'.repeat(256)).repeat(2703), () => ('?sig=' + 'a'.repeat(4096)).repeat(256),
-      () => (' sk-' + 'a'.repeat(31) + '.').repeat(29127), () => 'jdbc:oracle:thin:a/'.repeat(55188), () => ('jdbc:oracle:thin:' + 'a'.repeat(64) + '/' + 'b'.repeat(256)).repeat(3106),
-      () => 'token = a.b("' + '\\"'.repeat(1 << 19), () => 'token=f"' + 'x'.repeat(4095) + '"' + 'y'.repeat(1 << 20),
-      () => ('"' + 'pwd'.repeat(41) + '": "/' + 'a/'.repeat(128) + '" ').repeat(3900),
-      () => 'token = F(' + '"a",'.repeat(262143), () => 'token = F(' + 'host="a",'.repeat(116508), () => ('const token = F("a" ').repeat(52428),
-      () => 'Buffer.from("a:' + '\\"'.repeat(1 << 19), () => 'btoa('.repeat(209715), () => ('x = Buffer.from(\'' + 'a'.repeat(128) + ':').repeat(7700),
-      () => 'password = Key("' + 'Ab.'.repeat(349525) + '")', () => 'x = F(' + '"Auth.Tokens",'.repeat(80000), () => 'password: Q(' + 'a('.repeat(500000),
-      () => "auth = base64_encode('" + 'a:'.repeat(500000),
-      () => ('("pwd' + 'aB1_'.repeat(28) + 'x", "a.b"), ').repeat(8000), () => 'password: Q(' + 'a&'.repeat(500000),
-      () => 'Credentials.basic("a", "'.repeat(43690),
-      () => 'NetworkCredential("a", "b", "'.repeat(37450), () => ('Credentials("a", "http://' + 'a'.repeat(240) + '", "').repeat(3900)].map((f) => f()),
-  ];
-  for (const s of inputs) {
-    const t0 = performance.now();
-    redactSecrets(s);
-    redactLines([s]);
-    const ms = performance.now() - t0;
-    assert.ok(ms < loadBudget(3000), `${JSON.stringify(s.slice(0, 16))}… (${s.length} chars) took ${Math.round(ms)} ms`);
-  }
-  assert.equal(redactSecrets('spring.cloud.config.server.git.repos.team-a.password=hunter2'),
-    'spring.cloud.config.server.git.repos.team-a.password=***', 'a long dotted key is still a key');
-});

@@ -1,5 +1,6 @@
 .proj-add-tabs{margin:0 0 12px;}
 .proj-add-detect{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;}
+.proj-add-note{margin-top:6px;}
 .proj-add-root{margin-top:6px;}
 .pad-chip{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 9px;border-radius:var(--r-xs);background:var(--field);color:var(--ink-2);font-size:12px;font-weight:600;}
 .pad-chip.warn{background:var(--amber-bg);color:var(--amber-ink-strong);}

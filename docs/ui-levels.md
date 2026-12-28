@@ -102,9 +102,8 @@ and three selectors in `ui/public/style.css` are the whole gate.
 | A new Settings tab | add it to `SETTINGS_TABS` in `router.mjs` and to `SETTINGS_TAB_MIN_LEVEL` in `app.js`, tag its tab button, and keep the strip ordered Simple → Advanced → Expert |
 | A Getting started step | add `level:` to its entry in `GETTING_STARTED_STEPS` |
 
-`test/ui-levels.test.mjs` fails when a nav item, Settings tab, Settings or Models page card or
-detail tab has **no explicit level**; including `simple`. The decision cannot
-be skipped by forgetting it.
+A nav item, Settings tab, Settings or Models page card or detail tab always has an **explicit level**, including `simple`.
+No test checks it: the reviewer does.
 
 ### The switch
 

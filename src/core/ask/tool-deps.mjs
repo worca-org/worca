@@ -19,6 +19,7 @@ import { validateQuestion } from './question-card.mjs';
 import { conversationForThread } from '../chat/conversations.mjs';
 import { readAttachmentText, readAttachmentRaw, getAttachment, attachmentPath, getThread, listAttachments, listMessages, findCard } from './store.mjs';
 import { replacesError } from './proposal-check.mjs';
+import { pauseDetailLine } from '../../shared/cli-finding.mjs';
 import { redactAskText, redactAskLines } from './redact.mjs';
 import { redactTagged } from './mark-tags.mjs';
 import { htmlToText } from './html-text.mjs';
@@ -191,6 +192,7 @@ export function defaultToolDeps({ threadId, viewer = null }) {
     protectedPaths: [...GUARDRAIL_PRESETS.secure.protectedPaths],
     isSecretPath,
     redact: redactAskText,
+    pauseDetailLine,
     redactLines: redactAskLines,
     redactTagged,
     limits: ASK_LIMITS,

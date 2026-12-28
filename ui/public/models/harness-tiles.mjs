@@ -8,8 +8,8 @@ const tickDisc = (doc) => svg(doc, 'svg', { class: 'mdl-hx-check', viewBox: '0 0
 
 function stateLine(doc, { known, ready, isDefault, row, locked }) {
   if (!known) return el(doc, 'span', 'mdl-hx-state', '');
-  if (!ready) return el(doc, 'span', 'mdl-hx-state mdl-st off', notReadyWord(row, { locked }));
-  return el(doc, 'span', 'mdl-hx-state mdl-st ok', isDefault ? 'Ready · Default for new runs' : 'Ready');
+  if (!ready) return el(doc, 'span', 'mdl-hx-state mdl-st mdl-st-sm off', notReadyWord(row, { locked }));
+  return el(doc, 'span', 'mdl-hx-state mdl-st mdl-st-sm ok', isDefault ? 'Ready · Default for new runs' : 'Ready');
 }
 
 export function renderHarnessTiles(doc, { engines = null, picked = 'claude', defaultEngine = 'claude', locks = [], showDefault = false, label = 'Harness' } = {}) {

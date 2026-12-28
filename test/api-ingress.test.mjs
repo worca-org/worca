@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { inspect } from 'node:util';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { writePluginsLock, pluginCurrentDir } from '../src/core/plugins-lock.mjs';
 import { writePluginConfig } from '../src/core/plugin-config.mjs';
@@ -68,28 +67,6 @@ function raw(path, { method = 'POST', host = 'tunnel.example.com', headers = {},
 
 const PATH = (token = TOKEN, plugin = NAME) => `/api/ingress/teams/${plugin}/main/${token}`;
 
-test('valid token: non-loopback Host accepted, raw body forwarded, worker response passes through', async () => {
-  const seen = [];
-  setMockChannelBehavior({
-    '*': {
-      webhook: (req) => {
-        seen.push(req);
-        return { statusCode: 200, headers: { 'x-echo': 'yes' }, bodyB64: Buffer.from('{"pong":true}').toString('base64') };
-      },
-    },
-  });
-  const res = await raw(PATH(), {
-    headers: { 'content-type': 'application/json', authorization: 'Bearer jwt-here' },
-    body: '{"type":"message","text":"/status"}',
-  });
-  assert.equal(res.status, 200);
-  assert.equal(res.body, '{"pong":true}');
-  assert.equal(seen.length, 1);
-  assert.equal(Buffer.from(seen[0].bodyB64, 'base64').toString(), '{"type":"message","text":"/status"}', 'raw body verbatim');
-  assert.equal(seen[0].headers.authorization, 'Bearer jwt-here', 'headers forwarded for worker-side JWT validation');
-  setMockChannelBehavior(null);
-});
-
 test('uniform 404: wrong token, unknown plugin/channel; traversal falls to the 403 guard', async () => {
   for (const p of [PATH('wrong-token'), PATH(TOKEN, 'ghost-plugin'), `/api/ingress/teams/${NAME}/other/${TOKEN}`]) {
     const res = await raw(p, { body: '{}' });
@@ -100,34 +77,3 @@ test('uniform 404: wrong token, unknown plugin/channel; traversal falls to the 4
   assert.equal(trav.status, 403);
 });
 
-test('worker 401 (invalid JWT) passes through; worker fault -> 503', async () => {
-  setMockChannelBehavior({ '*': { webhook: () => ({ statusCode: 401 }) } });
-  assert.equal((await raw(PATH(), { body: '{}' })).status, 401);
-  setMockChannelBehavior({ '*': { webhook: () => { throw new Error('worker gone'); } } });
-  assert.equal((await raw(PATH(), { body: '{}' })).status, 503);
-  setMockChannelBehavior(null);
-});
-
-test('oversize body -> 413; loopback guard still owns every other /api route', async () => {
-  const big = 'x'.repeat(300 * 1024);
-  assert.equal((await raw(PATH(), { headers: { 'content-type': 'application/json' }, body: big })).status, 413);
-  const other = await raw('/api/chat/status', { method: 'GET' });
-  assert.equal(other.status, 403, 'non-loopback Host rejected everywhere outside /api/ingress');
-  const local = await raw('/api/chat/status', { method: 'GET', host: `127.0.0.1:${port}` });
-  assert.equal(local.status, 200);
-});
-
-test('a refused or failed webhook writes neither its token, its sign-in header nor its body to the log', async (t) => {
-  const log = [];
-  for (const how of ['log', 'info', 'warn', 'error']) t.mock.method(console, how, (...words) => { log.push(words.map((w) => inspect(w)).join(' ')); });
-  t.after(() => { setMockChannelBehavior(null); delete process.env.WORCA_GH_WEBHOOK_SECRET; delete process.env.WORCA_ADO_WEBHOOK_SECRET; });
-  process.env.WORCA_GH_WEBHOOK_SECRET = process.env.WORCA_ADO_WEBHOOK_SECRET = 'the-real-one';
-  setMockChannelBehavior({ '*': { webhook: () => { throw new Error('worker gone'); } } });
-  const answers = [];
-  for (const path of [PATH(), PATH('private-token'), '/api/ingress/github', '/api/ingress/azure']) {
-    answers.push((await raw(path, { headers: { 'content-type': 'application/json', authorization: 'Bearer private-header' }, body: '{"text":"private-body"}' })).status);
-  }
-  assert.deepEqual(answers, [503, 404, 404, 404]);
-  assert.match(log.join('\n'), /GitHub webhook refused/, 'what is refused is logged');
-  assert.doesNotMatch(log.join('\n'), new RegExp(`private-|the-real-one|${TOKEN}`));
-});

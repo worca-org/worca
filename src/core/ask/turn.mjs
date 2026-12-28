@@ -54,6 +54,8 @@ import { effectiveTimeZone } from './schedule-spec.mjs';
 import { scheduleDefaults, chatPrefs } from '../settings.mjs';
 import { ASK_ENGINES } from '../model-env.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
+import { withCommandNames } from '../cli-check.mjs';
+import { humanErrorText, replyCliChecks, replyStartTest, diagnoseReplyFailure, errorNoticeBlock, lateShellWanted, lateShellNotice } from './reply-failure.mjs';
 import { ENDED_SET } from '../../shared/run-status.mjs';
 import { revalidateWorkflowProposal } from './workflow-deps.mjs';
 import { SURFACES, onSurfaceResult } from './surfaces.mjs';
@@ -68,7 +70,7 @@ import { mentionedRefs } from './contexts.mjs';
 import { toolReadsOutside, runReaderIds } from '../../shared/chat-run-start.mjs';
 import { runFromOutside } from './outside-runs.mjs';
 import {
-  newAskId, finishMessage, setMessageBlocks, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment, listMessages, ASK_ID_RE, claimThreadDir,
+  newAskId, finishMessage, setMessageBlocks, getMessage, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment, listMessages, ASK_ID_RE, claimThreadDir,
   findCard, updateCardBlock, markReadOutside, storeSuggestion,
 } from './store.mjs';
 import { budgetStatus, recordAskCostDelta } from '../cost-budget.mjs';
@@ -134,17 +136,7 @@ const SKILLS_REFUSED_NOTICE = 'skills from sets not loaded (Claude Code refuses 
 const SKILLS_MOUNT_FAILED_NOTICE = 'skills from sets not loaded (they could not be copied for this turn)';
 const MESSAGE_FOLDER_RE = /^askm_[0-9a-f]{8}$/;
 
-export function humanErrorText(errorClass) {
-  switch (errorClass) {
-    case 'model': return "This model isn't available in your environment. Claude Code couldn't use it. Try another model, or add your custom model under Models › Catalogue (Expert mode).";
-    case 'auth': return 'Authentication failed; check the credentials behind this model.';
-    case 'usage_limit': return 'A usage limit was reached; wait for it to reset.';
-    case 'rate_limit': return 'The endpoint is rate-limiting; try again shortly.';
-    case 'quota': return 'A quota/billing problem was reported; check the account behind this model.';
-    case 'network': return 'The endpoint was unreachable; check your connection and retry.';
-    default: return null;
-  }
-}
+export { humanErrorText };
 
 class AskTurn extends EventEmitter {
   constructor({
@@ -242,7 +234,7 @@ class AskTurn extends EventEmitter {
       materializeSkillMount: deps.materializeSkillMount ?? materializeSkillMount,
       removeSkillMount: deps.removeSkillMount ?? ((base) => removeFolderTree(join((deps.worcaHome ?? worcaHome)(), 'ask'), base)),
       store: {
-        finishMessage, setMessageBlocks, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment,
+        finishMessage, setMessageBlocks, getMessage, addThreadTotals, addThreadContexts, getThread, updateThread, setThreadTitle, listAttachments, getAttachment,
         findCard, updateCardBlock, storeSuggestion,
         ...(deps.store || {}),
       },
@@ -315,6 +307,9 @@ class AskTurn extends EventEmitter {
       fs: deps.fs ?? { mkdir, writeFile, unlink },
       onFrame: deps.onFrame ?? (() => {}),
       onOutOfTurn: deps.onOutOfTurn ?? (() => {}),
+      shellFileTest: deps.shellFileTest ?? null,
+      checkAddress: deps.checkAddress ?? null,
+      cliCheck: deps.cliCheck ?? null,
       onCommentMutation: deps.onCommentMutation ?? (() => {}),
       onWorktreeMutation: deps.onWorktreeMutation ?? (() => {}),
       mcpJoinNotice: deps.mcpJoinNotice ?? null,
@@ -336,6 +331,7 @@ class AskTurn extends EventEmitter {
     this.titlePromise = Promise.resolve();
     this._titleKicked = false;
     this._completed = false;
+    this._ending = false;
     this._sealed = false;
     this._readOutside = false;
     this._startTries = 0;
@@ -384,7 +380,7 @@ class AskTurn extends EventEmitter {
     if (r && r.ok) {
       let start = {};
       if (childOk === true && typeof d.startVerdict === 'function' && typeof d.autoStart === 'function'
-        && !this._completed && !this.abort.signal.aborted) {
+        && !this._completed && !this._ending && !this.abort.signal.aborted) {
         let v = null;
         try { v = d.startVerdict({ card: r.card, input: raw, readOutside: this._readOutside, tries: this._startTries }); } catch { v = null; }
         if (v && v.start === 'now') { startNow = true; this._startTries += 1; start = { starting: true }; }
@@ -824,27 +820,22 @@ class AskTurn extends EventEmitter {
     if (text) this.reducer.addBlock({ kind: 'notice', text, mcp: true });
   }
 
-  async _complete({ kind, status, reason = null, message = null, errorClass = undefined, code = undefined, notInstalled = null }) {
+  async _complete({ kind, status, reason = null, message = null, errorClass = undefined, code = undefined, notInstalled = null, cliFinding = null, shellCheck = false, signedOut: signedOutKnown = undefined }) {
     if (this._completed) return { status: this.status };
     this._completed = true;
     const d = this.deps;
     await this._settle();
     await this._mcpClosingNotices(kind, message);
+    message = withCommandNames(message);
+    notInstalled = withCommandNames(notInstalled);
     const clean = (t) => (this._mcpRedact || redactAskText)(String(t));
     for (const b of this.reducer.snapshot().blocks) {
       if (b && b.kind === 'card' && b.state === 'building') this.reducer.updateBlock(b.id, { state: 'failed', error: 'the reply ended before the proposal was ready' });
     }
     if (kind === 'error' && errorClass) {
-      const cli = this.reducer.snapshot().cliErrorText;
-      const extra = cli && message && !String(message).includes(cli) ? cli : null;
-      const detail = [message, extra].filter((s) => s && String(s).trim()).join('\n');
-      this.reducer.addBlock({
-        kind: 'notice',
-        text: notInstalled || humanErrorText(errorClass),
-        ...(notInstalled ? { claudeSetup: true } : {}),
-        errorClass,
-        detail: detail ? clean(detail).slice(-ERROR_DETAIL_MAX) : null,
-      });
+      this.reducer.addBlock(errorNoticeBlock({
+        message, cliErrorText: this.reducer.snapshot().cliErrorText, errorClass, cliFinding, notInstalled, engine: this.engine, clean, max: ERROR_DETAIL_MAX,
+      }));
     }
     this._sealed = true;
     const summary = this.reducer.finish();
@@ -879,13 +870,17 @@ class AskTurn extends EventEmitter {
       console.warn(`[worca-ask] turn ${this.assistantMessageId}: ${summary.reducerErrors} reducer error(s) absorbed`);
     }
     if (kind === 'error') {
-      const signedOut = this.engine === 'claude' ? await d.failedBecauseSignedOut({ message, model: this.model }).catch(() => false) : false;
+      const signedOut = typeof signedOutKnown === 'boolean' ? signedOutKnown
+        : this.engine === 'claude' ? await d.failedBecauseSignedOut({ message, model: this.model }).catch(() => false) : false;
       this._frame({
         type: 'ask-error', message: message ? clean(message) : 'unknown error', blocks: summary.blocks,
         ...(errorClass !== undefined ? { errorClass } : {}),
         ...(code ? { code } : signedOut ? { code: CLAUDE_SIGNED_OUT_CODE } : {}),
       });
       this._emit('error', { message: message ? clean(message) : 'unknown error' });
+      if (lateShellWanted({ shellCheck, errorClass, cliFinding, notInstalled, signedOut, code, timedOut: this.timedOut, engine: this.engine, mock: this.mock, relay: this.relay, injected: d.shellFileTest })) {
+        lateShellNotice({ messageId: this.assistantMessageId, store: d.store, onOutOfTurn: d.onOutOfTurn, shellFileTest: d.shellFileTest });
+      }
     } else {
       this._frame({
         type: 'ask-done', text: summary.text, blocks: summary.blocks, usage: summary.usage,
@@ -982,7 +977,7 @@ class AskTurn extends EventEmitter {
       seams: { lockdown: own('Lockdown'), modelPriced: own('ModelPriced'), askSupport: own('AskSupport'), selfTest: own('SelfTest'), preflight: own('Preflight') },
     });
     if (!r) return null;
-    if (r.notReady) this.reducer.addBlock({ kind: 'notice', text: `${c.notReady.prefix}: ${r.message}`, href: c.notReady.docsUrl, hrefLabel: c.notReady.setupLabel, [c.notReady.flag]: true });
+    if (r.notReady) this.reducer.addBlock({ kind: 'notice', text: `${c.notReady.prefix}: ${withCommandNames(r.message)}`, href: c.notReady.docsUrl, hrefLabel: c.notReady.setupLabel, [c.notReady.flag]: true });
     return this._complete({ kind: 'error', message: r.message, ...(r.code ? { code: r.code } : {}) });
   }
 
@@ -1121,6 +1116,12 @@ class AskTurn extends EventEmitter {
         if (this._trippedMessage()) return await this._complete({ kind: 'error', message: this._trippedMessage() });
         const s = this.reducer.snapshot();
         if (/max_turns|max_budget/.test(s.resultSubtype ?? '')) this._limitNotice(s.reason, limitsNow);
+        if (this.engine === 'claude' && !s.sawInit && !s.sawAssistant && !s.sawResult && !s.reason && replyCliChecks({ mock: this.mock, relay: this.relay, injected: this.deps.cliCheck })) {
+          this._ending = true;
+          const noAnswer = await replyStartTest(this.engine, this.deps.cliCheck);
+          if (this.abort.signal.aborted && !this.timedOut) return await this._complete({ kind: 'done', status: 'stopped', reason: 'user' });
+          if (noAnswer) return await this._complete({ kind: 'error', message: null, errorClass: 'cli', cliFinding: noAnswer, signedOut: false });
+        }
         return await this._complete({ kind: 'done', status: s.reason ? 'stopped' : 'done', reason: s.reason ?? null });
       } catch (err) {
         const s = this.reducer.snapshot();
@@ -1158,12 +1159,10 @@ class AskTurn extends EventEmitter {
         if (isRetry) {
           try { d.store.updateThread(this.threadId, { sessionId: null }); } catch {}
         }
-        return await this._complete({
-          kind: 'error',
-          message: err?.message || String(err),
-          errorClass: err?.errorClass ?? undefined,
-          notInstalled: (err && typeof err.notInstalled === 'string' && err.notInstalled) || null,
-        });
+        this._ending = true;
+        const diagnosis = await diagnoseReplyFailure({ err, engine: this.engine, model: this.model, mock: this.mock, relay: this.relay, timedOut: this.timedOut, deps: d });
+        if (diagnosis.probed && this.abort.signal.aborted && !this.timedOut) return await this._complete({ kind: 'done', status: 'stopped', reason: 'user' });
+        return await this._complete({ kind: 'error', message: err?.message || String(err), ...diagnosis, shellCheck: true });
       }
     }
     return { status: this.status };

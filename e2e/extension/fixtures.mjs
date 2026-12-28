@@ -124,40 +124,29 @@ export const test = base.extend({
 });
 export { expect };
 
-export async function configure(sw, worca, { token = null, pinpointOnSelect = false } = {}) {
-  await sw.evaluate(async ([url, tok, onSelect]) => {
+export async function configure(sw, worca, { token = null } = {}) {
+  await sw.evaluate(async ([url, tok]) => {
     await chrome.storage.local.clear();
-    await chrome.storage.local.set({ 'worca.baseUrl': url, ...(tok ? { 'worca.token': tok } : {}), ...(onSelect ? { 'worca.pinpointOnSelect': true } : {}) });
-  }, [worca.url, token, pinpointOnSelect]);
+    await chrome.storage.local.set({ 'worca.baseUrl': url, ...(tok ? { 'worca.token': tok } : {}) });
+  }, [worca.url, token]);
 }
 
-export async function stubCapture(sw, page) {
-  const b64 = (await page.screenshot()).toString('base64');
-  await sw.evaluate((png) => { globalThis.__worcaTest.setCaptureSource(async () => `data:image/png;base64,${png}`); }, b64);
-}
-
-export async function runCommand(sw, page, name) {
-  await sw.evaluate(async ([u, cmd]) => { const [tab] = await chrome.tabs.query({ url: u }); globalThis.__worcaTest.command(cmd, tab); }, [page.url(), name]);
-}
-
-export async function openSidebar(context, sw, extensionId, page, { retryMs = null } = {}) {
+export async function openSidebar(context, sw, extensionId, page) {
   const { tabId, windowId } = await sw.evaluate(async (u) => { const [t] = await chrome.tabs.query({ url: u }); return { tabId: t.id, windowId: t.windowId }; }, page.url());
   const sidebar = await context.newPage();
   await sidebar.setViewportSize({ width: 400, height: 760 });
-  await sidebar.goto(`chrome-extension://${extensionId}/sidebar.html?tabId=${tabId}&windowId=${windowId}${retryMs ? `&retryMs=${retryMs}` : ''}`);
+  await sidebar.goto(`chrome-extension://${extensionId}/sidebar.html?tabId=${tabId}&windowId=${windowId}`);
   return sidebar;
 }
 
-export async function pairedSidebar({ context, sw, extensionId, worca, site }, { url = site.url, select = '#para', scheme = null, pinpointOnSelect = false } = {}) {
-  await configure(sw, worca, { token: await tokenFor(worca, extensionId), pinpointOnSelect });
+export async function pairedSidebar({ context, sw, extensionId, worca, site }) {
+  await configure(sw, worca, { token: await tokenFor(worca, extensionId) });
   const page = await context.newPage();
-  if (scheme) await page.emulateMedia({ colorScheme: scheme });
-  await page.goto(url);
-  if (select) await page.locator(select).selectText();
+  await page.goto(site.url);
+  await page.locator('#para').selectText();
   const sidebar = await openSidebar(context, sw, extensionId, page);
-  if (scheme) await sidebar.emulateMedia({ colorScheme: scheme });
   await expect(sidebar.locator('textarea.ask-input')).toBeVisible();
-  return { page, sidebar };
+  return sidebar;
 }
 
 export async function snapshotOf(worca, sidebar = null) {

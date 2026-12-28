@@ -78,21 +78,24 @@
   .ob-headline{font-size:18px;}
 }
 .ob-skip{display:flex;margin:16px auto 0;}
-.viewer-modal .card.ob-setup{width:min(92vw,560px);padding:24px;}
-.ob-setup-lead,.ob-setup-note{margin:0;font-size:13px;line-height:1.5;color:var(--ink-2);}
-.ob-setup-lead strong{color:var(--ink);}
+.viewer-modal .card.ob-setup{width:min(560px,100%);padding:24px;}
+.ob-setup-note,.ob-setup-cause,.ob-setup-fix,.ob-setup-checked{margin:0;font-size:13px;line-height:1.5;color:var(--ink-2);}
+.ob-setup-fix{color:var(--ink);font-weight:600;}
+.ob-setup-pair + .ob-setup-pair{margin-top:20px;}
 .ob-setup code{font-family:var(--mono);font-size:12px;background:var(--field);padding:1px 5px;border-radius:var(--r-sm);}
-.ob-setup-cmd{margin:12px 0;padding:12px 14px;background:var(--field);border-radius:var(--r-sm);overflow:auto;}
+.ob-setup-cmd{margin:12px 0;padding:12px 44px 12px 14px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--field);border-radius:var(--r-sm);overflow:auto;}
 .ob-setup-cmd code{background:none;padding:0;font-size:12px;}
-.ob-setup-note a{color:var(--blue-ink-strong);}
-.ob-setup-step{margin-top:16px;}
 .ob-setup-note + .ob-setup-note{margin-top:8px;}
+.ob-setup .card-head{flex-wrap:wrap;justify-content:flex-start;gap:10px;}
+.ob-setup .card-head > #engine-setup-mark{display:flex;}
+.ob-setup .card-head > h2{margin:0;}
+.ob-setup .card-head .mdl-st{margin-left:2px;}
 .ob-setup-docs-link{margin-right:auto;font-size:var(--fs-meta);color:var(--ink-2);text-decoration:none;}
 .ob-setup-docs-link:hover{color:var(--ink);text-decoration:underline;}
 .ob-setup-status{min-height:18px;margin-top:12px;font-size:13px;line-height:1.45;}
-.ob-setup-status.ok{color:var(--green-ink);}
-.ob-setup-status.err{color:var(--red-ink);}
-.ob-setup-status :is(.ob-setup-where,.ob-setup-checked){display:block;margin-top:4px;color:var(--ink-2);}
+.ob-setup-status:empty{min-height:0;margin-top:0;}
+#engine-setup-guide > .md-code:last-child > .ob-setup-cmd{margin-bottom:0;}
+.ob-setup-status .ob-setup-checked{margin-top:4px;}
 
 .gs-setup-sum{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px;margin-top:16px;}
 .gs-setup-sum[hidden]{display:none;}

@@ -1,37 +1,8 @@
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { realpathSync, renameSync, symlinkSync, rmSync } from 'node:fs';
-import { _testing } from '../../src/core/folder-copy.mjs';
 
 const fspCjs = createRequire(import.meta.url)('node:fs/promises');
 const fsCjs = createRequire(import.meta.url)('node:fs');
-
-export async function withFlipper({ folder = null, target = null, paths = [] }, fn) {
-  const { lstat: origLstat, open: origOpen, readlink: origReadlink } = fspCjs;
-  const hit = new Set(paths.map(String)); const fdReal = new Map(); let depth = 0; let flips = 0;
-  const swap = () => { if (depth++ === 0) { renameSync(folder, `${folder}-real`); symlinkSync(target, folder); flips++; } };
-  const back = () => { if (--depth === 0) { rmSync(folder); renameSync(`${folder}-real`, folder); } };
-  const flipped = async (p, call) => {
-    const on = hit.has(String(p));
-    if (on) swap();
-    try { return await call(); } finally { if (on) back(); }
-  };
-  fspCjs.lstat = (p, ...rest) => flipped(p, () => origLstat(p, ...rest));
-  fspCjs.readlink = (p, ...rest) => flipped(p, () => origReadlink(p, ...rest));
-  fspCjs.open = (p, ...rest) => flipped(p, async () => {
-    const fh = await origOpen(p, ...rest);
-    try { fdReal.set(fh.fd, realpathSync(String(p))); } catch { fdReal.delete(fh.fd); }
-    return fh;
-  });
-  syncBuiltinESMExports();
-  const prev = process.platform === 'linux' ? null : _testing.setFdPaths({ resolve: async (fd) => fdReal.get(fd) ?? null });
-  try {
-    const result = await fn();
-    return { result, flips };
-  } finally {
-    if (prev) _testing.setFdPaths(prev);
-    fspCjs.lstat = origLstat; fspCjs.open = origOpen; fspCjs.readlink = origReadlink; syncBuiltinESMExports();
-  }
-}
 
 export async function swappedWhileOpened({ folder, target }, fn) {
   const { open } = fspCjs; const { openSync } = fsCjs;

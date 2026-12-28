@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { rm, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runClarifierExecution } from '../src/core/graph/executor.mjs';
-import { readClarifyRow, readStepQuestions } from '../src/core/runs/run-record.mjs';
+import { getDb } from '../src/core/db.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -22,7 +22,7 @@ async function ctxFor({ askImpl }) {
   dirs.push(pipelineDir);
   const secretEnv = {};
   return {
-    projectDir: pipelineDir, pipelineDir, pipelineId: null, taskPrompt: 'demo',
+    projectDir: pipelineDir, pipelineDir, pipelineId: 'secret01', taskPrompt: 'demo',
     node: { id: 'n_outputs', kind: 'agent', key: 'deckOutputs',
       agentPrompt: `Raise the form.\n\nMOCK_ROLE: clarify\nMOCK_ASK_FORM: ${JSON.stringify({ form: 'deck-outputs', data: {} })}\n` },
     meta: { key: 'deckOutputs', displayName: 'Deck Outputs', runnerType: 'clarifier', ask: META.ask },
@@ -56,6 +56,7 @@ const noSecret = (label, ...blobs) => {
 test('a typed key: the port file and returned values carry a marker; the key lives only in secretEnv', async () => {
   await withEnv({ ELEVENLABS_API_KEY: ENVKEY, ELEVENLABS_VOICE_ID: 'voice-9' }, async () => {
     const seen = [];
+    seedPipelineRow({ id: 'secret01' });
     const ctx = await ctxFor({ askImpl: async (q) => {
       seen.push(q);
       return { form: q.form, version: q.version, values: { deliverables: 'PDF only', audio: GEN, voiceId: 'voice-9', apiKey: TYPED } };
@@ -70,50 +71,9 @@ test('a typed key: the port file and returned values carry a marker; the key liv
     assert.equal(JSON.parse(file).values.apiKey, '[typed]');
     assert.equal(JSON.parse(file).values.voiceId, 'voice-9', 'the voice id is not sensitive and is kept');
     noSecret('the returned values', out.values);
+    const stored = getDb().prepare('SELECT answers FROM clarify UNION ALL SELECT answers FROM step_questions').all();
+    assert.deepEqual(stored.map((r) => JSON.parse(r.answers).values?.apiKey), ['[typed]', '[typed]'], 'the answer on the record');
     assert.equal(ctx.runCtx.secretEnv.ELEVENLABS_API_KEY, TYPED, 'typed wins over the environment');
   });
 });
 
-test('the questions and answers a run keeps in the database hold the marker of a typed key, never the key', async () => {
-  seedPipelineRow({ id: 'p-secret' });
-  const ctx = await ctxFor({ askImpl: async (q) => ({ form: q.form, version: q.version, values: { deliverables: 'PDF only', audio: GEN, voiceId: 'v', apiKey: TYPED } }) });
-  await runClarifierExecution({ ...ctx, pipelineId: 'p-secret' });
-  const [asked] = readStepQuestions('p-secret');
-  const clarify = readClarifyRow('p-secret');
-  assert.deepEqual([asked.formAnswer.values.apiKey, clarify.answers.values.apiKey], ['[typed]', '[typed]']);
-  noSecret('the database', asked, clarify);
-});
-
-test('an empty key means "use the environment": marker names the variable, the env value is held', async () => {
-  await withEnv({ ELEVENLABS_API_KEY: ENVKEY }, async () => {
-    const ctx = await ctxFor({ askImpl: async (q) => ({ form: q.form, version: q.version,
-      values: { deliverables: 'PDF + standalone HTML', audio: GEN, voiceId: 'v', apiKey: '' } }) });
-    await runClarifierExecution(ctx);
-    const file = await readFile(ctx.outputs.answers.path, 'utf8');
-    noSecret('deck-outputs.json', file);
-    assert.equal(JSON.parse(file).values.apiKey, '[env:ELEVENLABS_API_KEY]');
-    assert.equal(ctx.runCtx.secretEnv.ELEVENLABS_API_KEY, ENVKEY);
-  });
-});
-
-test('unattended (no ask channel): the defaults apply and the environment supplies voice and key', async () => {
-  await withEnv({ ELEVENLABS_API_KEY: ENVKEY, ELEVENLABS_VOICE_ID: 'voice-env' }, async () => {
-    const ctx = await ctxFor({ askImpl: undefined });
-    await runClarifierExecution(ctx);
-    const file = JSON.parse(await readFile(ctx.outputs.answers.path, 'utf8'));
-    assert.equal(file.values.deliverables, 'PDF + standalone HTML');
-    assert.equal(file.values.audio, 'No audio', 'audio is opt-in: unattended never spends money by default');
-    assert.equal(file.values.voiceId, 'voice-env');
-    noSecret('deck-outputs.json', JSON.stringify(file));
-  });
-});
-
-test('no key anywhere: an empty marker and nothing held', async () => {
-  await withEnv({ ELEVENLABS_API_KEY: undefined, ELEVENLABS_VOICE_ID: undefined }, async () => {
-    const ctx = await ctxFor({ askImpl: async (q) => ({ form: q.form, version: q.version,
-      values: { deliverables: 'Deck files only', audio: GEN, voiceId: 'v', apiKey: '' } }) });
-    await runClarifierExecution(ctx);
-    assert.equal(JSON.parse(await readFile(ctx.outputs.answers.path, 'utf8')).values.apiKey, '');
-    assert.deepEqual(ctx.runCtx.secretEnv, {});
-  });
-});

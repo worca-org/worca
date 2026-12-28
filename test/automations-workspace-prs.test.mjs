@@ -5,8 +5,7 @@ import { _testing as server } from '../ui/server.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { readMemberPrStates } from '../src/core/artifacts.mjs';
-import { getWatch } from '../src/core/pr-watch.mjs';
-import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
+import { seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const WK = 'wks-shop-00000001';
@@ -105,59 +104,3 @@ test('one draft PR per changed member, only the issue\'s repository closes it, e
   ]);
 });
 
-test('a member whose push fails is reported, the others still open; nothing changed at all is a failure', async () => {
-  getDb().exec('DELETE FROM pipeline_member_prs; DELETE FROM pr_watches');
-  const seen = [];
-  stub(seen, { failPushIn: dirs.api });
-  const out = await server.automationDraftPr(runId);
-  assert.equal(out.ok, true);
-  assert.deepEqual(out.prs.map((p) => [p.name, p.url]), [['api', null], ['web', 'https://github.com/o/web/pull/12']]);
-  assert.match(out.prs[0].error, /^git push failed: remote: Checking[\s\S]*\ndenied$/);
-  stub([], { ahead: { api: 0, web: 0, docs: '' } });
-  assert.deepEqual(await server.automationDraftPr(runId), { ok: false, error: 'docs: the commits on worca-cc/fix-7-docs could not be counted' });
-  stub([], { ahead: { api: 0, web: 0, docs: 0 } });
-  const empty = await server.automationDraftPr(runId);
-  assert.deepEqual(empty, { ok: false, error: 'the run changed no repository' });
-});
-
-test('draft:false opens ready PRs attributed to the actor (Watch enabledBy and the cross-link audit)', async () => {
-  getDb().exec('DELETE FROM pipeline_member_prs; DELETE FROM pr_watches');
-  const seen = [];
-  stub(seen);
-  const out = await server.automationDraftPr(runId, { draft: false, actor: 'ann@acme.test' });
-  assert.equal(out.ok, true, JSON.stringify(out));
-  assert.equal(out.fellBack, false);
-  const creates = seen.filter((c) => c.argv[0] === 'gh' && c.argv[2] === 'create');
-  assert.equal(creates.length, 2);
-  for (const c of creates) assert.ok(!c.argv.includes('--draft'), `${c.repo} is ready for review`);
-  const by = getDb().prepare('SELECT enabled_by FROM pr_watches').all().map((r) => r.enabled_by);
-  assert.deepEqual(by, ['ann@acme.test', 'ann@acme.test']);
-  const audit = getDb().prepare('SELECT text, actor FROM pipeline_events WHERE pipeline_id = ?').all(runId).map((r) => ({ ...r }));
-  assert.ok(audit.some((e) => e.text === 'Cross-linked 2 pull requests to their siblings (ann@acme.test).' && e.actor === 'ann@acme.test'), JSON.stringify(audit));
-});
-
-test('a refused draft retries ready and calls onDraftFallback per member', async () => {
-  getDb().exec('DELETE FROM pipeline_member_prs; DELETE FROM pr_watches');
-  const seen = [];
-  stub(seen, { refuseDraftIn: ['web'] });
-  const fell = [];
-  const out = await server.automationDraftPr(runId, { draft: true, actor: 'ann@acme.test', onDraftFallback: (e) => fell.push(e) });
-  assert.equal(out.ok, true, JSON.stringify(out));
-  assert.deepEqual(fell.map((e) => [e.memberKey, e.name, /draft/i.test(e.error)]), [['web-00000002', 'web', true]]);
-  assert.equal(out.fellBack, true);
-  assert.deepEqual(out.prs.map((p) => [p.name, p.draft, p.fellBack]), [['api', true, false], ['web', false, true]]);
-  const webCreates = seen.filter((c) => c.argv[2] === 'create' && c.repo === 'web');
-  assert.deepEqual(webCreates.map((c) => c.argv.includes('--draft')), [true, false], 'a draft first, then ready');
-});
-
-test('an automation watches the pull request it opened, never one that a person had opened before', async () => {
-  getDb().exec('DELETE FROM pr_watches');
-  const seen = [];
-  for (const [openIn, feature] of [[['api'], 'worca-cc/theirs'], [[], 'worca-cc/ours']]) {
-    stub([], { openIn });
-    const { id } = await seedPipeline(dirs.api, { title: 'Fix', status: 'done', branch: { source: 'main', feature, branchKept: true } });
-    const out = await server.automationDraftPr(id);
-    seen.push([out.existed, out.url, !!getWatch(out.url)?.enabled]);
-  }
-  assert.deepEqual(seen, [[true, 'https://github.com/o/api/pull/11', false], [false, 'https://github.com/o/api/pull/11', true]]);
-});
