@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { resolve, dirname, join, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdirSync, writeFileSync, existsSync, chmodSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, chmodSync, symlinkSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpDir } from './helpers/tmp.mjs';
 import { world, g, GITCONFIG, teammatePush, commitOnFeat } from './helpers/base-world.mjs';
@@ -11,7 +11,6 @@ import { world, g, GITCONFIG, teammatePush, commitOnFeat } from './helpers/base-
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const APP = resolve(__dirname, '..');
 const SCRIPT = resolve(APP, 'plugins', 'pr-review', 'ci', 'conflict.mjs');
-let seq = 0;
 const home = tmpDir('pr-review-ci-conflict-home');
 const roots = [home];
 after(async () => Promise.all(roots.map((d) => rm(d, { recursive: true, force: true }))));
@@ -19,10 +18,10 @@ const gitconfig = join(home, 'gitconfig');
 writeFileSync(gitconfig, GITCONFIG);
 process.env.GIT_CONFIG_GLOBAL = gitconfig;
 
-function run(args, { cwd = home, extraEnv = {} } = {}) {
+function run(args, { cwd = home, extraEnv = {}, script = SCRIPT } = {}) {
   return new Promise((res) => {
     const env = { ...process.env, WORCA_HOME: home, HOME: home, USERPROFILE: home, WORCA_MOCK: '1', GIT_CONFIG_GLOBAL: gitconfig, WORCA_GH_WRITE_TOKEN: 'dummy', ...extraEnv };
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args], { env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', script, ...args], { env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = ''; let stderr = '';
     child.stdout.on('data', (b) => (stdout += b.toString()));
     child.stderr.on('data', (b) => (stderr += b.toString()));
@@ -68,7 +67,7 @@ function scenario() {
   return { w, headSha, baseSha, commit };
 }
 
-const verifyArgs = (s, over = []) => ['verify', '--worca-app', APP, '--tests-file', '.worca/fix.json', '--tests-into', join(s.w.dir, `tests-${++seq}`), '--dir', s.w.b, '--head', s.headSha, '--base', s.baseSha, '--commit', s.commit, '--pr-head', s.headSha, '--json', ...over];
+const verifyArgs = (s, over = []) => ['verify', '--worca-app', APP, '--tests-file', '.worca/fix.json', '--dir', s.w.b, '--head', s.headSha, '--base', s.baseSha, '--commit', s.commit, '--pr-head', s.headSha, '--json', ...over];
 
 test('verify: yes is 0, markers is 3 with the reason, a missing commit is 1', async () => {
   const s = scenario();
@@ -125,8 +124,18 @@ test('verify without --tests-file is refused with no-tests, and tests that fail 
   const none = await run(['verify', '--worca-app', APP, '--dir', s.w.b, '--head', s.headSha, '--base', s.baseSha, '--commit', s.commit, '--pr-head', s.headSha, '--json']);
   assert.equal(none.code, 3);
   assert.equal(JSON.parse(none.stdout).reason, 'no-tests');
-  assert.equal((await run(['verify', '--worca-app', APP, '--tests-file', '.worca/fix.json', '--dir', s.w.b, '--head', s.headSha, '--base', s.baseSha, '--commit', s.commit, '--pr-head', s.headSha])).code, 2);
   g(s.w.b, 'checkout', '-q', 'dev');
+});
+
+test('a start through a symbolic link runs: no part is 2, verify is 0', async () => {
+  const s = scenario();
+  const link = join(home, `link-${Date.now()}.mjs`);
+  symlinkSync(SCRIPT, link);
+  const none = await run([], { script: link });
+  assert.equal(none.code, 2);
+  assert.match(none.stderr, /unknown part/);
+  const yes = await run(verifyArgs(s), { script: link });
+  assert.equal(yes.code, 0, yes.stderr);
 });
 
 test('a fresh WORCA_HOME stays without worca-cc.db', async () => {

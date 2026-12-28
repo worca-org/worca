@@ -1,13 +1,15 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, mkdir, chmod } from 'node:fs/promises';
-import { existsSync, writeFileSync, readFileSync, appendFileSync, symlinkSync, chmodSync, mkdirSync } from 'node:fs';
+import { existsSync, writeFileSync, readFileSync, appendFileSync, symlinkSync, chmodSync, mkdirSync, realpathSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { world, g, GITCONFIG, teammatePush, commitOnFeat } from './helpers/base-world.mjs';
-import { conflictCheck, conflictPrepare, conflictVerify, conflictPush, limitReason, exitOf, RESOLVE_LIMITS, validateFixConfig, readFixConfig, fixTestEnv } from '../src/core/pr-conflict.mjs';
+import { conflictCheck, conflictPrepare, conflictVerify, conflictPush, conflictPushFrom, conflictPushed, makeFreshRepo, limitReason, exitOf, RESOLVE_LIMITS, validateFixConfig, readFixConfig, fixTestEnv } from '../src/core/pr-conflict.mjs';
+import { worcaHome } from '../src/core/home.mjs';
 
 useTempHome(after, 'pr-conflict-');
 process.env.WORCA_GH_WRITE_TOKEN = 'dummy-write-token';
@@ -15,6 +17,8 @@ process.env.GIT_CONFIG_GLOBAL = join(tmpDir('conflict-cfg'), 'cfg');
 writeFileSync(process.env.GIT_CONFIG_GLOBAL, GITCONFIG);
 const roots = [];
 after(async () => Promise.all(roots.map((d) => rm(d, { recursive: true, force: true }))));
+const freshDirs = [];
+after(async () => Promise.all(freshDirs.map((d) => rm(d, { recursive: true, force: true }))));
 
 const REPO = 'o/r';
 const prOf = (over = {}) => ({ number: 7, state: 'open', merged: false, mergeable: false, title: 'T', html_url: 'https://github.com/o/r/pull/7',
@@ -160,14 +164,22 @@ test('planted hooks, filters, driver, fsmonitor: nothing runs', async () => {
   assert.equal(existsSync(proof) ? readFileSync(proof, 'utf8') : '', '');
 });
 
+const originOf = (s) => join(s.w.dir, 'origin.git');
+async function freshFor(s, commit) {
+  const r = await makeFreshRepo({ sources: [{ from: originOf(s), shas: [s.headSha, s.baseSha] }, { from: s.w.b, shas: [commit] }] });
+  assert.equal(r.ok, true, JSON.stringify(r));
+  freshDirs.push(r.dir);
+  return r.dir;
+}
+const pushArgs = (s, commit) => ({ dir: s.w.b, remote: 'origin', branch: 'feat', headSha: s.headSha, baseSha: s.baseSha, commit });
+
 test('push: a fast-forward lands, a moved remote is refused and unchanged, a wrong commit is not verified', async () => {
   const s = scenario();
   const sha = s.mergeCommit();
-  const args = { dir: s.w.b, branch: 'feat', headSha: s.headSha, baseSha: s.baseSha };
-  const wrong = await conflictPush({ ...args, commit: s.headSha });
-  assert.equal(wrong.reason, 'not-verified');
+  const wrong = await conflictPushFrom(pushArgs(s, s.headSha));
+  assert.equal(wrong.status, 'refused'); assert.equal(wrong.reason, 'commits');
   assert.equal(s.remoteFeat(), s.headSha);
-  const ok = await conflictPush({ ...args, commit: sha });
+  const ok = await conflictPushFrom(pushArgs(s, sha));
   assert.equal(ok.status, 'yes', JSON.stringify(ok));
   assert.equal(s.remoteFeat(), sha);
   const m = scenario();
@@ -175,15 +187,85 @@ test('push: a fast-forward lands, a moved remote is refused and unchanged, a wro
   commitOnFeat(m.w, 'g.txt', 'l\n');
   g(m.w.a, 'push', '-q', 'origin', 'feat');
   const moved = m.remoteFeat();
-  const r = await conflictPush({ dir: m.w.b, branch: 'feat', headSha: m.headSha, baseSha: m.baseSha, commit: msha });
+  const r = await conflictPushFrom(pushArgs(m, msha));
   assert.deepEqual([r.status, r.reason, exitOf(r.status)], ['refused', 'moved', 3]);
   assert.equal(m.remoteFeat(), moved);
 });
 
 test('push: a remote that cannot be read is unknown', async () => {
   const s = scenario();
-  const r = await conflictPush({ dir: s.w.b, remote: 'nowhere', branch: 'feat', headSha: s.headSha, baseSha: s.baseSha, commit: s.mergeCommit() });
+  const r = await conflictPushFrom({ ...pushArgs(s, s.mergeCommit()), remote: 'nowhere' });
   assert.equal(r.status, 'unknown'); assert.equal(exitOf(r.status), 1);
+});
+
+test('push: a commit with markers is refused by push\'s own verify, nothing lands', async () => {
+  const s = scenario();
+  const sha = s.mergeCommit({ markers: true });
+  const dir = await freshFor(s, sha);
+  const r = await conflictPush({ dir, url: originOf(s), branch: 'feat', headSha: s.headSha, baseSha: s.baseSha, commit: sha });
+  assert.deepEqual([r.status, r.reason], ['refused', 'markers']);
+  assert.equal(s.remoteFeat(), s.headSha);
+});
+
+test('push: tags never follow', async () => {
+  const s = scenario();
+  const sha = s.mergeCommit();
+  g(s.w.b, 'config', 'push.followTags', 'true');
+  g(s.w.b, 'tag', '-a', 'v1', '-m', 'v1', sha);
+  const r = await conflictPushFrom(pushArgs(s, sha));
+  assert.equal(r.status, 'yes', JSON.stringify(r));
+  assert.equal(g(s.w.a, 'ls-remote', '--tags', 'origin'), '');
+});
+
+test('push: the address is the remote\'s push URL', async () => {
+  const s = scenario();
+  const sha = s.mergeCommit();
+  const second = join(s.w.dir, 'second.git');
+  g(s.w.dir, 'clone', '-q', '--bare', originOf(s), second);
+  g(s.w.b, 'config', 'remote.origin.pushurl', second);
+  const r = await conflictPushFrom(pushArgs(s, sha));
+  assert.equal(r.status, 'yes', JSON.stringify(r));
+  assert.equal(g(second, 'rev-parse', 'refs/heads/feat'), sha);
+  assert.equal(s.remoteFeat(), s.headSha);
+});
+
+test('push: after is the branch head read once more', async () => {
+  const s = scenario();
+  const sha = s.mergeCommit();
+  const ok = await conflictPushFrom(pushArgs(s, sha));
+  assert.equal(ok.status, 'yes'); assert.equal(ok.after, sha);
+  const m = scenario();
+  const msha = m.mergeCommit();
+  const dir = await freshFor(m, msha);
+  let calls = 0;
+  const elsewhere = 'e'.repeat(40);
+  const r = await conflictPush({ dir, url: originOf(m), branch: 'feat', headSha: m.headSha, baseSha: m.baseSha, commit: msha,
+    remoteHead: async () => (calls++ ? { ok: true, sha: elsewhere } : { ok: true, sha: m.headSha }) });
+  assert.equal(r.status, 'yes'); assert.equal(r.after, elsewhere);
+});
+
+test('pushed: the branch, a moved branch, the pull ref after a deleted branch, neither, an unreadable remote', async () => {
+  const s = scenario();
+  const sha = s.mergeCommit();
+  await conflictPushFrom(pushArgs(s, sha));
+  const ask = async (over = {}) => {
+    const dir = await makeFreshRepo({});
+    freshDirs.push(dir.dir);
+    return conflictPushed({ dir: dir.dir, url: originOf(s), branch: 'feat', number: 7, commit: sha, ...over });
+  };
+  const on = await ask();
+  assert.deepEqual([on.status, on.where], ['yes', 'branch']);
+  g(s.w.a, 'fetch', '-q', 'origin'); g(s.w.a, 'checkout', '-q', 'feat'); g(s.w.a, 'merge', '-q', '--ff-only', 'origin/feat');
+  g(s.w.a, 'commit', '-q', '--allow-empty', '-m', 'later'); g(s.w.a, 'push', '-q', 'origin', 'feat');
+  const moved = await ask();
+  assert.deepEqual([moved.status, moved.where], ['yes', 'branch']);
+  g(originOf(s), 'update-ref', 'refs/pull/7/head', sha);
+  g(originOf(s), 'update-ref', '-d', 'refs/heads/feat');
+  const pull = await ask();
+  assert.deepEqual([pull.status, pull.where], ['yes', 'pull']);
+  g(originOf(s), 'update-ref', '-d', 'refs/pull/7/head');
+  assert.equal((await ask()).status, 'refused');
+  assert.equal((await ask({ url: join(s.w.dir, 'missing.git') })).status, 'unknown');
 });
 
 test('validateFixConfig: keys, ranges, defaults', () => {
@@ -206,6 +288,7 @@ function custom(files) {
   const put = (dir, f, text) => {
     mkdirSync(join(dir, f.path, '..'), { recursive: true });
     if (f.symlink) { try { rmSyncQuiet(join(dir, f.path)); } catch {} symlinkSync(text, join(dir, f.path)); } else writeFileSync(join(dir, f.path), text);
+    if (f.headMode && text === f.head) chmodSync(join(dir, f.path), f.headMode);
   };
   for (const f of files) put(w.a, f, f.init);
   g(w.a, 'add', '-A'); g(w.a, 'commit', '-q', '--allow-empty', '-m', 'init2'); g(w.a, 'push', '-q', 'origin', 'dev');
@@ -306,54 +389,151 @@ test('readFixConfig: reads the base commit only', async () => {
   assert.equal(ok.status, 'yes'); assert.equal(ok.config.test, 'npm test'); assert.equal(ok.config.timeoutMs, 1_800_000);
 });
 
-test('fixTestEnv: exactly five keys', () => {
+test('fixTestEnv: exactly seven keys', () => {
   assert.deepEqual(fixTestEnv({ home: '/h', tmp: '/t', base: { PATH: '/bin', SECRET_TOKEN: 'x' } }),
-    { PATH: '/bin', LANG: 'C.UTF-8', CI: 'true', HOME: '/h', TMPDIR: '/t' });
+    { PATH: '/bin', LANG: 'C.UTF-8', CI: 'true', HOME: '/h', TMPDIR: '/t', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' });
   assert.equal(fixTestEnv({ home: '/h', tmp: '/t', base: { PATH: '/bin', LANG: 'de_DE.UTF-8' } }).LANG, 'de_DE.UTF-8');
 });
 
-const withTests = (s, n, test, over = {}) => ({ tests: { version: 1, setup: '', test, timeoutMs: 30_000, ...over }, testsInto: join(s.w.dir, `t-${n}`) });
-const noLeft = (s, n) => {
-  assert.equal(existsSync(join(s.w.dir, `t-${n}`)), false);
-  assert.equal(g(s.w.b, 'worktree', 'list').split('\n').length, 1);
+const withTests = (test, over = {}) => ({ tests: { version: 1, setup: '', test, timeoutMs: 30_000, ...over } });
+const noLeft = (s) => assert.equal(g(s.w.b, 'worktree', 'list').split('\n').length, 1);
+const waitGone = async (pid) => {
+  for (let i = 0; i < 40; i++) {
+    try { process.kill(pid, 0); } catch (e) { if (e.code === 'ESRCH') return true; }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return false;
 };
+const leftovers = () => readdirSync(tmpdir()).filter((n) => /^worca-fix-(tests|home|tmp)-/.test(n)).length;
 
 test('verify with tests: pass, fail, setup fail, time-out, secrets hidden, tree untouched, cleaned up', async () => {
   const s = scenario();
   const sha = s.mergeCommit();
-  const pass = await verify(s, sha, withTests(s, 1, 'test -z "$WORCA_GH_WRITE_TOKEN" && echo x > f.txt'));
+  const before = leftovers();
+  const pass = await verify(s, sha, withTests('test -z "$WORCA_GH_WRITE_TOKEN" && echo x > f.txt'));
   assert.equal(pass.status, 'yes', JSON.stringify(pass));
   assert.equal(pass.tests.test, 'test -z "$WORCA_GH_WRITE_TOKEN" && echo x > f.txt'); assert.equal(typeof pass.tests.ms, 'number');
-  assert.equal(g(s.w.b, 'rev-parse', sha), sha);
-  noLeft(s, 1);
+  noLeft(s);
   const none = await verify(s, sha);
   assert.equal(none.tests, null);
-  const failed = await verify(s, sha, withTests(s, 2, 'exit 3'));
-  assert.deepEqual([failed.status, failed.reason], ['refused', 'tests-failed']); assert.match(failed.message, /exit 3/); assert.match(failed.message, /3/);
-  noLeft(s, 2);
-  const setup = await verify(s, sha, withTests(s, 3, 'true', { setup: 'exit 1' }));
+  const failed = await verify(s, sha, withTests('exit 3'));
+  assert.deepEqual([failed.status, failed.reason], ['refused', 'tests-failed']); assert.match(failed.message, /exit 3/);
+  const setup = await verify(s, sha, withTests('true', { setup: 'exit 1' }));
   assert.equal(setup.reason, 'setup-failed'); assert.match(setup.message, /exit 1/);
-  noLeft(s, 3);
-  const slow = await verify(s, sha, withTests(s, 4, 'sleep 5', { timeoutMs: 1000 }));
+  const slow = await verify(s, sha, withTests('sleep 5', { timeoutMs: 1000 }));
   assert.equal(slow.reason, 'tests-timeout'); assert.match(slow.message, /sleep 5/);
-  noLeft(s, 4);
-  mkdirSync(join(s.w.dir, 't-5'));
-  const taken = await verify(s, sha, withTests(s, 5, 'true'));
-  assert.deepEqual([taken.status, taken.reason], ['unknown', 'git-failed']);
-  const env = await verify(s, sha, withTests(s, 6, 'test "$(env | wc -l | tr -d " ")" -le 8'));
+  const env = await verify(s, sha, withTests('test "$(env | wc -l | tr -d " ")" -le 10'));
   assert.equal(env.status, 'yes', JSON.stringify(env));
+  assert.equal(leftovers(), before);
 });
 
-test('push: after is the branch head read once more', async () => {
+test('verify with tests: the tests run in a clone of their own outside Worca\'s home and leave nothing', async () => {
   const s = scenario();
   const sha = s.mergeCommit();
-  const args = { dir: s.w.b, branch: 'feat', headSha: s.headSha, baseSha: s.baseSha, commit: sha };
-  const ok = await conflictPush(args);
-  assert.equal(ok.status, 'yes'); assert.equal(ok.after, sha);
-  const m = scenario();
-  let calls = 0;
-  const elsewhere = 'e'.repeat(40);
-  const r = await conflictPush({ dir: m.w.b, branch: 'feat', headSha: m.headSha, baseSha: m.baseSha, commit: m.mergeCommit(),
-    remoteBranchSha: async () => (calls++ ? { ok: true, sha: elsewhere } : { ok: true, sha: m.headSha }) });
-  assert.equal(r.status, 'yes'); assert.equal(r.after, elsewhere);
+  const out = join(s.w.dir, 'where.txt');
+  const r = await verify(s, sha, withTests(`git rev-parse --absolute-git-dir > "${out}" && pwd >> "${out}"`));
+  assert.equal(r.status, 'yes', JSON.stringify(r));
+  const [gitDir, cwd] = readFileSync(out, 'utf8').trim().split('\n');
+  assert.ok(gitDir.startsWith(realpathSync(tmpdir())), gitDir);
+  assert.ok(!gitDir.startsWith(worcaHome()), gitDir);
+  assert.notEqual(gitDir, realpathSync(join(s.w.b, '.git')));
+  assert.equal(existsSync(cwd), false);
+  noLeft(s);
+});
+
+test('verify with tests: a temporary folder inside Worca\'s home is refused', async () => {
+  const s = scenario();
+  const sha = s.mergeCommit();
+  const was = process.env.TMPDIR;
+  process.env.TMPDIR = join(worcaHome(), 'tmp-inside'); mkdirSync(process.env.TMPDIR, { recursive: true });
+  try {
+    const r = await verify(s, sha, withTests('true'));
+    assert.deepEqual([r.status, r.reason], ['unknown', 'git-failed']); assert.match(r.message, /inside Worca's home/);
+  } finally { if (was === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = was; }
+});
+
+test('verify with tests: a background process of passing tests is ended', async () => {
+  const s = scenario();
+  const sha = s.mergeCommit();
+  const pidFile = join(s.w.dir, 'pid.txt');
+  const r = await verify(s, sha, withTests(`sleep 30 >/dev/null 2>&1 & echo $! > "${pidFile}"`));
+  assert.equal(r.status, 'yes', JSON.stringify(r));
+  assert.equal(await waitGone(Number(readFileSync(pidFile, 'utf8'))), true);
+});
+
+test('verify with tests: a test process that keeps the output open ends at the time-out', async () => {
+  const s = scenario();
+  const sha = s.mergeCommit();
+  const t0 = Date.now();
+  const r = await verify(s, sha, withTests(`node -e "require('child_process').spawn('sleep',['9'],{detached:true,stdio:['ignore','inherit','inherit']})"`, { timeoutMs: 1000 }));
+  assert.equal(r.reason, 'tests-timeout');
+  assert.ok(Date.now() - t0 < 12_000, `${Date.now() - t0} ms`);
+});
+
+test('fresh repository: own config, no hooks folder, no inherited GIT_DIR or config parameters', async () => {
+  const s = scenario();
+  const planted = join(s.w.dir, 'planted.git');
+  g(s.w.dir, 'init', '-q', '--bare', planted);
+  const was = { GIT_DIR: process.env.GIT_DIR, GIT_CONFIG_PARAMETERS: process.env.GIT_CONFIG_PARAMETERS };
+  process.env.GIT_DIR = planted; process.env.GIT_CONFIG_PARAMETERS = "'core.bare'='false'";
+  let r;
+  try { r = await makeFreshRepo({ sources: [{ from: originOf(s), shas: [s.headSha, s.baseSha] }] }); } finally {
+    for (const [k, v] of Object.entries(was)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+  assert.equal(r.ok, true, JSON.stringify(r)); freshDirs.push(r.dir);
+  const cfg = (key) => g(r.dir, 'config', '--local', '--get', key);
+  assert.deepEqual(['core.hooksPath', 'core.attributesFile', 'core.sparseCheckout', 'core.useReplaceRefs', 'core.fsmonitor'].map(cfg), ['/dev/null', '/dev/null', 'false', 'false', 'false']);
+  assert.equal(existsSync(join(r.dir, 'hooks')), false);
+  assert.equal(existsSync(join(r.dir, 'info')), false);
+  assert.equal(g(r.dir, 'rev-parse', `refs/worca/${s.headSha}`), s.headSha);
+  assert.equal(g(planted, 'for-each-ref'), '');
+  const missing = await makeFreshRepo({ sources: [{ from: originOf(s), shas: ['d'.repeat(40)] }] });
+  assert.equal(missing.ok, false);
+});
+
+test('fresh repository: the fetch still sees the host\'s global git config', async () => {
+  const s = scenario();
+  const cfg = join(s.w.dir, 'host-gitconfig');
+  writeFileSync(cfg, `[url "${originOf(s)}"]\n\tinsteadOf = https://host-config.invalid/repo.git\n`);
+  const was = process.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_GLOBAL = cfg;
+  let r;
+  try { r = await makeFreshRepo({ sources: [{ from: 'https://host-config.invalid/repo.git', shas: [s.headSha, s.baseSha] }] }); } finally {
+    if (was === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = was;
+  }
+  assert.equal(r.ok, true, JSON.stringify(r)); freshDirs.push(r.dir);
+  assert.equal(g(r.dir, 'rev-parse', `refs/worca/${s.headSha}`), s.headSha);
+});
+
+test('verify ignores the project\'s replace refs', async () => {
+  const s = scenario();
+  const sha = s.mergeCommit();
+  const good = g(s.w.b, 'rev-parse', `${sha}:f.txt`);
+  const marked = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: s.w.b, input: '<<<<<<< a\nx\n=======\ny\n>>>>>>> b\n', encoding: 'utf8' }).stdout.trim();
+  g(s.w.b, 'replace', good, marked);
+  const dir = await freshFor(s, sha);
+  const r = await conflictVerify({ dir, headSha: s.headSha, baseSha: s.baseSha, commit: sha, prHead: s.headSha });
+  assert.equal(r.status, 'yes', JSON.stringify(r));
+});
+
+test('verify: a conflicted file turned into a symbolic link is refused', async () => {
+  const s = custom([{ path: 'f.txt', init: 'one\n', head: 'feat\n', base: 'dev\n' }]);
+  const r = await verify(s, s.merge((d) => { rmSyncQuiet(join(d, 'f.txt')); symlinkSync('g.txt', join(d, 'f.txt')); }));
+  assert.deepEqual([r.status, r.reason], ['refused', 'file-kind']); assert.match(r.message, /f\.txt/);
+});
+
+test('verify: a conflicted file keeps the mode of the head or the base', async () => {
+  const s = custom([{ path: 'f.txt', init: 'one\n', head: 'feat\n', base: 'dev\n', headMode: 0o755 }]);
+  assert.equal((await verify(s, s.merge((d) => writeFileSync(join(d, 'f.txt'), 'feat\ndev\n')))).status, 'yes');
+  assert.equal((await verify(s, s.merge((d) => { writeFileSync(join(d, 'f.txt'), 'feat\ndev\n'); chmodSync(join(d, 'f.txt'), 0o644); }))).status, 'yes');
+  const plain = custom([{ path: 'f.txt', init: 'one\n', head: 'feat\n', base: 'dev\n' }]);
+  const r = await verify(plain, plain.merge((d) => { writeFileSync(join(d, 'f.txt'), 'feat\ndev\n'); chmodSync(join(d, 'f.txt'), 0o755); }));
+  assert.deepEqual([r.status, r.reason], ['refused', 'file-kind']);
+});
+
+test('verify: a lone ======= line passes; with a >>>>>>> line in the same file it is refused', async () => {
+  const s = custom([{ path: 'f.txt', init: 'one\n', head: 'feat\n', base: 'dev\n' }]);
+  assert.equal((await verify(s, s.merge((d) => writeFileSync(join(d, 'f.txt'), 'Title\n=======\nfeat\ndev\n')))).status, 'yes');
+  const r = await verify(s, s.merge((d) => writeFileSync(join(d, 'f.txt'), 'Title\n=======\n>>>>>>> x\n')));
+  assert.equal(r.reason, 'markers');
 });

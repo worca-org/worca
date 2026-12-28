@@ -1,13 +1,14 @@
 // Usage: node conflict.mjs <check|prepare|verify|push> --worca-app <dir> [--json] [the flags of the part]
 import { parseArgs } from 'node:util';
 import { resolve, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { realpathSync } from 'node:fs';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const COMMON = { 'worca-app': { type: 'string' }, dir: { type: 'string' }, remote: { type: 'string' }, json: { type: 'boolean' } };
 const SPECS = {
   check: { 'worca-app': COMMON['worca-app'], json: COMMON.json, pr: { type: 'string' }, login: { type: 'string' }, attempts: { type: 'string' }, today: { type: 'string' }, running: { type: 'string' }, 'budget-reached': { type: 'boolean' } },
   prepare: { ...COMMON, pr: { type: 'string' }, base: { type: 'string' }, head: { type: 'string' }, into: { type: 'string' }, id: { type: 'string' } },
-  verify: { ...COMMON, head: { type: 'string' }, base: { type: 'string' }, commit: { type: 'string' }, 'pr-head': { type: 'string' }, 'tests-file': { type: 'string' }, 'tests-into': { type: 'string' } },
+  verify: { ...COMMON, head: { type: 'string' }, base: { type: 'string' }, commit: { type: 'string' }, 'pr-head': { type: 'string' }, 'tests-file': { type: 'string' } },
   push: { ...COMMON, branch: { type: 'string' }, head: { type: 'string' }, base: { type: 'string' }, commit: { type: 'string' } },
 };
 const NEEDS = {
@@ -30,7 +31,6 @@ export async function main(argv) {
     for (const name of NEEDS[part]) if (!values[name]) usage(`--${name} is required`);
     for (const name of ['head', 'base', 'pr-head']) if (values[name] !== undefined && !(part === 'prepare' && name === 'base') && !SHA_RE.test(values[name])) usage(`--${name} must be a full commit id`);
     if (part === 'push' && !SHA_RE.test(values.commit)) usage('--commit must be a full commit id');
-    if (part === 'verify' && values['tests-file'] && !values['tests-into']) usage('--tests-into is required with --tests-file');
     const count = (name) => {
       if (values[name] === undefined) return null;
       if (!/^\d{1,6}$/.test(values[name])) usage(`--${name} must be a number`);
@@ -61,10 +61,10 @@ export async function main(argv) {
       const read = await conflict.readFixConfig({ dir, baseSha: values.base, path: values['tests-file'] || '' });
       res = read.status === 'yes'
         ? await conflict.conflictVerify({ dir, headSha: values.head, baseSha: values.base, commit: values.commit, prHead: values['pr-head'],
-          tests: read.config, testsInto: resolve(values['tests-into'] || '') })
+          tests: read.config })
         : read;
     } else {
-      res = await conflict.conflictPush({ dir, remote, branch: values.branch, headSha: values.head, baseSha: values.base, commit: values.commit });
+      res = await conflict.conflictPushFrom({ dir, remote, branch: values.branch, headSha: values.head, baseSha: values.base, commit: values.commit });
     }
     process.stdout.write(`${values.json ? JSON.stringify(res, null, 2) : `${res.status}: ${res.message}`}\n`);
     return EXIT[res.status] ?? 1;
@@ -75,6 +75,10 @@ export async function main(argv) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+const isMain = () => {
+  try { return realpathSync(process.argv[1] ?? '') === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
+};
+
+if (isMain()) {
   main(process.argv.slice(2)).then((c) => process.exit(c));
 }

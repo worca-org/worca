@@ -253,7 +253,8 @@ test('reviewOptions: the switch is stored only when on, and only with comments',
   assert.deepEqual(reviewOptions({ comments: 'yes', fixConflicts: 'yes', fixTestsFile: '  ' }), { comments: true, fixConflicts: true });
   assert.deepEqual(reviewOptions({ comments: 'yes', fixConflicts: '', fixTestsFile: 'x.json' }), { comments: true });
   assert.equal(FIX_TESTS_FIELD.id, 'fixTestsFile');
-  assert.match(FIX_TESTS_FIELD.hint, /empty home and without keys.*with network.*the GitHub way/);
+  assert.match(FIX_TESTS_FIELD.hint, /empty home and no key or token.*rights of the user who runs Worca.*reach what this user can reach.*people you trust.*the GitHub way/);
+  assert.doesNotMatch(FIX_TESTS_FIELD.placeholder, /pr-review/);
   for (const reason of ['no-tests', 'bad-tests', 'workflow-files', 'binary', 'setup-failed', 'tests-failed', 'tests-timeout'])
     assert.notEqual(eventStatus({ status: 'refused', reason }).reason, reason, reason);
 });

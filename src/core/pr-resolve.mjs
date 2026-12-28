@@ -1,6 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { rm } from 'node:fs/promises';
 import { getDb, tx } from './db.mjs';
 import { proseHead } from './ask/redact.mjs';
@@ -11,7 +9,7 @@ import { budgetStatus } from './automation-budget.mjs';
 import { cleanText } from './pr-post.mjs';
 import {
   RESOLVE_LIMITS, COMMAND_TEXT, WRITE_ROLES, mergeableOf, refusalText, failText, limitReason, conflictCheck, conflictPrepare, conflictVerify, conflictPush,
-  resolveBranchOf, readFixConfig, validateFixConfig, listFiles,
+  resolveBranchOf, readFixConfig, validateFixConfig, listFiles, makeFreshRepo, remoteAddress, remoteHead, pushTo, conflictPushed, credEnv,
 } from './pr-conflict.mjs';
 import { runShellStep } from './workflow-tests/shell-step.mjs';
 
@@ -114,6 +112,7 @@ export function resolveTask({ pr, base, ref, conflicted, tests }) {
   return [
     conflictBrief({ subject: 'This pull request', base, ref }),
     `The files in conflict:\n${paths || '- (none listed)'}`,
+    ...(conflicted.length > RESOLVE_LIMITS.files ? [`${conflicted.length} files are in conflict; the first ${RESOLVE_LIMITS.files} are listed. Resolve all of them.`] : []),
     'Make exactly one commit, the merge. Amend it rather than adding another.',
     'End your final review summary with one line per conflicted file, in exactly this form:',
     '- `Resolved <path>: <how you resolved it>`',
@@ -131,6 +130,7 @@ export function successText({ base, headRef, baseSha, headSha, finalSha, outcome
   const rows = conflicted.slice(0, RESOLVE_LIMITS.files).map((p) => (said.has(p) ? `- \`${p}\`: ${said.get(p)}` : `- \`${p}\``));
   return [`Merged \`${base}\` (${baseSha.slice(0, 7)}) into \`${headRef}\`: ${headSha.slice(0, 7)} → ${finalSha.slice(0, 7)}.`,
     rows.length ? `Resolved:\n${rows.join('\n')}` : '',
+    conflicted.length > RESOLVE_LIMITS.files ? `${conflicted.length - RESOLVE_LIMITS.files} more files were in conflict and are not listed.` : '',
     tests ? `Tests: ${testWords(tests)} passed in ${minutes(tests.ms)}.` : '',
     after && after !== finalSha ? `The branch now points at \`${after.slice(0, 7)}\`, not at this merge.` : ''].filter(Boolean).join('\n\n');
 }
@@ -146,7 +146,6 @@ export function createPrResolver(deps) {
   const privateRefs = (id) => [`refs/worca-resolve/${id}/head`, `refs/worca-resolve/${id}/base`];
   const branchOf = resolveBranchOf;
   const scopeRule = deps.scopeRule || (async (rule) => rule);
-  const testsRoot = deps.testsRoot || join(tmpdir(), 'worca-fix-tests');
   const runShell = deps.runShell || runShellStep;
   const working = new Map();
 
@@ -164,8 +163,10 @@ export function createPrResolver(deps) {
     } catch (err) { log(`pr-resolve: reply on ${event.url}: ${err?.message || err}`); return false; }
   }
 
+  const TERMINAL = ['done', 'failed', 'refused', 'ignored'];
   const setRow = (id, patch) => {
     const { headSha, baseSha, pushSha, title, ...rest } = patch;
+    if (TERMINAL.includes(rest.status)) rest.phase = 'cleanup';
     if (headSha !== undefined || title !== undefined || baseSha !== undefined || pushSha !== undefined) {
       getDb().prepare('UPDATE automation_events SET head_sha = COALESCE(?, head_sha), title = COALESCE(?, title), base_sha = COALESCE(?, base_sha), push_sha = COALESCE(?, push_sha) WHERE id = ?')
         .run(headSha ?? null, title === undefined ? null : proseHead(title, 300), baseSha ?? null, pushSha ?? null, id);
@@ -189,7 +190,8 @@ export function createPrResolver(deps) {
 
   async function fail(rule, row, reason, extra = null, { say = true } = {}) {
     const next = setRow(row.id, { status: 'failed', reason });
-    if (say) await reply(rule, next, `I didn't push anything: ${failText(reason, extra).replace(/\.$/, '')}.`);
+    const why = `${failText(reason, extra).replace(/\.$/, '')}.`;
+    if (say) await reply(rule, next, reason === 'push-unknown' ? why : `I didn't push anything: ${why}`);
     notify('failed', next, rule, `Fix conflicts on PR #${row.number} failed: ${reason}.`);
     changed();
     return { eventId: row.id, status: 'failed', reason };
@@ -230,10 +232,6 @@ export function createPrResolver(deps) {
   async function cleanUp(dir, id) {
     if (!dir) return;
     await dropRefs(dir, id);
-    const tree = join(testsRoot, id);
-    try { await git(['worktree', 'remove', '--force', tree], { cwd: dir }); } catch {}
-    try { await rm(tree, { recursive: true, force: true }); } catch {}
-    try { await git(['worktree', 'prune'], { cwd: dir }); } catch {}
     try { await git(['branch', '-D', branchOf(id)], { cwd: dir }); } catch {}
   }
 
@@ -314,10 +312,20 @@ export function createPrResolver(deps) {
     }
   }
 
+  const readHead = (o) => (deps.git.remoteHead || remoteHead)(o);
+  const pushFn = (o) => (deps.git.pushTo || pushTo)(o);
+  const quiet = (d) => rm(d, { recursive: true, force: true }).catch(() => {});
+
   async function verifyAndPush(rule, row, pipelineId) {
     const dir = rule.projectDir; const id = row.id;
     const stop = (reason, extra) => ({ reason, extra });
     const failed = (r) => stop(r.status === 'unknown' ? 'git-failed' : r.reason, r.detail);
+    const folders = [];
+    const fresh = async (sources) => {
+      const r = await makeFreshRepo({ sources, git });
+      if (r.ok) folders.push(r.dir);
+      return r;
+    };
     const check = async () => {
       const got = await hostOf(row.repo).getPr({ projectDir: dir, repo: row.repo, number: row.number });
       if (!got?.ok || !got.pr) return stop('pr-unread');
@@ -334,32 +342,60 @@ export function createPrResolver(deps) {
       const baseNow = await out(['rev-parse', '--verify', `${baseRefName}^{commit}`], { cwd: dir });
       if (headNow !== headSha || baseNow !== baseSha) return stop('moved', 'a private ref moved during the run');
       const remote = await deps.remoteOf(dir, row.repo);
-      const there = await deps.git.remoteBranchSha(dir, { remote, branch: headRef });
+      const address = await remoteAddress({ dir, remote, git });
+      if (!address.ok) return stop('fetch-failed', address.error);
+      const read = await credEnv('read', address.fetchUrl);
+      if (read.error) return stop('fetch-failed', read.error);
+      const heads = { from: address.fetchUrl, env: read.env, shas: [headSha, baseSha] };
+      const a = await fresh([heads, { from: dir, shas: [newSha] }]);
+      if (!a.ok) return stop('fetch-failed', a.error);
+      const there = await readHead({ dir: a.dir, url: address.fetchUrl, env: read.env, ref: `refs/heads/${headRef}`, git });
       const prHead = there?.ok ? there.sha : null;
-      const first = await conflictVerify({ dir, headSha, baseSha, commit: newSha, prHead, git });
+      const first = await conflictVerify({ dir: a.dir, headSha, baseSha, commit: newSha, prHead, git });
       if (first.status !== 'yes') return failed(first);
       const outcome = resolveOutcome(await deps.reviews?.(pipelineId));
       if (!outcome.ok) return stop('run-failed', outcome.why);
       const who = { GIT_AUTHOR_NAME: WORCA_IDENTITY.name, GIT_AUTHOR_EMAIL: WORCA_IDENTITY.email, GIT_COMMITTER_NAME: WORCA_IDENTITY.name, GIT_COMMITTER_EMAIL: WORCA_IDENTITY.email };
-      const finalSha = await out(['commit-tree', first.tree, '-p', headSha, '-p', baseSha, '-m', `Merge branch '${base}' into ${headRef}`], { cwd: dir, env: who });
+      const finalSha = await out(['commit-tree', first.tree, '-p', headSha, '-p', baseSha, '-m', `Merge branch '${base}' into ${headRef}`], { cwd: a.dir, env: who });
       if (!finalSha) return stop('commits', 'I could not build the merge commit');
       setRow(id, { phase: 'testing' });
       const current = getRule(rule.id);
-      const cfg = await readFixConfig({ dir, baseSha, path: String(current?.options?.fixTestsFile || '').trim(), git });
+      const cfg = await readFixConfig({ dir: a.dir, baseSha, path: String(current?.options?.fixTestsFile || '').trim(), git });
       if (cfg.status !== 'yes') return stop(cfg.status === 'unknown' ? 'git-failed' : cfg.reason, cfg.detail);
-      const rebuilt = await conflictVerify({ dir, headSha, baseSha, commit: finalSha, prHead, git, tests: cfg.config, testsInto: join(testsRoot, id), runShell });
+      const rebuilt = await conflictVerify({ dir: a.dir, headSha, baseSha, commit: finalSha, prHead, git, tests: cfg.config, runShell });
       if (rebuilt.status !== 'yes') return failed(rebuilt);
+      const readAgain = await credEnv('read', address.fetchUrl);
+      if (readAgain.error) return stop('fetch-failed', readAgain.error);
+      const b = await fresh([{ ...heads, env: readAgain.env }, { from: a.dir, shas: [finalSha] }]);
+      if (!b.ok) return stop('fetch-failed', b.error);
+      await quiet(a.dir);
+      const again = await hostOf(row.repo).getPr({ projectDir: dir, repo: row.repo, number: row.number });
+      if (!again?.ok || !again.pr) return stop('pr-unread');
+      if (again.pr.state !== 'open') return stop('closed');
+      const now2 = getRule(rule.id);
+      if (!now2 || now2.enabled === false || now2.options?.fixConflicts !== true) return stop('rule-off');
+      const asker = await allowed(rule, row.repo, row.author);
+      if (!asker.ok) return stop(asker.reason);
+      const write = await credEnv('write', address.pushUrl);
+      if (write.error) return stop('push-failed', write.error);
       setRow(id, { phase: 'pushing', pushSha: finalSha });
-      const pushed = await conflictPush({ dir, remote, branch: headRef, headSha, baseSha, commit: finalSha, git,
-        remoteBranchSha: deps.git.remoteBranchSha, pushCommitTo: deps.git.pushCommitTo });
+      const pushed = await conflictPush({ dir: b.dir, url: address.pushUrl, env: write.env, branch: headRef, headSha, baseSha, commit: finalSha, git,
+        remoteHead: readHead, pushTo: pushFn });
+      let after = pushed.after;
       if (pushed.status === 'refused') return stop(pushed.reason === 'not-verified' ? 'commits' : pushed.reason, pushed.detail);
-      if (pushed.status === 'unknown') return stop('push-refused', pushed.detail);
-      return { done: { base, headRef, baseSha, headSha, finalSha, outcome, conflicted: first.conflicted, tests: { ...cfg.config, ms: rebuilt.tests.ms }, after: pushed.after } };
+      if (pushed.status === 'unknown') {
+        if (pushed.reason !== 'push-failed') return stop('push-refused', pushed.detail);
+        const landed = await conflictPushed({ dir: b.dir, url: address.pushUrl, env: write.env, branch: headRef, number: row.number, commit: finalSha, git, remoteHead: readHead });
+        if (landed.status === 'refused') return stop('push-failed', pushed.detail);
+        if (landed.status === 'unknown') return stop('push-unknown', landed.detail);
+        after = landed.sha;
+      }
+      return { done: { base, headRef, baseSha, headSha, finalSha, outcome, conflicted: first.conflicted, tests: { ...cfg.config, ms: rebuilt.tests.ms }, after } };
     };
     let result;
     try { result = await check(); }
     catch (err) { result = stop('commits', err?.message || String(err)); }
-    finally { await cleanUp(dir, id); }
+    finally { for (const d of folders) await quiet(d); await cleanUp(dir, id); }
     if (result.done) {
       const next = setRow(id, { status: 'done', reason: null, posted: true });
       await reply(rule, next, successText(result.done));
@@ -373,32 +409,34 @@ export function createPrResolver(deps) {
   async function recover(rule, row) {
     const dir = rule.projectDir;
     if (row.phase === 'pushing') {
+      const unread = async (detail) => {
+        if (now() - Date.parse(row.updatedAt) <= RESOLVE_LIMITS.unreadMs) return row;
+        const ended = await fail(rule, row, 'push-unknown', detail);
+        await cleanUp(dir, row.id);
+        return ended;
+      };
       const got = await hostOf(row.repo).getPr({ projectDir: dir, repo: row.repo, number: row.number });
       const headRef = got?.ok ? got.pr?.head?.ref : null;
-      if (!isSafeBranchName(headRef)) return row;
-      const remote = await deps.remoteOf(dir, row.repo);
-      const there = await deps.git.remoteBranchSha(dir, { remote, branch: headRef });
-      if (!there?.ok) return row;
-      const pushSha = getDb().prepare('SELECT push_sha, base_sha FROM automation_events WHERE id = ?').get(row.id);
-      if (pushSha?.push_sha && there.sha === pushSha.push_sha) {
-        const next = setRow(row.id, { status: 'done', reason: null, posted: true });
-        await cleanUp(dir, row.id);
-        await reply(rule, next, successText({ base: got.pr.base?.ref, headRef, baseSha: pushSha.base_sha || there.sha, headSha: row.headSha || there.sha,
-          finalSha: there.sha, outcome: { files: [] }, conflicted: [] }));
-        notify('done', next, rule, `Merged ${got.pr.base?.ref} into the branch of PR #${row.number}.`);
-        changed();
-        return next;
-      }
-      if (pushSha?.push_sha && there.sha) {
-        const holder = privateRefs(row.id)[0];
-        const got2 = await deps.git.fetchRefs(dir, { remote, refspecs: [`+refs/heads/${headRef}:${holder}`] });
-        if (!got2?.ok) { const unknown = await fail(rule, row, 'push-unknown'); await cleanUp(dir, row.id); return unknown; }
-        const inside = await git(['merge-base', '--is-ancestor', pushSha.push_sha, there.sha], { cwd: dir });
-        if (inside.ok) {
+      if (!isSafeBranchName(headRef)) return unread('I could not read the pull request');
+      const rec = getDb().prepare('SELECT push_sha, base_sha FROM automation_events WHERE id = ?').get(row.id);
+      if (rec?.push_sha) {
+        const remote = await deps.remoteOf(dir, row.repo);
+        const address = await remoteAddress({ dir, remote, git });
+        const read = address.ok ? await credEnv('read', address.fetchUrl) : { error: address.error };
+        if (!address.ok || read.error) return unread(address.error || read.error);
+        const empty = await makeFreshRepo({ git });
+        if (!empty.ok) return unread(empty.error);
+        let seen;
+        try {
+          seen = await conflictPushed({ dir: empty.dir, url: address.fetchUrl, env: read.env, branch: headRef, number: row.number, commit: rec.push_sha, git, remoteHead: readHead });
+        } finally { await quiet(empty.dir); }
+        if (seen.status === 'unknown') return unread(seen.detail);
+        if (seen.status === 'yes') {
           const next = setRow(row.id, { status: 'done', reason: null, posted: true });
           await cleanUp(dir, row.id);
-          await reply(rule, next, `${successText({ base: got.pr.base?.ref, headRef, baseSha: pushSha.base_sha || pushSha.push_sha, headSha: row.headSha || pushSha.push_sha,
-            finalSha: pushSha.push_sha, outcome: { files: [] }, conflicted: [] }).replace(/\s+$/, '')} The branch has moved on since.`);
+          const text = successText({ base: got.pr.base?.ref, headRef, baseSha: rec.base_sha || rec.push_sha, headSha: row.headSha || rec.push_sha,
+            finalSha: rec.push_sha, outcome: { files: [] }, conflicted: [] });
+          await reply(rule, next, seen.sha === rec.push_sha ? text : `${text.replace(/\s+$/, '')} The branch has moved on since.`);
           notify('done', next, rule, `Merged ${got.pr.base?.ref} into the branch of PR #${row.number}.`);
           changed();
           return next;
@@ -471,6 +509,25 @@ export function createPrResolver(deps) {
           }
         } else await settle(row);
       } catch (err) { log(`pr-resolve: ${id}: ${err?.message || err}`); }
+    }
+    await sweep();
+  }
+
+  async function sweep() {
+    const rows = getDb().prepare(`SELECT id FROM automation_events WHERE action = 'resolve' AND subject LIKE 'resolve:%' AND phase = 'cleanup'
+      AND status IN ('done','failed','refused','ignored') ORDER BY updated_at, rowid LIMIT 50`).all();
+    for (const { id } of rows) {
+      try {
+        const row = getEvent(id);
+        const stored = row && getRule(row.ruleId);
+        const dir = stored ? (await scopeRule(stored, row.repo)).projectDir : null;
+        if (dir) {
+          await cleanUp(dir, id);
+          const left = await git(['rev-parse', '--verify', '--quiet', `refs/heads/${branchOf(id)}`], { cwd: dir });
+          if (left.ok) continue;
+        }
+        getDb().prepare('UPDATE automation_events SET phase = NULL WHERE id = ?').run(id);
+      } catch (err) { log(`pr-resolve: sweep ${id}: ${err?.message || err}`); }
     }
   }
 

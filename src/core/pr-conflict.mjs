@@ -1,16 +1,20 @@
 import { devNull, tmpdir } from 'node:os';
-import { existsSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { join, dirname } from 'node:path';
+import { join, relative, isAbsolute } from 'node:path';
 import { forgeOfRepo } from './automations.mjs';
 import { cleanText } from './pr-post.mjs';
 import { runGit } from './git-run.mjs';
-import { fetchRefs as defaultFetchRefs, remoteBranchSha as defaultRemoteBranchSha, pushCommitTo as defaultPushCommitTo, hookFreeArgs, startConflictMerge } from './git-sync.mjs';
+import { fetchRefs as defaultFetchRefs, hookFreeArgs, startConflictMerge, remoteInfo, scrubGitText } from './git-sync.mjs';
+import { gitEnvFor, hostLookupNeeded, githubOnlyEnv } from './host-credentials.mjs';
+import { parseRemoteUrl } from './forge.mjs';
+import { worcaHome } from './home.mjs';
+import { killTree } from './graph/script-runner.mjs';
 import { isSafeBranchName } from '../shared/branch-name.mjs';
 import { repoFileError } from '../shared/repo-file.mjs';
 import { runShellStep } from './workflow-tests/shell-step.mjs';
 
-export const RESOLVE_LIMITS = Object.freeze({ attemptsPerPr: 2, perDay: 10, capUsd: 5, lineChars: 300, files: 50, staleMs: 10 * 60_000, pausedMs: 60 * 60_000, gitMs: 120_000 });
+export const RESOLVE_LIMITS = Object.freeze({ attemptsPerPr: 2, perDay: 10, capUsd: 5, lineChars: 300, files: 50, staleMs: 10 * 60_000, pausedMs: 60 * 60_000, unreadMs: 60 * 60_000, gitMs: 120_000, fetchMs: 10 * 60_000 });
 export const COMMAND_TEXT = '/worca fix conflicts';
 export const WRITE_ROLES = Object.freeze(['admin', 'maintain', 'write']);
 
@@ -53,7 +57,10 @@ const FAIL_WHY = {
   'setup-failed': (x) => x || 'the setup of the tests failed',
   'tests-failed': (x) => x || 'the tests failed',
   'tests-timeout': (x) => x || 'the tests ran out of time',
-  'push-unknown': () => 'I can\'t tell whether the merge was pushed: Worca stopped and could not read the branch',
+  'push-unknown': (x) => `I can't tell whether the merge was pushed: ${x || 'I could not read the branch'}`,
+  'file-kind': (x) => x || 'a conflicted file changed its kind',
+  'rule-off': () => 'the rule or its option to fix conflicts is off',
+  'not-allowed': () => 'the person who asked has no write access any more',
   interrupted: () => 'Worca stopped before it finished; nothing was pushed',
   'workflow-files': () => 'files under `.github/` are in conflict',
   binary: (x) => x || 'files in conflict are not text files',
@@ -71,7 +78,7 @@ const FAIL_WHY = {
   'git-failed': (x) => x || 'git failed',
   'not-verified': (x) => x || 'the commit is not a merge of the head and the base',
   'remote-unread': (x) => x || 'I could not read the branch on the remote',
-  'push-failed': (x) => x || 'the push failed',
+  'push-failed': (x) => (x ? `the push failed: ${x}` : 'the push failed'),
 };
 export const failText = (reason, extra) => (FAIL_WHY[reason] || ((x) => x || 'something went wrong'))(extra ? cleanText(String(extra)).slice(0, 600) : '');
 
@@ -126,8 +133,69 @@ export async function conflictCheck({ host, repo, number, login, counts = null, 
   return result(part, 'yes', null, { ...facts, message: 'the conflicts can be fixed' });
 }
 
-export const conflictGit = (args, { cwd, env = {}, timeout = RESOLVE_LIMITS.gitMs } = {}) => runGit(cwd, [...hookFreeArgs(), ...args],
-  { hooks: false, guard: true, timeout, env: { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', ...env } });
+const KEPT_GIT_KEYS = new Set(['GIT_SSH', 'GIT_SSH_COMMAND', 'GIT_SSH_VARIANT']);
+const HOST_CONFIG_KEYS = ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_CONFIG_NOSYSTEM'];
+const cleanGitEnv = (env) => Object.fromEntries(Object.entries(env || {}).filter(([k]) => !k.startsWith('GIT_') || KEPT_GIT_KEYS.has(k)));
+const hostConfigEnv = (env) => Object.fromEntries(HOST_CONFIG_KEYS.filter((k) => env?.[k] !== undefined).map((k) => [k, env[k]]));
+const FRESH_ENV = Object.freeze({ GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull, GIT_NO_REPLACE_OBJECTS: '1', GIT_ATTR_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' });
+
+const { GIT_CONFIG_NOSYSTEM: _noSystem, GIT_CONFIG_GLOBAL: _noGlobal, ...NETWORK_ENV } = FRESH_ENV;
+
+export const conflictGit = (args, { cwd, env = {}, timeout = RESOLVE_LIMITS.gitMs, network = false } = {}) => runGit(cwd, [...hookFreeArgs(), ...args],
+  { hooks: false, guard: true, timeout, fullEnv: { ...cleanGitEnv(process.env), ...(network ? hostConfigEnv(process.env) : {}), ...env, ...(network ? NETWORK_ENV : FRESH_ENV) } });
+
+const firstError = (r, fallback) => scrubGitText(String(r?.stderr || '').trim() || fallback, 300).slice(0, 300);
+const quietRemove = (dir) => rm(dir, { recursive: true, force: true }).catch(() => {});
+
+export async function credEnv(role, url) {
+  const base = cleanGitEnv(process.env);
+  if (!parseRemoteUrl(url)) return { env: base, error: null };
+  if (role === 'read') return gitEnvFor('read', url, { readAsPerson: true, base });
+  return hostLookupNeeded({ push: true }) ? gitEnvFor('write', url, { base }) : githubOnlyEnv('write', { repo: null });
+}
+
+export async function remoteAddress({ dir, remote = 'origin', git = conflictGit } = {}) {
+  const info = await remoteInfo(dir, remote);
+  if (!info.ok) return { ok: false, error: 'I could not read the remote\'s address' };
+  const pushed = await git(['remote', 'get-url', '--push', remote], { cwd: dir });
+  const pushUrl = pushed.ok ? String(pushed.stdout || '').trim().split(/\r?\n/)[0] : '';
+  return { ok: true, fetchUrl: info.url, pushUrl: pushUrl || info.url };
+}
+
+export async function makeFreshRepo({ sources = [], git = conflictGit, root = tmpdir() } = {}) {
+  const dir = await mkdtemp(join(root, 'worca-fix-repo-'));
+  const bad = async (error) => { await quietRemove(dir); return { ok: false, error }; };
+  const init = await git(['init', '--bare', '--quiet', '--template=', '.'], { cwd: dir });
+  if (!init.ok) return bad(firstError(init, 'git init failed'));
+  for (const [key, value] of [['core.hooksPath', devNull], ['core.attributesFile', devNull], ['core.sparseCheckout', 'false'], ['core.useReplaceRefs', 'false'], ['core.fsmonitor', 'false']]) {
+    const set = await git(['config', key, value], { cwd: dir });
+    if (!set.ok) return bad(firstError(set, 'git config failed'));
+  }
+  for (const source of sources) {
+    if (!source.shas.length || !source.from || String(source.from).startsWith('-')) return bad('a source for the new repository is not usable');
+    const fetched = await git(['fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', source.from, ...source.shas.map((sha) => `${sha}:refs/worca/${sha}`)],
+      { cwd: dir, env: source.env || {}, timeout: RESOLVE_LIMITS.fetchMs, network: true });
+    if (!fetched.ok) return bad(firstError(fetched, 'git fetch failed'));
+  }
+  for (const sha of sources.flatMap((x) => x.shas)) {
+    const there = await git(['cat-file', '-e', `${sha}^{commit}`], { cwd: dir });
+    if (!there.ok) return bad(`the commit ${sha.slice(0, 7)} did not arrive`);
+  }
+  return { ok: true, dir };
+}
+
+export async function remoteHead({ dir, url, env = {}, ref, git = conflictGit } = {}) {
+  const r = await git(['ls-remote', url, ref], { cwd: dir, env, timeout: RESOLVE_LIMITS.fetchMs, network: true });
+  if (!r.ok) return { ok: false, error: firstError(r, 'git ls-remote failed') };
+  const line = String(r.stdout || '').split(/\r?\n/).find((l) => l.endsWith(`\t${ref}`));
+  return { ok: true, sha: line ? line.split('\t')[0] : null };
+}
+
+export async function pushTo({ dir, url, env = {}, sha, branch, git = conflictGit } = {}) {
+  if (!SHA_RE.test(String(sha || '')) || !isSafeBranchName(branch) || !url || String(url).startsWith('-')) return { ok: false, stderr: 'a commit, a branch and an address are required' };
+  const r = await git(['push', '--no-follow-tags', url, `${sha}:refs/heads/${branch}`], { cwd: dir, env, timeout: RESOLVE_LIMITS.fetchMs, network: true });
+  return { ok: r.ok, stderr: scrubGitText(r.stderr || '', 300) };
+}
 
 const minutesText = (ms) => { const n = Math.max(1, Math.round(ms / 60_000)); return `${n} minute${n === 1 ? '' : 's'}`; };
 const lines = (text) => String(text || '').split(/\r?\n/).filter(Boolean);
@@ -144,7 +212,7 @@ export async function conflictedFiles(dir, headSha, baseSha, git = conflictGit) 
 
 const PLAIN_MODES = new Set(['100644', '100755']);
 const MAX_BLOB = 8 * 1024 * 1024;
-const MARKER_RE = /^(?:<{7,}|\|{7,}|={7,}|>{7,})(?: |\r?$)/m;
+const hasMarkers = (text) => /^(?:<{7,}|\|{7,}|>{7,})(?: |\r?$)/m.test(text);
 
 async function entryOf(git, dir, rev, path) {
   const r = await git(['ls-tree', '-z', rev, '--', path], { cwd: dir });
@@ -214,23 +282,46 @@ export async function readFixConfig({ dir, baseSha, path, git = conflictGit }) {
 }
 
 export function fixTestEnv({ home, tmp, base = process.env }) {
-  return { PATH: base.PATH, LANG: base.LANG || 'C.UTF-8', CI: 'true', HOME: home, TMPDIR: tmp };
+  return { PATH: base.PATH, LANG: base.LANG || 'C.UTF-8', CI: 'true', HOME: home, TMPDIR: tmp, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' };
 }
 
-async function runTests({ dir, commit, tests, testsInto, runShell, git, fail, broken }) {
-  if (!testsInto || existsSync(testsInto)) return { stop: broken('the folder for the tests is not free') };
-  const added = await git(['worktree', 'add', '--detach', testsInto, commit], { cwd: dir });
-  if (!added.ok) return { stop: broken(String(added.stderr || '').trim().slice(0, 300) || 'git worktree add failed') };
-  const homes = [];
+const STOP_GRACE_MS = 6000;
+
+function insideHome() {
+  let home;
+  try { home = worcaHome(); } catch { return false; }
+  const rel = relative(home, tmpdir());
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+async function runTests({ dir, commit, tests, runShell, git, fail, broken }) {
+  if (insideHome()) return { stop: broken('the temporary folder is inside Worca\'s home') };
+  const folders = [];
+  const children = [];
+  const recorder = (...args) => { const child = spawn(...args); children.push(child); return child; };
+  const endChildren = () => { for (const child of children) killTree(child); };
   try {
-    const home = await mkdtemp(join(tmpdir(), 'worca-fix-home-')); homes.push(home);
-    const tmp = await mkdtemp(join(tmpdir(), 'worca-fix-tmp-')); homes.push(tmp);
+    const clone = await mkdtemp(join(tmpdir(), 'worca-fix-tests-')); folders.push(clone);
+    const init = await git(['init', '--quiet', '--template=', '.'], { cwd: clone });
+    if (!init.ok) return { stop: broken(firstError(init, 'git init failed')) };
+    const got = await git(['fetch', '--no-tags', '--no-write-fetch-head', dir, `${commit}:refs/worca/tests`], { cwd: clone, timeout: RESOLVE_LIMITS.fetchMs });
+    if (!got.ok) return { stop: broken(firstError(got, 'git fetch failed')) };
+    const out = await git(['checkout', '--quiet', '--detach', commit], { cwd: clone });
+    if (!out.ok) return { stop: broken(firstError(out, 'git checkout failed')) };
+    const home = await mkdtemp(join(tmpdir(), 'worca-fix-home-')); folders.push(home);
+    const tmp = await mkdtemp(join(tmpdir(), 'worca-fix-tmp-')); folders.push(tmp);
     const env = fixTestEnv({ home, tmp });
     const t0 = Date.now();
     for (const [kind, command] of [['setup', tests.setup], ['test', tests.test]]) {
       if (!command) continue;
       const left = tests.timeoutMs - (Date.now() - t0);
-      const r = left > 0 ? await runShell({ command, cwd: testsInto, env, timeoutMs: left }) : { ok: false, timedOut: true, exitCode: null };
+      let r = { ok: false, timedOut: true, exitCode: null };
+      if (left > 0) {
+        let timer;
+        const deadline = new Promise((done) => { timer = setTimeout(() => done({ ok: false, timedOut: true, exitCode: null }), left + STOP_GRACE_MS); });
+        try { r = await Promise.race([runShell({ command, cwd: clone, env, timeoutMs: left, spawnImpl: recorder }), deadline]); } finally { clearTimeout(timer); }
+      }
+      endChildren();
       if (r.ok) continue;
       const name = kind === 'setup' ? 'setup-failed' : 'tests-failed';
       if (r.timedOut) return { stop: fail('tests-timeout', `\`${command}\` ran out of time after ${minutesText(tests.timeoutMs)}`) };
@@ -238,10 +329,8 @@ async function runTests({ dir, commit, tests, testsInto, runShell, git, fail, br
     }
     return { ms: Date.now() - t0 };
   } finally {
-    try { await git(['worktree', 'remove', '--force', testsInto], { cwd: dir }); } catch {}
-    try { await rm(testsInto, { recursive: true, force: true }); } catch {}
-    try { await git(['worktree', 'prune'], { cwd: dir }); } catch {}
-    for (const d of homes) { try { await rm(d, { recursive: true, force: true }); } catch {} }
+    endChildren();
+    for (const d of folders) await quietRemove(d);
   }
 }
 
@@ -297,7 +386,7 @@ export async function conflictPrepare({ dir, remote = 'origin', number, base, he
   return result(part, 'yes', null, { message: 'the branch is ready', id, branch, refs: { head: headRef, base: baseRef }, headSha, baseSha, conflicted: merged.conflicted, worktree });
 }
 
-export async function conflictVerify({ dir, headSha, baseSha, commit, prHead, git = conflictGit, tests = null, testsInto = null, runShell = runShellStep }) {
+export async function conflictVerify({ dir, headSha, baseSha, commit, prHead, git = conflictGit, tests = null, runShell = runShellStep }) {
   const part = 'verify';
   const fail = (reason, detail, facts) => result(part, 'refused', reason, facts, { detail, prefer: 'fail' });
   const broken = (detail) => result(part, 'unknown', 'git-failed', {}, { detail, prefer: 'fail' });
@@ -318,14 +407,19 @@ export async function conflictVerify({ dir, headSha, baseSha, commit, prHead, gi
   const unfitFiles = await unfit(git, dir, plain.conflicted, [headSha, baseSha]);
   if (unfitFiles) return fail(unfitFiles.reason, unfitFiles.reason === 'binary' ? `${listFiles(unfitFiles.files)} are not text files` : null, { files: unfitFiles.files });
   const marked = [];
+  const kinds = [];
   for (const p of plain.conflicted) {
     const e = await entryOf(git, dir, newSha, p);
     if (e.error) return broken(e.error);
     if (e.missing) continue;
+    const sides = [await entryOf(git, dir, headSha, p), await entryOf(git, dir, baseSha, p)];
+    if (sides.some((x) => x.error)) return broken(sides.find((x) => x.error).error);
+    if (!PLAIN_MODES.has(e.mode) || !sides.some((x) => x.mode === e.mode)) { kinds.push(p); continue; }
     const blob = await git(['cat-file', 'blob', e.sha], { cwd: dir });
     if (!blob.ok) return broken(String(blob.stderr || '').trim().slice(0, 300) || 'git cat-file failed');
-    if (MARKER_RE.test(String(blob.stdout))) marked.push(p);
+    if (hasMarkers(String(blob.stdout))) marked.push(p);
   }
+  if (kinds.length) return fail('file-kind', `${listFiles(kinds)} must stay regular files with the mode of the head or the base`, { files: kinds });
   if (marked.length) return fail('markers', `conflict markers are left in ${listFiles(marked)}`);
   const diff = await git(['diff-tree', '-r', '-z', '--raw', '--no-renames', '--ignore-submodules=none', plain.tree, newSha], { cwd: dir });
   if (!diff.ok) return broken(String(diff.stderr || '').trim().slice(0, 300) || `git exited ${diff.code}`);
@@ -336,33 +430,69 @@ export async function conflictVerify({ dir, headSha, baseSha, commit, prHead, gi
   if (extra.length) return fail('unrelated', `the merge changed files that have nothing to do with the conflicts: ${listFiles(extra)}`);
   let ran = null;
   if (tests) {
-    const r = await runTests({ dir, commit: newSha, tests, testsInto, runShell, git, fail, broken });
+    const r = await runTests({ dir, commit: newSha, tests, runShell, git, fail, broken });
     if (r.stop) return r.stop;
     ran = { setup: tests.setup, test: tests.test, ms: r.ms };
   }
   const tree = await out(['rev-parse', `${newSha}^{tree}`]);
   const changed = String(await out(['diff', '-z', '--name-only', '--no-ext-diff', '--no-textconv', headSha, newSha]) ?? '').split('\0').filter(Boolean);
-  return result(part, 'yes', null, { message: 'the merge is clean', commit: newSha, tree, conflicted: plain.conflicted, changed, tests: ran });
+  return result(part, 'yes', null, { message: `the merge ${newSha.slice(0, 7)} is clean`, commit: newSha, tree, conflicted: plain.conflicted, changed, tests: ran });
 }
 
-export async function conflictPush({ dir, remote = 'origin', branch, headSha, baseSha, commit, git = conflictGit,
-  remoteBranchSha = defaultRemoteBranchSha, pushCommitTo = defaultPushCommitTo }) {
+export async function conflictPush({ dir, url, env = {}, branch, headSha, baseSha, commit, git = conflictGit, remoteHead: readHead = remoteHead, pushTo: push = pushTo }) {
   const part = 'push';
   const stop = (status, reason, detail = null, facts = {}) => result(part, status, reason, facts, { detail, prefer: 'fail' });
-  if (!isSafeBranchName(branch) || !SHA_RE.test(String(headSha || '')) || !SHA_RE.test(String(baseSha || '')) || !SHA_RE.test(String(commit || ''))) {
-    return stop('unknown', 'git-failed', 'the branch and the commits must be valid');
+  if (!url || !isSafeBranchName(branch) || !SHA_RE.test(String(headSha || '')) || !SHA_RE.test(String(baseSha || '')) || !SHA_RE.test(String(commit || ''))) {
+    return stop('unknown', 'git-failed', 'the address, the branch and the commits must be valid');
   }
-  const there = await remoteBranchSha(dir, { remote, branch });
+  const ref = `refs/heads/${branch}`;
+  const there = await readHead({ dir, url, env, ref, git });
   if (!there?.ok) return stop('unknown', 'remote-unread', there?.error);
   if (there.sha !== headSha) return stop('refused', 'moved');
-  const r = await git(['rev-list', '--parents', '-n1', commit], { cwd: dir });
-  const parents = r.ok ? String(r.stdout || '').trim().split(/\s+/).slice(1) : [];
-  if (parents.length !== 2 || parents[0] !== headSha || parents[1] !== baseSha) return stop('refused', 'not-verified');
-  const pushed = await pushCommitTo(dir, { remote, sha: commit, branch });
+  const verified = await conflictVerify({ dir, headSha, baseSha, commit, prHead: there.sha, git });
+  if (verified.status !== 'yes') return stop('refused', verified.status === 'unknown' ? 'not-verified' : verified.reason, verified.detail);
+  const pushed = await push({ dir, url, env, sha: verified.commit, branch, git });
   if (!pushed?.ok) {
     const why = String(pushed?.stderr || '').trim().slice(0, 300);
     return /non-fast-forward|fetch first|stale info|\[rejected\]/i.test(why) ? stop('refused', 'moved') : stop('unknown', 'push-failed', why);
   }
-  const now = await remoteBranchSha(dir, { remote, branch });
-  return result(part, 'yes', null, { message: 'pushed', commit, branch, from: headSha, after: now?.ok ? now.sha : null });
+  const now = await readHead({ dir, url, env, ref, git });
+  return result(part, 'yes', null, { message: 'pushed', commit: verified.commit, branch, from: headSha, after: now?.ok ? now.sha : null });
+}
+
+export async function conflictPushed({ dir, url, env = {}, branch, number, commit, git = conflictGit, remoteHead: readHead = remoteHead }) {
+  const places = [['branch', `refs/heads/${branch}`], ['pull', `refs/pull/${Number(number)}/head`]];
+  let unread = null;
+  const tips = [];
+  for (const [where, ref] of places) {
+    const r = await readHead({ dir, url, env, ref, git });
+    if (!r?.ok) { unread = r?.error || 'the remote could not be read'; continue; }
+    if (r.sha) tips.push({ where, sha: r.sha });
+  }
+  for (const tip of tips) {
+    if (tip.sha === commit) return { status: 'yes', sha: tip.sha, where: tip.where };
+    const got = await git(['fetch', '--no-tags', '--no-write-fetch-head', url, `${tip.sha}:refs/worca/tip-${tip.where}`], { cwd: dir, env, timeout: RESOLVE_LIMITS.fetchMs, network: true });
+    if (!got.ok) { unread = firstError(got, 'git fetch failed'); continue; }
+    const inside = await git(['merge-base', '--is-ancestor', commit, tip.sha], { cwd: dir });
+    if (inside.ok) return { status: 'yes', sha: tip.sha, where: tip.where };
+    const known = await git(['cat-file', '-e', `${commit}^{commit}`], { cwd: dir });
+    if (inside.code !== 1 && known.ok) unread = firstError(inside, 'git merge-base failed');
+  }
+  return unread ? { status: 'unknown', detail: unread } : { status: 'refused' };
+}
+
+export async function conflictPushFrom({ dir, remote = 'origin', branch, headSha, baseSha, commit, git = conflictGit }) {
+  const stop = (status, reason, detail) => result('push', status, reason, {}, { detail, prefer: 'fail' });
+  if (!SHA_RE.test(String(headSha || '')) || !SHA_RE.test(String(baseSha || '')) || !SHA_RE.test(String(commit || ''))) return stop('unknown', 'git-failed', 'the branch and the commits must be valid');
+  const address = await remoteAddress({ dir, remote, git });
+  if (!address.ok) return stop('unknown', 'remote-unread', address.error);
+  const read = await credEnv('read', address.fetchUrl);
+  if (read.error) return stop('unknown', 'fetch-failed', read.error);
+  const fresh = await makeFreshRepo({ git, sources: [{ from: address.fetchUrl, env: read.env, shas: [headSha, baseSha] }, { from: dir, shas: [commit] }] });
+  if (!fresh.ok) return stop('unknown', 'fetch-failed', fresh.error);
+  try {
+    const write = await credEnv('write', address.pushUrl);
+    if (write.error) return stop('unknown', 'push-failed', write.error);
+    return await conflictPush({ dir: fresh.dir, url: address.pushUrl, env: write.env, branch, headSha, baseSha, commit, git });
+  } finally { await quietRemove(fresh.dir); }
 }

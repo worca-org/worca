@@ -5,7 +5,7 @@ import { getDb } from '../src/core/db.mjs';
 import { createRule, listEvents, getEvent, AUTOMATION_MARKER } from '../src/core/automations.mjs';
 import {
   isFixCommand, isFreshComment, mergeableOf, conflictLine, offerPosted, rememberOffer, forgetOffer, reviewConflictNote, resolveOutcome,
-  resolveGuardrailsId, refusalText, createPrResolver,
+  resolveGuardrailsId, refusalText, createPrResolver, resolveTask, successText, RESOLVE_LIMITS,
 } from '../src/core/pr-resolve.mjs';
 
 useTempHome(after, 'pr-resolve-');
@@ -247,4 +247,16 @@ test('a failed fetch fails the row with one reply', async () => {
 
 test('refusalText names the base for no-conflict', () => {
   assert.match(refusalText('no-conflict', { base: 'main' }), /`main`/);
+});
+
+test('resolveTask and successText say when more than 50 files are in conflict', () => {
+  const paths = (n) => Array.from({ length: n }, (_, i) => `f${i}.txt`);
+  const tests = { setup: '', test: 'true' };
+  const sha = 'a'.repeat(40);
+  const text = (n) => successText({ base: 'main', headRef: 'feat', baseSha: sha, headSha: sha, finalSha: sha, outcome: { files: [] }, conflicted: paths(n) });
+  const task = (n) => resolveTask({ pr: { title: 'T' }, base: 'main', ref: 'r', conflicted: paths(n), tests });
+  assert.match(task(RESOLVE_LIMITS.files + 1), /51 files are in conflict; the first 50 are listed\. Resolve all of them\./);
+  assert.match(text(RESOLVE_LIMITS.files + 1), /1 more files were in conflict and are not listed\./);
+  assert.doesNotMatch(task(RESOLVE_LIMITS.files), /files are in conflict;/);
+  assert.doesNotMatch(text(RESOLVE_LIMITS.files), /not listed/);
 });

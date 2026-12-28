@@ -70,13 +70,13 @@ test('quoted, fenced, edited, bot, own-marked and plain comments never reach the
   assert.equal(commands.length, 1);
 });
 
-test('option off: the command is an ordinary comment and starts a round as today', async () => {
+test('option off: the command starts no round and no fix', async () => {
   const r = prRule({ comments: true });
   reviewedRow(r);
   const commands = [];
   const engine = engineWith(commands);
   const n = await engine.handleComment({ repo: REPO, number: PR, comment: comment('/worca fix conflicts') }, { on: 'pr' });
-  assert.equal(n, 1);
+  assert.equal(n, 0);
   assert.equal(commands.length, 0);
 });
 

@@ -222,10 +222,12 @@ test('docs: one review per head, the size note and the conflict parts are docume
   assert.ok(read('docs/pr-review.md').includes('completed or abandoned'));
   assert.ok(!read('docs/cli.md').includes('worca pr conflict'));
   const guide = read('docs/git-automations.md');
-  for (const word of ['ci/conflict.mjs', 'fixTestsFile', 'fix.json', 'empty home', 'with network', 'the GitHub way', 'small gap']) assert.ok(guide.includes(word), word);
+  for (const word of ['ci/conflict.mjs', 'fixTestsFile', 'fix.json', 'empty home', 'GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'reach what this user can reach', 'people you trust', '--base HEAD^2', 'the GitHub way', 'small gap']) assert.ok(guide.includes(word), word);
+  assert.ok(!guide.includes('--tests-into'));
+  assert.ok(!guide.includes('with network'));
   const fix = JSON.parse(read('.worca/pr-review/fix.json'));
   assert.equal(validateFixConfig(fix).ok, true);
-  assert.ok(fix.test.includes('--base HEAD^1'));
+  assert.ok(fix.test.includes('--base HEAD^1') && fix.test.includes('--base HEAD^2'));
 });
 
 test('docs: the image and the plugin move together', () => {

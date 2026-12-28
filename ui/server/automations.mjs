@@ -14,9 +14,8 @@ import { createGithubOwnIdentity } from '../../src/core/automation-identity.mjs'
 import { createGithubIssuePictures, githubLabelOps, githubPermissionOps, githubReviewOps, githubThreadOps, newestItems } from '../../src/core/automation-github.mjs';
 import { listModels, modelCostConfig } from '../../src/core/config.mjs';
 import { getDb } from '../../src/core/db.mjs';
-import { worcaHome } from '../../src/core/home.mjs';
 import { runShellStep } from '../../src/core/workflow-tests/shell-step.mjs';
-import { fetchPullHead, fetchRefs, remoteBranchSha, pushCommitTo } from '../../src/core/git-sync.mjs';
+import { fetchPullHead, fetchRefs } from '../../src/core/git-sync.mjs';
 import { conflictGit } from '../../src/core/pr-conflict.mjs';
 import { listRemotes, anyPrHost, ghApi, branchExists, commitsAhead } from '../../src/core/git-info.mjs';
 import { forgeOfPrUrl } from '../../src/core/forge.mjs';
@@ -235,9 +234,8 @@ const prResolver = createPrResolver({
   hostFor: automationHostFor,
   remoteOf: automationRemote,
   scopeRule: (rule, repo) => automations.scoped(rule, repo),
-  testsRoot: path.join(worcaHome(), 'fix-tests'),
   runShell: runShellStep,
-  git: { fetchRefs, remoteBranchSha, pushCommitTo, run: resolveGit },
+  git: { fetchRefs, run: resolveGit },
   startRun: (body, opts) => ctx.invokeStartRun(body, null, opts),
   pipelineOfRun: automationDeps.pipelineOfRun,
   pipelineStatus: automationDeps.pipelineStatus,

@@ -116,8 +116,8 @@ export const FIX_CONFLICTS_FIELD = Object.freeze({ id: 'fixConflicts', switch: t
   label: 'Offer to fix merge conflicts (GitHub, PR review rules that run again on comments)',
   hint: 'When a reviewed pull request conflicts, the review offers a fix. A collaborator with write access replies /worca fix conflicts. Worca merges the base branch, runs the pull request\'s tests on this machine and pushes one merge commit.' });
 
-export const FIX_TESTS_FIELD = Object.freeze({ id: 'fixTestsFile', label: 'Tests file for fixing conflicts (on the base branch)', placeholder: '.worca/pr-review/fix.json',
-  hint: 'Read from the base branch. Empty: nothing is tested, so nothing is pushed. The tests of the pull request run on this machine with an empty home and without keys, but with the rights of the user who runs Worca and with network. For pull requests from people you do not trust, use the GitHub way.' });
+export const FIX_TESTS_FIELD = Object.freeze({ id: 'fixTestsFile', label: 'Tests file for fixing conflicts (on the base branch)', placeholder: '.worca/fix.json',
+  hint: 'Read from the base branch. Empty: nothing is tested, so nothing is pushed. The tests of the pull request run on this machine with an empty home and no key or token in their environment, but with the rights of the user who runs Worca, so they can reach what this user can reach. Use it only for pull requests from people you trust; for others, use the GitHub way.' });
 
 export function reviewOptions(v) {
   if (v.comments !== 'yes') return {};

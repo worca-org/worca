@@ -313,9 +313,10 @@ export function createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNu
   }
 
   async function takeFixCommand({ repo, number, comment, rules, via }) {
-    if (isAzure(repo) || !isFixCommand(comment.body)) return rules;
+    if (!isFixCommand(comment.body)) return rules;
+    if (isAzure(repo)) return [];
     const fixers = rules.filter((x) => x.rule.options?.fixConflicts).sort((a, b) => (a.rule.id < b.rule.id ? -1 : a.rule.id > b.rule.id ? 1 : 0));
-    if (!fixers.length) return rules;
+    if (!fixers.length) return [];
     const known = postedCommentIds(repo, [comment.id]).has(String(comment.id));
     if (!known && !isBotComment(comment) && !String(comment.body || '').includes(AUTOMATION_MARKER)) {
       if (isUneditedComment(comment, { via })) {

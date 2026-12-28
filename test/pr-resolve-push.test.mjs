@@ -2,19 +2,21 @@ import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { writeFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { world, g, GITCONFIG } from './helpers/base-world.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { createRule, getEvent } from '../src/core/automations.mjs';
-import { conflictGit } from '../src/core/pr-conflict.mjs';
-import { fetchRefs, remoteBranchSha, pushCommitTo } from '../src/core/git-sync.mjs';
+import { conflictGit, remoteHead, pushTo } from '../src/core/pr-conflict.mjs';
+import { fetchRefs } from '../src/core/git-sync.mjs';
 import { createPrResolver } from '../src/core/pr-resolve.mjs';
 
 useTempHome(after, 'pr-resolve-push-');
 process.env.WORCA_GH_WRITE_TOKEN = 'dummy-write-token';
+process.env.TMPDIR = tmpDir('resolve-tmp');
 process.env.GIT_CONFIG_GLOBAL = join(tmpDir('resolve-cfg'), 'cfg');
 writeFileSync(process.env.GIT_CONFIG_GLOBAL, GITCONFIG);
 const roots = [];
@@ -47,19 +49,17 @@ function scenario({ verdict = { cycle: 1, summary: GOOD }, status = 'done', cost
     options: { comments: true, fixConflicts: true, ...(option ? { fixTestsFile: FIX_FILE } : {}) }, now: Date.now() });
   const pr = { state: 'open', merged: false, mergeable: false, html_url: `https://github.com/${REPO}/pull/${NUMBER}`, title: 'T',
     head: { sha: headSha, ref: 'feat', repo: { full_name: REPO } }, base: { ref: 'dev', repo: { full_name: REPO } } };
-  const testsRoot = join(w.dir, 'tests-root');
-  const h = { w, origin, rule: { ...rule, projectDir: w.b }, testsRoot, pr, headSha, localFeat, comments: [], started: [], calls: [], pipe: { status, cost }, verdict: [verdict], stopped: [], now: Date.now() };
+  const h = { w, origin, rule: { ...rule, projectDir: w.b }, pr, role: 'write', prCalls: 0, headSha, localFeat, comments: [], started: [], calls: [], pipe: { status, cost }, verdict: [verdict], stopped: [], now: Date.now() };
   h.resolver = createPrResolver({
     hostFor: () => ({
-      getPr: async () => ({ ok: true, pr: h.pr }),
+      getPr: async () => { h.prCalls += 1; return h.getPrFake ? h.getPrFake(h.prCalls) : { ok: true, pr: h.pr }; },
       comment: async (a) => { h.comments.push(a.body); return { ok: true, json: { id: 100 + h.comments.length } }; },
-      permission: async () => ({ ok: true, role: 'write' }),
+      permission: async () => ({ ok: true, role: h.role }),
       review: async () => { h.calls.push('review'); return { ok: true }; },
     }),
     remoteOf: async () => 'origin',
     scopeRule: async (r) => ({ ...r, projectDir: w.b }),
-    testsRoot,
-    git: { fetchRefs, remoteBranchSha: (...a) => (h.rbs ? h.rbs(...a) : remoteBranchSha(...a)), pushCommitTo, run: (a, o) => conflictGit(a, { cwd: o?.cwd, env: o?.env }) },
+    git: { fetchRefs, remoteHead: (...a) => (h.remoteHead ? h.remoteHead(...a) : remoteHead(...a)), pushTo: (...a) => (h.pushTo ? h.pushTo(...a) : pushTo(...a)), run: (a, o) => conflictGit(a, { cwd: o?.cwd, env: o?.env }) },
     startRun: async (body, opts) => { h.started.push({ body, opts }); h.onStart?.(); return { status: 200, body: { runId: 'run-1', pipelineId: 'pipe-1' } }; },
     pipelineOfRun: () => 'pipe-1',
     pipelineStatus: () => h.pipe.status,
@@ -104,7 +104,7 @@ function assertClean(h) {
   assert.equal(g(h.w.b, 'for-each-ref', 'refs/worca-resolve'), '');
   assert.equal(g(h.w.b, 'branch', '--list', 'worca-resolve/*'), '');
   assert.equal(g(h.w.b, 'worktree', 'list').split('\n').length, 1);
-  assert.equal(existsSync(h.testsRoot) ? readdirSync(h.testsRoot).length : 0, 0);
+  assert.deepEqual(readdirSync(tmpdir()).filter((n) => /^worca-fix-(repo|tests|home|tmp)-/.test(n)), []);
 }
 
 test('good case: one merge commit by Worca, a fast-forward, one comment with the files and tests', async () => {
@@ -298,7 +298,7 @@ test('restart during the push: a remote head that holds push_sha plus a later co
 test('a branch that points elsewhere after the push is said in the comment', async () => {
   const h = scenario();
   let n = 0;
-  h.rbs = async (...a) => (++n >= 3 ? { ok: true, sha: 'e'.repeat(40) } : remoteBranchSha(...a));
+  h.remoteHead = async (...a) => (++n >= 3 ? { ok: true, sha: 'e'.repeat(40) } : remoteHead(...a));
   assert.equal((await attempt(h)).status, 'done');
   assert.match(lastComment(h), /The branch now points at `eeeeeee`, not at this merge\./);
 });
@@ -354,4 +354,109 @@ test('a start whose reservation was released meanwhile stops its run and stays f
   assert.equal(r.status, 'failed');
   assert.equal(getEvent(r.eventId).status, 'failed');
   assert.deepEqual(h.stopped, [['pipe-1', 'superseded']]);
+});
+
+test('a planted replace ref and hook in the project change nothing: pushed from a fresh repository', async () => {
+  const h = scenario();
+  const proof = join(h.w.dir, 'hook-ran');
+  await h.command();
+  const id = await h.mergeInRun();
+  const hooks = join(h.w.dir, 'hooks'); mkdirSync(hooks);
+  for (const name of ['reference-transaction', 'pre-push', 'post-checkout']) { writeFileSync(join(hooks, name), `#!/bin/sh\necho ${name} "$@" >> "${proof}"\n`, { mode: 0o755 }); }
+  const good = g(h.w.b, 'rev-parse', `worca-resolve/${id}:f.txt`);
+  const marked = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: h.w.b, input: '<<<<<<< a\nx\n=======\ny\n>>>>>>> b\n', encoding: 'utf8' }).stdout.trim();
+  g(h.w.b, 'replace', good, marked);
+  g(h.w.b, 'config', 'core.hooksPath', hooks);
+  await settled(h);
+  assert.equal(getEvent(id).status, 'done');
+  assert.equal(existsSync(proof), false);
+  assert.equal(g(h.origin, 'show', 'refs/heads/feat:f.txt'), 'feat\ndev');
+});
+
+const flipAt = (h, n, flip) => { h.getPrFake = (calls) => { if (calls === n) flip(); return { ok: true, pr: calls >= n && h.closed ? { ...h.pr, state: 'closed' } : h.pr }; }; };
+
+test('the pull request closed right before the push: nothing is pushed', async () => {
+  const h = scenario();
+  flipAt(h, 3, () => { h.closed = true; });
+  await nothingPushed(h, await attempt(h), 'closed', 'the pull request is not open any more');
+});
+
+test('the option turned off before the push: rule-off', async () => {
+  const h = scenario();
+  flipAt(h, 3, () => getDb().prepare('UPDATE automation_rules SET options = ? WHERE id = ?').run(JSON.stringify({ comments: true, fixConflicts: false, fixTestsFile: FIX_FILE }), h.rule.id));
+  await nothingPushed(h, await attempt(h), 'rule-off', 'the rule or its option');
+});
+
+test('write access lost before the push: not-allowed', async () => {
+  const h = scenario();
+  flipAt(h, 3, () => { h.role = 'read'; });
+  await nothingPushed(h, await attempt(h), 'not-allowed', 'the person who asked has no write access any more');
+});
+
+test('a push that failed without a refusal but landed: done', async () => {
+  const h = scenario();
+  h.pushTo = async (o) => { await pushTo(o); return { ok: false, stderr: 'connection reset' }; };
+  const row = await attempt(h);
+  assert.equal(row.status, 'done');
+  assert.notEqual(remoteFeat(h), h.headSha);
+  assert.doesNotMatch(lastComment(h), /didn't push/);
+});
+
+test('a push that failed and did not land: I didn\'t push anything: the push failed', async () => {
+  const h = scenario();
+  h.pushTo = async () => ({ ok: false, stderr: 'connection reset' });
+  await nothingPushed(h, await attempt(h), 'push-failed', 'the push failed: connection reset');
+});
+
+test('a push that failed and a branch that cannot be read: I can\'t tell, never I didn\'t push anything', async () => {
+  const h = scenario();
+  let n = 0;
+  h.remoteHead = async (o) => (++n >= 3 ? { ok: false, error: 'offline' } : remoteHead(o));
+  h.pushTo = async () => ({ ok: false, stderr: 'connection reset' });
+  const row = await attempt(h);
+  assert.deepEqual([row.status, row.reason], ['failed', 'push-unknown']);
+  assert.match(lastComment(h), /I can't tell whether the merge was pushed: offline\./);
+  assert.doesNotMatch(lastComment(h), /didn't push/);
+});
+
+test('restart during the push: the branch deleted after a merge, refs/pull holds the commit: done', async () => {
+  const h = scenario();
+  g(h.w.a, 'checkout', '-q', 'feat'); g(h.w.a, 'commit', '-q', '--allow-empty', '-m', 'pushed');
+  const sha = g(h.w.a, 'rev-parse', 'HEAD');
+  g(h.w.a, 'push', '-q', 'origin', `${sha}:refs/pull/${NUMBER}/head`, '--force');
+  const id = planted(h, { phase: 'pushing', pushSha: sha });
+  g(h.origin, 'update-ref', '-d', 'refs/heads/feat');
+  await settled(h);
+  assert.equal(getEvent(id).status, 'done');
+  assert.doesNotMatch(lastComment(h), /moved on since/);
+});
+
+test('restart during the push with an unreadable remote: resolving, then after one hour failed with I can\'t tell', async () => {
+  const h = scenario();
+  h.remoteHead = async () => ({ ok: false, error: 'offline' });
+  const id = planted(h, { phase: 'pushing', pushSha: h.headSha });
+  await settled(h);
+  assert.equal(getEvent(id).status, 'resolving');
+  assert.equal(h.comments.length, 0);
+  h.now += 61 * 60_000;
+  await settled(h);
+  assert.deepEqual([getEvent(id).status, getEvent(id).reason], ['failed', 'push-unknown']);
+  assert.match(lastComment(h), /I can't tell whether the merge was pushed/);
+  assert.doesNotMatch(lastComment(h), /didn't push/);
+});
+
+test('the private branch held by a worktree is removed on a later tick', async () => {
+  const h = scenario({ tests: 'exit 3' });
+  const r = await h.command();
+  const id = await h.mergeInRun();
+  const held = join(h.w.dir, 'held');
+  g(h.w.b, 'worktree', 'add', '-q', held, `worca-resolve/${id}`);
+  await settled(h);
+  assert.equal(getEvent(r.eventId).status, 'failed');
+  assert.equal(getEvent(id).phase, 'cleanup');
+  assert.equal(g(h.w.b, 'branch', '--list', `worca-resolve/${id}`) === '', false);
+  g(h.w.b, 'worktree', 'remove', '--force', held);
+  await settled(h);
+  assert.equal(g(h.w.b, 'branch', '--list', `worca-resolve/${id}`), '');
+  assert.equal(getEvent(id).phase, null);
 });
