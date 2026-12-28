@@ -414,10 +414,16 @@ No job holds the pull request's content together with a write token.
 
 ### Events
 
-The trigger is `pull_request_target`, on three events: opened, ready for review, and the trigger label added. A new
+The trigger is `pull_request_target`. By default (`PR_REVIEW_START` not set, or `label`) a review starts:
+
+- when the trigger label is added to a pull request that is not a draft;
+- when a pull request that carries the label becomes ready for review.
+
+Opening a pull request starts nothing, so one opened with the label is reviewed once. With `all`, opening a pull
+request and making it ready for review also start a review, as the label does. Any other value acts as `label`. A new
 push is not reviewed until the label is added again or the pull request is reopened as ready.
 
-A newer triggering event cancels the older review of the same pull request. An unrelated label never does.
+A newer triggering event cancels the older review of the same pull request. An event that starts no review never does.
 
 Pull requests from forks are not reviewed. The `PR review` check ends neutral and says why.
 
@@ -429,9 +435,11 @@ Repository variables (the secret is listed after them):
 | --- | --- | --- |
 | `PR_REVIEW_IMAGE` | none, required | The Worca image, pinned by digest. |
 | `PR_REVIEW_PLUGIN_REF` | none, required | The commit of the plugin, a full SHA. |
-| `PR_REVIEW_PLUGIN_REPO` | `worca-org/worca` | The repository that holds the plugin. |
+| `PR_REVIEW_PLUGIN_REPO` | `worca-org/worca` | The repository that holds the plugin, as `owner/name`. It is used for the script checkouts and for `worca plugin install --repo`. |
 | `PR_REVIEW_WORKFLOW` | `wfp_pr-review_default` | The workflow to run. |
 | `PR_REVIEW_LABEL` | `worca-review` | The trigger label. |
+| `PR_REVIEW_START` | `label` | `label` or `all`: what starts a review (see Events). |
+| `PR_REVIEW_COMMENT_ONLY` | not set | `true` posts a verdict that asks for changes as a comment, and the check ends `Reviewed`. |
 | `PR_REVIEW_COST_LIMIT_USD` | `5` | The most one review may cost. |
 | `PR_REVIEW_EGRESS_ALLOW` | `api.anthropic.com` | The hosts the run may reach. |
 
@@ -439,6 +447,9 @@ Secret: `PR_REVIEW_ANTHROPIC_API_KEY`. Give `PR_REVIEW_ANTHROPIC_API_KEY` a key 
 
 To pin the image, run `docker buildx imagetools inspect ghcr.io/worca-org/worca:VERSION` (VERSION is the release you
 want) and use the digest it prints. Pin the plugin by its full commit SHA.
+
+The plugin must be on the default branch of the plugin repository before the job can install it, because the install
+reads the plugin list there; `PR_REVIEW_PLUGIN_REF` then picks the commit.
 
 In CI the workflow must come from an installed plugin. A project's own workflow is named with `PR_REVIEW_WORKFLOW`
 and shipped in a plugin of its own.
@@ -460,6 +471,7 @@ When the cost limit is reached the run stops and the check ends neutral.
 | Verdict, post exit 2 | failure | The review result did not validate |
 | Verdict, post exit 1 | neutral | Review not posted |
 | Verdict posted, `request_changes` | failure | Changes requested |
+| Verdict posted, `request_changes`, `PR_REVIEW_COMMENT_ONLY` is `true` | success | Reviewed |
 | Verdict posted, otherwise | success | Reviewed |
 
 An outage never fails the check.

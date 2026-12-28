@@ -198,11 +198,14 @@ function postFixture({ outcome, verdict = true } = {}) {
   return dir;
 }
 
-async function runPost({ dir, worca = { status: 0, stdout: '{"event":"COMMENT"}' }, gh = { status: 0, stdout: '' }, fork = 'false', head = SHA, repo = 'o/r' }) {
+async function runPost({ dir, worca = { status: 0, stdout: '{"event":"COMMENT"}' }, gh = { status: 0, stdout: '' }, fork = 'false', head = SHA, repo = 'o/r', commentOnly }) {
   const { main } = await import(POST_SCRIPT);
   const calls = [];
   const spawn = (cmd, args) => {
-    calls.push({ cmd, args });
+    const vi = args.indexOf('--verdict');
+    let posted;
+    if (cmd === 'worca' && vi >= 0) { try { posted = readFileSync(args[vi + 1], 'utf8'); } catch { posted = undefined; } }
+    calls.push({ cmd, args, posted });
     return cmd === 'worca' ? { stderr: '', ...worca } : { stderr: '', ...gh };
   };
   const lines = [];
@@ -210,7 +213,7 @@ async function runPost({ dir, worca = { status: 0, stdout: '{"event":"COMMENT"}'
   process.stdout.write = (s) => { lines.push(String(s)); return true; };
   let code;
   try {
-    code = await main(['--result', dir, '--pr', 'https://github.com/o/r/pull/7', '--head', head, '--repo', repo, '--fork', fork], { spawn });
+    code = await main(['--result', dir, '--pr', 'https://github.com/o/r/pull/7', '--head', head, '--repo', repo, '--fork', fork, ...(commentOnly === undefined ? [] : ['--comment-only', commentOnly])], { spawn });
   } finally { process.stdout.write = orig; }
   const ghCall = calls.find((c) => c.cmd === 'gh');
   const field = (k) => { const i = ghCall?.args.findIndex((a, j) => ghCall.args[j - 1] === '-f' && a.startsWith(`${k}=`)); return i >= 0 ? ghCall.args[i].slice(k.length + 1) : undefined; };
@@ -296,5 +299,65 @@ test('post-check: a bad --head or --repo exits 2 and calls nothing', async () =>
     const r = await runPost({ dir: postFixture({ outcome: VERDICT_OUTCOME }), ...over });
     assert.equal(r.code, 2);
     assert.equal(r.calls.length, 0);
+  }
+});
+
+const RC_VERDICT = '{"summary":"s","issues":[{"severity":"major","title":"T","detail":"D","location":"a.js:1"}],"verdict":"request_changes","score":40}';
+
+test('post-check: comment-only posts a request-changes verdict as a comment and ends Reviewed', async () => {
+  const dir = postFixture({ outcome: VERDICT_OUTCOME, verdict: RC_VERDICT });
+  writeFileSync(join(dir, 'verdict.json'), RC_VERDICT);
+  const r = await runPost({ dir, commentOnly: 'true' });
+  assert.equal(r.code, 0);
+  const call = r.calls.find((c) => c.cmd === 'worca');
+  assert.deepEqual(JSON.parse(call.posted), { ...JSON.parse(RC_VERDICT), verdict: 'comment' });
+  const path = call.args[call.args.indexOf('--verdict') + 1];
+  assert.ok(!path.startsWith(dir));
+  assert.equal(readFileSync(join(dir, 'verdict.json'), 'utf8'), RC_VERDICT);
+  assert.equal(r.conclusion, 'success');
+  assert.equal(r.field('output[title]'), 'Reviewed');
+});
+
+test('post-check: comment-only also catches the other spellings of request changes', async () => {
+  for (const word of ['changes_requested', 'Request_Changes', 'request-changes', 'REQUEST CHANGES']) {
+    const text = RC_VERDICT.replace('"request_changes"', JSON.stringify(word));
+    const dir = postFixture({ outcome: VERDICT_OUTCOME, verdict: text });
+    writeFileSync(join(dir, 'verdict.json'), text);
+    const r = await runPost({ dir, commentOnly: 'true' });
+    const call = r.calls.find((c) => c.cmd === 'worca');
+    assert.equal(JSON.parse(call.posted).verdict, 'comment', word);
+  }
+});
+
+test('post-check: comment-only leaves a comment verdict as it is', async () => {
+  const dir = postFixture({ outcome: VERDICT_OUTCOME, verdict: '{"summary":"s","issues":[],"verdict":"comment"}' });
+  const r = await runPost({ dir, commentOnly: 'true' });
+  const call = r.calls.find((c) => c.cmd === 'worca');
+  assert.equal(call.args[call.args.indexOf('--verdict') + 1], join(dir, 'verdict.json'));
+  assert.equal(r.conclusion, 'success');
+});
+
+test('post-check: comment-only does not hide a result that does not validate', async () => {
+  const dir = postFixture({ outcome: VERDICT_OUTCOME, verdict: 'not json' });
+  const r = await runPost({ dir, commentOnly: 'true', worca: { status: 2, stdout: '' } });
+  const call = r.calls.find((c) => c.cmd === 'worca');
+  assert.equal(call.args[call.args.indexOf('--verdict') + 1], join(dir, 'verdict.json'));
+  assert.equal(r.conclusion, 'failure');
+  assert.equal(r.field('output[title]'), 'The review result did not validate');
+  const dir2 = postFixture({ outcome: VERDICT_OUTCOME, verdict: RC_VERDICT });
+  writeFileSync(join(dir2, 'verdict.json'), RC_VERDICT);
+  const r2 = await runPost({ dir: dir2, commentOnly: 'true', worca: { status: 2, stdout: '' } });
+  assert.equal(r2.conclusion, 'failure');
+});
+
+test('post-check: comment-only is off unless it is exactly true', async () => {
+  for (const commentOnly of [undefined, '', 'yes', 'TRUE']) {
+    const dir = postFixture({ outcome: VERDICT_OUTCOME, verdict: RC_VERDICT });
+    writeFileSync(join(dir, 'verdict.json'), RC_VERDICT);
+    const r = await runPost({ dir, commentOnly, worca: { status: 0, stdout: '{"event":"REQUEST_CHANGES"}' } });
+    const call = r.calls.find((c) => c.cmd === 'worca');
+    assert.equal(call.args[call.args.indexOf('--verdict') + 1], join(dir, 'verdict.json'));
+    assert.equal(r.conclusion, 'failure');
+    assert.equal(r.field('output[title]'), 'Changes requested');
   }
 });
