@@ -414,7 +414,7 @@ in a check named `PR review`. The job is off until the repository sets `PR_REVIE
 No job holds the pull request's content together with a write token.
 
 - **Review**: a read-only token, the model key and the PR checkout. It puts the checked-out head on a local branch (refs only, no file is touched), so the run starts from the head, then runs the review and writes the outcome. The run uses the Confined guardrail set (`--guardrails confined`, [above](#keep-the-agents-reading-inside-the-run)), so the image must be a Worca version that has it; an older image stops with `unknown guardrail set "confined"` and the check reports that the review is not available.
-- **Post**: a write token for pull requests and checks, no model key and no PR checkout. It posts the verdict and sets the check. The token is the project's own app's token when one is set up (see [Post as your own app](#post-as-your-own-app)), and `github.token` otherwise.
+- **Post**: a write token for pull requests and checks, no model key and no PR checkout. It takes the outcome by the ID the Review job reports, posts the verdict and sets the check. The token is the project's own app's token when one is set up (see [Post as your own app](#post-as-your-own-app)), and `github.token` otherwise.
 - **Evidence**: builds and runs the PR's code with no secret and checks it in a headless browser. See [Browser evidence (CI)](#browser-evidence-ci).
 
 ### Events
@@ -504,7 +504,7 @@ By default the review and the `PR review` check are posted as `github-actions`. 
 2. Install it on this repository only.
 3. Save the Client ID or App ID as the repository variable `PR_REVIEW_APP_ID`. Generate a private key, save the whole `.pem` text as the secret `PR_REVIEW_APP_PRIVATE_KEY`, then delete the downloaded file.
 
-The token is made for this repository only, with those two permissions, and only the Post job gets it. Without the two settings, reviews post as `github-actions`, as before.
+The token is made for this repository only, with those two permissions, and in this workflow only the Post job gets it. A repository secret is available to every workflow in the repository, so the app's posts are as trusted as the people who can push a branch. Without the two settings, reviews post as `github-actions`, as before.
 
 When it does not work, the job fails with an error that names the missing setting or says the token could not be made. The neutral check is titled "Review not posted: the reviewer app could not sign in". Fix the setting, then re-run the failed job within 7 days. It posts the finished review without a new review run. The neutral fallback check stays on the commit, and the app's own `PR review` check is added beside it.
 

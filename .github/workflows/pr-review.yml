@@ -98,6 +98,8 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'pull_request_target' && vars.PR_REVIEW_IMAGE != '' && github.event.pull_request.draft == false && ((github.event.action == 'labeled' && github.event.label.name == (vars.PR_REVIEW_LABEL || 'worca-review')) || (github.event.action == 'ready_for_review' && (vars.PR_REVIEW_START == 'all' || contains(github.event.pull_request.labels.*.name, vars.PR_REVIEW_LABEL || 'worca-review'))) || (github.event.action == 'opened' && vars.PR_REVIEW_START == 'all')) && github.event.pull_request.head.repo.full_name == github.repository }}
     permissions:
       contents: read
+    outputs:
+      result-id: ${{ steps.result.outputs.artifact-id }}
     env:
       PR_URL: ${{ github.event.pull_request.html_url }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -219,10 +221,12 @@ jobs:
             '
 
       - name: Upload the result
+        id: result
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pr-review-result
           path: ${{ runner.temp }}/worca/result/
+          overwrite: true
           retention-days: 7
           if-no-files-found: ignore
 
@@ -285,11 +289,14 @@ jobs:
           sparse-checkout: plugins/pr-review
           persist-credentials: false
 
+      # By the ID this run's Review job reported, so no other job's upload can stand in for the result.
+      # Without an ID the action would download every artifact, so the step is skipped.
       - name: Download the result
+        if: needs.review.outputs.result-id != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
-          name: pr-review-result
+          artifact-ids: ${{ needs.review.outputs.result-id }}
           path: ${{ runner.temp }}/result
 
       - name: Make the reviewer app token

@@ -170,6 +170,8 @@ export function evidenceSummary(evidence, { required = false, available = false,
       line = 'Live check: required; browser checks run only in CI, so the interface change is not validated in a browser.'
     } else if (status === 'not-configured') {
       line = `Live check: required, but the project has no \`${criteriaDir}/evidence.json\` on its base branch.`
+    } else if (status === 'not-needed') {
+      line = 'Live check: required, but no browser check ran, so the interface change is not validated in a browser.'
     } else if (status === 'error') {
       line = `Live check: required, but ${REASON_LINES[evidence.reason] ?? 'the browser checks did not run'}.`
     }

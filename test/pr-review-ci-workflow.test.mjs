@@ -332,8 +332,18 @@ test('workflow: a re-run of Post re-reads its settings and finds the result', ()
   assert.equal(post.needs, 'review');
   const dl = stepNamed(post, /^Download the result/);
   const up = review.steps.find((s) => /actions\/upload-artifact/.test(s.uses || '') && s.with.name === 'pr-review-result');
-  assert.equal(dl.with.name, up.with.name);
   assert.ok(!('run-id' in dl.with));
   assert.equal(up.with['retention-days'], 7);
-  for (const s of post.steps) assert.doesNotMatch(JSON.stringify(s), /needs\./);
+  for (const s of post.steps) if (s !== dl) assert.doesNotMatch(JSON.stringify(s), /needs\./);
+});
+
+test('workflow: Post takes the result by the ID the Review job reports, never by name', () => {
+  const up = review.steps.find((s) => /actions\/upload-artifact/.test(s.uses || '') && s.with.name === 'pr-review-result');
+  const dl = stepNamed(post, /^Download the result/);
+  assert.equal(up.id, 'result');
+  assert.equal(up.with.overwrite, true);
+  assert.deepEqual(review.outputs, { 'result-id': '${{ steps.result.outputs.artifact-id }}' });
+  assert.equal(dl.with['artifact-ids'], '${{ needs.review.outputs.result-id }}');
+  assert.equal(dl.if, "needs.review.outputs.result-id != ''", 'without an ID the action would download every artifact');
+  for (const k of ['name', 'pattern']) assert.ok(!(k in dl.with), k);
 });

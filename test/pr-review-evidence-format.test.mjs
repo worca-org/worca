@@ -126,7 +126,9 @@ test('format: the comment line is fixed wording', () => {
     'Live check: required, but the evidence did not validate.',
   )
   assert.equal(evidenceSummary(null, { required: false }).line, '')
-  assert.equal(evidenceSummary(mk({ status: 'not-needed', checks: [] }), opts).line, '')
+  assert.equal(evidenceSummary(mk({ status: 'not-needed', checks: [] }), { required: false }).line, '')
+  const none = 'Live check: required, but no browser check ran, so the interface change is not validated in a browser.'
+  assert.equal(evidenceSummary(mk({ status: 'not-needed', checks: [] }), opts).line, none)
 })
 
 test('format: the reviewer md fences detail and says it is untrusted', () => {
