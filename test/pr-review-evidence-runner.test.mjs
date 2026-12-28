@@ -752,6 +752,28 @@ test('runner: a base setup that rewrites a tracked file makes a failing route no
   assert.equal(h.apps.length, 1);
 });
 
+test('settle: a cut list keeps not-run checks before passed ones, and a cut not-run check makes the note not-run', () => {
+  const kept = settleChecks([...Array.from({ length: 100 }, (_, i) => passCheck(i)), ...Array.from({ length: 30 }, (_, i) => ({ ...passCheck(200 + i), status: 'not-run' }))]);
+  assert.equal(kept.checks.filter((c) => c.status === 'not-run').length, 30);
+  assert.equal(kept.checks.at(-1).status, 'warn');
+  const cut = settleChecks([...Array.from({ length: 100 }, (_, i) => passCheck(i)), ...Array.from({ length: 105 }, (_, i) => ({ ...passCheck(200 + i), status: 'not-run' }))]);
+  const note = cut.checks.at(-1);
+  assert.equal(note.status, 'not-run');
+  assert.ok(note.detail.endsWith('did not run'), note.detail);
+  assert.equal(cut.checks.length, 100);
+});
+
+test('runner: a tracked base file changed during the base run of a route check is not-run, never on the base', async () => {
+  const r = mapRepo({ baseFiles: { [SCRIPT]: 'base script\n', 'README.md': 'readme\n' } });
+  const h = mapHarness({ status: ({ onBase }) => {
+    if (onBase) writeFileSync(join(h.apps[1].cwd, 'README.md'), 'changed\n');
+    return onBase ? 200 : 500;
+  } });
+  const e = readEvidence((await run(r, h)).out);
+  assert.deepEqual([byId(e)['route-1'].status, byId(e)['route-1'].detail], ['not-run', BASE_CHANGED]);
+  assert.ok(!byId(e)['route-1'].detail.includes('base branch'));
+});
+
 test('runner: only not-run checks give error, never passed', () => {
   const nr = { id: 'x', kind: 'functional', name: 'X', status: 'not-run' };
   assert.equal(settleChecks([nr]).status, 'error');

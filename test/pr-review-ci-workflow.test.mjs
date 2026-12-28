@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { budgetCheck, parseHeld } from '../plugins/pr-review/ci/budget.mjs';
 import YAML from 'yaml';
 
 const wf = YAML.parse(readFileSync('.github/workflows/pr-review.yml', 'utf8'));
@@ -361,7 +365,7 @@ function evalJob(job, { action = 'labeled', budgetVar = '', outputs = {}, repo =
   return new Function('github', 'vars', 'contains', 'needs', 'cancelled', `return (${js});`)(c.github, c.vars, (a, b) => a.includes(b), { budget: { outputs } }, () => false);
 }
 
-test('workflow: Budget: no secret, no PR checkout, the pinned plugin checkout, its settings check refuses a value that is not a number', () => {
+test('workflow: Budget: a value of PR_REVIEW_MONTHLY_BUDGET_USD that is not an amount passes the shell step, and the job\'s own count step fails with the setting decision the Post job turns into the check', () => {
   assert.equal(budget.name, 'Budget');
   assert.deepEqual(budget.permissions, { actions: 'read', contents: 'read' });
   assert.doesNotMatch(JSON.stringify(budget), /secrets\./);
@@ -371,13 +375,17 @@ test('workflow: Budget: no secret, no PR checkout, the pinned plugin checkout, i
   assert.match(cos[0].with.ref, /vars\.PR_REVIEW_PLUGIN_REF/);
   assert.equal(cos[0].with['persist-credentials'], false);
   assert.equal(budget.steps[0].name, 'Check the pin and settings');
-  const check = run(budget.steps[0]);
-  const line = check.split('\n').find((l) => /MONTHLY_BUDGET_USD/.test(l) && /grep/.test(l));
-  const pat = new RegExp(line.match(/'(\^[^']+\$)'/)[1]);
-  for (const ok of ['5', '0.5', '100']) assert.ok(pat.test(ok), ok);
-  for (const bad of ['', '-1', '1e3', 'abc', '$5', '5.']) assert.ok(!pat.test(bad), bad);
-  assert.ok(check.includes('::error::PR review: PR_REVIEW_MONTHLY_BUDGET_USD must be a number'));
-  assert.match(check, /exit \$bad/);
+  const env = { ...process.env, PR_REVIEW_PLUGIN_REF: 'a'.repeat(40), PR_REVIEW_COST_LIMIT_USD: '5', PR_REVIEW_MONTHLY_BUDGET_USD: 'abc' };
+  assert.equal(spawnSync('bash', ['-e', '-c', run(budget.steps[0])], { env }).status, 0);
+  assert.equal(spawnSync('bash', ['-e', '-c', run(budget.steps[0])], { env: { ...env, PR_REVIEW_PLUGIN_REF: 'main' } }).status, 1);
+  const out = join(mkdtempSync(join(tmpdir(), 'wf-budget-')), 'out');
+  const r = spawnSync('bash', ['-e', '-c', run(stepNamed(budget, /^Count/))], { cwd: process.cwd(), env: { ...env, GITHUB_OUTPUT: out }, encoding: 'utf8' });
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, '::error::PR review: PR_REVIEW_MONTHLY_BUDGET_USD is not a valid amount. No review was started.\n');
+  const text = readFileSync(out, 'utf8');
+  assert.match(text, /^allowed=false\n/);
+  const check = budgetCheck(parseHeld(/^held=(.*)$/m.exec(text)[1]));
+  assert.deepEqual(check, { title: 'PR_REVIEW_MONTHLY_BUDGET_USD is not a valid amount', summary: 'PR_REVIEW_MONTHLY_BUDGET_USD is not a valid amount. No review was started.' });
   const count = stepNamed(budget, /^Count/);
   assert.equal(count.id, 'budget');
   assert.equal(count.env.GH_TOKEN, '${{ github.token }}');

@@ -1,9 +1,9 @@
 // Usage: --worca-app <dir> --log <file> --exit <n> --out <dir>. Always exits 0.
-import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { outcomeOfRun, pipelineDirOf } from './outcome.mjs';
-import { NOT_FULLY_CHECKED_REASONS } from '../gate/evidence.mjs';
+import { checkedFrom } from '../gate/evidence.mjs';
 
 const MAX_CHECKED_BYTES = 1024 * 1024;
 const UNREAD = { version: 1, notFullyChecked: true, reasons: ['result'] };
@@ -13,21 +13,12 @@ function arg(argv, name) {
   return i >= 0 ? argv[i + 1] : undefined;
 }
 
-export function readChecked(pipelineDir) {
+export function readChecked(pipelineDir, cycle) {
   try {
-    if (!pipelineDir) return UNREAD;
-    const last = readdirSync(pipelineDir)
-      .map((f) => /^pr-issues-cycle(\d+)\.json$/.exec(f))
-      .filter(Boolean)
-      .sort((a, b) => Number(a[1]) - Number(b[1]))
-      .at(-1);
-    if (!last) return UNREAD;
-    const file = join(pipelineDir, last[0]);
+    if (!pipelineDir || !Number.isInteger(cycle) || cycle < 0) return UNREAD;
+    const file = join(pipelineDir, `pr-issues-cycle${cycle}.json`);
     if (statSync(file).size > MAX_CHECKED_BYTES) return UNREAD;
-    const v = JSON.parse(readFileSync(file, 'utf8'));
-    const ok = typeof v?.notFullyChecked === 'boolean' && Array.isArray(v.reasons)
-      && v.reasons.every((r) => NOT_FULLY_CHECKED_REASONS.includes(r)) && new Set(v.reasons).size === v.reasons.length;
-    return ok ? { version: 1, notFullyChecked: v.notFullyChecked, reasons: v.reasons } : UNREAD;
+    return { version: 1, ...checkedFrom(JSON.parse(readFileSync(file, 'utf8'))) };
   } catch { return UNREAD; }
 }
 
@@ -41,7 +32,7 @@ export async function main(argv) {
   let verdicts = [];
   let dirFromLog = null;
   try { dirFromLog = pipelineDirOf(readFileSync(logFile, 'utf8')); } catch {}
-  writeFileSync(join(out, 'checked.json'), JSON.stringify(readChecked(dirFromLog)));
+  let lastCycle;
   try {
     pipelineDir = dirFromLog;
     if (pipelineDir) {
@@ -52,6 +43,7 @@ export async function main(argv) {
       if (!id) throw new Error('the pipeline directory has no run id');
       verdicts = runVerdicts(id);
       const last = [...verdicts].sort((a, b) => (a.cycle ?? 0) - (b.cycle ?? 0)).at(-1);
+      lastCycle = last?.cycle;
       if (last) {
         const v = { summary: last.summary, issues: last.issues };
         if (last.verdict !== undefined) v.verdict = last.verdict;
@@ -64,6 +56,7 @@ export async function main(argv) {
     pipelineDir = null;
     verdicts = [];
   }
+  writeFileSync(join(out, 'checked.json'), JSON.stringify(readChecked(dirFromLog, lastCycle)));
   writeFileSync(join(out, 'outcome.json'), JSON.stringify(outcomeOfRun({ exitCode, pipelineDir, verdicts })));
   return 0;
 }

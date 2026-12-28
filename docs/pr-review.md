@@ -370,7 +370,7 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 | Placeholder | Value |
 |---|---|
 | `{{score}}` | The score, or `–` when no lens applies. |
-| `{{band}}` | The band's name, with "(not fully checked)" when the gate says so: the change needed a browser check and got none, a check did not run, or the diff was cut. |
+| `{{band}}` | The band's name, with "(not fully checked)" when the gate says so: the change needed a browser check and got none, a check did not run, the diff was cut, or the pull request was held. |
 | `{{areas}}` | One line per lens that applies, marked `[ok]`, `[!]` or `[fix]`, with its counts. Required. |
 | `{{counts}}` | The counts over all lenses, for example "1 before we merge, 2 ideas", or "No points". |
 | `{{closing}}` | The band's closing line. |
@@ -491,7 +491,7 @@ and shipped in a plugin of its own.
 
 When the cost limit is reached the run stops and the check ends neutral.
 
-`export-verdict.mjs` also writes `checked.json` (`notFullyChecked` and `reasons` of the last cycle) next to `verdict.json`; when it cannot be read, it says not fully checked with the reason `result`.
+`export-verdict.mjs` also writes `checked.json` (`notFullyChecked` and `reasons` of the last verdict's cycle) next to `verdict.json`; when it cannot be read, it says not fully checked with the reason `result`; so does a pair whose `notFullyChecked` does not match its `reasons`.
 
 The Review job records what the run cost, in an artifact named `pr-review-cost-N` (N is the run attempt), kept 45 days. A cost is recorded only when it is above 0 and the run finished, or stopped at its cost limit with every model step reported; a review the gate skipped records 0; otherwise the cost is not known. With `PR_REVIEW_MONTHLY_BUDGET_USD` set, the Budget job sums the cost artifacts of the workflow runs created this month (UTC). A cost counts only when its artifact is not expired, was created while that attempt's Review job ran (between its start and its end), holds one `cost.json` and reads a number from 0 to 1000; when an attempt has several such artifacts, the largest cost counts. A Review that ran with no valid cost counts at the cost limit and is reported as "cost not known". That includes a review that was cancelled, for example by adding the label again. An attempt whose Review job was not run again (a partial re-run lists it with its first start) counts once. A run still in progress that started before this one also counts at the cost limit, unless its Review job was skipped, the budget held it back, or it comes from a fork; of two runs at once, only the newer one counts the older. The budget is reached when the sum is at least the budget, and a review that starts below it may pass it by one review. The cost limit per review is checked between steps, so a review can end above its own limit by the cost of the steps that were running. If the run list cannot be read (a failed call, more than 10 pages, or more than 1000 runs on one day; a month with more than 1000 runs is listed day by day), no review starts and the check says so. Budget makes about three API calls per counted run, and `GITHUB_TOKEN` allows 1000 calls an hour. When the budget is reached, raise it and add the trigger label again: the review does not restart on its own. "Re-run failed jobs" does not check the budget again; adding the trigger label does.
 
@@ -511,6 +511,7 @@ The Review job records what the run cost, in an artifact named `pr-review-cost-N
 | Verdict posted, `request_changes`, `PR_REVIEW_COMMENT_ONLY` is `true` | success | Reviewed |
 | Verdict posted, otherwise | success | Reviewed |
 | Monthly budget reached | neutral | Monthly review budget reached |
+| Budget setting not a valid amount | neutral | PR_REVIEW_MONTHLY_BUDGET_USD is not a valid amount |
 | Budget list unreadable | neutral | Monthly review budget could not be checked |
 | The reviewer app is set up but cannot sign in (one setting missing, or no token) | neutral | Review not posted: the reviewer app could not sign in |
 
@@ -656,10 +657,10 @@ Exactly one of `page` and `script` is set. At most 40 entries.
 
 | Case | Status | Detail starts with |
 | --- | --- | --- |
-| It failed, then passed when repeated | `warn` | unstable: it failed, then passed when repeated. |
+| It failed, then passed when the repeat passed | `warn` | unstable: it failed, then passed when repeated. |
 | It fails the same way on the base | `warn` | already on the base: it fails the same way on the base branch. |
 | It fails twice on the head and passes on the base | `fail` | new in this pull request: it failed twice on the head and passed on the base branch. |
-| The base could not be compared | `fail` | the head's detail, then "; not compared with the base: " and the reason (the base could not be built, the checks ran out of time, the base gave no result for it, the base did not run it) |
+| The base could not be compared | `fail` | the head's detail, then "; not compared with the base: " and the reason (the base could not be built, the checks ran out of time, the base gave no result for it, the base did not run it, it was not confirmed by a repeat) |
 
 - **Limits.** At most 12 map checks run per pull request, in map order; the rest are `not-run` ("over the limit of 12 map
   checks per pull request"). Each run of one entry gets 180 s, within the job's `checksMs`; an entry that hits its own cap is
@@ -681,9 +682,10 @@ Exactly one of `page` and `script` is set. At most 40 entries.
   A result is `passed` only when a check passed; when nothing passed and nothing failed, it is `error` with the reason
   `no-pass`. A `not-run` check is named in the comment line.
 - **A cut diff.** When the gate cannot fit the whole diff, it takes sensitive files and files with hits first, takes small
-  files before large ones, cuts a large file at a line, even inside one hunk, and records `diffCut` in the scan. A text
-  file that the diff shows as binary (for example through `.gitattributes`) is left out, adds a security question and
-  also counts in `diffCut`. The review then reads as not fully checked.
+  files before large ones, cuts a large file at a line, even inside one hunk, and records `diffCut` in the scan. A file
+  that the diff shows as binary is left out unless its extension is a picture, font, audio, video or PDF; it adds a
+  security question and is listed in `diffCut.binary`. The comment names it in its own sentence. The review then reads as
+  not fully checked.
 - **Scope.** The app and the scripts run as the same user on one machine, so a result is a check of honest changes, not proof against a hostile one.
 
 The map is read from the base branch, like the other criteria, and an invalid map is not used: the gate records a warning
@@ -717,7 +719,7 @@ is not a valid list of checks, adds one failed functional check, "Project checks
 | `checks[]` optional | `route`, `detail` (up to 500 characters), `metrics` (finite numbers), `screenshot` |
 | `screenshots` | up to 20 PNG file names |
 
-The file is at most 256 KiB and holds at most 100 checks. `status` is `failed` exactly when a check failed.
+The file is at most 256 KiB and holds at most 100 checks; a cut list keeps failed and not-run checks first. `status` is `failed` exactly when a check failed.
 
 ### The checks
 

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { NOT_FULLY_CHECKED_REASONS } from '../gate/evidence.mjs';
+import { checkedFrom } from '../gate/evidence.mjs';
 import { readBaseFile, DEFAULTS_DIR } from '../gate/criteria.mjs';
 import { linkIssues } from '../gate/scan-checkout.mjs';
 import { mergeIssues, cleanText } from '../assemble/merge.mjs';
@@ -82,18 +82,20 @@ function verdictWord(policy, issues) {
   return issues.some((i) => asks.includes(i.severity)) ? 'request_changes' : 'comment';
 }
 
-const checkedOf = (scan) => ({
-  notFullyChecked: scan.notFullyChecked === true,
-  reasons: (Array.isArray(scan.reasons) ? scan.reasons : []).filter((r) => NOT_FULLY_CHECKED_REASONS.includes(r)),
-});
+const quoted = (p) => `\`${cleanText(p).replace(/[\u0000-\u001f\u007f`]/g, ' ').slice(0, 80)}\``;
 const diffSentence = (scan, reasons) => {
   const c = scan.diffCut;
   if (!reasons.includes('diff') || !c || !Number.isInteger(c.count) || c.count < 1) return '';
   const list = (x) => (Array.isArray(x) ? x.filter((p) => typeof p === 'string') : []);
-  const shown = [...list(c.cut), ...list(c.left)].slice(0, 5);
-  const names = shown.map((p) => `\`${cleanText(p).replace(/[\u0000-\u001f\u007f`]/g, ' ').slice(0, 80)}\``).join(', ');
-  const more = c.count - shown.length;
-  return `The diff was too large to read in full: ${names}${more > 0 ? `, and ${more} more` : ''} ${shown.length + (more > 0 ? more : 0) === 1 ? 'was' : 'were'} left out or cut.`;
+  const binary = list(c.binary);
+  const shown = [...list(c.cut), ...list(c.left).filter((p) => !binary.includes(p))].slice(0, 5);
+  const total = c.count - binary.length;
+  const more = total - shown.length;
+  const size = total < 1 ? '' : `The diff was too large to read in full: ${shown.map(quoted).join(', ')}${more > 0 ? `, and ${more} more` : ''} ${shown.length + (more > 0 ? more : 0) === 1 ? 'was' : 'were'} left out or cut.`;
+  const bin = binary.slice(0, 5);
+  const moreBin = binary.length - bin.length;
+  const asBinary = bin.length ? `The diff shows these files as binary, so they were not read: ${bin.map(quoted).join(', ')}${moreBin > 0 ? `, and ${moreBin} more` : ''}.` : '';
+  return [size, asBinary].filter(Boolean).join(' ');
 };
 const evidenceLine = (scan) => (typeof scan.evidence?.line === 'string' ? scan.evidence.line.replace(/\s+/g, ' ').trim().slice(0, 600) : '');
 const coverageSentence = (scan) => {
@@ -119,7 +121,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
 
   const { issues, dropped } = mergeIssues(challenge, { minSeverity: held.length ? undefined : params.minSeverity, inRepo: inRepoOf(ctx.cwd, scan.base) });
   const s = scoreReview({ issues, scan, config: config.value, held: held.length > 0 });
-  const checked = checkedOf(scan);
+  const checked = checkedFrom(scan);
   const counts = { critical: 0, major: 0, minor: 0, suggestion: 0 };
   for (const i of issues) counts[i.severity] += 1;
   const rendered = renderComment(template.value, {

@@ -24,9 +24,15 @@ export function stripOwnLabels(detail) {
   return text;
 }
 
-const clip = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 500);
+const plainText = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ');
 
-const notCompared = (check, reason) => ({ ...check, status: 'fail', detail: clip(`${check.detail ?? ''}${NOT_COMPARED}${reason}`) });
+function labelled(prefix, own, suffix = '') {
+  const head = plainText(prefix);
+  const tail = plainText(suffix);
+  return head + plainText(own).slice(0, Math.max(0, 500 - head.length - tail.length)) + tail;
+}
+
+const notCompared = (check, reason) => ({ ...check, status: 'fail', detail: labelled('', check.detail, NOT_COMPARED + reason) });
 
 export function settleRepeat({ first, repeat, base, baseError }) {
   const by = (list) => new Map((list ?? []).map((x) => [x.id, x]));
@@ -36,14 +42,15 @@ export function settleRepeat({ first, repeat, base, baseError }) {
     if (c.status !== 'fail') return c;
     if (repeat === null) return notCompared(c, 'the checks ran out of time');
     const second = again.get(c.id);
-    if (second && second.status !== 'fail') return { ...c, status: 'warn', detail: clip(`${UNSTABLE}${c.detail ?? ''}`) };
-    const shown = second ?? c;
+    if (second?.status === 'pass') return { ...c, status: 'warn', detail: labelled(UNSTABLE, c.detail) };
+    if (second?.status !== 'fail') return notCompared(c, 'it was not confirmed by a repeat');
+    const shown = second;
     if (baseError) return notCompared(shown, baseError);
     if (!base) return notCompared(shown, 'the base gave no result for it');
     const b = onBase.get(c.id);
     if (!b) return notCompared(shown, 'the base gave no result for it');
-    if (b.status === 'fail') return { ...shown, status: 'warn', detail: clip(`${ON_BASE}${shown.detail ?? ''}`) };
+    if (b.status === 'fail') return { ...shown, status: 'warn', detail: labelled(ON_BASE, shown.detail) };
     if (b.status === 'not-run') return notCompared(shown, 'the base did not run it');
-    return { ...shown, detail: clip(`${NEW_IN_PR}${shown.detail ?? ''}`) };
+    return { ...shown, detail: labelled(NEW_IN_PR, shown.detail) };
   }).map((c) => (c.detail === undefined ? (delete c.detail, c) : c));
 }

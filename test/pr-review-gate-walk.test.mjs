@@ -205,6 +205,8 @@ test('walk: a link out of the checkout that the pull request adds starts no revi
   assert.deepEqual(ranNodes(r.state).filter((n) => AGENTS.includes(n)), [], 'no reviewer and no challenge ran');
   assert.equal(ranNodes(r.state).filter((n) => n === 'n_asm').length, 1);
   assert.equal(basename(r.state.result.path), 'pr-review-cycle1.md');
+  const issuesFile = JSON.parse(readFileSync(join(dirname(r.state.result.path), 'pr-issues-cycle1.json'), 'utf8'));
+  assert.deepEqual([issuesFile.notFullyChecked, issuesFile.reasons.includes('held')], [true, true]);
   const rows = posted(r);
   assert.equal(rows.length, 1);
   assert.deepEqual([rows[0].kind, rows[0].verdict], ['impl', 'request_changes']);

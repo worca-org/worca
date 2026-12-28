@@ -96,12 +96,13 @@ export function settleChecks(all) {
   const status = statusOfChecks(checks);
   if (checks.length <= MAX_CHECKS) return { checks, status, cut: 0 };
   const room = MAX_CHECKS - 1;
-  const failing = checks.filter((c) => c.status === 'fail').slice(0, room);
-  const keep = new Set([...failing, ...checks.filter((c) => c.status !== 'fail').slice(0, room - failing.length)]);
+  const rank = (c) => (c.status === 'fail' ? 0 : c.status === 'not-run' ? 1 : 2);
+  const keep = new Set(checks.map((c, i) => ({ c, i })).sort((x, y) => rank(x.c) - rank(y.c) || x.i - y.i).slice(0, room).map((x) => x.c));
   const dropped = checks.filter((c) => !keep.has(c));
   const failed = dropped.filter((c) => c.status === 'fail').length;
-  const note = { id: 'checks-cut', kind: 'functional', name: 'Checks not shown', status: failed ? 'fail' : 'warn',
-    detail: `${dropped.length} more checks ran and are not shown; ${failed || 'none'} of them failed` };
+  const notRun = dropped.filter((c) => c.status === 'not-run').length;
+  const note = { id: 'checks-cut', kind: 'functional', name: 'Checks not shown', status: failed ? 'fail' : notRun ? 'not-run' : 'warn',
+    detail: `${dropped.length} more checks ran and are not shown; ${failed || 'none'} of them failed${notRun ? `; ${notRun} of them did not run` : ''}` };
   return { checks: [...checks.filter((c) => keep.has(c)), note], status, cut: dropped.length };
 }
 

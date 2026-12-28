@@ -45,9 +45,6 @@ jobs:
           if ! printf '%s' "$PR_REVIEW_PLUGIN_REF" | grep -Eq '^[0-9a-f]{40}$'; then
             echo "PR review: PR_REVIEW_PLUGIN_REF must be a full commit SHA"; bad=1
           fi
-          if ! printf '%s' "$PR_REVIEW_MONTHLY_BUDGET_USD" | grep -Eq '^[0-9]+(\.[0-9]+)?$'; then
-            echo "::error::PR review: PR_REVIEW_MONTHLY_BUDGET_USD must be a number"; bad=1
-          fi
           if ! printf '%s' "$PR_REVIEW_COST_LIMIT_USD" | grep -Eq '^[0-9]+(\.[0-9]+)?$'; then
             echo "::error::PR review: PR_REVIEW_COST_LIMIT_USD must be a number"; bad=1
           fi

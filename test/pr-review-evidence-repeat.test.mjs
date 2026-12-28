@@ -62,9 +62,17 @@ test('settleRepeat: base gave no result: fail, not compared', () => {
   assert.match(r[0].detail, /not compared with the base: the base gave no result for it$/);
 });
 
-test('settleRepeat: an id absent from the repeat counts as failing again', () => {
+test('settleRepeat: an id absent from the repeat stays fail, not confirmed by a repeat, and is never compared with the base', () => {
   const r = settleRepeat({ first: [c('b', 'fail', 'x')], repeat: [], base: [c('b', 'pass')], baseError: null });
-  assert.equal(r[0].status, 'fail');
+  assert.deepEqual([r[0].status, r[0].detail], ['fail', `x${NOT_COMPARED}it was not confirmed by a repeat`]);
+  assert.ok(!r[0].detail.includes(NEW_IN_PR));
+});
+
+test('settleRepeat: a repeat that did not run is not unstable', () => {
+  for (const status of ['not-run', 'warn']) {
+    const r = settleRepeat({ first: [c('b', 'fail', 'x')], repeat: [c('b', status)], ...noBase });
+    assert.deepEqual([r[0].status, r[0].detail], ['fail', `x${NOT_COMPARED}it was not confirmed by a repeat`], status);
+  }
 });
 
 test('settleRepeat: repeat cut by time', () => {
@@ -83,6 +91,16 @@ test('settleRepeat: details stay within 500 characters, no control characters', 
     const r = settleRepeat(args)[0];
     assert.equal(checkError(r, 0), null);
     assert.ok(r.detail.length <= 500);
+  }
+  const whole = [
+    [{ first: [c('b', 'fail', long)], repeat: [c('b', 'pass')], ...noBase }, (d) => d.startsWith(UNSTABLE)],
+    [{ first: [c('b', 'fail')], repeat: [c('b', 'fail', long)], base: [c('b', 'fail')], baseError: null }, (d) => d.startsWith(ON_BASE)],
+    [{ first: [c('b', 'fail')], repeat: [c('b', 'fail', long)], base: [c('b', 'pass')], baseError: null }, (d) => d.startsWith(NEW_IN_PR)],
+    [{ first: [c('b', 'fail', long)], repeat: [c('b', 'fail', long)], base: [c('o', 'pass')], baseError: null }, (d) => d.endsWith(`${NOT_COMPARED}the base gave no result for it`)],
+  ];
+  for (const [args, ok] of whole) {
+    const d = settleRepeat(args)[0].detail;
+    assert.ok(ok(d) && d.length <= 500, d);
   }
 });
 

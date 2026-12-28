@@ -428,7 +428,7 @@ function setup({ challenge = { summary: 'one', issues: [issue({ location: 'src/f
   const put = (name, text) => { writeFileSync(join(pipelineDir, name), text); return { path: join(pipelineDir, name) }; };
   if (challenge) put('pr-challenge-cycle1.json', JSON.stringify(challenge));
   put('pr-security-review-cycle1.json', JSON.stringify({ summary: 'r', issues: [issue({ title: 'Reviewer only', location: 'src/feature.mjs:1' })] }));
-  const scan = { version: 1, base: 'pr-base', head: git(cwd, 'rev-parse', 'HEAD'), reviewers: ALL, liveCheck: { required: false, why: 'only code changed', paths: [] } };
+  const scan = { version: 1, base: 'pr-base', head: git(cwd, 'rev-parse', 'HEAD'), reviewers: ALL, liveCheck: { required: false, why: 'only code changed', paths: [] }, notFullyChecked: false, reasons: [] };
   const logs = [];
   const env = {
     inputs: { challenged: put('pr-challenged-cycle1.md', '# Kept\n'), diff: put('pr-diff-cycle1.md', 'x'), scan: put('pr-scan-cycle1.json', JSON.stringify(scan)) },
@@ -660,19 +660,25 @@ const withScan = (extra) => {
 };
 
 test('assemble: notFullyChecked and reasons come from the scan only, into the issues output and the verdict data', async () => {
-  const t = withScan({ notFullyChecked: true, reasons: ['evidence', 'diff', 'made-up'] });
+  const t = withScan({ notFullyChecked: true, reasons: ['evidence', 'diff'] });
   const r = await assemble(t.env);
   assert.deepEqual([r.verdict.notFullyChecked, r.verdict.reasons], [true, ['evidence', 'diff']]);
   assert.deepEqual([t.read().issues.notFullyChecked, t.read().issues.reasons], [true, ['evidence', 'diff']]);
   assert.match(r.verdict.summary, /\(not fully checked\)\*\*/);
-  const quiet = withScan({ liveCheck: { required: true, why: 'x', paths: [] }, evidence: { status: 'missing', line: '' }, notFullyChecked: false });
+  const quiet = withScan({ liveCheck: { required: true, why: 'x', paths: [] }, evidence: { status: 'missing', line: '' }, notFullyChecked: false, reasons: [] });
   const q = await assemble(quiet.env);
   assert.deepEqual([q.verdict.notFullyChecked, q.verdict.reasons], [false, []]);
   assert.doesNotMatch(q.verdict.summary, /not fully checked/);
   const none = await assemble(setup().env);
   assert.deepEqual([none.verdict.notFullyChecked, none.verdict.reasons], [false, []]);
-  const bad = await assemble(withScan({ notFullyChecked: 'yes', reasons: 'diff' }).env);
-  assert.deepEqual([bad.verdict.notFullyChecked, bad.verdict.reasons], [false, []]);
+  for (const bad of [{ notFullyChecked: true, reasons: ['evidence', 'diff', 'made-up'] }, { notFullyChecked: 'yes', reasons: ['diff'] }]) {
+    const r2 = await assemble(withScan(bad).env);
+    assert.deepEqual([r2.verdict.notFullyChecked, r2.verdict.reasons], [true, ['result']], JSON.stringify(bad));
+  }
+  const gone = setup();
+  const { notFullyChecked, reasons, ...rest } = gone.scan;
+  writeFileSync(gone.env.inputs.scan.path, JSON.stringify(rest));
+  assert.deepEqual((await assemble(gone.env)).verdict.reasons, ['result']);
 });
 
 test('assemble: a cut diff names five files and the number of the rest', async () => {
@@ -689,10 +695,29 @@ test('assemble: a file name with line breaks stays on one line in the cut-diff s
   assert.doesNotMatch(line, /\n/);
 });
 
-test('assemble: unknown reason words are dropped', async () => {
-  const r = await assemble(withScan({ notFullyChecked: true, reasons: ['diff', 'nope', 7] }).env);
-  assert.deepEqual(r.verdict.reasons, ['diff']);
-  assert.doesNotMatch(r.verdict.summary, /too large to read/);
+test('assemble: a scan whose notFullyChecked does not match a valid reasons list gives result', async () => {
+  for (const bad of [{ notFullyChecked: true, reasons: ['diff', 'nope', 7] }, { notFullyChecked: true, reasons: ['diff', 'diff'] },
+    { notFullyChecked: false, reasons: ['diff'] }, { notFullyChecked: true, reasons: [] }]) {
+    const r = await assemble(withScan(bad).env);
+    assert.deepEqual([r.verdict.notFullyChecked, r.verdict.reasons], [true, ['result']], JSON.stringify(bad));
+    assert.doesNotMatch(r.verdict.summary, /too large to read/);
+  }
+});
+
+test('assemble: files left out for size and files shown as binary are two sentences', async () => {
+  const diffCut = { count: 3, left: ['a.mjs', 'b.bin'], cut: ['c.mjs'], binary: ['b.bin'] };
+  const { summary } = (await assemble(withScan({ notFullyChecked: true, reasons: ['diff'], diffCut }).env)).verdict;
+  assert.ok(summary.includes('The diff was too large to read in full: `c.mjs`, `a.mjs` were left out or cut. The diff shows these files as binary, so they were not read: `b.bin`.'), summary);
+  const only = (await assemble(withScan({ notFullyChecked: true, reasons: ['diff'], diffCut: { count: 1, left: ['b.bin'], cut: [], binary: ['b.bin'] } }).env)).verdict.summary;
+  assert.doesNotMatch(only, /too large to read/);
+  assert.match(only, /The diff shows these files as binary, so they were not read: `b\.bin`\./);
+});
+
+test('assemble: a held scan carries the reason held into the issues output', async () => {
+  const t = withScan({ notFullyChecked: true, reasons: ['held'] });
+  const r = await assemble(t.env);
+  assert.deepEqual([r.verdict.notFullyChecked, r.verdict.reasons], [true, ['held']]);
+  assert.deepEqual([t.read().issues.notFullyChecked, t.read().issues.reasons], [true, ['held']]);
 });
 
 test("assemble: no person's name, approval wording or home path in plugins/pr-review/assemble, the two default files or the script", () => {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { numberDiff, parseUnifiedDiff, parseNameStatus } from '../plugins/pr-review/gate/diff.mjs';
 import { globToRegExp, matchesAny } from '../plugins/pr-review/gate/glob.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
-import gate, { resolveBase, boundDiff, isText, textShownAsBinary } from '../plugins/pr-review/scripts/pr-review-gate.mjs';
+import gate, { resolveBase, boundDiff, shownAsBinary } from '../plugins/pr-review/scripts/pr-review-gate.mjs';
 import hold from '../plugins/pr-review/scripts/pr-review-hold.mjs';
 import { linkIssues } from '../plugins/pr-review/gate/scan-checkout.mjs';
 
@@ -482,43 +482,61 @@ test('boundDiff: tier order: risky small, other small, risky big, other big', ()
   assert.ok(!both.text.includes(section('x.mjs', 6)));
 });
 
-test('isText: a zero byte inside the first 8000 bytes makes it binary', () => {
-  assert.equal(isText(Buffer.concat([Buffer.alloc(8000, 1), Buffer.from([0])])), true);
-  assert.equal(isText(Buffer.concat([Buffer.alloc(7999, 1), Buffer.from([0])])), false);
-});
-
-test('textShownAsBinary: reads HEAD, or the base for a deleted file; unreadable counts as text', () => {
+test('shownAsBinary: only a picture, font, audio, video or PDF name is exempt, by its old and new name', () => {
   const bin = (p, extra = '') => `diff --git a/${p} b/${p}\n${extra}Binary files a/${p} and b/${p} differ\n`;
-  const u3 = bin('t.mjs') + bin('d.mjs', 'deleted file mode 100644\n') + bin('r.png') + bin('n.mjs');
-  const asked = [];
-  const blobs = { 'HEAD:t.mjs': Buffer.from('text'), 'main:d.mjs': Buffer.from('text'), 'HEAD:r.png': Buffer.from([1, 0, 2]) };
-  const found = textShownAsBinary(u3, ['t.mjs', 'd.mjs', 'r.png', 'n.mjs'], (spec) => { asked.push(spec); return blobs[spec] ?? null; }, 'main');
-  assert.deepEqual(found, ['t.mjs', 'd.mjs', 'n.mjs']);
-  assert.deepEqual(asked, ['HEAD:t.mjs', 'main:d.mjs', 'HEAD:r.png', 'HEAD:n.mjs']);
+  const u3 = bin('t.mjs') + bin('d.mjs', 'deleted file mode 100644\n') + bin('r.png') + bin('n.bin') + bin('f.PDF') + bin('old.png', 'deleted file mode 100644\n') + bin('y.mjs');
+  const found = shownAsBinary(u3, ['t.mjs', 'd.mjs', 'r.png', 'n.bin', 'f.PDF', 'old.png', 'y.mjs'], [{ from: 'x.png', to: 'y.mjs' }]);
+  assert.deepEqual(found, ['t.mjs', 'd.mjs', 'n.bin', 'y.mjs']);
+  assert.deepEqual(shownAsBinary(bin('y.png'), ['y.png'], [{ from: 'x.png', to: 'y.png' }]), []);
 });
 
 test('gate: a text file shown as binary is left out, not fully checked, and asked about', async () => {
   const dir = gitDir('prgate-binary');
   commit(dir, { 'README.md': '# hi\n', '.gitattributes': '*.mjs binary\n', 'src/a.mjs': 'export const a = 1;\n' }, 'first');
   git(dir, 'branch', 'pr-base');
-  commit(dir, { 'src/a.mjs': 'export const a = 2;\n', 'logo.bin': 'x\0y' }, 'change');
+  commit(dir, { 'src/a.mjs': 'export const a = 2;\n', 'logo.png': 'x\0y' }, 'change');
   const { env, out } = envelope(dir);
   await gate(env);
   const scan = JSON.parse(readFileSync(join(out, 'scan.json'), 'utf8'));
   assert.ok(scan.diffCut.left.includes('src/a.mjs'));
+  assert.deepEqual(scan.diffCut.binary, ['src/a.mjs']);
   assert.deepEqual([scan.notFullyChecked, scan.reasons.includes('diff')], [true, true]);
   const q = scan.questions.find((x) => x.id === 'binary-text');
   assert.deepEqual([q.lens, q.paths], ['security', ['src/a.mjs']]);
-  assert.match(readFileSync(join(out, 'diff.md'), 'utf8'), /Shown as binary but text, read them in the checkout: "src\/a\.mjs"\./);
+  const md = readFileSync(join(out, 'diff.md'), 'utf8');
+  assert.match(md, /Shown as binary, read them in the checkout: "src\/a\.mjs"\./);
+  assert.doesNotMatch(md, /The diff is cut to/);
 });
 
-test('gate: a real binary file is not listed', async () => {
+test('gate: a binary file holding NUL bytes is listed as left out and asked about', async () => {
   const dir = repoWith({ 'logo.bin': 'x\0y\0' });
+  const { env, out } = envelope(dir);
+  await gate(env);
+  const scan = JSON.parse(readFileSync(join(out, 'scan.json'), 'utf8'));
+  assert.deepEqual([scan.diffCut.count, scan.diffCut.left, scan.diffCut.binary], [1, ['logo.bin'], ['logo.bin']]);
+  assert.deepEqual([scan.notFullyChecked, scan.reasons.includes('diff')], [true, true]);
+  assert.deepEqual(scan.questions.find((x) => x.id === 'binary-text').paths, ['logo.bin']);
+});
+
+test('gate: a picture shown as binary is not listed', async () => {
+  const dir = repoWith({ 'logo.png': 'x\0y\0' });
   const { env, out } = envelope(dir);
   await gate(env);
   const scan = JSON.parse(readFileSync(join(out, 'scan.json'), 'utf8'));
   assert.equal(scan.diffCut, undefined);
   assert.equal(scan.questions.some((x) => x.id === 'binary-text'), false);
+});
+
+test('gate: a deleted binary file is listed by its old version', async () => {
+  const dir = gitDir('prgate-binary-del');
+  commit(dir, { 'README.md': '# hi\n', 'old.bin': 'x\0y\0', 'gone.png': 'x\0y\0' }, 'first');
+  git(dir, 'branch', 'pr-base');
+  git(dir, 'rm', '-q', 'old.bin', 'gone.png');
+  commit(dir, { 'src/a.mjs': 'export const a = 1;\n' }, 'change');
+  const { env, out } = envelope(dir);
+  await gate(env);
+  const scan = JSON.parse(readFileSync(join(out, 'scan.json'), 'utf8'));
+  assert.deepEqual(scan.diffCut.binary, ['old.bin']);
 });
 
 test('gate: one huge new file leaves the small files in the diff and shows in part', async () => {
@@ -575,6 +593,8 @@ test('notFullyCheckedOf: evidence when required and not passed or failed, or whe
   assert.deepEqual(notFullyCheckedOf({ liveRequired: true, summary: ok }).reasons, []);
   assert.deepEqual(notFullyCheckedOf({ liveRequired: false, summary: { status: 'passed', counts: { notRun: 1 } } }).reasons, ['evidence']);
   assert.deepEqual(notFullyCheckedOf({ liveRequired: true, summary: { status: 'error', counts: {} }, diffCut: { count: 2 } }), { notFullyChecked: true, reasons: ['evidence', 'diff'] });
+  assert.deepEqual(notFullyCheckedOf({ liveRequired: false, summary: ok, held: true }), { notFullyChecked: true, reasons: ['held'] });
+  assert.deepEqual(notFullyCheckedOf({ liveRequired: true, summary: { status: 'error', counts: {} }, diffCut: { count: 2 }, held: true }).reasons, ['evidence', 'diff', 'held']);
 });
 
 test('gate: scan.json carries notFullyChecked and reasons', async () => {
@@ -926,6 +946,8 @@ test('gate: a pull request that adds a link out of the checkout is not skipped: 
   for (const [rel, target] of [['linkdir', outside], ['deep/up', '../../elsewhere'], ['abs.txt', '/etc/hosts'], ['dangling', '../nowhere/x']]) {
     const { r, scan, skip, logs } = await gated(linkRepo({}, { [rel]: target }));
     assert.equal(scan.skip, null, rel);
+    assert.equal(scan.notFullyChecked, true);
+    assert.ok(scan.reasons.includes('held'));
     assert.deepEqual(scan.linksOut, [{ path: rel, target, fromPr: true }]);
     assert.deepEqual(r.verdict.issues, [], 'clean: the hold step, not a skip, answers it');
     assert.match(r.summary, /held: 1 link out of the checkout/);
@@ -1102,11 +1124,19 @@ test('numberDiff: a file after a cut hunk is numbered from its own header', () =
   assert.match(lines.find((l) => l.endsWith('+n')), /^ {4}11 \+n$/);
 });
 
-test('boundDiff and textShownAsBinary: a CR inside a line never splits or glues sections', () => {
+test('boundDiff and shownAsBinary: a CR inside a line never splits or glues sections', () => {
   const crlf = 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -0,0 +1,3 @@\n+l1\r\n+l2\r\n+l3\r\n';
   const next = 'diff --git a/y.js b/y.js\n--- a/y.js\n+++ b/y.js\n@@ -1 +1 @@\n-a\n+b\n';
   const cut = boundDiff(crlf + next, Buffer.byteLength(crlf) - 4 + 10, ['a.js', 'y.js']);
   assert.ok(!/[^\n]diff --git/.test(cut.text));
   const u3 = 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -0,0 +1 @@\n+x\rdiff --git a/q b/q\ndiff --git a/v.mjs b/v.mjs\nBinary files a/v.mjs and b/v.mjs differ\n';
-  assert.deepEqual(textShownAsBinary(u3, ['a.js', 'v.mjs'], () => Buffer.from('text')), ['v.mjs']);
+  assert.deepEqual(shownAsBinary(u3, ['a.js', 'v.mjs']), ['v.mjs']);
+});
+
+test('boundDiff: a diff exactly at the limit is whole; one byte less is not', () => {
+  const d = 'diff --git a/a.js b/a.js\n--- a/a.js\n+++ b/a.js\n@@ -0,0 +1,2 @@\n+l1\n+l2\n';
+  const n = Buffer.byteLength(d);
+  assert.deepEqual(boundDiff(d, n, ['a.js']), { text: d, left: [], cut: [] });
+  const less = boundDiff(d, n - 1, ['a.js']);
+  assert.ok(less.left.length + less.cut.length > 0);
 });

@@ -177,6 +177,7 @@ test('docs: the monthly review budget is in Settings, Cost and How the run ends'
   assert.ok(page.includes('| `PR_REVIEW_MONTHLY_BUDGET_USD` | not set |'));
   assert.ok(page.includes('`pr-review-cost-N`') && page.includes('cost not known'));
   assert.ok(page.includes('| Monthly budget reached | neutral | Monthly review budget reached |'));
+  assert.ok(page.includes('| Budget setting not a valid amount | neutral |'));
   assert.ok(page.includes('| Budget list unreadable | neutral | Monthly review budget could not be checked |'));
   assert.ok(read('docs/git-automations.md').includes('**Monthly review budget:**'));
 });

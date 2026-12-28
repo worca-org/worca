@@ -9,6 +9,7 @@ import { registryPortsFn } from '../src/core/graph/registry-ports.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { loadScriptRegistry } from '../src/core/script-registry.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { NOT_COMPARED } from '../plugins/pr-review/ci/evidence/repeat.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PLUGIN = resolve(ROOT, 'plugins', 'pr-review');
@@ -150,6 +151,7 @@ test('agents: core, design and challenge read the browser results as data; secur
 test('agents: the challenge says which checks are not evidence and keeps the others as leads; the tests reviewer has no rule about the wording', () => {
   const chal = brief('prReviewChallenge');
   for (const s of ['already on the base', 'unstable', 'not compared with the base', "project's own command", 'non-functional', 'performance']) assert.ok(chal.includes(s), s);
+  assert.ok(chal.includes(NOT_COMPARED.trimEnd()));
   assert.ok(!chal.includes('new in this pull request'));
   assert.ok(!brief('prReviewTests').includes('new in this pull request'));
 });

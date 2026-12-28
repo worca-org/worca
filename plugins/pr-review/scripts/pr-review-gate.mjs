@@ -59,15 +59,20 @@ function readTask(inputs) {
   try { return readFileSync(p, 'utf8'); } catch { return ''; }
 }
 
-export const isText = (buf) => !buf.subarray(0, 8000).includes(0);
+const MEDIA = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'tif', 'tiff', 'avif', 'heic', 'heif',
+  'woff', 'woff2', 'ttf', 'otf', 'eot', 'mp3', 'wav', 'ogg', 'oga', 'flac', 'm4a', 'aac', 'opus',
+  'mp4', 'm4v', 'webm', 'mov', 'avi', 'mkv', 'mpeg', 'mpg', 'pdf']);
 
-export function textShownAsBinary(u3, sections, readBlob, base = 'BASE') {
+const isMedia = (path) => MEDIA.has(String(path).split('/').pop().split('.').slice(1).pop()?.toLowerCase());
+
+export function shownAsBinary(u3, sections, renames = []) {
+  const oldOf = new Map(renames.map((r) => [r.to, r.from]));
   const found = [];
   u3.split(/(?<=\n)(?=diff --git )/).filter(Boolean).forEach((part, i) => {
     const path = sections[i];
     if (path === undefined || !/(?:^|\n)Binary files [^\n]* differ(?:\n|$)/.test(part) || found.length >= 200) return;
-    const blob = readBlob(`${/\ndeleted file mode/.test(part) ? base : 'HEAD'}:${path}`);
-    if (!blob || isText(blob)) found.push(path);
+    if (isMedia(path) && (!oldOf.has(path) || isMedia(oldOf.get(path)))) return;
+    found.push(path);
   });
   return found;
 }
@@ -174,23 +179,20 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const risky = new Set([...scan.sensitive.map((x) => x.path), ...scan.hits.map((x) => x.path)]);
   const bounded = boundDiff(u3, maxBytes, sections, { risky, renames });
   const { text, cut } = bounded;
-  const readBlob = (spec) => {
-    const r = spawnSync('git', ['cat-file', 'blob', spec], { cwd: ctx.cwd, maxBuffer: 256 * 1024 * 1024 });
-    return r.status === 0 ? r.stdout : null;
-  };
-  const binary = textShownAsBinary(u3, sections, readBlob, base);
-  const left = [...new Set([...bounded.left, ...binary])];
+  const binary = shownAsBinary(u3, sections, renames);
+  const sizeLeft = bounded.left.filter((p) => !binary.includes(p));
+  const left = [...new Set([...sizeLeft, ...binary])];
   const count = left.length + cut.length;
-  if (count > 0) scan.diffCut = { count, left: left.slice(0, 200), cut: cut.slice(0, 200) };
+  if (count > 0) scan.diffCut = { count, left: left.slice(0, 200), cut: cut.slice(0, 200), binary: binary.slice(0, 200) };
   if (binary.length) {
-    scan.questions.push({ id: 'binary-text', lens: 'security', text: 'The diff shows these files as binary, but they are text (for example through .gitattributes), so their change is not in the diff. Read them in the checkout and say whether they hide a change.', paths: binary });
+    scan.questions.push({ id: 'binary-text', lens: 'security', text: 'The diff shows these files as binary, so their change is not in the diff. Read them in the checkout and say whether they hide a change.', paths: binary });
   }
   const names = (list) => list.map(plain).join(', ');
   const note = [
-    bounded.left.length + cut.length ? `The diff is cut to ${maxBytes} bytes.` : '',
-    bounded.left.length ? `Left out, read them in the checkout: ${names(bounded.left)}.` : '',
+    sizeLeft.length + cut.length ? `The diff is cut to ${maxBytes} bytes.` : '',
+    sizeLeft.length ? `Left out, read them in the checkout: ${names(sizeLeft)}.` : '',
     cut.length ? `Cut at a line: ${names(cut)}.` : '',
-    binary.length ? `Shown as binary but text, read them in the checkout: ${names(binary)}.` : '',
+    binary.length ? `Shown as binary, read them in the checkout: ${names(binary)}.` : '',
   ].filter(Boolean).join(' ');
   const numbered = numberDiff(text.replace(/\n$/, ''));
   const fence = '`'.repeat(Math.max(3, ...(`${numbered}\n${note}`.match(/`+/g) || []).map((r) => r.length + 1)));
@@ -206,7 +208,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     dir: evidenceDir, head, required: scan.liveCheck.required, criteriaDir: params.criteriaDir, log,
   });
   writeEvidence(outputs, evidence, ev);
-  const checked = notFullyCheckedOf({ liveRequired: scan.liveCheck.required, summary: ev, diffCut: scan.diffCut });
+  const checked = notFullyCheckedOf({ liveRequired: scan.liveCheck.required, summary: ev, diffCut: scan.diffCut, held: held > 0 });
   const evidenceScan = { status: ev.status, line: ev.line, failed: ev.failed, counts: ev.counts };
   writeFileSync(outputs.scan.path, `${JSON.stringify({ version: 1, base, head, criteria: { sources, warnings }, ...scan, evidence: evidenceScan, ...checked }, null, 2)}\n`, 'utf8');
 

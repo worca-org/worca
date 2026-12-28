@@ -20,10 +20,14 @@ export class BudgetReadError extends Error {
   }
 }
 
+const HELD_SETTINGS = ['PR_REVIEW_MONTHLY_BUDGET_USD', 'PR_REVIEW_COST_LIMIT_USD'];
+
 export function parseUsd(text, name) {
   const raw = String(text ?? '');
   const n = Number(raw);
-  if (!/^[0-9]+(\.[0-9]+)?$/.test(raw) || !Number.isFinite(n)) throw new Error(`PR review: ${name} is not a valid amount. No review was started.`);
+  if (!/^[0-9]+(\.[0-9]+)?$/.test(raw) || !Number.isFinite(n)) {
+    throw Object.assign(new Error(`PR review: ${name} is not a valid amount. No review was started.`), { setting: name });
+  }
   return n;
 }
 
@@ -224,6 +228,9 @@ export function budgetCheck(held) {
   if (held.kind === 'unreadable') {
     return { title: 'Monthly review budget could not be checked', summary: `This month's review runs could not be read (${held.message}). No review was started.` };
   }
+  if (held.kind === 'setting') {
+    return { title: `${held.name} is not a valid amount`, summary: `${held.name} is not a valid amount. No review was started.` };
+  }
   const parts = [`This month's reviews cost ${usd(held.spentUsd)} of the ${usd(held.limitUsd)} monthly budget (PR_REVIEW_MONTHLY_BUDGET_USD).`];
   if (held.unknown > 0) {
     parts.push(held.unknown === 1 ? `1 run's cost is not known and counts at ${usd(held.capUsd)}.`
@@ -250,6 +257,7 @@ export function parseHeld(text) {
     && isNum(obj.spentUsd) && isNum(obj.limitUsd) && isNum(obj.capUsd) && isCount(obj.unknown) && isCount(obj.inProgress)
     && typeof obj.resetsAt === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(obj.resetsAt)) return obj;
   if (obj.kind === 'unreadable' && keys === 'kind,message,version' && typeof obj.message === 'string' && obj.message.length <= 300) return obj;
+  if (obj.kind === 'setting' && keys === 'kind,name,version' && HELD_SETTINGS.includes(obj.name)) return obj;
   throw new Error('the budget decision has an unknown shape');
 }
 
@@ -265,6 +273,7 @@ export async function main(env, { fetch = globalThis.fetch, now = Date.now } = {
     capUsd = parseUsd(env.PR_REVIEW_COST_LIMIT_USD ?? '5', 'PR_REVIEW_COST_LIMIT_USD');
     workflowFile = workflowFileOf(env.GITHUB_WORKFLOW_REF);
   } catch (e) {
+    if (HELD_SETTINGS.includes(e.setting)) write('false', JSON.stringify({ version: 1, kind: 'setting', name: e.setting }));
     process.stdout.write(`::error::${e.message}\n`);
     return 1;
   }

@@ -291,7 +291,7 @@ test('unreadable: non-2xx, bad JSON, over 10 pages, total_count over 1000 → ex
   assert.equal((await run((w) => { w.fail = (u) => (u.pathname.endsWith('/jobs') ? err(500)() : null); })).code, 1);
 });
 
-test('main: allowed writes allowed=true; reached writes the held JSON and exits 0; a bad number writes no outputs', async (t) => {
+test('main: allowed writes allowed=true; reached writes the held JSON and exits 0; a bad number writes allowed=false and the setting decision', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'budget-'));
   const w = world(); w.run(100); w.review(100, { cost: 25 });
   const out1 = join(dir, 'a');
@@ -302,14 +302,16 @@ test('main: allowed writes allowed=true; reached writes the held JSON and exits 
   const held = parseHeld(/^held=(.*)$/m.exec(readFileSync(out2, 'utf8'))[1]);
   assert.deepEqual([held.kind, held.spentUsd, held.limitUsd, held.resetsAt], ['reached', 25, 20, '2027-01-01T00:00:00.000Z']);
   const out3 = join(dir, 'c');
-  assert.equal(await main({ ...ENV, PR_REVIEW_MONTHLY_BUDGET_USD: '', GITHUB_OUTPUT: out3 }, { fetch: w.fetch, now: () => NOW }), 1);
-  assert.throws(() => readFileSync(out3), /ENOENT/);
+  const out4 = join(dir, 'd');
+  assert.equal(await main({ ...ENV, PR_REVIEW_MONTHLY_BUDGET_USD: '', GITHUB_OUTPUT: out4 }, { fetch: w.fetch, now: () => NOW }), 1);
   const printed = [];
   t.mock.method(process.stdout, 'write', (s) => { printed.push(String(s)); return true; });
   assert.equal(await main({ ...ENV, PR_REVIEW_MONTHLY_BUDGET_USD: 'abc', GITHUB_OUTPUT: out3 }, { fetch: w.fetch, now: () => NOW }), 1);
   t.mock.restoreAll();
   assert.deepEqual(printed, ['::error::PR review: PR_REVIEW_MONTHLY_BUDGET_USD is not a valid amount. No review was started.\n']);
-  assert.throws(() => readFileSync(out3), /ENOENT/);
+  const text = readFileSync(out3, 'utf8');
+  assert.match(text, /^allowed=false\n/);
+  assert.deepEqual(parseHeld(/^held=(.*)$/m.exec(text)[1]), { version: 1, kind: 'setting', name: 'PR_REVIEW_MONTHLY_BUDGET_USD' });
 });
 
 test('more than 1000 runs in the month: listed day by day and counted', async () => {
@@ -350,6 +352,12 @@ test('budgetCheck and parseHeld: the texts, strict shapes', () => {
   const u = budgetCheck({ version: 1, kind: 'unreadable', message: 'HTTP 403 listing workflow runs' });
   assert.equal(u.title, 'Monthly review budget could not be checked');
   assert.equal(u.summary, 'This month\'s review runs could not be read (HTTP 403 listing workflow runs). No review was started.');
+  const setting = budgetCheck(parseHeld(JSON.stringify({ version: 1, kind: 'setting', name: 'PR_REVIEW_MONTHLY_BUDGET_USD' })));
+  assert.equal(setting.title, 'PR_REVIEW_MONTHLY_BUDGET_USD is not a valid amount');
+  assert.equal(setting.summary, 'PR_REVIEW_MONTHLY_BUDGET_USD is not a valid amount. No review was started.');
+  for (const bad of [{ name: 'OTHER' }, { name: 'PR_REVIEW_MONTHLY_BUDGET_USD', extra: 1 }]) {
+    assert.throws(() => parseHeld(JSON.stringify({ version: 1, kind: 'setting', ...bad })));
+  }
   assert.equal(parseHeld(''), null);
   for (const bad of ['[', '{}', JSON.stringify({ ...reached, extra: 1 }), JSON.stringify({ ...reached, spentUsd: 'x' }), JSON.stringify({ version: 1, kind: 'other' })]) {
     assert.throws(() => parseHeld(bad));
