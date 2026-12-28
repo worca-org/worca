@@ -19,7 +19,7 @@
   },
   "questions": [
     {"id":"deps-without-lock","lens":"security","when":["**/package.json","**/requirements*.txt","**/pyproject.toml","**/go.mod","**/Cargo.toml","**/Gemfile"],"unless":["**/package-lock.json","**/npm-shrinkwrap.json","**/yarn.lock","**/pnpm-lock.yaml","**/Cargo.lock","**/go.sum","**/poetry.lock","**/Gemfile.lock","**/composer.lock"],"text":"A dependency manifest changed but no lockfile did. Is the new version range intended, and will installs stay reproducible?"},
-    {"id":"source-without-tests","lens":"tests","when":["{src,ui,scripts,plugins}/**/*.mjs","{src,ui}/**/*.js"],"unless":["test/**"],"text":"Source changed and no test file did. Which test covers the changed behaviour?"},
+    {"id":"source-without-tests","lens":"tests","when":["{src,ui,scripts,plugins}/**/*.mjs","{src,ui}/**/*.js","extension/**/*.mjs"],"unless":["test/**"],"text":"Source changed and no test file did. Which test covers the changed behaviour?"},
     {"id":"ci-changed","lens":"gates","when":[".github/**"],"unless":[],"text":"A CI definition changed. Check the permissions it grants and that every action is pinned by commit hash."},
     {"id":"review-rules-changed","lens":"security","when":[".worca/pr-review/**"],"unless":[],"text":"This pull request changes the review rules. This review used the base branch copy. Does the new copy loosen a check, a skip rule, a weight or a command that CI runs?"},
     {"id":"db-migration","lens":"core","when":["src/core/db.mjs"],"unless":["test/db-migrate-*.test.mjs"],"text":"src/core/db.mjs changed and no db-migrate test did. If the schema changed: is SCHEMA_VERSION bumped, free of a collision with the base branch, and covered by a test/db-migrate-*.test.mjs?"},
