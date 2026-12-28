@@ -5,6 +5,7 @@ import { join, relative, isAbsolute } from 'node:path';
 import { forgeOfRepo } from './automations.mjs';
 import { cleanText } from './pr-post.mjs';
 import { runGit } from './git-run.mjs';
+import { guardedWorktreeAdd } from './git-guard.mjs';
 import { fetchRefs as defaultFetchRefs, hookFreeArgs, startConflictMerge, remoteInfo, scrubGitText } from './git-sync.mjs';
 import { gitEnvFor, hostLookupNeeded, githubOnlyEnv } from './host-credentials.mjs';
 import { parseRemoteUrl } from './forge.mjs';
@@ -374,7 +375,7 @@ export async function conflictPrepare({ dir, remote = 'origin', number, base, he
   madeBranch = true;
   let worktree = null;
   if (into) {
-    const add = await git(['worktree', 'add', into, branch], { cwd: dir });
+    const add = await guardedWorktreeAdd(dir, into, branch, { configArgs: hookFreeArgs(), env: { ...cleanGitEnv(process.env), ...FRESH_ENV } });
     if (!add.ok) return stop('unknown', 'git-failed', { stage: 'worktree' }, { detail: String(add.stderr || '').trim().slice(0, 300) });
     worktree = into;
     const started = await startConflictMerge(into, { feature: branch, baseSha, baseRef: base });

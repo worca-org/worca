@@ -1,5 +1,4 @@
 import path from 'node:path';
-import process from 'node:process';
 import { listRunArtifacts, resolveIndexedArtifactForRow } from '../../src/core/runs/artifact-index.mjs';
 import { findPipelineRowById } from '../../src/core/runs/run-rows.mjs';
 import { readPipelineStateById } from '../../src/core/runs/run-lookup.mjs';
