@@ -1,8 +1,8 @@
 ---
 name: start-refusals-get-lost
-description: Read before a new reason to refuse a start is added, before code asks whether a person or an agent pressed Start, or before you change where a run gets its mode
-paths: src/core/orchestrator.mjs, src/core/run-engine-gate.mjs, ui/server/run-start*.mjs, ui/server/run-sequences.mjs, ui/server/ask-events.mjs, src/core/crew.mjs, src/core/run-crew.mjs, src/core/ask/store.mjs
-updated: 2026-12-27T21:45:55.858Z
+description: Read before a new reason to refuse a start is added, before code asks whether a person or an agent pressed Start, before you change where a run gets its models,
+paths: src/core/orchestrator.mjs, src/core/run-engine-gate.mjs, ui/server/run-start*.mjs, ui/server/run-sequences.mjs, ui/server/ask-events.mjs, src/core/crew.mjs, src/core/run-crew.mjs, src/core/ask/store.mjs, src/core/migrations/*.mjs, src/shared/run-presets.mjs, src/core/run-presets-*.mjs, ui/server/schedules.mjs
+updated: 2026-12-28T02:08:01.120Z
 author: Denislav Prinov
 ---
 
@@ -32,3 +32,15 @@ them counts any more.
   Send `engine` only when the person changed it.
 - **`updateCardBlock` drops `patch.card` for a run card without an error:** a run card has no `type`, so it is not in
   `PATCHABLE_CARD_TYPES`. A new key of such a card needs its own arm in `cardPatch` (`ask/store.mjs`); read the stored card back in the test.
+
+## What a preset or a planned start keeps for later (review of "Who does what", 2026-12-27: 3 critical and 5 major findings)
+A start is judged when it fires, not when it is saved, so a mistake here shows at night and on every firing.
+- **A change that rewrites stored requests or presets runs the start's own check over each result before it writes** (`presetRefusals`,
+  `checkRunOverlay`). Two shapes that look right and are refused: a reviewer role without `engine` (it is read against the RUN's program,
+  not its agent's), and an effort without a model in `overlay`.
+- **`overriddenKeys` sees only keys that are in the body.** What a person takes out (a word, an added agent) comes back from the preset at
+  each firing. It compares `words` as a whole, so a consent alone (`words.ok`) reads as "changed the models".
+- **A consent stored only for what is open right now is gone when a setting changes later.** Store it for every model the person named.
+- **A writer that strips old fields must run after the one-time change that saves them,** also when that change failed at boot (the server
+  starts all the same): await it in the writer, not only at boot.
+- **Rows made by the server and shared by everybody (`created_by = '<worca>'`):** a clause that shows them to all also lets all UPDATE them.
