@@ -1,8 +1,8 @@
 ---
 name: stopped-run-is-parked
-description: Read before you touch code that reads a run's status "stopped", makes a run go on, removes a run, or before you write a server test that holds a mock run at a s
-paths: src/core/run-harness.mjs, src/core/runs/**, src/core/tasks/**, src/core/scheduler.mjs, ui/server/**, ui/routes/tasks/**, test/**
-updated: 2026-12-28T12:58:42.942Z
+description: Read before you touch code that reads a run's status "stopped", makes a run go on, ends or removes a run, or before you write a test that holds a mock run at a
+paths: src/core/run-harness.mjs, src/core/run-finish.mjs, src/core/run-teardown.mjs, src/core/runs/**, src/core/tasks/**, src/core/scheduler.mjs, ui/server/**, ui/routes/tasks/**, test/**
+updated: 2026-12-28T13:48:53.830Z
 author: Denislav Prinov
 ---
 
@@ -29,3 +29,13 @@ run's branch by its record also when the person had that branch before (`reusedE
 - `schedulerTick` is on `mod._testing.ctx`, not on `mod._testing`. A planned `POST /api/tasks` answers 202 with `plannedId`. `wf_quick-fix`
   is not there in a test home: write a workflow with `writeGraphWorkflow` (it takes `wires`, not `edges`).
 - Wait for `entry.settled`, not for the status: the parking goes on after the status frame.
+
+**`done` comes after the save, not before it** (`finishWork`, `src/core/run-finish.mjs`): save, tests, result, then `done`; the teardown runs after it.
+- What must hold before a task reads "ready" goes into `finishWork`. In the teardown it is too late: everybody has heard `done`. There a finished
+  run is not committed again, it takes the answer in `host._savedWork.get(key).commit`; a file written after the save ends up in a patch only.
+- A point with `finish: true` branches off in `_resume` before the crew, the sign-in, the budget and the slot. What you add to `_resume` below that
+  line does not run for it: add it to `finishAgain` too.
+- Scans, memory runs, workflow tries and runs without a project (`endsWithProof` false) still commit in the teardown: check both ways.
+- In a test: a mock run starts no tests (`runCheck` answers `ran: false`). Set `orch.claude.mock = false` inside a wrapped `orch._finishWork`, after
+  the last step, never before. Make git refuse a commit with `[commit] cleanup = no-such-mode` in the test repository's `.git/config`; a hook that
+  fails is passed by. A fake checkout must be a real `git worktree add`: an empty folder counts as gone.
