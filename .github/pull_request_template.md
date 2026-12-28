@@ -10,14 +10,14 @@ Closes #
 -
 
 ## Testing
-<!-- What you ran and the result, e.g. `npm test`: 7,710 pass, 0 fail -->
+<!-- What you ran and the result, e.g. `npm test`: PASSED -->
 
 ## Screenshots
 <!-- For UI changes: dark and light -->
 
 ## Checklist
 - [ ] Base branch is `dev`
-- [ ] `npm test` passes locally
+- [ ] `npm run check` and `npm test` pass locally, and no new test stays, except from the workflow "Tests from past runs" or at the owner's request
 - [ ] Docs updated (README, docs/) if behaviour changed
 - [ ] New UI elements are listed in docs/ui-levels.md
 - [ ] New experimental UI is behind a flag (docs/feature-flags.md)

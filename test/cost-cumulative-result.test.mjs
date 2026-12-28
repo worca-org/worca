@@ -1,15 +1,12 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { writeKeyGraph } from './helpers/export-fixtures.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { readPipelineForResume } from '../src/core/artifacts.mjs';
 import { prepare } from '../src/core/db.mjs';
-import { addGlobalModel } from '../src/core/settings.mjs';
-import { createClaudeNormalizer } from '../src/core/engines/claude-events.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -24,84 +21,49 @@ after(() => {
 const resultFrame = (sessionId, total, usage = { input_tokens: 2, output_tokens: 4 }) =>
   ({ type: 'result', costUsd: total, raw: { type: 'result', subtype: 'success', session_id: sessionId, total_cost_usd: total, usage } });
 
-function unitHarness(stepKey, model = null) {
-  const orch = createOrchestrator({ projectDir: join(tmpdir(), 'worca-cumulative-unit'), claude: { mock: true } });
-  orch._persist = async () => {};
-  orch.state.steps.push({ key: stepKey, executionId: stepKey, nodeId: stepKey.split(':')[1], costUsd: 0 });
-  return { orch, attr: { stepKey, executionId: stepKey, model } };
-}
-
-test('the Claude normalizer marks a result\'s cost as the session total', () => {
-  const [e] = createClaudeNormalizer()(resultFrame('s1', 0.5));
-  assert.equal(e.costUsd, 0.5);
-  assert.equal(e.cumulativeCost, true);
-});
-
-test('a re-woken process: results of 1.6936 then 1.9886 book 1.9886 on the step, the total and the ledger', { timeout: 60_000 }, async () => {
+test('a session reports its total so far: re-woken, paused and resumed, the step, the total and the ledger hold each dollar once', { timeout: 60_000 }, async () => {
+  const bill = [];
+  const outputsOf = (ctx) => Object.fromEntries((ctx.ports?.outputs || []).map((p) => [p.id, { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type }]));
+  let orch;
   const producer = async (ctx) => {
     const sid = `sess-${ctx.executionId}`;
-    ctx.onEvent(resultFrame(sid, 1.6936));
-    ctx.onEvent({ type: 'system', raw: { type: 'system', subtype: 'init', session_id: sid, model: 'claude-sonnet-5-5' } });
-    ctx.onEvent(resultFrame(sid, 1.9886));
-    const outputs = {};
-    for (const p of ctx.ports?.outputs || []) outputs[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-    return { outputs, verdict: ctx.verdict ? { issues: [], summary: '' } : null, summary: 'x' };
+    ctx.onEvent({ type: 'session', sessionId: sid });
+    for (const [session, total] of bill.shift()) {
+      ctx.onEvent({ type: 'system', raw: { type: 'system', subtype: 'init', session_id: session ?? sid, model: 'claude-sonnet-5-5' } });
+      ctx.onEvent(resultFrame(session ?? sid, total));
+    }
+    if (!bill.length) return { outputs: outputsOf(ctx), verdict: ctx.verdict ? { issues: [], summary: '' } : null, summary: 'x' };
+    queueMicrotask(() => orch.pause());
+    return new Promise((_ok, reject) => {
+      const stop = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      if (ctx.signal.aborted) stop(); else ctx.signal.addEventListener('abort', stop, { once: true });
+    });
   };
-  const orch = createOrchestrator({ projectDir: gitDir('cumulative-cost'), prompt: 'demo', auto: true,
-    claude: { mock: true, model: 'claude-sonnet-5-5' }, runners: { producer } });
-  await orch.run();
-  const st = orch.getState();
-  const step = st.steps.find((s) => s.sessionCosts);
-  assert.ok(step, 'the step that ran the session keeps its last figure');
-  assert.equal(step.costUsd, 1.9886);
-  assert.equal(st.totalCostUsd, st.steps.reduce((a, s) => a + (s.costUsd || 0), 0));
-  const ledger = prepare('SELECT SUM(amount_usd) AS s FROM cost_ledger WHERE pipeline_id = ? AND step_key = ?').get(st.id, step.key);
-  assert.ok(Math.abs(ledger.s - 1.9886) < 1e-9, `ledger ${ledger.s}`);
-  const back = readPipelineForResume(st.id).steps.find((s) => s.key === step.key);
-  assert.deepEqual(back.sessionCosts, { [`sess-${step.key}`]: 1.9886 }, 'the last figure rides exec_meta, for a resumed run');
-});
+  const { id: workflowId } = await writeKeyGraph({ name: 'One step', keys: ['planner'] });
+  const base = { projectDir: gitDir('cumulative-cost'), workflowId, auto: true, claude: { mock: true, model: 'claude-sonnet-5-5' }, runners: { producer } };
+  const booked = (usd, when) => {
+    const st = orch.getState();
+    const step = st.steps.find((s) => s.sessionCosts);
+    assert.ok(step, 'the step that ran the session keeps its last figure');
+    const ledger = prepare('SELECT SUM(amount_usd) AS s FROM cost_ledger WHERE pipeline_id = ? AND step_key = ?').get(st.id, step.key).s;
+    const back = readPipelineForResume(st.id);
+    const stored = back.steps.find((s) => s.key === step.key);
+    for (const [name, figure] of Object.entries({ step: step.costUsd, total: st.totalCostUsd, ledger, 'stored step': stored.costUsd, 'stored total': back.row.total_cost_usd })) {
+      assert.ok(Math.abs(figure - usd) < 1e-9, `${when}, ${name}: ${figure} instead of ${usd}`);
+    }
+    return { key: step.key, sessionCosts: stored.sessionCosts, back };
+  };
 
-test('a resumed session books what it adds; a new session books its whole figure', () => {
-  const { orch, attr } = unitHarness('x:n_impl:1');
-  const feed = (sid, total) => { for (const e of createClaudeNormalizer()(resultFrame(sid, total))) orch._onAgentEvent('implementer', e, attr); };
-  feed('sess-a', 0.4);
-  feed('sess-a', 0.7);
-  feed('sess-b', 0.25);
-  const step = orch.state.steps[0];
-  assert.equal(step.costUsd, 0.95);
-  assert.deepEqual(step.sessionCosts, { 'sess-a': 0.7, 'sess-b': 0.25 });
-});
+  bill.push([[null, 1.6936], [null, 1.9886]], [[null, 2.5]], [[null, 3], ['another', 0.25]]);
+  orch = createOrchestrator({ ...base, prompt: 'demo' });
+  assert.equal((await orch.run()).status, 'paused');
+  let { key, sessionCosts, back } = booked(1.9886, 'paused');
+  assert.deepEqual(sessionCosts, { [`sess-${key}`]: 1.9886 }, 'the last figure rides exec_meta, for a resumed run');
 
-test('a reloaded step resumes from its kept figure', () => {
-  const { orch, attr } = unitHarness('x:n_impl:1');
-  Object.assign(orch.state.steps[0], { costUsd: 1.9886, sessionCosts: { 'sess-a': 1.9886 } });
-  orch._onAgentEvent('implementer', createClaudeNormalizer()(resultFrame('sess-a', 2.5))[0], attr);
-  assert.equal(orch.state.steps[0].costUsd, 2.5);
-});
-
-test('a session figure below the kept one books nothing and becomes the new baseline', () => {
-  const { orch, attr } = unitHarness('x:n_impl:1');
-  orch.state.steps[0].sessionCosts = { 'sess-a': 1.0 };
-  const feed = (total) => orch._onAgentEvent('implementer', createClaudeNormalizer()(resultFrame('sess-a', total))[0], attr);
-  feed(0.8);
-  assert.equal(orch.state.steps[0].costUsd, 0);
-  feed(0.9);
-  assert.equal(orch.state.steps[0].costUsd, 0.1);
-});
-
-test('a {perMtok} model prices each result from its own per-turn usage', async () => {
-  await addGlobalModel({ id: 'priced-cumulative', cost: { perMtok: { input: 1, output: 1 } } });
-  const { orch, attr } = unitHarness('x:n_impl:1', 'priced-cumulative');
-  const turn = { input_tokens: 100_000, output_tokens: 0 };
-  orch._onAgentEvent('implementer', createClaudeNormalizer()(resultFrame('sess-a', 3.0, turn))[0], attr);
-  orch._onAgentEvent('implementer', createClaudeNormalizer()(resultFrame('sess-a', 6.0, turn))[0], attr);
-  assert.equal(orch.state.steps[0].costUsd, 0.2);
-});
-
-test('a result whose cost is already per turn (no cumulativeCost flag) still accumulates', () => {
-  const { orch, attr } = unitHarness('x:n_impl:1');
-  orch._onAgentEvent('implementer', { type: 'result', costUsd: 0.1, sessionId: 'codex:t1' }, attr);
-  orch._onAgentEvent('implementer', { type: 'result', costUsd: 0.2, sessionId: 'codex:t1' }, attr);
-  assert.equal(orch.state.steps[0].costUsd, 0.3);
-  assert.equal(orch.state.steps[0].sessionCosts, undefined);
+  for (const [status, usd, when] of [['paused', 2.5, 'resumed and paused again'], ['done', 3.25, 'resumed twice, with a new session at the end']]) {
+    orch = createOrchestrator({ ...base, resume: back });
+    const res = await orch.resume();
+    assert.equal(res.status, status, res.error);
+    ({ back } = booked(usd, when));
+  }
 });

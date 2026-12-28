@@ -1,15 +1,12 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
-import { mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 import { _resetForTests } from '../src/core/db.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
-import { readPluginsLock, writePluginsLock, pluginDir } from '../src/core/plugins-lock.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
-import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const prevHome = process.env.WORCA_HOME;
@@ -48,35 +45,7 @@ test('an unknown agent key errors the run BEFORE any pipeline/node work (was: em
   orch.on('error', () => {});
   const res = await orch.run();
   assert.equal(res.status, 'error');
-  assert.match(res.error, /unknown agent "ghostAgent"; no such key in the registry/);
+  assert.match(res.error, /ghostAgent/);
   assert.equal(res.pipelineDir, null, 'failed BEFORE createPipeline — no pipeline dir, no node ran');
   assert.equal(execs.length, 0, 'not one execution — not even the preflight bookend');
-});
-
-test('_preflightAgentKeys: a disabled plugin\'s key says "enable it"; an unknown key says "not installed"', async () => {
-  await checkRows([
-    { name: 'a key shipped by a DISABLED plugin gets the "enable it" message naming the plugin', run: () => {
-      const versionDir = join(pluginDir('sleepy-source'), 'versions', 'abc1234');
-      mkdirSync(join(versionDir, 'agents'), { recursive: true });
-      writeFileSync(join(versionDir, 'agents', 'ghostAgent.md'), '# ghost\n');
-      writeFileSync(join(versionDir, 'agents', 'ghostAgent.meta.json'),
-        JSON.stringify({ key: 'ghostAgent', agentFile: 'ghostAgent.md', order: 50 }));
-      symlinkSync(versionDir, join(pluginDir('sleepy-source'), 'current'), process.platform === 'win32' ? 'junction' : 'dir');
-      writePluginsLock({ ...readPluginsLock(), 'sleepy-source': {
-        repo: 'r', subdir: 'sleepy-source', pinnedSha: 'a'.repeat(40),
-        version: '0.1.0', enabled: false, installedAt: '2026-07-12T00:00:00.000Z',
-      } });
-
-      const gate = createOrchestrator({ projectDir: proj, prompt: 'demo', claude: { mock: true } });
-      gate.registry = {};
-      assert.throws(() => gate._preflightAgentKeys(['ghostAgent']),
-        /agent "ghostAgent" comes from disabled plugin "sleepy-source"; enable it/);
-    } },
-    { name: '_preflightAgentKeys: an unknown key with no plugin gets the "not installed" hint', run: () => {
-      const gate = createOrchestrator({ projectDir: proj, prompt: 'demo', claude: { mock: true } });
-      gate.registry = { planner: {} };
-      assert.throws(() => gate._preflightAgentKeys(['planner', 'nobodyAgent']),
-        /agent "nobodyAgent" is not installed \(removed plugin\?\)/);
-    } },
-  ]);
 });

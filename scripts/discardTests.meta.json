@@ -1,0 +1,24 @@
+{
+  "key": "discardTests",
+  "metaVersion": 2,
+  "displayName": "Discard tests",
+  "description": "Removes the test files this run created and keeps a copy of them in the run's folder. Old tests stay, also when the run changed or moved them, and so does a new test file that a changed file needs. When the run changed nothing but tests, everything stays.",
+  "domain": "coding",
+  "color": "slate",
+  "icon": "<path d=\"M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M10.5 11v5M13.5 11v5\" stroke-linecap=\"round\"/>",
+  "order": 35,
+  "runtime": "node",
+  "file": "discard-tests.mjs",
+  "inputs": [ { "id": "done", "type": "void", "required": true } ],
+  "outputs": [
+    { "id": "report", "type": "md", "when": "always", "filename": "discarded-tests.md",
+      "extraFiles": [ { "kind": "discarded-tests", "glob": "discarded/*.patch" } ] },
+    { "id": "pass", "type": "void", "when": "always" }
+  ],
+  "params": [
+    { "id": "patterns", "type": "string", "required": true, "label": "Test files",
+      "description": "Separated by spaces. An entry without / is the name of a test file. tests/ is a folder that only counts at the top of the project, beside a package manifest, or directly in src when it holds a test. testdata/** is a folder that always counts. Outside these folders a file also needs something in it that shows a test.",
+      "default": "test/ tests/ Test/ Tests/ e2e/ cypress/ {androidTest,commonTest,jvmTest,iosTest,integrationTest,functionalTest}/ *.{Test,Tests,UnitTests,IntegrationTests}/ *Tests/**.swift {spec,specs}/**.{rb,js,jsx,ts,tsx,mjs,cjs,mts,cts,lua,php,ex,exs,coffee,snap} {spec,specs}/{fixtures,support,cassettes,factories}/ __tests__/** __mocks__/** __snapshots__/** __fixtures__/** testdata/** testFixtures/** *.{test,spec}.*-snapshots/** *.{test,spec,e2e,cy}.{js,jsx,ts,tsx,mjs,cjs,mts,cts,vue,svelte} *_{test,tests}.{go,py,rb,rs,exs,dart,lua,c,cc,cpp} *_unittest.{cc,cpp,py} test_*.{py,c,cc,cpp,rb} conftest.py tests.py *{Test,Tests}.{java,kt,kts,groovy,scala,cs,fs,vb,swift,php} *Spec.{scala,groovy,kt} *_spec.{rb,lua} *.{bats,snap}" }
+  ],
+  "byHand": "Remove the test files this run created, and nothing else. Deleting a file the project needs is the worst result, a test that stays behind does no harm. When you are not sure, the file stays.\n\n1. List what the run created: files that were not there when the run started, also those git does not track yet, but not the ignored ones. You need the list of what was there at the start. If it is missing or empty, delete nothing and say so. A file that came in with a merge was not created by the run. Installed packages (`node_modules`, `vendor`, `.venv`) are not either.\n2. Of these, a test file has a test name (`x.test.ts`, `x_test.go`, `test_x.py`, `XTest.java`, `x_spec.rb` and the like) and something in it that shows a test, such as a test case or the import of a test framework. Or it lies in a folder that holds the project's tests (`test`, `tests`, `spec`, `e2e`, `__tests__`, `__snapshots__`, `testdata` and the like, with all its helpers, fixtures and snapshots). A name is not enough: pages in `app/tests/`, a class `LabTest` or a command `test_email.py` are the product. `latest.js` and `contest/` are not tests.\n3. These stay:\n   - Every file that was there at the start, also when the run changed, moved or renamed it.\n   - A new test file with content that came out of an old test, for example when the run split one, and one that took the place of an old test.\n   - A new test file that a file which stays imports, names or uses, and what that test file needs in turn. A class or module can be used without its path. Search for it.\n   - All of them, when the run changed nothing but tests, documentation, package manifests, lock files and the configuration of tests, build and CI. Then the tests were the task.\n4. Save first. Pack the files to remove into one archive beside this run's other files: `tar -czf discarded-tests.tar.gz`, run in the project's folder with their paths from there. Use one archive, not a folder, so that no test runner finds the copy. List what is in it and compare that with the files to remove. If anything is missing, delete nothing and say so.\n5. Then delete exactly those files, one by one by name. Delete a link itself, never what it points to. Remove folders the run made that are empty now.\n6. Report in a few lines: what went, where the archive is, what stayed and why, and which old test files grew by how many lines."
+}

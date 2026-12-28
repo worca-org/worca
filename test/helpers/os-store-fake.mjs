@@ -149,16 +149,6 @@ export function peekKey(statePath, item = DEFAULT_ITEM) {
   return readState(statePath).items[accountOf(item)] ?? null;
 }
 
-export function fakeAccounts(statePath) {
-  return Object.keys(readState(statePath).items).sort();
-}
-
-export function dropItem(statePath, item) {
-  const st = readState(statePath);
-  delete st.items[accountOf(item)];
-  saveState(statePath, st);
-}
-
 export function fileFakeOsStore(statePath, { item = DEFAULT_ITEM, probeItem } = {}) {
   const account = accountOf(item);
   const probeAccount = probeItem ? accountOf(probeItem) : `${account}-probe`;

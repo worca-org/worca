@@ -96,7 +96,15 @@ async function ensureCache(repoUrl, exec) {
   const cache = repoCacheDir(repoUrl);
   if (!existsSync(cache)) {
     mkdirSync(dirname(cache), { recursive: true });
-    await exec('git', ['clone', '--quiet', '--bare', repoUrl, cache]);
+    try {
+      await exec('git', ['clone', '--quiet', '--bare', repoUrl, cache]);
+    } catch (err) {
+      // Why: only a clone this call killed leaves a half folder; any other failure may mean another process owns it.
+      if (err?.code === 'STEP_TIMED_OUT' || err?.killed) {
+        try { rmSync(cache, { recursive: true, force: true }); } catch {}
+      }
+      throw err;
+    }
   } else {
     await gitDir(cache, ['fetch', '--quiet', 'origin', '+refs/heads/*:refs/heads/*', '--prune'], exec);
   }

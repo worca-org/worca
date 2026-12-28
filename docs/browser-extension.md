@@ -311,17 +311,11 @@ npm run ext:zip                   # … and zip them
 npm run ext:build -- --pack       # what npm pack/publish run (prepack): all three, production, refuses WORCA_EXT_PORT / WORCA_EXT_BASE_URL
 npm run ext:lint:firefox          # web-ext lint on the Firefox build
 npm run e2e:firefox-smoke         # load the Firefox build in Firefox and check it starts
-npm run e2e:extension             # the Playwright suite (Chromium) in e2e/extension/
-npm run e2e:extension:update-linux  # re-render the screenshot baselines in the CI image (needs Docker)
+npm run e2e:extension             # pairing, a message and Stop in Chromium (once: npx playwright install chromium)
 ```
 
-The Playwright suite runs against a test build (`--test`), which adds a host permission for its
-fixture site, lets the panel be pinned to one tab, and lets a spec run a keyboard command and supply
-the viewport picture for an area capture (`captureVisibleTab` needs a real shortcut press). Its screenshot baselines in
-`e2e/extension/__screenshots__/` are rendered in `mcr.microsoft.com/playwright:<version>-noble`,
-the same image CI uses, so fonts match; the image tag must equal the pinned `@playwright/test`
-version, and a test checks it. Re-render baselines with `e2e:extension:update-linux`, never on a
-Mac.
+`e2e:extension` runs the few Playwright tests in `e2e/extension/` against a test build (`--test`), which adds a host
+permission for its fixture site and lets the sidebar be pinned to one tab.
 
 ### Trying a build against another Worca
 
@@ -367,8 +361,7 @@ Firefox**, on the **production** build (`npm run ext:build`, no host permissions
   its pill), and Alt+Shift+W on a selection opens the Pinpoint toolbar. Navigate that tab to another site: the
   chip says **Click the Worca button…** until you click the button again.
 - **The keyboard shortcuts.** Alt+Shift+W opens Pinpoint on a selection; Alt+Shift+S opens the
-  sidebar if needed and starts the capture overlay, and the captured chip shows in the composer
-  (Playwright cannot press extension shortcuts, so the suite calls the command handler directly).
+  sidebar if needed and starts the capture overlay, and the captured chip shows in the composer.
 - **Pinpoint in the closed shadow root.** A click on **Explain** opens the popover (the toolbar does
   not vanish), the arrow keys move between toolbar buttons, and Esc closes it.
 - **Local Network Access** (stable Chrome and Edge only). Pair, send a message and watch the answer

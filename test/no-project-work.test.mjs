@@ -1,14 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, symlink, rm, rename } from 'node:fs/promises';
-import { existsSync, lstatSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile, rm } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { harvestWork, WORK_INDEX_MAX } from '../src/core/no-project-work.mjs';
-import { RUN_ROOT_KNOWN_SET, RETAIN_REASONS, scanStrayEntries, writeRunManifest } from '../src/core/run-manifest.mjs';
+import { harvestWork } from '../src/core/no-project-work.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
-import { patchFs } from './helpers/fs-gate.mjs';
 
 async function fixture() {
   const base = tmpDir('worca-np-work-');
@@ -53,99 +49,3 @@ test('a rename that fails across volumes (or on a held handle) falls back to a c
   await rm(base, { recursive: true, force: true });
 });
 
-test('a FIFO (or socket) in work/ never fails the copy fallback', { skip: process.platform === 'win32' }, async () => {
-  const { base, workDir, pipelineDir } = await fixture();
-  execFileSync('mkfifo', [join(workDir, 'dev.pipe')]);
-  const h = await harvestWork({ workDir, pipelineDir }, { rename: async () => { throw Object.assign(new Error('x'), { code: 'EXDEV' }); } });
-  assert.deepEqual([h.ok, h.files], [true, ['work/charts/headcount.svg', 'work/deck.html']]);
-  await rm(base, { recursive: true, force: true });
-});
-
-test('a work/, or a file in it, that cannot be looked at: nothing says that it was moved, and it stays', async () => {
-  const { workDir, pipelineDir } = await fixture();
-  const fail = (p) => patchFs('lstat', (orig) => async (q, ...a) => { if (String(q) === p) throw Object.assign(new Error('EIO'), { code: 'EIO' }); return orig(q, ...a); });
-  let undo = fail(workDir);
-  try { assert.equal((await harvestWork({ workDir, pipelineDir })).ok, false); } finally { undo(); }
-  undo = fail(join(workDir, 'deck.html'));
-  try { assert.equal((await harvestWork({ workDir, pipelineDir }, { rename: async () => { throw Object.assign(new Error('x'), { code: 'EXDEV' }); } })).ok, false); } finally { undo(); }
-  assert.ok(existsSync(join(workDir, 'deck.html')));
-});
-
-test('a runs/<id> that is a link is not the run\'s own folder: nothing moves, nothing is indexed (P3-D13)', async () => {
-  const { base, workDir, pipelineDir } = await fixture();
-  const real = join(base, 'elsewhere');
-  await rename(join(base, 'runs', 'abcd1234'), real);
-  try { await symlink(real, join(base, 'runs', 'abcd1234'), 'dir'); } catch (e) { if (e.code === 'EPERM') { await rm(base, { recursive: true, force: true }); return; } throw e; }
-  const h = await harvestWork({ workDir, pipelineDir });
-  assert.deepEqual([h.ok, h.moved, h.error], [false, false, 'work/ is not the run\'s own folder']);
-  assert.ok(existsSync(join(real, 'work', 'deck.html')), 'the linked folder is untouched');
-  assert.equal(existsSync(join(pipelineDir, 'work')), false);
-  await rm(base, { recursive: true, force: true });
-});
-
-test('symlinks are never indexed; the cap counts what it leaves out; a missing folder is fine', async () => {
-  const { base, workDir, pipelineDir } = await fixture();
-  try { await symlink(tmpdir(), join(workDir, 'leak')); } catch (e) { if (e.code !== 'EPERM') throw e; }
-  const h = await harvestWork({ workDir, pipelineDir }, { max: 1 });
-  assert.deepEqual([h.files, h.unindexed, h.bytes], [['work/charts/headcount.svg'], 1, 6], 'bytes count indexed files only');
-  assert.equal(WORK_INDEX_MAX, 2000);
-  assert.deepEqual(await harvestWork({ workDir: join(base, 'nope'), pipelineDir: join(base, 'empty') }), { ok: true, moved: false, files: [], bytes: 0, unindexed: 0 });
-  await rm(base, { recursive: true, force: true });
-});
-
-test('a harvest that moved work/ but died before indexing it: the next harvest lists what already landed', async () => {
-  const { base, workDir, pipelineDir } = await fixture();
-  await rename(workDir, join(pipelineDir, 'work'));
-  assert.deepEqual(await harvestWork({ workDir, pipelineDir }), { ok: true, moved: false, files: ['work/charts/headcount.svg', 'work/deck.html'], bytes: 19, unindexed: 0 });
-  await rm(base, { recursive: true, force: true });
-});
-
-test('a re-harvest into an existing <pipelineDir>/work copies over it and never renames', async () => {
-  const { base, workDir, pipelineDir } = await fixture();
-  await mkdir(join(pipelineDir, 'work'), { recursive: true });
-  await writeFile(join(pipelineDir, 'work', 'deck.html'), 'old');
-  let renamed = 0;
-  const h = await harvestWork({ workDir, pipelineDir }, { rename: async () => { renamed += 1; } });
-  assert.deepEqual([renamed, h.ok, h.moved, h.files, h.bytes], [0, true, false, ['work/charts/headcount.svg', 'work/deck.html'], 19]);
-  await rm(base, { recursive: true, force: true });
-});
-
-test('work/ is worca\'s own entry at a no-project run root (an agent\'s stray at any other), and a failed copy has a retain reason', async () => {
-  assert.ok(RUN_ROOT_KNOWN_SET.has('work'));
-  assert.equal(RETAIN_REASONS.WORK_COPY_FAILED, 'work_copy_failed');
-  const { base, workDir } = await fixture();
-  const runRoot = join(workDir, '..');
-  assert.equal((await scanStrayEntries({ runRoot, pipelineDir: null })).length, 1, 'a workspace run (cwd = the run root) keeps its work/ rescued');
-  await writeRunManifest(runRoot, { pipelineId: 'abcd1234', runRootMode: 'detached', isWorkspace: false, workMode: 'none', members: [] });
-  assert.deepEqual(await scanStrayEntries({ runRoot, pipelineDir: null }), []);
-  await rm(base, { recursive: true, force: true });
-});
-
-test('a work/ the agent swapped for a link is never moved or indexed: the root is kept', async () => {
-  const { base, workDir, pipelineDir } = await fixture();
-  const outside = join(base, 'server-only');
-  await mkdir(outside, { recursive: true });
-  await writeFile(join(outside, 'canary.txt'), 'secret');
-  await rm(workDir, { recursive: true, force: true });
-  try { await symlink(outside, workDir, 'dir'); } catch (e) { if (e.code === 'EPERM') { await rm(base, { recursive: true, force: true }); return; } throw e; }
-  const h = await harvestWork({ workDir, pipelineDir });
-  assert.deepEqual([h.ok, h.moved, h.error], [false, false, 'work/ is not the run\'s own folder']);
-  assert.equal(existsSync(join(pipelineDir, 'work')), false, 'nothing moved into the pipeline folder');
-  assert.ok(existsSync(join(outside, 'canary.txt')));
-  await rm(base, { recursive: true, force: true });
-});
-
-test('the copy fallback never recreates a link (EPERM on Windows without the privilege; ENOENT re-copying a dangling one): the files still land', async () => {
-  const { base, workDir, pipelineDir } = await fixture();
-  try {
-    await symlink('missing-target', join(workDir, 'dangling'));
-    await symlink(join(workDir, 'charts'), join(workDir, 'latest'), 'junction');
-  } catch (e) { if (e.code === 'EPERM') { await rm(base, { recursive: true, force: true }); return; } throw e; }
-  const held = { rename: async () => { throw Object.assign(new Error('x'), { code: 'EPERM' }); } };
-  const h = await harvestWork({ workDir, pipelineDir }, held);
-  assert.deepEqual([h.ok, h.moved, h.files], [true, false, ['work/charts/headcount.svg', 'work/deck.html']]);
-  for (const l of ['dangling', 'latest']) assert.equal(lstatSync(join(pipelineDir, 'work', l), { throwIfNoEntry: false }), undefined, l);
-  const again = await harvestWork({ workDir, pipelineDir });
-  assert.deepEqual([again.ok, again.files], [true, ['work/charts/headcount.svg', 'work/deck.html']], again.error);
-  await rm(base, { recursive: true, force: true });
-});

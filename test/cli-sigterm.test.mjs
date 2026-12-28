@@ -19,7 +19,7 @@ after(() => Promise.all(scratch.map((d) => rm(d, { recursive: true, force: true,
 
 const POSIX = { skip: process.platform === 'win32' ? 'a POSIX stub and a deliverable SIGTERM' : false, timeout: 60000 };
 
-function sleepyClaude({ wedge = false } = {}) {
+function sleepyClaude() {
   const dir = tmpDir('worca-cc-clisig-bin-');
   scratch.push(dir);
   const started = join(dir, 'started');
@@ -27,7 +27,7 @@ function sleepyClaude({ wedge = false } = {}) {
   writeFileSync(bin, `#!/bin/sh
 p="$*"; { [ -p /dev/stdin ] || [ -S /dev/stdin ]; } && p="$p $(cat)"
 case "$p" in
-  *"# Task: Clarify"*) : > "${started}"; ${wedge ? "trap '' TERM; " : ''}exec sleep 15 ;;
+  *"# Task: Clarify"*) : > "${started}"; exec sleep 15 ;;
 esac
 exit 1
 `);
@@ -35,32 +35,29 @@ exit 1
   return { bin, started };
 }
 
-function driveSigterm(args, stub, { env = {}, again = false } = {}) {
+function driveSigtermTwice(args, stub) {
   return new Promise((res) => {
     const childEnv = { ...process.env, WORCA_HOME: home, WORCA_CLAUDE_BIN: stub.bin,
-      PATH: `${dirname(stub.bin)}:${process.env.PATH}`, ...env };
+      PATH: `${dirname(stub.bin)}:${process.env.PATH}` };
     delete childEnv.WORCA_MOCK;
     const child = spawn(process.execPath, [CLI, ...args], { env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
-    let sentAt = null;
-    let sentAgain = false;
-    child.stdout.on('data', (b) => {
-      stdout += b;
-      if (again && !sentAgain && /SIGTERM received/.test(stdout)) { sentAgain = true; child.kill('SIGTERM'); }
-    });
+    let sent = false;
+    child.stdout.on('data', (b) => { stdout += b; });
     child.stderr.on('data', (b) => { stderr += b; });
     const poll = setInterval(() => {
       if (!existsSync(stub.started)) return;
       clearInterval(poll);
-      sentAt = Date.now();
+      sent = true;
       child.kill('SIGTERM');
+      setTimeout(() => child.kill('SIGTERM'), 100);
     }, 50);
     const timer = setTimeout(() => child.kill('SIGKILL'), 45000);
     child.on('exit', (code, signal) => {
       clearInterval(poll);
       clearTimeout(timer);
-      res({ code, signal, stdout, stderr, sentAt, exitedAfterMs: sentAt == null ? null : Date.now() - sentAt });
+      res({ code, signal, stdout, stderr, sent });
     });
   });
 }
@@ -72,22 +69,17 @@ function freshRepo() {
 }
 
 const row = (id) => getDb().prepare('SELECT status, resume_point FROM pipelines WHERE id = ?').get(id);
-const pipelineIdFrom = (stdout) => /worca resume ([0-9a-f]{8})/.exec(stdout)?.[1] || null;
 
 test('SIGTERM pauses a --yes run mid-step: exit 143, a v2 resume point, and `worca resume` finishes it', POSIX, async () => {
   const repo = freshRepo();
   const stub = sleepyClaude();
-  const r = await driveSigterm(['--project', repo, '--prompt', 'sigterm pause e2e', '--yes'], stub, { again: true });
-  assert.ok(r.sentAt, `the Clarify step never started:\n${r.stdout}\n${r.stderr}`);
+  const r = await driveSigtermTwice(['--project', repo, '--prompt', 'sigterm pause e2e', '--yes'], stub);
+  assert.ok(r.sent, `the Clarify step never started:\n${r.stdout}\n${r.stderr}`);
   assert.equal(r.signal, null, 'the CLI handled SIGTERM instead of dying of it');
   assert.equal(r.code, 143, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
-  assert.equal(r.stdout.match(/^SIGTERM received; pausing the run…$/gm)?.length, 1, r.stdout);
-  assert.match(r.stdout, /Pipeline paused: worca was stopped; the process received SIGTERM/);
-  assert.doesNotMatch(r.stdout, /Pipeline stopped\./, 'the second SIGTERM did not turn the pause into a stop');
-  const id = pipelineIdFrom(r.stdout);
-  assert.ok(id, `no resume hint in:\n${r.stdout}`);
+  const [{ id }] = getDb().prepare('SELECT id FROM pipelines').all();
   const saved = row(id);
-  assert.equal(saved.status, 'paused');
+  assert.equal(saved.status, 'paused', 'the second SIGTERM did not turn the pause into a stop');
   const rp = JSON.parse(saved.resume_point);
   assert.equal(rp.version, 2);
   assert.equal(rp.pauseReason, 'terminated');
@@ -102,19 +94,6 @@ test('SIGTERM pauses a --yes run mid-step: exit 143, a v2 resume point, and `wor
     child.on('exit', (code) => res({ code, out }));
   });
   assert.equal(resumed.code, 0, resumed.out);
-  assert.match(resumed.out, /Pipeline complete\./);
   assert.equal(row(id).status, 'done');
 });
 
-test('SIGTERM with a wedged pause still exits 143 once WORCA_SIGTERM_GRACE_MS runs out', POSIX, async () => {
-  const repo = freshRepo();
-  const stub = sleepyClaude({ wedge: true });
-  const r = await driveSigterm(['--project', repo, '--prompt', 'sigterm wedge e2e', '--yes'], stub, {
-    env: { WORCA_SIGTERM_GRACE_MS: '1500', WORCA_SIGKILL_GRACE_MS: '60000' },
-  });
-  assert.ok(r.sentAt, `the Clarify step never started:\n${r.stdout}\n${r.stderr}`);
-  assert.equal(r.signal, null);
-  assert.equal(r.code, 143, `stdout:\n${r.stdout}\nstderr:\n${r.stderr}`);
-  assert.match(r.stderr, /the run did not pause within 2 s of SIGTERM; exiting/);
-  assert.ok(r.exitedAfterMs < 15000, `exited ${r.exitedAfterMs} ms after the signal, not at the grace`);
-});

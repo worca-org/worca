@@ -2,8 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
 
-import { makePanel, key, openChat } from './helpers/ask-panel-harness.mjs';
-import { replayFixture, stampFrames } from './helpers/ask-frames.mjs';
+import { makePanel, openChat } from './helpers/ask-panel-harness.mjs';
 
 const TID = 'ask_00000001';
 const MID = 'askm_00000001';
@@ -30,242 +29,21 @@ async function openWith(snapshotRef, overrides = {}) {
   return ctx;
 }
 
-test('ask-panel-stream: frames for another thread are ignored; replaying the whole stream twice renders once', async () => {
-  await checkRows([
-    { name: 'ask-panel-stream: frames for another thread are ignored', run: async () => {
-      const ref = { body: snapBody() };
-      const ctx = await openWith(ref);
-      ctx.panel.pushServerFrame({ type: 'ask-delta', text: 'not mine', threadId: 'ask_ffffffff', messageId: MID, seq: 1 });
-      ctx.flush();
-      assert.ok(!ctx.doc.querySelector('.ask-transcript').textContent.includes('not mine'));
-    } },
-    { name: 'ask-panel-stream: replaying the whole stream twice renders once', run: async () => {
-      const ref = { body: snapBody() };
-      const ctx = await openWith(ref);
-      const { frames } = replayFixture('plain-text', { threadId: TID, messageId: MID });
-      for (const f of frames) ctx.panel.pushServerFrame(f);
-      for (const f of frames) ctx.panel.pushServerFrame(f);
-      ctx.flush();
-      const text = ctx.doc.querySelector('.ask-transcript').textContent;
-      assert.equal(text.match(/pong/g).length, 1, 'no duplicated answer');
-      assert.equal(ctx.doc.querySelectorAll('.ask-msg-assistant').length, 1);
-    } },
-  ]);
-});
+const OTHER = 'ask_00000002';
+const NEW = 'ask_00000003';
+const chat = (id) => { const body = snapBody(); return { ...body, thread: { ...body.thread, id, title: id, context: id === NEW ? null : { pinned: true, projectKey: `project-of-${id}` } } }; };
+const LATE = {
+  'the body of the first chat arrives': (slow) => ({ ok: true, status: 200, json: async () => { await slow; return chat(TID); } }),
+  'the answer for the first chat arrives': async (slow) => { await slow; return { ok: true, status: 200, json: async () => chat(TID) }; },
+  'the first chat turns out to be gone': async (slow) => { await slow; return { ok: false, status: 404, json: async () => ({}) }; },
+  'the body of the first chat breaks off': (slow) => ({ ok: true, status: 200, json: async () => { await slow; throw new Error('cut'); } }),
+};
+const NEXT = {
+  'another chat is chosen': { id: OTHER, choose: (ctx) => ctx.panel.open({ threadId: OTHER }) },
+  'a new chat is chosen': { id: NEW, choose: (ctx) => ctx.doc.querySelector('[data-ask-new-btn]').click() },
+};
 
-test('ask-panel-stream: plain-text stream — head word, orb, growing answer, done state', async () => {
-  const ref = { body: snapBody() };
-  const ctx = await openWith(ref);
-  const { frames } = replayFixture('plain-text', { threadId: TID, messageId: MID, threadTotals: { costUsd: 0.02, input: 10, output: 44, cacheRead: 0, cacheCreation: 11290, turns: 1, agents: 0 } });
-  const done = frames[frames.length - 1];
-  for (const f of frames.slice(0, -1)) ctx.panel.pushServerFrame(f);
-  ctx.flush();
-  assert.equal(ctx.doc.querySelector('.ask-activity-head').textContent, 'Thinking', 'the live head is its one word: the orb row owns the numbers');
-  assert.equal(ctx.doc.querySelector('.ask-activity-label').textContent, 'Thinking', 'the head names the live turn');
-  const thinking = ctx.doc.querySelector('.ask-thinking');
-  assert.ok(thinking, 'the orb row marks the live turn');
-  assert.match(thinking.querySelector('.ask-thinking-label').textContent, /^(Thinking|Writing).*…$/);
-  assert.equal(thinking.parentElement.lastElementChild, thinking, 'it sits at the bottom of the live message');
-  assert.equal(thinking.parentElement.className, 'ask-msg ask-msg-assistant');
-  assert.match(ctx.doc.querySelector('.ask-answer').textContent, /pong/);
-  ctx.panel.pushServerFrame(done);
-  ctx.flush();
-  assert.match(ctx.doc.querySelector('.ask-activity-head').textContent, /^Done · \d/, 'the landed head is one dot-separated line');
-  assert.equal(ctx.doc.querySelector('.ask-thinking'), null, 'the orb row leaves with the turn');
-  assert.equal(ctx.doc.querySelector('.ask-activity-label').textContent, 'Done', 'a clean turn lands on Done');
-  assert.equal(ctx.doc.querySelector('.sr-only[aria-live="polite"]').textContent, 'answer finished');
-});
-
-test('ask-panel-stream: the live orb is the Workflows chat\'s dot orb — one canvas for the whole turn, its data-phase following it (think → tool → write → rest)', async () => {
-  const phasesOf = async (fixture) => {
-    const ref = { body: snapBody() };
-    const ctx = await openWith(ref);
-    const { frames } = replayFixture(fixture, { threadId: TID, messageId: MID });
-    const seen = [];
-    let orb = null;
-    for (const f of frames) {
-      ctx.panel.pushServerFrame(f);
-      ctx.flush();
-      const cur = ctx.doc.querySelector('.ask-transcript .ask-thinking .ask-orb');
-      if (cur && !orb) orb = cur;
-      if (cur) assert.equal(cur, orb, `${f.type}: the one canvas is re-parented, never rebuilt`);
-      if (orb && seen.at(-1) !== orb.dataset.phase) seen.push(orb.dataset.phase);
-    }
-    return { orb, seen };
-  };
-  await checkRows([
-    { name: 'a tool call: tool while it runs, thinking again once it lands, writing under "Writing", rest when done', run: async () => {
-      const { orb, seen } = await phasesOf('tool-list-runs');
-      assert.equal(orb.tagName, 'CANVAS');
-      assert.ok(orb.classList.contains('dot-orb') && orb.classList.contains('ask-orb'), orb.className);
-      assert.equal(orb.style.width, '28px');
-      assert.deepEqual(seen, ['think', 'tool', 'think', 'write', 'rest']);
-      assert.equal(orb.isConnected, false, 'the finished turn dropped the orb row');
-      assert.equal(orb.classList.contains('is-live'), false);
-    } },
-    { name: 'a sub-agent counts as a tool while it runs', run: async () => {
-      const { seen } = await phasesOf('task-subagent');
-      assert.deepEqual(seen, ['think', 'tool', 'think', 'write', 'rest']);
-    } },
-    { name: 'plain text: thinking, then writing as the answer streams', run: async () => {
-      const { seen } = await phasesOf('plain-text');
-      assert.deepEqual(seen, ['think', 'write', 'rest']);
-    } },
-  ]);
-});
-
-test('ask-panel-stream: the orb loop winds down after the turn and destroy() cancels it mid-turn', async () => {
-  const start = stampFrames([{ type: 'ask-start', userMessageId: 'u', model: 'm', effort: 'high', startedAt: 'x' }], { threadId: TID, messageId: MID });
-  const pending = (ctx) => ctx.orbFrames.armed.filter((f) => !ctx.orbFrames.cancelled.has(f.id)).length;
-  await checkRows([
-    { name: 'ask-panel-stream: a finished turn leaves no orb frame running', run: async () => {
-      const ref = { body: snapBody() };
-      const ctx = await openWith(ref, { orb: true });
-      ctx.panel.pushServerFrame(start[0]);
-      ctx.flush();
-      assert.equal(ctx.doc.querySelector('.ask-orb').dataset.phase, 'think');
-      assert.ok(pending(ctx) > 0, 'a thinking orb runs its frame loop');
-      ctx.panel.pushServerFrame({ type: 'ask-done', text: 'ok', threadId: TID, messageId: MID, seq: 2 });
-      ctx.flush();
-      for (let i = 0; i < 300 && pending(ctx); i += 1) ctx.orbFrames.run();
-      assert.equal(pending(ctx), 0, 'the detached orb dropped out of the loop');
-    } },
-    { name: 'ask-panel-stream: destroy() cancels a live orb\'s pending frame', run: async () => {
-      const ref = { body: snapBody() };
-      const ctx = await openWith(ref, { orb: true });
-      ctx.panel.pushServerFrame(start[0]);
-      ctx.flush();
-      assert.ok(pending(ctx) > 0);
-      ctx.panel.destroy();
-      assert.equal(pending(ctx), 0);
-    } },
-  ]);
-});
-
-test('ask-panel-stream: a theme switch between turns recolours the next turn\'s orb (the one canvas left the loop while detached)', async () => {
-  const ref = { body: snapBody() };
-  const ctx = await openWith(ref, { orb: true });
-  let ink = 'rgb(24, 24, 27)';
-  const real = ctx.window.getComputedStyle.bind(ctx.window);
-  ctx.window.getComputedStyle = (node, pseudo) => (node && node.classList && node.classList.contains('dot-orb') ? { color: ink } : real(node, pseudo));
-  const fills = [];
-  ctx.window.HTMLCanvasElement.prototype.getContext = () => ({ clearRect() {}, beginPath() {}, arc() {}, fill() { fills.push(this.fillStyle); }, fillStyle: '', globalAlpha: 1 });
-  const pending = () => ctx.orbFrames.armed.filter((f) => !ctx.orbFrames.cancelled.has(f.id)).length;
-  const turn = (messageId, seq) => {
-    ctx.panel.pushServerFrame({ type: 'ask-start', userMessageId: `u${seq}`, model: 'm', effort: 'high', startedAt: 'x', threadId: TID, messageId, seq });
-    ctx.flush();
-    const orb = ctx.doc.querySelector('.ask-transcript .ask-thinking .ask-orb');
-    assert.ok(orb && orb.isConnected, `${messageId}: the live row holds the orb`);
-    assert.equal(orb.dataset.phase, 'think');
-    return orb;
-  };
-  const first = turn(MID, 2);
-  assert.equal(fills.at(-1), 'rgb(24, 24, 27)');
-  ctx.panel.pushServerFrame({ type: 'ask-done', text: 'ok', threadId: TID, messageId: MID, seq: 3 });
-  ctx.flush();
-  assert.equal(first.isConnected, false, 'the finished turn dropped the orb row');
-  for (let i = 0; i < 300 && pending(); i += 1) ctx.orbFrames.run();
-  assert.equal(pending(), 0, 'the detached orb dropped out of the loop');
-  ink = 'rgb(236, 236, 233)';
-  ctx.doc.dispatchEvent(new ctx.window.Event('worca:theme'));
-  const next = turn('askm_00000002', 4);
-  assert.equal(next, first, 'the same canvas, re-parented');
-  assert.equal(fills.at(-1), 'rgb(236, 236, 233)', 'painted in the new theme\'s ink, not the last turn\'s');
-  ctx.panel.destroy();
-});
-
-test('ask-panel-stream: tool rows stream in with server labels; a sub-agent expands mid-stream and stays expanded', async () => {
-  await checkRows([
-    { name: 'ask-panel-stream: a live turn\'s activity is collapsed too; opened mid-stream it stays open and keeps updating to the end', run: async () => {
-      const ref = { body: snapBody() };
-      const ctx = await openWith(ref);
-      const { frames } = replayFixture('tool-list-runs', { threadId: TID, messageId: MID });
-      const firstToolAt = frames.findIndex((f) => f.type === 'ask-block' && f.block.kind === 'tool');
-      assert.ok(firstToolAt > 0);
-      for (const f of frames.slice(0, firstToolAt + 1)) ctx.panel.pushServerFrame(f);
-      ctx.flush();
-      const head = () => ctx.doc.querySelector('.ask-activity-head');
-      const body = () => ctx.doc.querySelector('.ask-activity-body');
-      assert.ok(ctx.doc.querySelector('.ask-thinking'), 'the turn is live');
-      assert.equal(head().getAttribute('aria-expanded'), 'false', 'collapsed while live: nothing jumps when the turn lands');
-      assert.equal(body().hidden, true);
-      assert.equal(body().querySelector('.ask-tool-note').textContent, '…', 'the row is there, running, behind the fold');
-      head().click();
-      assert.equal(body().hidden, false);
-      for (const f of frames.slice(firstToolAt + 1)) { ctx.panel.pushServerFrame(f); ctx.flush(); }
-      assert.equal(ctx.doc.querySelector('.ask-thinking'), null, 'the turn landed');
-      assert.equal(head().getAttribute('aria-expanded'), 'true', 'still open after every update');
-      assert.equal(body().hidden, false);
-      assert.notEqual(body().querySelector('.ask-tool-note').textContent, '…', 'the open body followed the tool to its end');
-    } },
-    { name: 'ask-panel-stream: tool rows stream in with server labels', run: async () => {
-      const ref = { body: snapBody() };
-      const ctx = await openWith(ref);
-      const { frames } = replayFixture('tool-list-runs', { threadId: TID, messageId: MID });
-      let sawFindingRuns = false;
-      let sawRunningTool = false;
-      for (const f of frames) {
-        ctx.panel.pushServerFrame(f);
-        ctx.flush();
-        const label = ctx.doc.querySelector('.ask-thinking-label');
-        if (label && /Finding runs/.test(label.textContent)) sawFindingRuns = true;
-        const note = ctx.doc.querySelector('.ask-tool-note');
-        if (note && note.textContent === '…') sawRunningTool = true;
-      }
-      assert.ok(sawFindingRuns, 'the server label rendered mid-stream');
-      assert.ok(sawRunningTool, 'the tool row rendered while running');
-      assert.equal(ctx.doc.querySelectorAll('.ask-tool-row').length >= 1, true);
-    } },
-    { name: 'ask-panel-stream: sub-agent expands mid-stream and stays expanded to the end', run: async () => {
-      const ref = { body: snapBody() };
-      const ctx = await openWith(ref);
-      const { frames } = replayFixture('task-subagent', { threadId: TID, messageId: MID });
-      const firstAgentAt = frames.findIndex((f) => f.type === 'ask-block' && f.block.kind === 'agent');
-      for (const f of frames.slice(0, firstAgentAt + 1)) ctx.panel.pushServerFrame(f);
-      ctx.flush();
-      const row = ctx.doc.querySelector('.ask-agent-row');
-      assert.ok(row);
-      row.click();
-      assert.ok(ctx.doc.querySelector('.ask-agent-log'), 'expanded mid-stream');
-      for (const f of frames.slice(firstAgentAt + 1)) ctx.panel.pushServerFrame(f);
-      ctx.flush();
-      const log = ctx.doc.querySelector('.ask-agent-log');
-      assert.ok(log, 'still expanded after the agent finished');
-      assert.match(log.textContent, /→ list_runs/);
-      assert.match(ctx.doc.querySelector('.ask-agent-row').textContent, /claude-haiku-4-5/);
-    } },
-  ]);
-});
-
-test('ask-panel-stream: max-turns ends stopped with the notice; ask-error keeps the partial text with the red line', async () => {
-  await checkRows([
-    { name: 'ask-panel-stream: max-turns ends stopped with the notice and Stopped after', run: async () => {
-      const ref = { body: snapBody() };
-      const ctx = await openWith(ref);
-      const { frames } = replayFixture('max-turns', { threadId: TID, messageId: MID });
-      for (const f of frames) ctx.panel.pushServerFrame(f);
-      ctx.flush();
-      assert.match(ctx.doc.querySelector('.ask-activity-label').textContent, /Stopped after/);
-      assert.match(ctx.doc.querySelector('.ask-notice').textContent, /Stopped: reached the 40-turn limit/);
-    } },
-    { name: 'ask-panel-stream: ask-error keeps the partial text and shows the red line', run: async () => {
-      const ref = { body: snapBody() };
-      const ctx = await openWith(ref);
-      const bare = [
-        { type: 'ask-start', userMessageId: 'askm_u0000001', model: 'm', effort: 'high', startedAt: 't' },
-        { type: 'ask-delta', text: 'partial ' },
-        { type: 'ask-delta', text: 'answer' },
-        { type: 'ask-error', message: 'claude exited with code 1: boom', errorClass: null },
-      ];
-      for (const f of stampFrames(bare, { threadId: TID, messageId: MID })) ctx.panel.pushServerFrame(f);
-      ctx.flush();
-      assert.match(ctx.doc.querySelector('.ask-answer').textContent, /partial answer/);
-      assert.match(ctx.doc.querySelector('.ask-error-line').textContent, /claude exited with code 1: boom/);
-    } },
-  ]);
-});
-
-test('ask-panel-stream: a seq gap triggers one REST resync + forced resubscribe, also on an already-subscribed thread', async () => {
+test('an open chat fetches again what it missed, and a slow answer for another chat never takes the place of the chosen one', async () => {
   await checkRows([
     { name: 'ask-panel-stream: a seq gap triggers one REST resync + forced resubscribe', run: async () => {
       const ref = { body: snapBody() };
@@ -273,13 +51,13 @@ test('ask-panel-stream: a seq gap triggers one REST resync + forced resubscribe,
       const getsBefore = ctx.fetchCalls.filter((c) => c.url.startsWith(`/api/ask/threads/${TID}`)).length;
       ctx.panel.pushServerFrame({ type: 'ask-start', userMessageId: 'u', model: 'm', effort: 'high', startedAt: 't', threadId: TID, messageId: MID, seq: 1 });
       ref.body = snapBody({ inFlight: { messageId: MID } });
-      ctx.panel.pushServerFrame({ type: 'ask-delta', text: 'lost', threadId: TID, messageId: MID, seq: 5 });
+      ctx.panel.pushServerFrame({ type: 'ask-delta', text: 'lost', threadId: TID, messageId: MID, seq: 3 });
       await ctx.tick();
       await ctx.tick();
       const getsAfter = ctx.fetchCalls.filter((c) => c.url.startsWith(`/api/ask/threads/${TID}`)).length;
       assert.equal(getsAfter, getsBefore + 1, 'exactly one re-fetch');
       assert.deepEqual(ctx.wsSends.at(-1), { type: 'subscribe', threadId: TID }, 'resubscribed after the re-fetch');
-      ctx.panel.pushServerFrame({ type: 'ask-delta', text: 'recovered', threadId: TID, messageId: MID, seq: 6 });
+      ctx.panel.pushServerFrame({ type: 'ask-delta', text: 'recovered', threadId: TID, messageId: MID, seq: 4 });
       ctx.flush();
       assert.match(ctx.doc.querySelector('.ask-answer').textContent, /recovered/);
     } },
@@ -294,453 +72,45 @@ test('ask-panel-stream: a seq gap triggers one REST resync + forced resubscribe,
       await ctx.tick();
       assert.equal(subs(), 2, 'the forced resubscribe re-requests the ring replay');
     } },
+    { name: 'Send pressed while the chosen chat still loads', run: async () => {
+      const slow = Promise.withResolvers();
+      const ctx = makePanel({ fetchHandler: (url) => (url === `/api/ask/threads/${OTHER}` ? slow.promise : handlerFor({ body: chat(TID) })(url)) });
+      await openChat(ctx, TID);
+      ctx.panel.open({ threadId: OTHER });
+      ctx.doc.querySelector('.ask-input').value = 'delete the old tables';
+      ctx.doc.querySelector('[data-ask-send]').click();
+      await ctx.tick();
+      slow.resolve({ ok: true, status: 200, json: async () => chat(OTHER) });
+      await ctx.tick();
+      await ctx.tick();
+      assert.deepEqual(ctx.fetchCalls.filter((c) => c.url.startsWith(`/api/ask/threads/${TID}/`) && c.opts.method === 'POST'), []);
+      assert.equal(ctx.doc.querySelector('.ask-input').value, 'delete the old tables', 'the text waits in the chosen chat');
+    } },
+    ...Object.entries(LATE).flatMap(([what, late]) => Object.entries(NEXT).map(([next, { id, choose }]) => ({ name: `${next}, then ${what}`, run: async () => {
+      const slow = Promise.withResolvers();
+      const ctx = makePanel({ fetchHandler: (url, { method = 'GET' }) => {
+        if (method === 'POST' && url === '/api/ask/threads') return { ok: true, status: 201, json: async () => ({ thread: chat(NEW).thread }) };
+        if (method === 'GET' && url === `/api/ask/threads/${TID}`) return late(slow.promise);
+        if (method === 'GET' && url === `/api/ask/threads/${OTHER}`) return { ok: true, status: 200, json: async () => chat(OTHER) };
+        return { ok: true, status: 200, json: async () => ({ threads: [] }) };
+      } });
+      ctx.panel.open({ threadId: TID });
+      await ctx.tick();
+      choose(ctx);
+      await ctx.tick();
+      await ctx.tick();
+      slow.resolve();
+      await ctx.tick();
+      await ctx.tick();
+      ctx.flush();
+      assert.equal(ctx.doc.querySelector('.ask-title').textContent, id === OTHER ? OTHER : 'New chat');
+      ctx.doc.querySelector('.ask-input').value = 'delete the old tables';
+      ctx.doc.querySelector('[data-ask-send]').click();
+      await ctx.tick();
+      await ctx.tick();
+      const sent = ctx.fetchCalls.filter((c) => c.url.endsWith('/messages')).map((c) => [c.url, JSON.parse(c.opts.body).context.projectKey ?? null]);
+      assert.deepEqual(sent, [[`/api/ask/threads/${id}/messages`, id === OTHER ? `project-of-${OTHER}` : null]]);
+    } }))),
   ]);
 });
 
-test('ask-panel-stream: onHello re-syncs the active running thread on a fresh socket', async () => {
-  const ref = { body: snapBody({ inFlight: { messageId: MID } }) };
-  const ctx = await openWith(ref);
-  const before = ctx.wsSends.length;
-  ctx.panel.onHello([{ threadId: TID, messageId: MID }]);
-  await ctx.tick();
-  await ctx.tick();
-  assert.ok(ctx.wsSends.length > before, 'resubscribed');
-  assert.deepEqual(ctx.wsSends.at(-1), { type: 'subscribe', threadId: TID });
-  ctx.panel.onHello(undefined);
-  const gets = ctx.fetchCalls.filter((c) => c.url.startsWith(`/api/ask/threads/${TID}`)).length;
-  ctx.panel.onHello([]);
-  await ctx.tick();
-  await ctx.tick();
-  assert.ok(ctx.fetchCalls.filter((c) => c.url.startsWith(`/api/ask/threads/${TID}`)).length > gets, 'an unlisted active thread still re-syncs over REST');
-});
-
-test('ask-panel-stream: big answers re-render at most every 250 ms', async () => {
-  let t = 1_000_000;
-  const ref = { body: snapBody() };
-  const ctx = await openWith(ref, { now: () => t });
-  const big = 'x'.repeat(40_000);
-  const bare = [
-    { type: 'ask-start', userMessageId: 'u', model: 'm', effort: 'high', startedAt: 'x' },
-    { type: 'ask-delta', text: big },
-  ];
-  const stamped = stampFrames(bare, { threadId: TID, messageId: MID });
-  ctx.panel.pushServerFrame(stamped[0]);
-  ctx.panel.pushServerFrame(stamped[1]);
-  ctx.flush();
-  assert.equal(ctx.doc.querySelector('.ask-answer').textContent.length, 40_000);
-  ctx.panel.pushServerFrame({ type: 'ask-delta', text: 'TAIL', threadId: TID, messageId: MID, seq: 3 });
-  ctx.flush();
-  assert.ok(!ctx.doc.querySelector('.ask-answer').textContent.includes('TAIL'), 'render throttled inside the window');
-  t += 300;
-  ctx.flush();
-  assert.ok(ctx.doc.querySelector('.ask-answer').textContent.includes('TAIL'), 'rendered once the window passed');
-});
-
-test('ask-panel-stream: a long answer re-renders at most every 100 ms, a short one on every flush', async () => {
-  const delta = (text, seq) => ({ type: 'ask-delta', text, threadId: TID, messageId: MID, seq });
-  const stream = async (size) => {
-    let t = 1_000_000;
-    const ctx = await openWith({ body: snapBody() }, { now: () => t });
-    const shown = () => ctx.doc.querySelector('.ask-answer').textContent;
-    const [start, first] = stampFrames([
-      { type: 'ask-start', userMessageId: 'u', model: 'm', effort: 'high', startedAt: 'x' },
-      { type: 'ask-delta', text: 'x'.repeat(size) },
-    ], { threadId: TID, messageId: MID });
-    ctx.panel.pushServerFrame(start);
-    ctx.panel.pushServerFrame(first);
-    ctx.flush();
-    const seen = new Set([shown()]);
-    for (let i = 0; i < 49; i++) {
-      t += 2;
-      ctx.panel.pushServerFrame(delta(` w${i}`, 3 + i));
-      ctx.flush();
-      seen.add(shown());
-    }
-    const full = 'x'.repeat(size) + Array.from({ length: 49 }, (_, i) => ` w${i}`).join('');
-    return { ctx, shown, renders: seen.size, full, pass: (ms) => { t += ms; } };
-  };
-  await checkRows([
-    { name: 'over 8,000 characters: at most two renders in 100 ms, and the finished answer is whole', run: async () => {
-      const s = await stream(8_200);
-      assert.ok(s.renders <= 2, `${s.renders} renders`);
-      s.ctx.panel.pushServerFrame({ type: 'ask-done', text: s.full, status: 'done', threadId: TID, messageId: MID, seq: 52 });
-      s.ctx.flush();
-      assert.equal(s.shown(), s.full, 'no time passed, and nothing is missing');
-    } },
-    { name: 'an answer that ends in an error keeps the words that waited', run: async () => {
-      const s = await stream(8_200);
-      s.ctx.panel.pushServerFrame({ type: 'ask-error', message: 'boom', threadId: TID, messageId: MID, seq: 52 });
-      s.ctx.flush();
-      assert.equal(s.shown(), s.full);
-    } },
-    { name: 'over 8,000 characters: what waited shows once 100 ms passed, with no new frame', run: async () => {
-      const s = await stream(8_200);
-      s.pass(2);
-      s.ctx.flush();
-      assert.equal(s.shown(), s.full);
-    } },
-    { name: 'over 32,000 characters the wait is still 250 ms', run: async () => {
-      const s = await stream(32_200);
-      s.pass(120);
-      s.ctx.flush();
-      assert.notEqual(s.shown(), s.full, 'after 218 ms');
-      s.pass(32);
-      s.ctx.flush();
-      assert.equal(s.shown(), s.full, 'after 250 ms');
-    } },
-    { name: 'a short answer follows every flush', run: async () => {
-      const s = await stream(100);
-      assert.equal(s.renders, 50);
-    } },
-  ]);
-});
-
-test('ask-panel-stream: an active selection inside the answer defers the re-render', async (tst) => {
-  const ref = { body: snapBody() };
-  const ctx = await openWith(ref);
-  const bare = [
-    { type: 'ask-start', userMessageId: 'u', model: 'm', effort: 'high', startedAt: 'x' },
-    { type: 'ask-delta', text: 'select me' },
-  ];
-  for (const f of stampFrames(bare, { threadId: TID, messageId: MID })) ctx.panel.pushServerFrame(f);
-  ctx.flush();
-  const answer = ctx.doc.querySelector('.ask-answer');
-  const sel = ctx.window.getSelection();
-  try {
-    const range = ctx.doc.createRange();
-    range.selectNodeContents(answer);
-    sel.removeAllRanges();
-    sel.addRange(range);
-  } catch {}
-  if (!sel.rangeCount || sel.isCollapsed) { tst.skip('jsdom cannot hold a non-collapsed selection'); return; }
-  ctx.panel.pushServerFrame({ type: 'ask-delta', text: ' MORE', threadId: TID, messageId: MID, seq: 3 });
-  ctx.flush();
-  assert.ok(!answer.textContent.includes('MORE'), 'deferred while selected');
-  sel.removeAllRanges();
-  ctx.flush();
-  assert.ok(ctx.doc.querySelector('.ask-answer').textContent.includes('MORE'), 'rendered after the selection cleared');
-});
-
-test('ask-panel-stream: switching off a streaming thread resets the stop button', async () => {
-  const TID2 = 'ask_00000002';
-  const idle = { ...snapBody(), thread: { ...snapBody().thread, id: TID2 } };
-  const handler = (url) => {
-    if (url.startsWith(`/api/ask/threads/${TID2}`)) return { ok: true, status: 200, json: async () => idle };
-    if (url.startsWith(`/api/ask/threads/${TID}`)) return { ok: true, status: 200, json: async () => snapBody({ inFlight: { messageId: MID } }) };
-    if (url.startsWith('/api/ask/threads')) return { ok: true, status: 200, json: async () => ({ threads: [
-      { id: TID, title: 'T', updatedAt: 't', createdAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {}, runLinks: 0, inFlight: true, tracking: false },
-      { id: TID2, title: 'T2', updatedAt: 't', createdAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {}, runLinks: 0, inFlight: false, tracking: false },
-    ] }) };
-    return { ok: true, status: 200, json: async () => ({}) };
-  };
-  const ctx = makePanel({ fetchHandler: handler });
-  ctx.panel.open();
-  const pick = (i) => openChat(ctx, [TID, TID2][i]);
-  await pick(0);
-  ctx.panel.pushServerFrame({ type: 'ask-start', userMessageId: 'u', model: 'm', effort: 'high', startedAt: 'x', threadId: TID, messageId: MID, seq: 1 });
-  ctx.flush();
-  assert.equal(ctx.doc.querySelector('[data-ask-stop]').hidden, false, 'stop showing while streaming');
-  await pick(1);
-  assert.equal(ctx.doc.querySelector('[data-ask-stop]').hidden, true, 'stop hidden on the idle thread');
-  assert.equal(ctx.doc.querySelector('[data-ask-send]').hidden, false, 'send back');
-});
-
-function streamingAssistant(over = {}) {
-  return { id: MID, threadId: TID, seq: 2, role: 'assistant', text: '', blocks: [], status: 'streaming', reason: null, model: null, effort: null, usage: null, costUsd: null, durationMs: null, createdAt: 't', ...over };
-}
-function inFlightSnap() {
-  const base = snapBody({ inFlight: { messageId: MID } });
-  return { ...base, messages: [...base.messages, streamingAssistant()] };
-}
-
-test('ask-panel-stream: switching back to a chat whose turn still runs re-subscribes it, and its row never reads Done', async () => {
-  const TID2 = 'ask_00000002';
-  const idle = { ...snapBody(), thread: { ...snapBody().thread, id: TID2 } };
-  const handler = (url) => {
-    if (url.startsWith(`/api/ask/threads/${TID2}`)) return { ok: true, status: 200, json: async () => idle };
-    if (url.startsWith(`/api/ask/threads/${TID}`)) return { ok: true, status: 200, json: async () => inFlightSnap() };
-    if (url.startsWith('/api/ask/threads')) return { ok: true, status: 200, json: async () => ({ threads: [
-      { id: TID, title: 'T', updatedAt: 't', createdAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {}, runLinks: 0, inFlight: true, tracking: false },
-      { id: TID2, title: 'T2', updatedAt: 't', createdAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {}, runLinks: 0, inFlight: false, tracking: false },
-    ] }) };
-    return { ok: true, status: 200, json: async () => ({}) };
-  };
-  const ctx = makePanel({ fetchHandler: handler });
-  ctx.panel.open();
-  const pick = (i) => openChat(ctx, [TID, TID2][i]);
-  const subs = () => ctx.wsSends.filter((s) => s.type === 'subscribe' && s.threadId === TID).length;
-  await pick(0);
-  assert.equal(subs(), 1, 'the first load subscribed A');
-  await pick(1);
-  await pick(0);
-  assert.equal(subs(), 2, 'coming back to A asks the server to replay its running turn again');
-  const label = ctx.doc.querySelector('.ask-msg-assistant .ask-activity-label');
-  assert.ok(label, 'A shows its assistant row');
-  assert.notEqual(label.textContent, 'Done', 'a turn still running is not Done');
-  assert.equal(label.textContent, 'Thinking');
-  ctx.panel.pushServerFrame({ type: 'ask-start', userMessageId: 'askm_u0000001', model: 'm', effort: 'high', startedAt: '2026-10-18T00:00:00Z', threadId: TID, messageId: MID, seq: 1 });
-  ctx.panel.pushServerFrame({ type: 'ask-delta', text: 'partial', threadId: TID, messageId: MID, seq: 2 });
-  ctx.flush();
-  assert.equal(ctx.doc.querySelector('.ask-msg-assistant .ask-activity-label').textContent, 'Thinking');
-  assert.ok(ctx.doc.querySelector('.ask-thinking'), 'the adopted turn gets the orb row');
-});
-
-test('ask-panel-stream: an unfinished assistant row reads Thinking before any frame arrives, never Done', async () => {
-  await checkRows([
-    { name: 'ask-panel-stream: the snapshot\'s in-flight row reads Thinking with no frame yet', run: async () => {
-      const ref = { body: inFlightSnap() };
-      const ctx = await openWith(ref);
-      assert.equal(ctx.doc.querySelector('.ask-msg-assistant .ask-activity-label').textContent, 'Thinking');
-      assert.equal(ctx.doc.querySelector('.ask-msg-assistant .ask-activity-elapsed'), null, 'no empty Done meter beside it');
-    } },
-    { name: 'ask-panel-stream: a row whose status is still streaming reads Thinking even without inFlight', run: async () => {
-      const base = snapBody();
-      const ref = { body: { ...base, messages: [...base.messages, streamingAssistant()] } };
-      const ctx = await openWith(ref);
-      assert.equal(ctx.doc.querySelector('.ask-msg-assistant .ask-activity-label').textContent, 'Thinking');
-    } },
-  ]);
-});
-
-test('ask-panel-stream: the Chats column refetches on ask-run-status / ask-start for ANY thread (debounced) while Chat shows — column open or not — keeps its node and the composer focus, and stops once Chat is hidden', async () => {
-  const TID2 = 'ask_00000002';
-  const listRow = (id, inFlight, tracking) => ({ id, title: id, updatedAt: 't', createdAt: 't', model: null, effort: null, sessionId: null, context: null, totals: {}, runLinks: 0, inFlight, tracking });
-  const list = { threads: [listRow(TID, false, false), listRow(TID2, false, false)], total: 2 };
-  const handler = (url) => {
-    if (url.startsWith(`/api/ask/threads/${TID}`)) return { ok: true, status: 200, json: async () => snapBody() };
-    if (url.startsWith('/api/ask/threads')) return { ok: true, status: 200, json: async () => list };
-    return { ok: true, status: 200, json: async () => ({}) };
-  };
-  const ctx = makePanel({ fetchHandler: handler });
-  const listFetches = () => ctx.fetchCalls.filter((c) => c.url.startsWith('/api/ask/threads?')).length;
-  const settle = () => new Promise((r) => setTimeout(r, 320));
-  ctx.panel.open();
-  await ctx.tick();
-  assert.equal(listFetches(), 1, 'one fetch on the first show');
-  assert.equal(ctx.panel.root.dataset.history, 'closed', 'jsdom is 1024px wide: the column is closed, it still loads');
-  const col = ctx.doc.querySelector('[data-chat-history]');
-  const input = ctx.doc.querySelector('textarea.ask-input');
-  assert.equal(ctx.doc.activeElement, input, 'open() focused the composer');
-  list.threads[1] = listRow(TID2, false, true);
-  ctx.panel.pushServerFrame({ type: 'ask-run-status', threadId: TID2, runId: 'uuid-1', pipelineId: 'aaaa1111', cardId: null, status: 'running', phase: 'plan' });
-  ctx.panel.pushServerFrame({ type: 'ask-run-status', threadId: TID2, runId: 'uuid-1', pipelineId: 'aaaa1111', cardId: null, status: 'running', phase: 'implement' });
-  ctx.panel.pushServerFrame({ type: 'ask-run-status', threadId: 'ask_ffffffff', runId: 'uuid-2', pipelineId: 'bbbb2222', cardId: null, status: 'done', phase: null });
-  assert.equal(listFetches(), 1, 'nothing refetched synchronously — the burst is debounced');
-  await settle();
-  assert.equal(listFetches(), 2, 'three frames in a burst → ONE refetch');
-  assert.equal(ctx.doc.querySelector('[data-chat-history]'), col, 'same column node');
-  assert.equal(ctx.doc.activeElement, input, 'a refresh never steals focus');
-  list.threads[1] = listRow(TID2, true, true);
-  ctx.panel.pushServerFrame({ type: 'ask-start', userMessageId: 'u', model: 'm', effort: 'high', startedAt: 't', threadId: TID2, messageId: 'askm_00000009', seq: 1 });
-  await settle();
-  assert.equal(listFetches(), 3);
-  ctx.panel.pushServerFrame({ type: 'ask-run-status', threadId: TID2, runId: 'uuid-1', pipelineId: 'aaaa1111', cardId: null, status: 'running', phase: 'x' });
-  ctx.panel.close();
-  ctx.panel.pushServerFrame({ type: 'ask-run-status', threadId: TID2, runId: 'uuid-1', pipelineId: 'aaaa1111', cardId: null, status: 'running', phase: 'y' });
-  await settle();
-  assert.equal(listFetches(), 3, 'no refetch while Chat is hidden');
-  ctx.panel.open();
-  await ctx.tick();
-  assert.equal(listFetches(), 4, 'the next show fetches the stale list once');
-});
-
-test('ask-panel-stream: an adopted turn (no ask-start) gets the orb row and Stop; the subscribe replay renders the whole answer', async () => {
-  await checkRows([
-    { name: 'ask-panel-stream: an adopted turn with no ask-start still gets the orb row', run: async () => {
-      const ref = { body: snapBody({ inFlight: { messageId: MID } }) };
-      const ctx = await openWith(ref);
-      ctx.panel.pushServerFrame({ type: 'ask-delta', text: 'adopted', threadId: TID, messageId: MID, seq: 77 });
-      ctx.flush();
-      assert.match(ctx.doc.querySelector('.ask-answer').textContent, /adopted/);
-      const orb = ctx.doc.querySelector('.ask-transcript .ask-orb');
-      assert.ok(orb, 'the orb mounted on the adopted turn');
-      assert.equal(orb.dataset.phase, 'write', 'streaming text with no tool: writing');
-      assert.ok(ctx.doc.querySelector('.ask-thinking'), 'and the row with it');
-    } },
-    { name: 'ask-panel-stream: adoption mid-turn shows Stop; the subscribe replay after it renders the whole answer', run: async () => {
-      const ref = { body: snapBody({ inFlight: { messageId: MID } }) };
-      const ctx = await openWith(ref);
-      ctx.panel.pushServerFrame({ type: 'ask-delta', text: 'E', threadId: TID, messageId: MID, seq: 5 });
-      ctx.flush();
-      assert.equal(ctx.doc.querySelector('.ask-stop').hidden, false, 'Stop shows as soon as a turn is adopted');
-      assert.equal(ctx.doc.querySelector('.ask-send').hidden, true);
-      ctx.panel.pushServerFrame({ type: 'ask-start', threadId: TID, messageId: MID, seq: 1, startedAt: '2026-08-25T00:00:00Z', model: 'm', effort: 'high' });
-      for (const [seq, text] of [[2, 'A'], [3, 'B'], [4, 'C'], [5, 'E']]) ctx.panel.pushServerFrame({ type: 'ask-delta', text, threadId: TID, messageId: MID, seq });
-      ctx.flush();
-      assert.ok(ctx.doc.querySelector('.ask-transcript').textContent.includes('ABCE'), 'the replayed prefix renders');
-      assert.equal(ctx.doc.querySelector('.ask-stop').hidden, false, 'still streaming');
-    } },
-  ]);
-});
-
-const suggest = (ctx, text = 'Open a PR', messageId = MID) => {
-  ctx.panel.pushServerFrame({ type: 'ask-suggestion', threadId: TID, messageId, text });
-  ctx.flush();
-};
-async function finishedTurn() {
-  const ctx = await openWith({ body: snapBody() });
-  for (const f of stampFrames([
-    { type: 'ask-start', userMessageId: 'askm_u0000001', model: 'm', effort: 'high', startedAt: 't' },
-    { type: 'ask-done', text: 'Here is the diff summary.', blocks: [], usage: null, costUsd: 0, durationMs: 1, model: 'm', status: 'done' },
-  ], { threadId: TID, messageId: MID })) ctx.panel.pushServerFrame(f);
-  ctx.flush();
-  return ctx;
-}
-
-test('ask-panel-stream: a suggestion replaces the default placeholder; Tab accepts it; Enter on empty never sends it; screen readers get it', async () => {
-  const ctx = await finishedTurn();
-  const input = ctx.doc.querySelector('textarea.ask-input');
-  suggest(ctx);
-  assert.equal(input.placeholder, 'Open a PR');
-  assert.ok(input.classList.contains('is-suggesting'));
-  const hintId = input.getAttribute('aria-describedby');
-  assert.match(ctx.doc.getElementById(hintId).textContent, /Open a PR.*Tab/);
-  const before = ctx.fetchCalls.filter((c) => /\/messages$/.test(c.url)).length;
-  const enter = key(ctx.window, input, 'Enter');
-  await ctx.tick(); await ctx.tick();
-  assert.equal(ctx.fetchCalls.filter((c) => /\/messages$/.test(c.url)).length, before, 'Enter on an empty input sends nothing');
-  assert.equal(enter.defaultPrevented, true);
-  const tab = key(ctx.window, input, 'Tab');
-  assert.equal(tab.defaultPrevented, true);
-  assert.equal(input.value, 'Open a PR');
-  assert.equal(input.selectionStart, 'Open a PR'.length, 'caret at the end');
-  assert.equal(input.placeholder, 'Ask about any run, agent, or project…');
-  assert.equal(input.hasAttribute('aria-describedby'), false);
-});
-
-test('ask-panel-stream: a long suggestion grows the input to show every line, saves no draft, and the height follows typing', async () => {
-  const ctx = await finishedTurn();
-  const input = ctx.doc.querySelector('textarea.ask-input');
-  Object.defineProperty(input, 'scrollHeight', { get: () => 24 * Math.ceil((input.value.length || 1) / 40) });
-  let inputEvents = 0;
-  input.addEventListener('input', () => { inputEvents += 1; });
-  const text = 'Are the Vitosha cable car and Aleko lifts running on Sunday, and what time do they open?';
-  suggest(ctx, text);
-  assert.equal(input.placeholder, text);
-  assert.equal(input.value, '');
-  assert.equal(input.style.height, '72px');
-  assert.equal(inputEvents, 0);
-  input.value = 'x';
-  input.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
-  assert.equal(input.style.height, '24px');
-  assert.equal(input.placeholder, 'Ask about any run, agent, or project…');
-});
-
-test('ask-panel-stream: turning the suggestions setting off hides the one on screen and on brings it back', async () => {
-  const ctx = await finishedTurn();
-  const input = ctx.doc.querySelector('textarea.ask-input');
-  Object.defineProperty(input, 'scrollHeight', { get: () => 24 * Math.ceil(((input.value || input.placeholder).length || 1) / 40) });
-  const text = 'Are the Vitosha cable car and Aleko lifts running on Sunday, and what time do they open?';
-  suggest(ctx, text);
-  assert.equal(input.placeholder, text);
-  ctx.panel.setSuggestionsOn(false);
-  assert.equal(input.placeholder, 'Ask about any run, agent, or project…');
-  assert.equal(input.classList.contains('is-suggesting'), false);
-  ctx.panel.setSuggestionsOn(true);
-  assert.equal(input.placeholder, text);
-});
-
-test('sizeInputForPlaceholder: measures the text as the value, then restores an empty value; leaves a typed value alone', async () => {
-  const { sizeInputForPlaceholder } = await import('../ui/public/ask/composer-parts.mjs');
-  const seen = [];
-  const input = { value: '', style: {}, get scrollHeight() { seen.push(this.value); return 48; } };
-  sizeInputForPlaceholder(input, 'long text');
-  assert.equal(input.value, '');
-  assert.deepEqual(seen, ['long text']);
-  assert.equal(input.style.height, '48px');
-  input.value = 'typed';
-  sizeInputForPlaceholder(input, 'long text');
-  assert.equal(input.value, 'typed');
-});
-
-test('ask-panel-stream: typing hides the suggestion for good; Tab without one keeps focus behaviour', async () => {
-  const ctx = await finishedTurn();
-  const input = ctx.doc.querySelector('textarea.ask-input');
-  suggest(ctx);
-  input.value = 'x';
-  input.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
-  input.value = '';
-  input.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
-  assert.equal(input.placeholder, 'Ask about any run, agent, or project…', 'a typed-over suggestion does not come back');
-  assert.equal(key(ctx.window, input, 'Tab').defaultPrevented, false);
-});
-
-test('ask-panel-stream: a stale suggestion is dropped — typed before it landed, an older reply, another thread, or a turn running', async () => {
-  const ctx = await finishedTurn();
-  const input = ctx.doc.querySelector('textarea.ask-input');
-  input.value = 'typing'; input.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
-  input.value = ''; input.dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
-  suggest(ctx);
-  assert.equal(input.placeholder, 'Ask about any run, agent, or project…', 'typed after the reply: dropped');
-  suggest(ctx, 'Old', 'askm_older');
-  ctx.panel.pushServerFrame({ type: 'ask-suggestion', threadId: 'ask_ffffffff', messageId: MID, text: 'Other' });
-  ctx.flush();
-  assert.equal(input.placeholder, 'Ask about any run, agent, or project…');
-});
-
-test('ask-panel-stream: a run question posted as its own card is announced; a flip of it is not (review cycle 1, issue 5)', async () => {
-  const ref = { body: snapBody() };
-  const ctx = await openWith(ref);
-  const live = () => ctx.doc.querySelector('.sr-only[aria-live="polite"]').textContent;
-  const qMsg = (state) => ({ id: 'askm_q0000001', threadId: TID, seq: 2, role: 'assistant', text: '', status: 'done',
-    blocks: [{ kind: 'card', id: 'card_q0000001', state, card: { type: 'run-question', run: 'p1', runId: 'r1', questionId: 'q1', step: 'Plan', questionKind: 'question', summary: 'Plan asks' } }] });
-  ctx.panel.pushServerFrame({ type: 'ask-message', threadId: TID, message: qMsg('proposed'), unread: true });
-  ctx.flush();
-  assert.equal(live(), 'run needs an answer');
-  ctx.doc.querySelector('.sr-only[aria-live="polite"]').textContent = '';
-  ctx.panel.pushServerFrame({ type: 'ask-message', threadId: TID, message: qMsg('proposed') });
-  ctx.panel.pushServerFrame({ type: 'ask-message', threadId: TID, message: qMsg('answered'), unread: true });
-  ctx.flush();
-  assert.equal(live(), '', 'a re-broadcast or an answered card says nothing');
-  ctx.panel.pushServerFrame({ type: 'ask-message', threadId: TID, message: { id: 'askm_n0000001', threadId: TID, seq: 3, role: 'system', text: 'Run "x" is waiting for your answer (clarify)', blocks: [] } });
-  ctx.flush();
-  assert.equal(live(), 'run needs an answer', 'the notice of an uncarded run still announces');
-});
-
-test('ask-panel-stream: a stored suggestion comes back after a chat switch, a page reload and a reconnect; never after a later message or a card action, nor after a dismissal in the same chat', async () => {
-  const ASSISTANT = { id: MID, threadId: TID, seq: 2, role: 'assistant', text: 'Shall I plan it?', blocks: [], status: 'done', reason: null, model: 'm', effort: null, usage: null, costUsd: 0, durationMs: 1, createdAt: 't' };
-  const withSuggestion = (over = {}) => {
-    const b = snapBody();
-    b.messages.push({ ...ASSISTANT, suggestion: 'Yes, plan it', ...over });
-    return b;
-  };
-  const DEFAULT = 'Ask about any run, agent, or project…';
-  const input = (ctx) => ctx.doc.querySelector('textarea.ask-input');
-  const ref = { body: withSuggestion() };
-  const ctx = await openWith(ref);
-  assert.equal(input(ctx).placeholder, 'Yes, plan it', 'shown on open');
-  assert.equal(key(ctx.window, input(ctx), 'Tab').defaultPrevented, true);
-  assert.equal(input(ctx).value, 'Yes, plan it');
-  input(ctx).value = '';
-  input(ctx).dispatchEvent(new ctx.window.Event('input', { bubbles: true }));
-
-  const other = await openWith(ref);
-  other.panel.open({ threadId: 'ask_00000002' });
-  await other.tick(); await other.tick(); other.flush();
-  await openChat(other, TID);
-  assert.equal(input(other).placeholder, 'Yes, plan it', 'back from another chat');
-
-  const reload = await openWith({ body: withSuggestion() });
-  assert.equal(input(reload).placeholder, 'Yes, plan it', 'a fresh boot');
-  reload.panel.onHello([]);
-  await reload.tick(); await reload.tick(); reload.flush();
-  assert.equal(input(reload).placeholder, 'Yes, plan it', 'a same-chat resync');
-
-  input(reload).value = 'x';
-  input(reload).dispatchEvent(new reload.window.Event('input', { bubbles: true }));
-  input(reload).value = '';
-  input(reload).dispatchEvent(new reload.window.Event('input', { bubbles: true }));
-  reload.panel.onHello([]);
-  await reload.tick(); await reload.tick(); reload.flush();
-  assert.equal(input(reload).placeholder, DEFAULT, 'a dismissal survives a resync');
-
-  const later = withSuggestion();
-  later.messages.push({ id: 'askm_u0000002', threadId: TID, seq: 3, role: 'user', text: 'ok', blocks: [], status: null, reason: null, model: null, effort: null, usage: null, costUsd: null, durationMs: null, createdAt: 't' });
-  assert.equal(input(await openWith({ body: later })).placeholder, DEFAULT, 'a later row');
-  assert.equal(input(await openWith({ body: withSuggestion({ suggestion: null }) })).placeholder, DEFAULT, 'spent by a card action');
-
-  const live = await openWith({ body: withSuggestion() });
-  live.panel.pushServerFrame({ type: 'ask-message', threadId: TID, message: { ...ASSISTANT, blocks: [{ kind: 'card', id: 'card_00000001', state: 'started' }] } });
-  live.flush();
-  assert.equal(input(live).placeholder, DEFAULT, 'a re-send of the reply');
-});

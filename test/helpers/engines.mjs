@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { createOrchestrator } from '../../src/core/orchestrator.mjs';
-import { BOOKEND_EXECUTION_IDS } from '../../src/shared/graph/constants.mjs';
 import { SEED_TEMPLATES } from '../../src/core/graph/seed-templates.mjs';
 import { writeGraphWorkflow } from '../../src/core/workflows.mjs';
 
@@ -48,20 +47,6 @@ export const ENGINES = [
   },
 ];
 
-export function sharedRun(key, start) {
-  const cache = (sharedRun._c ??= new Map());
-  if (!cache.has(key)) {
-    cache.set(key, Promise.resolve().then(start).then((r) => ({
-      ...r,
-      state: deepFreeze(structuredClone(r.state ?? r.orch.getState())),
-      ...(r.events ? { events: deepFreeze(structuredClone(r.events)) } : {}),
-    })));
-  }
-  return cache.get(key);
-}
-
-export const isBookend = (p) => BOOKEND_EXECUTION_IDS.includes(p.executionId);
-
 export async function stopAt(orch, pred) {
   let hit = null;
   const onExec = (p) => {
@@ -77,22 +62,8 @@ export async function stopAt(orch, pred) {
   return res;
 }
 
-export const afterStarts = (n, { agentsOnly = true, skip = [] } = {}) => {
-  let k = 0;
-  return (p) => p.status === 'start' && !isBookend(p) && (!agentsOnly || !!p.agentKey)
-    && !skip.includes(p.nodeId) && ++k >= n;
-};
-
 export async function seedQuickFix() {
   const t = SEED_TEMPLATES.find((x) => x.id === 'wf_quick-fix');
   await writeGraphWorkflow({ id: t.id, name: t.name, domain: t.domain, nodes: t.nodes, wires: t.wires });
   return t.id;
-}
-
-function deepFreeze(o) {
-  if (o && typeof o === 'object' && !Object.isFrozen(o)) {
-    Object.freeze(o);
-    for (const v of Object.values(o)) deepFreeze(v);
-  }
-  return o;
 }

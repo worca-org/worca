@@ -15,9 +15,11 @@ import { GRAPH_ARCHITECTURE_WORKFLOW } from './graph/architecture-workflow.mjs';
 import { GRAPH_PROMO_VIDEO_WORKFLOW } from './graph/promo-video-workflow.mjs';
 import { GRAPH_BUILD_PLAN_WORKFLOW } from './graph/build-plan-workflow.mjs';
 import { GRAPH_SHAPER_WORKFLOW } from './graph/shaper-workflow.mjs';
+import { GRAPH_PAST_TESTS_WORKFLOW } from './graph/past-tests-workflow.mjs';
 import { SHIPPED_SEEDS } from './graph/shipped-seeds.mjs';
 import { closeOldShaperWork, oldShaperActs, oldShaperWork } from './migrations/old-shaper.mjs';
 import { backfillResolveRounds } from './migrations/resolve-rounds.mjs';
+import { addDiscardCards } from './migrations/discard-card.mjs';
 
 let _db = null;
 let _txDepth = 0;
@@ -28,7 +30,7 @@ const BUSY_TIMEOUT_MS = 5000;
 const OPEN_RETRY_LIMIT = 100;
 const OPEN_BACKOFF_MS = 15;
 
-export const SCHEMA_VERSION = 120;
+export const SCHEMA_VERSION = 121;
 
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
 
@@ -2065,6 +2067,10 @@ export function migrate(db) {
       db.exec('DROP INDEX IF EXISTS idx_scheduled_runs_slice_feature; DROP INDEX IF EXISTS idx_scheduled_runs_verify_feature');
     }
     if (current < 119) backfillResolveRounds(db);
+    if (current < 121) {
+      seedShippedWorkflow(db, GRAPH_PAST_TESTS_WORKFLOW);
+      addDiscardCards(db);
+    }
     if (current < SCHEMA_VERSION) for (const { graph, fingerprints } of SHIPPED_SEEDS) refreshShippedSeed(db, graph, fingerprints);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');

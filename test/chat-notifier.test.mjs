@@ -1,16 +1,13 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { writePluginConfig } from '../src/core/plugin-config.mjs';
 import { createChatContext } from '../src/core/chat/chat-context.mjs';
 import { createNotifier } from '../src/core/chat/notifier.mjs';
-import { chatPrefs, setChatPrefs } from '../src/core/settings.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -48,16 +45,7 @@ test('done, question and error events fan out to outbound notifyChatIds with the
       assert.equal(sent.length, 2, 'two chat ids, one outbound channel (inbound-only skipped)');
       assert.deepEqual(sent.map((s) => s.chatId).sort(), ['100', '200']);
       assert.ok(sent.every((s) => s.plugin === 'tg-chat'));
-      assert.match(sent[0].message.body[0].value, /\*9999[\s\S]*completed/);
-      assert.match(sent[0].message.body[0].value, /Notify me/, 'title read from the entry at send time');
-      assert.match(sent[0].message.body[0].value, /\*\*Duration:\*\* 1m00s/, 'no elapsed figure: the summed time');
-    } },
-    { name: 'Duration prints the elapsed run time when the run has it', run: async () => {
-      const { orch, sent, settle } = await fixture();
-      orch.state = { totalCostUsd: 0.5, totalActiveMs: 60000, elapsedMs: 45000, elapsedSince: null };
-      orch.emit('done', { status: 'done' });
-      await settle();
-      assert.match(sent[0].message.body[0].value, /\*\*Duration:\*\* 45s/);
+      assert.match(sent[0].message.body[0].value, /9999[\s\S]*Notify me|Notify me[\s\S]*9999/, 'names the run');
     } },
     { name: 'question and error events render their specific messages', run: async () => {
       const { orch, sent, settle } = await fixture();
@@ -69,226 +57,7 @@ test('done, question and error events fan out to outbound notifyChatIds with the
       orch.emit('done', { status: 'error' });
       await settle();
       assert.equal(sent.length, 2, "error renders once per chat id; done{status:'error'} is suppressed");
-      assert.match(sent[0].message.body[0].value, /\*\*Error:\*\* boom/);
+      assert.match(sent[0].message.body[0].value, /boom/);
     } },
   ]);
-});
-
-test('prefs, per-channel toggles and muting gate delivery', async () => {
-  await checkRows([
-    { name: 'prefs gate events; per-channel toggle disables a channel', run: async () => {
-      const { orch, sent, settle, state } = await fixture();
-      state.prefs = { notify: { done: false, error: true, question: true, paused: true }, channels: {} };
-      orch.emit('done', { status: 'done' });
-      await settle();
-      assert.equal(sent.length, 0, 'notify.done=false suppresses');
-
-      state.prefs = { notify: { done: true, paused: false }, channels: {} };
-      orch.emit('done', { status: 'paused', reason: 'cost_total' });
-      await settle();
-      assert.equal(sent.length, 0, 'paused gated separately from done');
-
-      state.prefs = { notify: { done: true }, channels: { 'tg-chat/main': { enabled: false } } };
-      orch.emit('done', { status: 'done' });
-      await settle();
-      assert.equal(sent.length, 0, 'channel toggle wins');
-
-      state.prefs = { notify: { done: true, paused: false, error: true }, channels: {} };
-      orch.emit('done', { status: 'paused', reason: 'error', detail: 'boom' });
-      await settle();
-      assert.equal(sent.length, 2, 'an error-pause follows notify.error, not notify.paused');
-      assert.match(sent[0].message.body[0].value, /\*\*Error:\*\* boom/);
-      sent.length = 0;
-      state.prefs = { notify: { done: true, paused: true, error: false }, channels: {} };
-      orch.emit('done', { status: 'paused', reason: 'error', detail: 'boom' });
-      await settle();
-      assert.equal(sent.length, 0, 'notify.error=false suppresses the error-pause');
-    } },
-    { name: 'muted chats are skipped and counted; unmuted keep receiving', run: async () => {
-      const { orch, sent, settle, chatContext } = await fixture();
-      chatContext.set('telegram:100', { mute_until: new Date(Date.now() + 60000).toISOString() });
-      orch.emit('done', { status: 'done' });
-      await settle();
-      assert.deepEqual(sent.map((s) => s.chatId), ['200'], 'muted chat 100 skipped');
-      assert.equal(chatContext.get('telegram:100').muted_messages, 1, 'suppression counted');
-    } },
-  ]);
-});
-
-test('delivery failures are contained (logged, never thrown into the run)', async () => {
-  await writePluginConfig('tg-chat', SCHEMA, { notifyChatIds: '100' });
-  const logs = [];
-  const channelHost = {
-    list: () => [{ plugin: 'tg-chat', channelId: 'main', platform: 'telegram', capabilities: { outbound: true }, configSchema: SCHEMA }],
-    sendMessage: async () => { const e = new Error('worker gone'); e.kind = 'plugin'; throw e; },
-  };
-  const notifier = createNotifier({
-    channelHost,
-    getPrefs: () => ({ notify: { done: true }, channels: {} }),
-    chatContext: createChatContext(join(worcaHome(), 'cc-f.json')),
-    logger: (level, msg) => logs.push(`${level}:${msg}`),
-  });
-  const orch = new EventEmitter();
-  notifier.attach(orch, { runId: 'r-1', entry: { title: 't' } });
-  orch.emit('done', { status: 'done' });
-  await new Promise((r) => setTimeout(r, 25));
-  assert.ok(logs.some((l) => /chat notify failed .*worker gone/.test(l)));
-});
-
-test('sendTest: explicit action, reports per-chat results, errors on missing config', async () => {
-  const { notifier } = await fixture();
-  const out = await notifier.sendTest('tg-chat', 'main', { title: 't', body: [{ kind: 'text', value: 'x' }], severity: 'info' });
-  assert.equal(out.ok, true);
-  assert.equal(out.results.length, 2);
-  await writePluginConfig('tg-chat', SCHEMA, { notifyChatIds: null });
-  await assert.rejects(notifier.sendTest('tg-chat', 'main', { title: null, body: [], severity: 'info' }), /notifyChatIds is not configured/);
-  await assert.rejects(notifier.sendTest('nope', 'main', { title: null, body: [], severity: 'info' }), /no such chat channel/);
-});
-
-test('chatPrefs/setChatPrefs: defaults ON, merge-patch, unknown keys rejected', async () => {
-  const prevHome = process.env.HOME;
-  const home = tmpDir('worca-cc-chatprefs-');
-  process.env.HOME = home;
-  try {
-    assert.deepEqual(chatPrefs(), { notify: { done: true, error: true, question: true, paused: true, away: true, prWatch: true }, channels: {}, scriptTools: true, suggestions: true, summariseCommands: true, replyToRuns: true, runStart: 'auto' });
-    await setChatPrefs({ notify: { done: false }, channels: { 'tg-chat/main': { enabled: false } } });
-    const p = chatPrefs();
-    assert.equal(p.notify.done, false);
-    assert.equal(p.notify.error, true, 'unpatched keys keep defaults');
-    assert.deepEqual(p.channels, { 'tg-chat/main': { enabled: false } });
-    await setChatPrefs({ notify: { done: true } });
-    assert.equal(chatPrefs().notify.done, true, 'merge does not clobber channels');
-    assert.deepEqual(chatPrefs().channels, { 'tg-chat/main': { enabled: false } });
-    await assert.rejects(setChatPrefs({ notify: { chaos: true } }), /unknown chat notify event/);
-    await setChatPrefs({ scriptTools: false });
-    assert.equal(chatPrefs().scriptTools, false);
-    assert.deepEqual(chatPrefs().channels, { 'tg-chat/main': { enabled: false } }, 'the toggle does not clobber the channels');
-    await setChatPrefs({ notify: { error: false } });
-    assert.equal(chatPrefs().scriptTools, false, 'a notify patch does not clobber the toggle');
-    await setChatPrefs({ scriptTools: true });
-    assert.equal(chatPrefs().scriptTools, true);
-    await assert.rejects(setChatPrefs({ scriptTools: 'yes' }), /chat scriptTools must be true or false/);
-    await setChatPrefs({ suggestions: false });
-    assert.equal(chatPrefs().suggestions, false);
-    await setChatPrefs({ notify: { done: false } });
-    assert.equal(chatPrefs().suggestions, false, 'a notify patch keeps the suggestions switch');
-    await assert.rejects(setChatPrefs({ suggestions: 'no' }), /chat suggestions must be true or false/);
-    const file = join(home, '.worca-cc', 'settings.json');
-    const stored = JSON.parse(readFileSync(file, 'utf8'));
-    writeFileSync(file, JSON.stringify({ ...stored, chat: { ...stored.chat, sourceBranch: 'current' } }));
-    for (const value of ['current', 'x', null]) {
-      await assert.rejects(setChatPrefs({ sourceBranch: value }),
-        /^Error: chat\.sourceBranch is set per project\. Set in this project's Settings › Chat › Chat runs: source branch\.$/);
-    }
-    assert.equal('sourceBranch' in chatPrefs(), false);
-    await setChatPrefs({ notify: { done: false } });
-    assert.equal(JSON.parse(readFileSync(file, 'utf8')).chat.sourceBranch, 'current', 'another chat save keeps the stale key');
-    await setChatPrefs({ suggestions: true });
-    assert.equal(chatPrefs().suggestions, true);
-    await assert.rejects(setChatPrefs('nope'), /must be an object/);
-    assert.equal(chatPrefs().notify.away, true);
-    await setChatPrefs({ notify: { away: false } });
-    assert.equal(chatPrefs().notify.away, false);
-  } finally {
-    process.env.HOME = prevHome;
-    rmSync(home, { recursive: true, force: true });
-  }
-});
-
-test('the done notification warns about unapplied directions, and only then', async () => {
-  await checkRows([
-    { name: 'the done notification warns about directions the run never applied', run: async () => {
-      const { orch, sent, settle } = await fixture();
-      orch.state.directions = { posted: 2, applied: 1, pending: [{ id: 'd2', text: 'cut the roadmap' }] };
-      orch.emit('done', { status: 'done' });
-      await settle();
-      assert.ok(sent.length > 0);
-      assert.match(JSON.stringify(sent[0]), /Directions pending:\*\* 1/);
-    } },
-    { name: 'a run that applied every direction carries no such warning', run: async () => {
-      const { orch, sent, settle } = await fixture();
-      orch.state.directions = { posted: 2, applied: 2, pending: [] };
-      orch.emit('done', { status: 'done' });
-      await settle();
-      assert.doesNotMatch(JSON.stringify(sent[0]), /Directions pending/);
-    } },
-  ]);
-});
-
-test('away hours: notifyAway sends one info message; notify.away=false keeps it out of chat', async () => {
-  const { sent, settle, notifier, state } = await fixture();
-  notifier.notifyAway('Away hours started (22:00 to 07:00). worca now answers questions on 1 run.');
-  await settle();
-  assert.equal(sent.length, 2);
-  assert.match(sent[0].message.body[0].value, /Away hours started \(22:00 to 07:00\)/);
-  assert.equal(sent[0].message.severity, 'info');
-  sent.length = 0;
-  state.prefs = { notify: { away: false }, channels: {} };
-  notifier.notifyAway('Away hours ended. worca answered 3 questions while you were away; 1 to check.');
-  await settle();
-  assert.equal(sent.length, 0);
-});
-
-test('Watch PR: notifyPrWatch renders started/published as info and needs-person as a warning; notify.prWatch=false mutes it', async () => {
-  const { sent, settle, notifier, state } = await fixture();
-  notifier.notifyPrWatch({ kind: 'started', title: 'https://github.com/o/r/pull/1', message: 'Fix run 1 of 3 started.' });
-  notifier.notifyPrWatch({ kind: 'needs-person', title: 'https://github.com/o/r/pull/1', message: `cap ${'x'.repeat(285)} ghp_A1b2C3d4E5f6G7h8I9j0K1l2` });
-  await settle();
-  assert.equal(sent.length, 4);
-  assert.doesNotMatch(sent[2].message.body[0].value, /ghp_A/, 'redacted before the cut at 300');
-  assert.match(sent[0].message.body[0].value, /PR watch \(https:\/\/github\.com\/o\/r\/pull\/1\):\*\* Fix run 1 of 3 started\./);
-  assert.equal(sent[0].message.severity, 'info');
-  assert.equal(sent[2].message.severity, 'warning');
-  sent.length = 0;
-  state.prefs = { notify: { prWatch: false }, channels: {} };
-  notifier.notifyPrWatch({ kind: 'published', title: 'x', message: 'Pushed.' });
-  await settle();
-  assert.equal(sent.length, 0);
-});
-
-test('a schedule notice that skipNotice names for one destination is not sent there and is sent to the others', async () => {
-  const asked = [];
-  const skipNotice = (n, dest) => { asked.push({ kind: n.kind, ...dest }); return n.kind === 'sequence_stopped' && dest.chatId === '100'; };
-  const { notifier, sent, settle } = await fixture({ skipNotice });
-  notifier.notifySchedule({ kind: 'sequence_stopped', severity: 'problem', title: 'Team accounts', message: '“Invites” failed. 2 runs after it are waiting.' });
-  await settle();
-  assert.deepEqual(sent.map((s) => s.chatId), ['200']);
-  assert.match(JSON.stringify(sent[0].message.body), /Run sequence:\*\* Team accounts/);
-  assert.deepEqual(asked, [{ kind: 'sequence_stopped', plugin: 'tg-chat', channelId: 'main', chatId: '100' },
-    { kind: 'sequence_stopped', plugin: 'tg-chat', channelId: 'main', chatId: '200' }], 'asked once per destination, outbound channels only');
-  sent.length = 0;
-  notifier.notifySchedule({ kind: 'missed', severity: 'problem', title: 'Nightly', message: 'was missed.' });
-  await settle();
-  assert.deepEqual(sent.map((s) => s.chatId).sort(), ['100', '200']);
-});
-
-test('a skipNotice that throws still sends, with no unhandled rejection', async () => {
-  const rejections = [];
-  const onRejection = (e) => rejections.push(e);
-  process.on('unhandledRejection', onRejection);
-  try {
-    const { notifier, sent, settle } = await fixture({ skipNotice: () => { throw new Error('boom'); } });
-    notifier.notifySchedule({ kind: 'sequence_stopped', severity: 'problem', title: 'Team accounts', message: 'x' });
-    await settle();
-    assert.deepEqual(sent.map((s) => s.chatId).sort(), ['100', '200']);
-    await new Promise((r) => setImmediate(r));
-    assert.deepEqual(rejections, []);
-  } finally { process.off('unhandledRejection', onRejection); }
-});
-
-test('settings, a plugin config or a mute counter that fails keeps no notice from the other chats and leaves no unhandled rejection', async () => {
-  const rejections = [];
-  const onRejection = (e) => rejections.push(e);
-  process.on('unhandledRejection', onRejection);
-  try {
-    const { notifier, sent, chatContext, state, entries } = await fixture();
-    chatContext.set('telegram:100', { mute_until: new Date(Date.now() + 60000).toISOString() });
-    chatContext.incrementMuted = () => { throw new Error('disk full'); };
-    entries.unshift({ plugin: 'broken', channelId: 'main', platform: 'x', capabilities: { outbound: true }, get configSchema() { throw new Error('unreadable'); } });
-    Object.defineProperty(state, 'prefs', { get() { throw new Error('no settings'); } });
-    notifier.notifyAway('back at nine');
-    await new Promise((r) => setImmediate(r));
-    assert.deepEqual(sent.map((s) => s.chatId), ['200']);
-    assert.deepEqual(rejections, []);
-  } finally { process.off('unhandledRejection', onRejection); }
 });

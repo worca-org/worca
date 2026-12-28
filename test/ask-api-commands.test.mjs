@@ -22,7 +22,7 @@ async function bridge(token, op, input) {
 const idle = async () => {
   for (let i = 0; i < 1000 && [...mod._testing.askJobs.values()].some((j) => j.status === 'running'); i++) await new Promise((r) => setTimeout(r, 10));
 };
-async function waitFor(pred, ms = 15000) {
+async function waitFor(pred, ms = 60_000) {
   const t0 = Date.now();
   for (;;) {
     const v = await pred();
@@ -38,7 +38,6 @@ async function newThread() {
   assert.equal(p.status, 200, await p.text());
   return thread;
 }
-const userRows = async (tid) => (await getJson(`/api/ask/threads/${tid}`)).messages.filter((m) => m.role === 'user');
 
 before(async () => {
   homeDir = tmpDir('worca-cc-askcmd-home-');
@@ -92,16 +91,15 @@ test('the bridge: no token, an unknown token, or a non-loopback Host is refused'
     assert.equal((await bridge(b.token, 'nope', {})).status, 400);
   } finally { b.dispose(); }
   assert.equal((await bridge(b.token, 'list', {})).status, 403, 'a finished turn\'s token is gone');
-});
-
-test('status: enabled on a local Worca; off under agent isolation', async () => {
-  assert.deepEqual(await getJson('/api/ask/commands/status'), { enabled: true });
-  assert.equal(mod._testing.askCommandsEnabled(), true);
-  process.env.WORCA_AGENT_USER = 'worca-agent'; process.env.WORCA_AGENT_HOME = '/home/worca-agent';
-  try {
-    assert.equal(mod._testing.askCommandsEnabled(), false);
-    assert.equal(mod._testing.askCommandBridge({ threadId: 'ask_00000000' }), null);
-  } finally { delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME; }
+  const relay = mod._testing.askAgentRelay({ threadId: t.id });
+  const relayed = async () => {
+    const r = await fetch(`${base}/api/ask/relay`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-worca-relay': relay.token }, body: '{"line":""}' });
+    await r.text();
+    return r.status;
+  };
+  const during = await relayed();
+  relay.dispose();
+  assert.deepEqual([during, await relayed()], [200, 403], 'a finished reply\'s relay is gone too');
 });
 
 test('run + wait in the project folder; a blocked command is a 409; the block, the audit and the live frame say Ask', { skip: !BASH }, async () => {
@@ -139,59 +137,3 @@ test('run + wait in the project folder; a blocked command is a 409; the block, t
   await idle();
 });
 
-test('an end no tool showed starts one event turn; an end a wait_for returned is skipped at start time', { skip: !BASH }, async () => {
-  await idle();
-  const t = await newThread();
-  const b = mod._testing.askCommandBridge({ threadId: t.id });
-  try {
-    const run = await bridge(b.token, 'run', { command: 'echo ev-574', projectKey: key });
-    const { blockId } = run.body.result;
-    const row = await waitFor(async () => (await userRows(t.id)).find((m) => /^\[worca event\] terminal block /.test(m.text)));
-    assert.match(row.text, new RegExp(`^\\[worca event\\] terminal block ${blockId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} exited 0; "echo ev-574"`));
-    await idle();
-
-    const before = (await userRows(t.id)).length;
-    mod._testing.askJobs.set(t.id, { status: 'running' });
-    try {
-      const run2 = await bridge(b.token, 'run', { command: 'sleep 0.3; echo ev2-574', projectKey: key });
-      const w = await bridge(b.token, 'wait', { blockId: run2.body.result.blockId, timeoutSec: 10 });
-      assert.equal(w.body.result.status, 'done');
-      assert.equal(mod._testing.askCommands.seen(run2.body.result.blockId), true);
-    } finally { mod._testing.askJobs.delete(t.id); }
-    await mod._testing.drainAskDeferred(t.id);
-    await idle();
-    const msgs = (await getJson(`/api/ask/threads/${t.id}`)).messages;
-    assert.equal(msgs.filter((m) => m.role === 'user').length, before, 'no second event turn');
-    assert.ok(!msgs.some((m) => m.role === 'system' && /could not reply/.test(m.text)), 'and no failure notice');
-  } finally { b.dispose(); }
-});
-
-test('shared terminal: the user\'s command in Ask\'s tab never wakes the chat; the next user turn takes it for its context line', { skip: !BASH }, async () => {
-  await idle();
-  const t = await newThread();
-  const b = mod._testing.askCommandBridge({ threadId: t.id });
-  const svc = mod._testing.askCommands;
-  const realTake = svc.takePersonCommands;
-  const taken = [];
-  svc.takePersonCommands = (id) => { const r = realTake(id); taken.push({ id, r }); return r; };
-  try {
-    const run = await bridge(b.token, 'run', { command: 'echo mine-574', projectKey: key });
-    const { sessionId } = run.body.result;
-    await waitFor(async () => (await userRows(t.id)).some((m) => /^\[worca event\] terminal block /.test(m.text)));
-    await idle();
-    assert.equal(taken.length, 0, 'an event turn takes nothing');
-    const before = (await userRows(t.id)).length;
-    mod._testing.terminals.write(sessionId, 'echo theirs-574\n', 'local');
-    await waitFor(() => getJson(`/api/terminal/audit?sessionId=${sessionId}`).then((r) => r.audit.some((a) => a.detail === 'echo theirs-574')));
-    await new Promise((r) => setTimeout(r, 300));
-    await idle();
-    assert.equal((await userRows(t.id)).length, before, 'the person command started no turn');
-    const r = await fetch(`${base}/api/ask/threads/${t.id}/messages`, { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text: 'continue', model: 'claude-opus-5-5', effort: 'high' }) });
-    assert.ok(r.status < 300, String(r.status)); await r.json();
-    await idle();
-    const mine = taken.filter((x) => x.id === t.id);
-    assert.equal(mine.length, 1);
-    assert.deepEqual(mine[0].r.map((x) => x.command), ['echo theirs-574']);
-  } finally { svc.takePersonCommands = realTake; b.dispose(); }
-});

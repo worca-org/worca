@@ -35,7 +35,7 @@ const DEFAULT_STAGE_META = Object.freeze({
   clarify: { displayName: 'Clarify', color: 'red', description: 'Turns hidden decisions into questions before planning' },
   planner: { displayName: 'Plan', color: 'violet', description: 'Explores the codebase and writes the implementation plan' },
   refiner: { displayName: 'Refine', color: 'green', description: 'Rewrites the latest plan into a tighter version' },
-  implementer: { displayName: 'Implement', color: 'peach', description: 'Writes the code from the approved plan, strict TDD' },
+  implementer: { displayName: 'Implement', color: 'peach', description: 'Writes the code from the approved plan' },
   reviewer: { displayName: 'Review', color: 'blue', description: 'Reviews the implementation diff against the plan' },
 });
 

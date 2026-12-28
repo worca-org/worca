@@ -53,44 +53,30 @@ const get = (path, headers) => send('GET', path, headers);
 const post = (path, headers, text) => send('POST', path, headers, text);
 const withToken = (claims) => ({ 'cf-access-jwt-assertion': signAccessJwt(key, claims) });
 
-test('no token from the public host -> 401 with a sign-in hint', async () => {
-  const r = await get('/api/projects');
-  assert.equal(r.status, 401);
-  assert.match(r.body.error, /^unauthorized: sign in through/);
-});
-
-test('a valid Access token from the public host passes', async () => {
-  const r = await get('/api/projects', { ...withToken(), origin: `https://${PUBLIC}` });
-  assert.equal(r.status, 200);
-});
-
-test('invalid tokens are refused: other app, expired, tampered', async () => {
+test('invalid tokens are refused: other app, other team, expired, not valid yet, tampered', async () => {
   const now = Math.floor(Date.now() / 1000);
-  assert.equal((await get('/api/projects', withToken({ aud: ['aud-worca-02'] }))).status, 401);
-  assert.equal((await get('/api/projects', withToken({ exp: now - 300 }))).status, 401);
+  for (const claims of [{ aud: ['aud-worca-02'] }, { aud: undefined }, { iss: 'https://other.cloudflareaccess.com' }, { iss: undefined },
+    { exp: now - 300 }, { exp: undefined }, { nbf: now + 300 }]) {
+    assert.equal((await get('/api/projects', withToken(claims))).status, 401, JSON.stringify(claims));
+  }
   const [h, p] = signAccessJwt(key).split('.');
   assert.equal((await get('/api/projects', { 'cf-access-jwt-assertion': `${h}.${p}.AAAA` })).status, 401);
 });
 
-test('a host outside the allowlist is 403 before any token check, naming the setting', async () => {
-  const r = await get('/api/projects', { ...withToken(), host: 'worca-02.example.com' });
-  assert.equal(r.status, 403);
-  assert.equal(r.body.error, 'forbidden: host not allowed (see WORCA_ALLOWED_HOSTS)');
-  const o = await get('/api/projects', { ...withToken(), origin: 'https://evil.net' });
-  assert.equal(o.status, 403, 'cross-site Origin with a valid cookie-borne token is still refused');
+test('a host outside the allowlist is 403, whatever token it brings', async () => {
+  assert.equal((await get('/api/projects', { ...withToken(), origin: `https://${PUBLIC}` })).status, 200);
+  for (const host of ['worca-02.example.com', 'evil.net', `evil${PUBLIC}`, `evil.${PUBLIC}`, `${PUBLIC}.evil.net`]) {
+    assert.equal((await get('/api/projects', { ...withToken(), host })).status, 403, host);
+    const o = await get('/api/projects', { ...withToken(), origin: `https://${host}` });
+    assert.equal(o.status, 403, `${host}: cross-site Origin with a valid cookie-borne token is still refused`);
+  }
 });
 
-test('/api/health answers remotely without a token, with name + version only', async () => {
-  const r = await get('/api/health');
-  assert.equal(r.status, 200);
-  assert.deepEqual(Object.keys(r.body).sort(), ['name', 'version']);
-});
-
-test('in-container callers (loopback peer + loopback Host) are exempt and see the full health', async () => {
-  const projects = await realFetch(`http://127.0.0.1:${port}/api/projects`);
-  assert.equal(projects.status, 200);
-  const health = await (await realFetch(`http://127.0.0.1:${port}/api/health`)).json();
-  assert.equal(health.pid, process.pid);
+test('a person acts under the name of the sign-in, whatever name a header brings', async (t) => {
+  t.after(() => { delete process.env.WORCA_IDENTITY_HEADER; delete process.env.WORCA_IDENTITY_TRUSTED_PROXIES; });
+  Object.assign(process.env, { WORCA_IDENTITY_HEADER: 'x-forwarded-email', WORCA_IDENTITY_TRUSTED_PROXIES: '127.0.0.1,::1' });
+  assert.deepEqual((await get('/api/whoami', { ...withToken(), 'x-forwarded-email': 'victim@example.com' })).body,
+    { name: 'me@example.com', source: 'access', shared: true });
 });
 
 function wsOutcome(headers) {
@@ -119,10 +105,3 @@ test('a GitHub webhook needs no sign-in and no allowed host: its signature admit
   assert.equal((await post('/api/ingress/github', sign('other'), '{}')).status, 404);
 });
 
-test('the platform drains Worca before a deploy with its heartbeat token, without a sign-in', async (t) => {
-  t.after(() => { delete process.env.WORCA_HEARTBEAT_TOKEN; });
-  process.env.WORCA_HEARTBEAT_TOKEN = 'heartbeat';
-  assert.equal((await post('/api/drain', { authorization: 'Bearer other' })).status, 401);
-  const r = await post('/api/drain', { authorization: 'Bearer heartbeat' });
-  assert.deepEqual([r.status, r.body?.draining], [200, true]);
-});

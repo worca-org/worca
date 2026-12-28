@@ -15,14 +15,6 @@ export function fixture() {
   };
 }
 
-export function loopFixture() {
-  const tpl = fixture();
-  tpl.nodes.push({ id: 'n_rev', kind: 'agent', key: 'planner', x: 400, y: 400, config: {} });
-  tpl.wires.push({ id: 'w3', from: { node: 'n_agent', port: 'plan' }, to: { node: 'n_rev', port: 'task' } });
-  tpl.wires.push({ id: 'w4', from: { node: 'n_rev', port: 'review' }, to: { node: 'n_agent', port: 'fix' }, config: { maxCycles: 2 } });
-  return tpl;
-}
-
 const BASE = {
   task: { inputs: [], outputs: [{ id: 'task', type: 'md', when: 'always' }] },
   agent: {
@@ -57,11 +49,5 @@ export function boot() {
 
 export const AGENTS = { planner: { key: 'planner', displayName: 'Plan', color: 'violet', icon: '<path d="M4 4h8"/>', origin: 'builtin' } };
 
-export function scriptFixture() {
-  const tpl = fixture();
-  tpl.nodes.push({ id: 'n_sh', kind: 'script', key: 'shell', x: 400, y: 400, config: { params: { command: 'npm test' } } });
-  tpl.wires.push({ id: 'w5', from: { node: 'n_agent', port: 'plan' }, to: { node: 'n_sh', port: 'await' } });
-  return tpl;
-}
 export const SCRIPTS = { shell: { key: 'shell', displayName: 'Shell', color: 'amber', runtime: 'shell', icon: '' },
   gitDiff: { key: 'gitDiff', displayName: 'Git diff', color: 'green', runtime: 'node', icon: '<path d="M1 1"/>', origin: 'builtin' } };

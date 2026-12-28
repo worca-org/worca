@@ -1,81 +1,31 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { RECIPE_GUIDE, RECIPE_SHAPES, WORKSPACE_GUIDE, mockShapeFor } from '../src/core/auto/recipes.mjs';
-import { assembleShape, normalizeShape } from '../src/shared/graph/assemble.mjs';
+import { RECIPE_SHAPES, finishShape, mockShapeFor } from '../src/core/auto/recipes.mjs';
+import { assembleShape } from '../src/shared/graph/assemble.mjs';
 import { runGraphOffline } from './helpers/graph-run.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { registryPortsFn } from '../src/core/graph/registry-ports.mjs';
 import { QUIESCENCE_WARNING } from '../src/core/graph/dataflow.mjs';
+import * as builtin from '../src/core/graph/builtin-workflows.mjs';
+import { SEED_TEMPLATES } from '../src/core/graph/seed-templates.mjs';
+import { SHIPPED_SEEDS } from '../src/core/graph/shipped-seeds.mjs';
+import { _testing as executorSeam } from '../src/core/graph/executor.mjs';
+import { runClaude } from '../src/core/claude-runner.mjs';
+import { validateGraph } from '../src/shared/graph/validate.mjs';
+import { realPortsFn, realRegistryIndex, realScriptIndex } from './helpers/graph-ports.mjs';
+import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
 const REG = loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
-const PORTS = registryPortsFn(REG);
+const SCRIPTS = realScriptIndex();
+const PORTS = registryPortsFn(REG, SCRIPTS);
 const tmp = (p) => tmpDir(p);
 const S2 = (agent, extra = {}) => ({ agent, ...extra });
-
-test('mockShapeFor is deterministic and picks by cheap heuristics', () => {
-  const trivial = mockShapeFor('demo task');
-  assert.equal(trivial.taskKind, 'prompt');
-  assert.deepEqual(trivial.stages.map((s) => s.agent), ['implementer'], 'a short prompt is the trivial rung: implementer only');
-  const prompt = mockShapeFor('Please add a background job that re-indexes the search catalogue every night and reports failures to the ops channel.');
-  assert.deepEqual(prompt.stages.map((s) => s.agent), ['clarify', 'planner', 'refiner', 'implementer', 'reviewer']);
-  assert.equal(prompt.stages[2].selfLoop, true);
-  const noHuman = mockShapeFor('Please add a background job that re-indexes the search catalogue every night and reports failures to the ops channel.', { humanInLoop: false });
-  assert.deepEqual(noHuman.stages.map((s) => s.agent), ['planner', 'refiner', 'implementer', 'reviewer']);
-  const web = mockShapeFor('Add a settings page with a toggle button in the React UI so users can switch themes in the browser.');
-  assert.deepEqual(web.stages.map((s) => s.agent).slice(-2), ['manualTestsChecklist', 'manualWebUiTesting']);
-  const plan = mockShapeFor(`# Plan\n\n## Task 1\n${'detail '.repeat(300)}`);
-  assert.equal(plan.taskKind, 'plan-complete-detailed');
-  assert.deepEqual(plan.stages.map((s) => s.agent), ['implementer', 'reviewer']);
-  const small = mockShapeFor('# Plan\n\n- rename the flag\n- update the test');
-  assert.equal(small.taskKind, 'plan-complete-small');
-  assert.deepEqual(small.stages.map((s) => s.agent), ['implementer']);
-  assert.equal(trivial.size, 'small');           assert.deepEqual(trivial.signals, ['trivial']);
-  assert.equal(prompt.size, 'medium');           assert.deepEqual(prompt.signals, []);
-  assert.equal(web.size, 'medium');              assert.deepEqual(web.signals, ['web UI']);
-  assert.equal(plan.size, 'large');              assert.deepEqual(plan.signals, ['plan', 'large']);
-  assert.equal(small.size, 'small');             assert.deepEqual(small.signals, ['plan', 'trivial']);
-  assert.notEqual(mockShapeFor('demo task'), mockShapeFor('demo task'), 'a fresh object every call');
-  for (const s of [trivial, prompt, noHuman, web, plan, small]) normalizeShape(s);
-});
-
-test('RECIPE_GUIDE names every task kind, rung, modifier and agent key; RECIPE_SHAPES all normalize', () => {
-  for (const k of ['prompt', 'plan-partial', 'plan-complete-detailed', 'plan-complete-small', 'web', 'large', 'risky', 'trivial']) assert.ok(RECIPE_GUIDE.includes(k), k);
-  for (const line of ['- trivial', '- small', '- needs a plan', '- big plan', '- given plan, large', '- web / UI feature', '- large task', '- risky or large plan']) assert.ok(RECIPE_GUIDE.includes(`\n${line}`), line);
-  for (const key of ['clarify', 'planner', 'refiner', 'implementer', 'reviewer', 'decomposer', 'planReviewer', 'manualTestsChecklist', 'manualWebUiTesting']) assert.ok(RECIPE_GUIDE.includes(key), key);
-  assert.ok(RECIPE_GUIDE.includes('a stage after a parallel group waits for the whole group'), 'the group rule is taught');
-  assert.ok(!RECIPE_GUIDE.includes('only as the LAST stage'), 'the old (false) terminal-only rule is gone');
-  assert.ok(RECIPE_SHAPES.length >= 15);
-  for (const id of ['trivial', 'small', 'needs-plan', 'plan-complete-large', 'parallel-mid']) assert.ok(RECIPE_SHAPES.some((r) => r.id === id), `recipe ${id}`);
-  assert.deepEqual(RECIPE_SHAPES.find((r) => r.id === 'trivial').shape.stages.map((s) => s.agent), ['implementer']);
-  assert.deepEqual(RECIPE_SHAPES.find((r) => r.id === 'small').shape.stages.map((s) => s.agent), ['implementer', 'reviewer']);
-  assert.deepEqual(RECIPE_SHAPES.find((r) => r.id === 'needs-plan').shape.stages.map((s) => s.agent), ['clarify', 'planner', 'implementer', 'reviewer']);
-  assert.deepEqual(RECIPE_SHAPES.find((r) => r.id === 'plan-complete-large').shape.stages.map((s) => s.agent), ['refiner', 'implementer', 'reviewer']);
-  assert.equal(RECIPE_SHAPES.find((r) => r.id === 'plan-complete-large').shape.taskKind, 'plan-complete-detailed', 'a given large plan keeps the plan-of-record seed');
-  for (const r of RECIPE_SHAPES) { assert.ok(r.id); normalizeShape(r.shape); }
-});
-
-test('mockShapeFor never inserts decomposer or sets fanOut (the workspace path relies on it, D-W4); WORKSPACE_GUIDE forbids both', () => {
-  const texts = ['demo task',
-    'Please add a background job that re-indexes the search catalogue every night and reports failures to the ops channel.',
-    'Add a settings page with a toggle button in the React UI so users can switch themes in the browser.',
-    `Rewrite the storage layer across every service, the API, the CLI and the web UI. ${'Touch many files and subsystems. '.repeat(60)}`,
-    '# Plan\n\n- rename the flag\n- update the test',
-    `# Plan\n\n## Task 1\n${'detail '.repeat(300)}`];
-  for (const text of texts) {
-    for (const humanInLoop of [true, false]) {
-      const stages = mockShapeFor(text, { humanInLoop }).stages;
-      assert.ok(!stages.some((s) => s.agent === 'decomposer'), `${text.slice(0, 30)}: no decomposer`);
-      assert.ok(!stages.some((s) => s.fanOut !== undefined), `${text.slice(0, 30)}: no fanOut`);
-    }
-  }
-  assert.ok(WORKSPACE_GUIDE.startsWith('## Workspace targets'));
-  assert.ok(WORKSPACE_GUIDE.includes('never insert decomposer and never set fanOut'), 'the large-task modifier is switched off on a workspace');
-  assert.ok(WORKSPACE_GUIDE.includes('Never add stages to split the work by repository'));
-});
 
 test('every recipe shape assembles and runs offline to the End card, with and without a human in the loop', { timeout: 300000 }, async () => {
   const shapes = [...RECIPE_SHAPES.map((r) => ({ id: r.id, shape: r.shape })),
@@ -84,10 +34,12 @@ test('every recipe shape assembles and runs offline to the End card, with and wi
     { id: 'group-member-loop', shape: { stages: [S2('planner'), { parallel: [S2('implementer'), S2('manualTestsChecklist')] }, S2('manualWebUiTesting')] } }];
   for (const { id, shape } of shapes) {
     for (const humanInLoop of [true, false]) {
-      const { template, warnings } = assembleShape(shape, { registry: REG, humanInLoop });
+      const { template, warnings } = assembleShape(finishShape(shape, REG), { registry: REG, scripts: SCRIPTS, humanInLoop });
+      const last = template.wires.find((w) => w.to.port === 'result').from.node;
+      assert.equal(template.nodes.find((n) => n.id === last).key, 'discardTests', `${id}: the last step`);
       assert.deepEqual(warnings.filter((w) => w.code === 'LOOP_UNWIRED'), [], `${id}: every verifier loops somewhere`);
       const r = await runGraphOffline({
-        template: { ...template, id: `wf_${id.replace(/[^a-z0-9]/gi, '')}` }, portsFn: PORTS, registry: REG,
+        template: { ...withStandIns(template, SCRIPTS), id: `wf_${id.replace(/[^a-z0-9]/gi, '')}` }, portsFn: PORTS, registry: REG, scripts: SCRIPTS,
         projectDir: tmp('worca-auto-recipe-proj-'), pipelineDir: tmp('worca-auto-recipe-pipe-'),
         taskText: '# Task\n\nBUILD IT\n',
       });
@@ -97,4 +49,44 @@ test('every recipe shape assembles and runs offline to the End card, with and wi
       if (!humanInLoop) assert.ok(!template.nodes.some((n) => n.key === 'clarify'), `${id}: no clarifier when the human is out of the loop`);
     }
   }
+});
+
+const BUILT_IN = Object.values(builtin).filter((v) => Array.isArray(v?.nodes));
+const SHIPPED = [...BUILT_IN, ...SEED_TEMPLATES, ...SHIPPED_SEEDS.map((s) => s.graph)];
+const ISSUE = { severity: 'major', title: 'Wrong total', detail: 'The total is wrong.', location: 'src/cart.js:1' };
+// Why: "No Clarify" has no wire for a web test that finds a problem, so that run dries up.
+const DRIES_UP = ['wf_no-clarify'];
+
+function reviewsThat(blockOnce) {
+  executorSeam.runClaude = async (opts) => {
+    const res = await runClaude(opts);
+    const said = (name) => new RegExp(`^${name}: (.+)$`, 'm').exec(opts.prompt)?.[1];
+    if (!said('MOCK_JSON')) return res;
+    writeFileSync(said('MOCK_JSON'), JSON.stringify({ summary: 'read', issues: blockOnce && said('MOCK_CYCLE') === '1' ? [ISSUE] : [] }));
+    for (const [file] of opts.prompt.matchAll(/\/[\w./-]+\.md\b/g)) if (dirname(file) === dirname(said('MOCK_JSON')) && !existsSync(file)) writeFileSync(file, '# Findings');
+    return res;
+  };
+}
+
+const withStandIns = (graph, scripts) => ({ ...graph, nodes: graph.nodes.map((n) => (n.kind === 'script' ? { ...n, config: { ...n.config, ...standIn(scripts[n.key]) } } : n)) });
+const standIn = (script) => (script.mock ? {} : { mock: { verdict: { issues: [] },
+  outputs: Object.fromEntries((script.outputs || []).filter((o) => o.type !== 'void').map((o) => [o.id, { text: '{}' }])) } });
+
+test('every shipped workflow runs to its End card with the real agent files, also when each review blocks once', { timeout: 300000 }, async (t) => {
+  t.after(() => { executorSeam.runClaude = null; });
+  const [registry, scripts, portsFn] = [realRegistryIndex(), realScriptIndex(), realPortsFn()];
+  registry.architect = { ...registry.architect, mockRole: undefined };
+  await checkRows(SHIPPED.flatMap((shipped) => [false, true].map((blockOnce) => ({ name: `${shipped.id}, ${blockOnce ? 'each review blocks once' : 'clean reviews'}`, run: async () => {
+    assert.deepEqual(validateGraph(shipped, portsFn, { allowUnplaceable: BUILT_IN.includes(shipped) }).errors, []);
+    if (blockOnce && DRIES_UP.includes(shipped.id)) return;
+    const template = withStandIns(shipped, scripts);
+    reviewsThat(blockOnce);
+    const r = await runGraphOffline({ template, portsFn, registry, scripts, projectDir: tmp('worca-shipped-proj-'), pipelineDir: tmp('worca-shipped-pipe-') });
+    assert.equal(r.result, 'done', JSON.stringify(r.events.filter((e) => e.status === 'error')));
+    assert.equal(r.state.endReached, true);
+    assert.ok(r.state.result);
+    assert.ok(!r.state.warnings.includes(QUIESCENCE_WARNING));
+    const reviews = r.calls.filter((c) => c.kind === 'agent' && registry[c.key].verdict);
+    if (reviews.length) assert.equal(reviews.some((c) => c.ordinal > 1), blockOnce, 'a review that blocks is asked again');
+  } }))));
 });

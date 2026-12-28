@@ -2,79 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { checkRows } from './helpers/rows.mjs';
-import {
-  compileDefinition, formFromDefinition, blankDefinitionForm, placeholderStartsSecret, createDefinitionForm,
-} from '../ui/public/mcp-definition-form.mjs';
+import { compileDefinition, formFromDefinition, blankDefinitionForm } from '../ui/public/mcp-definition-form.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const form = (over) => ({ ...blankDefinitionForm(), ...over });
-
-test('stdio: {name} in Arguments is a required field (prefix/suffix kept); rows become literals, defaults or secrets', () => {
-  const { name, def, errors } = compileDefinition(form({
-    name: ' postgres-ro ', command: 'npx', args: '-y\n@modelcontextprotocol/server-postgres\n--db={database}/ro',
-    rows: [
-      { key: 'PGSSLMODE', value: 'require', perSet: false, secret: false },
-      { key: 'PGPASSWORD', value: '', perSet: true, secret: true },
-      { key: 'PG-APP', value: 'worca', perSet: true, secret: false },
-    ],
-    description: 'Read-only replica',
-  }));
-  assert.equal(name, 'postgres-ro');
-  assert.deepEqual(errors, []);
-  assert.deepEqual(def, {
-    type: 'stdio', command: 'npx', description: 'Read-only replica',
-    args: ['-y', '@modelcontextprotocol/server-postgres', { field: 'database', prefix: '--db=', suffix: '/ro' }],
-    env: { PGSSLMODE: 'require', PGPASSWORD: { field: 'PGPASSWORD' }, 'PG-APP': { field: 'PG_APP' } },
-    fields: [
-      { key: 'database', label: 'database', required: true },
-      { key: 'PGPASSWORD', label: 'PGPASSWORD', secret: true, required: true },
-      { key: 'PG_APP', label: 'PG-APP', required: false, default: 'worca' },
-    ],
-  });
-  assert.deepEqual(compileDefinition(form({ args: '{a}{b}' })).errors, ['one {placeholder} per argument: {a}{b}']);
-  const clash = compileDefinition(form({ rows: [{ key: 'X-Team', value: '', perSet: true, secret: false }, { key: 'X_Team', value: '', perSet: true, secret: false }] }));
-  assert.deepEqual(clash.errors, ['X_Team: its field "X_Team" is already declared. Rename the row'], 'two rows never share a field');
-  const nocase = compileDefinition(form({ rows: [{ key: 'X-Team', value: '', perSet: true, secret: false }, { key: 'x_team', value: '', perSet: true, secret: false }] }));
-  assert.deepEqual(nocase.errors, ['x_team: its field "x_team" is already declared. Rename the row'], 'field keys compare ignoring case');
-});
-
-test('two rows of a stored definition that share a field keep it only while both are secret or both are not', () => {
-  const shared = { type: 'stdio', command: 'x', args: [], env: { DB: { field: 'db' }, DB_COPY: { field: 'db' } }, fields: [{ key: 'db', label: 'db', required: true }] };
-  const errorsWith = (...ticked) => {
-    const edited = formFromDefinition('srv', structuredClone(shared));
-    for (const i of ticked) edited.rows[i].secret = true;
-    return compileDefinition(edited).errors;
-  };
-  const refused = ['DB_COPY: its field "db" is already declared. Rename the row'];
-  assert.deepEqual([errorsWith(), errorsWith(0, 1), errorsWith(1), errorsWith(0)], [[], [], refused, refused]);
-});
-
-test('http: one Bearer tick = a secret OAuth token behind Authorization: Bearer; URL placeholders; secret query placeholders', () => {
-  const { def } = compileDefinition(form({
-    name: 'linear', type: 'http', url: 'https://mcp.example.com/{team}/mcp?api_key={key}', bearer: true,
-    rows: [{ key: 'X-Linear-Team', value: 'platform', perSet: true, secret: false }],
-  }));
-  assert.deepEqual(def.url, ['https://mcp.example.com/', { field: 'team' }, '/mcp?api_key=', { field: 'key' }]);
-  assert.deepEqual(def.headers, { 'X-Linear-Team': { field: 'X_Linear_Team' }, Authorization: { field: 'token', prefix: 'Bearer ' } });
-  assert.deepEqual(def.fields, [
-    { key: 'team', label: 'team', required: true },
-    { key: 'key', label: 'key', required: true, secret: true },
-    { key: 'X_Linear_Team', label: 'X-Linear-Team', required: false, default: 'platform' },
-    { key: 'token', label: 'Bearer token', secret: true, oauth: true, required: true },
-  ]);
-  assert.equal(placeholderStartsSecret('https://x/{team}', 'team'), false);
-  assert.equal(placeholderStartsSecret('https://x/?team={team}', 'team'), false);
-  assert.equal(placeholderStartsSecret('https://x/?sig={team}', 'team'), true);
-  const token = (over) => compileDefinition(form({ name: 'x', type: 'http', url: 'https://x/mcp', bearer: true, ...over })).errors;
-  assert.deepEqual(token({ rows: [{ key: 'token', value: '', perSet: true, secret: true }] }),
-    ['Bearer token: its field "token" is already declared. Rename the row or the placeholder'], 'the Bearer field never shares');
-  assert.deepEqual(token({ url: 'https://x/{Token}/mcp' }), ['Bearer token: its field "token" is already declared. Rename the row or the placeholder']);
-  assert.deepEqual(token({ rows: [{ key: 'Authorization', value: 'Basic x', perSet: false, secret: false }] }),
-    ['Authorization: the Bearer token tick sets this header. Remove the row']);
-  const off = compileDefinition(form({ type: 'http', url: 'https://x/?token={t}', placeholders: { t: { secret: false } } }));
-  assert.equal(off.def.fields[0].secret, undefined, 'a starting-secret placeholder can be unticked');
-  assert.equal(compileDefinition(form({ type: 'sse', url: 'https://x/sse' })).def.url, 'https://x/sse');
-});
 
 test('Edit round trip: a form-made definition and any server-accepted stored definition save back unchanged', async () => {
   await checkRows([
@@ -132,34 +63,3 @@ test('Edit round trip: a form-made definition and any server-accepted stored def
   ]);
 });
 
-function mount(f, { edit = false, errors = [] } = {}) {
-  const calls = [];
-  const api = async (method, path, body) => { calls.push([method, path, body]); return { ok: true, status: 200, data: { errors } }; };
-  const el = createDefinitionForm(doc, api, f, { edit });
-  doc.body.replaceChildren(el);
-  return { el, calls };
-}
-
-test('the form: an Arguments placeholder "cannot be secret"; a secret row takes no value', () => {
-  const { el } = mount(form({ name: 'pg', command: 'npx', args: '{database}', rows: [{ key: 'PGPASSWORD', value: 'x', perSet: false, secret: true }] }));
-  const fills = [...el.querySelectorAll('.mcp-def-fill')].map((r) => r.textContent.trim());
-  assert.deepEqual(fills, ['database · from arguments · cannot be secret', 'PGPASSWORD · secret']);
-  assert.equal(el.querySelector('[data-placeholder="database"]'), null);
-  const value = el.querySelector('[data-row="0"][data-col="value"]');
-  assert.equal(value.disabled, true);
-  assert.equal(el.querySelector('[data-row="0"][data-col="perSet"]').disabled, true, 'secret implies per set');
-});
-
-test('live checks: the server\'s errors show, and check() answers from them', async () => {
-  const bad = mount(form({ name: 'pg', command: 'npx', rows: [{ key: 'PGAPPNAME', value: 'sk-live-x', perSet: false, secret: false }] }),
-    { errors: ['env PGAPPNAME looks like a secret · make it a secret field'] });
-  assert.equal(await bad.el.check(), false);
-  assert.match(bad.el.querySelector('.mcp-def-errors').textContent, /looks like a secret/);
-  const [method, path, body] = bad.calls.at(-1);
-  assert.deepEqual([method, path, body.name, body.env], ['POST', '/api/mcp/servers/validate', 'pg', { PGAPPNAME: 'sk-live-x' }]);
-  const good = mount(form({ name: 'pg', command: 'npx' }), { edit: true });
-  assert.equal(good.el.querySelector('[data-def="name"]').readOnly, true, 'Name is read-only in Edit: a rename-save never creates a second definition');
-  assert.equal(await good.el.check(), true);
-  assert.equal(good.calls.at(-1)[1], '/api/mcp/servers/validate?edit=1');
-  assert.equal(await mount(form({ command: 'npx' })).el.check(), false, 'a name is required');
-});

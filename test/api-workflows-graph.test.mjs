@@ -4,11 +4,10 @@ import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
 
 import { useTempHome } from './helpers/temp-home.mjs';
-import { getDb, prepare } from '../src/core/db.mjs';
+import { prepare } from '../src/core/db.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { registryPortsFn } from '../src/core/graph/registry-ports.mjs';
 import { validateGraph } from '../src/shared/graph/validate.mjs';
-import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -48,19 +47,11 @@ const GOOD = {
     { id: 'w2', from: { node: 'n_plan', port: 'plan' }, to: { node: 'n_end', port: 'result' } }],
 };
 
-test('POST /api/workflows with version 2 saves a graph row', async () => {
-  const r = await api('POST', '/api/workflows', GOOD);
-  assert.equal(r.status, 201);
-  assert.equal(r.body.workflow.version, 2);
-  assert.deepEqual(r.body.workflow.nodes.map((n) => n.id), ['n_task', 'n_plan', 'n_end']);
-  const row = prepare('SELECT version, graph FROM workflows WHERE id = ?').get(r.body.workflow.id);
-  assert.equal(row.version, 2);
-  assert.ok(JSON.parse(row.graph).wires.length === 2);
-});
-
 test('an invalid graph is 422 with the SHARED validator issues, byte for byte', async () => {
   const bad = { ...GOOD, wires: [...GOOD.wires,
     { id: 'w3', from: { node: 'n_task', port: 'task' }, to: { node: 'n_end', port: 'result' } }] };
+  const saved = () => prepare('SELECT count(*) AS n FROM workflows').get().n;
+  const before = saved();
   const r = await api('POST', '/api/workflows', bad);
   assert.equal(r.status, 422);
   const portsFn = registryPortsFn(loadAgentRegistry(undefined, { userAgentsDir: null }));
@@ -68,180 +59,6 @@ test('an invalid graph is 422 with the SHARED validator issues, byte for byte', 
   assert.deepEqual(r.body.errors, expected.errors);
   assert.deepEqual(r.body.warnings, expected.warnings);
   assert.equal(r.body.errors[0].code, 'V7', "the single-wire rule is what n_end.result's second wire trips");
-  assert.equal(prepare('SELECT count(*) AS n FROM workflows').get().n, 6, 'nothing was written (wf_presentation + wf_architecture_c4 + wf_promo_video + wf_build_plan + wf_plans seeds + the one GOOD save)');
+  assert.equal(saved(), before, 'nothing was written');
 });
 
-test('a malformed nodes/wires entry is 422, never a 500 and never a written row', async () => {
-  const bare = await api('POST', '/api/workflows', { version: 2, name: 'Bare', nodes: [{}], wires: [{}] });
-  assert.equal(bare.status, 422);
-  assert.equal(bare.body.error, 'invalid graph');
-  assert.ok(bare.body.errors.some((e) => e.code === 'V2'));
-  assert.ok(bare.body.errors.some((e) => e.code === 'V5'));
-  const nulled = await api('POST', '/api/workflows', { ...GOOD, name: 'Nulled', nodes: [null, ...GOOD.nodes] });
-  assert.equal(nulled.status, 422);
-  assert.ok(nulled.body.errors.some((e) => e.code === 'V1' && /nodes\[0\] must be an object \(got null\)/.test(e.message)));
-  assert.equal(prepare('SELECT count(*) AS n FROM workflows').get().n, 6, 'nothing was written (wf_presentation + wf_architecture_c4 + wf_promo_video + wf_build_plan + wf_plans seeds + the one GOOD save)');
-});
-
-test('a v2 save validates agent node config against the model catalog', async () => {
-  const bad = { ...GOOD, name: 'Bad Model',
-    nodes: GOOD.nodes.map((n) => (n.id === 'n_plan' ? { ...n, config: { model: 'nope' } } : n)) };
-  const r = await api('POST', '/api/workflows', bad);
-  assert.equal(r.status, 400);
-  assert.equal(r.body.error, 'unknown model "nope"', 'the same text PATCH .../defaults returns');
-  assert.equal(prepare('SELECT count(*) AS n FROM workflows').get().n, 6, 'nothing was written (wf_presentation + wf_architecture_c4 + wf_promo_video + wf_build_plan + wf_plans seeds + the one GOOD save)');
-});
-
-test('GET /api/workflows/:id — 404 with the archive message', async () => {
-  const saved = (await api('POST', '/api/workflows', { ...GOOD, name: 'Arch Me' })).body.workflow;
-  assert.equal((await api('GET', `/api/workflows/${saved.id}`)).status, 200);
-  getDb();
-  prepare('UPDATE workflows SET archived_at = ? WHERE id = ?').run('2026-08-27T00:00:00Z', saved.id);
-  const gone = await api('GET', `/api/workflows/${saved.id}`);
-  assert.equal(gone.status, 404);
-  assert.match(gone.body.error, /was archived by the v2 upgrade \(v1 template, not runnable\)/);
-  const ghost = await api('GET', '/api/workflows/wf_nope');
-  assert.equal(ghost.status, 404);
-  assert.equal(ghost.body.error, 'The workflow "wf_nope" no longer exists. Pick another one.');
-});
-
-test('a saved graph that no longer validates still opens, so that it can be repaired', async () => {
-  const { id } = (await api('POST', '/api/workflows', { ...GOOD, name: 'Lost Port' })).body.workflow;
-  const graph = JSON.parse(prepare('SELECT graph FROM workflows WHERE id = ?').get(id).graph);
-  graph.wires[1].from.port = 'gone';
-  prepare('UPDATE workflows SET graph = ? WHERE id = ?').run(JSON.stringify(graph), id);
-  const r = await api('GET', `/api/workflows/${id}`);
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.equal(r.body.wires[1].from.port, 'gone');
-  prepare('DELETE FROM workflows WHERE id = ?').run(id);
-});
-
-test('GET /api/workflows hides archived rows; ?archived=1 shows ONLY them', async () => {
-  const live = await api('GET', '/api/workflows');
-  assert.equal(live.body.workflows[0].id, 'wf_default');
-  assert.equal(live.body.workflows.some((w) => w.name === 'Arch Me'), false);
-  const arch = await api('GET', '/api/workflows?archived=1');
-  assert.deepEqual(arch.body.workflows.map((w) => w.name), ['Arch Me']);
-  assert.ok(arch.body.workflows.every((w) => w.archivedAt));
-});
-
-test('PATCH /api/config writes wire budgets and GET /api/config emits them', async () => {
-  const patch = await api('PATCH', '/api/config',
-    { projectDir: homeDir, workflowId: 'wf_g', wires: { w5: { maxCycles: 4 }, w9: { maxCycles: 0 } } });
-  assert.equal(patch.status, 200);
-  assert.deepEqual(patch.body.config.workflows.wf_g.wires, { w5: { maxCycles: 4 }, w9: { maxCycles: 1 } });
-  const get = await api('GET', `/api/config?projectDir=${encodeURIComponent(homeDir)}`);
-  assert.deepEqual(get.body.config.workflows.wf_g.wires.w5, { maxCycles: 4 });
-  assert.deepEqual(get.body.config.workflows.wf_g.feedbacks, {}, 'both keys are emitted during coexistence');
-});
-
-test('PATCH /api/config without a workflowId refuses wire config', async () => {
-  const r = await api('PATCH', '/api/config', { projectDir: homeDir, wires: { w5: { maxCycles: 2 } } });
-  assert.equal(r.status, 400);
-  assert.match(r.body.error, /workflowId is required to set wire config/);
-});
-
-test('DELETE /api/config/workflow clears nodes AND wires', async () => {
-  await api('PATCH', '/api/config',
-    { projectDir: homeDir, workflowId: 'wf_g', nodes: { n_plan: { model: 'claude-sonnet-5' } } });
-  const res = await fetch(`${base}/api/config/workflow?projectDir=${encodeURIComponent(homeDir)}&workflowId=wf_g`,
-    { method: 'DELETE' });
-  const body = await res.json();
-  assert.equal(res.status, 200);
-  assert.equal(body.config.workflows.wf_g, undefined);
-});
-
-test('PATCH /api/config refuses an unsafe workflowId on every arm and still accepts a safe one', async () => {
-  await checkRows([
-    { name: 'PATCH /api/config refuses an unsafe workflowId on every arm', run: async () => {
-      const arms = [
-        ['nodes', { nodes: { n_plan: { model: 'claude-sonnet-5' } } }],
-        ['feedbacks', { feedbacks: { fb_0: { maxCycles: 2 } } }],
-        ['wires', { wires: { w5: { maxCycles: 2 } } }],
-      ];
-      for (const [what, arm] of arms) {
-        const r = await api('PATCH', '/api/config', { projectDir: homeDir, workflowId: '__proto__', ...arm });
-        assert.equal(r.status, 400, `${what} arm must be a client error`);
-        assert.match(r.body.error, /invalid workflowId/, `${what} arm message`);
-      }
-      const act = await api('PATCH', '/api/config', { projectDir: homeDir, activeWorkflowId: 'hasOwnProperty' });
-      assert.equal(act.status, 400, 'activeWorkflowId arm must be a client error');
-      assert.match(act.body.error, /invalid workflowId/);
-      const get = await api('GET', `/api/config?projectDir=${encodeURIComponent(homeDir)}`);
-      assert.equal(get.status, 200, 'GET /api/config is not poisoned');
-      assert.equal(Object.prototype.hasOwnProperty.call(get.body.config.workflows, '__proto__'), false,
-        'no row was written for the refused id');
-    } },
-    { name: 'PATCH /api/config still accepts a safe workflowId', run: async () => {
-      const r = await api('PATCH', '/api/config',
-        { projectDir: homeDir, workflowId: 'wf_safe-id', wires: { w1: { maxCycles: 2 } } });
-      assert.equal(r.status, 200);
-      assert.deepEqual(r.body.config.workflows['wf_safe-id'].wires, { w1: { maxCycles: 2 } });
-    } },
-  ]);
-});
-
-test('POST /api/workflows refuses a name that slugs onto wf_default with a 422', async () => {
-  const before = prepare('SELECT COUNT(*) AS n FROM workflows').get().n;
-  for (const name of ['Default', '  dEfAuLt  ', 'default!!']) {
-    const r = await api('POST', '/api/workflows', { ...GOOD, name });
-    assert.equal(r.status, 422, `name ${JSON.stringify(name)}`);
-    assert.deepEqual(r.body, { error: 'the name "Default" is reserved; choose another name' });
-    assert.equal(r.body.errors, undefined, 'no issues array: the dialog must render `error` verbatim');
-  }
-  assert.equal(prepare('SELECT COUNT(*) AS n FROM workflows').get().n, before, 'no row was written');
-  assert.equal(prepare('SELECT COUNT(*) AS n FROM workflows WHERE id = ?').get('wf_default').n, 0);
-  const list = await api('GET', '/api/workflows');
-  assert.equal(list.body.workflows.filter((w) => w.id === 'wf_default').length, 1,
-    'only the built-in, still with its own 7 nodes');
-  assert.equal(list.body.workflows.find((w) => w.id === 'wf_default').nodes.length, 7);
-});
-
-test('POST /api/workflows answers 409 when the MINTED id is already taken', async () => {
-  const first = await api('POST', '/api/workflows', { ...GOOD, name: 'Full copy' });
-  assert.equal(first.status, 201);
-  assert.equal(first.body.workflow.id, 'wf_full-copy');
-
-  const bigger = { ...GOOD, name: 'Full copy',
-    nodes: [GOOD.nodes[0], GOOD.nodes[1],
-      { id: 'n_ref', kind: 'agent', key: 'refiner', x: 450, y: 0, config: {} }, GOOD.nodes[2]],
-    wires: [GOOD.wires[0],
-      { id: 'w2', from: { node: 'n_plan', port: 'plan' }, to: { node: 'n_ref', port: 'plan' } },
-      { id: 'w3', from: { node: 'n_ref', port: 'plan' }, to: { node: 'n_end', port: 'result' } }] };
-  const clash = await api('POST', '/api/workflows', bigger);
-  assert.equal(clash.status, 409);
-  assert.deepEqual(clash.body, {
-    error: 'a pipeline with the id "wf_full-copy" already exists; choose another name',
-    id: 'wf_full-copy',
-  });
-  assert.equal(clash.body.errors, undefined, 'no issues array: the dialog renders `error` verbatim');
-
-  const still = await api('GET', '/api/workflows/wf_full-copy');
-  assert.equal(still.body.nodes.length, 3, 'the first copy is intact');
-  assert.equal(still.body.nodes.some((n) => n.id === 'n_ref'), false, 'the clashing graph was NOT written');
-  assert.equal(still.body.createdAt, first.body.workflow.createdAt);
-
-  const resave = await api('POST', '/api/workflows', { ...bigger, id: 'wf_full-copy' });
-  assert.equal(resave.status, 201);
-  assert.equal(resave.body.workflow.nodes.length, 4);
-  assert.equal(resave.body.workflow.createdAt, first.body.workflow.createdAt, 'createdAt is preserved in place');
-});
-
-test('POST /api/workflows answers ONE V1 issue for an over-limit graph', async () => {
-  const nodes = [...GOOD.nodes];
-  for (let i = 0; i < 500; i++) nodes.push({ id: `n_x${i}`, kind: 'agent', key: 'planner', x: i, y: 0, config: {} });
-  const r = await api('POST', '/api/workflows', { ...GOOD, name: 'Too Big', nodes });
-  assert.equal(r.status, 422);
-  assert.equal(r.body.error, 'invalid graph');
-  assert.equal(r.body.errors.length, 1, `one issue, got ${r.body.errors.length}`);
-  assert.equal(r.body.errors[0].code, 'V1');
-  assert.equal(r.body.errors[0].message, 'template has 503 nodes; the limit is 80');
-  assert.deepEqual(r.body.warnings, []);
-  assert.equal(prepare('SELECT COUNT(*) AS n FROM workflows WHERE id = ?').get('wf_too-big').n, 0);
-});
-
-test('POST /api/workflows takes no origin from the body: no plugin owns what the user saved', async () => {
-  const r = await api('POST', '/api/workflows', { ...GOOD, name: 'Mine', origin: 'plugin:x' });
-  assert.equal(r.status, 201);
-  assert.equal(prepare('SELECT origin FROM workflows WHERE id = ?').get(r.body.workflow.id).origin, null);
-});

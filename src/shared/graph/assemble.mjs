@@ -18,7 +18,7 @@ export const TASK_KINDS = Object.freeze(['prompt', 'plan-partial', 'plan-complet
 export const SIZES = Object.freeze(['small', 'medium', 'large']);
 export const SHAPE_LIMITS = Object.freeze({ maxStages: 24, maxGroupMembers: 8, maxNameLen: 60, maxReasoningLen: 500, maxCycles: 20, maxSignals: 8, maxSignalLen: 60 });
 
-const AGENT_KEY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+const STEP_KEY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const SELF_LOOP_DEFAULT = Object.freeze({ maxCycles: 1, onExhausted: 'clean' });
 const ON_EXHAUSTED = ['clean', 'gate'];
 
@@ -41,6 +41,8 @@ function cycles(v, issues, where) {
   }
   return int;
 }
+
+const keyOf = (stage) => stage.agent ?? stage.script;
 
 function tunablesOf(raw) {
   const src = { ...(isObj(raw.tunables) ? raw.tunables : {}), ...raw };
@@ -80,10 +82,17 @@ export function normalizeShape(raw) {
   const stageOf = (entry, fallbackId, where) => {
     if (!isObj(entry)) { issues.push({ code: 'BAD_STAGE', message: `${where}: a stage must be an object` }); return null; }
     if (Array.isArray(entry.parallel)) { issues.push({ code: 'NESTED_GROUP', message: `${where}: parallel groups cannot nest` }); return null; }
-    const agent = typeof entry.agent === 'string' ? entry.agent.trim() : '';
-    if (!AGENT_KEY_RE.test(agent)) { issues.push({ code: 'BAD_AGENT', message: `${where}: "agent" must be an agent key`, stageId: fallbackId }); return null; }
+    const isScript = entry.script !== undefined;
+    if (isScript && entry.agent !== undefined) { issues.push({ code: 'BAD_STAGE', message: `${where}: a stage names an agent or a script, not both`, stageId: fallbackId }); return null; }
+    const given = isScript ? entry.script : entry.agent;
+    const key = typeof given === 'string' ? given.trim() : '';
+    if (!STEP_KEY_RE.test(key)) {
+      issues.push(isScript ? { code: 'BAD_SCRIPT', message: `${where}: "script" must be a script key`, stageId: fallbackId }
+        : { code: 'BAD_AGENT', message: `${where}: "agent" must be an agent key`, stageId: fallbackId });
+      return null;
+    }
     const id = idOf(entry.id, fallbackId, where);
-    const stage = { id, agent, tunables: tunablesOf(entry), selfLoop: null, loop: entry.loop !== false };
+    const stage = { id, ...(isScript ? { script: key, tunables: {} } : { agent: key, tunables: tunablesOf(entry) }), selfLoop: null, loop: entry.loop !== false };
     if (entry.selfLoop !== undefined && entry.selfLoop !== null && entry.selfLoop !== false) {
       const v = entry.selfLoop;
       if (v === true || (isObj(v) && (v.maxCycles === undefined || v.maxCycles === null))) stage.selfLoop = { ...SELF_LOOP_DEFAULT };
@@ -121,7 +130,7 @@ export function normalizeShape(raw) {
     const v = typeof ref === 'string' ? cleanText(ref, 60) : '';
     if (!v) { issues.push({ code: 'LOOP_ENDPOINT', message: `${where}: missing stage reference` }); return null; }
     if (flat.some((s) => s.id === v)) return v;
-    const byKey = flat.filter((s) => s.agent === v);
+    const byKey = flat.filter((s) => keyOf(s) === v);
     if (byKey.length === 1) return byKey[0].id;
     issues.push({ code: 'LOOP_ENDPOINT', message: byKey.length > 1 ? `${where}: "${v}" names ${byKey.length} stages; use a stage id` : `${where}: unknown stage "${v}"` });
     return null;
@@ -135,7 +144,7 @@ export function normalizeShape(raw) {
   });
 
   if (issues.length) throw new ShapeError(issues);
-  return { name, taskKind, reasoning, size, signals, stages, loops };
+  return { name, taskKind, reasoning, size, signals, ...(r.testsWanted === true ? { testsWanted: true } : {}), stages, loops };
 }
 
 const nonBlocking = (o) => (o?.when || 'always') !== 'blocking';
@@ -143,16 +152,21 @@ const typeOk = (outType, inType) => inType === 'any' || outType === inType;
 const flatStages = (units) => units.flatMap((u) => (u.parallel ? u.parallel : [u]));
 const sameGroup = (units, a, b) => units.some((u) => u.parallel && u.parallel.some((s) => s.id === a) && u.parallel.some((s) => s.id === b));
 
-export function assembleShape(rawShape, { registry = {}, portsFn = null, humanInLoop = true } = {}) {
+export function assembleShape(rawShape, { registry = {}, scripts = {}, portsFn = null, humanInLoop = true } = {}) {
   const shape = normalizeShape(rawShape);
   const index = registry instanceof Map ? Object.fromEntries(registry) : (isObj(registry) ? registry : {});
-  const ports = typeof portsFn === 'function' ? portsFn : portsFnFor(index);
+  const ports = typeof portsFn === 'function' ? portsFn : portsFnFor(index, scripts);
   const issues = [];
   const warnings = [];
-  const metaOf = (agent) => index[agent];
+  const metaOf = (stage) => (stage.script ? scripts?.[stage.script] : index[stage.agent]);
 
   for (const st of flatStages(shape.stages)) {
-    const meta = metaOf(st.agent);
+    const meta = metaOf(st);
+    if (st.script) {
+      if (!meta) issues.push({ code: 'UNKNOWN_SCRIPT', message: `unknown script "${st.script}"`, stageId: st.id });
+      else if (meta.ports === 'config') issues.push({ code: 'UNPORTED_SCRIPT', message: `script "${st.script}" takes its ports from its card, so it cannot be a stage`, stageId: st.id });
+      continue;
+    }
     if (!meta) issues.push({ code: 'UNKNOWN_AGENT', message: `unknown agent "${st.agent}"`, stageId: st.id });
     else if (!Array.isArray(meta.inputs) || !Array.isArray(meta.outputs)) issues.push({ code: 'UNPORTED_AGENT', message: `agent "${st.agent}" has no v2 ports`, stageId: st.id });
     else if (meta.placeable === false) issues.push({ code: 'UNPLACEABLE_AGENT', message: `agent "${st.agent}" cannot be a graph node`, stageId: st.id });
@@ -164,7 +178,7 @@ export function assembleShape(rawShape, { registry = {}, portsFn = null, humanIn
   let loops = shape.loops;
   if (!humanInLoop) {
     const dropped = new Set();
-    const isClarifier = (s) => metaOf(s.agent)?.runnerType === 'clarifier';
+    const isClarifier = (s) => metaOf(s)?.runnerType === 'clarifier';
     units = units.map((u) => {
       if (u.parallel) {
         const kept = u.parallel.filter((s) => !isClarifier(s));
@@ -208,7 +222,7 @@ export function assembleShape(rawShape, { registry = {}, portsFn = null, humanIn
   const nodeOf = new Map();
   const resolvedPorts = new Map();
   for (const st of flatStages(units)) {
-    const node = addNode({ id: mintNode(st.agent), kind: 'agent', key: st.agent, x: 0, y: 0, config: { ...st.tunables } });
+    const node = addNode({ id: mintNode(keyOf(st)), kind: st.script ? 'script' : 'agent', key: keyOf(st), x: 0, y: 0, config: { ...st.tunables } });
     stageToNode.set(st.id, node.id);
     nodeOf.set(st.id, node);
     resolvedPorts.set(st.id, portsOf(ports, node));
@@ -283,7 +297,7 @@ export function assembleShape(rawShape, { registry = {}, portsFn = null, humanIn
       }
       if (pick && !required && inbound(node.id).some((w) => w.from.node === pick.node && w.from.port === pick.port)) pick = null;
       if (pick) addWire(pick, { node: node.id, port: p.id });
-      else if (required) issues.push({ code: 'NO_PRODUCER', message: `stage "${st.id}" (${st.agent}): no upstream output of type ${p.type} for its required input "${p.id}"`, stageId: st.id });
+      else if (required) issues.push({ code: 'NO_PRODUCER', message: `stage "${st.id}" (${keyOf(st)}): no upstream output of type ${p.type} for its required input "${p.id}"`, stageId: st.id });
     }
     const prev = preds[0];
     if (!prev || prev.task) return;
@@ -315,7 +329,7 @@ export function assembleShape(rawShape, { registry = {}, portsFn = null, humanIn
     if (!st.selfLoop) continue;
     const b = blockingOut(st);
     const i = b ? loopInputs(st).find((p) => typeOk(b.type, p.type)) : null;
-    if (!b || !i) { issues.push({ code: 'BAD_SELF_LOOP', message: `stage "${st.id}" (${st.agent}) cannot loop on itself`, stageId: st.id }); continue; }
+    if (!b || !i) { issues.push({ code: 'BAD_SELF_LOOP', message: `stage "${st.id}" (${keyOf(st)}) cannot loop on itself`, stageId: st.id }); continue; }
     loopWires.push({ from: { node: nodeOf.get(st.id).id, port: b.id }, to: { node: nodeOf.get(st.id).id, port: i.id }, maxCycles: st.selfLoop.maxCycles,
       ...(st.selfLoop.onExhausted ? { onExhausted: st.selfLoop.onExhausted } : {}) });
     handled.add(st.id);
@@ -328,7 +342,7 @@ export function assembleShape(rawShape, { registry = {}, portsFn = null, humanIn
     const i = to ? loopInputs(to).find((p) => typeOk(b.type, p.type)) : null;
     if (!i) { issues.push({ code: 'LOOP_TARGET', message: `loop to "${l.to}": no loop input of type ${b.type}` }); continue; }
     if (!loopTargetOk(from, to)) {
-      issues.push({ code: 'LOOP_INTO_GROUP', message: `loop to "${l.to}": ${to.agent} runs inside a parallel group and "${l.from}" (${from.agent}) reads none of its outputs, so the group's AND gate would never re-fire; place ${to.agent} before the group, or loop into a stage outside it`, stageId: to.id });
+      issues.push({ code: 'LOOP_INTO_GROUP', message: `loop to "${l.to}": ${keyOf(to)} runs inside a parallel group and "${l.from}" (${keyOf(from)}) reads none of its outputs, so the group's AND gate would never re-fire; place ${keyOf(to)} before the group, or loop into a stage outside it`, stageId: to.id });
       continue;
     }
     loopWires.push({ from: { node: nodeOf.get(from.id).id, port: b.id }, to: { node: nodeOf.get(to.id).id, port: i.id }, maxCycles: l.maxCycles });
@@ -352,7 +366,7 @@ export function assembleShape(rawShape, { registry = {}, portsFn = null, humanIn
         return;
       }
     }
-    warnings.push({ code: 'LOOP_UNWIRED', message: `stage "${st.id}" (${st.agent}): its blocking output "${b.id}" has nowhere to loop back to`, stageId: st.id });
+    warnings.push({ code: 'LOOP_UNWIRED', message: `stage "${st.id}" (${keyOf(st)}): its blocking output "${b.id}" has nowhere to loop back to`, stageId: st.id });
   });
 
   const externalLoopTargets = new Set(loopWires.filter((lw) => lw.from.node !== lw.to.node).map((lw) => lw.to.node));
