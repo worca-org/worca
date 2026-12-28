@@ -2,7 +2,7 @@
 name: start-refusals-get-lost
 description: Read before a new reason to refuse a start is added, before code asks whether a person or an agent pressed Start, before you change where a run gets its models,
 paths: src/core/orchestrator.mjs, src/core/run-engine-gate.mjs, ui/server/run-start*.mjs, ui/server/run-sequences.mjs, ui/server/ask-events.mjs, src/core/crew.mjs, src/core/run-crew.mjs, src/core/ask/store.mjs, src/core/migrations/*.mjs, src/shared/run-presets.mjs, src/core/run-presets-*.mjs, ui/server/schedules.mjs
-updated: 2026-12-28T04:04:03.542Z
+updated: 2026-12-28T04:45:22.173Z
 author: Denislav Prinov
 ---
 
@@ -57,3 +57,9 @@ A start is judged when it fires, not when it is saved, so a mistake here shows a
 - **An `await` put between a conflict check and `writeSettingsKeys` turns the check off.** Do the slow part first, then read, check, write.
 - **Work a GLOBAL preset out with the program its models name.** With no project the home's default program answers, and a preset for a
   Claude project got `engine: codex`. "The old text was refused there too" does not make the new text right.
+- **A resume is a start too, through four doors:** the server's resume, `worca resume`, the planned resume (`scheduled-runs/schedules.mjs`) and
+  the run itself. A check added to `POST /api/run` alone misses all four; they share `resumeCrew()`.
+- **A page that keeps settings must read them again on `settings-changed` AND when its socket opens again:** a frame sent while the page was
+  away never comes. Keep Start off while it reads.
+- **An id that a read found free is not yours until the insert.** `writeGraphWorkflow` ends in `ON CONFLICT DO UPDATE`, so a second Worca on
+  the same home loses its workflow without an error. Pass `isNew` and take the next id on `ID_TAKEN`.
