@@ -256,6 +256,25 @@ jobs:
           fi
           exit $bad
 
+      # Why: a secret cannot be tested in `if:`, so only whether it is set reaches this step.
+      - name: Check the reviewer app settings
+        id: app
+        env:
+          PR_REVIEW_APP_ID: ${{ vars.PR_REVIEW_APP_ID }}
+          PR_REVIEW_APP_KEY_SET: ${{ secrets.PR_REVIEW_APP_PRIVATE_KEY != '' }}
+        run: |
+          if [ -z "$PR_REVIEW_APP_ID" ] && [ "$PR_REVIEW_APP_KEY_SET" != "true" ]; then
+            echo "mode=actions" >> "$GITHUB_OUTPUT"
+          elif [ -n "$PR_REVIEW_APP_ID" ] && [ "$PR_REVIEW_APP_KEY_SET" = "true" ]; then
+            echo "mode=app" >> "$GITHUB_OUTPUT"
+          elif [ -n "$PR_REVIEW_APP_ID" ]; then
+            echo "::error::PR review: the repository variable PR_REVIEW_APP_ID is set, but the secret PR_REVIEW_APP_PRIVATE_KEY is not. Set both to post as the reviewer app, or neither to post as github-actions."
+            exit 1
+          else
+            echo "::error::PR review: the secret PR_REVIEW_APP_PRIVATE_KEY is set, but the repository variable PR_REVIEW_APP_ID is not. Set both to post as the reviewer app, or neither to post as github-actions."
+            exit 1
+          fi
+
       # Trusted plugin scripts from the pinned ref, never PR code (no install path is printed by `worca plugin`).
       - name: Check out the plugin CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -273,9 +292,19 @@ jobs:
           name: pr-review-result
           path: ${{ runner.temp }}/result
 
+      - name: Make the reviewer app token
+        id: app-token
+        if: steps.app.outputs.mode == 'app'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.PR_REVIEW_APP_ID }}
+          private-key: ${{ secrets.PR_REVIEW_APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+          permission-checks: write
+
       - name: Post the check run
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.mode == 'app' && steps.app-token.outputs.token || steps.app.outputs.mode == 'actions' && github.token || '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/result"
           docker run --rm \
@@ -291,5 +320,16 @@ jobs:
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_CHECK: ${{ steps.app.outcome }}
+          APP_TOKEN: ${{ steps.app-token.outcome }}
         run: |
-          gh api "repos/$REPO/check-runs" -f name='PR review' -f head_sha="$HEAD_SHA" -f status=completed -f conclusion=neutral -f 'output[title]=Review not available' -f 'output[summary]=The review could not be posted. It does not block the merge.'
+          title='Review not available'
+          summary='The review could not be posted. It does not block the merge.'
+          if [ "$APP_TOKEN" = "failure" ]; then
+            echo "::error::PR review: the reviewer app token could not be made. Check the app's ID, its private key and that it is installed on this repository."
+          fi
+          if [ "$APP_CHECK" = "failure" ] || [ "$APP_TOKEN" = "failure" ]; then
+            title='Review not posted: the reviewer app could not sign in'
+            summary='The review was not posted, because the reviewer app could not sign in. Check that the variable PR_REVIEW_APP_ID and the secret PR_REVIEW_APP_PRIVATE_KEY are both set, that the key is one of the app'"'"'s current keys, and that the app is installed on this repository with Pull requests and Checks write. Then re-run the failed Post review job within 7 days: it posts the finished review without a new review run.'
+          fi
+          gh api "repos/$REPO/check-runs" -f name='PR review' -f head_sha="$HEAD_SHA" -f status=completed -f conclusion=neutral -f "output[title]=$title" -f "output[summary]=$summary"

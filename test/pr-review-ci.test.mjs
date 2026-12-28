@@ -1,7 +1,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import YAML from 'yaml';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -358,5 +359,127 @@ test('post-check: comment-only is off unless it is exactly true', async () => {
     assert.equal(call.args[call.args.indexOf('--verdict') + 1], join(dir, 'verdict.json'));
     assert.equal(r.conclusion, 'failure');
     assert.equal(r.field('output[title]'), 'Changes requested');
+  }
+});
+
+const POST_STEPS = YAML.parse(readFileSync(join(ROOT, '.github/workflows/pr-review.yml'), 'utf8')).jobs.post.steps;
+const postStepById = (id) => POST_STEPS.find((s) => s.id === id);
+const failureStep = () => POST_STEPS.find((s) => s.if === 'failure()');
+const postStep = () => POST_STEPS.find((s) => s.name === 'Post the check run');
+const APP_ID = 'Iv1.sentinel-id';
+const APP_KEY = '-----BEGIN sentinel-key-----';
+const STUB_TOKENS = { 'github.token': 'actions-token-stub', "steps['app-token'].outputs.token": 'app-token-stub' };
+
+function exprValue(expr, ctx) {
+  const js = expr
+    .replace(/steps\.([a-z-]+)\.(outputs|outcome)/g, (_, id, k) => `steps['${id}'].${k}`)
+    .replace(/==/g, '===').replace(/!=/g, '!==');
+  const out = new Function('vars', 'secrets', 'github', 'steps', `return (${js});`)(ctx.vars, ctx.secrets, { token: STUB_TOKENS['github.token'] }, ctx.steps);
+  return String(out);
+}
+
+function fill(text, ctx) {
+  return String(text).replace(/\$\{\{\s*(.*?)\s*\}\}/g, (_, e) => {
+    const v = exprValue(e, ctx);
+    return e === "steps.app-token.outputs.token" && v === 'undefined' ? '' : v;
+  });
+}
+
+function runPostStep(step, { vars = {}, secrets = {}, steps = {} }) {
+  const blank = (o) => new Proxy(o, { get: (t, k) => t[k] ?? '' });
+  const ctx = {
+    vars: blank(vars), secrets: blank(secrets),
+    steps: new Proxy(steps, { get: (t, k) => t[k] || { outputs: {}, outcome: 'skipped' } }),
+  };
+  const dir = tmpDir('post-app-');
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  const calls = join(dir, 'gh-calls');
+  writeFileSync(calls, '');
+  writeFileSync(join(bin, 'gh'), '#!/bin/sh\nprintf "%s\\n" "$*" >> "$GH_CALLS"\nfor a in "$@"; do printf "%s\\n" "$a" >> "$GH_CALLS.args"; done\n', { mode: 0o755 });
+  const outFile = join(dir, 'out');
+  writeFileSync(outFile, '');
+  const env = Object.fromEntries(Object.entries(step.env || {}).map(([k, v]) => [k, fill(v, ctx)]));
+  const r = spawnSync('bash', ['-eo', 'pipefail', '-c', step.run], {
+    encoding: 'utf8',
+    env: { PATH: `${bin}:${process.env.PATH}`, GITHUB_OUTPUT: outFile, GH_CALLS: calls, REPO: 'o/r', HEAD_SHA: SHA, ...env },
+  });
+  const argsFile = `${calls}.args`;
+  return {
+    status: r.status, stdout: r.stdout, stderr: r.stderr, env,
+    outputs: Object.fromEntries(readFileSync(outFile, 'utf8').split('\n').filter(Boolean).map((l) => l.split('='))),
+    ghCalls: readFileSync(calls, 'utf8').split('\n').filter(Boolean),
+    ghArgs: existsSync(argsFile) ? readFileSync(argsFile, 'utf8').split('\n') : [],
+  };
+}
+
+const whenApp = (vars, secrets) => runPostStep(postStepById('app'), { vars, secrets });
+const postToken = (mode, token) => exprValue(postStep().env.GH_TOKEN.replace(/^\$\{\{\s*|\s*\}\}$/g, ''), {
+  vars: {}, secrets: {}, steps: { app: { outputs: { mode } }, 'app-token': { outputs: { token } } },
+});
+const fallback = (appCheck, appToken) => runPostStep(failureStep(), { steps: { app: { outcome: appCheck }, 'app-token': { outcome: appToken } } });
+const APP_TITLE = 'Review not posted: the reviewer app could not sign in';
+const noValues = (...rs) => rs.forEach((r) => {
+  for (const sentinel of [APP_ID, APP_KEY]) assert.ok(!(r.stdout + r.stderr).includes(sentinel));
+});
+
+test('app settings: neither set posts with github.token as today', () => {
+  const r = whenApp({}, {});
+  assert.equal(r.status, 0);
+  assert.equal(r.outputs.mode, 'actions');
+  assert.ok(!r.stdout.includes('::error::'));
+  assert.equal(exprValue(postStepById('app-token').if, { steps: { app: { outputs: r.outputs } } }), 'false');
+  assert.equal(postToken('actions', ''), STUB_TOKENS['github.token']);
+  noValues(r);
+});
+
+test('app settings: both set post with the app token', () => {
+  const r = whenApp({ PR_REVIEW_APP_ID: APP_ID }, { PR_REVIEW_APP_PRIVATE_KEY: APP_KEY });
+  assert.equal(r.status, 0);
+  assert.equal(r.outputs.mode, 'app');
+  assert.equal(r.env.PR_REVIEW_APP_KEY_SET, 'true');
+  assert.equal(exprValue(postStepById('app-token').if, { steps: { app: { outputs: r.outputs } } }), 'true');
+  assert.equal(postToken('app', 'app-token-stub'), 'app-token-stub');
+  noValues(r);
+});
+
+for (const [name, vars, secrets, missing] of [
+  ['only the id set fails, names the missing key, posts one neutral check as github-actions', { PR_REVIEW_APP_ID: APP_ID }, {}, 'PR_REVIEW_APP_PRIVATE_KEY'],
+  ['only the key set fails and names the missing id', {}, { PR_REVIEW_APP_PRIVATE_KEY: APP_KEY }, 'PR_REVIEW_APP_ID'],
+]) {
+  test(`app settings: ${name}`, () => {
+    const r = whenApp(vars, secrets);
+    assert.equal(r.status, 1);
+    assert.equal(r.outputs.mode, undefined);
+    assert.match(r.stdout, new RegExp(`::error::.*${missing}`));
+    const f = fallback('failure', 'skipped');
+    assert.equal(f.status, 0);
+    assert.equal(f.ghCalls.length, 1);
+    assert.ok(f.ghArgs.includes('name=PR review') && f.ghArgs.includes('conclusion=neutral'));
+    assert.ok(f.ghArgs.includes(`output[title]=${APP_TITLE}`));
+    assert.match(f.ghArgs.find((a) => a.startsWith('output[summary]=')), /re-run.*without a new review run/);
+    assert.equal(f.env.GH_TOKEN, STUB_TOKENS['github.token']);
+    noValues(r, f);
+  });
+}
+
+test('app token cannot be made: no post as github-actions, one neutral check, an error line', () => {
+  assert.equal(postToken('app', undefined), '');
+  const f = fallback('success', 'failure');
+  assert.match(f.stdout, /::error::.*token could not be made/);
+  assert.equal(f.ghCalls.length, 1);
+  assert.ok(f.ghArgs.includes(`output[title]=${APP_TITLE}`));
+  noValues(f);
+});
+
+test('any other Post failure keeps today\'s neutral check', () => {
+  for (const appCheck of ['success', 'skipped']) {
+    for (const appToken of ['success', 'skipped']) {
+      const f = fallback(appCheck, appToken);
+      assert.equal(f.ghCalls.length, 1);
+      assert.ok(f.ghArgs.includes('output[title]=Review not available'));
+      assert.ok(f.ghArgs.includes('output[summary]=The review could not be posted. It does not block the merge.'));
+      assert.ok(!f.stdout.includes('::error::'));
+    }
   }
 });
