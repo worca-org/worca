@@ -2,7 +2,7 @@
 name: start-refusals-get-lost
 description: Read before a new reason to refuse a start is added, before code asks whether a person or an agent pressed Start, before you change where a run gets its models,
 paths: src/core/orchestrator.mjs, src/core/run-engine-gate.mjs, ui/server/run-start*.mjs, ui/server/run-sequences.mjs, ui/server/ask-events.mjs, src/core/crew.mjs, src/core/run-crew.mjs, src/core/ask/store.mjs, src/core/migrations/*.mjs, src/shared/run-presets.mjs, src/core/run-presets-*.mjs, ui/server/schedules.mjs
-updated: 2026-12-28T04:45:22.173Z
+updated: 2026-12-28T05:11:03.189Z
 author: Denislav Prinov
 ---
 
@@ -63,3 +63,11 @@ A start is judged when it fires, not when it is saved, so a mistake here shows a
   away never comes. Keep Start off while it reads.
 - **An id that a read found free is not yours until the insert.** `writeGraphWorkflow` ends in `ON CONFLICT DO UPDATE`, so a second Worca on
   the same home loses its workflow without an error. Pass `isNew` and take the next id on `ID_TAKEN`.
+
+## Review 3 (2026-12-28): 3 of 4 majors came from the fixes again
+- **"A missing key means the person took it out" holds only when the form sends every key.** New run leaves out `pr` when it equals the project's
+  default, `syncBeforeStart` unless set by hand, and the tags after an accepted start. Before such a flag, schedule an UNTOUCHED preset, then
+  a second time from the same form, and compare `presetOverrides` with the preset key by key.
+- **Retire a chat button only after the new post is out.** With an edit that fails once the person has no button left.
+- **A global preset whose models run on two programs decides none:** write no program. Test with a model that has both (OpenAI Responses).
+- **Two writes behind one check are two checks:** make the other key's edit fail or change between them, and look at what the first one left.
