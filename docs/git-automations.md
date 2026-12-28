@@ -269,24 +269,44 @@ Closed on Azure DevOps. Trust, debounce and limits work as for issues. Azure Dev
 fix, once per conflict. Without it the line only says that the branch conflicts with its base. A fork, and Azure DevOps,
 only get that plain line, and Azure DevOps comments are not read for the command.
 
-- The command is the first line of a new comment, exactly `/worca fix conflicts`. A later line, quoted text, code blocks, inline code, edited
+- The command is the first line of a new comment, exactly `/worca fix conflicts`. Only the very first line counts: a later line, a blank line before it, quoted text, code blocks, inline code, edited
   comments and Worca's own comments never count, and the command never starts a review round.
 - Permission is read from GitHub for the commenter: admin, maintain or write. Anyone else gets no answer, only an
   entry in the rule's events. It is read again just before the run starts.
 - Refusals answer with one comment each: a fork, a closed or merged pull request, no conflict any more, Watch PR already
-  at work, 2 attempts on the pull request, 10 attempts a day, one at a time per rule, the monthly review budget, and a
-  branch that moved while Worca read it.
+  at work, 2 attempts on the pull request, 10 attempts a day, one at a time per rule, the monthly review budget, a
+  branch that moved while Worca read it, a conflict in files under `.github/`, a conflict in files that are not plain
+  text (binary, symlinks, submodules, or larger than 8 MiB), and a rule that names no tests file.
 - The base branch is merged into the pull request's branch in a private worktree on this machine, on a private branch
   `worca-resolve/…`, with Strict guardrails or the rule's own set when that is Strict or Confined. The cost cap is the
   smaller of $5 and the rule's cap. Attempts count against the monthly review budget, not against the runs per day.
-- Before anything is pushed, Worca checks in code: the pull request's branch did not move, the run made one merge commit
-  of the head and the base, no conflict markers are left, only files in the conflict changed, and the run reported its
-  related tests as passed. No related tests, or tests that could not run, push nothing. Then it pushes one ordinary merge commit by Worca, never forced, and
-  posts one comment with the files and the tests. Any doubt pushes nothing and says why. Worca never merges, closes or
-  approves the pull request.
-- The same steps are four commands that read no database: `worca pr conflict check`, `prepare`, `verify` and `push`.
-  Each prints one result with `--json` and exits 0 for yes, 3 for refused and 1 when it could not be found out. The rule
-  calls the same functions.
+- The tests are run by code, never taken from what the model says. The rule names a file with `options.fixTestsFile`
+  (for example `.worca/pr-review/fix.json`), read from the base branch only. Its keys are `version` (1), `test`, an
+  optional `setup` and an optional `timeoutMs` (1 second to 2 hours, default 30 minutes); any other key is refused. Empty
+  means no tests, so nothing is pushed: the start is refused with a reason. Worca has no per-project test command, so
+  the rule names the file. This repository's own file runs `npm run test:related -- --base HEAD^1`, which picks the
+  tests of the files the merge brought in. When no test relates to them it passes without running any, a small gap of
+  this command.
+- The tests run on the exact commit that is pushed, in a worktree of its own, with an empty home and a fresh temporary
+  folder, and an environment of only `PATH`, `LANG`, `CI`, `HOME` and `TMPDIR`: no key and no token of Worca. They run
+  with the rights of the user who runs Worca and with network. For pull requests from people you do not trust, use
+  the GitHub way: run the fix on GitHub with the `ci/conflict.mjs` script of the pr-review plugin, in a runner you trust.
+- Before anything is pushed, Worca checks in code: the pull request's branch did not move, the private refs match the
+  record, the run made one merge commit of the head and the base, no conflict markers are left (found in the file
+  contents), only the conflicted files differ from the plain merge (a changed mode or symlink counts), and the tests
+  of the rule's file pass on that commit. A failed setup, failed tests, a time-out or no file push nothing. Then it
+  pushes one ordinary merge commit by Worca, never forced, and posts one comment with the files and the tests. Any
+  doubt pushes nothing and says why. Worca never merges, closes or approves the pull request.
+- The push is plain, so a branch that moved is rejected. A small gap stays: a branch wound back in the second between
+  the last read and the push gets its removed commits back. After the push Worca reads the branch once more and says in
+  the comment when it points elsewhere.
+- A restart does not repeat anything: an attempt that was testing is failed as interrupted, and one that was pushing is
+  done when the branch holds the recorded commit, else failed. The private branch, refs and test worktree are removed
+  in every end.
+- The same steps are four commands that read no database, in the pr-review plugin: `ci/conflict.mjs check`, `prepare`,
+  `verify` and `push`, with `--worca-app <dir>`. `verify` takes `--tests-file` (read on the base) and `--tests-into`.
+  Each prints one result with `--json` and exits 0 for yes, 3 for refused, 1 when it could not be found out and 2 on
+  a usage error. The rule calls the same functions.
 
 ## Workspaces
 

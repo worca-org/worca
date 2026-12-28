@@ -12,7 +12,7 @@ import { commentBlocks, createReviewFollowUps, REVIEW_GUARDRAILS, reviewRuleGuar
 import { outerBraces } from './protocol.mjs';
 import { parseJsonOr } from './json-file.mjs';
 import { proseHead, redactAskText } from './ask/redact.mjs';
-
+import { repoFileError } from '../shared/repo-file.mjs';
 export const AUTOMATION_MARKER = '<!-- worca:automation -->';
 export const AUTOMATION_EVENTS = Object.freeze(['issue.opened', 'pr.opened']);
 export const ACTIONS_FOR_EVENT = Object.freeze({
@@ -85,7 +85,7 @@ export function normalizeOptions(raw = {}) {
   return {
     comments: o.comments === true,
     debounceMinutes: Number.isFinite(n) && n >= DEBOUNCE_RANGE.min && n <= DEBOUNCE_RANGE.max ? Math.round(n * 10) / 10 : null,
-    ...(typeof o.replyWorkflowId === 'string' && o.replyWorkflowId.trim() ? { replyWorkflowId: o.replyWorkflowId.trim() } : {}), ...(o.fixConflicts === true ? { fixConflicts: true } : {}),
+    ...(typeof o.replyWorkflowId === 'string' && o.replyWorkflowId.trim() ? { replyWorkflowId: o.replyWorkflowId.trim() } : {}), ...(o.fixConflicts === true ? { fixConflicts: true } : {}), ...(typeof o.fixTestsFile === 'string' && o.fixTestsFile.trim() ? { fixTestsFile: o.fixTestsFile.trim() } : {}),
     ...normalizeLabelOptions(o),
   };
 }
@@ -110,7 +110,7 @@ export function optionsError(raw, { event, action } = {}) {
   if (raw == null) return null;
   if (typeof raw !== 'object' || Array.isArray(raw)) return 'options must be an object';
   if (raw.comments !== undefined && typeof raw.comments !== 'boolean') return 'options.comments must be true or false';
-  const prReviewRule = event === 'pr.opened' && action === 'review'; if (raw.fixConflicts !== undefined && raw.fixConflicts !== null && (typeof raw.fixConflicts !== 'boolean' || (raw.fixConflicts && !(prReviewRule && raw.comments === true)))) return raw.fixConflicts === true || raw.fixConflicts === false ? 'fixConflicts needs a pull request review rule that runs again on comments' : 'options.fixConflicts must be true or false';
+  const prReviewRule = event === 'pr.opened' && action === 'review'; if (raw.fixConflicts !== undefined && raw.fixConflicts !== null && (typeof raw.fixConflicts !== 'boolean' || (raw.fixConflicts && !(prReviewRule && raw.comments === true)))) return raw.fixConflicts === true || raw.fixConflicts === false ? 'fixConflicts needs a pull request review rule that runs again on comments' : 'options.fixConflicts must be true or false'; if (raw.fixTestsFile !== undefined && raw.fixTestsFile !== null && raw.fixTestsFile !== '') { const fe = typeof raw.fixTestsFile === 'string' ? repoFileError(raw.fixTestsFile.trim()) : 'must be a string'; if (fe) return `options.fixTestsFile: ${fe}`; }
   if (raw.comments === true && !(event === 'issue.opened' && (action === 'run' || action === 'triage')) && !prReviewRule) {
     return 'options.comments works on "Issue opened" rules that run a workflow, and on "PR opened" review rules';
   }
@@ -1743,5 +1743,5 @@ export function createAutomationEngine(deps = {}) {
     try { await startQueued(); } catch (err) { log(`automations: queue: ${err?.message || err}`); }
   }
 
-  return { tick, poll, targets, startNow, removeQueued, handleEvent, handleWebhook, handleItems, handleComment, handleReviewComment: followUps.handleReviewComment, scanComments, scanReviewComments: followUps.scanReviewComments, startDue, approve, observe, runner: createAutomationRunner({ tick, intervalMs: deps.intervalMs, env: deps.env, enabled: deps.enabled }) };
+  return { scoped, tick, poll, targets, startNow, removeQueued, handleEvent, handleWebhook, handleItems, handleComment, handleReviewComment: followUps.handleReviewComment, scanComments, scanReviewComments: followUps.scanReviewComments, startDue, approve, observe, runner: createAutomationRunner({ tick, intervalMs: deps.intervalMs, env: deps.env, enabled: deps.enabled }) };
 }

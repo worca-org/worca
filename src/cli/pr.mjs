@@ -12,7 +12,6 @@ Usage:
   worca pr post --pr <url> --run <id> [--head <sha>] [--dry-run] [--json]
   worca pr post --pr <url> --verdict <file> [--head <sha>] [--dry-run] [--json]
   worca pr post --verdict <file> --dry-run [--json]
-  worca pr conflict check|prepare|verify|push [--json]
 
 Options:
   --pr <url>        The GitHub or Azure DevOps pull request
@@ -44,10 +43,6 @@ const eventLabel = (event) => (event === 'REQUEST_CHANGES' ? 'Request changes' :
 export async function cmdPr(argv, { out, c, fail }) {
   const verb = argv[0];
   if (verb === undefined || verb === 'help' || verb === '--help' || verb === '-h') { process.stdout.write(PR_HELP); return 0; }
-  if (verb === 'conflict') {
-    const { cmdPrConflict } = await import('./pr-conflict.mjs');
-    return cmdPrConflict(argv.slice(1), { out, c, fail });
-  }
   if (verb !== 'post') fail(`unknown pr command "${verb}" (see: worca pr help)`);
 
   let values;

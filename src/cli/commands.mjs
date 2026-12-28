@@ -37,8 +37,6 @@ Subcommands:
   sessions <id> [--json]      A run's sessions: host, turns, the cost split and its reconcile. See: worca sessions help
   pr post --pr <url> --run <id>|--verdict <file>
                               Post a review verdict on a pull request. See: worca pr help
-  pr conflict check|prepare|verify|push …
-                              The parts of fixing a pull request's conflicts. See: worca pr conflict help
   stop <id>                   Stop a live or paused run (any unique prefix). See: worca stop help
   pause <id>                  Gracefully pause a live run; resume with: worca resume <id>
   doctor                      Reconcile crashed runs, sweep leftover run roots, check node-pty's spawn-helper and the terminal shell.

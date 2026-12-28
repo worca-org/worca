@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { flagByKey, UPGRADED_FLAGS } from '../src/shared/flags/registry.mjs';
+import { validateFixConfig } from '../src/core/pr-conflict.mjs';
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
@@ -227,6 +228,10 @@ test('docs: one review per head, the size note and the conflict parts are docume
   assert.ok(read('docs/pr-review.md').includes('moved on'));
   assert.ok(read('docs/pr-review.md').includes('more points are not shown'));
   assert.ok(read('docs/pr-review.md').includes('On Azure DevOps'));
-  assert.ok(read('docs/cli.md').includes('worca pr conflict'));
-  assert.ok(read('docs/git-automations.md').includes('worca pr conflict'));
+  assert.ok(!read('docs/cli.md').includes('worca pr conflict'));
+  const guide = read('docs/git-automations.md');
+  for (const word of ['ci/conflict.mjs', 'fixTestsFile', 'fix.json', 'empty home', 'with network', 'the GitHub way', 'small gap']) assert.ok(guide.includes(word), word);
+  const fix = JSON.parse(read('.worca/pr-review/fix.json'));
+  assert.equal(validateFixConfig(fix).ok, true);
+  assert.ok(fix.test.includes('--base HEAD^1'));
 });

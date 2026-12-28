@@ -9,8 +9,10 @@ import { tmpDir } from './helpers/tmp.mjs';
 import { world, g, GITCONFIG, teammatePush, commitOnFeat } from './helpers/base-world.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
-const home = tmpDir('cli-pr-conflict-home');
+const APP = resolve(__dirname, '..');
+const SCRIPT = resolve(APP, 'plugins', 'pr-review', 'ci', 'conflict.mjs');
+let seq = 0;
+const home = tmpDir('pr-review-ci-conflict-home');
 const roots = [home];
 after(async () => Promise.all(roots.map((d) => rm(d, { recursive: true, force: true }))));
 const gitconfig = join(home, 'gitconfig');
@@ -20,7 +22,7 @@ process.env.GIT_CONFIG_GLOBAL = gitconfig;
 function run(args, { cwd = home, extraEnv = {} } = {}) {
   return new Promise((res) => {
     const env = { ...process.env, WORCA_HOME: home, HOME: home, USERPROFILE: home, WORCA_MOCK: '1', GIT_CONFIG_GLOBAL: gitconfig, WORCA_GH_WRITE_TOKEN: 'dummy', ...extraEnv };
-    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', CLI, ...args], { env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', SCRIPT, ...args], { env, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = ''; let stderr = '';
     child.stdout.on('data', (b) => (stdout += b.toString()));
     child.stderr.on('data', (b) => (stderr += b.toString()));
@@ -45,9 +47,12 @@ exit 1
 }
 
 function scenario() {
-  const root = tmpDir('cli-pr-conflict-w'); roots.push(root);
+  const root = tmpDir('pr-review-ci-conflict-w'); roots.push(root);
   const w = world(root);
   commitOnFeat(w, 'f.txt', 'feat\n');
+  mkdirSync(join(w.b, '.worca'), { recursive: true });
+  writeFileSync(join(w.b, '.worca', 'fix.json'), JSON.stringify({ version: 1, test: 'true', timeoutMs: 30000 }));
+  g(w.b, 'add', '-A');
   teammatePush(w, 'f.txt', 'dev\n');
   g(w.a, 'push', '-q', 'origin', 'feat');
   const headSha = g(w.a, 'rev-parse', 'feat');
@@ -63,7 +68,7 @@ function scenario() {
   return { w, headSha, baseSha, commit };
 }
 
-const verifyArgs = (s, over = []) => ['pr', 'conflict', 'verify', '--dir', s.w.b, '--head', s.headSha, '--base', s.baseSha, '--commit', s.commit, '--pr-head', s.headSha, '--json', ...over];
+const verifyArgs = (s, over = []) => ['verify', '--worca-app', APP, '--tests-file', '.worca/fix.json', '--tests-into', join(s.w.dir, `tests-${++seq}`), '--dir', s.w.b, '--head', s.headSha, '--base', s.baseSha, '--commit', s.commit, '--pr-head', s.headSha, '--json', ...over];
 
 test('verify: yes is 0, markers is 3 with the reason, a missing commit is 1', async () => {
   const s = scenario();
@@ -86,26 +91,27 @@ test('verify: yes is 0, markers is 3 with the reason, a missing commit is 1', as
 test('check: a fork is refused with 3, a bad usage is 2', async () => {
   const pr = { number: 7, state: 'open', mergeable: false, head: { sha: 'a'.repeat(40), ref: 'feat', repo: { full_name: 'x/r' } }, base: { ref: 'main', repo: { full_name: 'o/r' } } };
   const path = fakeGh('fork', { pr });
-  const r = await run(['pr', 'conflict', 'check', '--pr', 'https://github.com/o/r/pull/7', '--login', 'carol', '--json'], { extraEnv: { PATH: path, GH_TOKEN: 't' } });
+  const r = await run(['check', '--worca-app', APP, '--pr', 'https://github.com/o/r/pull/7', '--login', 'carol', '--json'], { extraEnv: { PATH: path, GH_TOKEN: 't' } });
   assert.equal(r.code, 3, r.stderr);
   assert.equal(JSON.parse(r.stdout).reason, 'fork');
-  assert.equal((await run(['pr', 'conflict', 'check', '--pr', 'https://github.com/o/r/pull/7'])).code, 2);
-  assert.equal((await run(['pr', 'conflict', 'bogus'])).code, 2);
-  assert.equal((await run(['pr', 'conflict', 'verify', '--head', 'abc', '--base', 'abc', '--commit', 'x', '--pr-head', 'abc'])).code, 2);
+  assert.equal((await run(['check', '--worca-app', APP, '--pr', 'https://github.com/o/r/pull/7'])).code, 2);
+  assert.equal((await run(['check', '--pr', 'https://github.com/o/r/pull/7', '--login', 'c'])).code, 2);
+  assert.equal((await run(['bogus'])).code, 2);
+  assert.equal((await run(['verify', '--worca-app', APP, '--head', 'abc', '--base', 'abc', '--commit', 'x', '--pr-head', 'abc'])).code, 2);
 });
 
 test('prepare --into leaves a folder in conflict', async () => {
   const s = scenario();
   const into = join(s.w.dir, 'resolve-here');
-  const r = await run(['pr', 'conflict', 'prepare', '--pr', 'https://github.com/o/r/pull/7', '--base', 'dev', '--head', s.headSha, '--into', into, '--dir', s.w.b, '--json']);
+  const r = await run(['prepare', '--worca-app', APP, '--pr', 'https://github.com/o/r/pull/7', '--base', 'dev', '--head', s.headSha, '--into', into, '--dir', s.w.b, '--json']);
   assert.equal(r.code, 0, r.stderr + r.stdout);
   assert.equal(g(into, 'diff', '--name-only', '--diff-filter=U'), 'f.txt');
-  assert.equal((await run(['pr', 'conflict', 'prepare', '--pr', 'https://github.com/o/r/pull/7', '--base', 'dev', '--head', s.headSha, '--dir', s.w.b])).code, 2);
+  assert.equal((await run(['prepare', '--worca-app', APP, '--pr', 'https://github.com/o/r/pull/7', '--base', 'dev', '--head', s.headSha, '--dir', s.w.b])).code, 2);
 });
 
 test('push to a bare origin is 0, then a moved remote is 3', async () => {
   const s = scenario();
-  const args = ['pr', 'conflict', 'push', '--dir', s.w.b, '--branch', 'feat', '--head', s.headSha, '--base', s.baseSha, '--commit', s.commit, '--json'];
+  const args = ['push', '--worca-app', APP, '--dir', s.w.b, '--branch', 'feat', '--head', s.headSha, '--base', s.baseSha, '--commit', s.commit, '--json'];
   const ok = await run(args);
   assert.equal(ok.code, 0, ok.stderr + ok.stdout);
   assert.equal(g(s.w.a, 'ls-remote', 'origin', 'refs/heads/feat').split('\t')[0], s.commit);
@@ -114,8 +120,15 @@ test('push to a bare origin is 0, then a moved remote is 3', async () => {
   assert.equal(JSON.parse(again.stdout).reason, 'moved');
 });
 
-test('a fresh WORCA_HOME stays without worca-cc.db, and --help lists pr conflict', async () => {
+test('verify without --tests-file is refused with no-tests, and tests that fail are 3', async () => {
+  const s = scenario();
+  const none = await run(['verify', '--worca-app', APP, '--dir', s.w.b, '--head', s.headSha, '--base', s.baseSha, '--commit', s.commit, '--pr-head', s.headSha, '--json']);
+  assert.equal(none.code, 3);
+  assert.equal(JSON.parse(none.stdout).reason, 'no-tests');
+  assert.equal((await run(['verify', '--worca-app', APP, '--tests-file', '.worca/fix.json', '--dir', s.w.b, '--head', s.headSha, '--base', s.baseSha, '--commit', s.commit, '--pr-head', s.headSha])).code, 2);
+  g(s.w.b, 'checkout', '-q', 'dev');
+});
+
+test('a fresh WORCA_HOME stays without worca-cc.db', async () => {
   assert.equal(existsSync(join(home, 'worca-cc.db')), false);
-  const help = await run(['--help']);
-  assert.match(help.stdout, /pr conflict check\|prepare\|verify\|push/);
 });
