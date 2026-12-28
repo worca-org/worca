@@ -58,7 +58,7 @@ Drop an issue when any of these holds, and give a one-line reason that starts wi
 - `too small`: a `minor` or `suggestion` that no user, operator or maintainer would notice if it stayed. Typical: no test for a line of wiring or a message, a parse test that skips one more case, a doc line for a new option, a limit that is off by a detail;
 - `duplicate of <title>`: another kept issue already says it.
 
-Of the `minor` and `suggestion` issues that remain, keep at most two in all, the ones with the largest consequence, and drop the others as `too small`. Missing tests for the risky part of the change are not small: they keep their severity.
+Of the `minor` and `suggestion` issues that remain, keep at most two in all, the ones with the largest consequence, and drop the others as `too small`.
 
 ## Merge
 
@@ -66,7 +66,7 @@ When several lenses raised issues with one root cause, keep one, at the higher o
 
 ## Severity
 
-You may lower a severity when the consequence is smaller than the review claims. Say so in `evidence`. The challenge never raises a severity.
+You may lower a severity when the consequence is smaller than the review claims. Say so in `evidence`. A missing test is `major` only when the untested code can lose data, open access, spend money or break something that worked before; for a new timeout, a size limit, an error message or a read-only command it is `minor` at most. The challenge never raises a severity.
 
 ## No new issues
 
