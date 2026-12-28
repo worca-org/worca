@@ -2,7 +2,8 @@ import { ROLE_LABELS, MODEL_ROLES, ROLE_HARNESSES, isCliDecides, decidesLabel } 
 import { CHAT_ENGINE_NAMES, engineLabel } from '../../../src/shared/engine-switch.mjs';
 import { GHE_COM_ACCOUNT_TYPE, normalizeGheHost, copilotBlockHost } from '../../../src/shared/ghe-host.mjs';
 import { runsOn } from '../../../src/shared/connections.mjs';
-import { engineSetup } from '../../../src/shared/engine-setup.mjs';
+import { engineSetup, signInCommand } from '../../../src/shared/engine-setup.mjs';
+import { findingText, sideText } from '../../../src/shared/cli-finding.mjs';
 import { LEVEL_INFO } from '../ui-level.mjs';
 import { EXEC_ENV_CHOICES } from './step-preferences.mjs';
 import { isObj } from '../../../src/shared/is.mjs';
@@ -89,13 +90,10 @@ export function modelsTab(answers, tab = null, { saved = null, copilotAsked = fa
   if (added) tabs.unshift('claude');
   return { tabs, tab: tabs.includes(tab) ? tab : added ? 'claude' : tabs.includes(run) ? run : tabs[0], added };
 }
-export function signInCommand(name) {
-  if (Object.hasOwn(CLI_ONLY, name)) return CLI_ONLY[name].signIn;
-  return engineSetup(name)?.signIn?.commands?.[0] || null;
-}
+export { signInCommand };
 const CLI_ONLY = Object.freeze({
-  cursor: Object.freeze({ install: 'Install the Cursor CLI (cursor-agent).', signIn: 'cursor-agent login' }),
-  gemini: Object.freeze({ install: 'Install the Antigravity CLI (agy).', signIn: 'agy login' }),
+  cursor: Object.freeze({ install: 'Install the Cursor CLI (cursor-agent).' }),
+  gemini: Object.freeze({ install: 'Install the Antigravity CLI (agy).' }),
 });
 const GATED_HARNESSES = Object.freeze(['claude', 'codex', 'copilot']);
 
@@ -109,7 +107,9 @@ export function harnessCards(detect, { catalog = [], picked = [] } = {}) {
     const isClaude = name === 'claude';
     const builtIn = builtInModels(catalog, name).length;
     let state;
+    const broken = e?.finding?.state === 'cli' || e?.finding?.state === 'missing' ? e.finding.state : null;
     if (!detect) state = isClaude ? 'ready' : 'missing';
+    else if (broken) state = broken === 'cli' ? 'not-ready' : 'missing';
     else if (e?.ready) state = 'ready';
     else if (isClaude && (claudeRow?.facts?.installed === true || claudeRow?.state === 'ok')) state = 'ready';
     else if (isClaude && !e && !claudeRow) state = 'ready';
@@ -592,6 +592,19 @@ export function welcomeFindings(detect) {
 
   const platform = detect.platform;
   const look = [];
+  for (const e of engines) {
+    const f = e?.finding;
+    if (!e?.inUse || !f || (f.state !== 'cli' && f.state !== 'missing')) continue;
+    const t = findingText(f, { label: e.label, command: e.command, surface: 'page' });
+    look.push({ key: `harness.${e.name}`, title: e.label, body: '', command: null, action: 'recheck', optional: false,
+      state: { word: t.word, tone: t.tone, cause: t.cause, fix: t.fix, restart: t.restart } });
+  }
+  const wsl = row('wsl');
+  if (wsl?.state === 'warn' && wsl.facts?.worcaIn && wsl.facts.projects?.length) {
+    const t = sideText(wsl.facts);
+    look.push({ key: 'wsl', title: 'Projects', body: '', command: null, action: 'recheck', optional: false,
+      state: { word: t.word, tone: t.tone, cause: t.cause, fix: t.fix, restart: false } });
+  }
   const card = (key, title, body, { command = null, action = 'recheck', optional = false } = {}) => look.push({ key, title, body, command, action, optional });
   if (row('direct')?.state === 'no' && !ok('proxyEnv')) {
     card('direct', 'No direct connection', 'api.anthropic.com can’t be reached directly. On a company network this usually means a proxy is needed.', { action: 'network' });

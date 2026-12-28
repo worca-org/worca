@@ -190,10 +190,10 @@ for (const [name, e] of Object.entries(ENGINES)) {
     assert.deepEqual(leftovers(), before);
   });
 
-  test(`${name}: a CLI that is not there is a network failure, and its path leaves redacted`, async () => {
+  test(`${name}: a CLI that is not there is a cli failure, and its path leaves redacted`, async () => {
     const err = await e.run({ cwd: tmp(), prompt: 'P', ...e.opts, bin: join(tmp(), SECRET, e.bin), redactValues: [SECRET] }).then(() => null, (x) => x);
     assert.match(err?.message, /ENOENT/);
-    assert.equal(err.errorClass, 'network');
+    assert.equal(err.errorClass, 'cli');
     assert.ok(!`${err.message}${err.stack}`.includes(SECRET));
   });
 }

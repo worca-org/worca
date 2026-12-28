@@ -4,8 +4,9 @@ import { writeFileSync, chmodSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import childProcess from 'node:child_process';
-import { superviseSpawn, buildSpawnEnv, composeSpawnEnv, agentHome, DEFAULT_SIGKILL_GRACE_MS } from '../src/core/engines/spawn.mjs';
+import { superviseSpawn, buildSpawnEnv, composeSpawnEnv, agentHome, startFailure, DEFAULT_SIGKILL_GRACE_MS } from '../src/core/engines/spawn.mjs';
 import { GENERIC_CLI } from '../src/core/cli-resolve.mjs';
+import { CLAUDE_CLI } from '../src/core/engines/cli-specs.mjs';
 import { withEnv } from './helpers/with-env.mjs';
 import { patchFs } from './helpers/fs-gate.mjs';
 
@@ -416,4 +417,33 @@ test('an unspawnable .cmd shim: the spawn error carries the resolver explanation
   })).then(() => null, (e) => e));
   assert.match(err.message, /script shim/);
   assert.equal(err.errorClass, 'network');
+});
+
+test('a scrubbed child env still gives the WORCA_CLAUDE_BIN finding for a missing file', POSIX, async () => {
+  const missing = join(tmp(), 'no-such-claude');
+  await withEnv({ WORCA_CLAUDE_BIN: missing }, async () => {
+    const { env } = composeSpawnEnv({ envScrub: true });
+    assert.ok(!('WORCA_CLAUDE_BIN' in env));
+    await assert.rejects(
+      superviseSpawn(base({ file: missing, args: [], cli: CLAUDE_CLI, env, spawnError: startFailure })),
+      (err) => err.errorClass === 'cli' && err.cliFinding?.reason === 'var-no-file' && err.cliFinding?.variable === 'WORCA_CLAUDE_BIN',
+    );
+  });
+});
+
+test('a start error in a remote or sandbox environment gives no CLI finding', async () => {
+  const enoent = () => Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT' });
+  const execEnv = { remote: true, spawn() { throw enoent(); } };
+  await assert.rejects(
+    superviseSpawn(base({ file: 'claude', args: [], cli: CLAUDE_CLI, execEnv, spawnError: startFailure })),
+    (err) => err.errorClass === null && err.cliFinding === undefined,
+  );
+  assert.equal(startFailure(enoent(), 'x', { remote: true }).cliFinding, undefined);
+  assert.equal(startFailure(enoent(), 'x', { env: {} }).errorClass, 'cli');
+});
+
+test('startFailure: ENOEXEC gives a cli error with the not-executable finding', async () => {
+  const out = startFailure(Object.assign(new Error('spawn claude ENOEXEC'), { code: 'ENOEXEC' }), 'x', { env: {} });
+  assert.equal(out.errorClass, 'cli');
+  assert.equal(out.cliFinding.reason, 'not-executable');
 });

@@ -199,6 +199,10 @@ test('renderQuestion: gate, workflow, clarify and recovery messages carry their 
 
       const q = renderQuestion(META, { id: 'r1', kind: 'recovery', recovery: { cls: 'auth', message: 'x' } });
       assert.match(q.body[0].value, /`\/abort \*2951` to pause the run/);
+      assert.match(q.body[0].value, /to retry/);
+      const noRetry = renderQuestion(META, { id: 'r2', kind: 'recovery', recovery: { cls: 'cli', message: 'x', options: [{ id: 'pause', label: 'Pause' }] } });
+      assert.doesNotMatch(noRetry.body[0].value, /to retry/);
+      assert.match(noRetry.body[0].value, /`\/abort \*2951` to pause the run/);
     } },
   ]);
 });
@@ -345,4 +349,11 @@ test('renderQuestion: a gate without a gaps stop renders as at 217b540b4', () =>
    • [major] finding 5
    • …and 2 more
 ${reply}`));
+});
+
+test('a paused run\'s done card prints a CLI note as one plain line', () => {
+  const paused = renderDone(META, { status: 'paused', reason: 'error', detail: "Claude Code can't run\n`WORCA_CLAUDE_BIN` leads to a file that doesn't exist.\nCorrect the path, then restart Worca." });
+  const line = paused.body.map((b) => b.value).join('\n');
+  assert.match(line, /Claude Code can't run\. WORCA_CLAUDE_BIN leads to a file that doesn't exist\. Correct the path, then restart Worca\./);
+  assert.doesNotMatch(line.split('\n').find((l) => l.includes('**Error:**')), /`/);
 });

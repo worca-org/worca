@@ -217,3 +217,10 @@ test('model_confirm (#1450): the node cell pauses for a confirmation in both mod
   assert.equal(describePauseReason('model_confirm'), 'Waiting for you to confirm the model');
   assert.notEqual(pauseConsequences('model_confirm'), pauseConsequences('usage_limit'));
 });
+
+test('cli row equals auth, and promptOptions can drop Retry', async () => {
+  const { FAILURE_POLICY, promptOptions } = await import('../src/core/failure-policy.mjs');
+  assert.deepEqual(FAILURE_POLICY.node.cli, FAILURE_POLICY.node.auth);
+  assert.deepEqual(promptOptions({ outcome: 'pause' }, { retry: false }).map((o) => o.id), ['pause']);
+  assert.deepEqual(promptOptions({ outcome: 'pause' }).map((o) => o.id), ['retry', 'pause']);
+});

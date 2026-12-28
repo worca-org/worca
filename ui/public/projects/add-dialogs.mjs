@@ -139,6 +139,12 @@ export function createAddDialogs({ host: el, deps }) {
   const waitsBesideClone = () => !!(el.projAddName.value.trim() || el.projAddPath.value.trim())
     || ![cloneFollow.source, DEFAULT_CHAT_SOURCE_BRANCH].includes(projAddSourceBranchPick());
 
+  function clearProjAddNote() {
+    if (!el.projAddNote) return;
+    el.projAddNote.textContent = '';
+    el.projAddNote.hidden = true;
+  }
+
   function openProjectAddModal(path, { mode = 'folder', onAdded = null } = {}) {
     void refreshGit().then((on) => { if (!on && projAddMode === 'clone' && !cloneFollow) setProjAddMode('folder'); });
     el.projAddPath.value = path || '';
@@ -147,6 +153,7 @@ export function createAddDialogs({ host: el, deps }) {
     projAddAutoName = el.projAddName.value;
     el.projAddDetect.replaceChildren();
     el.projAddDetect.hidden = true;
+    clearProjAddNote();
     projAddAction = null; if (el.projAddRoot) el.projAddRoot.hidden = true;
     el.projAddLocation.value = '';
     el.projAddLocation.title = '';
@@ -186,6 +193,7 @@ export function createAddDialogs({ host: el, deps }) {
 
   function setProjAddMode(mode) {
     mode = projectAddModeForBox(mode);
+    clearProjAddNote();
     paintProjectAddForBox(el.projectAddModal);
     const prev = projAddMode;
     projAddMode = mode === 'clone' && el.projAddClonePane && (gitOn() || cloneFollow) ? 'clone' : mode === 'folder' ? 'folder' : 'new';
@@ -323,7 +331,10 @@ export function createAddDialogs({ host: el, deps }) {
       el.projAddRoot.textContent = projAddAction ? projAddAction.label : '';
       el.projAddRoot.title = projAddAction?.kind === 'add-root' ? projAddAction.path : '';
     }
-    if (m.note) setProjAddMsg(m.note);
+    if (el.projAddNote) {
+      el.projAddNote.textContent = m.note || '';
+      el.projAddNote.hidden = !m.note;
+    }
   }
 
   let cloneFollow = null;
@@ -507,6 +518,7 @@ export function createAddDialogs({ host: el, deps }) {
       const fillProjAdd = (p) => {
         if (projAddMode !== 'folder') setProjAddMode('folder');
         el.projAddPath.value = p;
+        clearProjAddNote();
         if (!el.projAddName.value.trim()) el.projAddName.value = basenameOf(p);
         setProjAddMsg('');
         scheduleProjAddCheck(0);
@@ -516,6 +528,7 @@ export function createAddDialogs({ host: el, deps }) {
         if (!a || projAddBusy) return;
         if (a.kind === 'add-root') {
           el.projAddPath.value = a.path;
+          clearProjAddNote();
           el.projAddName.value = basenameOf(a.path);
           setProjAddMsg('');
           setProjAddRefused(false);
@@ -533,6 +546,7 @@ export function createAddDialogs({ host: el, deps }) {
       });
       el.projAddPath.addEventListener('input', () => {
         if (projAddMode !== 'folder') return;
+        clearProjAddNote();
         if (el.projAddName.value === projAddAutoName) { projAddAutoName = basenameOf(el.projAddPath.value.trim()) || ''; el.projAddName.value = projAddAutoName; }
         scheduleProjAddCheck();
       });

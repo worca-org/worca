@@ -9,6 +9,7 @@ import { addProject, displayPath } from '../src/core/projects.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { NO_REAL_CLAUDE_SIGN_IN_CHECK } from './helpers/no-real-claude-sign-in.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { suggestionDropLine } from '../src/core/ask/suggest.mjs';
 import { createAskTurn, humanErrorText } from '../src/core/ask/turn.mjs';
 import { normalizingOnEvent } from '../src/core/engines/claude-events.mjs';
 import {
@@ -20,6 +21,7 @@ import { scopeRefusalText } from '../src/core/ask/scope.mjs';
 import { createAskTools } from './helpers/ask-tools.mjs';
 import { defaultToolDeps } from '../src/core/ask/tool-deps.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
+import { chatLine } from '../src/shared/cli-finding.mjs';
 import { PROPOSAL_KINDS, PATCHABLE_CARD_TYPES } from '../src/core/ask/proposal-kinds.mjs';
 import { CARD_TYPES, PROPOSAL_CARD_TYPES } from '../src/shared/chat-card-types.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -64,6 +66,7 @@ function makeTurn({ thread, user, asst }, over = {}, deps = {}) {
       onOutOfTurn: (f) => outOfTurn.push(f),
       generateTitle: async () => '',
       ...NO_REAL_CLAUDE_SIGN_IN_CHECK,
+      cliCheck: async () => null,
       ...deps,
     },
   });
@@ -1046,6 +1049,17 @@ test('a classified error persists a human notice (errorClass + detail, on the as
       assert.equal(notice.text, why);
       assert.equal(notice.claudeSetup, true, 'the notice links Connect Claude Code');
       assert.equal(notice.detail, raw);
+    } },
+    { name: 'a CLI that cannot start: the notice is the finding text, path-free, no setup link for a variable finding', run: async () => {
+      const s = seed();
+      const raw = 'Failed to spawn /nowhere/claude: spawn /nowhere/claude ENOENT';
+      const cliFinding = { engine: 'claude', state: 'cli', reason: 'var-no-file', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' };
+      const { turn } = makeTurn(s, {}, { runClaudeImpl: async () => { throw Object.assign(new Error(raw), { errorClass: 'cli', cliFinding }); } });
+      await turn.run();
+      const notice = getMessage(s.asst.id).blocks.find((b) => b && b.kind === 'notice' && b.errorClass === 'cli');
+      assert.equal(notice.text, "Claude Code can't run. WORCA_CLAUDE_BIN leads to a file that doesn't exist. Correct the path, then restart Worca.");
+      assert.equal(notice.claudeSetup, undefined);
+      assert.ok(!notice.detail.includes('/nowhere'));
     } },
     { name: 'an unclassified error persists NO notice block (raw message stays the only evidence)', run: async () => {
       const s = seed();
@@ -2700,6 +2714,45 @@ test('suggestion: a finished user turn writes one ask-suggestion out of turn; st
       assert.equal(row.amountUsd, 0.0004);
       assert.equal(row.messageId, s.asst.id);
       assert.equal(row.tokens, 34);
+      assert.equal(getMessage(s.asst.id).suggestion, 'Open a PR', 'stored on the reply row before the frame');
+    } },
+    { name: 'a card flip or a later row while the suggestion is written: nothing stored, no frame, one stale line', run: async () => {
+      for (const spend of [
+        (s) => updateCardBlock(s.thread.id, 'card_0000f001', { state: 'started' }),
+        (s) => appendMessage(s.thread.id, { role: 'user', text: 'next' }),
+      ]) {
+        const s = seed();
+        let release;
+        const gate = new Promise((r) => { release = r; });
+        const logged = [];
+        const { turn, outOfTurn } = makeTurn(s, { suggest: true }, {
+          ...sugDeps([], { generateSuggestion: async () => { await gate; return 'Late'; } }),
+          logSuggestionDrop: (t, r) => logged.push([t, r]),
+          runClaudeImpl: async (opts) => ok(opts),
+        });
+        await turn.run();
+        getDb().prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?')
+          .run(JSON.stringify([{ kind: 'card', id: 'card_0000f001', state: 'proposed', card: { type: 'clone' } }]), s.asst.id);
+        spend(s);
+        release();
+        await turn.suggestionPromise;
+        assert.equal(getMessage(s.asst.id).suggestion, null);
+        assert.equal(outOfTurn.filter((f) => f.type === 'ask-suggestion').length, 0);
+        assert.deepEqual(logged, [[s.thread.id, 'stale']]);
+      }
+    } },
+    { name: 'drop reasons are logged with the thread id only', run: async () => {
+      const s = seed();
+      const logged = [];
+      const { turn } = makeTurn(s, { suggest: true, firstText: 'secret user words' }, {
+        ...sugDeps([], { generateSuggestion: async (_i, opts) => { opts.onDrop('refusal'); return ''; } }),
+        logSuggestionDrop: (t, r) => logged.push(suggestionDropLine(t, r)),
+        runClaudeImpl: async (opts) => ok(opts),
+      });
+      await turn.run();
+      await turn.suggestionPromise;
+      assert.deepEqual(logged, [`[worca-ask] thread ${s.thread.id}: suggestion dropped (refusal)`]);
+      assert.doesNotMatch(logged[0], /secret user words|The diff adds X/);
     } },
     { name: 'stopped / error turns, off switch, blocked budget, no model, mock, composer, suggest:false → no call', run: async () => {
       const cases = [
@@ -2729,8 +2782,10 @@ test('suggestion: a finished user turn writes one ask-suggestion out of turn; st
       let release;
       const gate = new Promise((r) => { release = r; });
       const cancelled = [];
+      const logged = [];
       const { turn, outOfTurn } = makeTurn(s, { suggest: true }, {
         ...sugDeps([], { generateSuggestion: async (_i, opts) => { await gate; return opts.signal.aborted ? '' : 'Late'; } }),
+        logSuggestionDrop: (t, r) => logged.push([t, r]),
         runClaudeImpl: async (opts) => ok(opts),
       });
       await turn.run();
@@ -2741,6 +2796,8 @@ test('suggestion: a finished user turn writes one ask-suggestion out of turn; st
       await turn.suggestionPromise;
       assert.deepEqual(cancelled, [s.thread.id]);
       assert.equal(outOfTurn.filter((f) => f.type === 'ask-suggestion').length, 0);
+      assert.equal(getMessage(s.asst.id).suggestion, null);
+      assert.deepEqual(logged, []);
     } },
   ]);
 });
@@ -2971,4 +3028,226 @@ test('an image note opens the reply as a notice line', async () => {
   };
   assert.deepEqual(await run({ imageNote: note }), [note]);
   assert.deepEqual(await run({}), []);
+});
+
+test('a network failure with an ambient address that does not answer: the notice names ANTHROPIC_BASE_URL, no value', async () => {
+  const s = seed();
+  const finding = { engine: 'claude', state: 'network', reason: 'address', variable: 'ANTHROPIC_BASE_URL' };
+  const { turn } = makeTurn(s, {}, {
+    checkAddress: async () => finding,
+    runClaudeImpl: async () => { throw Object.assign(new Error('request to http://10.1.2.3:8080/v1/messages failed'), { errorClass: 'network' }); },
+  });
+  await turn.run();
+  const notice = getMessage(s.asst.id).blocks.find((b) => b.kind === 'notice');
+  assert.match(notice.text, /ANTHROPIC_BASE_URL/);
+  assert.ok(!notice.detail.includes('10.1.2.3'));
+  assert.ok(!JSON.stringify(notice).includes('://'));
+});
+
+// Why: the turn's timer does not keep Node running; the interval stands in for the agent process that does.
+const hangUntilAbort = (message) => ({ signal }) => new Promise((_, rej) => {
+  const held = setInterval(() => {}, 60_000);
+  signal.addEventListener('abort', () => { clearInterval(held); rej(new Error(message)); });
+});
+
+test('chat: shell check only for an unclassified Claude failure; the notice block is added late with ask-message', async () => {
+  const run = async (err, deps = {}) => {
+    const s = seed();
+    let started = 0;
+    const { turn, outOfTurn } = makeTurn(s, {}, {
+      shellFileTest: async () => { started++; return { file: '~/.zshrc', replaces: ['git'], tested: true, fails: ['git'] }; },
+      runClaudeImpl: async () => { throw err; }, ...deps,
+    });
+    await turn.run();
+    await new Promise((r) => setTimeout(r, 30));
+    return { s, started, outOfTurn };
+  };
+  const odd = await run(new Error('claude exited with code 1: boom'));
+  assert.equal(odd.started, 1);
+  let seenEnv = null;
+  await run(new Error('claude exited with code 1: boom'), { shellFileTest: async (o) => { seenEnv = o.env; return null; } });
+  assert.notEqual(seenEnv, process.env);
+  assert.ok(seenEnv && !('WORCA_BROKER_SECRET' in seenEnv));
+  const msg = odd.outOfTurn.find((f) => f.type === 'ask-message').message;
+  const block = msg.blocks.find((b) => b.kind === 'notice');
+  assert.equal(block.finding.reason, 'shell-file');
+  assert.match(block.text, /~\/\.zshrc/);
+  assert.equal(getMessage(odd.s.asst.id).blocks.filter((b) => b.kind === 'notice').length, 1);
+  assert.equal((await run(Object.assign(new Error('x'), { errorClass: 'auth' }))).started, 0);
+  for (const errorClass of ['usage_limit', 'rate_limit']) assert.equal((await run(Object.assign(new Error('x'), { errorClass }))).started, 0, errorClass);
+  assert.equal((await run(Object.assign(new Error('x'), { errorClass: 'cli', cliFinding: { engine: 'claude', state: 'cli', reason: 'not-executable' } }))).started, 0, 'a cli finding');
+  assert.equal((await run(Object.assign(new Error('x'), { notInstalled: 'claude is not installed' }))).started, 0, 'not installed');
+  assert.equal((await run(new Error('x'), { failedBecauseSignedOut: async () => true })).started, 0);
+  assert.equal((await run(new Error('x'), { limits: { ...ASK_LIMITS, turnTimeoutMs: 5 }, runClaudeImpl: hangUntilAbort('claude exited with code 1: boom') })).started, 0, 'the turn timeout');
+  const other = seed(); let startedOther = 0;
+  const { turn: codexTurn } = makeTurn(other, { engine: 'codex' }, { shellFileTest: async () => { startedOther++; return null; }, runCodexImpl: async () => { throw new Error('boom'); }, runClaudeImpl: async () => { throw new Error('boom'); } });
+  await codexTurn.run();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(startedOther, 0, 'a non-Claude turn');
+});
+
+const WRONG_PROGRAM = { engine: 'claude', state: 'cli', reason: 'var-wrong-program', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' };
+
+test('chat: an unclassified failure runs the forced start test before the turn completes and shows its finding; the shell test does not run', async () => {
+  const s = seed();
+  const log = [];
+  const calls = [];
+  let shells = 0;
+  const { turn } = makeTurn(s, {}, {
+    cliCheck: async (engine, opts) => { calls.push([engine, opts]); log.push('check'); return WRONG_PROGRAM; },
+    shellFileTest: async () => { shells++; return null; },
+    onFrame: (f) => { if (f.type === 'ask-error') log.push('ask-error'); },
+    runClaudeImpl: async () => { throw new Error('claude exited with code 1: boom'); },
+  });
+  await turn.run();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(calls, [['claude', { force: true }]]);
+  assert.deepEqual(log, ['check', 'ask-error']);
+  const notice = getMessage(s.asst.id).blocks.find((b) => b.kind === 'notice');
+  assert.equal(notice.text, chatLine(WRONG_PROGRAM));
+  assert.equal(notice.errorClass, 'cli');
+  assert.equal(shells, 0);
+});
+
+test("chat: a codex turn's unclassified failure checks codex", async () => {
+  const s = seed();
+  const engines = [];
+  const { turn } = makeTurn(s, { engine: 'codex', model: 'gpt-5.5' }, {
+    codexPreflight: async () => ({}), codexAskSupport: async () => ({}), codexLockdown: () => ['--disable', 'shell_tool'],
+    cliCheck: async (engine) => { engines.push(engine); return { engine: 'codex', state: 'missing', reason: 'not-found' }; },
+    runClaudeImpl: async () => { throw new Error('boom'); },
+  });
+  await turn.run();
+  assert.deepEqual(engines, ['codex']);
+  const notice = getMessage(s.asst.id).blocks.find((b) => b.kind === 'notice');
+  assert.equal(notice.errorClass, 'cli');
+});
+
+test('chat: when the start test finds nothing, the shell test follows', async () => {
+  const s = seed();
+  let shells = 0;
+  const { turn } = makeTurn(s, {}, {
+    cliCheck: async () => null,
+    shellFileTest: async () => { shells++; return null; },
+    runClaudeImpl: async () => { throw new Error('claude exited with code 1: boom'); },
+  });
+  await turn.run();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(shells, 1);
+});
+
+test('chat: a limit, a setup failure, a stop, a sign-in problem and the timeout never run the start test', async () => {
+  const run = async (err, deps = {}, over = {}) => {
+    const s = seed();
+    let checks = 0;
+    const { turn } = makeTurn(s, over, { cliCheck: async () => { checks++; return WRONG_PROGRAM; }, runClaudeImpl: async () => { throw err; }, ...deps });
+    await turn.run();
+    return checks;
+  };
+  assert.equal(await run(Object.assign(new Error('x'), { errorClass: 'auth' })), 0);
+  for (const errorClass of ['usage_limit', 'rate_limit']) assert.equal(await run(Object.assign(new Error('x'), { errorClass })), 0, errorClass);
+  assert.equal(await run(Object.assign(new Error('x'), { errorClass: 'cli', cliFinding: { engine: 'claude', state: 'cli', reason: 'not-executable' } })), 0);
+  assert.equal(await run(Object.assign(new Error('x'), { notInstalled: 'claude is not installed' })), 0);
+  assert.equal(await run(new Error('x'), { failedBecauseSignedOut: async () => true }), 0);
+  assert.equal(await run(new Error('x'), { limits: { ...ASK_LIMITS, turnTimeoutMs: 5 }, runClaudeImpl: hangUntilAbort('boom') }), 0, 'the turn timeout');
+  assert.equal(await run(Object.assign(new Error('aborted'), { name: 'AbortError' })), 0, 'a user abort');
+});
+
+test('chat: a Stop pressed during the start test ends the message stopped, with no notice', async () => {
+  for (const throwing of [false, true]) {
+    const s = seed();
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    let entered;
+    const inCheck = new Promise((r) => { entered = r; });
+    const { turn } = makeTurn(s, {}, {
+      cliCheck: async () => { entered(); await gate; return WRONG_PROGRAM; },
+      runClaudeImpl: async () => { if (throwing) throw new Error('boom'); return { text: '', exitCode: 0 }; },
+    });
+    const run = turn.run();
+    await inCheck;
+    turn.stop();
+    release();
+    const out = await run;
+    assert.equal(out.status, 'stopped');
+    assert.equal(getMessage(s.asst.id).blocks.find((b) => b.kind === 'notice'), undefined);
+  }
+});
+
+test('chat: a Stop pressed during the address check ends the message stopped, with no notice', async () => {
+  const s = seed();
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  let entered;
+  const inCheck = new Promise((r) => { entered = r; });
+  const { turn } = makeTurn(s, {}, {
+    checkAddress: async () => { entered(); await gate; return { engine: 'claude', state: 'network', reason: 'address', variable: 'ANTHROPIC_BASE_URL' }; },
+    runClaudeImpl: async () => { throw Object.assign(new Error('boom'), { errorClass: 'network' }); },
+  });
+  const run = turn.run();
+  await inCheck;
+  turn.stop();
+  release();
+  const out = await run;
+  assert.equal(out.status, 'stopped');
+  assert.equal(getMessage(s.asst.id).blocks.find((b) => b.kind === 'notice'), undefined);
+});
+
+test('chat: a Claude turn that ends with no event shows the wrong-program finding', async () => {
+  const s = seed();
+  const { turn } = makeTurn(s, {}, { cliCheck: async () => WRONG_PROGRAM, runClaudeImpl: async () => ({ text: '', exitCode: 0 }) });
+  const out = await turn.run();
+  assert.equal(out.status, 'error');
+  assert.equal(getMessage(s.asst.id).status, 'error');
+  assert.equal(getMessage(s.asst.id).blocks.find((b) => b.kind === 'notice').text, chatLine(WRONG_PROGRAM));
+  const t = seed();
+  let checks = 0;
+  const { turn: answered } = makeTurn(t, {}, {
+    cliCheck: async () => { checks++; return WRONG_PROGRAM; },
+    runClaudeImpl: async (opts) => { opts.onEvent({ type: 'session', sessionId: 's' }); say(opts.onEvent, 'msg_1', 'hi'); push(opts.onEvent, RESULT()); return { text: 'hi', exitCode: 0 }; },
+  });
+  assert.equal((await answered.run()).status, 'done');
+  assert.equal(checks, 0);
+});
+
+const withClaudeBin = async (bin, fn) => {
+  const prev = process.env.WORCA_CLAUDE_BIN;
+  process.env.WORCA_CLAUDE_BIN = bin;
+  try { await fn(); } finally { if (prev === undefined) delete process.env.WORCA_CLAUDE_BIN; else process.env.WORCA_CLAUDE_BIN = prev; }
+};
+
+test('an error repeating the configured path shows the command name in the error line and the notice detail', async () => {
+  const bin = '/opt/secret place/bin/claude';
+  await withClaudeBin(bin, async () => {
+    const s = seed();
+    const { turn, frames } = makeTurn(s, {}, {
+      runClaudeImpl: async () => { throw Object.assign(new Error(`failed at ${bin}\nagain ${bin}`), { errorClass: 'network' }); },
+    });
+    await turn.run();
+    const err = frames.find((f) => f.type === 'ask-error');
+    const notice = getMessage(s.asst.id).blocks.find((b) => b && b.kind === 'notice' && b.errorClass === 'network');
+    for (const text of [err.message, notice.detail]) {
+      assert.ok(!text.includes('secret place'), text);
+      assert.ok(text.includes('claude'), text);
+    }
+    assert.ok(notice.detail.includes('\n'));
+  });
+});
+
+test('a not-ready gate message names the command, not the configured path', async () => {
+  const bin = '/opt/secret place/bin/codex';
+  const prev = process.env.WORCA_CODEX_BIN;
+  process.env.WORCA_CODEX_BIN = bin;
+  try {
+    const s = seed();
+    const { turn, frames } = makeTurn(s, { engine: 'codex', model: 'gpt-5.5' }, {
+      codexLockdown: () => ['--disable', 'shell_tool'], codexAskSupport: async () => ({ refusal: `cannot run ${bin}` }),
+    });
+    await turn.run();
+    const notice = getMessage(s.asst.id).blocks.find((b) => b && b.kind === 'notice' && /isn't ready/.test(b.text));
+    assert.ok(notice, 'the not-ready notice is there');
+    assert.ok(!notice.text.includes('secret place'));
+    assert.ok(notice.text.includes('cannot run codex'));
+    assert.ok(!frames.find((f) => f.type === 'ask-error').message.includes('secret place'));
+  } finally { if (prev === undefined) delete process.env.WORCA_CODEX_BIN; else process.env.WORCA_CODEX_BIN = prev; }
 });

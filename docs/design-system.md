@@ -654,6 +654,7 @@ Tags are one thing on the surface: a key with a value (`client:acme`) or a free 
 in `ui/public/icons.mjs`, the same glyph as Settings › Tags and the top search's tag rows). The parts live in
 `ui/public/tag-line.mjs`, `ui/public/tag-picker.mjs` and `src/shared/tag-groups.mjs`; the tests are `test/ui-tag-line.test.mjs`
 and `test/ui-tag-picker.test.mjs`.
+A CLI finding reads as a grey cause over a bold fix (13px, `--ink-2` / `--ink` 600, names in the code chip), one rule set `.finding-text` in `ask-forms.css`, on the recovery card and under a paused run's need, the same look as the Connect dialog.
 
 - **The tag line** sits directly under the run's state line on both run pages. With nothing on it,
   the quiet button reads "Add tags". With tags the button is the icon alone ("Edit tags"), followed by the key-cap chips (Settings
@@ -1312,7 +1313,7 @@ way back: Back sits in the foot.
 harness, picked by sight, on the Jobs tab (Expert) and in Add model's sign-in step. A 6-column grid with 8px gaps, two
 per row at 860px and below. A tile has 10px padding, a 1px `--line` border, an 8px corner and the `--panel` fill: its
 36px mark, the name (12px / 600, one line) and its State word at 11px with a 6px dot (`Ready`, or the short not-ready word
-of `ui/public/models/harness-state.mjs`: `Not installed`, `Can't run`, `Not signed in`, `Locked`, else `Not ready`; on
+of `ui/public/models/harness-state.mjs`: `Not found`, `Can't run`, `Not signed in`, `Locked`, else `Not ready`; on
 the Jobs tab `Ready · Default for new runs`); a Beta chip sits in its top corner. `.best` (Claude Code) spans two columns and two
 rows, with 16px padding, a 72px mark, a 15px name over a 12px State word, a 24px tick disc and the `Best performance`
 chip (`.badge.mdl-best`, white on worca's blue gradient); at 860px and below it keeps the full row at one row's height.
@@ -1329,14 +1330,16 @@ with its 28px mark and a chevron at the right, then its effort (`xhigh effort`, 
 reads `Each job's own default`. Hover is the `--hover-outline` edge; open (`aria-expanded="true"`), a 1px ink edge. A
 pick goes into the tab's unsaved picks and shows the Save bar. Never an ink fill, and never a select inside the tile.
 ### State word
-`span.mdl-st` + `.ok`, `.need`, `.fail` or `.off`: the Models page's one dot and one word, in Catalogue rows and group
-heads, the Side panel, Fold rows, Harness tiles, Add model and the model form. 12px / 500 on one line, an 8px round dot
-(`::before`) 7px before the word. `.ok`: a `--green` dot and an `--ink-2` word (`Ready`, `Connected`, `Key set`).
-`.need`: an `--amber` dot and an `--ink` word (`Needs key`, `Needs sign-in`, `Needs setup`). `.fail`: a `--red` dot and
-a `--red-ink-strong` word (`Key ${VAR} not set`). `.off`: a hollow 2px `--slate` ring and an `--ink-2` word (`Not
-connected`, `No key`, `Not ready`). A Harness tile draws it at 11px (12px on Claude Code's) with a 6px dot 5px before
-the word and a 1.5px ring. Use it for a thing's readiness on the Models page; the fix is a button of its own beside it.
-Never a chip or a badge for a state, and never a state colour elsewhere in the row.
+`span.mdl-st` + `.ok`, `.need`, `.fail` or `.off` (library: `ui/public/design-system/status-mark.css`): one dot and one word for
+a thing's readiness. Its users are the Models page (Catalogue rows and group heads, the Side panel, Fold rows, Harness tiles,
+Add model and the model form), the connectors, the Connect dialog's head and the setup assistant's look cards. 12px / 500 on
+one line, an 8px round dot (`::before`) 7px before the word. `.ok`: a `--green` dot and an `--ink-2` word (`Ready`,
+`Connected`, `Key set`). `.need`: an `--amber` dot and an `--ink` word (`Needs key`, `Needs sign-in`, `Not signed in`). `.fail`:
+a `--red` dot and a `--red-ink-strong` word (`Key ${VAR} not set`, `Not found`, `Can't run`). `.off`: a hollow 2px `--slate`
+ring and an `--ink-2` word (`Not connected`, `No key`, `Not ready`). The size `mdl-st-sm` is the Harness tile's draw: 11px, a
+6px dot 5px before the word and a 1.5px ring. The words of a CLI come from one text source (`findingText` in
+`src/shared/cli-finding.mjs`); the fix is a button of its own beside it. Never a chip or a badge for a state, and never a
+state colour elsewhere in the row.
 ### Models tabs
 `nav#models-tabs.tabs.mdl-tabs` (`aria-label="Models"`) of `a.tab.mdl-tab` (`ui/public/models/page-tabs.mjs`): the Models
 page's header, Catalogue, Jobs and Providers (`#models`, `#models/jobs`, `#models/providers`), each a link with a 16px

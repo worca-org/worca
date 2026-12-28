@@ -674,7 +674,7 @@ const INCREMENTAL_COLUMNS = {
                             mime: 'TEXT',
                             source_path: 'TEXT',
                             source_run_id: 'TEXT', source_project_key: 'TEXT', source_rel: 'TEXT' },
-  ask_messages:           { engine: 'TEXT', superseded_by: 'TEXT' },
+  ask_messages:           { engine: 'TEXT', superseded_by: 'TEXT', suggestion: 'TEXT' },
   chat_conversations:     { header_new_off: 'INTEGER NOT NULL DEFAULT 0' },
   project_config:         { human_in_loop: 'INTEGER NOT NULL DEFAULT 1' },
   diff_comments:          { parent_id: 'TEXT REFERENCES diff_comments(id) ON DELETE CASCADE',

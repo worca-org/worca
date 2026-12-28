@@ -57,7 +57,7 @@ import { echoAttachments } from './chat/surface-client.mjs';
 import { closedProposal } from '../../src/shared/old-shaper-card.mjs';
 import { NO_PROJECT_LABEL, scopeFromContext, scopeKind, scopeIcon, kindChip, projectKind } from './chat/scope-ui.mjs';
 import { icon, strokeSvg } from './icons.mjs';
-import { appendDraftText, buildQuoteChip, checkMark, iconButton, sizeInput } from './ask/composer-parts.mjs';
+import { appendDraftText, buildQuoteChip, checkMark, iconButton, paintSuggestion, sizeInputForPlaceholder } from './ask/composer-parts.mjs';
 import { withoutChips } from './ask-page-chips.mjs';
 import { sideSuggestions } from './ask-side-suggest.mjs';
 import { createAskComposerCards, ASK_COMPOSER_CARD_TYPES } from './ask-composer-cards.mjs';
@@ -185,6 +185,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     draftSwapping: false,
     basePlaceholder: INPUT_PLACEHOLDER,
     suggestion: null,
+    suggestionsOff: false,
     suggestDismissed: null,
     attachOffs: [],
   };
@@ -216,7 +217,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
   }
 
   function sizeInputAndSaveDraft() {
-    sizeInput(el.input);
+    sizeInputForPlaceholder(el.input, st.suggestion?.text);
     saveDraft();
   }
 
@@ -1365,15 +1366,11 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     if (!el.input || !el.suggestHint) return;
     const s = st.model && st.model.suggestion ? st.model.suggestion() : null;
     const q = queueOf(st.threadId);
-    const show = !!s && !st.voiceNote && !el.input.value && st.basePlaceholder === INPUT_PLACEHOLDER
+    const show = !!s && !st.suggestionsOff && !st.voiceNote && !el.input.value && st.basePlaceholder === INPUT_PLACEHOLDER
       && st.suggestDismissed !== s.messageId && !turnBusy() && !st.sending
       && !(q && q.items.length) && st.hist.idx < 0 && !switching();
     st.suggestion = show ? s : null;
-    el.input.placeholder = st.voiceNote || (show ? s.text : st.basePlaceholder);
-    el.input.classList.toggle('is-suggesting', show);
-    el.suggestHint.textContent = show ? `Suggestion: ${s.text}. Press Tab to use it.` : '';
-    if (show) el.input.setAttribute('aria-describedby', el.suggestHint.id);
-    else el.input.removeAttribute('aria-describedby');
+    paintSuggestion(el.input, el.suggestHint, { text: show ? s.text : '', placeholder: st.voiceNote || (show ? s.text : st.basePlaceholder) });
   }
   function acceptSuggestion() {
     const s = st.suggestion;
@@ -2519,7 +2516,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
       const a = make('a', 'ask-notice-link', 'Set up…');
       a.href = '#';
       a.setAttribute('data-ask-claude-setup', '');
-      a.addEventListener('click', (e) => { e.preventDefault(); openEngineSetup('claude'); });
+      a.addEventListener('click', (e) => { e.preventDefault(); openEngineSetup(b.setupEngine || 'claude'); });
       n.appendChild(a);
     }
     if (b.mcp) {
@@ -3373,6 +3370,7 @@ export function createAskPanel({ doc, win, fetch, sendWs, confirm, getPageContex
     sendQuoted,
     pushServerFrame,
     refreshCommandCards,
+    setSuggestionsOn: (on) => { st.suggestionsOff = on === false; updateSuggestion(); },
     refreshAnswers: () => rerenderAnswers(),
     pickAddedModel,
     onHello,

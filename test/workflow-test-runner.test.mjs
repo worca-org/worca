@@ -47,9 +47,9 @@ function harness({ plan = () => ({ status: 'done', cost: 0.5 }), refuse = null }
       orch.answer = (id, payload) => { e.answered = [id, payload]; setImmediate(() => e.end(p.status)); return true; };
       entries.set(runKey, e); liveNow += 1; maxLive = Math.max(maxLive, liveNow);
       workflowTest.onOrch(orch, { runKey });
+      orch.state.totalCostUsd = p.cost;
       started.push({ runKey, use: workflowTest.use, connectors: workflowTest.connectors, mock: !!body.mock, title: body.title });
       setImmediate(() => {
-        orch.state.totalCostUsd = p.cost;
         if (p.ask) orch.emit('question', p.ask);
         else if (!p.hold) e.end(p.status);
       });

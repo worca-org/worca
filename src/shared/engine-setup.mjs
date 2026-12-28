@@ -4,72 +4,43 @@ export const ENGINE_SETUP = Object.freeze({
   claude: entry({
     docsAnchor: 'claude-code', binVar: 'WORCA_CLAUDE_BIN',
     install: ['npm install -g @anthropic-ai/claude-code'],
-    installNote: 'On native Windows the [native installer](https://docs.anthropic.com/en/docs/claude-code/setup) works too.',
     signIn: {
-      lead: 'Start it once in a terminal and type `/login`:',
       commands: ['claude'],
-      notes: ['Signing in to the Claude desktop app does not carry over. The CLI keeps its own sign-in.'],
     },
   }),
   codex: entry({
     docsAnchor: 'codex', binVar: 'WORCA_CODEX_BIN',
     install: ['npm install -g @openai/codex'],
-    installNote: 'The `codex` bundled with the ChatGPT desktop app works too. Chat needs `codex-cli` 0.162 or newer.',
     signIn: {
-      lead: 'Sign in once in a terminal:',
       commands: ['codex login'],
-      notes: ['`codex login status` must say you are logged in. A model on its own endpoint needs no sign-in.'],
     },
   }),
   copilot: entry({
     docsAnchor: 'github-copilot-cli', binVar: 'WORCA_COPILOT_BIN',
     install: ['npm install -g @github/copilot'],
-    installNote: 'Chat needs 1.0.100 or newer (`copilot --version`), and a GitHub account with Copilot access (any plan, Free included).',
     signIn: {
-      lead: 'Sign in once in a terminal and follow the prompts:',
       commands: ['copilot login'],
-      notes: [
-        'Or set a fine-grained GitHub token with the Copilot Requests permission as `COPILOT_GITHUB_TOKEN` in worca\'s environment. The Copilot provider\'s sign-in (Models › Providers) is a separate one.',
-        'The CLI has no sign-in status command, so Check again only finds the binary. A signed-out CLI fails the first turn with an auth error.',
-      ],
     },
   }),
   goose: entry({
     docsAnchor: 'goose', binVar: 'WORCA_GOOSE_BIN',
     install: ['brew install block-goose-cli'],
-    installNote: 'conda-forge\'s `goose-cli` works too. Chat needs goose 1.56.0 or newer.',
     signIn: {
-      lead: 'Set up a provider once in a terminal:',
       commands: ['goose configure'],
-      notes: [
-        'A chat runs in a Goose home of its own and does not read that config: for Chat, keep the model\'s provider key in worca\'s environment under its own name (for example `GOOGLE_API_KEY`).',
-        'Check again only finds the binary: a missing provider key shows when the first turn fails.',
-      ],
     },
   }),
   opencode: entry({
     docsAnchor: 'opencode', binVar: 'WORCA_OPENCODE_BIN',
     install: ['npm install -g @opencode/cli'],
-    installNote: 'That is OpenCode 2.x; Homebrew\'s `opencode` formula works too, and 1.x is npm `opencode-ai`. Chat needs 2.3.2 or newer (1.x: 1.19.4).',
     signIn: {
-      lead: 'Connect a provider once in a terminal:',
       commands: ['opencode auth login'],
-      notes: [
-        'Or set the provider\'s key (for example `ANTHROPIC_API_KEY`) in worca\'s environment. `opencode auth list` (2.x) or `opencode providers list` (1.x) shows what OpenCode sees.',
-      ],
     },
   }),
   qwen: entry({
     docsAnchor: 'qwen-code', binVar: 'WORCA_QWEN_BIN',
     install: ['npm i -g @qwen-code/qwen-code'],
-    installNote: 'Chat needs Qwen Code 0.26.1 or newer.',
     signIn: {
-      lead: 'Run it once in a terminal and choose how it signs in:',
       commands: ['qwen'],
-      notes: [
-        'Or set a whole provider in worca\'s environment or `~/.qwen/.env` (for example `OPENAI_API_KEY`, `OPENAI_BASE_URL` and `OPENAI_MODEL`). A key alone is not enough.',
-        'Qwen Code has no status command: Check again finds the binary and a configured sign-in. worca never reads the credentials.',
-      ],
     },
   }),
 });
@@ -78,15 +49,22 @@ export function engineSetup(engine) {
   return typeof engine === 'string' && Object.hasOwn(ENGINE_SETUP, engine) ? ENGINE_SETUP[engine] : null;
 }
 
+const CLI_ONLY_SIGN_IN = Object.freeze({ cursor: 'cursor-agent login', gemini: 'agy login' });
+
+export function signInCommand(engine) {
+  return engineSetup(engine)?.signIn.commands[0]
+    ?? (typeof engine === 'string' && Object.hasOwn(CLI_ONLY_SIGN_IN, engine) ? CLI_ONLY_SIGN_IN[engine] : null);
+}
+
 export function engineSetupDocs(engine) {
   const e = engineSetup(engine);
   const anchor = e ? e.docsAnchor : typeof engine === 'string' && /^[a-z][a-z0-9-]*$/.test(engine) ? engine : '';
   return anchor ? `${MODELS_DOCS}#${anchor}` : MODELS_DOCS;
 }
 
-function entry({ docsAnchor, binVar, install, installNote, signIn }) {
+function entry({ docsAnchor, binVar, install, signIn }) {
   return Object.freeze({
-    docsAnchor, binVar, install: Object.freeze([...install]), installNote,
-    signIn: Object.freeze({ lead: signIn.lead, commands: Object.freeze([...signIn.commands]), notes: Object.freeze([...signIn.notes]) }),
+    docsAnchor, binVar, install: Object.freeze([...install]),
+    signIn: Object.freeze({ commands: Object.freeze([...signIn.commands]) }),
   });
 }

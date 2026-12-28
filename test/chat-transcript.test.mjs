@@ -178,3 +178,13 @@ test('a card hears of its width when it changes, and of the run links that moved
 test('a script tool’s line is its key and what came back', () => {
   assert.deepEqual([scriptToolLine('test_script', { script: { key: 'runTests', status: 'blocking', exitCode: 1 } }), scriptToolLine('Read', {})], [{ target: 'runTests → blocking, exit 1' }, null]);
 });
+
+test('a shell file notice follows the error line, and a reload keeps the error line', () => {
+  const r = rig({ ctx: { buildNotice: (b) => { const n = page.document.createElement('div'); n.className = b.finding ? 'shell-notice' : 'notice'; n.textContent = b.text; return n; } } });
+  const shell = { kind: 'notice', text: 'git fails inside Claude Code. x', finding: { state: 'shell' } };
+  r.load(reply('m1', [shell], { status: 'error', errorMessage: 'claude exited with code 1' }));
+  const kinds = [...r.rows()[0].querySelectorAll('.ask-error-line, .shell-notice')].map((n) => n.className);
+  assert.deepEqual(kinds, ['ask-error-line', 'shell-notice']);
+  r.load(reply('m1', [shell], { status: 'error' }));
+  assert.equal(r.rows()[0].querySelector('.ask-error-line').textContent, 'This turn ended with an error.');
+});

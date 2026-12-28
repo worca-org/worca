@@ -338,6 +338,7 @@
   "PATCH /api/workspaces/:id/settings": {"class": "probe", "reason": "WORKSPACE_KEY_RE fails, 404"},
   "PATCH /api/workspaces/:id": {"class": "probe", "reason": "key regex / updateWorkspace 404 for unknown id"},
   "PATCH /api/workspaces/:id/runs/:runId/comments/:cid": {"class": "probe", "reason": "workspace key and comment id validated first"},
+  "POST /api/engines/:name/setup": {"class": "skip", "reason": "Check again runs the CLI and the shell file test"},
   "POST /api/actions/instances/:instanceId/stop": {"class": "probe", "reason": "404 when no such running action"},
   "POST /api/actions/launchers/browse": {"class": "probe", "reason": "400 without kind before any native picker"},
   "POST /api/actions/launchers/try": {"class": "skip", "reason": "required skip: launches an editor/terminal (server.mjs:8856)"},

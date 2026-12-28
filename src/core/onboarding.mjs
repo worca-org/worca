@@ -10,6 +10,7 @@ import { onboardingPrefs, setOnboardingPrefs } from './settings.mjs';
 import { anyProviderSignedIn } from './provider-signin.mjs';
 import { REAL_RUN_SQL } from './real-run.mjs';
 import { NO_PROJECT_KEY } from '../shared/no-project.mjs';
+import { CLI_COMMANDS } from '../shared/cli-finding.mjs';
 
 export const ONBOARDING_STEPS = Object.freeze([
   'claude', 'project', 'run', 'ask', 'realRun', 'workflows', 'workspace', 'teamMetrics', 'teamPolicy',
@@ -51,7 +52,7 @@ export async function onboardingStatus({ recheck = false, detect = detectClaude,
     teamPolicy,
   };
   const done = ONBOARDING_STEPS.filter((id) => steps[id]).length;
-  return { steps, done, total: ONBOARDING_STEPS.length, providerSignedIn, claude: { bin: claude.bin, hint: claude.hint, auth: claude.auth, configDirectory: claude.configDirectory }, ...onboardingPrefs() };
+  return { steps, done, total: ONBOARDING_STEPS.length, providerSignedIn, claude: { bin: CLI_COMMANDS.claude, hint: claude.hint, auth: claude.auth, configDirectory: claude.configDirectory }, ...onboardingPrefs() };
 }
 
 export async function resetWorkspaceGuideIfNoWorkspaces() {

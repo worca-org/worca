@@ -53,7 +53,7 @@ test('harnessTree: a not-ready sign-in words the readiness row\'s cause in short
   const word = (codex) => of(tree({ engines: engines(codex), defaultEngine: 'codex' }), 'codex').providers[0].status;
   assert.deepEqual(word({ reason: 'codex is not signed in; run `codex login`', cause: 'signin' }),
     { word: 'Not signed in', tone: 'off', title: 'codex is not signed in; run `codex login`' });
-  assert.equal(word({ reason: 'cannot run codex (ENOENT)', cause: 'missing' }).word, 'Not installed');
+  assert.equal(word({ reason: 'cannot run codex (ENOENT)', cause: 'missing' }).word, 'Not found');
   assert.equal(word({ reason: 'cannot run codex (EACCES)', cause: 'cli' }).word, "Can't run");
   assert.equal(word({ reason: 'off while the credential broker is on', broker: true }).word, 'Locked');
   assert.equal(word({ reason: 'odd' }).word, 'Not ready', 'no cause: as before');

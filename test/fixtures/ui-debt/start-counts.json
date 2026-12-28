@@ -193,7 +193,7 @@
   },
   "models": {
    "outside": 27,
-   "local": 114
+   "local": 110
   },
   "network-proxy": {
    "outside": 1,

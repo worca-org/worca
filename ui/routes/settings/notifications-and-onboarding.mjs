@@ -1,4 +1,4 @@
-import { engineReadiness, engineSetupStatus } from '../../../src/core/engines/readiness.mjs';
+import { engineReadiness, engineSetupStatus, engineCheckAgain } from '../../../src/core/engines/readiness.mjs';
 import { buildJobLog } from '../../../src/core/exec-env/build.mjs';
 import { execEnvStatuses } from '../../../src/core/exec-env/status.mjs';
 import { resolveNightConfig } from '../../../src/core/night/config.mjs';
@@ -6,7 +6,7 @@ import { nightLayers } from '../../../src/core/night/effective.mjs';
 import { getDb } from '../../../src/core/db.mjs';
 import { listNotifications, markAllRead, markRead, resolveNotificationById, resolveNotificationsByIds, unreadCount } from '../../../src/core/notifications.mjs';
 import { onboardingStatus } from '../../../src/core/onboarding.mjs';
-import { assertOnboardingPrefsInput, isSeenOnlyPatch, nightModeHereSince, nightModeHereSinceFor, nightModeSettings, nightModeToggle, nightModeToggleFor, onboardingPrefs, setOnboardingPrefs } from '../../../src/core/settings.mjs';
+import { askEngineSetting, assertOnboardingPrefsInput, isSeenOnlyPatch, nightModeHereSince, nightModeHereSinceFor, nightModeSettings, nightModeToggle, nightModeToggleFor, onboardingPrefs, runEngineSetting, setOnboardingPrefs } from '../../../src/core/settings.mjs';
 import { errText } from '../../../src/shared/error-text.mjs';
 import { badRequest, errorResponse } from '../http.mjs';
 
@@ -61,10 +61,17 @@ app.post('/api/notifications/:id/resolve', (req, res) => {
 });
 
 app.get('/api/engines', async (req, res) => {
-  res.json({ engines: await engineReadiness({ force: req.query.recheck === '1' }) });
+  res.json({ engines: await engineReadiness({ force: req.query.recheck === '1' }), runEngine: runEngineSetting() || 'claude', chatEngine: askEngineSetting() || 'claude' });
 });
 app.get('/api/engines/:name/setup', async (req, res) => {
-  const status = await engineSetupStatus(req.params.name, { force: req.query.recheck === '1' });
+  const status = await engineSetupStatus(req.params.name, { force: req.query.recheck === '1', remoteMode: ctx.REMOTE_MODE });
+  if (!status) return res.status(404).json({ error: 'not a chat engine', code: 'NOT_FOUND' });
+  res.json(status);
+});
+app.post('/api/engines/:name/setup', async (req, res) => {
+  if (!ctx.terminalSameOrigin(req)) return res.status(403).json({ error: 'Check again only answers pages served by this Worca.', code: 'ENGINE_CHECK_CROSS_ORIGIN' });
+  if (ctx.agentMayBeCaller(req)) return res.status(403).json({ error: 'An agent cannot run Check again. Open Worca in your browser.', code: 'ENGINE_CHECK_AGENT_BLOCKED' });
+  const status = await engineCheckAgain(req.params.name, { remoteMode: ctx.REMOTE_MODE });
   if (!status) return res.status(404).json({ error: 'not a chat engine', code: 'NOT_FOUND' });
   res.json(status);
 });

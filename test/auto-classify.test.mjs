@@ -489,3 +489,11 @@ test('givenPlan: the recipe Implement + review the plan with no spawn', async ()
   assert.equal(calls.length, 1);
   assert.equal(r2.shape.taskKind, 'prompt');
 });
+
+test('a spawn failure keeps its CLI finding on the ClassifierError', async () => {
+  const finding = { engine: 'claude', state: 'cli', reason: 'var-no-file', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' };
+  const boom = fakeRun([Object.assign(new Error('Failed to spawn claude: spawn ENOENT'), { errorClass: 'cli', cliFinding: finding })]);
+  await assert.rejects(() => classifyTask(base(), { run: boom.run }), (e) => e.errorClass === 'cli' && e.cliFinding === finding);
+  const plain = fakeRun([new Error('spawn ENOENT')]);
+  await assert.rejects(() => classifyTask(base(), { run: plain.run }), (e) => !('cliFinding' in e));
+});

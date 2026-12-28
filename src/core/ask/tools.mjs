@@ -528,7 +528,7 @@ export function createAskTools(deps) {
     const rp = parseJson(row.resume_point, null);
     const reason = rp && typeof rp.pauseReason === 'string' ? rp.pauseReason : null;
     const pause = row.status === 'paused' && reason && POLICY_PAUSES[reason]
-      ? { reason, detail: typeof rp.pauseDetail === 'string' ? deps.redact(rp.pauseDetail) : null, meaning: POLICY_PAUSES[reason] } : null;
+      ? { reason, detail: typeof rp.pauseDetail === 'string' ? deps.redact(deps.pauseDetailLine(rp.pauseDetail)) : null, meaning: POLICY_PAUSES[reason] } : null;
     const has = st && typeof st === 'object' && !Array.isArray(st) && st.home;
     if (!has && !pause) return null;
     const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);

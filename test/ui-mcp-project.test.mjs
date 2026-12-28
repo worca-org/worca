@@ -252,7 +252,7 @@ test('#projects/<key>/mcp opens the MCP tab (Advanced) and the pill writes that 
   const engSel = d.getElementById('engineSelect');
   engSel.value = 'gemini';
   engSel.dispatchEvent(new window.Event('change', { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 220));
+  for (const end = Date.now() + 5000; !/repoAgy.*personalSrv/.test(hint.textContent) && Date.now() < end;) await new Promise((r) => setTimeout(r, 20));
   assert.equal(hint.hidden, false);
   assert.match(hint.textContent, /\.agents\/mcp_config\.json.*repoAgy/);
   assert.match(hint.textContent, /~\/\.gemini\/config\/mcp_config\.json: personalSrv/);

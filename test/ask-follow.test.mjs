@@ -190,6 +190,15 @@ test('done{paused} (with and without reason:error): one paused notice, never "fi
       assert.equal(follower.detached, true, 'this orchestrator is done; the resume creates a new one');
       assert.equal(detached(), 1);
     } },
+    { name: 'done{paused, reason:error}: a CLI note and a shell note each read as one plain line', run: () => {
+      for (const detail of ["Claude Code can't run\n`WORCA_CLAUDE_BIN` leads to nothing.\nPoint it at the claude program, then Resume.", "Claude Code can't run\nIt failed.\nFix it."]) {
+        const { orch, posts } = harness();
+        orch.state = { title: 'T' };
+        orch.emit('done', { status: 'paused', reason: 'error', detail });
+        assert.doesNotMatch(posts[0].text, /[\n`]/);
+        assert.match(posts[0].text, /^Run paused after an error \("T"\): Claude Code can't run\. /);
+      }
+    } },
     { name: 'done{paused, reason:error}: the notice carries the error detail; the card stays paused (resumable), never failed', run: () => {
       const { orch, posts, patches, follower, detached } = harness();
       orch.state = { title: 'T' };

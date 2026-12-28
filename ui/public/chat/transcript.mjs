@@ -19,6 +19,8 @@ import { cardKit, scriptApprovalCardView } from '../workflows/card-views.mjs';
 import { fmtTokens, ctxLevel, fmtCtx, ctxTitle, fmtUsd } from '../ask-meter.mjs';
 import { fmtElapsed } from '../ask-context-view.mjs';
 
+const isShellNotice = (b) => b.finding?.state === 'shell';
+
 function mmss(ms) {
   const s = Math.max(0, Math.floor((Number.isFinite(ms) ? ms : 0) / 1000));
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
@@ -701,7 +703,7 @@ export function createTranscript(ctx) {
         paintGroups();
         for (const b of latestRow.blocks || []) {
           if (!b) continue;
-          if (b.kind === 'notice') wrap.appendChild(buildNotice(b));
+          if (b.kind === 'notice') { if (!isShellNotice(b)) wrap.appendChild(buildNotice(b)); }
           else if (b.kind === 'card' && !Number.isFinite(b.textAt)) wrap.appendChild(buildCard(b, latestRow));
         }
         if (latestRow.status === 'error') {
@@ -715,12 +717,13 @@ export function createTranscript(ctx) {
           } else {
             const classified = (latestRow.blocks || []).some((b) => b && b.kind === 'notice' && (b.errorClass || isEngineSetupNotice(b)));
             if (!classified) {
-              const explained = (latestRow.blocks || []).some((b) => b && b.kind === 'notice');
+              const explained = (latestRow.blocks || []).some((b) => b && b.kind === 'notice' && !isShellNotice(b));
               if (latestRow.errorMessage) wrap.appendChild(make('div', 'ask-error-line', latestRow.errorMessage));
               else if (!explained) wrap.appendChild(make('div', 'ask-error-line', 'This turn ended with an error.'));
             }
           }
         }
+        for (const b of latestRow.blocks || []) if (b && b.kind === 'notice' && isShellNotice(b)) wrap.appendChild(buildNotice(b));
         if (isLiveRow(latestRow)) {
           wrap.appendChild(ensureThinking());
           el.elapsed = el.thinkingElapsed;

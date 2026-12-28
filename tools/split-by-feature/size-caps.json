@@ -1,6 +1,6 @@
 {
   "src/core/ask/tools.mjs": 1076,
-  "src/core/ask/turn.mjs": 1249,
+  "src/core/ask/turn.mjs": 1247,
   "src/core/automations.mjs": 1739,
   "src/core/config.mjs": 1307,
   "src/core/db.mjs": 2119,
@@ -19,7 +19,7 @@
   "tools/verify-design-stage-cdp.mjs": 1119,
   "tools/verify-requirements-cdp.mjs": 1285,
   "ui/public/app.js": 6007,
-  "ui/public/ask-panel.mjs": 3391,
+  "ui/public/ask-panel.mjs": 3389,
   "ui/public/bridge-view.mjs": 1565,
   "ui/public/chat/run-proposal-card.mjs": 1068,
   "ui/public/design/stage-model.mjs": 1167,
