@@ -55,3 +55,19 @@ test('withBudget: null adds nothing, a number adds the field', () => {
   assert.deepEqual(withBudget(12.5), { monthlyBudgetUsd: 12.5 });
   assert.equal('monthlyBudgetUsd' in normalizeLimits({}), false);
 });
+
+test('resolve attempts count in the month, and a resolving one holds the cap', async () => {
+  const { createRule } = await import('../src/core/automations.mjs');
+  const { getDb } = await import('../src/core/db.mjs');
+  const { monthSpend } = await import('../src/core/automation-budget.mjs');
+  const rule = createRule({ projectKey: 'pb', projectDir: '/repo', repo: 'o/r', event: 'pr.opened', action: 'review', workflowId: 'wf_review', now: Date.now() });
+  const at = new Date().toISOString();
+  const ins = (id, status, cost) => getDb().prepare(`INSERT INTO automation_events (id, rule_id, project_key, repo, subject, kind, number, action, via, status, started_at, run_id, cost_usd, created_at, updated_at)
+      VALUES (?,?,?,?,?,'pr',1,'resolve','poll',?,?, 'run-x', ?, ?, ?)`).run(id, rule.id, rule.projectKey, 'o/r', `resolve:${id}`, status, at, cost, at, at);
+  ins('aev_r1', 'done', 1.5);
+  assert.equal(monthSpend(rule, Date.now() - 60_000).spentUsd, 1.5);
+  ins('aev_r2', 'resolving', 0.5);
+  const held = monthSpend(rule, Date.now() - 60_000);
+  assert.equal(held.running, 1);
+  assert.equal(held.heldUsd, 5);
+});

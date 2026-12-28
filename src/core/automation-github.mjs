@@ -41,9 +41,24 @@ export function githubReviewOps(ghApi) {
   return {
     review: ({ repo, number, commitId, review }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/pulls/${Number(number)}/reviews`,
       body: githubReviewRequest({ commitId, review }) }),
+    getPr: async ({ repo, number }) => { const r = await ghApi({ repo, path: `repos/${repo}/pulls/${Number(number)}` }); return r.ok ? { ok: true, pr: r.json } : r; },
+    reviewBodies: async ({ repo, number }) => {
+      const r = await newestItems(ghApi, { repo, path: `repos/${repo}/pulls/${Number(number)}/reviews`, want: 100 });
+      return r.ok ? { ok: true, items: r.items.map((x) => ({ login: x?.user?.login ?? '', body: x?.body ?? '', commitId: x?.commit_id ?? null, userType: x?.user?.type ?? null, association: x?.author_association ?? null })) } : r;
+    },
     prFiles: async ({ repo, number }) => {
       const r = await ghApi({ repo, path: `repos/${repo}/pulls/${Number(number)}/files?per_page=100` });
       return r.ok ? { ok: true, files: (Array.isArray(r.json) ? r.json : []).map((f) => f.filename) } : r;
+    },
+  };
+}
+
+export function githubPermissionOps(ghApi) {
+  return {
+    permission: async ({ repo, login }) => {
+      const r = await ghApi({ repo, path: `repos/${repo}/collaborators/${encodeURIComponent(String(login || ''))}/permission` });
+      if (r.ok) return { ok: true, role: String(r.json?.role_name || r.json?.permission || '').toLowerCase() };
+      return r.status === 404 ? { ok: true, role: '' } : { ok: false, error: r.error || 'failed' };
     },
   };
 }

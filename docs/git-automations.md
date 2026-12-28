@@ -93,6 +93,9 @@ and optionally:
   starts another round. See [Comments and debounce](#comments-and-debounce). A "PR created or ready" review rule
   also takes `options.replyWorkflowId`, the workflow that answers review threads (see
   [Answers to the review](pr-review.md#answers-to-the-review)). `replyWorkflowId: wf_default` is refused (Default is the coding workflow); a `workflowId` of `wf_default` on a review rule is saved as none.
+- **Fix merge conflicts** (`options.fixConflicts`, "PR created or ready" review rules that re-run on comments, GitHub only,
+  off by default): when a review finds the pull request in conflict with its base branch, it ends with an offer, and a
+  collaborator with write access can reply `/worca fix conflicts`. See [On pull requests](#on-pull-requests).
 - **Wait for quiet** (`options.debounceMinutes`, 0 to 60): an issue starts only after that many minutes without new
   activity. The default is 3 minutes for a rule that re-runs on comments and none for any other rule.
 
@@ -261,6 +264,29 @@ current head. An answer in an inline thread Worca started runs the rule's reply 
 and the reply lands in that thread. A point that is fixed or withdrawn resolves the thread on GitHub and sets Fixed or
 Closed on Azure DevOps. Trust, debounce and limits work as for issues. Azure DevOps PR comments are polled only. See
 [Answers to the review](pr-review.md#answers-to-the-review).
+
+**Fix merge conflicts.** With `fixConflicts` on, a review of a conflicting pull request ends with one line that offers the
+fix, once per conflict. Without it the line only says that the branch conflicts with its base. A fork, and Azure DevOps,
+only get that plain line, and Azure DevOps comments are not read for the command.
+
+- The command is the first line of a new comment, exactly `/worca fix conflicts`. A later line, quoted text, code blocks, inline code, edited
+  comments and Worca's own comments never count, and the command never starts a review round.
+- Permission is read from GitHub for the commenter: admin, maintain or write. Anyone else gets no answer, only an
+  entry in the rule's events. It is read again just before the run starts.
+- Refusals answer with one comment each: a fork, a closed or merged pull request, no conflict any more, Watch PR already
+  at work, 2 attempts on the pull request, 10 attempts a day, one at a time per rule, the monthly review budget, and a
+  branch that moved while Worca read it.
+- The base branch is merged into the pull request's branch in a private worktree on this machine, on a private branch
+  `worca-resolve/…`, with Strict guardrails or the rule's own set when that is Strict or Confined. The cost cap is the
+  smaller of $5 and the rule's cap. Attempts count against the monthly review budget, not against the runs per day.
+- Before anything is pushed, Worca checks in code: the pull request's branch did not move, the run made one merge commit
+  of the head and the base, no conflict markers are left, only files in the conflict changed, and the run reported its
+  related tests as passed. No related tests, or tests that could not run, push nothing. Then it pushes one ordinary merge commit by Worca, never forced, and
+  posts one comment with the files and the tests. Any doubt pushes nothing and says why. Worca never merges, closes or
+  approves the pull request.
+- The same steps are four commands that read no database: `worca pr conflict check`, `prepare`, `verify` and `push`.
+  Each prints one result with `--json` and exits 0 for yes, 3 for refused and 1 when it could not be found out. The rule
+  calls the same functions.
 
 ## Workspaces
 

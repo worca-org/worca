@@ -282,7 +282,8 @@ test('isApproval: a collaborator\'s /worca approve, never Worca\'s own comment',
     assert.ok(performance.now() - t < 1000, `${Math.round(performance.now() - t)} ms`);
   }
   assert.equal(isApproval(c(`${AUTOMATION_MARKER}\n/worca approve`)), false);
-  assert.equal(isApproval(c('/worca approve', 'OWNER', 'worca-bot'), { ownLogins: ['worca-bot'] }), false);
+  assert.equal(isApproval(c('/worca approve', 'OWNER', 'worca-bot')), true);
+  assert.equal(isApproval({ ...c('/worca approve'), id: 7 }, { postedIds: new Set(['7']) }), false);
   assert.match(planComment({ plan: '## Root cause\nx' }), /\/worca approve/);
 });
 
@@ -332,7 +333,7 @@ function harness({ clock = { t: T0 + 120_000 }, reviews = null } = {}) {
     now: () => clock.t,
     host: {
       listIssues: async ({ since }) => ({ ok: true, items: gh.items.filter((i) => i.updated_at >= since), etag: 'e1' }),
-      getPr: async ({ number }) => (gh.prs.has(number) ? { ok: true, pr: gh.prs.get(number) } : { ok: false }),
+      getPr: async ({ number }) => ({ ok: true, pr: gh.prs.get(number) || { state: 'open', head: { sha: 'abc1234def' } } }),
       getIssue: async ({ number }) => (gh.issues.has(number) ? { ok: true, issue: gh.issues.get(number) } : { ok: false }),
       listComments: async ({ since }) => ({ ok: true, items: gh.comments.filter((c) => c.updated_at >= since) }),
       comment: async (a) => { gh.posted.push(a); return { ok: true }; },
@@ -342,6 +343,7 @@ function harness({ clock = { t: T0 + 120_000 }, reviews = null } = {}) {
         gh.reviews.push(a); return { ok: true };
       },
       prFiles: async () => ({ ok: true, files: gh.files }),
+      reviewBodies: async () => ({ ok: true, items: [] }),
       fetchPrHead: async ({ number }) => ({ ok: true, ref: `origin/worca-pr-${number}`, remote: 'origin' }),
     },
     ownLogins: async () => ['worca-bot'],
@@ -853,6 +855,7 @@ test('engine: a new push on a PR reviewed long ago is reviewed, not skipped as m
   h.finish(1);
   await h.engine.tick();
   h.clock.t += MISSED_GRACE_MS * 3;
+  h.gh.prs.set(4, pull(4, { head: { sha: 'later01', ref: 'feat/x' } }));
   await h.engine.handleEvent(prEvent(REPO, pull(4, { head: { sha: 'later01', ref: 'feat/x' } })), { via: 'webhook', headOnly: true });
   assert.equal(h.calls.start.length, 2);
   await h.engine.handleEvent(prEvent(REPO, pull(12)));
@@ -882,6 +885,9 @@ function reviewHost({ statuses = [], extra = {} } = {}) {
       return s ? { ok: false, status: s, error: `status ${s}` } : { ok: true, ...extra };
     },
     prFiles: async () => ({ ok: true, files: ['src/a.js'] }),
+    getPr: async () => ({ ok: true, pr: { state: 'open', head: { sha: 'a'.repeat(40) } } }),
+    ownLogins: async () => ({ logins: ['worca-bot'], complete: true }),
+    reviewBodies: async () => ({ ok: true, items: [] }),
   };
 }
 const POST_REVIEWS = [{ cycle: 1, verdict: 'request_changes', summary: 's', issues: [{ severity: 'major', title: 't', location: 'src/a.js:3' }] }];
@@ -1419,6 +1425,7 @@ test('engine: the trigger label covers the head it was given for, not a later pu
     head: { sha, ref: 'feat/x', repo: { full_name: 'eve/r' } } });
   await h.engine.handleEvent(prEvent(REPO, outsider('aaa1111')));
   assert.equal(h.calls.start.length, 1, 'a maintainer labelled it: the first head is reviewed');
+  h.gh.prs.set(4, outsider('aaa1111'));
   h.finish(1);
   await h.engine.tick();
   h.clock.t += 60_000;
@@ -2028,4 +2035,56 @@ test('engine: a review rule with no budget starts whatever it spent', async () =
   await openPr(h, 1);
   assert.equal(h.calls.start.length, 1);
   assert.equal('monthlyBudgetUsd' in getRule(r.id).limits, false);
+});
+
+test('engine: a review of a head that moved, a closed PR, an own review and an unreadable PR leave the right event', async () => {
+  const cases = [
+    ['superseded', (h) => h.gh.prs.set(4, pull(4, { head: { sha: 'zzz9999', ref: 'feat/x' } })), 'skipped', 'superseded'],
+    ['closed', (h) => h.gh.prs.set(4, pull(4, { state: 'closed' })), 'skipped', 'closed'],
+    ['already', (h) => { const id = listEvents().find((e) => e.number === 4).id; h.deps.host.reviewBodies = async () => ({ ok: true, items: [{ login: 'worca-bot', body: `${AUTOMATION_MARKER}\n<!-- worca:review head=abc1234def key=${id} -->\nx` }] }); }, 'done', 'already-posted'],
+    ['unread', (h) => { h.deps.host.getPr = async () => ({ ok: false, error: 'down' }); }, null, 'pr-unread'],
+  ];
+  for (const [name, setup, status, reason] of cases) {
+    getDb().exec('DELETE FROM automation_rules; DELETE FROM automation_events; DELETE FROM automation_cursors');
+    const h = harness();
+    rule({ event: 'pr.opened', action: 'review', workflowId: null });
+    await h.engine.handleEvent(prEvent(REPO, pull(4)));
+    setup(h);
+    h.finish(1);
+    await h.engine.tick();
+    const ev = listEvents().find((e) => e.number === 4);
+    assert.equal(h.gh.reviews.length, 0, name);
+    assert.equal(ev.reason, reason, name);
+    if (status) assert.equal(ev.status, status, name);
+    else assert.notEqual(ev.status, 'done', name);
+  }
+});
+
+test('review: five unread posts in a row fail the event and free its slot', async () => {
+  const h = harness();
+  rule({ event: 'pr.opened', action: 'review', workflowId: null });
+  await h.engine.handleEvent(prEvent(REPO, pull(4)));
+  const realGetPr = h.deps.host.getPr;
+  h.deps.host.getPr = async () => ({ ok: false, error: 'down' });
+  h.finish(1);
+  const statuses = [];
+  for (let i = 0; i < 5; i++) { await h.engine.tick(); const ev = listEvents().find((e) => e.number === 4); statuses.push([ev.status, ev.reason]); }
+  assert.deepEqual(statuses.slice(0, 4).map((x) => x[1]), ['pr-unread', 'pr-unread', 'pr-unread', 'pr-unread']);
+  assert.deepEqual(statuses[4], ['failed', 'pr-unread-stopped']);
+  h.deps.host.getPr = realGetPr;
+});
+
+test('review: a post after pr-unread clears the reason', async () => {
+  const h = harness();
+  rule({ event: 'pr.opened', action: 'review', workflowId: null });
+  await h.engine.handleEvent(prEvent(REPO, pull(4)));
+  const realGetPr = h.deps.host.getPr;
+  h.deps.host.getPr = async () => ({ ok: false, error: 'down' });
+  h.finish(1);
+  await h.engine.tick();
+  assert.equal(listEvents().find((e) => e.number === 4).reason, 'pr-unread');
+  h.deps.host.getPr = realGetPr;
+  await h.engine.tick();
+  const ev = listEvents().find((e) => e.number === 4);
+  assert.deepEqual([ev.status, ev.reason, ev.posted], ['done', null, true]);
 });

@@ -39,10 +39,14 @@ export function parseOutcomeText(text) {
   return { ok: true, outcome: { version: obj.version, outcome: obj.outcome, reason: obj.reason, runExit: obj.runExit } };
 }
 
+const CONTROL = /[\u0000-\u001F\u007F-\u009F]/g;
+export const cleanReason = (text) => String(text ?? '').replace(CONTROL, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+
 const POSTED = 'The review is posted on the pull request.';
 
 export function checkFor({ fork, outcome, post, verdictField }) {
-  const res = (conclusion, title, summary) => ({ conclusion, title, summary });
+  const why = post?.reason ? ` Reason: ${cleanReason(post.reason)}` : '';
+  const res = (conclusion, title, summary, extra = {}) => ({ conclusion, title, summary, ...extra });
   if (fork) return res('neutral', 'Not reviewed: pull requests from forks are not reviewed', 'Pull requests from forks are not reviewed.');
   if (!outcome) return res('neutral', 'Review not available', 'The review run left no result.');
   if (outcome.invalid !== undefined) return res('failure', 'The review result did not validate', 'The review run left a result that did not validate, so nothing was posted.');
@@ -51,8 +55,12 @@ export function checkFor({ fork, outcome, post, verdictField }) {
     return res('neutral', 'Review not available', 'The review run did not finish.');
   }
   if (outcome.outcome === 'none') return res('neutral', 'No review: the gate skipped this pull request or the run wrote none', 'The run wrote no review for this pull request.');
-  if (post?.exit === 2) return res('failure', 'The review result did not validate', 'The review did not validate, so nothing was posted.');
-  if (post?.exit !== 0) return res('neutral', 'Review not posted', 'The review could not be posted.');
+  if (post?.mismatch) return res('failure', 'Not posted: the Worca image and the plugin do not match', `\`worca pr post\` refused an option it does not know: the image and the plugin come from different Worca versions. Set PR_REVIEW_IMAGE and PR_REVIEW_PLUGIN_REF to one release.${why}`);
+  if (post?.exit === 1 && post.json?.unread) return res('neutral', 'Review not posted: the pull request could not be read', `The review could not be posted because the pull request could not be read.${why}`, { retry: true });
+  if (post?.exit === 2) return res('failure', 'The review result did not validate', `The review did not validate, so nothing was posted.${why}`);
+  if (post?.exit === 3 && post.json?.skipped === 'superseded') return res('neutral', 'Superseded: the pull request has moved on', `The pull request has a newer head, so this review was not posted.${why}`);
+  if (post?.exit === 3 && post.json?.skipped === 'closed') return res('neutral', 'Closed: the pull request is closed or merged', `The pull request is closed or merged, so this review was not posted.${why}`);
+  if (post?.exit !== 0) return res('neutral', 'Review not posted', `The review could not be posted.${why}`);
   const json = post.json;
   if (json?.event === 'REQUEST_CHANGES' || verdictField === 'request_changes') return res('failure', 'Changes requested', `The review asks for changes. ${POSTED}`);
   return res('success', 'Reviewed', `The pull request was reviewed. ${POSTED}`);

@@ -198,7 +198,7 @@ function postFixture({ outcome, verdict = true } = {}) {
   return dir;
 }
 
-async function runPost({ dir, worca = { status: 0, stdout: '{"event":"COMMENT"}' }, gh = { status: 0, stdout: '' }, fork = 'false', head = SHA, repo = 'o/r', commentOnly, budget }) {
+async function runPost({ dir, worca = { status: 0, stdout: '{"event":"COMMENT"}' }, gh = { status: 0, stdout: '' }, fork = 'false', head = SHA, repo = 'o/r', commentOnly, budget, extra = [] }) {
   const { main } = await import(POST_SCRIPT);
   const calls = [];
   const spawn = (cmd, args) => {
@@ -208,16 +208,17 @@ async function runPost({ dir, worca = { status: 0, stdout: '{"event":"COMMENT"}'
     calls.push({ cmd, args, posted });
     return cmd === 'worca' ? { stderr: '', ...worca } : { stderr: '', ...gh };
   };
-  const lines = [];
-  const orig = process.stdout.write;
+  const lines = []; const errs = [];
+  const orig = process.stdout.write; const origErr = process.stderr.write;
   process.stdout.write = (s) => { lines.push(String(s)); return true; };
+  process.stderr.write = (s) => { errs.push(String(s)); return true; };
   let code;
   try {
-    code = await main(['--result', dir, '--pr', 'https://github.com/o/r/pull/7', '--head', head, '--repo', repo, '--fork', fork, ...(commentOnly === undefined ? [] : ['--comment-only', commentOnly]), ...(budget === undefined ? [] : ['--budget', budget])], { spawn });
-  } finally { process.stdout.write = orig; }
+    code = await main(['--result', dir, '--pr', 'https://github.com/o/r/pull/7', '--head', head, '--repo', repo, '--fork', fork, ...(commentOnly === undefined ? [] : ['--comment-only', commentOnly]), ...(budget === undefined ? [] : ['--budget', budget]), ...extra], { spawn });
+  } finally { process.stdout.write = orig; process.stderr.write = origErr; }
   const ghCall = calls.find((c) => c.cmd === 'gh');
   const field = (k) => { const i = ghCall?.args.findIndex((a, j) => ghCall.args[j - 1] === '-f' && a.startsWith(`${k}=`)); return i >= 0 ? ghCall.args[i].slice(k.length + 1) : undefined; };
-  return { code, calls, ghCall, conclusion: field('conclusion'), field, out: lines.join('') };
+  return { code, calls, ghCall, conclusion: field('conclusion'), field, out: lines.join(''), err: errs.join('') };
 }
 
 const VERDICT_OUTCOME = { version: 1, outcome: 'verdict', reason: null, runExit: 0 };
@@ -235,6 +236,23 @@ test('post-check: a comment verdict posts and publishes a success check', async 
   assert.equal(r.field('name'), 'PR review');
   assert.equal(r.field('head_sha'), SHA);
   assert.match(r.out, /^PR review: success: .+\n$/);
+});
+
+test('post-check: --key and --login reach worca pr post as --key and --as, only when given', async () => {
+  const a = await runPost({ dir: postFixture({ outcome: VERDICT_OUTCOME }), extra: ['--key', '123', '--login', 'app[bot]'] });
+  const args = a.calls[0].args;
+  assert.equal(args[args.indexOf('--key') + 1], '123');
+  assert.equal(args[args.indexOf('--as') + 1], 'app[bot]');
+  const b = await runPost({ dir: postFixture({ outcome: VERDICT_OUTCOME }), extra: ['--key', '', '--login', ''] });
+  assert.ok(!b.calls[0].args.includes('--key') && !b.calls[0].args.includes('--as'));
+});
+
+test('post-check: a post refused as superseded or closed publishes a neutral check', async () => {
+  const sup = await runPost({ dir: postFixture({ outcome: VERDICT_OUTCOME }), worca: { status: 3, stdout: '{"skipped":"superseded"}' } });
+  assert.equal(sup.conclusion, 'neutral');
+  assert.equal(sup.field('output[title]'), 'Superseded: the pull request has moved on');
+  const closed = await runPost({ dir: postFixture({ outcome: VERDICT_OUTCOME }), worca: { status: 3, stdout: '{"skipped":"closed"}' } });
+  assert.equal(closed.field('output[title]'), 'Closed: the pull request is closed or merged');
 });
 
 test('post-check: a request-changes verdict publishes a failure check', async () => {
@@ -364,7 +382,7 @@ test('post-check: comment-only is off unless it is exactly true', async () => {
 
 const POST_STEPS = YAML.parse(readFileSync(join(ROOT, '.github/workflows/pr-review.yml'), 'utf8')).jobs.post.steps;
 const postStepById = (id) => POST_STEPS.find((s) => s.id === id);
-const failureStep = () => POST_STEPS.find((s) => s.if === 'failure()');
+const failureStep = () => POST_STEPS.find((s) => /^failure\(\)/.test(s.if ?? ''));
 const postStep = () => POST_STEPS.find((s) => s.name === 'Post the check run');
 const APP_ID = 'Iv1.sentinel-id';
 const APP_KEY = '-----BEGIN sentinel-key-----';
@@ -512,4 +530,40 @@ test('post-check: an empty --budget behaves as before', async () => {
   assert.equal(r.code, 0);
   assert.deepEqual(r.calls.map((c) => c.cmd), ['worca', 'gh']);
   assert.equal(r.conclusion, 'success');
+});
+
+test('post-check: the command\'s reason is in the log and, cleaned, in the summary', async () => {
+  const noisy = `worca: the review was not posted: boom\u0007 ${'x'.repeat(400)}\n`;
+  const r = await runPost({ dir: postFixture({ outcome: VERDICT_OUTCOME }), worca: { status: 1, stdout: '', stderr: noisy } });
+  assert.match(r.err, /^post-check: worca pr post: the review was not posted: boom/m);
+  const summary = r.field('output[summary]');
+  const reason = /Reason: (.*)$/.exec(summary)[1];
+  assert.ok(reason.length <= 300);
+  assert.doesNotMatch(summary, /\u0007/);
+});
+
+test('post-check: an unread pull request is neutral and fails the job', async () => {
+  const r = await runPost({ dir: postFixture({ outcome: VERDICT_OUTCOME }), worca: { status: 1, stdout: '{"unread":true,"error":"down"}', stderr: '' } });
+  assert.equal(r.conclusion, 'neutral');
+  assert.match(r.field('output[title]'), /could not be read/);
+  assert.match(r.field('output[summary]'), /Reason: down/);
+  assert.equal(r.code, 3);
+});
+
+test('workflow: a job that failed after its check was published keeps that check; any other failure gets the neutral one', () => {
+  const step = postStep();
+  for (const [code, published] of [[0, undefined], [1, undefined], [3, 'true']]) {
+    const r = runPostStep({ run: `docker() { return ${code}; }\nRUNNER_TEMP="$(dirname "$GITHUB_OUTPUT")"\n${step.run}` }, {});
+    assert.equal(r.status, code);
+    assert.equal(r.outputs.published, published);
+  }
+  assert.equal(step.id, 'post');
+  assert.equal(failureStep().if, "failure() && steps.post.outputs.published != 'true'");
+});
+
+test('post-check: an unknown option names PR_REVIEW_IMAGE and PR_REVIEW_PLUGIN_REF', async () => {
+  const r = await runPost({ dir: postFixture({ outcome: VERDICT_OUTCOME }), worca: { status: 2, stdout: '', stderr: "worca: Unknown option '--key'\n" } });
+  assert.equal(r.conclusion, 'failure');
+  assert.match(r.field('output[summary]'), /PR_REVIEW_IMAGE and PR_REVIEW_PLUGIN_REF/);
+  assert.equal(r.code, 0);
 });

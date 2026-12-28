@@ -5,6 +5,7 @@ import { readAzureCredentials } from './azure-credentials.mjs';
 import { createHash } from 'node:crypto';
 import { OWN_IDENTITY_TTL_MS, OWN_IDENTITY_RETRY_MS } from './automation-identity.mjs';
 import { issueEvent, prEvent } from './automations.mjs';
+import { readStamp } from './automation-reviews.mjs';
 
 const enc = encodeURIComponent;
 const COMMENTS_VERSION = '7.1-preview.4';
@@ -63,6 +64,7 @@ export function azurePull(c, pr) {
     created_at: pr.creationDate || null,
     updated_at: pr.creationDate || null,
     pull_request: {},
+    mergeable: pr.mergeStatus === 'conflicts' ? false : pr.mergeStatus === 'succeeded' ? true : null,
     head: { sha: pr.lastMergeSourceCommit?.commitId || null, ref: branchOf(pr.sourceRefName),
       repo: { full_name: pr.forkSource ? `${repoSlug(c)}:fork` : repoSlug(c) } },
     base: { ref: branchOf(pr.targetRefName), repo: { full_name: repoSlug(c) } },
@@ -163,6 +165,19 @@ export function createAzureAutomationHost({ env = () => process.env, fetchHead, 
         return { ok: true, items };
       } catch (e) { return failure(e); }
     },
+    async reviewBodies({ repo, number }) {
+      try {
+        const c = coords(repo);
+        const { json } = await code('read', `${repoApi(c)}/pullRequests/${Number(number)}/threads`);
+        const items = [];
+        for (const t of Array.isArray(json?.value) ? json.value : []) {
+          if (t?.isDeleted) continue;
+          const first = (t.comments || []).find((x) => x && !x.isDeleted && (x.commentType === 1 || x.commentType === 'text'));
+          if (first) items.push({ login: login(first.author) || '', body: String(first.content ?? ''), association: 'MEMBER' });
+        }
+        return { ok: true, items };
+      } catch (e) { return failure(e); }
+    },
     async reviewThread({ repo, number, threadId }) {
       try {
         const c = coords(repo);
@@ -224,24 +239,50 @@ export function createAzureAutomationHost({ env = () => process.env, fetchHead, 
         return { ok: true, ...(json?.id != null ? { id: json.id } : {}) };
       } catch (e) { return failure(e); }
     },
-    async review({ repo, number, review }) {
+    async review({ repo, number, review, stamp = null }) {
+      let added = 0;
       try {
         const c = coords(repo);
         const threads = `${repoApi(c)}/pullRequests/${Number(number)}/threads`;
-        await code('write', threads, { method: 'POST', body: { comments: [{ parentCommentId: 0, content: review.body, commentType: 1 }], status: 4 } });
-        for (const x of review.comments || []) {
-          try {
-            await code('write', threads, { method: 'POST', body: { comments: [{ parentCommentId: 0, content: x.body, commentType: 1 }], status: 1,
-              threadContext: { filePath: `/${String(x.path).replace(/^\/+/, '')}`, rightFileStart: { line: x.line, offset: 1 }, rightFileEnd: { line: x.line, offset: 1 } } } });
-          } catch {}
+        const have = new Set();
+        const want = readStamp(review.body);
+        let summaryThere = false;
+        if (stamp) {
+          const { json } = await code('read', threads);
+          for (const t of Array.isArray(json?.value) ? json.value : []) {
+            if (t?.isDeleted) continue;
+            const first = (t.comments || []).find((x) => x && !x.isDeleted && (x.commentType === 1 || x.commentType === 'text'));
+            if (first) have.add(String(first.content ?? ''));
+            const got = !t.threadContext && first ? readStamp(first.content) : null;
+            if (got && want && got.head === want.head && got.key === want.key) summaryThere = true;
+          }
         }
-        if (review.event !== 'REQUEST_CHANGES') return { ok: true };
-        try {
-          const id = await codeIdentity(c);
-          await code('write', `${repoApi(c)}/pullRequests/${Number(number)}/reviewers/${encodeURIComponent(id)}`, { method: 'PUT', version: '7.1', body: { vote: -5 } });
-          return { ok: true, vote: { ok: true, value: -5 } };
-        } catch (e) { return { ok: true, vote: { ok: false, error: failure(e).error } }; }
-      } catch (e) { return failure(e); }
+        if (!summaryThere && !have.has(review.body)) {
+          await code('write', threads, { method: 'POST', body: { comments: [{ parentCommentId: 0, content: review.body, commentType: 1 }], status: 4 } });
+          added++;
+        }
+        const lines = review.comments || [];
+        let failed = 0;
+        for (const x of lines) {
+          const content = stamp ? `${x.body}\n\n${stamp}` : x.body;
+          if (have.has(content)) continue;
+          try {
+            await code('write', threads, { method: 'POST', body: { comments: [{ parentCommentId: 0, content, commentType: 1 }], status: 1,
+              threadContext: { filePath: `/${String(x.path).replace(/^\/+/, '')}`, rightFileStart: { line: x.line, offset: 1 }, rightFileEnd: { line: x.line, offset: 1 } } } });
+            added++;
+          } catch { failed++; }
+        }
+        let vote;
+        if (review.event === 'REQUEST_CHANGES') {
+          try {
+            const id = await codeIdentity(c);
+            await code('write', `${repoApi(c)}/pullRequests/${Number(number)}/reviewers/${encodeURIComponent(id)}`, { method: 'PUT', version: '7.1', body: { vote: -5 } });
+            vote = { ok: true, value: -5 };
+          } catch (e) { vote = { ok: false, error: failure(e).error }; }
+        }
+        if (failed) return { ok: false, status: null, error: `${failed} of ${lines.length} line comments were not posted`, added };
+        return { ok: true, added, ...(vote ? { vote } : {}) };
+      } catch (e) { return { ...failure(e), added }; }
     },
     async prFiles({ repo, number }) {
       try {

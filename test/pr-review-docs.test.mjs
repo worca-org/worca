@@ -4,6 +4,11 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
+test('docs: the fix-conflicts command is documented', () => {
+  assert.ok(read('docs/pr-review.md').includes('/worca fix conflicts'));
+  assert.ok(read('docs/git-automations.md').includes('fixConflicts'));
+});
+
 test('docs: the feature page exists and is in the docs index', () => {
   assert.ok(existsSync(new URL('../docs/pr-review.md', import.meta.url)));
   assert.ok(read('docs/README.md').includes('](pr-review.md)'));
@@ -207,4 +212,17 @@ test('docs: runs in progress holding the budget are described', () => {
   const page = read('docs/git-automations.md');
   assert.ok(page.includes('When runs in progress hold the budget, the reason says what is spent, what is held for running reviews and the limit, and the review starts when a review ends.'));
   assert.ok(page.includes('heldUsd, running'));
+});
+
+test('docs: one review per head, the size note and the conflict parts are documented', () => {
+  assert.ok(read('docs/pr-review.md').includes('moved on'));
+  assert.ok(read('docs/pr-review.md').includes('more points are not shown'));
+  assert.ok(read('docs/pr-review.md').includes('On Azure DevOps'));
+  assert.ok(read('docs/pr-review.md').includes('completed or abandoned'));
+  assert.ok(read('docs/cli.md').includes('worca pr conflict'));
+  assert.ok(read('docs/git-automations.md').includes('worca pr conflict'));
+});
+
+test('docs: the image and the plugin move together', () => {
+  assert.ok(read('docs/pr-review.md').includes('Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together'));
 });

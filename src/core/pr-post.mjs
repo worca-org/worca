@@ -1,6 +1,7 @@
 import { readPipelineExtras } from './runs/run-record.mjs';
 import { normalizeReview } from './protocol.mjs';
 import { parseGithubPrUrl } from './forge.mjs';
+import { createGithubOwnIdentity } from './automation-identity.mjs';
 import { forgeOfRepo } from './automations.mjs';
 import { githubReviewOps } from './automation-github.mjs';
 import { createAzureAutomationHost } from './automation-azure.mjs';
@@ -17,6 +18,7 @@ export function runVerdicts(pipelineId) {
 
 const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
 const clean = (s) => s.replace(CONTROL, '');
+export const cleanText = clean;
 
 export function parseVerdictText(text) {
   const raw = String(text ?? '');
@@ -59,6 +61,12 @@ export function parsePrTarget(text) {
   return { ok: false, error: '--pr must be a GitHub or Azure DevOps pull request URL' };
 }
 
-export function reviewHostFor(repo, { ghApi, azureHost = null }) {
-  return forgeOfRepo(repo) === 'azure' ? (azureHost || createAzureAutomationHost({})) : githubReviewOps(ghApi);
+export function reviewHostFor(repo, { ghApi, azureHost = null, as = null, env = process.env, appLogin = null }) {
+  if (forgeOfRepo(repo) === 'azure') {
+    const host = azureHost || createAzureAutomationHost({});
+    return as ? { ...host, ownLogins: async () => ({ logins: [as], complete: true }) } : host;
+  }
+  const own = createGithubOwnIdentity({ ghApi, env, appLogin });
+  const ownLogins = async () => (as ? { logins: [as], complete: true } : own(repo));
+  return { ...githubReviewOps(ghApi), ownLogins };
 }

@@ -38,3 +38,28 @@ test('githubReviewOps.prFiles lists file names, and hands a failure back as is',
   const bad = { ok: false, status: 404 };
   assert.equal(await githubReviewOps(async () => bad).prFiles({ repo: 'o/r', number: 7 }), bad);
 });
+
+test('githubPermissionOps: role_name wins, permission is the fallback, 404 is no role, a failed read is not ok', async () => {
+  const { githubPermissionOps } = await import('../src/core/automation-github.mjs');
+  const ask = (reply) => githubPermissionOps(async () => reply).permission({ repo: 'o/r', login: 'a b' });
+  assert.deepEqual(await ask({ ok: true, json: { role_name: 'maintain', permission: 'write' } }), { ok: true, role: 'maintain' });
+  assert.deepEqual(await ask({ ok: true, json: { permission: 'Read' } }), { ok: true, role: 'read' });
+  assert.deepEqual(await ask({ ok: false, status: 404 }), { ok: true, role: '' });
+  assert.equal((await ask({ ok: false, status: 500, error: 'x' })).ok, false);
+  const seen = [];
+  await githubPermissionOps(async (a) => { seen.push(a); return { ok: true, json: {} }; }).permission({ repo: 'o/r', login: 'a b' });
+  assert.equal(seen[0].path, 'repos/o/r/collaborators/a%20b/permission');
+  assert.equal(seen[0].role, undefined);
+});
+
+test('githubReviewOps.getPr and reviewBodies: paths, roles and mapping', async () => {
+  const seen = [];
+  const ops = githubReviewOps(async (a) => { seen.push(a); return a.path.endsWith('/pulls/7') ? { ok: true, json: { state: 'open' } }
+    : { ok: true, json: [{ user: { login: 'Bot', type: 'Bot' }, body: 'B', commit_id: 'abc', author_association: 'MEMBER' }, { user: null, body: null }] }; });
+  assert.deepEqual(await ops.getPr({ repo: 'o/r', number: 7 }), { ok: true, pr: { state: 'open' } });
+  assert.deepEqual(await ops.reviewBodies({ repo: 'o/r', number: 7 }), { ok: true, items: [{ login: 'Bot', body: 'B', commitId: 'abc', userType: 'Bot', association: 'MEMBER' }, { login: '', body: '', commitId: null, userType: null, association: null }] });
+  assert.equal(seen[1].path, 'repos/o/r/pulls/7/reviews?per_page=100');
+  assert.equal(seen[0].role, undefined);
+  const bad = { ok: false, status: 500 };
+  assert.equal(await githubReviewOps(async () => bad).reviewBodies({ repo: 'o/r', number: 7 }), bad);
+});
