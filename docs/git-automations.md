@@ -276,7 +276,7 @@ only get that plain line, and Azure DevOps comments are not read for the command
 - Refusals answer with one comment each: a fork, a closed or merged pull request, no conflict any more, Watch PR already
   at work, 2 attempts on the pull request, 10 attempts a day, one at a time per rule, the monthly review budget, a
   branch that moved while Worca read it, a conflict in files under `.github/`, a conflict in files that are not plain
-  text (binary, symlinks, submodules, or larger than 8 MiB), and a rule that names no tests file.
+  text (binary, symlinks, submodules, or larger than 8 MiB), a conflict in files with the attribute `conflict-marker-size`, and a rule that names no tests file.
 - The base branch is merged into the pull request's branch in a private worktree on this machine, on a private branch
   `worca-resolve/…`, with Strict guardrails or the rule's own set when that is Strict or Confined. The cost cap is the
   smaller of $5 and the rule's cap. Attempts count against the monthly review budget, not against the runs per day.

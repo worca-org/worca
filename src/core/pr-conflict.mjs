@@ -47,6 +47,7 @@ const REFUSALS = {
   'bad-tests': ({ path, base, error }) => `I can't fix the conflicts: \`${path}\` on \`${base}\` is not valid: ${error}.`,
   'workflow-files': () => 'I can\'t fix the conflicts: files under `.github/` are in conflict, and I don\'t resolve those.',
   binary: ({ files }) => `I can't fix the conflicts: ${files} are not text files.`,
+  'marker-size': ({ files }) => `I can't fix the conflicts: the attribute \`conflict-marker-size\` is set for ${files}, and I don't resolve those.`,
 };
 export const refusalText = (reason, ctx = {}) => (REFUSALS[reason] || (() => 'I can\'t fix the conflicts right now.'))(ctx);
 
@@ -65,6 +66,7 @@ const FAIL_WHY = {
   interrupted: () => 'Worca stopped before it finished; nothing was pushed',
   'workflow-files': () => 'files under `.github/` are in conflict',
   binary: (x) => x || 'files in conflict are not text files',
+  'marker-size': (x) => x || 'the attribute `conflict-marker-size` is set for files in conflict',
   'push-refused': (x) => x || 'the push was refused',
   'run-failed': (x) => x || 'the run did not finish',
   'cost-cap': (x) => x || 'the run reached its cost cap',
@@ -233,14 +235,35 @@ async function notPlainText(git, dir, rev, path) {
   return !blob.ok || String(blob.stdout).slice(0, 8000).includes('\0');
 }
 
-async function unfit(git, dir, conflicted, revs) {
+async function markerSized(git, dir, conflicted, revs) {
+  if (!conflicted.length) return { files: [] };
+  const folder = await mkdtemp(join(tmpdir(), 'worca-fix-attr-'));
+  try {
+    const env = { GIT_INDEX_FILE: join(folder, 'index') };
+    const hit = new Set();
+    for (const rev of revs) {
+      const read = await git(['read-tree', rev], { cwd: dir, env });
+      if (!read.ok) return { error: firstError(read, 'git read-tree failed') };
+      const attr = await git(['-c', `core.attributesFile=${devNull}`, 'check-attr', '--cached', '-z', 'conflict-marker-size', '--', ...conflicted], { cwd: dir, env });
+      if (!attr.ok) return { error: firstError(attr, 'git check-attr failed') };
+      const toks = String(attr.stdout || '').split('\0');
+      for (let i = 0; i + 2 < toks.length; i += 3) if (toks[i + 2] !== 'unspecified') hit.add(toks[i]);
+    }
+    return { files: conflicted.filter((p) => hit.has(p)) };
+  } finally { await quietRemove(folder); }
+}
+
+async function unfit(git, dir, conflicted, revs, attrRevs = revs) {
   const workflow = conflicted.filter((p) => p.startsWith('.github/'));
   if (workflow.length) return { reason: 'workflow-files', files: workflow };
   const binary = [];
   for (const p of conflicted) {
     for (const rev of revs) if (await notPlainText(git, dir, rev, p)) { binary.push(p); break; }
   }
-  return binary.length ? { reason: 'binary', files: binary } : null;
+  if (binary.length) return { reason: 'binary', files: binary };
+  const sized = await markerSized(git, dir, conflicted, attrRevs);
+  if (sized.error) return { error: sized.error };
+  return sized.files.length ? { reason: 'marker-size', files: sized.files } : null;
 }
 
 const FIX_KEYS = ['version', 'setup', 'test', 'timeoutMs'];
@@ -287,6 +310,7 @@ export function fixTestEnv({ home, tmp, base = process.env }) {
 }
 
 const STOP_GRACE_MS = 6000;
+const LEFT_OPEN_MS = 500;
 
 function insideHome() {
   let home;
@@ -299,7 +323,16 @@ async function runTests({ dir, commit, tests, runShell, git, fail, broken }) {
   if (insideHome()) return { stop: broken('the temporary folder is inside Worca\'s home') };
   const folders = [];
   const children = [];
-  const recorder = (...args) => { const child = spawn(...args); children.push(child); return child; };
+  const recorder = (...args) => {
+    const child = spawn(...args);
+    children.push(child);
+    let timer = null;
+    child.once('exit', () => {
+      timer = setTimeout(() => { killTree(child); child.stdout?.destroy(); child.stderr?.destroy(); }, LEFT_OPEN_MS);
+    });
+    child.once('close', () => clearTimeout(timer));
+    return child;
+  };
   const endChildren = () => { for (const child of children) killTree(child); };
   try {
     const clone = await mkdtemp(join(tmpdir(), 'worca-fix-tests-')); folders.push(clone);
@@ -369,6 +402,7 @@ export async function conflictPrepare({ dir, remote = 'origin', number, base, he
   if (!merged.ok) return stop('unknown', 'git-failed', { stage: 'merge-tree' }, { detail: merged.error });
   if (!merged.conflicted.length) return stop('refused', 'no-conflict', { headSha, baseSha }, { ctx: { base } });
   const unfitFiles = await unfit(git, dir, merged.conflicted, [headSha, baseSha]);
+  if (unfitFiles?.error) return stop('unknown', 'git-failed', { stage: 'attributes' }, { detail: unfitFiles.error });
   if (unfitFiles) return stop('refused', unfitFiles.reason, { files: unfitFiles.files }, { ctx: { files: listFiles(unfitFiles.files) } });
   const made = await git(['branch', branch, headSha], { cwd: dir });
   if (!made.ok) return stop('unknown', 'git-failed', { stage: 'branch' }, { detail: made.stderr });
@@ -405,22 +439,28 @@ export async function conflictVerify({ dir, headSha, baseSha, commit, prHead, gi
   if (!anc.ok) return fail('markers', 'the merge does not contain the base');
   const plain = await conflictedFiles(dir, headSha, baseSha, git);
   if (!plain.ok) return fail('unrelated', plain.error);
-  const unfitFiles = await unfit(git, dir, plain.conflicted, [headSha, baseSha]);
-  if (unfitFiles) return fail(unfitFiles.reason, unfitFiles.reason === 'binary' ? `${listFiles(unfitFiles.files)} are not text files` : null, { files: unfitFiles.files });
+  const unfitFiles = await unfit(git, dir, plain.conflicted, [headSha, baseSha], [headSha, baseSha, newSha]);
+  if (unfitFiles?.error) return broken(unfitFiles.error);
+  if (unfitFiles) {
+    const detail = { binary: `${listFiles(unfitFiles.files)} are not text files`, 'marker-size': `the attribute \`conflict-marker-size\` is set for ${listFiles(unfitFiles.files)}` }[unfitFiles.reason] || null;
+    return fail(unfitFiles.reason, detail, { files: unfitFiles.files });
+  }
   const marked = [];
   const kinds = [];
+  const gone = [];
   for (const p of plain.conflicted) {
     const e = await entryOf(git, dir, newSha, p);
     if (e.error) return broken(e.error);
-    if (e.missing) continue;
     const sides = [await entryOf(git, dir, headSha, p), await entryOf(git, dir, baseSha, p)];
     if (sides.some((x) => x.error)) return broken(sides.find((x) => x.error).error);
+    if (e.missing) { if (!sides.some((x) => x.missing)) gone.push(p); continue; }
     if (!PLAIN_MODES.has(e.mode) || !sides.some((x) => x.mode === e.mode)) { kinds.push(p); continue; }
     const blob = await git(['cat-file', 'blob', e.sha], { cwd: dir });
     if (!blob.ok) return broken(String(blob.stderr || '').trim().slice(0, 300) || 'git cat-file failed');
     if (hasMarkers(String(blob.stdout))) marked.push(p);
   }
   if (kinds.length) return fail('file-kind', `${listFiles(kinds)} must stay regular files with the mode of the head or the base`, { files: kinds });
+  if (gone.length) return fail('file-kind', `${listFiles(gone)} ${gone.length === 1 ? 'is' : 'are'} missing in the merge, but the head and the base both have ${gone.length === 1 ? 'it' : 'them'}`, { files: gone });
   if (marked.length) return fail('markers', `conflict markers are left in ${listFiles(marked)}`);
   const diff = await git(['diff-tree', '-r', '-z', '--raw', '--no-renames', '--ignore-submodules=none', plain.tree, newSha], { cwd: dir });
   if (!diff.ok) return broken(String(diff.stderr || '').trim().slice(0, 300) || `git exited ${diff.code}`);

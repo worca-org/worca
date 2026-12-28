@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { world, g, GITCONFIG, teammatePush, commitOnFeat } from './helpers/base-world.mjs';
-import { conflictCheck, conflictPrepare, conflictVerify, conflictPush, conflictPushFrom, conflictPushed, makeFreshRepo, limitReason, exitOf, RESOLVE_LIMITS, validateFixConfig, readFixConfig, fixTestEnv } from '../src/core/pr-conflict.mjs';
+import { conflictCheck, conflictPrepare, conflictVerify, conflictPush, conflictPushFrom, conflictPushed, makeFreshRepo, limitReason, exitOf, RESOLVE_LIMITS, conflictGit, validateFixConfig, readFixConfig, fixTestEnv } from '../src/core/pr-conflict.mjs';
 import { worcaHome } from '../src/core/home.mjs';
 
 useTempHome(after, 'pr-conflict-');
@@ -287,7 +287,8 @@ function custom(files) {
   const w = world(root);
   const put = (dir, f, text) => {
     mkdirSync(join(dir, f.path, '..'), { recursive: true });
-    if (f.symlink) { try { rmSyncQuiet(join(dir, f.path)); } catch {} symlinkSync(text, join(dir, f.path)); } else writeFileSync(join(dir, f.path), text);
+    if (text === null) rmSyncQuiet(join(dir, f.path));
+    else if (f.symlink) { try { rmSyncQuiet(join(dir, f.path)); } catch {} symlinkSync(text, join(dir, f.path)); } else writeFileSync(join(dir, f.path), text);
     if (f.headMode && text === f.head) chmodSync(join(dir, f.path), f.headMode);
   };
   for (const f of files) put(w.a, f, f.init);
@@ -344,10 +345,27 @@ test('verify: markers are found by content even when .gitattributes switches the
   assert.equal(r.reason, 'markers'); assert.match(r.message, /f\.txt/);
 });
 
-test('verify: markers sized by conflict-marker-size are found', async () => {
+test('verify: a conflicted file with conflict-marker-size is refused', async () => {
   const s = custom([{ path: '.gitattributes', init: 'f.txt conflict-marker-size=12\n' }, { path: 'f.txt', init: 'one\n', head: 'feat\n', base: 'dev\n' }]);
   const r = await verify(s, s.merge((d) => writeFileSync(join(d, 'f.txt'), '<<<<<<<<<<<< a\nx\n============\ny\n>>>>>>>>>>>> b\n')));
-  assert.equal(r.reason, 'markers'); assert.match(r.message, /f\.txt/);
+  assert.equal(r.reason, 'marker-size'); assert.match(r.message, /f\.txt/); assert.match(r.message, /conflict-marker-size/);
+  assert.deepEqual(r.files, ['f.txt']);
+});
+
+test('verify: conflict-marker-size set only by the merge commit is refused', async () => {
+  const s = custom([{ path: 'f.txt', init: 'one\n', head: 'feat\n', base: 'dev\n' }]);
+  const r = await verify(s, s.merge((d) => { writeFileSync(join(d, '.gitattributes'), 'f.txt conflict-marker-size=12\n'); writeFileSync(join(d, 'f.txt'), 'feat\ndev\n'); }));
+  assert.equal(r.reason, 'marker-size'); assert.match(r.message, /f\.txt/);
+});
+
+test('verify: a conflicted file that the head and the base both have may not be deleted', async () => {
+  const s = custom([{ path: 'f.txt', init: 'one\n', head: 'feat\n', base: 'dev\n' }]);
+  const r = await verify(s, s.merge((d) => rmSyncQuiet(join(d, 'f.txt'))));
+  assert.deepEqual([r.status, r.reason], ['refused', 'file-kind']);
+  assert.match(r.message, /f\.txt/); assert.match(r.message, /head and the base both have it/);
+  const t = custom([{ path: 'f.txt', init: 'one\n', head: 'feat\n', base: null }]);
+  const ok = await verify(t, t.merge((d) => rmSyncQuiet(join(d, 'f.txt'))));
+  assert.equal(ok.status, 'yes', JSON.stringify(ok));
 });
 
 test('prepare: workflow files and binary files are refused and leave nothing', async () => {
@@ -365,6 +383,39 @@ test('prepare: workflow files and binary files are refused and leave nothing', a
   const link = custom([{ path: 'lnk', init: 'x', head: 'y', base: 'z', symlink: true }]);
   const c = await conflictPrepare({ dir: link.w.b, number: 7, base: 'dev', headSha: link.headSha, id: 'lnk' });
   assert.deepEqual([c.reason, c.files], ['binary', ['lnk']]);
+});
+
+test('prepare: conflict-marker-size in the head is refused, leaves nothing and keeps the project\'s index', async () => {
+  const s = custom([{ path: '.gitattributes', init: '', head: 'f.txt conflict-marker-size=12\n' }, { path: 'f.txt', init: 'one\n', head: 'feat\n', base: 'dev\n' }]);
+  const index = join(s.w.b, '.git', 'index');
+  const before = readFileSync(index);
+  const own = tmpDir('attr-tmp');
+  const saved = process.env.TMPDIR;
+  process.env.TMPDIR = own;
+  let r;
+  try { r = await conflictPrepare({ dir: s.w.b, number: 7, base: 'dev', headSha: s.headSha, id: 'ms' }); } finally { if (saved === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = saved; }
+  assert.deepEqual([r.status, r.reason, r.files], ['refused', 'marker-size', ['f.txt']]);
+  assert.match(r.message, /f\.txt/); assert.match(r.message, /conflict-marker-size/);
+  assert.equal(g(s.w.b, 'for-each-ref', 'refs/worca-resolve'), '');
+  assert.equal(g(s.w.b, 'branch', '--list', 'worca-resolve/*'), '');
+  assert.ok(readFileSync(index).equals(before));
+  assert.deepEqual(readdirSync(own), []);
+});
+
+const failingReadTree = (args, o) => (args[0] === 'read-tree' ? Promise.resolve({ ok: false, code: 128, stdout: '', stderr: 'boom' }) : conflictGit(args, o));
+
+test('prepare: a failed attribute read is unknown / git-failed and leaves nothing', async () => {
+  const s = custom([{ path: 'f.txt', init: 'one\n', head: 'feat\n', base: 'dev\n' }]);
+  const r = await conflictPrepare({ dir: s.w.b, number: 7, base: 'dev', headSha: s.headSha, id: 'ar', git: failingReadTree });
+  assert.deepEqual([r.status, r.reason], ['unknown', 'git-failed']);
+  assert.equal(g(s.w.b, 'for-each-ref', 'refs/worca-resolve'), '');
+  assert.equal(g(s.w.b, 'branch', '--list', 'worca-resolve/*'), '');
+});
+
+test('verify: a failed attribute read is unknown / git-failed', async () => {
+  const s = scenario();
+  const r = await verify(s, s.mergeCommit(), { git: failingReadTree });
+  assert.deepEqual([r.status, r.reason], ['unknown', 'git-failed']);
 });
 
 test('readFixConfig: reads the base commit only', async () => {
@@ -461,13 +512,24 @@ test('verify with tests: a background process of passing tests is ended', async 
   assert.equal(await waitGone(Number(readFileSync(pidFile, 'utf8'))), true);
 });
 
-test('verify with tests: a test process that keeps the output open ends at the time-out', async () => {
+test('verify with tests: a leftover process in its own session that holds the output does not hold the result', async () => {
   const s = scenario();
   const sha = s.mergeCommit();
   const t0 = Date.now();
-  const r = await verify(s, sha, withTests(`node -e "require('child_process').spawn('sleep',['9'],{detached:true,stdio:['ignore','inherit','inherit']})"`, { timeoutMs: 1000 }));
-  assert.equal(r.reason, 'tests-timeout');
-  assert.ok(Date.now() - t0 < 12_000, `${Date.now() - t0} ms`);
+  const r = await verify(s, sha, withTests(`node -e "require('child_process').spawn('sleep',['9'],{detached:true,stdio:['ignore','inherit','inherit']}).unref()"`));
+  assert.equal(r.status, 'yes', JSON.stringify(r));
+  assert.ok(Date.now() - t0 < 8000, `${Date.now() - t0} ms`);
+});
+
+test('verify with tests: the exit code of a command that leaves a process behind counts at once', async () => {
+  const s = scenario();
+  const sha = s.mergeCommit();
+  const pidFile = join(s.w.dir, 'pid2.txt');
+  const t0 = Date.now();
+  const r = await verify(s, sha, withTests(`sleep 30 & echo $! > "${pidFile}"; exit 3`));
+  assert.equal(r.reason, 'tests-failed'); assert.match(r.message, /exited 3/);
+  assert.ok(Date.now() - t0 < 8000, `${Date.now() - t0} ms`);
+  assert.equal(await waitGone(Number(readFileSync(pidFile, 'utf8'))), true);
 });
 
 test('fresh repository: own config, no hooks folder, no inherited GIT_DIR or config parameters', async () => {
