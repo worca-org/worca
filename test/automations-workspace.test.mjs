@@ -50,11 +50,12 @@ function harness({ members = MEMBERS, prs = null, reviews = null } = {}) {
     host: {
       listIssues: async ({ repo, since }) => { host.listed.push(repo); return { ok: true, items: (host.items.get(repo) || []).filter((i) => i.updated_at >= since) }; },
       getIssue: async ({ repo, number }) => { const i = host.issues.get(`${repo}#${number}`); return i ? { ok: true, issue: i } : { ok: false }; },
-      getPr: async ({ repo, number }) => { const p = host.prs.get(`${repo}#${number}`); return p ? { ok: true, pr: p } : { ok: false }; },
+      getPr: async ({ repo, number }) => { const p = host.prs.get(`${repo}#${number}`); return { ok: true, pr: p || { state: 'open', head: { sha: 'abc1234def' } } }; },
       listComments: async () => ({ ok: true, items: [] }),
       comment: async (a) => { host.posted.push(a); return { ok: true }; },
       review: async (a) => { host.reviews.push(a); return { ok: true }; },
       prFiles: async () => ({ ok: true, files: [] }),
+      reviewBodies: async () => ({ ok: true, items: [] }),
       fetchPrHead: async ({ projectDir, number }) => ({ ok: true, ref: `origin/worca-pr-${number}`, remote: 'origin', projectDir }),
     },
     ownLogins: async () => ['worca-bot'],

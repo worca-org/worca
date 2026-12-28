@@ -1,8 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { validateFixConfig } from '../src/core/pr-conflict.mjs';
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+
+test('docs: the fix-conflicts command is documented', () => {
+  assert.ok(read('docs/pr-review.md').includes('/worca fix conflicts'));
+  assert.ok(read('docs/git-automations.md').includes('fixConflicts'));
+});
 
 test('docs: the feature page exists and is in the docs index', () => {
   assert.ok(existsSync(new URL('../docs/pr-review.md', import.meta.url)));
@@ -218,4 +224,23 @@ test('docs: the test map is documented', async () => {
     assert.ok(flat.includes(s), s);
   }
   assert.ok(page.includes('`evidence.json`') && /criteria files[\s\S]*test map/i.test(page.slice(page.indexOf('### The criteria files'), page.indexOf('## Reviewers and the challenge'))));
+});
+
+test('docs: one review per head, the size note and the conflict parts are documented', () => {
+  assert.ok(read('docs/pr-review.md').includes('moved on'));
+  assert.ok(read('docs/pr-review.md').includes('more points are not shown'));
+  assert.ok(read('docs/pr-review.md').includes('On Azure DevOps'));
+  assert.ok(read('docs/pr-review.md').includes('completed or abandoned'));
+  assert.ok(!read('docs/cli.md').includes('worca pr conflict'));
+  const guide = read('docs/git-automations.md');
+  for (const word of ['ci/conflict.mjs', 'fixTestsFile', 'fix.json', 'empty home', 'GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT', 'reach what this user can reach', 'people you trust', '--base HEAD^2', 'the GitHub way', 'small gap']) assert.ok(guide.includes(word), word);
+  assert.ok(!guide.includes('--tests-into'));
+  assert.ok(!guide.includes('with network'));
+  const fix = JSON.parse(read('.worca/pr-review/fix.json'));
+  assert.equal(validateFixConfig(fix).ok, true);
+  assert.ok(fix.test.includes('--base HEAD^1') && fix.test.includes('--base HEAD^2'));
+});
+
+test('docs: the image and the plugin move together', () => {
+  assert.ok(read('docs/pr-review.md').includes('Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together'));
 });

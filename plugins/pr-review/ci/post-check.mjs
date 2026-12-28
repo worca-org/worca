@@ -1,11 +1,11 @@
-// Usage: --result <dir> --pr <url> --head <sha> --repo <owner/name> --fork <true|false> [--comment-only true] [--budget <json>].
-// Exit: 0 once the check is published, 1 when the check-run call fails, 2 on a bad argument.
+// Usage: --result <dir> --pr <url> --head <sha> --repo <owner/name> --fork <true|false> [--comment-only true] [--budget <json>] [--key <text>] [--login <name>].
+// Exit: 0 once the check is published, 1 when the check-run call fails, 2 on a bad argument, 3 when the check is published and the job is worth a re-run.
 import { readFileSync, statSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { parseOutcomeText, checkFor } from './outcome.mjs';
+import { parseOutcomeText, checkFor, cleanReason } from './outcome.mjs';
 import { parseHeld, budgetCheck } from './budget.mjs';
 
 const MAX_OUTCOME_BYTES = 1024;
@@ -74,15 +74,25 @@ export async function main(argv, { spawn = spawnSync } = {}) {
     outcome = readOutcome(result);
     if (outcome?.outcome === 'verdict') {
       const posted = (commentOnly && commentCopyOf(result)) || join(result, 'verdict.json');
-      const r = spawn('worca', ['pr', 'post', '--pr', pr, '--verdict', posted, '--head', head, '--json'], { encoding: 'utf8' });
+      const key = arg(argv, '--key');
+      const login = arg(argv, '--login');
+      const r = spawn('worca', ['pr', 'post', '--pr', pr, '--verdict', posted, '--head', head, '--json',
+        ...(key ? ['--key', key] : []), ...(login ? ['--as', login] : [])], { encoding: 'utf8' });
       let json = {};
       try { json = JSON.parse(String(r.stdout ?? '')) ?? {}; } catch { json = {}; }
-      post = { exit: r.status ?? 1, json };
+      const exit = r.status ?? 1;
+      const err = String(r.stderr ?? '');
+      const last = err.split('\n').map((l) => l.trim()).filter(Boolean).at(-1) ?? '';
+      const reason = cleanReason(typeof json.error === 'string' && json.error ? json.error : last.replace(/^worca: /, ''));
+      if (reason) process.stderr.write(`post-check: worca pr post: ${reason}\n`);
+      post = { exit, json, reason, mismatch: exit === 2 && /Unknown option '--/.test(err) };
       verdictField = readVerdictField(dirname(posted));
     }
   }
 
-  return publish(spawn, repo, head, checkFor({ fork, outcome, post, verdictField }));
+  const check = checkFor({ fork, outcome, post, verdictField });
+  const code = publish(spawn, repo, head, check);
+  return code === 0 && check.retry ? 3 : code;
 }
 
 function publish(spawn, repo, head, check) {

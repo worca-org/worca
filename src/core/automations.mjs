@@ -12,7 +12,7 @@ import { commentBlocks, createReviewFollowUps, REVIEW_GUARDRAILS, reviewRuleGuar
 import { outerBraces } from './protocol.mjs';
 import { parseJsonOr } from './json-file.mjs';
 import { proseHead, redactAskText } from './ask/redact.mjs';
-
+import { repoFileError } from '../shared/repo-file.mjs';
 export const AUTOMATION_MARKER = '<!-- worca:automation -->';
 export const AUTOMATION_EVENTS = Object.freeze(['issue.opened', 'pr.opened']);
 export const ACTIONS_FOR_EVENT = Object.freeze({
@@ -85,7 +85,7 @@ export function normalizeOptions(raw = {}) {
   return {
     comments: o.comments === true,
     debounceMinutes: Number.isFinite(n) && n >= DEBOUNCE_RANGE.min && n <= DEBOUNCE_RANGE.max ? Math.round(n * 10) / 10 : null,
-    ...(typeof o.replyWorkflowId === 'string' && o.replyWorkflowId.trim() ? { replyWorkflowId: o.replyWorkflowId.trim() } : {}),
+    ...(typeof o.replyWorkflowId === 'string' && o.replyWorkflowId.trim() ? { replyWorkflowId: o.replyWorkflowId.trim() } : {}), ...(o.fixConflicts === true ? { fixConflicts: true } : {}), ...(typeof o.fixTestsFile === 'string' && o.fixTestsFile.trim() ? { fixTestsFile: o.fixTestsFile.trim() } : {}),
     ...normalizeLabelOptions(o),
   };
 }
@@ -110,7 +110,7 @@ export function optionsError(raw, { event, action } = {}) {
   if (raw == null) return null;
   if (typeof raw !== 'object' || Array.isArray(raw)) return 'options must be an object';
   if (raw.comments !== undefined && typeof raw.comments !== 'boolean') return 'options.comments must be true or false';
-  const prReviewRule = event === 'pr.opened' && action === 'review';
+  const prReviewRule = event === 'pr.opened' && action === 'review'; if (raw.fixConflicts !== undefined && raw.fixConflicts !== null && (typeof raw.fixConflicts !== 'boolean' || (raw.fixConflicts && !(prReviewRule && raw.comments === true)))) return raw.fixConflicts === true || raw.fixConflicts === false ? 'fixConflicts needs a pull request review rule that runs again on comments' : 'options.fixConflicts must be true or false'; if (raw.fixTestsFile !== undefined && raw.fixTestsFile !== null && raw.fixTestsFile !== '') { const fe = typeof raw.fixTestsFile === 'string' ? repoFileError(raw.fixTestsFile.trim()) : 'must be a string'; if (fe) return `options.fixTestsFile: ${fe}`; }
   if (raw.comments === true && !(event === 'issue.opened' && (action === 'run' || action === 'triage')) && !prReviewRule) {
     return 'options.comments works on "Issue opened" rules that run a workflow, and on "PR opened" review rules';
   }
@@ -484,7 +484,7 @@ export function settleFollowUp(eventId, { now = Date.now() } = {}) {
 }
 
 export function runsStartedSince(ruleId, sinceMs) {
-  return getDb().prepare(`SELECT COUNT(*) AS n FROM automation_events WHERE rule_id = ?
+  return getDb().prepare(`SELECT COUNT(*) AS n FROM automation_events WHERE rule_id = ? AND COALESCE(action, '') <> 'resolve'
       AND ((run_id IS NOT NULL AND COALESCE(started_at, created_at) >= ?) OR (status = 'starting' AND run_id IS NULL))`)
     .get(ruleId, nowIso(sinceMs)).n;
 }
@@ -751,7 +751,7 @@ const SKIP_WORDS = Object.freeze({
   question: 'triage read it as a question. Worca commented and started no run',
   'needs-info': 'triage could not tell a bug from a feature. Worca asked for details and started no run',
   comment: 'a trusted comment asked for another round. It starts once the issue has been quiet for the rule\'s debounce time',
-  'rule-off': 'the rule was turned off',
+  'rule-off': 'the rule was turned off', 'pr-unread-stopped': 'the pull request or its reviews could not be read 5 times in a row, so nothing was posted',
 });
 export const skipWords = (reason, cap = null) => (reason === 'monthly-budget' ? budgetWords(cap?.budget ?? null) : SKIP_WORDS[reason] || reason || 'skipped');
 
@@ -937,11 +937,10 @@ export function fixComment({ prUrl = null, prs = null, error = null, forge = 'gi
   return [AUTOMATION_MARKER, prUrl ? `Worca created a draft pull request for this ${it}: ${prUrl}` : `Worca could not create a pull request: ${error || 'the run did not finish'}.`].join('\n');
 }
 
-export function isApproval(comment, { ownLogins = [] } = {}) {
+export function isApproval(comment, { postedIds = new Set() } = {}) {
   const body = String(comment?.body || '');
   if (!APPROVE_RE.test(body) || body.includes(AUTOMATION_MARKER)) return false;
-  const login = String(comment?.user?.login || '').toLowerCase();
-  if (ownLogins.some((l) => l && l.toLowerCase() === login)) return false;
+  if (comment?.id != null && postedIds.has(String(comment.id))) return false;
   return TRUSTED_ASSOCIATIONS.includes(String(comment?.author_association || '').toUpperCase());
 }
 
@@ -1638,13 +1637,12 @@ export function createAutomationEngine(deps = {}) {
     const r = await H(target.repo).listComments({ projectDir: target.projectDir, repo: target.repo, since,
       numbers: waiting.map((w) => w.number) });
     if (!r?.ok) return;
-    const own = await ownLogins(target.repo);
     let max = since;
     for (const c of r.items || []) {
       if (c.updated_at > max) max = c.updated_at;
       const number = Number(String(c.issue_url || '').split('/').pop());
       const e = waiting.find((w) => w.number === number && w.status === 'awaiting-approval');
-      if (e && isApproval(c, { ownLogins: own }) && c.created_at >= e.updatedAt) await approve(e.id, { by: byOf(target.repo, c.user?.login) });
+      if (e && isApproval(c, { postedIds: postedCommentIds(target.repo, [c.id]) }) && c.created_at >= e.updatedAt) await approve(e.id, { by: byOf(target.repo, c.user?.login) });
     }
     setCursor(key, 'comments', { since: max });
   }
@@ -1697,8 +1695,7 @@ export function createAutomationEngine(deps = {}) {
       if (item.kind === 'event') n += (await handleEvent(item.ev, { via: 'webhook', headOnly: item.headOnly })).length;
       else if (item.kind === 'review-comment') n += await followUps.handleReviewComment(item, { via: 'webhook' });
       else if (item.kind === 'comment') {
-        const own = await ownLogins(item.repo);
-        if (!isApproval(item.comment, { ownLogins: own })) { n += await handleComment(item, { via: 'webhook', on: item.on }); continue; }
+        if (!isApproval(item.comment, { postedIds: postedCommentIds(item.repo, [item.comment.id]) })) { n += await handleComment(item, { via: 'webhook', on: item.on }); continue; }
         const e = listEvents({ status: 'awaiting-approval', limit: 200 })
           .find((w) => w.repo?.toLowerCase() === item.repo.toLowerCase() && w.number === item.number);
         if (e && (!item.comment.created_at || item.comment.created_at >= e.updatedAt)) {
@@ -1743,5 +1740,5 @@ export function createAutomationEngine(deps = {}) {
     try { await startQueued(); } catch (err) { log(`automations: queue: ${err?.message || err}`); }
   }
 
-  return { tick, poll, targets, startNow, removeQueued, handleEvent, handleWebhook, handleItems, handleComment, handleReviewComment: followUps.handleReviewComment, scanComments, scanReviewComments: followUps.scanReviewComments, startDue, approve, observe, runner: createAutomationRunner({ tick, intervalMs: deps.intervalMs, env: deps.env, enabled: deps.enabled }) };
+  return { scoped, tick, poll, targets, startNow, removeQueued, handleEvent, handleWebhook, handleItems, handleComment, handleReviewComment: followUps.handleReviewComment, scanComments, scanReviewComments: followUps.scanReviewComments, startDue, approve, observe, runner: createAutomationRunner({ tick, intervalMs: deps.intervalMs, env: deps.env, enabled: deps.enabled }) };
 }

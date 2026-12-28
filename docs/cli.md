@@ -160,7 +160,8 @@ For scripts and CI wrappers, `worca` exits with:
 - `3` on any pause under `--yes`. The run parked itself (auth, quota, a usage or cost limit, retries used up, a
   step error) and nobody is attached to resume it.
 
-`worca pr post` exits 0 when the review is posted or a dry run printed, 1 when the host refused it or the run wrote no review, and 2 on a usage error or an invalid verdict file.
+`worca pr post` exits 0 when the review is posted, already there or a dry run printed, 1 when it was not posted (the pull request or its reviews could not be read, the host refused it, or the run wrote no review), 2 on a usage error or an invalid verdict file, and 3 when the pull request is closed or its head moved on. `--key` tells two reviews of one head apart (default: the `--run` id, else a hash of the `--verdict` file) and `--as` names the login Worca posts as when it cannot be read from the host.
+
 
 Nothing is thrown away on a pause. The cause is printed with the pause block on stdout, and
 `worca resume <pipelineId>` picks the run up where it stopped, on the model it was started with (`--model`, or the

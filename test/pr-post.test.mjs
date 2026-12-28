@@ -1,6 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
+import { generateKeyPairSync } from 'node:crypto';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -87,6 +88,18 @@ test('reviewHostFor: GitHub gets githubReviewOps, Azure DevOps the Azure host', 
   assert.equal(typeof reviewHostFor('dev.azure.com/org/proj/repo', { ghApi }).review, 'function');
 });
 
+test('reviewHostFor ownLogins: --as, then /user, then the app bot, empty when all fail', async () => {
+  const ghApi = async (req) => (req.path === 'user' ? { ok: true, json: { login: 'me' } } : { ok: true, json: {} });
+  assert.deepEqual(await reviewHostFor('o/r', { ghApi, as: 'x[bot]' }).ownLogins('o/r'), { logins: ['x[bot]'], complete: true });
+  assert.deepEqual((await reviewHostFor('o/r', { ghApi }).ownLogins('o/r')).logins, ['me']);
+  const split = async (req) => ({ ok: true, json: { login: req.role === 'write' ? 'writer' : 'reader' } });
+  assert.deepEqual([...(await reviewHostFor('o/r', { ghApi: split }).ownLogins('o/r')).logins].sort(), ['reader', 'writer'], 'reviewHostFor: two identities both count as own');
+  const down = async () => ({ ok: false, status: 403 });
+  const env = { WORCA_GH_APP_ID: '1', WORCA_GH_APP_KEY_B64: Buffer.from(generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' })).toString('base64') };
+  assert.deepEqual((await reviewHostFor('o/r', { ghApi: down, env, appLogin: async () => 'app[bot]' }).ownLogins('o/r')).logins, ['app[bot]']);
+  assert.deepEqual((await reviewHostFor('o/r', { ghApi: down, env: {} }).ownLogins('o/r')).logins, []);
+});
+
 test('runVerdicts: only the implementation review verdicts of the run', async () => {
   const d = tmpDir('worca-cc-prpost-'); dirs.push(d);
   const { id } = await seedPipeline(d);
@@ -95,4 +108,9 @@ test('runVerdicts: only the implementation review verdicts of the run', async ()
   const out = runVerdicts(id);
   assert.equal(out.length, 1);
   assert.equal(out[0].summary, 'impl');
+});
+
+test('cleanText strips control characters and keeps text and newlines', async () => {
+  const { cleanText } = await import('../src/core/pr-post.mjs');
+  assert.equal(cleanText('a\u0000b\u001bc\u007fd\ne\tf'), 'abcd\ne\tf');
 });

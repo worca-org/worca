@@ -105,6 +105,14 @@ It posts a run's verdict, or a verdict file, as a review on a GitHub or Azure De
 
 `--dry-run` is the silent mode: it checks the verdict and prints what would be posted, and posts nothing. Run it before anything is posted. The options, the limits on the verdict file, the tokens and the exit codes are in [the CLI guide](cli.md).
 
+### One review per head, and the size of a review
+
+Before it posts, Worca reads the pull request. A closed or merged pull request, or one whose head moved on, gets nothing, and the CI check reads "Superseded: the pull request has moved on" or "Closed: the pull request is closed or merged". If Worca's own review of that head is already there, no second one is posted and the check is set from the result as usual. Line 2 of a posted review is a stamp, `<!-- worca:review head=SHA key=KEY -->`. The key tells two rounds of one head apart: the rule uses the event, `worca pr post` uses `--key`, else the `--run` id, and CI passes the workflow run id together with `--as`, the login Worca posts as. Own means the logins Worca reads and writes with, plus Worca's marker. When the pull request or its reviews cannot be read, nothing is posted and the reason is said; an unknown login does not stop the post, and then only a stamped review from a bot or a writer counts as Worca's.
+
+A review stays below GitHub's limit of 65,536 characters. Points are kept in severity order, a point that is too large is cut, and a point that does not fit is dropped whole, and the last line says "N more points are not shown." The head, the score and the marker always stay.
+
+On Azure DevOps the same checks run as far as its API gives the facts: it cannot tell a merged pull request from an abandoned one (a completed or abandoned pull request reads closed), a pull request without a source commit cannot be read, its threads carry no commit, so the head comes from the stamp, and there is no check run.
+
 ## Answers to the review
 
 A review rule can answer the people who reply to it. In [Git event automations](git-automations.md):
@@ -131,6 +139,11 @@ criteria files apply, and the base branch's copy wins). It has three placeholder
 
 Only an issue posted inline has a thread. An issue that was folded into the review body is answered by a new review
 round, which a conversation comment on the PR queues. The CI trigger does not answer comments.
+
+A review of a pull request that conflicts with its base branch ends with one line about it. On GitHub, when the rule has
+the option `fixConflicts` on, that line offers a fix once per conflict, and a collaborator with write access answers
+`/worca fix conflicts`. Worca then merges the base branch in a private worktree, checks the result in code, pushes one
+normal merge commit without force and comments. See [On pull requests](git-automations.md#on-pull-requests).
 
 ## The plugin and its gate
 
@@ -428,6 +441,8 @@ A copy does not receive plugin updates.
 The workflow `.github/workflows/pr-review.yml` reviews same-repository pull requests headless with Worca and reports
 in a check named `PR review`. The job is off until the repository sets `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF`; then the label starts a review.
 
+The CI job never offers to fix conflicts and never reads the command: nothing there can answer.
+
 ### Jobs
 
 No job holds the pull request's content together with a write token.
@@ -470,6 +485,8 @@ Repository variables (the secrets are listed after them):
 | `PR_REVIEW_MONTHLY_BUDGET_USD` | not set | The most all reviews of a calendar month (UTC) may cost, replies included. Not set: no budget. A value that is not an amount stops the Budget job with "… is not a valid amount. No review was started." |
 | `PR_REVIEW_EGRESS_ALLOW` | `api.anthropic.com` | The hosts the run may reach. |
 | `PR_REVIEW_APP_ID` | not set | The reviewer app's Client ID or App ID. Set it together with `PR_REVIEW_APP_PRIVATE_KEY` to post as that app. |
+
+Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together: an image and a plugin from different Worca versions refuse each other's options.
 
 Repository secrets:
 

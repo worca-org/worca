@@ -1138,3 +1138,30 @@ test('engine: a reply round and a re-review are held by the monthly budget, and 
   await h.engine.tick({ force: true });
   assert.equal(h.calls.start.length, 2);
 });
+
+test('fixConflicts: kept only when true, and only on a review rule that re-runs on comments', () => {
+  assert.equal(normalizeOptions({ comments: true, fixConflicts: true }).fixConflicts, true);
+  assert.equal('fixConflicts' in normalizeOptions({ comments: true, fixConflicts: false }), false);
+  assert.equal('fixConflicts' in normalizeOptions({ comments: true, fixConflicts: 'yes' }), false);
+  const pr = { event: 'pr.opened', action: 'review' };
+  assert.equal(optionsError({ comments: true, fixConflicts: true }, pr), null);
+  assert.equal(optionsError({ fixConflicts: false }, pr), null);
+  assert.match(optionsError({ fixConflicts: true }, pr), /fixConflicts needs a pull request review rule/);
+  assert.match(optionsError({ comments: true, fixConflicts: true }, { event: 'issue.opened', action: 'run' }), /"PR opened" review rules|fixConflicts needs/);
+  assert.match(optionsError({ comments: true, fixConflicts: 'yes' }, pr), /options.fixConflicts must be true or false/);
+});
+
+test('runsStartedSince ignores resolve attempts', async () => {
+  const { runsStartedSince } = await import('../src/core/automations.mjs');
+  const r = rule();
+  const at = iso(T0);
+  const ins = (id, action) => getDb().prepare(`INSERT INTO automation_events (id, rule_id, project_key, repo, subject, kind, number, action, via, status, started_at, run_id, created_at, updated_at)
+      VALUES (?,?,?,?,?,'pr',1,?,'poll','done',?, 'run-x', ?, ?)`).run(id, r.id, r.projectKey, REPO, `s:${id}`, action, at, at, at);
+  ins('aev_a', 'review'); ins('aev_b', 'resolve');
+  assert.equal(runsStartedSince(r.id, T0 - MIN), 1);
+});
+
+test('skipWords: pr-unread-stopped has words', async () => {
+  const { skipWords } = await import('../src/core/automations.mjs');
+  assert.match(skipWords('pr-unread-stopped'), /could not be read 5 times/);
+});

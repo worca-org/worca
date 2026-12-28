@@ -1,4 +1,5 @@
 import { stat, readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 
 import { ghApi } from '../core/git-info.mjs';
@@ -18,11 +19,13 @@ Options:
   --run <id>        Post the implementation review a run wrote (any unique id prefix)
   --verdict <file>  Post a verdict file (JSON, up to 1 MiB) instead
   --head <sha>      The commit the review is about
+  --key <text>      Tells two reviews of one head apart (default: the --run id, else a hash of the --verdict file)
+  --as <login>      The login Worca posts as, when it cannot be read from the host
   --dry-run         Build and print the review; post nothing
   --json            One JSON object on stdout
 
 Worca posts a comment, or requests changes when the verdict asks; it never approves.
-Exit: 0 posted or dry run, 1 the host refused or the run wrote no review, 2 usage.
+Exit: 0 posted, already there or dry run, 1 not posted (unreadable or refused), 2 usage, 3 superseded or closed.
 `;
 
 const OPTIONS = {
@@ -30,6 +33,8 @@ const OPTIONS = {
   run: { type: 'string' },
   verdict: { type: 'string' },
   head: { type: 'string' },
+  key: { type: 'string' },
+  as: { type: 'string' },
   'dry-run': { type: 'boolean' },
   json: { type: 'boolean' },
 };
@@ -49,9 +54,15 @@ export async function cmdPr(argv, { out, c, fail }) {
   if (!values.pr && !dryRun) fail('--pr <url> is required (or use --dry-run)');
   if (values.head !== undefined && !/^[0-9a-f]{7,40}$/i.test(values.head)) fail('--head must be a commit SHA');
 
+  if (values.key !== undefined && !/^[A-Za-z0-9._:-]{1,80}$/.test(values.key)) fail('--key must be 1 to 80 letters, digits or . _ : -');
+  if (values.as !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,99}$/.test(values.as)) fail('--as must be a login');
+
   let reviews;
+  let runId = null;
+  let verdictKey = null;
   if (values.run !== undefined) {
     const id = resolveRunRef(values.run, fail);
+    runId = id;
     reviews = runVerdicts(id);
     if (!reviews.length) { process.stderr.write(`worca: run ${id} wrote no review\n`); return 1; }
   } else {
@@ -68,6 +79,7 @@ export async function cmdPr(argv, { out, c, fail }) {
     const parsed = parseVerdictText(text);
     if (!parsed.ok) { process.stderr.write(`worca: the verdict file is not valid: ${parsed.error}\n`); return 2; }
     reviews = parsed.reviews;
+    verdictKey = `verdict-${createHash('sha256').update(text).digest('hex').slice(0, 16)}`;
   }
 
   let target = null;
@@ -77,22 +89,39 @@ export async function cmdPr(argv, { out, c, fail }) {
   }
 
   const r = await postReview({
-    host: target ? reviewHostFor(target.repo, { ghApi }) : null,
+    host: target ? reviewHostFor(target.repo, { ghApi, as: values.as ?? null }) : null,
     repo: target?.repo ?? null,
     number: target?.number ?? null,
     commitId: values.head || null,
     reviews,
     verdictFields: true,
     post: !dryRun,
+    key: values.key ?? (runId && /^[A-Za-z0-9._:-]{1,80}$/.test(runId) ? runId : null) ?? verdictKey,
   });
   const url = target?.url ?? null;
 
+  if (r.skipped) {
+    const closed = r.skipped === 'closed';
+    if (values.json) out(JSON.stringify({ ok: false, posted: false, dryRun, pr: url, skipped: r.skipped, merged: !!r.merged, head: r.head, review: r.review }, null, 2));
+    process.stderr.write(closed ? `Not posted: the pull request is ${r.merged ? 'merged' : 'closed'}.\n` : `Not posted: the pull request has moved on (head is now ${String(r.head).slice(0, 7)}).\n`);
+    return 3;
+  }
+
   if (!r.ok) {
     if (values.json) {
-      out(JSON.stringify({ ok: false, posted: false, dryRun, pr: url, error: r.error, review: r.review }, null, 2));
+      out(JSON.stringify({ ok: false, posted: false, dryRun, pr: url, error: r.error, ...(r.unread ? { unread: true } : {}), review: r.review }, null, 2));
     }
     process.stderr.write(`worca: the review was not posted: ${r.error}\n`);
     return 1;
+  }
+
+  if (r.alreadyPosted) {
+    const review = r.review;
+    if (values.json) {
+      out(JSON.stringify({ ok: true, posted: false, alreadyPosted: true, dryRun, pr: url, event: review.event, changesRequested: !!r.changesRequested,
+        ...(review.score !== undefined ? { score: review.score } : {}), review: { event: review.event, body: review.body, comments: review.comments } }, null, 2));
+    } else out(`A review of this head is already on ${url}; not posted again.`);
+    return 0;
   }
 
   const review = r.review;

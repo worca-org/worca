@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "setup": "npm ci --ignore-scripts --no-audit --no-fund",
+  "test": "npm run test:related -- --base HEAD^1 && npm run test:related -- --base HEAD^2",
+  "timeoutMs": 1800000
+}
