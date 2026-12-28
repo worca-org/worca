@@ -9,9 +9,11 @@ import { execFileSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
-import { claimEvent, createRule, updateEvent } from '../src/core/automations.mjs';
+import { claimEvent, createRule, getRule, updateEvent } from '../src/core/automations.mjs';
 import { recordArtifact } from '../src/core/runs/artifact-index.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+
+const REPLY_DEFAULT_ERROR = 'options.replyWorkflowId needs a reply workflow: Default (wf_default) is the coding workflow, not a reply workflow';
 
 useTempHome(after, 'automations-api-');
 process.env.WORCA_MOCK = '1';
@@ -233,9 +235,14 @@ test('PATCH: a review rule names its workflow; null clears it; an unknown workfl
   assert.equal(c.status, 201);
   const { rule } = await c.json();
   const url = `/api/automations/rules/${rule.id}`;
-  const on = await call('PATCH', url, { workflowId: 'wf_default' });
+  const on = await call('PATCH', url, { workflowId: 'wf_lean_build' });
   assert.equal(on.status, 200);
-  assert.equal((await on.json()).rule.workflowId, 'wf_default');
+  assert.equal((await on.json()).rule.workflowId, 'wf_lean_build');
+  const asDefault = await call('PATCH', url, { workflowId: 'wf_default' });
+  assert.equal(asDefault.status, 200);
+  const asDefaultRule = (await asDefault.json()).rule;
+  assert.equal(asDefaultRule.workflowId, null);
+  assert.equal(asDefaultRule.guardrailsId, 'confined');
   const cleared = await call('PATCH', url, { workflowId: null });
   assert.equal(cleared.status, 200);
   assert.equal((await cleared.json()).rule.workflowId, null);
@@ -249,18 +256,22 @@ test('PATCH: a review rule names its workflow; null clears it; an unknown workfl
 test('POST/PATCH: a review rule that names a workflow is saved Confined unless a set is given; a bare one stays Strict', async () => {
   const post = async (extra) => { const r = await call('POST', '/api/automations/rules', { projectDir: repo, event: 'pr.opened', action: 'review', ...extra }); assert.equal(r.status, 201); return (await r.json()).rule; };
   const patch = async (rule, body) => { const r = await call('PATCH', `/api/automations/rules/${rule.id}`, body); assert.equal(r.status, 200); return (await r.json()).rule; };
-  assert.equal((await post({ workflowId: 'wf_default' })).guardrailsId, 'confined');
-  assert.equal((await post({ workflowId: 'wf_default', guardrailsId: 'normal' })).guardrailsId, 'normal');
+  assert.equal((await post({ workflowId: 'wf_lean_build' })).guardrailsId, 'confined');
+  assert.equal((await post({ workflowId: 'wf_lean_build', guardrailsId: 'normal' })).guardrailsId, 'normal');
+  const defaultNamed = await post({ workflowId: 'wf_default' });
+  assert.equal(defaultNamed.workflowId, null);
+  assert.equal(defaultNamed.guardrailsId, 'secure');
   const bare = await post({});
   assert.equal(bare.guardrailsId, 'secure');
-  assert.equal((await patch(bare, { workflowId: 'wf_default' })).guardrailsId, 'confined');
+  assert.equal((await patch(bare, { workflowId: 'wf_lean_build' })).guardrailsId, 'confined');
+  assert.equal((await patch(await post({}), { workflowId: 'wf_default' })).guardrailsId, 'secure');
   const normal = await post({ guardrailsId: 'normal' });
-  assert.equal((await patch(normal, { workflowId: 'wf_default' })).guardrailsId, 'normal');
+  assert.equal((await patch(normal, { workflowId: 'wf_lean_build' })).guardrailsId, 'normal');
   const again = await post({});
-  assert.equal((await patch(again, { workflowId: 'wf_default', guardrailsId: 'secure' })).guardrailsId, 'secure');
-  const conf = await post({ workflowId: 'wf_default' });
+  assert.equal((await patch(again, { workflowId: 'wf_lean_build', guardrailsId: 'secure' })).guardrailsId, 'secure');
+  const conf = await post({ workflowId: 'wf_lean_build' });
   assert.equal((await patch(conf, { workflowId: null })).guardrailsId, 'confined');
-  const reply = { comments: true, replyWorkflowId: 'wf_default' };
+  const reply = { comments: true, replyWorkflowId: 'wf_lean_build' };
   assert.equal((await post({ options: reply })).guardrailsId, 'confined');
   assert.equal((await post({ options: reply, guardrailsId: 'normal' })).guardrailsId, 'normal');
   assert.equal((await patch(await post({}), { options: reply })).guardrailsId, 'confined');
@@ -274,15 +285,27 @@ test('POST/PATCH: a PR review rule takes comments and replyWorkflowId; an unknow
   const body = { projectDir: repo, event: 'pr.opened', action: 'review', options: { comments: true } };
   const unknown = await call('POST', '/api/automations/rules', { ...body, options: { comments: true, replyWorkflowId: 'wf_missing' } });
   assert.equal(unknown.status, 400);
-  const c = await call('POST', '/api/automations/rules', { ...body, options: { comments: true, replyWorkflowId: 'wf_default' } });
+  const asDefault = await call('POST', '/api/automations/rules', { ...body, options: { comments: true, replyWorkflowId: 'wf_default' } });
+  assert.equal(asDefault.status, 400);
+  assert.equal((await asDefault.json()).error, REPLY_DEFAULT_ERROR);
+  const c = await call('POST', '/api/automations/rules', { ...body, options: { comments: true, replyWorkflowId: 'wf_lean_build' } });
   assert.equal(c.status, 201);
   const { rule } = await c.json();
-  assert.equal(rule.options.replyWorkflowId, 'wf_default');
+  assert.equal(rule.options.replyWorkflowId, 'wf_lean_build');
   const url = `/api/automations/rules/${rule.id}`;
+  const refused = await call('PATCH', url, { options: { replyWorkflowId: 'wf_default' } });
+  assert.equal(refused.status, 400);
+  assert.equal((await refused.json()).error, REPLY_DEFAULT_ERROR);
+  assert.equal(getRule(rule.id).options.replyWorkflowId, 'wf_lean_build');
   assert.equal((await call('PATCH', url, { options: { replyWorkflowId: 'wf_missing' } })).status, 400);
   assert.equal((await call('PATCH', url, { options: { debounceMinutes: 4 } })).status, 200);
   const run = await call('POST', '/api/automations/rules', { projectDir: repo, event: 'pr.opened', action: 'run', workflowId: 'wf_default', options: { comments: true } });
   assert.equal(run.status, 400);
+});
+
+test('PATCH: a rule stored with replyWorkflowId wf_default still takes an unrelated options change', async () => {
+  const stored = createRule({ event: 'pr.opened', action: 'review', workflowId: null, options: { comments: true, replyWorkflowId: 'wf_default' }, scope: 'project', projectKey: 'k', projectDir: repo, repo: 'o/r' });
+  assert.equal((await call('PATCH', `/api/automations/rules/${stored.id}`, { options: { debounceMinutes: 4 } })).status, 200);
 });
 
 test('a paused review whose run was archived ends; one that only paused keeps its event and takes the run\'s reason', async () => {

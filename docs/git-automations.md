@@ -88,11 +88,11 @@ and optionally:
   run at once in the project (default 1).
 - **Guardrail set**: the Add rule dialog always shows it, with Confined preselected, and sends it for
   "review it" with a workflow other than Default or a reply workflow. A review rule that names a workflow or a reply
-  workflow and is saved without a set gets Confined from the server.
+  workflow and is saved without a set gets Confined from the server. The ready-made review (no workflow named) runs with Strict when the rule's set is Confined.
 - **Re-run on comments** (`options.comments`, "Issue opened" rules that run a workflow): a trusted author's new comment
   starts another round. See [Comments and debounce](#comments-and-debounce). A "PR created or ready" review rule
   also takes `options.replyWorkflowId`, the workflow that answers review threads (see
-  [Answers to the review](pr-review.md#answers-to-the-review)).
+  [Answers to the review](pr-review.md#answers-to-the-review)). `replyWorkflowId: wf_default` is refused (Default is the coding workflow); a `workflowId` of `wf_default` on a review rule is saved as none.
 - **Wait for quiet** (`options.debounceMinutes`, 0 to 60): an issue starts only after that many minutes without new
   activity. The default is 3 minutes for a rule that re-runs on comments and none for any other rule.
 

@@ -171,3 +171,12 @@ test('docs: the evidence and comment sections match the code', async () => {
   assert.ok(page.split('\n').some((l) => l.startsWith('| `evidence` | ')));
   assert.ok(!page.includes('Browser evidence is CI-only, so these reviews run without it'));
 });
+
+test("docs: the review rule's Default and its set on the ready-made review", () => {
+  const page = read('docs/pr-review.md');
+  assert.ok(page.includes('replyWorkflowId: "wf_default"'));
+  assert.ok(page.includes('Strict set'));
+  const automations = read('docs/git-automations.md');
+  assert.ok(automations.includes('`wf_default`'));
+  assert.ok(automations.includes('Strict'));
+});
