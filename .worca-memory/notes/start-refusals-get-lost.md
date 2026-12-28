@@ -2,7 +2,7 @@
 name: start-refusals-get-lost
 description: Read before a new reason to refuse a start is added, before code asks whether a person or an agent pressed Start, before you change where a run gets its models,
 paths: src/core/orchestrator.mjs, src/core/run-engine-gate.mjs, ui/server/run-start*.mjs, ui/server/run-sequences.mjs, ui/server/ask-events.mjs, src/core/crew.mjs, src/core/run-crew.mjs, src/core/ask/store.mjs, src/core/migrations/*.mjs, src/shared/run-presets.mjs, src/core/run-presets-*.mjs, ui/server/schedules.mjs
-updated: 2026-12-28T02:08:01.120Z
+updated: 2026-12-28T04:04:03.542Z
 author: Denislav Prinov
 ---
 
@@ -44,3 +44,16 @@ A start is judged when it fires, not when it is saved, so a mistake here shows a
 - **A writer that strips old fields must run after the one-time change that saves them,** also when that change failed at boot (the server
   starts all the same): await it in the writer, not only at boot.
 - **Rows made by the server and shared by everybody (`created_by = '<worca>'`):** a clause that shows them to all also lets all UPDATE them.
+
+## A fix that adds a question, a wait or a place (review 2 of "Who does what", 2026-12-28: 6 of 14 majors came from the fixes)
+- **The answer of one tick is not an answer to the press.** `schedulerTick()` returns `null` while another tick runs, and
+  `worca schedule run-now` never sees a tick. What a tick holds back must stand on the ticket or in a notice, not only in `out.held`.
+- **Words a card has shown are added up, never replaced.** `card.needs` = "still open now" loops for ever once a second word opens after
+  the first press (tick, team, tick, ...). Probe: change the team's list between two presses, then press five times.
+- **Consent for "what the person named" needs `pressed` where it is worked out** (`agreedInCrew`), not at each caller: the chat starts
+  sequences by itself through the same path.
+- **Who pays depends on the place, and `execEnvDefaultFallback` moves a run on two programs back to this computer** after the check. Judge
+  again after the move.
+- **An `await` put between a conflict check and `writeSettingsKeys` turns the check off.** Do the slow part first, then read, check, write.
+- **Work a GLOBAL preset out with the program its models name.** With no project the home's default program answers, and a preset for a
+  Claude project got `engine: codex`. "The old text was refused there too" does not make the new text right.
