@@ -9,8 +9,9 @@ and cost, exactly as it would on its own.
 
 **Sub-agents on Claude are not on yet.** Claude Code sessions run their steps as sub-agents only after the owner has
 run the Phase 0 spikes against the real CLI and the S7b go/no-go (the reference pipeline run with and without a
-session, compared for quality) has passed. Until the owner flips that gate, every Sub-agents session on Claude runs as
-separate sessions, and the run says so (One conversation needs no sub-agents). The mock engine (`--mock`, the Mock switch) runs sessions as sub-agents today, with the
+session, compared for quality) has passed. Their scripts are no longer in the tree: take them back with
+`git checkout 4e0132b65 -- tools/spikes/session-host`. Until the owner flips that gate, every Sub-agents session on
+Claude runs as separate sessions, and the run says so (One conversation needs no sub-agents). The mock engine (`--mock`, the Mock switch) runs sessions as sub-agents today, with the
 flag on.
 
 ## What a session is

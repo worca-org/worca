@@ -67,9 +67,12 @@ The built-in **Default** workflow runs five agents:
 1. **Clarify** asks up to 8 multiple-choice questions, or none when the task is clear.
 2. **Plan** explores the codebase and writes an implementation plan.
 3. **Refine Plan** checks the plan against the real code in one read-only pass and tightens it.
-4. **Implementation** follows the approved plan with test-driven development.
+4. **Implementation** follows the approved plan and works test-first.
 5. **Review Implementation** reviews the diff against the plan and sends blocking
    findings back to the implementer.
+
+At the end the script card **Discard tests** removes the test files that the run created. A workflow
+without the card keeps them.
 
 Refine runs once. The review loop has a cycle cap (3 by default). When it hits the cap with
 blocking findings left, the run pauses and asks whether to approve another cycle or continue. Only

@@ -15,4 +15,3 @@ export function holdMockTurn(t, at = (_f, i) => i === 0) {
 }
 export const isTextDelta = (f) => f.type === 'stream_event' && f.event?.delta?.type === 'text_delta';
 export const isAssistant = (f) => f.type === 'assistant';
-export const isToolResult = (f) => f.type === 'user';

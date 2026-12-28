@@ -1,28 +1,48 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
-import YAML from 'yaml';
+import { readFileSync } from 'node:fs';
+import { useTempHome } from './helpers/temp-home.mjs';
+import { startLiveApp } from './helpers/live-app.mjs';
+import { staticImports } from '../src/core/static-imports.mjs';
 import { importClosure } from '../tools/import-graph.mjs';
+
+useTempHome(after);
 
 const root = new URL('../', import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, root), 'utf8');
 const covered = (path, entries) => entries.some((e) => e === path || (e.endsWith('/**') && path.startsWith(e.slice(0, -2))) || (e.endsWith('/') && path.startsWith(e)));
 
-test('every module the web server loads is in the published package', () => {
+const ENTRIES = ['ui/server.mjs', 'src/cli/worca-cc.mjs', 'src/core/ask/mcp-stdio.mjs', 'src/core/mcp/launch.mjs'];
+
+test('every module that the server, the command line and the MCP child programs load is in the published package', () => {
   const { files } = JSON.parse(read('package.json'));
-  const { modules } = importClosure('ui/server.mjs');
-  assert.ok(modules.some((m) => m.startsWith('ui/server/')) && modules.some((m) => m.startsWith('ui/routes/')), 'the walk reaches the server\'s own modules and the routes');
-  assert.deepEqual(['ui/server.mjs', ...modules].filter((m) => !covered(m, files)), []);
+  const loaded = new Set(ENTRIES.flatMap((entry) => [entry, ...importClosure(entry).modules]));
+  assert.ok([...loaded].some((m) => m.startsWith('ui/server/')) && [...loaded].some((m) => m.startsWith('ui/routes/')), 'the walk reaches the server\'s own modules and the routes');
+  assert.deepEqual([...loaded].filter((m) => !covered(m, files)), []);
 });
 
-test('nothing the web server loads imports the web server: a route or a part of it reads the context it is given', () => {
-  assert.equal(importClosure('ui/server.mjs').modules.includes('ui/server.mjs'), false);
-});
+const found = (text, ...patterns) => patterns.flatMap((re) => Array.from(text.matchAll(re), (m) => m[1]));
+const LOADS = {
+  'text/html': (text) => found(text, /<script\b[^>]*\ssrc="([^"]+)"/g, /<link\b[^>]*\shref="([^"]+)"/g, /"(\/[^"]+\.m?js)"/g),
+  'text/css': (text) => found(text, /@import\s+(?:url\()?["']([^"']+)/g, /url\(["']?([^"')]+)["']?\)/g),
+  'text/javascript': (text) => [...staticImports(text), ...found(text, /\bimport\(\s*'([^']+)'\s*\)/g)],
+};
+const TYPES = { js: 'text/javascript', mjs: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', png: 'image/png', woff2: 'font/woff2' };
 
-test('a change to the web server or to one of its own modules runs the slow test tier', () => {
-  const steps = Object.values(YAML.parse(read('.github/workflows/ci.yml')).jobs).flatMap((j) => j.steps || []);
-  const engine = steps.map((s) => s.with?.filters).filter(Boolean).map((f) => YAML.parse(f)).find((f) => f.engine).engine;
-  const own = readdirSync(new URL('ui/server/', root), { recursive: true }).map((f) => `ui/server/${String(f).split('\\').join('/')}`).filter((f) => f.endsWith('.mjs'));
-  assert.ok(own.length > 0);
-  assert.deepEqual(['ui/server.mjs', ...own].filter((f) => !covered(f, engine)), []);
+test('the page and every script, style and module it loads are served, and are in the published package', async () => {
+  const { ask } = await startLiveApp(after);
+  const { files } = JSON.parse(read('package.json'));
+  const wrong = [];
+  const seen = new Set(['/']);
+  for (const path of seen) {
+    const r = await ask('GET', path);
+    const type = r.type.split(';')[0];
+    if (r.status !== 200 || type !== (path === '/' ? 'text/html' : TYPES[path.split('.').pop()])) { wrong.push(`${path}: ${r.status} ${type}`); continue; }
+    if (path !== '/' && !path.startsWith('/vendor/') && !covered(path.startsWith('/src/') ? path.slice(1) : `ui/public${path}`, files)) wrong.push(`${path}: not in the package`);
+    for (const spec of LOADS[type]?.(r.text) || []) {
+      if (!/^(data:|https?:|#|\/vendor\/)/.test(spec) || (spec.startsWith('/vendor/') && !path.startsWith('/vendor/'))) seen.add(new URL(spec, `http://page${path}`).pathname);
+    }
+  }
+  assert.deepEqual(wrong, []);
+  assert.ok(seen.size > 300, `only ${seen.size} files followed`);
 });

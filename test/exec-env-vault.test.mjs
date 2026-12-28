@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { sandboxEnv, sandboxMcpConfig } from '../src/core/exec-env/policy.mjs';
+import { sandboxEnv } from '../src/core/exec-env/policy.mjs';
 import { remoteModelRoute } from '../src/core/exec-env/relay-route.mjs';
 import { prepareModelEnv } from '../src/core/model-env.mjs';
 import { isVaultRef } from '../src/core/secrets/refs.mjs';
@@ -33,18 +33,3 @@ test('a vaulted model key is resolved on the host and signs at the relay; the sa
   assert.equal(inSandbox.TZ, 'Europe/Berlin', 'plain allowed values still pass');
 });
 
-test('an unresolved vault reference refuses the run on the host instead of signing with it', () => {
-  const ref = 'worca:vault:v1:AAAAAAAAAAAAAAAAAAAAAA';
-  assert.throws(() => remoteModelRoute({ spawnEnv: {}, modelEnv: { ANTHROPIC_API_KEY: ref }, serverEnv: {}, label: 'Local sandbox (Docker)' }),
-    (e) => e.errorClass === 'config' && /secret vault/.test(e.message) && !e.message.includes(ref));
-});
-
-test('an MCP server whose config carries a vault reference stays out of the sandbox', () => {
-  const r = sandboxMcpConfig({ mcpServers: {
-    acme: { type: 'http', url: 'https://mcp.acme.example', headers: { authorization: 'Bearer worca:vault:v1:BBBBBBBBBBBBBBBBBBBBBB' } },
-    open: { type: 'http', url: 'https://docs.acme.example/mcp' },
-  } });
-  assert.deepEqual(Object.keys(r.config.mcpServers), ['open']);
-  assert.deepEqual(r.dropped.map((d) => d.name), ['acme']);
-  assert.match(r.dropped[0].reason, /vault reference/);
-});

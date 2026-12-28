@@ -297,9 +297,8 @@ not seen; the fixed keys and hooks have no such window. `http.sslCAInfo` is left
   `**/x` pattern is relative to the *current directory* and, from
   `<worcaHome>/tmp/ask`, protects nothing; verified both ways on claude
   2.1.239 (an absolute rule denied `<worcaHome>/settings.json`; the relative
-  form read it). The MCP tools themselves are read-only by contract (a test
-  scans the module for write statements) and the assistant can only *propose*
-  a run; the user starts it from the card.
+  form read it). The MCP tools themselves are read-only by contract,
+  and the assistant can only *propose* a run; the user starts it from the card.
   **What `get_run_diff` can and cannot filter.** It drops a diff section when
   EITHER side names a protected path, and `diffPatch` pins every git setting
   that decides the shape it reads, `-M -l0`, `--no-ext-diff`,

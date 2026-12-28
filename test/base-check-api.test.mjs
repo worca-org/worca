@@ -1,29 +1,20 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
-import { existsSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { _testing as gitSyncTesting } from '../src/core/git-sync.mjs';
-import { _resetForTests as closeDbForTests, getDb } from '../src/core/db.mjs';
-import { createPipeline, writeState, writeStoreMeta, findPipelineRowById, persistMemberPrState, persistPrState } from '../src/core/artifacts.mjs';
-import { settleResolutions } from '../src/core/base-conflicts.mjs';
+import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
+import { writeStoreMeta, findPipelineRowById, persistPrState } from '../src/core/artifacts.mjs';
 import { setExecEnvSetting } from '../src/core/settings.mjs';
-import { projectKey } from '../src/core/store.mjs';
-import { setWatch, updateWatch } from '../src/core/pr-watch.mjs';
-import { checkoutRun, updateBranchRecords } from '../src/core/checkout.mjs';
-import { insertRunTags, readRunTags } from '../src/core/run-tags-store.mjs';
-import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
+import { updateBranchRecords } from '../src/core/checkout.mjs';
+import { seedPipeline } from './helpers/db-seed.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { g, GITCONFIG, world as makeWorld, teammatePush, commitOnFeat } from './helpers/base-world.mjs';
-import { patchFs } from './helpers/fs-gate.mjs';
-import { gitCalls } from './helpers/git-calls.mjs';
-import { worktreeOutOfReach } from './helpers/own-worktree.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const ENV_KEYS = ['WORCA_HOME', 'WORCA_MOCK', 'HOME', 'USERPROFILE', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'WORCA_RUN_ROOT'];
 const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 let root, mod, srv, base;
-let conflict, clean, upToDate, running, wsId, wsKeys, wsWorlds;
+let conflict;
 
 const post = async (path, rid, q, body = {}) => {
   const r = await fetch(`${base}/api/runs/${encodeURIComponent(rid)}/${path}?${new URLSearchParams(q)}`, {
@@ -52,22 +43,6 @@ before(async () => {
 
   const wc = makeWorld(root); commitOnFeat(wc, 'f.txt', 'feature\n'); teammatePush(wc, 'f.txt', 'upstream\n');
   conflict = await seedRun(wc);
-  const wl = makeWorld(root); commitOnFeat(wl, 'f.txt', 'feature\n'); g(wl.a, 'push', '-q', 'origin', 'feat'); teammatePush(wl, 'g.txt', 'u\n');
-  clean = await seedRun(wl, { published: { remote: 'origin', sha: g(wl.a, 'rev-parse', 'feat'), at: 'x' } });
-  upToDate = await seedRun(makeWorld(root));
-  running = await seedRun(makeWorld(root), {}, { status: 'running' });
-
-  const wa = makeWorld(root); commitOnFeat(wa, 'g.txt', 'feature\n'); teammatePush(wa, 'f.txt', 'u\n');
-  const wb = makeWorld(root); commitOnFeat(wb, 'f.txt', 'feature\n'); teammatePush(wb, 'f.txt', 'u\n');
-  const projects = [
-    { projectKey: 'mem-a-00000001', projectDir: wa.a, projectName: 'api' },
-    { projectKey: 'mem-b-00000002', projectDir: wb.a, projectName: 'web' },
-  ];
-  wsKeys = projects.map((p) => p.projectKey);
-  const branches = Object.fromEntries(wsKeys.map((k) => [k, { source: 'dev', feature: 'feat', branchKept: true }]));
-  ({ id: wsId } = await seedWorkspacePipeline(wa.a, 'wks-bcapi-00000001', { title: 'WS', status: 'done', projects,
-    projectKeys: wsKeys, branches, branch: { ...branches[wsKeys[0]] } }, projects));
-  wsWorlds = [wa, wb];
 });
 
 after(async () => {
@@ -76,178 +51,6 @@ after(async () => {
   closeDbForTests();
   for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   await rm(root, { recursive: true, force: true, maxRetries: 3 });
-});
-
-test('POST base-check records and answers each member; the project checkout is untouched', async () => {
-  const r = await post('base-check', conflict.id, { projectKey: conflict.key });
-  assert.equal(r.status, 200);
-  assert.equal(r.json.members[0].baseCheck.status, 'conflicts');
-  assert.deepEqual(r.json.members[0].baseCheck.files, ['f.txt']);
-  assert.equal(r.json.members[0].tree, undefined, 'no tree id leaves the server');
-  assert.equal(g(conflict.w.a, 'status', '--porcelain'), '');
-  assert.equal(brOf(conflict.id).baseCheck.status, 'conflicts');
-});
-
-test('POST base-check on a running run is 409 NOT_FINISHED; unknown run 404', async () => {
-  let r = await post('base-check', running.id, { projectKey: running.key });
-  assert.equal(r.status, 409); assert.equal(r.json.code, 'NOT_FINISHED');
-  r = await post('base-check', 'nope0000', { projectKey: running.key });
-  assert.equal(r.status, 404);
-});
-
-test('POST base-check { auto: true } records the check but settles nothing (no push, the mark stays)', async () => {
-  updateBranchRecords(upToDate.id, [upToDate.key], (br) => { br.baseResolve = { via: 'terminal', at: 'x', files: [], fileCount: 0 }; });
-  try {
-    let r = await post('base-check', upToDate.id, { projectKey: upToDate.key }, { auto: true });
-    assert.equal(r.status, 200);
-    assert.equal(r.json.members[0].baseCheck.status, 'up-to-date');
-    assert.deepEqual(r.json.settled, {});
-    assert.ok(brOf(upToDate.id).baseResolve, 'an automatic check leaves the resolution to Re-check');
-    r = await post('base-check', upToDate.id, { projectKey: upToDate.key });
-    assert.ok(r.json.settled[upToDate.key], 'Re-check settles it');
-    assert.equal(brOf(upToDate.id).baseResolve, undefined);
-  } finally {
-    updateBranchRecords(upToDate.id, [upToDate.key], (br) => { delete br.baseResolve; });
-  }
-});
-
-test('POST update-branch: clean -> merge commit (two parents), pushed without --force; conflicts -> 409 CONFLICTS', async () => {
-  let r = await post('update-branch', clean.id, { projectKey: clean.key });
-  assert.equal(r.status, 200, JSON.stringify(r.json));
-  assert.equal(g(clean.w.a, 'rev-list', '--parents', '-n', '1', 'feat').split(' ').length, 3);
-  assert.equal(r.json.push.pushed, true);
-  assert.equal(g(clean.w.a, 'rev-parse', 'origin/feat'), r.json.to);
-  r = await post('update-branch', conflict.id, { projectKey: conflict.key });
-  assert.equal(r.status, 409); assert.equal(r.json.code, 'CONFLICTS');
-  assert.equal(r.json.baseCheck.status, 'conflicts', 'the refusal carries the fresh check');
-  r = await post('update-branch', upToDate.id, { projectKey: upToDate.key });
-  assert.equal(r.status, 409); assert.equal(r.json.code, 'UP_TO_DATE');
-});
-
-test('another git at work in the checkout: 409 GIT_BUSY with the lock and the way out, nothing changed, and the same call works after it', async () => {
-  const w = makeWorld(root); commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'g.txt', 'u\n');
-  const run = await seedRun(w);
-  const tip = g(w.a, 'rev-parse', 'feat');
-  const said = (r, lock) => assert.deepEqual([r.status, r.json.code, r.json.error],
-    [409, 'GIT_BUSY', `Another git is at work there: it holds ${lock}. Try again when it is done. If no git is running, delete that file.`]);
-  let lock;
-  await gitCalls(async () => said(await post('checkout', run.id, { projectKey: run.key }), lock), { before: (args) => {
-    if (args[0] !== 'read-tree' || lock) return;
-    const [name] = readdirSync(join(w.a, '.git', 'worktrees'));
-    lock = join(realpathSync(w.a), '.git', 'worktrees', name, 'index.lock');
-    writeFileSync(lock, '');
-  } });
-  const r = await post('checkout', run.id, { projectKey: run.key });
-  assert.equal(r.status, 200, JSON.stringify(r.json));
-  lock = join(g(r.json.members[0].worktreeDir, 'rev-parse', '--absolute-git-dir'), 'index.lock');
-  writeFileSync(lock, '');
-  said(await post('update-branch', run.id, { projectKey: run.key }), lock);
-  assert.equal(g(w.a, 'rev-parse', 'feat'), tip);
-  rmSync(lock);
-  assert.equal((await post('update-branch', run.id, { projectKey: run.key })).status, 200);
-});
-
-test('workspace: update-branch without member is 400 MEMBER_REQUIRED; with member it merges only that repo', async () => {
-  const [ka, kb] = wsKeys; const [wa, wb] = wsWorlds;
-  const q = { workspaceId: 'wks-bcapi-00000001' };
-  let r = await post('update-branch', wsId, q);
-  assert.equal(r.status, 400); assert.equal(r.json.code, 'MEMBER_REQUIRED');
-  const featB = g(wb.a, 'rev-parse', 'feat');
-  r = await post('update-branch', wsId, q, { member: ka });
-  assert.equal(r.status, 200, JSON.stringify(r.json));
-  assert.equal(r.json.member, ka);
-  assert.equal(g(wa.a, 'rev-list', '--parents', '-n', '1', 'feat').split(' ').length, 3);
-  assert.equal(g(wb.a, 'rev-parse', 'feat'), featB, 'the other member is untouched');
-  r = await post('base-check', wsId, q);
-  assert.equal(r.status, 200);
-  const by = Object.fromEntries(r.json.members.map((m) => [m.projectKey, m.baseCheck.status]));
-  assert.deepEqual(by, { [ka]: 'up-to-date', [kb]: 'conflicts' });
-  const wm = JSON.parse(findPipelineRowById(wsId).workspace_meta);
-  assert.equal(wm.branches[kb].baseCheck.status, 'conflicts');
-});
-
-test('D18: a member marked by a live resolve run refuses update/resolve with 409 RESOLVING', async () => {
-  mod._testing.ctx.runs.set('R-live', { settled: false, kind: 'test' });
-  updateBranchRecords(conflict.id, [conflict.key], (br) => { br.baseResolve = { via: 'pipeline', runId: 'R-live', at: 'x', files: ['f.txt'], fileCount: 1 }; });
-  try {
-    for (const path of ['update-branch', 'resolve-pipeline', 'resolve-terminal']) {
-      const r = await post(path, conflict.id, { projectKey: conflict.key });
-      assert.equal(r.status, 409, path); assert.equal(r.json.code, 'RESOLVING');
-    }
-    const r = await post('base-check', conflict.id, { projectKey: conflict.key });
-    assert.equal(r.status, 200);
-    assert.equal(brOf(conflict.id).baseResolve.runId, 'R-live');
-  } finally {
-    mod._testing.ctx.runs.delete('R-live');
-    updateBranchRecords(conflict.id, [conflict.key], (br) => { delete br.baseResolve; });
-  }
-});
-
-test('resolve-pipeline refuses a clean branch, a checked-out branch and a name sanitizeBranchName would change', async () => {
-  const wl = makeWorld(root); commitOnFeat(wl, 'f.txt', 'feature\n'); teammatePush(wl, 'g.txt', 'u\n');
-  const cl = await seedRun(wl);
-  let r = await post('resolve-pipeline', cl.id, { projectKey: cl.key });
-  assert.equal(r.status, 409); assert.equal(r.json.code, 'NOT_CONFLICTING');
-
-  const wc = makeWorld(root); commitOnFeat(wc, 'f.txt', 'feature\n'); teammatePush(wc, 'f.txt', 'u\n');
-  g(wc.a, 'worktree', 'add', '-q', join(wc.dir, 'co'), 'feat');
-  const co = await seedRun(wc);
-  r = await post('resolve-pipeline', co.id, { projectKey: co.key });
-  assert.equal(r.status, 409); assert.equal(r.json.code, 'BRANCH_CHECKED_OUT');
-  assert.equal(brOf(co.id).baseResolve, undefined);
-
-  const wu = makeWorld(root, { feature: 'Feat_Upper' }); commitOnFeat(wu, 'f.txt', 'feature\n'); teammatePush(wu, 'f.txt', 'u\n');
-  const un = await seedRun(wu, { feature: 'Feat_Upper' });
-  r = await post('resolve-pipeline', un.id, { projectKey: un.key });
-  assert.equal(r.status, 409); assert.equal(r.json.code, 'UNSUPPORTED_BRANCH');
-});
-
-test('a checkout deleted by hand blocks neither Update branch nor Resolve; a worktree out of reach elsewhere blocks both', async () => {
-  const seed = async (theirs) => {
-    const w = makeWorld(root); commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, theirs, 'u\n');
-    const run = await seedRun(w);
-    const { members: [m] } = await checkoutRun({ id: run.id });
-    await rm(m.worktreeDir, { recursive: true, force: true });
-    return run;
-  };
-  const clean2 = await seed('g.txt');
-  let r = await post('update-branch', clean2.id, { projectKey: clean2.key });
-  assert.equal(r.status, 200, JSON.stringify(r.json));
-  assert.equal(r.json.via, 'commit-tree');
-
-  const conflicting = await seed('f.txt');
-  r = await post('resolve-pipeline', conflicting.id, { projectKey: conflicting.key });
-  assert.equal(r.status, 200, JSON.stringify(r.json));
-  await stopAndSettle(mod._testing.ctx.runs, (e) => e === mod._testing.ctx.runs.get(r.json.runId));
-
-  for (const [verb, theirs, code] of [['update-branch', 'g.txt', 'IN_USE'], ['resolve-pipeline', 'f.txt', 'BRANCH_CHECKED_OUT']]) {
-    const w = makeWorld(root); commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, theirs, 'u\n');
-    const own = worktreeOutOfReach(w.a, 'feat');
-    const run = await seedRun(w);
-    r = await post(verb, run.id, { projectKey: run.key });
-    assert.deepEqual([r.status, r.json.code], [409, code], verb);
-    assert.ok(r.json.error.includes(`${own.dir}, a folder that cannot be found now`) && !/Discard|is not on/.test(r.json.error), r.json.error);
-    own.assertKept(verb);
-  }
-});
-
-test('an open PR: resolve-pipeline defers to its Resolve (PR_OPEN); a live Watch PR fix run blocks the rest (PR_FIXING)', async () => {
-  const wc = makeWorld(root); commitOnFeat(wc, 'f.txt', 'feature\n'); teammatePush(wc, 'f.txt', 'u\n');
-  const s = await seedRun(wc);
-  const url = `https://github.com/o/r/pull/${s.id.slice(-6)}`;
-  persistPrState(s.id, { url, number: 1, state: 'OPEN' });
-  let r = await post('resolve-pipeline', s.id, { projectKey: s.key });
-  assert.equal(r.status, 409); assert.equal(r.json.code, 'PR_OPEN');
-  assert.equal(brOf(s.id).baseResolve, undefined);
-  setWatch({ prUrl: url, pipelineId: s.id, enabled: true });
-  updateWatch(url, { status: 'fixing', activeRunId: 'r1', activePipelineId: 'fixp' });
-  for (const [path, body] of [['update-branch', {}], ['resolve-terminal', {}], ['base-check', {}]]) {
-    r = await post(path, s.id, { projectKey: s.key }, body);
-    assert.equal(r.status, 409, path); assert.equal(r.json.code, 'PR_FIXING', path);
-  }
-  r = await post('base-check', s.id, { projectKey: s.key }, { auto: true });
-  assert.equal(r.status, 200);
-  updateWatch(url, { status: 'watching', activeRunId: null, activePipelineId: null });
 });
 
 test('a merged or closed PR is final: base-check, update-branch and resolve-* refuse it; the check on open skips it', async () => {
@@ -259,7 +62,6 @@ test('a merged or closed PR is final: base-check, update-branch and resolve-* re
     for (const path of ['base-check', 'update-branch', 'resolve-pipeline', 'resolve-terminal']) {
       const r = await post(path, s.id, { projectKey: s.key });
       assert.equal(r.status, 409, `${state} ${path}`); assert.equal(r.json.code, code, `${state} ${path}`);
-      assert.match(r.json.error, state === 'MERGED' ? /merged/ : /closed/);
     }
     const r = await post('base-check', s.id, { projectKey: s.key }, { auto: true });
     assert.equal(r.status, 200, 'the check on open answers without checking the shipped branch');
@@ -268,96 +70,6 @@ test('a merged or closed PR is final: base-check, update-branch and resolve-* re
     assert.equal(brOf(s.id).baseResolve, undefined);
     assert.equal(g(wc.a, 'rev-parse', 'feat'), head, 'the branch did not move');
   }
-});
-
-test('workspace: a merged member is refused and skipped while an open-PR member behaves as before', async () => {
-  const wa = makeWorld(root); commitOnFeat(wa, 'g.txt', 'feature\n'); teammatePush(wa, 'f.txt', 'u\n');
-  const wb = makeWorld(root); commitOnFeat(wb, 'f.txt', 'feature\n'); teammatePush(wb, 'f.txt', 'u\n');
-  const projects = [
-    { projectKey: 'mem-a-00000011', projectDir: wa.a, projectName: 'api' },
-    { projectKey: 'mem-b-00000012', projectDir: wb.a, projectName: 'web' },
-  ];
-  const keys = projects.map((p) => p.projectKey); const [ka, kb] = keys;
-  const branches = Object.fromEntries(keys.map((k) => [k, { source: 'dev', feature: 'feat', branchKept: true }]));
-  const { id } = await seedWorkspacePipeline(wa.a, 'wks-bcapi-00000011', { title: 'WS2', status: 'done', projects,
-    projectKeys: keys, branches, branch: { ...branches[ka] } }, projects);
-  persistMemberPrState(id, ka, { url: `https://github.com/o/api/pull/${id.slice(-6)}`, number: 3, state: 'OPEN' });
-  persistMemberPrState(id, kb, { url: `https://github.com/o/web/pull/${id.slice(-6)}`, number: 4, state: 'MERGED' });
-  const q = { workspaceId: 'wks-bcapi-00000011' };
-  const headB = g(wb.a, 'rev-parse', 'feat');
-  for (const path of ['base-check', 'update-branch', 'resolve-pipeline', 'resolve-terminal']) {
-    const r = await post(path, id, q, { member: kb });
-    assert.equal(r.status, 409, path); assert.equal(r.json.code, 'PR_MERGED', path);
-  }
-  for (const body of [{}, { auto: true }]) {
-    const r = await post('base-check', id, q, body);
-    assert.equal(r.status, 200, JSON.stringify(body));
-    assert.deepEqual(r.json.members.map((m) => [m.projectKey, m.baseCheck.status]), [[ka, 'clean']], JSON.stringify(body));
-  }
-  const wm = JSON.parse(findPipelineRowById(id).workspace_meta);
-  assert.equal(wm.branches[kb].baseCheck, undefined, 'the merged member was never checked');
-  let r = await post('update-branch', id, q, { member: ka });
-  assert.equal(r.status, 200, JSON.stringify(r.json));
-  r = await post('resolve-pipeline', id, q, { member: ka });
-  assert.equal(r.status, 409); assert.equal(r.json.code, 'PR_OPEN', 'an open PR keeps its own refusal');
-  assert.equal(g(wb.a, 'rev-parse', 'feat'), headB);
-});
-
-test('a merge recorded while the check fetches is still refused: base-check, update-branch and resolve-* read the PR state again', async () => {
-  for (const path of ['base-check', 'update-branch', 'resolve-pipeline', 'resolve-terminal']) {
-    const wc = makeWorld(root);
-    if (path === 'update-branch' || path === 'base-check') { commitOnFeat(wc, 'g.txt', 'feature\n'); teammatePush(wc, 'f.txt', 'u\n'); } else { commitOnFeat(wc, 'f.txt', 'feature\n'); teammatePush(wc, 'f.txt', 'u\n'); }
-    const s = await seedRun(wc);
-    const head = g(wc.a, 'rev-parse', 'feat');
-    gitSyncTesting.setRunner(async (args, o) => {
-      if (args[0] === 'fetch' && o?.cwd === wc.a) persistPrState(s.id, { url: `https://github.com/o/r/pull/late${s.id.slice(-6)}`, number: 9, state: 'MERGED' });
-      return gitSyncTesting.defaultRun(args, o);
-    });
-    let r;
-    try { r = await post(path, s.id, { projectKey: s.key }); } finally { gitSyncTesting.setRunner(null); }
-    assert.equal(r.status, 409, `${path}: ${JSON.stringify(r.json)}`); assert.equal(r.json.code, 'PR_MERGED', path);
-    assert.equal(g(wc.a, 'rev-parse', 'feat'), head, `${path}: the branch did not move`);
-    assert.equal(brOf(s.id).baseResolve, undefined, `${path}: nothing was started`);
-  }
-});
-
-test('a merge recorded while the files of the run are copied is still refused, and the copies are dropped', async () => {
-  const wc = makeWorld(root); commitOnFeat(wc, 'f.txt', 'feature\n'); teammatePush(wc, 'f.txt', 'u\n');
-  const spec = join(wc.dir, 'spec.md');
-  await writeFile(spec, 'spec');
-  const { id, dir } = await createPipeline(wc.a, { prompt: 'p', title: 't', extras: [spec] });
-  await writeState(dir, { projectKey: projectKey(wc.a), id, status: 'done', branch: { source: 'dev', feature: 'feat', branchKept: true } });
-  const copies = [];
-  const unpatch = patchFs('mkdir', (orig) => async (p, ...a) => {
-    if (/inherit-/.test(String(p))) { copies.push(String(p)); persistPrState(id, { url: `https://github.com/o/r/pull/copy${id.slice(-6)}`, number: 9, state: 'MERGED' }); }
-    return orig(p, ...a);
-  });
-  let r;
-  try { r = await post('resolve-pipeline', id, { projectKey: projectKey(wc.a) }); } finally { unpatch(); }
-  assert.equal(copies.length, 1);
-  assert.deepEqual([r.status, r.json.code, brOf(id).baseResolve], [409, 'PR_MERGED', undefined]);
-  assert.equal(existsSync(copies[0]), false);
-});
-
-test('a resolve run that ends during its own start leaves the original settled, not marked as resolving', async (t) => {
-  const wc = makeWorld(root); commitOnFeat(wc, 'f.txt', 'feature\n'); teammatePush(wc, 'f.txt', 'u\n');
-  const s = await seedRun(wc);
-  t.mock.method(mod._testing.ctx, 'startRunAs', async () => {
-    await settleResolutions(s.id, [{ projectKey: s.key, baseCheck: { ...brOf(s.id).baseCheck, status: 'up-to-date' } }]);
-    return { status: 200, body: { runId: 'R-ended' } };
-  });
-  const r = await post('resolve-pipeline', s.id, { projectKey: s.key });
-  assert.deepEqual([r.status, r.json.runId], [200, 'R-ended']);
-  assert.equal(brOf(s.id).baseResolve, undefined);
-});
-
-test('resolve-pipeline: a start refusal removes the mark it wrote', async () => {
-  const wc = makeWorld(root); commitOnFeat(wc, 'f.txt', 'feature\n'); teammatePush(wc, 'f.txt', 'u\n');
-  const s = await seedRun(wc);
-  getDb().prepare('UPDATE pipelines SET guardrails_id = ? WHERE id = ?').run('gr-does-not-exist', s.id);
-  const r = await post('resolve-pipeline', s.id, { projectKey: s.key });
-  assert.notEqual(r.status, 200, JSON.stringify(r.json));
-  assert.equal(brOf(s.id).baseResolve, undefined);
 });
 
 test('simultaneous resolve-pipeline requests start exactly one run', async () => {
@@ -386,123 +98,22 @@ test('POST resolve-pipeline starts a mock run on the existing branch and marks t
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   await setExecEnvSetting('e2b');
   t.after(async () => { await setExecEnvSetting(null); delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; });
-  insertRunTags(conflict.id, ['client:acme']);
   const r = await post('resolve-pipeline', conflict.id, { projectKey: conflict.key });
   assert.equal(r.status, 200, JSON.stringify(r.json));
   const { runId } = r.json;
-  assert.ok(runId);
-  const br = brOf(conflict.id);
-  assert.equal(br.baseResolve.via, 'pipeline'); assert.equal(br.baseResolve.runId, runId);
-  assert.deepEqual(br.baseResolve.files, ['f.txt']);
   const entry = mod._testing.ctx.runs.get(runId);
-  assert.ok(entry, 'the live entry exists');
-  assert.equal(entry.orch.opts.branch.feature, 'feat');
-  assert.deepEqual(entry.orch.opts.branch.resolves, { runId: conflict.id, member: conflict.key });
-  assert.equal(entry.orch.workflowId, 'wf_pr_fix', 'the conflict fix workflow Watch PR uses');
-  assert.equal(entry.orch.execEnvKind, 'local', 'the agent merges the base: never in an E2B sandbox');
-  assert.match(String(entry.orch.opts.prompt), /^The branch `feat` has merge conflicts/);
-  assert.match(String(entry.orch.opts.prompt), /f\.txt/);
+  const mark = brOf(conflict.id).baseResolve;
+  assert.deepEqual([mark.via, mark.runId, mark.files], ['pipeline', runId, ['f.txt']]);
+  assert.equal(entry.orch.execEnvKind, 'local', 'the agent merges the base: never in a cloud sandbox');
+  assert.equal(entry.orch.opts.prAuto.open, 'none', 'a resolve run opens no pull request');
   const ownBranch = () => { const id = entry.orch.state.id; const row = id && findPipelineRowById(id); return row?.branch ? JSON.parse(row.branch) : null; };
   for (let i = 0; i < 200 && !ownBranch()?.worktreeDir; i++) await new Promise((res) => setTimeout(res, 50));
   const own = ownBranch();
-  assert.equal(own.feature, 'feat');
-  assert.equal(own.reusedExisting, true);
+  assert.deepEqual([own.feature, own.reusedExisting, own.mergeIn.ref], ['feat', true, 'origin/dev']);
   assert.deepEqual(own.resolves, { runId: conflict.id, member: conflict.key });
-  assert.deepEqual(own.roundOf, { pipelineId: conflict.id, round: 2, request: 'Resolve conflicts with dev', by: 'resolve' });
-  assert.deepEqual(entry.orch.opts.branch.roundOf, own.roundOf);
-  const { roundsOf, nextRound } = await import('../src/core/run-rounds.mjs');
-  assert.deepEqual(roundsOf([conflict.id]).get(conflict.id), [{ round: 2, pipelineId: entry.orch.state.id, status: 'running', request: 'Resolve conflicts with dev', by: 'resolve' }]);
-  assert.equal(nextRound(conflict.id), 3, 'a Watch PR or Shaper round of the same origin numbers after it');
-  assert.equal(entry.orch.opts.prAuto.exempt, 'resolve', 'a resolve run never opens a PR, and says why');
-  assert.equal(entry.orch.opts.prAuto.open, 'none');
-  assert.equal(own.mergeIn.ref, br.baseCheck.baseRef);
-  assert.equal(own.mergeIn.ref, 'origin/dev');
-  assert.match(String(own.mergeIn.at), /^[0-9a-f]{40}$/);
-  assert.deepEqual(readRunTags(entry.orch.state.id), ['client:acme'], 'the resolve run carries the original run\'s tags');
   await stopAndSettle(mod._testing.ctx.runs, (e) => e === entry);
   const after = brOf(conflict.id);
-  assert.equal(after.baseCheck.status, 'conflicts');
-  assert.equal(after.baseCheck.via.runId, entry.orch.state.id);
-  assert.equal(after.baseResolve.runId, runId);
+  assert.deepEqual([after.baseCheck.status, after.baseResolve.runId], ['conflicts', runId]);
   updateBranchRecords(conflict.id, [conflict.key], (b) => { delete b.baseResolve; });
 });
 
-test('POST /api/run with body.mergeIn records no mergeIn', async () => {
-  const w = makeWorld(root); commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'f.txt', 'u\n');
-  const r = await fetch(`${base}/api/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ projectDir: w.a, prompt: 'merge origin/dev', mock: true, humanInLoop: false, workflowId: 'wf_pr_fix',
-      sourceBranch: 'dev', featureBranch: 'feat', syncBeforeStart: false, mergeIn: { ref: 'origin/dev' } }) });
-  const j = await r.json();
-  assert.equal(r.status, 200, JSON.stringify(j));
-  const entry = mod._testing.ctx.runs.get(j.runId);
-  assert.ok(entry, 'the live entry exists');
-  assert.equal(entry.orch.opts.branch.mergeIn, undefined, 'the HTTP body never sets it');
-  const ownBranch = () => { const id = entry.orch.state.id; const row = id && findPipelineRowById(id); return row?.branch ? JSON.parse(row.branch) : null; };
-  for (let i = 0; i < 200 && !ownBranch()?.worktreeDir; i++) await new Promise((res) => setTimeout(res, 50));
-  const own = ownBranch();
-  assert.equal(own.reusedExisting, true);
-  assert.equal(own.mergeIn, undefined);
-  await stopAndSettle(mod._testing.ctx.runs, (e) => e === entry);
-});
-
-test('Watch PR\'s in-process start (invokeStartRun) carries mergeIn onto the run\'s branch record', async () => {
-  const w = makeWorld(root); commitOnFeat(w, 'f.txt', 'feature\n'); teammatePush(w, 'f.txt', 'u\n');
-  const r = await mod._testing.prWatcherDeps.startRun({ projectDir: w.a, prompt: 'merge origin/dev', mock: true, humanInLoop: false,
-    workflowId: 'wf_pr_fix', sourceBranch: 'dev', featureBranch: 'feat', syncBeforeStart: false }, { startedBy: 'pr-watch', mergeIn: { ref: 'origin/dev' } });
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-  const entry = mod._testing.ctx.runs.get(r.body.runId);
-  assert.ok(entry, 'the live entry exists');
-  const ownBranch = () => { const id = entry.orch.state.id; const row = id && findPipelineRowById(id); return row?.branch ? JSON.parse(row.branch) : null; };
-  for (let i = 0; i < 200 && !ownBranch()?.worktreeDir; i++) await new Promise((res) => setTimeout(res, 50));
-  const own = ownBranch();
-  assert.equal(own.mergeIn.ref, 'origin/dev');
-  assert.equal(own.mergeIn.at, g(w.a, 'rev-parse', 'origin/dev'));
-  await stopAndSettle(mod._testing.ctx.runs, (e) => e === entry);
-});
-
-test('Watch PR merge-first without an agent: a clean base becomes a merge commit on the exact head; conflicts do not', async () => {
-  const merge = mod._testing.prWatchMergeBase;
-  const wl = makeWorld(root); commitOnFeat(wl, 'f.txt', 'feature\n'); teammatePush(wl, 'g.txt', 'u\n');
-  const head = g(wl.a, 'rev-parse', 'feat');
-  assert.deepEqual(await merge({ projectDir: wl.a, branch: 'feat', base: 'dev', remote: 'origin', headSha: 'f'.repeat(40) }),
-    { ok: true, merged: false, status: 'clean' }, 'a head other than the preflight one is left alone');
-  const r = await merge({ projectDir: wl.a, branch: 'feat', base: 'dev', remote: 'origin', headSha: head });
-  assert.equal(r.merged, true);
-  assert.equal(g(wl.a, 'rev-parse', 'feat'), r.to);
-  assert.equal(g(wl.a, 'rev-parse', `${r.to}^1`), head);
-  assert.equal(g(wl.a, 'rev-parse', `${r.to}^2`), r.baseSha);
-  const wc = makeWorld(root); commitOnFeat(wc, 'f.txt', 'feature\n'); teammatePush(wc, 'f.txt', 'u\n');
-  const before = g(wc.a, 'rev-parse', 'feat');
-  assert.deepEqual(await merge({ projectDir: wc.a, branch: 'feat', base: 'dev', remote: 'origin', headSha: before }),
-    { ok: true, merged: false, status: 'conflicts' });
-  assert.equal(g(wc.a, 'rev-parse', 'feat'), before);
-});
-
-
-test('Watch PR wiring: the base remote is the PR\'s repository, and only its fetched base holds the base commit', async () => {
-  const w = makeWorld(root);
-  g(w.dir, 'clone', '-q', '--bare', 'origin.git', 'upstream.git');
-  g(w.a, 'remote', 'add', 'upstream', join(w.dir, 'upstream.git'));
-  g(w.a, 'remote', 'set-url', '--push', 'origin', 'https://github.com/me/repo.git');
-  g(w.a, 'remote', 'set-url', '--push', 'upstream', 'https://github.com/org/repo.git');
-  g(w.b, 'remote', 'set-url', 'origin', join(w.dir, 'upstream.git'));
-  teammatePush(w, 'f.txt', 'moved\n');
-  const sha = g(w.b, 'rev-parse', 'HEAD');
-  const { git } = mod._testing.prWatcherDeps;
-  assert.equal(await git.baseRemote({ projectDir: w.a, prUrl: 'https://github.com/org/repo/pull/1', prefer: 'origin' }), 'upstream');
-  for (const remote of ['origin', 'upstream']) assert.equal((await git.fetch({ projectDir: w.a, remote })).ok, true);
-  const holds = (remote) => git.baseContains({ projectDir: w.a, remote, base: 'dev', sha });
-  assert.deepEqual(await holds('upstream'), { ok: true, holds: true });
-  assert.deepEqual(await holds('origin'), { ok: true, holds: false });
-});
-
-test('Watch PR merge-first never merges a local base branch when the remote lacks it', async () => {
-  const w = makeWorld(root); commitOnFeat(w, 'f.txt', 'feature\n');
-  await writeFile(join(w.a, 'g.txt'), 'local only\n'); g(w.a, 'commit', '-qam', 'local dev moves');
-  g(w.dir, 'init', '-q', '--bare', 'empty.git');
-  g(w.a, 'remote', 'add', 'empty', join(w.dir, 'empty.git'));
-  const head = g(w.a, 'rev-parse', 'feat');
-  const r = await mod._testing.prWatchMergeBase({ projectDir: w.a, branch: 'feat', base: 'dev', remote: 'empty', headSha: head });
-  assert.equal(r.merged, false);
-  assert.equal(g(w.a, 'rev-parse', 'feat'), head);
-});

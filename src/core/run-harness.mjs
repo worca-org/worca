@@ -3284,9 +3284,9 @@ export class RunHarness extends EventEmitter {
   }
 
   async _addableExcludes(ex, gitOpts) {
-    const paths = ex.map((s) => s.replace(/^:\(exclude\)/, ''));
-    const keep = new Set(await withoutIgnored(paths, (args) => this._git(args, gitOpts)));
-    return ex.filter((_, i) => keep.has(paths[i]));
+    const pathOf = (s) => (s.startsWith(':(exclude)') ? s.slice(10) : null);
+    const keep = new Set(await withoutIgnored(ex.map(pathOf).filter(Boolean), (args) => this._git(args, gitOpts)));
+    return ex.filter((s) => pathOf(s) === null || keep.has(pathOf(s)));
   }
 
   async _gitIndexWrite(args, opts) {

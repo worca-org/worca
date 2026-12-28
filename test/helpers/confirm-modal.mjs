@@ -22,33 +22,3 @@ export async function confirmDialog(window, values = {}) {
   await tick();
   return message;
 }
-
-export async function cancelDialog(window) {
-  const doc = window.document;
-  await tick();
-  doc.getElementById('confirm-cancel').click();
-  await tick();
-}
-
-export function dialogChoices(window) {
-  return [...window.document.querySelectorAll('#confirm-fields .confirm-choices input[type="radio"]')].map((i) => ({
-    value: i.value, checked: i.checked, disabled: i.disabled, title: i.closest('label').querySelector('b').textContent,
-  }));
-}
-
-export async function confirmChoice(window, value, values = {}) {
-  await tick();
-  const input = window.document.querySelector(`#confirm-fields .confirm-choices input[type="radio"][value="${value}"]`);
-  assert.ok(input, `the dialog has no choice "${value}"`);
-  input.checked = true;
-  return confirmDialog(window, values);
-}
-
-export function dialogText(window) {
-  const doc = window.document;
-  return {
-    title: doc.getElementById('confirm-title').textContent,
-    message: doc.getElementById('confirm-message').textContent,
-    confirmLabel: doc.getElementById('confirm-ok').textContent,
-  };
-}

@@ -2,11 +2,9 @@ import { join } from 'node:path';
 import { createScheduler } from '../../src/core/graph/dataflow.mjs';
 import {
   runExecution, allocateOutputs, allocateVerdict, expandsOutputPort,
-  readDecomposition, publishable, workflowStepsOf,
+  readDecomposition, publishable,
 } from '../../src/core/graph/executor.mjs';
 import { scriptNodeCtx } from '../../src/shared/graph/script-meta.mjs';
-import { realRegistryIndex, realPortsFn } from './graph-ports.mjs';
-import { tmpDir } from './tmp.mjs';
 
 export async function runGraphOffline({
   template, portsFn, registry = {}, scripts = {}, projectDir, pipelineDir,
@@ -20,7 +18,6 @@ export async function runGraphOffline({
   for (const n of template.nodes || []) {
     if (n.kind === 'agent' || n.kind === 'script') keyCount.set(n.key, (keyCount.get(n.key) || 0) + 1);
   }
-  const workflowSteps = workflowStepsOf({ template, nodes: Object.fromEntries((template.nodes || []).map((n) => [n.id, { meta: (n.kind === 'script' ? scripts[n.key] : registry[n.key]) || {} }])) });
 
   const execute = async (args) => {
     const node = args.node;
@@ -58,7 +55,7 @@ export async function runGraphOffline({
       },
       nodeId: node.id, executionId: args.executionId, ordinal: args.ordinal, cycle: args.ordinal,
       bindings: args.bindings, trigger: args.trigger, signal: args.signal, slice: args.slice ?? null,
-      template, portsFn, ports, meta, outputs, verdict, workflowSteps,
+      template, portsFn, ports, meta, outputs, verdict,
       expandsPort: expandsOutputPort(template, portsFn, node.id),
       runCtx, taskArtifact: { text: taskText },
       projectDir, pipelineDir, taskPrompt: 'BUILD IT', toolInstruction: 'TOOLS',
@@ -85,33 +82,5 @@ export async function runGraphOffline({
     events,
     calls,
     execSeq: events.filter((e) => e.name === 'exec' && e.status === 'start').map((e) => `${e.nodeId} c${e.ordinal}`),
-  };
-}
-
-export function agentCtx(key, over = {}) {
-  const meta = realRegistryIndex()[key] || {};
-  const node = { id: `n_${key}`, kind: 'agent', key, config: {} };
-  const template = { nodes: [node], wires: [] };
-  const portsFn = realPortsFn();
-  const ports = portsFn(node) || {};
-  const pipelineDir = tmpDir('graph-ctx-p-');
-  const projectDir = tmpDir('graph-ctx-d-');
-  const runCtx = { pipelineDir, projectDir, baseName: 'feature', datePrefix: '01-01-26', workspaceKey: null, duplicateKey: false, slice: null, planVersion: () => 1 };
-  const executionId = `x:${node.id}:1`;
-  return {
-    node: { ...node, fanOut: !!meta.fanOut, agentPrompt: `You are ${meta.displayName || key}.`, tools: [], promptHints: meta.promptHints },
-    nodeId: node.id, executionId, ordinal: 1, cycle: 1, bindings: {}, trigger: { wireIds: [], freshPorts: [] },
-    signal: new AbortController().signal, slice: null,
-    template, portsFn, ports, meta,
-    outputs: allocateOutputs({ node, ports, executionId, ordinal: 1, runCtx }),
-    verdict: allocateVerdict({ node, ports, ordinal: 1, runCtx }),
-    expandsPort: expandsOutputPort(template, portsFn, node.id),
-    runCtx, taskArtifact: { text: '# Task\n\nBUILD IT\n' },
-    projectDir, pipelineDir, taskPrompt: 'BUILD IT', toolInstruction: 'TOOLS',
-    extras: [], workspace: null, agentPrompts: {}, checkpointRef: 'abc1234',
-    claudeOpts: { mock: true },
-    ask: async () => ({ answers: [] }),
-    onEvent: () => {},
-    ...over,
   };
 }

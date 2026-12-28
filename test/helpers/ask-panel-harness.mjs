@@ -87,15 +87,6 @@ export async function openChat(ctx, id) {
   ctx.flush();
 }
 
-export async function deleteFromList(ctx, id) {
-  const row = () => ctx.doc.querySelector(`[data-chat-history] .runs-item[data-row-key="chat:${id}"]`);
-  if (!row()) ctx.doc.querySelector('[data-chat-history] [data-section="older"] .runs-sec-head')?.click();
-  row().querySelector('.runs-more').click();
-  [...ctx.doc.querySelectorAll('.wfv-menu [role="menuitem"]')].find((b) => b.querySelector('.wfv-menu-l')?.textContent === 'Delete…').click();
-  await ctx.tick();
-  await ctx.tick();
-}
-
 export function key(window, target, key, init = {}) {
   const e = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
   (target || window.document).dispatchEvent(e);
@@ -111,10 +102,4 @@ export function pointerdown(window, target) {
 export function pointer(window, type, init = {}) {
   const buttons = type === 'pointerup' || type === 'pointercancel' ? 0 : 1;
   return new window.PointerEvent(type, { pointerId: 1, button: 0, buttons, bubbles: true, cancelable: true, ...init });
-}
-
-export function userScroll(ctx, t, top) {
-  t.dispatchEvent(new ctx.window.Event('wheel', { bubbles: true }));
-  t.scrollTop = top;
-  t.dispatchEvent(new ctx.window.Event('scroll'));
 }

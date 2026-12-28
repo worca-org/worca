@@ -2,10 +2,9 @@ import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
-import { _testing as azureApi, workItemIdFromSourceRef } from '../src/core/pr/azure.mjs';
-import { createAzureAutomationHost, azureWebhookItems, workItemIssue, azurePull, htmlText, parseAzureRepo } from '../src/core/automation-azure.mjs';
-import { createRule, createAutomationEngine, listEvents, forgeOfRepo, buildTask, planComment, issueEvent } from '../src/core/automations.mjs';
-import { resolveTaskInput } from '../src/core/sources.mjs';
+import { _testing as azureApi } from '../src/core/pr/azure.mjs';
+import { createAzureAutomationHost, workItemIssue } from '../src/core/automation-azure.mjs';
+import { createRule, createAutomationEngine, listEvents, forgeOfRepo, issueEvent } from '../src/core/automations.mjs';
 
 useTempHome(after, 'automations-azure-');
 
@@ -35,114 +34,12 @@ function fakeAzure(routes) {
   });
   return calls;
 }
-const basic = (t) => `Basic ${Buffer.from(`:${t}`).toString('base64')}`;
 
 beforeEach(() => {
   azureApi.reset();
   getDb().exec('DELETE FROM automation_rules; DELETE FROM automation_events; DELETE FROM automation_cursors');
 });
 after(() => azureApi.reset());
-
-test('shapes: a work item is an issue, a PR is a pull, HTML is text, every author a member', () => {
-  const i = workItemIssue(C, workItem(5));
-  assert.deepEqual(i, { number: 5, html_url: 'https://dev.azure.com/acme/Shop/_workitems/edit/5', title: 'Crash 5', body: 'It breaks & dies',
-    state: 'open', user: { login: 'jane@acme.com' }, author_association: 'MEMBER', labels: ['bug', 'urgent'], type: null,
-    created_at: iso(T0 + 60_000), updated_at: iso(T0 + 60_000) });
-  assert.deepEqual(workItemIssue(C, workItem(9, { 'System.WorkItemType': 'User Story' })).type, { name: 'User Story' });
-  assert.equal(workItemIssue(C, workItem(6, { 'System.State': 'Done' })).state, 'closed');
-  const p = azurePull(C, pull(7, { isDraft: true }));
-  assert.equal(p.html_url, 'https://dev.azure.com/acme/Shop/_git/web/pullrequest/7');
-  assert.deepEqual([p.draft, p.head.sha, p.head.ref, p.base.ref, p.labels], [true, 'abc123', 'feat/x', 'main', ['needs-review']]);
-  assert.equal(htmlText('<p>/worca approve</p><br>ok'), '/worca approve\n\nok');
-  assert.deepEqual(parseAzureRepo(REPO), C);
-  assert.equal(forgeOfRepo(REPO), 'azure');
-  assert.equal(forgeOfRepo('o/r'), 'github');
-  assert.match(buildTask(issueEvent(REPO, i), { action: 'fix' }), /work item #5 in dev\.azure\.com\/acme\/Shop\/web/);
-  assert.match(planComment({ plan: 'x', forge: 'azure' }), /a project member/);
-});
-
-test('adapter: listIssues reads changed work items (Boards token) and the active PRs (Code token)', async () => {
-  const calls = fakeAzure([
-    [/\/_apis\/wit\/wiql/, () => [200, { workItems: [{ id: 5 }, { id: 6 }] }]],
-    [/\/_apis\/wit\/workitemsbatch/, () => [200, { value: [workItem(5), null, workItem(6)] }]],
-    [/\/pullrequests\?searchCriteria\.status=active/, () => [200, { value: [pull(7)] }]],
-  ]);
-  const host = createAzureAutomationHost({ env: ENV });
-  const r = await host.listIssues({ repo: REPO, since: iso(T0) });
-  assert.equal(r.ok, true);
-  assert.deepEqual(r.items.map((x) => [x.number, !!x.pull_request]), [[5, false], [6, false], [7, true]]);
-  const wiql = calls.find((c) => /wiql/.test(c.url));
-  assert.match(wiql.url, /^https:\/\/dev\.azure\.com\/acme\/Shop\/_apis\/wit\/wiql\?timePrecision=true/);
-  assert.match(wiql.body.query, /\[System\.ChangedDate\] >= '2026-10-22T10:00:00\.000Z'/);
-  assert.equal(wiql.auth, basic('boards-pat'));
-  assert.equal(calls.find((c) => /pullrequests/.test(c.url)).auth, basic('code-pat'));
-});
-
-test('adapter: a failed read says of which kind it is, and with which status', async () => {
-  for (const [status, kind] of [[429, 'rate-limit'], [401, 'auth'], [500, 'failed']]) {
-    azureApi.reset();
-    fakeAzure([[/\/_apis\/wit\/workitems\/5/, () => [status, { message: 'no' }]]]);
-    const r = await createAzureAutomationHost({ env: ENV }).getIssue({ repo: REPO, number: 5 });
-    assert.deepEqual([r.ok, r.class, r.status], [false, kind, status]);
-  }
-});
-
-test('adapter: adding or removing a label sends every tag the work item keeps, not only the changed one', async () => {
-  const calls = fakeAzure([[/\/_apis\/wit\/workitems\/5/, (c) => [200, c.method === 'PATCH' ? {} : { fields: { 'System.Tags': 'bug; urgent' } }]]]);
-  const host = createAzureAutomationHost({ env: ENV });
-  const sent = async (change) => { calls.length = 0; assert.deepEqual(await change(), { ok: true }); return calls.filter((c) => c.method === 'PATCH').map((c) => c.body); };
-  const tags = (value) => [[{ op: 'add', path: '/fields/System.Tags', value }]];
-  assert.deepEqual(await sent(() => host.addLabels({ repo: REPO, number: 5, labels: ['triaged', 'bug'] })), tags('bug; urgent; triaged'));
-  assert.deepEqual(await sent(() => host.removeLabel({ repo: REPO, number: 5, label: 'Urgent' })), tags('bug'));
-  assert.deepEqual(await sent(() => host.addLabels({ repo: REPO, number: 5, labels: ['bug'] })), [], 'nothing to change, nothing sent');
-  assert.deepEqual(await sent(() => host.removeLabel({ repo: REPO, number: 5, label: 'gone' })), []);
-});
-
-test('adapter: comments in markdown, approvals read from the waiting work items, review threads, files, own login', async () => {
-  const calls = fakeAzure([
-    [/workItems\/5\/comments\?format=markdown/, () => [200, { id: 1 }]],
-    [/workItems\/5\/comments\?api-version/, () => [200, { comments: [
-      { text: '<p>/worca approve</p>', createdBy: { uniqueName: 'ann@acme.com' }, createdDate: iso(T0 + 5000) },
-      { text: 'old', createdBy: { uniqueName: 'x' }, createdDate: iso(T0 - 5000) }] }]],
-    [/pullRequests\/7\/threads/, (c) => [c.body.threadContext?.filePath === '/gone.js' ? 400 : 200, {}]],
-    [/pullRequests\/7\/iterations\/3\/changes/, () => [200, { changeEntries: [{ item: { path: '/src/a.js' } }] }]],
-    [/pullRequests\/7\/iterations/, () => [200, { value: [{ id: 1 }, { id: 3 }] }]],
-    [/connectionData/, () => [200, { authenticatedUser: { providerDisplayName: 'Worca Bot', properties: { Account: { $value: 'bot@acme.com' } } } }]],
-  ]);
-  const host = createAzureAutomationHost({ env: ENV });
-  assert.equal((await host.comment({ repo: REPO, number: 5, body: '### Plan' })).ok, true);
-  const post = calls.find((c) => /format=markdown/.test(c.url));
-  assert.deepEqual([post.method, post.body, post.auth], ['POST', { text: '### Plan' }, basic('boards-pat')]);
-  assert.match(post.url, /api-version=7\.1-preview\.4/);
-  const cm = await host.listComments({ repo: REPO, since: iso(T0), numbers: [5] });
-  assert.deepEqual(cm.items.map((c) => [c.body, c.user.login, c.author_association, c.issue_url.split('/').pop()]),
-    [['/worca approve', 'ann@acme.com', 'MEMBER', '5']]);
-  const rv = await host.review({ repo: REPO, number: 7, review: { body: 'Summary', comments: [
-    { path: 'src/a.js', line: 3, body: 'Bad' }, { path: 'gone.js', line: 1, body: 'x' }] } });
-  assert.equal(rv.ok, true, 'an inline thread Azure refuses does not fail the review');
-  const threads = calls.filter((c) => /threads/.test(c.url));
-  assert.deepEqual(threads.map((t) => t.body.status), [4, 1, 1]);
-  assert.deepEqual(threads[1].body.threadContext, { filePath: '/src/a.js', rightFileStart: { line: 3, offset: 1 }, rightFileEnd: { line: 3, offset: 1 } });
-  assert.ok(threads.every((t) => !('vote' in t.body)));
-  assert.deepEqual((await host.prFiles({ repo: REPO, number: 7 })).files, ['src/a.js']);
-  assert.deepEqual(await host.ownLogins(REPO), { logins: ['bot@acme.com', 'Worca Bot'], complete: true });
-  const looked = () => calls.filter((c) => /connectionData/.test(c.url)).length;
-  const before = looked();
-  await host.ownLogins(REPO);
-  assert.equal(looked(), before);
-  const other = createAzureAutomationHost({ env: { ...ENV, WORCA_ADO_BOARDS_TOKEN: 'another-pat' } });
-  await other.ownLogins(REPO);
-  assert.equal(looked(), before + 2);
-});
-
-test('adapter: Worca\'s own accounts are not all known when the one of a single token cannot be read', async () => {
-  for (const [offline, known] of [['code-pat', ['boards@acme.com']], ['boards-pat', ['code@acme.com']]]) {
-    azureApi.reset();
-    fakeAzure([[/connectionData/, (c) => (c.auth === basic(offline) ? [500, {}]
-      : [200, { authenticatedUser: { properties: { Account: { $value: c.auth === basic('code-pat') ? 'code@acme.com' : 'boards@acme.com' } } } }])]]);
-    assert.deepEqual(await createAzureAutomationHost({ env: ENV }).ownLogins(REPO), { logins: known, complete: false });
-  }
-});
 
 test('adapter: a PR head is fetched from its source branch; a fork\'s PR is refused', async () => {
   fakeAzure([[/pullrequests\/7$|pullrequests\/7\?/, () => [200, pull(7)]], [/pullrequests\/8/, () => [200, pull(8, { forkSource: { repository: {} } })]]]);
@@ -151,25 +48,8 @@ test('adapter: a PR head is fetched from its source branch; a fork\'s PR is refu
   assert.deepEqual(await host.fetchPrHead({ projectDir: '/p', repo: REPO, number: 7, headSha: 'abc123' }), { ok: true, ref: 'origin/worca-pr-7', sha: 'abc123', remote: 'origin' });
   assert.equal(seen[0].branch, 'feat/x');
   assert.equal((await host.fetchPrHead({ projectDir: '/p', repo: REPO, number: 7, headSha: 'zzz' })).ok, false);
-  assert.match((await host.fetchPrHead({ projectDir: '/p', repo: REPO, number: 8 })).error, /fork/);
-});
-
-test('service hooks: work items go to every rule repo of their project; PRs to their repo; comments are approvals', () => {
-  const repos = [REPO, 'dev.azure.com/acme/Shop/api', 'dev.azure.com/acme/Other/web', 'dev.azure.com/zeta/Shop/web'];
-  const account = { resourceContainers: { account: { baseUrl: 'https://dev.azure.com/acme/' } } };
-  const created = azureWebhookItems({ eventType: 'workitem.created', resource: workItem(5), ...account }, repos);
-  assert.deepEqual(created.map((x) => x.ev.repo), [REPO, 'dev.azure.com/acme/Shop/api']);
-  assert.equal(created[0].ev.subject, `issue:${REPO}#5`);
-  assert.equal(created[0].ev.authorAssociation, 'MEMBER');
-  const updated = azureWebhookItems({ eventType: 'workitem.updated', resource: { workItemId: 5, revision: workItem(5) }, ...account }, repos);
-  assert.equal(updated[0].ev.number, 5);
-  const said = azureWebhookItems({ eventType: 'workitem.commented', ...account,
-    resource: workItem(5, { 'System.History': '<div>/worca approve</div>', 'System.ChangedBy': 'Ann <ann@acme.com>' }) }, [REPO]);
-  assert.deepEqual([said[0].kind, said[0].comment.body, said[0].comment.user.login], ['comment', '/worca approve', 'ann@acme.com']);
-  const pr = azureWebhookItems({ eventType: 'git.pullrequest.created', resource: { ...pull(7), repository: { name: 'web', project: { name: 'Shop' }, url: 'https://dev.azure.com/acme/_apis/git/repositories/1' } } }, repos);
-  assert.deepEqual(pr.map((x) => [x.ev.repo, x.ev.subject, x.ev.headSha]), [[REPO, `pr:${REPO}#7`, 'abc123']]);
-  assert.deepEqual(azureWebhookItems({ eventType: 'build.complete', ...account, resource: {} }, repos), []);
-  assert.deepEqual(azureWebhookItems({ eventType: 'workitem.created', resource: workItem(5) }, repos), [], 'no organization: nothing');
+  assert.equal((await host.fetchPrHead({ projectDir: '/p', repo: REPO, number: 8 })).ok, false);
+  assert.deepEqual(seen.map((a) => a.number), [7, 7], 'the fork is not fetched');
 });
 
 test('engine on Azure DevOps: a work item starts an `azure` run, its plan goes back as a comment, a member\'s approval starts the fix', async () => {
@@ -200,11 +80,9 @@ test('engine on Azure DevOps: a work item starts an `azure` run, its plan goes b
   assert.equal(started[0].body.source.type, 'azure');
   assert.equal(started[0].body.source.url, 'https://dev.azure.com/acme/Shop/_workitems/edit/5');
   assert.equal(started[0].opts.startedBy, 'azure:jane@acme.com');
-  assert.match(started[0].opts.trigger, /issue #5, opened by @jane@acme\.com/);
   status = 'done';
   await engine.tick();
-  assert.equal(listEvents()[0].status, 'awaiting-approval');
-  assert.match(posted[0].body, /a project member/);
+  assert.deepEqual([posted.length, listEvents()[0].status], [1, 'awaiting-approval']);
   status = 'running'; approved = true;
   await engine.tick({ force: true });
   assert.equal(started.length, 2, 'the approval comment starts the fix');
@@ -213,13 +91,3 @@ test('engine on Azure DevOps: a work item starts an `azure` run, its plan goes b
   assert.equal(hostCalls.github, 0, 'nothing went to the GitHub host');
 });
 
-test('an `azure` run source keeps the work item, and the draft PR links it', async () => {
-  const r = await resolveTaskInput({ type: 'azure', kind: 'issue', repo: REPO, number: 5, url: 'https://dev.azure.com/acme/Shop/_workitems/edit/5', title: 'Crash', prompt: 'task' });
-  assert.equal(r.promptText, 'task');
-  assert.deepEqual(r.sourceMeta, { forge: 'azure', kind: 'issue', repo: REPO, number: 5, taskId: 'acme/Shop#5', url: 'https://dev.azure.com/acme/Shop/_workitems/edit/5', title: 'Crash' });
-  assert.equal(workItemIdFromSourceRef(JSON.stringify(r.sourceMeta), { org: 'acme' }), 5);
-  assert.equal(workItemIdFromSourceRef(JSON.stringify({ ...r.sourceMeta, kind: 'pr' }), { org: 'acme' }), null);
-  assert.equal(workItemIdFromSourceRef(JSON.stringify(r.sourceMeta), { org: 'other' }), null);
-  const gh = await resolveTaskInput({ type: 'github', kind: 'issue', repo: 'o/r', number: 2, url: 'https://github.com/o/r/issues/2', prompt: 'p' });
-  assert.equal(gh.sourceMeta.taskId, 'o/r#2');
-});

@@ -1681,7 +1681,7 @@ declares the roles, and the run starts one slice per role, in parallel, each see
 own role. Their findings are merged into one file for the refiner (#990).
 A node saved with the older `roleReview: true` still reads as a plan review of the perspectives
 picked per run, with findings to Refine. Every node and role pick is cleaned in one place,
-`src/shared/graph/role-slots.mjs`; `test/model-pick-cleaner-single.test.mjs` guards it.
+`src/shared/graph/role-slots.mjs`.
 
 ```json
 { "roleReview": { "roles": [{ "key": "correctness", "label": "Correctness" },
@@ -1707,8 +1707,9 @@ picked per run, with findings to Refine. Every node and role pick is cleaned in 
   (the merged findings, `…-code-role-findings-r1.md`, only when a role found a critical or
   major issue) and `pass` (when none did). Use `"sink": "implementer"` and wire `review` to the
   implementer's `fix`, as for a plain reviewer: a reviewer node opts in by config alone, with its
-  wires unchanged. Each fix cycle is the next round of the same pass, and a role that was clean
-  is skipped (its record is carried forward). The loop's cycle gate lists the roles' rows.
+  wires unchanged. Each fix cycle is
+  the next round of the same pass, and a role that was clean is skipped (its record is carried
+  forward). The loop's cycle gate lists the roles' rows.
   For example, with `correctness`, `security` and `fit` (Project fit):
 
   ```json

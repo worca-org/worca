@@ -196,7 +196,7 @@ What this means for the findings:
 
 ## Proof
 
-This section describes the first audit's change. The follow-up below changed more, see its own Proof.
+The fixtures and tests named here went with the test cut of December 2026. This section describes the first audit's change. The follow-up below changed more, see its own Proof.
 
 - The resolved-graph fixtures for `wf_default`, `wf_lean_build` and `wf_pr_fix` were regenerated with `UPDATE_RESOLVED_GRAPHS=1`. Only the two implementer directives changed.
 - `UPDATE_PROMPT_SNAPSHOTS=1 … test/graph-prompt-parity.test.mjs` produced no snapshot change. The task prompts carry neither the agent bodies nor the fix and task directives.

@@ -38,11 +38,6 @@ const OVERLAYS = 'body > .wfv-menu, #toasts > .toast, .card-alert';
 
 let claimed = false;
 
-export function restoreAfter(t, obj, key) {
-  const had = Object.getOwnPropertyDescriptor(obj, key);
-  t.after(() => { if (had) Object.defineProperty(obj, key, had); else delete obj[key]; });
-}
-
 export function useSharedApp(hooks, options = {}) {
   if (claimed) throw new Error('useSharedApp: one shared app per test file');
   claimed = true;

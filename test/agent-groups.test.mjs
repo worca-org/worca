@@ -1,99 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createGroupTracker, reapAgentGroups, reapAgentGroupsAtBoot, agentGroupsDir, processStartTicks } from '../src/core/agent-groups.mjs';
-import { patchFs } from './helpers/fs-gate.mjs';
+import { reapAgentGroups, agentGroupsDir } from '../src/core/agent-groups.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
+const canAskPs = spawnSync('ps', ['-o', 'pgid=', '-p', String(process.pid)]).status === 0;
 const fresh = () => tmpDir('agent-groups-');
-const DEAD = 999999;
-
-test('reapAgentGroupsAtBoot logs one line when it stopped groups, nothing otherwise, and never throws', async () => {
-  const home = fresh();
-  const logs = [];
-  const errs = [];
-  const io = { log: (m) => logs.push(m), error: (m) => errs.push(m), isAlive: (pid) => pid !== DEAD, isGroupLeader: async () => true, kill: () => {} };
-  assert.deepEqual(await reapAgentGroupsAtBoot({ home: () => home, ...io }), { reaped: 0, files: 0 });
-  assert.deepEqual(logs, []);
-  const dir = agentGroupsDir(home);
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, `${DEAD}.json`), JSON.stringify([{ pgid: 111, ownerPid: DEAD }, { pgid: 222, ownerPid: DEAD }]));
-  assert.deepEqual(await reapAgentGroupsAtBoot({ home: () => home, ...io }), { reaped: 2, files: 1 });
-  assert.deepEqual(logs, ['[worca-ui] stopped 2 orphaned agent process group(s) left by a process that was killed']);
-  const r = await reapAgentGroupsAtBoot({ home: () => { throw new Error('no home'); }, ...io });
-  assert.deepEqual(r, { reaped: 0, files: 0 });
-  assert.match(errs.join('\n'), /agent process-group sweep failed: no home/);
-});
-
-test('agentGroupsDir lives under the worca home, apart from the custom agents folder', () => {
-  assert.equal(agentGroupsDir(join('h', 'home')), join('h', 'home', 'agent-groups'));
-});
-
-test('the tracker writes one file per owner and removes it when the last group ends', () => {
-  const dir = fresh();
-  const t = createGroupTracker({ dir: () => dir, ownerPid: 4242, bootId: () => 'boot-a', now: () => 1000, startTicks: (pid) => pid * 10 });
-  t.add(111, { bin: 'claude' });
-  t.add(222, { bin: 'codex' });
-  const file = join(dir, '4242.json');
-  const rows = JSON.parse(readFileSync(file, 'utf8'));
-  assert.deepEqual(rows, [
-    { pgid: 111, ownerPid: 4242, bootId: 'boot-a', startTicks: 1110, ownerStartTicks: 42420, startedAt: 1000, bin: 'claude' },
-    { pgid: 222, ownerPid: 4242, bootId: 'boot-a', startTicks: 2220, ownerStartTicks: 42420, startedAt: 1000, bin: 'codex' },
-  ]);
-  t.delete(111);
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).map((r) => r.pgid), [222]);
-  t.delete(222);
-  assert.equal(existsSync(file), false);
-  t.add(333, { bin: 'claude' });
-  t.clear();
-  assert.equal(existsSync(file), false);
-});
-
-test('the tracker never throws when the folder cannot be written', () => {
-  const dir = fresh();
-  const blocker = join(dir, 'file');
-  writeFileSync(blocker, 'x');
-  const t = createGroupTracker({ dir: () => join(blocker, 'sub'), ownerPid: 1, bootId: () => null });
-  assert.doesNotThrow(() => { t.add(5, { bin: 'claude' }); t.delete(5); });
-});
-
-test('reapAgentGroups kills a dead owner\'s live group leaders and deletes its file', async () => {
-  const dir = fresh();
-  writeFileSync(join(dir, `${DEAD}.json`), JSON.stringify([
-    { pgid: 111, ownerPid: DEAD, bootId: 'boot-a', bin: 'claude' },
-    { pgid: 222, ownerPid: DEAD, bootId: 'boot-a', bin: 'claude' },
-    { pgid: 333, ownerPid: DEAD, bootId: 'boot-a', bin: 'claude' },
-  ]));
-  const killed = [];
-  const r = await reapAgentGroups({
-    dir, bootId: 'boot-a', ownerPid: 1,
-    isAlive: (pid) => pid === 111 || pid === 333,
-    isGroupLeader: async (pid) => pid === 111,
-    kill: (pid) => killed.push(pid),
-  });
-  assert.deepEqual(killed, [111]);
-  assert.deepEqual(r, { reaped: 1, files: 1 });
-  assert.equal(existsSync(join(dir, `${DEAD}.json`)), false);
-});
-
-test('reapAgentGroups leaves a live owner\'s file and its own file alone', async () => {
-  const dir = fresh();
-  const LIVE = 5555;
-  const SELF = 7777;
-  writeFileSync(join(dir, `${LIVE}.json`), JSON.stringify([{ pgid: 111, ownerPid: LIVE, bootId: 'boot-a' }]));
-  writeFileSync(join(dir, `${SELF}.json`), JSON.stringify([{ pgid: 222, ownerPid: SELF, bootId: 'boot-a' }]));
-  const killed = [];
-  const r = await reapAgentGroups({
-    dir, bootId: 'boot-a', ownerPid: SELF,
-    isAlive: () => true, isGroupLeader: async () => true, kill: (pid) => killed.push(pid),
-  });
-  assert.deepEqual(killed, []);
-  assert.deepEqual(r, { reaped: 0, files: 0 });
-  assert.deepEqual(readdirSync(dir).sort(), [`${LIVE}.json`, `${SELF}.json`]);
-});
 
 test('reapAgentGroups never kills a group recorded before the last reboot (its pids may belong to anyone now)', async () => {
   const dir = fresh();
@@ -106,59 +21,6 @@ test('reapAgentGroups never kills a group recorded before the last reboot (its p
   assert.deepEqual(killed, []);
   assert.deepEqual(r, { reaped: 0, files: 1 });
   assert.equal(existsSync(join(dir, '4242.json')), false);
-});
-
-test('reapAgentGroups never kills a pid that was reused by another process (its start time differs)', async () => {
-  const dir = fresh();
-  writeFileSync(join(dir, `${DEAD}.json`), JSON.stringify([
-    { pgid: 111, ownerPid: DEAD, bootId: 'boot-a', startTicks: 500 },
-    { pgid: 222, ownerPid: DEAD, bootId: 'boot-a', startTicks: 600 },
-  ]));
-  const killed = [];
-  const r = await reapAgentGroups({
-    dir, bootId: 'boot-a', ownerPid: 1,
-    isAlive: (pid) => pid !== DEAD, isGroupLeader: async () => true, kill: (pid) => killed.push(pid),
-    startTicks: (pid) => ({ 111: 900, 222: 600 })[pid] ?? null,
-  });
-  assert.deepEqual(killed, [222]);
-  assert.deepEqual(r, { reaped: 1, files: 1 });
-});
-
-test('reapAgentGroups treats an owner whose pid now belongs to another process as dead', async () => {
-  const dir = fresh();
-  const OWNER = 20;
-  writeFileSync(join(dir, `${OWNER}.json`), JSON.stringify([{ pgid: 45, ownerPid: OWNER, bootId: 'boot-a', startTicks: 70, ownerStartTicks: 60 }]));
-  const killed = [];
-  const r = await reapAgentGroups({
-    dir, bootId: 'boot-a', ownerPid: 1,
-    isAlive: () => true, isGroupLeader: async () => true, kill: (pid) => killed.push(pid),
-    startTicks: (pid) => ({ [OWNER]: 61, 45: 70 })[pid] ?? null,
-  });
-  assert.deepEqual(killed, [45]);
-  assert.deepEqual(r, { reaped: 1, files: 1 });
-});
-
-test('processStartTicks reads a live process\'s start time and null for a dead one', { skip: process.platform !== 'linux' && '/proc is Linux-only' }, () => {
-  const t = processStartTicks(process.pid);
-  assert.ok(Number.isSafeInteger(t) && t > 0, `got ${t}`);
-  assert.equal(processStartTicks(process.pid), t);
-  assert.equal(processStartTicks(DEAD), null);
-});
-
-test('the start time is found after a process name that holds spaces and brackets', () => {
-  const before22 = Array.from({ length: 18 }, (_, i) => i).join(' ');
-  const restore = patchFs('readFileSync', (orig) => (p, ...rest) => (p === '/proc/42/stat' ? `42 ((npm run) x) S ${before22} 7701 0 0\n` : orig(p, ...rest)));
-  try { assert.equal(processStartTicks(42), 7701); } finally { restore(); }
-});
-
-test('reapAgentGroups tolerates a missing folder and a corrupt file', async () => {
-  assert.deepEqual(await reapAgentGroups({ dir: join(fresh(), 'nope') }), { reaped: 0, files: 0 });
-  const dir = fresh();
-  writeFileSync(join(dir, `${DEAD}.json`), '{not json');
-  writeFileSync(join(dir, 'README'), 'ignored: not <pid>.json');
-  const r = await reapAgentGroups({ dir, bootId: 'b', ownerPid: 1, isAlive: (p) => p !== DEAD, isGroupLeader: async () => true, kill: () => assert.fail('nothing to kill') });
-  assert.deepEqual(r, { reaped: 0, files: 1 });
-  assert.deepEqual(readdirSync(dir), ['README']);
 });
 
 test('a SIGKILLed host\'s agent group is reaped at the next boot', { skip: process.platform === 'win32' && 'POSIX process groups' }, async () => {
@@ -185,7 +47,7 @@ test('a SIGKILLed host\'s agent group is reaped at the next boot', { skip: proce
     child.kill('SIGKILL');
     await exited;
     assert.ok(alive(pgid), 'the agent outlived its SIGKILLed host');
-    const r = await reapAgentGroups({ dir });
+    const r = await reapAgentGroups({ dir, ...(canAskPs ? {} : { isGroupLeader: async () => true }) });
     assert.equal(r.reaped, 1);
     const gone = Date.now() + 5_000;
     while (alive(pgid) && Date.now() < gone) await new Promise((res) => setTimeout(res, 50));

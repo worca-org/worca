@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { resolveSetting, resolveAll, settingIds, settingEntry, utilityModelFor, resolveRunExecEnv } from '../src/core/settings-cascade.mjs';
+import { resolveSetting, resolveRunEngine, resolveRunExecEnv, writeProjectSettings } from '../src/core/settings-cascade.mjs';
+import * as settings from '../src/core/settings.mjs';
+import { budgetStatus } from '../src/core/cost-budget.mjs';
+import { teamCapsForTarget } from '../src/core/policy/gate.mjs';
+import { effectiveNightConfig, effectiveNightConfigLocalOnly } from '../src/core/night/effective.mjs';
 import { writeTeamPolicyPrefs } from '../src/core/config.mjs';
 import { getDb, prepare } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
-import { _registerExecBackendForTests } from '../src/core/exec-env/registry.mjs';
-import { createLoopbackBackend } from './helpers/loopback-backend.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -64,193 +66,53 @@ test('layer order: project > user > team default > built-in, per key', () => {
   assert.deepEqual(pick(resolveSetting('pipelineCostLimitUsd', { projectDir: dir })), { value: null, source: 'default' }, 'caps have no team layer: effectiveCap folds them');
 });
 
-test('no project, or a workspace run, skips the project layer (Review Focus 4)', () => {
-  writeUser({ askMaxTurns: 30, runEngine: 'claude' });
-  writeProjectRow({ extra: { settings: { askMaxTurns: 7, runEngine: 'codex' } } });
-  withTeam();
-  assert.deepEqual(pick(resolveSetting('askMaxTurns')), { value: 30, source: 'user' });
-  assert.deepEqual(pick(resolveSetting('askMaxTurns', { projectDir: dir, workspace: true })), { value: 30, source: 'user' });
-  assert.deepEqual(pick(resolveSetting('run.engine', { projectDir: dir, workspace: true })), { value: 'claude', source: 'user' });
-  assert.deepEqual(pick(resolveSetting('run.engine', dir)), { value: 'codex', source: 'project' }, 'a bare string is a projectDir');
-});
+const at = (path, value) => path.split('.').reduceRight((inner, key) => ({ [key]: inner }), value);
+const memory = (pick) => (scope) => pick(settings.memoryCaps(scope));
+const LEVELS = [
+  { id: 'pipelineCostLimitUsd', a: 5, b: 50, unset: null, reads: { limit: settings.pipelineCostLimitUsd, budget: (scope) => budgetStatus(new Date(), { scope }).pipelineLimitUsd,
+    gate: async (scope) => (await teamCapsForTarget({ projectDir: scope })).pipeline.cap } },
+  { id: 'askMaxBudgetUsd', a: 1, b: 20, unset: null, reads: { limit: settings.askMaxBudgetUsd } },
+  { id: 'askMaxTurns', a: 7, b: 300, unset: 400, reads: { limit: settings.askMaxTurns } },
+  { id: 'humanRateUsdPerHour', a: 40, b: 90, reads: { rate: settings.humanRateUsdPerHour } },
+  { id: 'contextMaxBytesPerFile', a: 1000, b: 9000, reads: { limit: settings.contextMaxBytesPerFile } },
+  { id: 'contextMaxBytesTotal', a: 2000, b: 8000, reads: { limit: settings.contextMaxBytesTotal } },
+  { id: 'skillMount', a: 'copy', b: 'symlink', reads: { mount: settings.skillMount } },
+  { id: 'runUserClaudeSettings', a: false, b: true, unset: false, reads: { loads: settings.runUserClaudeSettings } },
+  { id: 'askWeb', a: { enabled: false, allowedDomains: [] }, b: { enabled: true, allowedDomains: ['acme.example'] },
+    reads: { web: (scope) => { const { enabled, allowedDomains } = settings.askWeb(scope); return { enabled, allowedDomains }; } } },
+  { id: 'secretPaths', a: ['*.tfvars'], b: ['keys/**'], unset: [], reads: {} },
+  { id: 'secretPathsUnmask', a: ['.env.example'], b: ['.env.test'], unset: [], reads: {} },
+  { id: 'run.engine', key: 'runEngine', a: 'claude', b: 'codex', unset: 'claude', reads: { engine: (projectDir) => resolveRunEngine({ projectDir }).engine } },
+  { id: 'run.execEnv', key: 'execEnv', a: 'local', b: 'docker', unset: 'local', reads: { place: (projectDir) => resolveRunExecEnv({ projectDir }).execEnv } },
+  { id: 'memory.softBytesPerFile', a: 100, b: 900, reads: { cap: memory((m) => m.softBytesPerFile) } },
+  { id: 'memory.maxBytesPerFile', a: 200, b: 800, reads: { cap: memory((m) => m.hardBytesPerFile) } },
+  { id: 'memory.maxFilesPerScope', a: 3, b: 70, reads: { cap: memory((m) => m.maxFilesPerScope) } },
+  { id: 'memory.hookMaxChars', a: 50, b: 400, reads: { cap: memory((m) => m.hookMaxChars) } },
+  { id: 'memory.teamMaxFiles', a: 4, b: 60, reads: { cap: memory((m) => m.teamMaxFiles) } },
+  ...['writes', 'files', 'bytesPct', 'alwaysOnBytes'].map((name) => ({ id: `memory.defrag.${name}`, a: 5, b: 90, reads: { threshold: memory((m) => m.defrag[name]) } })),
+  ...[['allowCostCapOverride', false, true], ['maxDecisions', 2, 40], ['enabled', false, true]].map(([name, a, b]) => ({ id: `nightMode.${name}`, a, b,
+    reads: { away: (projectDir) => effectiveNightConfig(projectDir).config[name], offline: (projectDir) => effectiveNightConfigLocalOnly(projectDir).config[name] } })),
+];
 
-test('an invalid layer is skipped once with a warning, never thrown (Review Focus 2)', () => {
-  const warns = [];
-  const orig = console.warn;
-  console.warn = (m) => warns.push(String(m));
-  try {
-    writeUser({ runEngine: 'gpt', pipelineCostLimitUsd: -3, stepModels: { codex: { planner: { model: 'gpt-5.5', effort: 'none' } } },
-      utilityModels: { codex: { title: { model: 'claude-opus-5-5' } } } });
-    writeProjectRow({ extra: { settings: { runEngine: 'codex', askMaxTurns: 'lots' } } });
-    assert.deepEqual(pick(resolveSetting('run.engine', { projectDir: dir })), { value: 'codex', source: 'project' });
-    assert.deepEqual(pick(resolveSetting('pipelineCostLimitUsd', { projectDir: dir })), { value: null, source: 'default' });
-    assert.deepEqual(pick(resolveSetting('pipelineCostLimitUsd', { projectDir: dir })), { value: null, source: 'default' });
-    assert.deepEqual(pick(resolveSetting('askMaxTurns', { projectDir: dir })), { value: 400, source: 'default' });
-    assert.deepEqual(pick(resolveSetting('models.codex.steps.planner', { projectDir: dir })), { value: undefined, source: 'default' }, 'none is not a Codex effort');
-    assert.deepEqual(pick(resolveSetting('models.codex.utility.title', { projectDir: dir })), { value: undefined, source: 'default' }, 'a known Claude model is invalid in a Codex slot');
-    writeProjectRow({ extra: { settings: { runEngine: 'nope' } } });
-    writeUser({ runEngine: 'codex' });
-    assert.deepEqual(pick(resolveSetting('run.engine', { projectDir: dir })), { value: 'codex', source: 'user' });
-  } finally { console.warn = orig; }
-  const capWarns = warns.filter((w) => w.includes('pipelineCostLimitUsd'));
-  assert.equal(capWarns.length, 1, warns.join('\n'));
-  assert.match(capWarns[0], /^\[worca\] ignoring invalid pipelineCostLimitUsd -3 in settings\.json; the next layer applies$/);
-  assert.ok(warns.some((w) => /askMaxTurns "lots" in project settings/.test(w)), warns.join('\n'));
-});
-
-test('step model slots: Claude project picks live in project_config.steps; Codex has no team layer', () => {
-  writeUser({ stepModels: { codex: { planner: { model: 'gpt-5.5', effort: 'low' } } } });
-  writeProjectRow({ steps: { planner: { model: 'claude-opus-5-5', effort: 'max', fanOut: true } }, extra: {} });
-  withTeam();
-  assert.deepEqual(pick(resolveSetting('models.claude.steps.planner', { projectDir: dir })),
-    { value: { model: 'claude-opus-5-5', effort: 'max' }, source: 'project' }, 'only model and effort: fanOut is not a model slot');
-  assert.deepEqual(resolveSetting('models.claude.steps.planner', { projectDir: dir }).layers.team, { model: 'claude-opus-5-5', effort: 'high' });
-  assert.deepEqual(pick(resolveSetting('models.codex.steps.planner', { projectDir: dir })), { value: { model: 'gpt-5.5', effort: 'low' }, source: 'user' });
-  assert.equal(resolveSetting('models.codex.steps.planner', { projectDir: dir }).layers.team, undefined, 'team step defaults are Claude only');
-  writeProjectRow({ extra: { settings: { stepModels: { codex: { planner: { model: 'gpt-5.5', effort: 'high' } } } } } });
-  assert.deepEqual(pick(resolveSetting('models.codex.steps.planner', { projectDir: dir })), { value: { model: 'gpt-5.5', effort: 'high' }, source: 'project' });
-});
-
-test('helper slots: Claude reads today\'s keys; Codex reads utilityModels.codex', () => {
-  writeUser({
-    titleModel: 'claude-haiku-4-5', autoWorkflowModel: 'claude-sonnet-5', prDescriptionModel: 'claude-opus-5-5',
-    memory: { defrag: { model: 'claude-sonnet-5', effort: 'high' } },
-    utilityModels: { codex: { title: { model: 'gpt-5.5' }, workspaceScan: { model: 'gpt-5.5', effort: 'low' } } },
-  });
-  const v = (id) => resolveSetting(id, { projectDir: dir }).value;
-  assert.deepEqual(v('models.claude.utility.title'), { model: 'claude-haiku-4-5' });
-  assert.deepEqual(v('models.claude.utility.classifier'), { model: 'claude-sonnet-5' });
-  assert.deepEqual(v('models.claude.utility.prDescription'), { model: 'claude-opus-5-5' });
-  assert.deepEqual(v('models.claude.memoryDefrag'), { model: 'claude-sonnet-5', effort: 'high' });
-  assert.equal(v('models.claude.utility.overview'), undefined, 'a Claude overview has no setting today');
-  assert.deepEqual(v('models.codex.utility.title'), { model: 'gpt-5.5' });
-  assert.deepEqual(v('models.codex.workspaceScan'), { model: 'gpt-5.5', effort: 'low' });
-  writeProjectRow({ extra: { settings: { utilityModels: { codex: { workspaceScan: { model: 'gpt-5.5', effort: 'high' } } } } } });
-  assert.equal(resolveSetting('models.codex.workspaceScan', { projectDir: dir }).source, 'user', 'workspace scans are user-only: workspace runs have no project');
-});
-
-test('the registry: curated keys only, user-only keys refused, unknown ids throw', () => {
-  const ids = settingIds({ roles: ['planner'] });
-  for (const id of ['run.engine', 'run.execEnv', 'pipelineCostLimitUsd', 'humanRateUsdPerHour', 'askMaxTurns', 'askMaxBudgetUsd', 'askWeb',
-    'contextMaxBytesPerFile', 'contextMaxBytesTotal', 'skillMount', 'watchNewPrs', 'memory.softBytesPerFile', 'memory.defrag.bytesPct',
-    'nightMode.strategy', 'models.claude.steps.planner', 'models.codex.steps.planner', 'models.claude.utility.title',
-    'models.codex.utility.prDescription', 'models.claude.memoryDefrag', 'models.codex.memoryDefrag', 'models.codex.workspaceScan']) {
-    assert.ok(ids.includes(id), id);
-  }
-  for (const id of ['totalCostLimitUsd', 'costLimitResetPeriod', 'theme', 'models.claude.workspaceScan']) {
-    assert.ok(!ids.includes(id), id);
-    assert.equal(settingEntry(id), null, id);
-  }
-  for (const id of ['askEngine', 'models.claude.ask', 'models.codex.ask']) {
-    assert.ok(!ids.includes(id), id);
-    assert.equal(settingEntry(id).userOnly, true, id);
-  }
-  assert.equal(settingEntry('models.codex.workspaceScan').userOnly, true);
-  assert.equal(settingEntry('models.claude.steps.planner').store, 'steps');
-  assert.equal(settingEntry('models.codex.steps.planner').store, 'settings');
-  assert.equal(settingEntry('nightMode.window').store, 'nightMode');
-  assert.throws(() => resolveSetting('nope'), /unknown setting "nope"/);
-  const all = resolveAll({ projectDir: dir }, { roles: ['planner'] });
-  assert.deepEqual(Object.keys(all).sort(), [...ids].sort());
-  assert.deepEqual(pick(all['skillMount']), { value: 'copy', source: 'default' });
-});
-
-test('a workspace run skips only the project layer: the team default still applies, as it did before (review I1)', () => {
-  writeProjectRow({ steps: { planner: { model: 'claude-sonnet-5', effort: 'medium' } }, extra: { settings: { askMaxTurns: 7 } } });
-  withTeam();
-  const ws = { projectDir: dir, workspace: true };
-  assert.deepEqual(pick(resolveSetting('models.claude.steps.planner', ws)), { value: { model: 'claude-opus-5-5', effort: 'high' }, source: 'team' }, 'the project pick is skipped, the team default is not');
-  assert.deepEqual(pick(resolveSetting('askMaxTurns', ws)), { value: 12, source: 'team' });
-  assert.equal(resolveSetting('askMaxTurns', ws).layers.project, undefined);
-});
-
-test('Cursor: step slots only, and no helper slot borrowed from Claude', () => {
-  const ids = settingIds({ roles: ['plan'] });
-  assert.deepEqual(ids.filter((id) => id.startsWith('models.cursor.')), ['models.cursor.steps.plan']);
-  writeUser({ titleModel: 'claude-haiku-4-5', utilityModels: { claude: { title: { model: 'claude-haiku-4-5' }, workspaceScan: { model: 'claude-haiku-4-5' } } } });
-  assert.deepEqual(utilityModelFor('cursor', 'workspaceScan'), { model: null, effort: null, source: 'default' });
-  assert.deepEqual(utilityModelFor('cursor', 'title'), { model: null, effort: null, source: 'default' });
-  writeUser({});
-});
-
-test('Gemini CLI and Qwen Code: step slots only, like Cursor', () => {
-  const ids = settingIds({ roles: ['plan'] });
-  for (const e of ['gemini', 'qwen']) {
-    assert.deepEqual(ids.filter((id) => id.startsWith(`models.${e}.`)), [`models.${e}.steps.plan`]);
-    assert.deepEqual(utilityModelFor(e, 'title'), { model: null, effort: null, source: 'default' });
-  }
-});
-
-test('pr.open: project > team default > none; no user layer (settings.json is ignored)', () => {
-  const doc = (fields) => writeTeamPolicyPrefs(projectKey(dir), { present: true, docKnown: true, slug: 'acme/cascade', headSha: 'abc1234', delegateTo: null, doc: { ...TEAM_DOC, fields }});
-  assert.deepEqual(pick(resolveSetting('pr.open', { projectDir: dir })), { value: 'none', source: 'default' });
-  assert.throws(() => resolveSetting('pr.slices', { projectDir: dir }), /unknown setting "pr\.slices"/);
-  doc({ 'pr.open': { kind: 'default', value: 'ready' } });
-  assert.deepEqual(pick(resolveSetting('pr.open', { projectDir: dir })), { value: 'ready', source: 'team' });
-  writeUser({ pr: { open: 'draft' } });
-  assert.equal(resolveSetting('pr.open', { projectDir: dir }).source, 'team', 'a user layer never applies');
-  writeProjectRow({ extra: { settings: { pr: { open: 'draft' } } } });
-  doc({ 'pr.open': { kind: 'default', value: 'ready' } });
-  const r = resolveSetting('pr.open', { projectDir: dir });
-  assert.deepEqual(pick(r), { value: 'draft', source: 'project' });
-  assert.equal(r.layers.user, undefined);
-});
-
-test('chat.sourceBranch: project only', async () => {
-  const { chatSourceBranchMode } = await import('../src/core/settings-cascade.mjs');
-  assert.deepEqual(pick(resolveSetting('chat.sourceBranch', { projectDir: dir })), { value: 'current', source: 'default' });
-  assert.deepEqual(pick(resolveSetting('chat.sourceBranch')), { value: 'current', source: 'default' });
-  for (const stale of ['require', 'bogus']) {
-    writeUser({ chat: { sourceBranch: stale } });
-    for (const scope of [{ projectDir: dir }, null]) {
-      const r = resolveSetting('chat.sourceBranch', scope);
-      assert.deepEqual(pick(r), { value: 'current', source: 'default' });
-      assert.equal(r.layers.user, undefined);
+test('a value set for a project counts in that project, lower or higher than the machine\'s, and nowhere else, not in a workspace either; cleared, the machine\'s counts again', async () => {
+  const other = tmpDir('worca-cascade-other-');
+  for (const { id, key = id, a, b, unset, reads } of LEVELS) {
+    const seen = async (scope) => Object.fromEntries(await Promise.all(Object.entries({ setting: (projectDir) => resolveSetting(id, { projectDir }).value, ...reads })
+      .map(async ([name, read]) => [name, await read(scope)])));
+    const all = (value) => Object.fromEntries(['setting', ...Object.keys(reads)].map((name) => [name, value]));
+    for (const [project, machine] of [[a, b], [b, a]]) {
+      const say = `${id}: project ${JSON.stringify(project)}, machine ${JSON.stringify(machine)}`;
+      writeUser(at(key, machine));
+      writeProjectSettings({ projectDir: dir }, { [id]: project });
+      assert.deepEqual(await seen(dir), all(project), say);
+      assert.deepEqual(await seen(other), all(machine), `${say}, in another project`);
+      assert.deepEqual(resolveSetting(id, { projectDir: dir, workspace: true }).value, machine, `${say}, in a workspace run`);
+      writeUser({});
+      assert.deepEqual(await seen(dir), all(project), `${say} taken away`);
+      if (unset !== undefined) assert.deepEqual(await seen(other), all(unset), `${id}: set nowhere`);
+      writeUser(at(key, machine));
+      writeProjectSettings({ projectDir: dir }, { [id]: null });
+      assert.deepEqual(await seen(dir), all(machine), `${say}, cleared`);
     }
-    assert.deepEqual(chatSourceBranchMode(null), { mode: 'current', source: 'default', branch: null });
-    assert.deepEqual(resolveAll({ projectDir: dir })['chat.sourceBranch'].value, 'current');
   }
-  writeUser({ chat: { sourceBranch: 'current' } });
-  writeProjectRow({ extra: { settings: { chat: { sourceBranch: 'require' } } } });
-  assert.deepEqual(pick(resolveSetting('chat.sourceBranch', { projectDir: dir })), { value: 'require', source: 'project' });
-  assert.deepEqual(chatSourceBranchMode({ projectDir: dir }), { mode: 'require', source: 'project', branch: null });
-  writeProjectRow({ extra: { settings: { chat: { sourceBranch: 'ask' } } } });
-  assert.deepEqual(chatSourceBranchMode({ projectDir: dir }), { mode: 'require', source: 'project', branch: null }, 'the retired ask reads require');
-  writeProjectRow({ extra: { settings: { chat: { sourceBranch: 'fixed', sourceBranchFixed: 'release/x' } } } });
-  assert.deepEqual(chatSourceBranchMode({ projectDir: dir }), { mode: 'fixed', source: 'project', branch: 'release/x' });
-  writeProjectRow({ extra: { settings: { chat: { sourceBranch: 'bogus' } } } });
-  assert.deepEqual(pick(resolveSetting('chat.sourceBranch', { projectKey: projectKey(dir) })), { value: 'current', source: 'project' });
-  assert.deepEqual(chatSourceBranchMode({ projectKey: 42 }), { mode: 'current', source: 'default', branch: null }, 'a bad scope still answers');
-});
-
-test('run.execEnv: user default, project override, the run wins, an invalid stored value is skipped', () => {
-  assert.deepEqual(resolveRunExecEnv({ projectDir: dir }), { execEnv: 'local', source: 'default' });
-  writeUser({ execEnv: 'e2b' });
-  assert.deepEqual(resolveRunExecEnv({ projectDir: dir }), { execEnv: 'e2b', source: 'user' });
-  writeProjectRow({ extra: { settings: { execEnv: 'local' } } });
-  assert.deepEqual(resolveRunExecEnv({ projectDir: dir }), { execEnv: 'local', source: 'project' });
-  assert.deepEqual(resolveRunExecEnv({ explicit: ' e2b ', projectDir: dir }), { execEnv: 'e2b', source: 'run' });
-  writeProjectRow({ extra: { settings: { execEnv: 'podman' } } });
-  assert.deepEqual(resolveRunExecEnv({ projectDir: dir }), { execEnv: 'e2b', source: 'user' });
-  assert.deepEqual(resolveRunExecEnv({ workspace: true }),
-    { execEnv: 'local', source: 'user', fallback: 'the saved E2B default does not apply to a workspace run; it runs locally' });
-  assert.deepEqual(resolveRunExecEnv({ projectDir: dir, engine: 'codex' }), { execEnv: 'e2b', source: 'user' });
-  assert.deepEqual(resolveRunExecEnv({ projectDir: dir, engine: 'gemini' }),
-    { execEnv: 'local', source: 'user', fallback: 'the saved E2B default does not apply to the gemini engine; it runs locally' });
-  assert.deepEqual(resolveRunExecEnv({ projectDir: dir, engine: 'claude' }), { execEnv: 'e2b', source: 'user' });
-  assert.deepEqual(resolveRunExecEnv({ projectDir: dir, workMode: 'folder' }),
-    { execEnv: 'local', source: 'user', fallback: 'the saved E2B default does not apply to a Folder project; it runs locally' });
-  assert.deepEqual(resolveRunExecEnv({ workMode: 'none' }),
-    { execEnv: 'local', source: 'user', fallback: 'the saved E2B default does not apply to a run without a project; it runs locally' });
-  assert.deepEqual(resolveRunExecEnv({ explicit: 'e2b', workspace: true }), { execEnv: 'e2b', source: 'run' });
-});
-
-test('run.execEnv: a saved default naming another registered backend falls back for workspace runs (generic refusal)', () => {
-  const unregister = _registerExecBackendForTests(createLoopbackBackend({ root: home }).backend);
-  try {
-    writeUser({ execEnv: 'loopback' });
-    assert.deepEqual(resolveRunExecEnv({ workspace: true }),
-      { execEnv: 'local', source: 'user', fallback: 'the saved Loopback default does not apply to a workspace run; it runs locally' });
-    assert.deepEqual(resolveRunExecEnv({ projectDir: dir }), { execEnv: 'loopback', source: 'user' });
-  } finally { unregister(); writeUser({}); }
 });

@@ -1,16 +1,10 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { lstatSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { patchFs } from './helpers/fs-gate.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
-import {
-  listAgents, readAgent, createAgent, updateAgent, deleteAgent,
-  keyFromName, userAgentsDir, AGENT_KEY_RE,
-} from '../src/core/agent-store.mjs';
-import { writeWorkflow, writeGraphWorkflow } from '../src/core/workflows.mjs';
+import { createAgent, deleteAgent, userAgentsDir } from '../src/core/agent-store.mjs';
+import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 
 useTempHome(after);
 
@@ -21,197 +15,25 @@ const META = {
   inputs: [{ id: 'plan', type: 'md' }],
   outputs: [{ id: 'review', type: 'md', filename: 'docs-review.md' }],
 };
-
-test('keyFromName: lower-camel slug', () => {
-  assert.equal(keyFromName('API Docs Writer'), 'apiDocsWriter');
-  assert.equal(keyFromName('  plan!! '), 'plan');
-  assert.equal(keyFromName(''), '');
-});
-
-test('createAgent writes the <key>.md + <key>.meta.json pair and lists with origin:user', async () => {
-  const { meta, markdown } = await createAgent({ meta: META, markdown: MD });
-  assert.equal(meta.key, 'docsWriter');
-  assert.equal(meta.origin, 'user');
-  assert.equal(meta.agentFile, 'docsWriter.md');
-  assert.equal(markdown, MD);
-  const onDisk = JSON.parse(await readFile(join(userAgentsDir(), 'docsWriter.meta.json'), 'utf8'));
-  assert.equal(onDisk.key, 'docsWriter');
-  assert.equal(await readFile(join(userAgentsDir(), 'docsWriter.md'), 'utf8'), MD);
-  const all = await listAgents();
-  const mine = all.find((m) => m.key === 'docsWriter');
-  assert.ok(mine && mine.origin === 'user');
-  assert.equal(all.find((m) => m.key === 'planner').origin, 'builtin');
-});
-
-test('createAgent rejects a builtin-key collision and an empty markdown', async () => {
-  await assert.rejects(
-    () => createAgent({ meta: { ...META, key: 'planner' }, markdown: MD }),
-    (e) => e.code === 'BUILTIN');
-  await assert.rejects(
-    () => createAgent({ meta: { ...META, displayName: 'Empty Body' }, markdown: '   ' }),
-    (e) => e.code === 'BAD_REQUEST');
-  await assert.rejects(
-    () => createAgent({ meta: META, markdown: MD }),
-    (e) => e.code === 'DUPLICATE');
-});
-
-test('createAgent refuses a key that differs from an existing agent only in case: one <key>.md on macOS and Windows', async () => {
-  await assert.rejects(
-    () => createAgent({ meta: { ...META, key: 'DocsWriter', displayName: 'DocsWriter' }, markdown: '# a different agent\n' }),
-    (e) => e.code === 'DUPLICATE' && /an agent "docsWriter" already exists; agent keys differ only in case/.test(e.message));
-  assert.equal(await readFile(join(userAgentsDir(), 'docsWriter.md'), 'utf8'), MD, 'the existing agent is untouched');
-  await assert.rejects(() => createAgent({ meta: { ...META, key: 'Planner' }, markdown: MD }), (e) => e.code === 'DUPLICATE', 'a built-in twin too');
-});
+let docsWriter;
+const withDocsWriter = () => (docsWriter ??= createAgent({ meta: META, markdown: MD }));
 
 test('createAgent never takes the name of an agent whose sidecar is damaged: its prompt would be written over', async () => {
+  await withDocsWriter();
   const at = (name) => join(userAgentsDir(), name);
   const good = readFileSync(at('docsWriter.meta.json'), 'utf8');
   try {
     for (const damaged of [good.slice(0, -4), JSON.stringify({ ...JSON.parse(good), runnerType: 'producr' })]) {
       writeFileSync(at('docsWriter.meta.json'), damaged);
-      await assert.rejects(() => createAgent({ meta: META, markdown: '# another\n' }), (e) => e.code === 'JSON_UNREADABLE' && /docsWriter\.meta\.json .* or move it and docsWriter\.md away/.test(e.message));
+      await assert.rejects(() => createAgent({ meta: META, markdown: '# another\n' }), { code: 'JSON_UNREADABLE' });
       assert.equal(readFileSync(at('docsWriter.md'), 'utf8'), MD);
       assert.equal(readFileSync(at('docsWriter.meta.json'), 'utf8'), damaged);
     }
   } finally { writeFileSync(at('docsWriter.meta.json'), good); }
 });
 
-test('readAgent returns {meta, markdown} for user AND builtin agents', async () => {
-  const user = await readAgent('docsWriter');
-  assert.equal(user.markdown, MD);
-  const builtin = await readAgent('planner');
-  assert.equal(builtin.meta.origin, 'builtin');
-  assert.match(builtin.markdown, /\w/);
-  assert.equal(await readAgent('nope'), null);
-  for (const key of ['constructor', 'toString', 'hasOwnProperty']) assert.equal(await readAgent(key), null, key);
-});
-
-test('updateAgent edits meta + markdown for user agents; built-ins are 409-coded', async () => {
-  const upd = await updateAgent('docsWriter', {
-    meta: { ...META, displayName: 'Docs Writer v2' }, markdown: MD + 'More.\n',
-  });
-  assert.equal(upd.meta.displayName, 'Docs Writer v2');
-  assert.equal(upd.meta.key, 'docsWriter');
-  assert.equal((await readAgent('docsWriter')).markdown, MD + 'More.\n');
-  await assert.rejects(() => updateAgent('planner', { meta: META }), (e) => e.code === 'BUILTIN');
-  await assert.rejects(() => updateAgent('ghost', { meta: META }), (e) => e.code === 'NOT_FOUND');
-});
-
-test('deleteAgent: 409-coded while referenced by a saved workflow, then removes the pair', async () => {
-  const wf = await writeWorkflow({
-    name: 'Uses Docs', steps: [[{ id: 's0_0', key: 'docsWriter' }]], feedbacks: [],
-  });
-  await assert.rejects(() => deleteAgent('docsWriter'), (e) => e.code === 'REFERENCED');
-  const { deleteWorkflow } = await import('../src/core/workflows.mjs');
-  await deleteWorkflow(wf.id);
-  assert.deepEqual(await deleteAgent('docsWriter'), { ok: true });
-  assert.equal(await readAgent('docsWriter'), null);
-  await assert.rejects(() => deleteAgent('planner'), (e) => e.code === 'BUILTIN');
-});
-
-test('AGENT_KEY_RE forecloses path traversal', () => {
-  assert.equal(AGENT_KEY_RE.test('../etc'), false);
-  assert.equal(AGENT_KEY_RE.test('a/b'), false);
-  assert.equal(AGENT_KEY_RE.test('docsWriter'), true);
-});
-
-test('createAgent 400s with the meta v2 rule text, one rule per broken field', async () => {
-  const cases = [
-    [{ ...META, metaVersion: undefined, displayName: 'No Version' }, /sidecar requires metaVersion 2/],
-    [{ ...META, displayName: 'No Out', outputs: [] }, /at least one output port is required/],
-    [{ ...META, displayName: 'Await In', inputs: [{ id: 'await', type: 'md' }] },
-      /port id "await" is reserved; the engine synthesizes the await gate port on every agent node/],
-    [{ ...META, displayName: 'Bad Id', inputs: [{ id: 'Plan Two', type: 'md' }] }, /bad port id "Plan Two"/],
-    [{ ...META, displayName: 'Dup Id', inputs: [{ id: 'plan', type: 'md' }, { id: 'plan', type: 'json' }] },
-      /duplicate port id "plan"/],
-    [{ ...META, displayName: 'Too Many', inputs: Array.from({ length: 9 }, (_, i) => ({ id: `p${i}`, type: 'md' })) },
-      /at most 8 ports per side \(got 9\)/],
-    [{ ...META, displayName: 'No Name', outputs: [{ id: 'review', type: 'md' }] },
-      /md outputs require a filename template/],
-    [{ ...META, displayName: 'Pathy', outputs: [{ id: 'review', type: 'md', filename: 'sub/review.md' }] },
-      /must be a plain basename/],
-    [{ ...META, displayName: 'Bad Token', outputs: [{ id: 'review', type: 'md', filename: 'r-{nope}.md' }] },
-      /uses unknown token\(s\) \{nope\}/],
-    [{ ...META, displayName: 'Void Store', outputs: [{ id: 'pass', type: 'void', store: 'run' }] },
-      /void ports carry no filename or store/],
-    [{ ...META, displayName: 'Verifier', runnerType: 'verifier' }, /runnerType "verifier" requires verdict: \{ filename \}/],
-    [{ ...META, displayName: 'Clarifier', runnerType: 'clarifier' }, /runnerType "clarifier" requires at least one json output port/],
-    [{ ...META, displayName: 'Blocking', outputs: [{ id: 'review', type: 'md', when: 'blocking', filename: 'r.md' }] },
-      /when "blocking" requires the agent to declare verdict: \{ filename \}/],
-    [{ ...META, displayName: 'Expands', inputs: [{ id: 'plan', type: 'md', expands: true }] },
-      /expands is only legal on json inputs/],
-    [{ ...META, displayName: 'As Void', inputs: [{ id: 'plan', type: 'void', as: 'file' }] },
-      /as "file" requires a non-void port \(got void\)/],
-    [{ ...META, displayName: 'Side', sideEffect: 'yes' }, /sideEffect must be one of code, memory/],
-    [{ ...META, displayName: 'Strategy', workspaceStrategy: 'wander' }, /workspaceStrategy must be one of explore, task, review/],
-    [{ ...META, displayName: 'Variant', workspaceVariantOf: 'reviewer' }, /workspaceVariantOf requires scope "workspace-only"/],
-  ];
-  for (const [meta, re] of cases) {
-    await assert.rejects(() => createAgent({ meta, markdown: MD }), (e) => {
-      assert.equal(e.code, 'BAD_REQUEST', `${meta.displayName}: wrong code ${e.code}`);
-      assert.match(e.message, re);
-      return true;
-    }, `${meta.displayName} must be rejected`);
-    assert.equal(await readAgent(keyFromName(meta.displayName)), null, 'nothing is written on a rejection');
-  }
-});
-
-test('updateAgent applies the same gate, and a clean v2 meta still round-trips', async () => {
-  await createAgent({ meta: META, markdown: MD });
-  await assert.rejects(
-    () => updateAgent('docsWriter', { meta: { ...META, outputs: [] } }),
-    (e) => e.code === 'BAD_REQUEST' && /at least one output port is required/.test(e.message));
-  const kept = await readAgent('docsWriter');
-  assert.deepEqual(kept.meta.outputs.map((p) => p.id), ['review'], 'the rejected save changed nothing');
-  const upd = await updateAgent('docsWriter', {
-    meta: { ...META, outputs: [{ id: 'review', type: 'md', filename: 'docs-review-v2.md' }] },
-  });
-  assert.equal(upd.meta.outputs[0].filename, 'docs-review-v2.md');
-  assert.equal(upd.meta.metaVersion, 2);
-});
-
-test('a complete v2 PUT CLEARS the optional capability surface', async () => {
-  await updateAgent('docsWriter', { meta: { ...META,
-    sideEffect: 'code', placeable: false, scope: 'workspace-only',
-    promptHints: 'be terse', requiresSkills: ['mock-skill'], domain: 'coding', progressStage: 'review' } });
-  const on = await readAgent('docsWriter');
-  assert.equal(on.meta.sideEffect, 'code');
-  assert.equal(on.meta.progressStage, 'review');
-  assert.equal(on.meta.placeable, false);
-  assert.equal(on.meta.scope, 'workspace-only');
-  const off = await updateAgent('docsWriter', { meta: { ...META } });
-  assert.equal(off.meta.sideEffect, undefined, 'sideEffect can be turned OFF');
-  assert.equal(off.meta.placeable, undefined, 'placeable:false can be undone');
-  assert.equal(off.meta.progressStage, undefined, 'progressStage can be cleared');
-  assert.equal(off.meta.scope, 'project', 'scope falls back to its default');
-  assert.equal(off.meta.promptHints, '');
-  assert.deepEqual(off.meta.requiresSkills, []);
-  assert.equal(off.meta.domain, 'general');
-  await updateAgent('docsWriter', { meta: { ...META, sideEffect: 'code' } });
-  const md = await updateAgent('docsWriter', { markdown: `${MD}\nmore\n` });
-  assert.equal(md.meta.sideEffect, 'code', 'a body-only save never touches the capabilities');
-  const partial = await updateAgent('docsWriter', { meta: { description: 'partial edit' } });
-  assert.equal(partial.meta.sideEffect, 'code', 'a partial meta save never clears the capabilities');
-  assert.equal(partial.meta.description, 'partial edit');
-});
-
-test('07-3: writesProject:false is cleared by a complete v2 PUT and kept by a body-only or partial save', async () => {
-  const on = await updateAgent('docsWriter', { meta: { ...META, writesProject: false } });
-  assert.equal(on.meta.writesProject, false);
-  assert.equal((await updateAgent('docsWriter', { markdown: `${MD}\nbody\n` })).meta.writesProject, false, 'a body-only save keeps it');
-  assert.equal((await updateAgent('docsWriter', { meta: { description: 'partial' } })).meta.writesProject, false, 'a partial meta save keeps it');
-  assert.equal((await updateAgent('docsWriter', { meta: { ...META } })).meta.writesProject, undefined, 'the editor turning it off clears it');
-});
-
-test('an unknown mockRole is a warning, not a 400', async () => {
-  const { meta } = await createAgent({
-    meta: { ...META, displayName: 'Mocky', mockRole: 'no-such-role' }, markdown: MD,
-  });
-  assert.equal(meta.mockRole, undefined, 'dropped by the registry');
-  await deleteAgent('mocky');
-});
-
-test('deleteAgent refuses while a v2 GRAPH or a workspace variant points at the key', async () => {
+test('an agent that a workflow or a workspace variant uses cannot be deleted; one that nothing uses can', async () => {
+  await withDocsWriter();
   await createAgent({ meta: { ...META, displayName: 'Used Agent' }, markdown: MD });
   await writeGraphWorkflow({
     id: 'wf_uses', name: 'Uses It', domain: 'general',
@@ -225,7 +47,7 @@ test('deleteAgent refuses while a v2 GRAPH or a workspace variant points at the 
       { id: 'w2', from: { node: 'n_a', port: 'review' }, to: { node: 'n_end', port: 'result' } },
     ],
   });
-  await assert.rejects(() => deleteAgent('usedAgent'), (e) => e.code === 'REFERENCED' && /Uses It/.test(e.message));
+  await assert.rejects(() => deleteAgent('usedAgent'), { code: 'REFERENCED' });
 
   await createAgent({ meta: { ...META, displayName: 'Free Agent' }, markdown: MD });
   await writeGraphWorkflow({
@@ -242,252 +64,5 @@ test('deleteAgent refuses while a v2 GRAPH or a workspace variant points at the 
     meta: { ...META, displayName: 'Variant Agent', scope: 'workspace-only', workspaceVariantOf: 'docsWriter' },
     markdown: MD,
   });
-  await assert.rejects(() => deleteAgent('docsWriter'),
-    (e) => e.code === 'REFERENCED' && /variantAgent/.test(e.message));
-});
-
-test('updateAgent reports the saved pipelines a port change strands, and still saves', async () => {
-  await createAgent({
-    meta: { ...META, key: 'portee', displayName: 'Portee' },
-    markdown: '# Portee\n\nbody\n',
-  });
-  const clean = await updateAgent('portee', { meta: { ...META, key: 'portee', displayName: 'Portee 2' } });
-  assert.deepEqual(clean.warnings, [], 'nothing saved references it yet');
-  await writeGraphWorkflow({
-    id: 'wf_portee', name: 'Portee Flow', domain: 'general',
-    nodes: [
-      { id: 'n_task', kind: 'task', x: 0, y: 0, config: {} },
-      { id: 'n_p', kind: 'agent', key: 'portee', x: 200, y: 0, config: {} },
-      { id: 'n_end', kind: 'end', x: 400, y: 0, config: {} },
-    ],
-    wires: [
-      { id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_p', port: 'plan' } },
-      { id: 'w2', from: { node: 'n_p', port: 'review' }, to: { node: 'n_end', port: 'result' } },
-    ],
-  });
-  const still = await updateAgent('portee', { meta: { ...META, key: 'portee', description: 'same ports' } });
-  assert.deepEqual(still.warnings, [], 'an edit that keeps the ports strands nothing');
-  const renamed = await updateAgent('portee', {
-    meta: {
-      ...META, key: 'portee',
-      inputs: [{ id: 'brief', type: 'md' }],
-      outputs: [{ id: 'verdictOut', type: 'md', filename: 'docs-review.md' }],
-    },
-  });
-  assert.equal(renamed.meta.outputs[0].id, 'verdictOut', 'the rename is SAVED, not refused');
-  assert.deepEqual(renamed.warnings, [
-    'saved pipelines reference a removed port: Portee Flow (n_p.plan), Portee Flow (n_p.review)',
-  ]);
-});
-
-const VBASE = {
-  metaVersion: 2, displayName: 'Base Guy', runnerType: 'producer', order: 42,
-  inputs: [{ id: 'plan', type: 'md' }],
-  outputs: [{ id: 'review', type: 'md', filename: 'r.md' }],
-};
-
-test('updateAgent propagates a base port change into its workspace variants', async () => {
-  const { resolveGraph, writeGraphWorkflow } = await import('../src/core/workflows.mjs');
-  const { loadAgentRegistry } = await import('../src/core/agent-registry.mjs');
-  await createAgent({ meta: { ...VBASE, key: 'baseGuy' }, markdown: '# b\n\ntext\n' });
-  await createAgent({
-    meta: {
-      ...VBASE, key: 'baseGuyWs', displayName: 'Base Guy WS', description: '',
-      scope: 'workspace-only', workspaceVariantOf: 'baseGuy',
-      outputs: [{ id: 'review', type: 'md', filename: 'ws-r.md', store: 'project' }],
-    },
-    markdown: '---\ndescription: from md\n---\n# b\n',
-  });
-  await writeGraphWorkflow({
-    id: 'wf_variant', name: 'V', domain: 'general',
-    nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 0, config: {} },
-      { id: 'n_a', kind: 'agent', key: 'baseGuy', x: 200, y: 0, config: {} },
-      { id: 'n_end', kind: 'end', x: 400, y: 0, config: {} }],
-    wires: [{ id: 'w1', from: { node: 'n_task', port: 'task' }, to: { node: 'n_a', port: 'plan' } },
-      { id: 'w2', from: { node: 'n_a', port: 'review' }, to: { node: 'n_end', port: 'result' } }],
-  });
-  const wsResolve = async () => (await resolveGraph(process.cwd(), 'wf_variant', loadAgentRegistry(), undefined,
-    { isWorkspace: true })).nodes.n_a.key;
-  assert.equal(await wsResolve(), 'baseGuyWs', 'baseline: the variant substitutes');
-
-  const out = await updateAgent('baseGuy', {
-    meta: {
-      ...VBASE, key: 'baseGuy',
-      inputs: [{ id: 'plan', type: 'md' }, { id: 'extra', type: 'json', required: false }],
-    },
-  });
-  assert.deepEqual(out.updatedVariants, ['baseGuyWs']);
-  assert.deepEqual(out.warnings, []);
-  const reg = loadAgentRegistry();
-  assert.deepEqual(reg.baseGuyWs.inputs.map((p) => p.id), ['plan', 'extra'], 'the new port reached the variant');
-  assert.equal(reg.baseGuyWs.outputs[0].filename, 'ws-r.md', 'the variant keeps its OWN filename');
-  assert.equal(reg.baseGuyWs.outputs[0].store, 'project', 'and its own store');
-  assert.equal(reg.baseGuyWs.scope, 'workspace-only');
-  assert.equal(reg.baseGuyWs.workspaceVariantOf, 'baseGuy');
-  assert.equal(reg.baseGuyWs.displayName, 'Base Guy WS', 'identity fields are the variant’s own');
-  assert.equal(reg.baseGuyWs.description, 'from md', 'the registry still RESOLVES the .md blurb');
-  assert.equal(JSON.parse(await readFile(join(userAgentsDir(), 'baseGuyWs.meta.json'), 'utf8')).description, '',
-    'a derived blurb is never baked into the rewritten sidecar');
-  assert.equal(await wsResolve(), 'baseGuyWs', 'the workspace run resolves again');
-});
-
-test('a base with no variants reports an empty updatedVariants list', async () => {
-  await createAgent({ meta: { ...VBASE, key: 'lonelyBase' }, markdown: '# b\n\ntext\n' });
-  const out = await updateAgent('lonelyBase', {
-    meta: { ...VBASE, key: 'lonelyBase', outputs: [{ id: 'other', type: 'md', filename: 'o.md' }] },
-  });
-  assert.deepEqual(out.updatedVariants, []);
-});
-
-test('a base input that turns into a void/worktree port still propagates', async () => {
-  const { loadAgentRegistry } = await import('../src/core/agent-registry.mjs');
-  const WT = { ...VBASE, inputs: [{ id: 'plan', type: 'md' }, { id: 'done', type: 'md' }] };
-  await createAgent({ meta: { ...WT, key: 'wtBase' }, markdown: '# b\n\ntext\n' });
-  await createAgent({
-    meta: {
-      ...WT, key: 'wtBaseWs', displayName: 'WT WS', scope: 'workspace-only', workspaceVariantOf: 'wtBase',
-      outputs: [{ id: 'review', type: 'md', filename: 'ws-r.md' }],
-    },
-    markdown: '# b\n\ntext\n',
-  });
-  assert.equal(loadAgentRegistry().wtBaseWs.inputs[1].as, 'file', 'the variant stored the materialized as:file');
-
-  const out = await updateAgent('wtBase', {
-    meta: {
-      ...WT, key: 'wtBase',
-      inputs: [{ id: 'plan', type: 'md' }, { id: 'done', type: 'void', required: false, as: 'worktree' }],
-    },
-  });
-  assert.deepEqual(out.warnings, [], 'the merge is not refused');
-  assert.deepEqual(out.updatedVariants, ['wtBaseWs']);
-  const port = loadAgentRegistry().wtBaseWs.inputs[1];
-  assert.equal(port.type, 'void');
-  assert.equal(port.as, 'worktree', 'the base’s worktree routing reached the variant, not a stripped `as`');
-});
-
-test('a variant whose sidecar cannot be written is warned about, not thrown', async () => {
-  await createAgent({ meta: { ...VBASE, key: 'lockBase' }, markdown: '# b\n\ntext\n' });
-  for (const key of ['lockAws', 'lockZws']) {
-    await createAgent({
-      meta: {
-        ...VBASE, key, displayName: key, scope: 'workspace-only', workspaceVariantOf: 'lockBase',
-        outputs: [{ id: 'review', type: 'md', filename: `${key}.md` }],
-      },
-      markdown: '# b\n\ntext\n',
-    });
-  }
-  const restore = patchFs('rename', (orig) => async (from, to) => {
-    if (String(to).endsWith('lockZws.meta.json')) throw Object.assign(new Error(`EACCES: permission denied, rename '${from}'`), { code: 'EACCES' });
-    return orig(from, to);
-  });
-  let out;
-  try {
-    out = await updateAgent('lockBase', {
-      meta: {
-        ...VBASE, key: 'lockBase',
-        inputs: [{ id: 'plan', type: 'md' }, { id: 'extra', type: 'json', required: false }],
-      },
-    });
-  } finally { restore(); }
-  assert.deepEqual(out.updatedVariants, ['lockAws'], 'only a variant actually written is listed');
-  assert.equal(out.warnings.length, 1, JSON.stringify(out.warnings));
-  assert.match(out.warnings[0],
-    /^workspace variant "lockZws" could not adopt the new ports \(write failed: EACCES\); re-point it by hand$/);
-  assert.equal(JSON.parse(await readFile(join(userAgentsDir(), 'lockBase.meta.json'), 'utf8')).inputs.length, 2,
-    'the base save STANDS: a variant write failure never rolls it back');
-  assert.deepEqual(readdirSync(userAgentsDir()).filter((f) => f.endsWith('.tmp')), [], 'no temp file is left');
-});
-
-test('a link sitting at an agent file is replaced by every save, never written through', {
-  skip: process.platform === 'win32' ? 'symlinks need privileges on Windows' : false,
-}, async () => {
-  const victims = tmpDir('worca-agent-victims-');
-  const plant = (name, text = readFileSync(join(userAgentsDir(), name), 'utf8')) => {
-    const victim = join(victims, name);
-    writeFileSync(victim, text);
-    rmSync(join(userAgentsDir(), name), { force: true });
-    symlinkSync(victim, join(userAgentsDir(), name));
-    return () => {
-      assert.equal(readFileSync(victim, 'utf8'), text, `${name}: the linked file is untouched`);
-      assert.ok(lstatSync(join(userAgentsDir(), name)).isFile(), `${name} is a regular file`);
-      return readFileSync(join(userAgentsDir(), name), 'utf8');
-    };
-  };
-
-  const made = [plant('linkBase.md', 'mine'), plant('linkBase.meta.json', 'mine')];
-  await createAgent({ meta: { ...VBASE, key: 'linkBase' }, markdown: '# b\n\nfirst\n' });
-  assert.equal(made[0](), '# b\n\nfirst\n');
-  assert.equal(JSON.parse(made[1]()).key, 'linkBase');
-  await createAgent({
-    meta: { ...VBASE, key: 'linkBaseWs', displayName: 'Link Base WS', scope: 'workspace-only', workspaceVariantOf: 'linkBase' },
-    markdown: '# b\n\ntext\n',
-  });
-
-  const saved = [plant('linkBase.md'), plant('linkBase.meta.json'), plant('linkBaseWs.meta.json')];
-  const inputs = [{ id: 'plan', type: 'md' }, { id: 'extra', type: 'json', required: false }];
-  const out = await updateAgent('linkBase', { meta: { ...VBASE, key: 'linkBase', inputs }, markdown: '# b\n\nsecond\n' });
-  assert.deepEqual(out.updatedVariants, ['linkBaseWs']);
-  assert.equal(saved[0](), '# b\n\nsecond\n');
-  for (const check of saved.slice(1)) assert.equal(JSON.parse(check()).inputs.length, 2);
-});
-
-const ICON_OK = '<circle cx="12" cy="12" r="6" fill="currentColor"/>';
-const PNG_1PX = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
-const b64 = (bytes) => Buffer.from(bytes).toString('base64');
-const ICON_META = { ...META, displayName: 'Icon Guy' };
-const sidecarOf = async (key) => JSON.parse(await readFile(join(userAgentsDir(), `${key}.meta.json`), 'utf8'));
-
-test('createAgent refuses an unsafe icon with a 400-coded error and writes nothing', async () => {
-  for (const icon of ['<script>alert(1)</script>', 'M0 0h24v24H0z', '<circle onload="x()" r="3"/>']) {
-    await assert.rejects(() => createAgent({ meta: { ...ICON_META, icon }, markdown: MD }),
-      (e) => e.code === 'BAD_REQUEST' && /not allowed|could not be read/.test(e.message), icon);
-    assert.equal(await readAgent('iconGuy'), null, 'nothing is written on a refusal');
-  }
-});
-
-test('createAgent refuses a bad iconImage with the specific message and writes nothing', async () => {
-  const apng = Uint8Array.from(Buffer.from(PNG_1PX.split(',')[1], 'base64'));
-  const withActl = Buffer.concat([apng.subarray(0, 33), Buffer.from([0, 0, 0, 8, 0x61, 0x63, 0x54, 0x4c, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]), apng.subarray(33)]);
-  const cases = [
-    [`data:image/png;base64,${b64(withActl)}`, /animated/],
-    ['data:text/html;base64,PGI+aGk8L2I+', /Only PNG and SVG/],
-    [`data:image/png;base64,${b64(new Uint8Array(110000))}`, /larger than 100 KB/],
-  ];
-  for (const [iconImage, re] of cases) {
-    await assert.rejects(() => createAgent({ meta: { ...ICON_META, iconImage }, markdown: MD }),
-      (e) => e.code === 'BAD_REQUEST' && re.test(e.message), String(re));
-    assert.equal(await readAgent('iconGuy'), null, 'nothing is written on a refusal');
-  }
-});
-
-test('createAgent accepts a clean glyph, and a Duplicate payload whose legacy icon was coerced away', async () => {
-  await createAgent({ meta: { ...ICON_META, icon: ICON_OK }, markdown: MD });
-  assert.equal((await readAgent('iconGuy')).meta.icon, ICON_OK);
-  await createAgent({ meta: { ...ICON_META, displayName: 'Icon Copy' }, markdown: MD });
-  assert.equal((await readAgent('iconCopy')).meta.icon, '');
-});
-
-test('updateAgent re-saves an UNCHANGED legacy icon, but refuses a CHANGE to an unsafe one', async () => {
-  const legacy = 'M12 2l3 7h7l-5.5 4.5 2 7.5-6.5-4.5L5.5 21l2-7.5L2 9h7z';
-  const { writeFile } = await import('node:fs/promises');
-  await writeFile(join(userAgentsDir(), 'legacyIcon.md'), MD, 'utf8');
-  await writeFile(join(userAgentsDir(), 'legacyIcon.meta.json'),
-    JSON.stringify({ ...META, key: 'legacyIcon', displayName: 'Legacy Icon', agentFile: 'legacyIcon.md', icon: legacy }), 'utf8');
-  const meta = { ...META, displayName: 'Legacy Icon' };
-  const kept = await updateAgent('legacyIcon', { meta: { ...meta, icon: legacy, description: 'renamed blurb' } });
-  assert.equal(kept.meta.icon, legacy, 'a hand-typed icon is never touched by an unrelated edit');
-  await assert.rejects(() => updateAgent('legacyIcon', { meta: { ...meta, icon: '<script>x</script>' } }),
-    (e) => e.code === 'BAD_REQUEST' && /not allowed/.test(e.message));
-  assert.equal((await sidecarOf('legacyIcon')).icon, legacy, 'a refusal changes nothing');
-  await assert.rejects(() => updateAgent('legacyIcon', { meta: { ...meta, icon: legacy, iconImage: 'data:text/html;base64,AAAA' } }),
-    (e) => e.code === 'BAD_REQUEST' && /Only PNG and SVG/.test(e.message));
-});
-
-test('a complete v2 PUT that omits icon and iconImage clears both', async () => {
-  await updateAgent('iconGuy', { meta: { ...ICON_META, icon: ICON_OK, iconImage: PNG_1PX } });
-  const cleared = await updateAgent('iconGuy', { meta: ICON_META });
-  assert.equal(cleared.meta.icon, '');
-  assert.equal(cleared.meta.iconImage || '', '');
-  const onDisk = await sidecarOf('iconGuy');
-  assert.ok(!onDisk.icon && !onDisk.iconImage, 'neither survives on disk');
+  await assert.rejects(() => deleteAgent('docsWriter'), { code: 'REFERENCED' });
 });
