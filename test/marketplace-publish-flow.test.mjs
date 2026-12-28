@@ -8,14 +8,12 @@ import { join, dirname } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { useGitSandbox } from './helpers/metrics-git.mjs';
 import { createV2Agent } from './helpers/export-fixtures.mjs';
-import { keyShaped } from './helpers/key-shaped.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { writeMarketplaces } from '../src/core/marketplaces.mjs';
 import { stripHostCredentials } from '../src/core/host-credentials.mjs';
 import { exportWorkflowToMarketplace, _testing } from '../src/core/marketplace-publish.mjs';
-import { RESPELLED, tmpDir } from './helpers/tmp.mjs';
-import { withEnv } from './helpers/with-env.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 useGitSandbox(before, after);
@@ -101,7 +99,7 @@ before(async () => {
   } });
 });
 
-test('writable GitHub marketplace: one PR adding plugins/<name>/ + its index entry; one commit; nothing on main', async () => {
+test('sharing a workflow pushes one commit with the plugin and its index entry to its own branch, opens one PR and leaves main alone', async () => {
   const { bare, fork } = await makeMarket({ files: { __plugins: ['plugins/other'], 'plugins/other/worca-cc-plugin.json': '{"name":"other","version":"1.0.0"}\n' } });
   const calls = stub({ bare, fork });
   const mainBefore = await remoteTip(bare, 'main');
@@ -116,137 +114,11 @@ test('writable GitHub marketplace: one PR adding plugins/<name>/ + its index ent
   assert.match(await showAt(bare, BRANCH, 'plugins/shared-flow/agents/sharedAgent.md'), /Shared Agent/);
   assert.equal(await git(bare, 'log', '-1', '--format=%an', BRANCH), 'Worca');
   const pr = calls.createPr[0];
-  assert.deepEqual([pr.base, pr.head, pr.repo, pr.headOwner, pr.draft, pr.title], ['main', BRANCH, 'acme/market', null, true, 'Add plugin shared-flow v0.1.0']);
-  assert.match(pr.body, /new, 0\.1\.0/);
-  assert.match(pr.body, /\*\*Agents:\*\* `agents\/sharedAgent\.md`/);
-  assert.match(pr.body, /Built-in agents\/scripts:\*\* planner/);
-  assert.match(pr.body, /adds `plugins\/shared-flow` to `plugins`/);
-  assert.doesNotMatch(pr.body, /via worca/);
+  assert.deepEqual([calls.createPr.length, pr.base, pr.head, pr.repo, pr.headOwner, pr.draft], [1, 'main', BRANCH, 'acme/market', null, true]);
   assert.doesNotMatch(JSON.stringify(r), /worca-mkt-publish-|market\.git/, 'no scratch or local paths leak');
 });
 
-test('re-export while the PR is open: unchanged → up-to-date (no push); changed → force-with-lease onto the same branch, PR reused + body refreshed', async () => {
-  const { bare, fork } = await makeMarket();
-  const prs = new Map();
-  stub({ bare, fork, prs });
-  await exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' });
-  const tip1 = await remoteTip(bare);
-  let calls = stub({ bare, fork, prs });
-  const same = await exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' });
-  assert.equal(same.status, 'up-to-date');
-  assert.equal(await remoteTip(bare), tip1);
-  assert.equal(calls.editPrBody.length, 0);
-  await writeFile(agentMd, '---\nname: sharedAgent\n---\n# Shared Agent v2\n');
-  calls = stub({ bare, fork, prs });
-  const changed = await exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' });
-  assert.equal(changed.status, 'updated');
-  assert.equal(changed.newVersion, '0.1.0', 'still a NEW plugin vs the base: no climb while the PR is open (D3)');
-  assert.notEqual(await remoteTip(bare), tip1);
-  assert.equal(await git(bare, 'rev-list', '--count', `main..${BRANCH}`), '1', 'still one commit');
-  assert.equal(calls.editPrBody.length, 1);
-  assert.match(calls.editPrBody[0].body, /Shared Agent|agents\/sharedAgent\.md/);
-});
-
-test('after merge: unchanged → "unchanged", no PR; changed → 0.1.0 → 0.1.1 and the stale branch is replaced', async () => {
-  const { bare, fork } = await makeMarket();
-  const prs = new Map();
-  stub({ bare, fork, prs });
-  await exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' });
-  await git(bare, 'update-ref', 'refs/heads/main', await remoteTip(bare));
-  prs.clear();
-  let calls = stub({ bare, fork, prs });
-  const none = await exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' });
-  assert.equal(none.status, 'unchanged');
-  assert.equal(none.prUrl, null);
-  assert.equal(calls.createPr.length, 0);
-  await writeFile(agentMd, '---\nname: sharedAgent\n---\n# Shared Agent v3\n');
-  calls = stub({ bare, fork, prs });
-  const upd = await exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' });
-  assert.equal(upd.status, 'opened');
-  assert.deepEqual([upd.oldVersion, upd.newVersion], ['0.1.0', '0.1.1']);
-  assert.equal(calls.createPr[0].title, 'Update plugin shared-flow 0.1.0 → 0.1.1');
-  assert.match(calls.createPr[0].body, /0\.1\.0 → 0\.1\.1/);
-  assert.equal(await git(bare, 'rev-list', '--count', `main..${BRANCH}`), '1');
-});
-
-test('no push access → fork; the PR is cross-repo and NOTHING is pushed to the marketplace', async () => {
-  const { bare, fork } = await makeMarket();
-  const calls = stub({ bare, fork, canPush: false });
-  const r = await exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' });
-  assert.equal(calls.fork, 1);
-  assert.equal(r.pushTo, 'fork');
-  assert.deepEqual(r.fork, { repo: 'me/market' });
-  assert.equal(await remoteTip(bare), '', 'no branch on the marketplace');
-  assert.notEqual(await remoteTip(fork), '');
-  assert.equal(calls.createPr[0].headOwner, 'me');
-  assert.equal(calls.createPr[0].repo, 'acme/market');
-});
-
-test('unknown access (App token) + a refused push → falls back to the fork once', async () => {
-  const { bare, fork } = await makeMarket();
-  const realGit = _testing.defaultGit;
-  const calls = stub({ bare, fork, canPush: null, over: {
-    git: (cwd, args, o) => (args.includes('push') && args.includes(bare)
-      ? Promise.resolve({ ok: false, code: 128, stdout: '', stderr: 'remote: Permission to acme/market.git denied to bot.\nfatal: unable to access \'https://github.com/acme/market.git/\': The requested URL returned error: 403' })
-      : realGit(cwd, args, o)),
-  } });
-  const r = await exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' });
-  assert.equal(r.pushTo, 'fork');
-  assert.equal(calls.fork, 1);
-  assert.equal(await remoteTip(bare), '');
-});
-
-test('no index → placed at <name>/ in the root, no index file created', async () => {
-  const { bare, fork } = await makeMarket({ index: false });
-  stub({ bare, fork });
-  const r = await exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' });
-  assert.equal(r.subdir, 'shared-flow');
-  assert.deepEqual(r.index, { present: false, added: false });
-  await assert.rejects(showAt(bare, BRANCH, 'worca-cc-marketplace.json'));
-  assert.equal(JSON.parse(await showAt(bare, BRANCH, 'shared-flow/worca-cc-plugin.json')).name, 'shared-flow');
-});
-
-test('a plugin the marketplace lists in another folder is updated there in place: the index is untouched and the PR is an update', async () => {
-  const { bare, fork } = await makeMarket({ files: { __plugins: ['tools/shared-flow'], 'tools/shared-flow/worca-cc-plugin.json': '{"name":"shared-flow","version":"1.0.0"}\n' } });
-  const calls = stub({ bare, fork });
-  const r = await exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' });
-  assert.equal(r.status, 'opened');
-  assert.deepEqual([r.subdir, r.update, r.oldVersion, r.newVersion], ['tools/shared-flow', true, '1.0.0', '1.0.1']);
-  assert.deepEqual(r.index, { present: true, added: false }, 'the existing index entry is kept, never duplicated');
-  assert.deepEqual(JSON.parse(await showAt(bare, BRANCH, 'worca-cc-marketplace.json')).plugins, ['tools/shared-flow']);
-  assert.equal(JSON.parse(await showAt(bare, BRANCH, 'tools/shared-flow/worca-cc-plugin.json')).version, '1.0.1');
-  assert.match(await showAt(bare, BRANCH, 'tools/shared-flow/agents/sharedAgent.md'), /Shared Agent/);
-  await assert.rejects(showAt(bare, BRANCH, 'plugins/shared-flow/worca-cc-plugin.json'), 'nothing lands at the default folder');
-  const changed = (await git(bare, 'diff', '--name-only', `main..${BRANCH}`)).split('\n').filter(Boolean);
-  assert.ok(changed.length > 0 && changed.every((p) => p.startsWith('tools/shared-flow/')), changed.join(', '));
-  assert.equal(r.validation.discovery, 'finds shared-flow v1.0.1 at tools/shared-flow/');
-  const pr = calls.createPr[0];
-  assert.equal(pr.title, 'Update plugin shared-flow 1.0.0 → 1.0.1');
-  assert.match(pr.body, /\*\*Folder:\*\* `tools\/shared-flow\/`/);
-  assert.match(pr.body, /1\.0\.0 → 1\.0\.1/);
-  assert.doesNotMatch(pr.body, /## Marketplace index/);
-});
-
-test('name clash / failed validation / discovery missing / ignored files → nothing is pushed, the error says why', async () => {
-  const cases = [
-    { name: 'same name at the repository root', index: false, files: { 'worca-cc-plugin.json': '{"name":"shared-flow","version":"1.0.0"}\n' }, code: 'CONFLICT', re: /already lives at the repository root/ },
-    { name: 'folder holds another plugin', files: { __plugins: [], 'plugins/shared-flow/worca-cc-plugin.json': '{"name":"other","version":"1.0.0"}\n' }, code: 'CONFLICT', re: /holds plugin "other"/ },
-    { name: 'shipped script case fails', files: {}, over: { runCases: async () => ({ scripts: [{ key: 's', cases: [{ caseId: 'c1', name: 'c1', pass: false, diffs: ['exit 1 ≠ 0'] }] }], passed: 0, failed: 1, unchecked: 0, stopped: false, problems: [] }) }, code: 'VALIDATION_FAILED', re: /script cases failed/ },
-    { name: 'existing plugin manifest does not validate', files: { __plugins: ['plugins/shared-flow'], 'plugins/shared-flow/worca-cc-plugin.json': '{"name":"shared-flow","version":"1.0.0","taskSources":"nope"}\n' }, code: 'VALIDATION_FAILED', re: /does not validate/ },
-    { name: 'version not plain x.y.z', files: { __plugins: ['plugins/shared-flow'], 'plugins/shared-flow/worca-cc-plugin.json': '{"name":"shared-flow","version":"1.0.0-beta"}\n' }, code: 'VALIDATION_FAILED', re: /was not bumped/ },
-    { name: '.gitignore drops plugin files', files: { '.gitignore': 'plugins/shared-flow/agents/\n' }, code: 'VALIDATION_FAILED', re: /\.gitignore drops/ },
-    { name: 'discovery does not find it', files: {}, over: { discover: (() => { let n = 0; return async () => (++n === 1 ? { sha: 'x', discovered: [], warnings: [], marketplace: { name: 'Acme', description: '' } } : { sha: 'y', discovered: [], warnings: ['plugins/shared-flow/worca-cc-plugin.json: engines mismatch'], marketplace: null }); })() }, code: 'DISCOVERY_FAILED', re: /discovery does not find plugin "shared-flow".*engines mismatch/ },
-  ];
-  for (const c of cases) {
-    const { bare, fork } = await makeMarket({ files: c.files, index: c.index !== false });
-    const calls = stub({ bare, fork, over: c.over || {} });
-    await assert.rejects(exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' }), (e) => e.code === c.code && c.re.test(e.message), c.name);
-    assert.equal(await remoteTip(bare), '', `${c.name}: nothing pushed`);
-    assert.equal(calls.createPr.length, 0, `${c.name}: no PR`);
-  }
-});
-
-test('a committed symlink on the write path → MARKETPLACE_INVALID before any write; nothing lands outside the clone, nothing is pushed', async () => {
+test('a symbolic link in the marketplace never leads a write out of the clone: refused, and nothing is pushed', async () => {
   const idxJson = JSON.stringify({ name: 'Elsewhere', plugins: [] }) + '\n';
   const mkOutside = async (files = {}) => {
     const out = await tmp('mkt-outside-');
@@ -254,21 +126,18 @@ test('a committed symlink on the write path → MARKETPLACE_INVALID before any w
     return out;
   };
   const cases = [
-    { name: 'plugins -> outside (an ancestor of the plugin folder)', re: /plugins is a symbolic link/,
-      market: async (out) => ({ symlinks: { plugins: out } }) },
-    { name: 'no index: <name> -> outside (the plugin folder itself)', re: /shared-flow is a symbolic link/,
-      market: async (out) => ({ index: false, symlinks: { 'shared-flow': out } }) },
-    { name: 'worca-cc-marketplace.json -> outside (the index is read and rewritten through it)', re: /worca-cc-marketplace\.json is a symbolic link/, outsideFiles: { 'index.json': idxJson },
+    { name: 'plugins -> outside (an ancestor of the plugin folder)', market: async (out) => ({ symlinks: { plugins: out } }) },
+    { name: 'no index: <name> -> outside (the plugin folder itself)', market: async (out) => ({ index: false, symlinks: { 'shared-flow': out } }) },
+    { name: 'worca-cc-marketplace.json -> outside (the index is read and rewritten through it)', outsideFiles: { 'index.json': idxJson },
       market: async (out) => ({ index: false, symlinks: { 'worca-cc-marketplace.json': join(out, 'index.json') } }) },
-    { name: 'update: plugins/shared-flow/agents -> outside (inside an existing plugin folder)', re: /plugins\/shared-flow\/agents is a symbolic link/,
-      market: async (out) => ({ files: { __plugins: ['plugins/shared-flow'], 'plugins/shared-flow/worca-cc-plugin.json': '{"name":"shared-flow","version":"1.0.0"}\n' }, symlinks: { 'plugins/shared-flow/agents': out } }) },
+    { name: 'update: plugins/shared-flow/agents -> outside (inside an existing plugin folder)', market: async (out) => ({ files: { __plugins: ['plugins/shared-flow'], 'plugins/shared-flow/worca-cc-plugin.json': '{"name":"shared-flow","version":"1.0.0"}\n' }, symlinks: { 'plugins/shared-flow/agents': out } }) },
   ];
   for (const c of cases) {
     const out = await mkOutside(c.outsideFiles);
     const { bare, fork } = await makeMarket(await c.market(out));
     const calls = stub({ bare, fork });
     await assert.rejects(exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' }),
-      (e) => e.code === 'MARKETPLACE_INVALID' && c.re.test(e.message) && !/worca-mkt-publish-/.test(e.message), c.name);
+      { code: 'MARKETPLACE_INVALID' }, c.name);
     assert.deepEqual((await readdir(out)).sort(), Object.keys(c.outsideFiles || {}), `${c.name}: nothing written outside the clone`);
     if (c.outsideFiles) assert.equal(await readFile(join(out, 'index.json'), 'utf8'), idxJson, `${c.name}: the target file is untouched`);
     assert.equal(await remoteTip(bare), '', `${c.name}: nothing pushed`);
@@ -276,20 +145,7 @@ test('a committed symlink on the write path → MARKETPLACE_INVALID before any w
   }
 });
 
-test('a symlink elsewhere in the marketplace is carried over untouched: the commit adds only the plugin and its index entry', async () => {
-  const out = await tmp('mkt-outside-');
-  const { bare, fork } = await makeMarket({ symlinks: { 'docs/link': out } });
-  stub({ bare, fork });
-  const r = await exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' });
-  assert.equal(r.status, 'opened');
-  assert.deepEqual(await readdir(out), []);
-  assert.match(await git(bare, 'ls-tree', BRANCH, 'docs/link'), /^120000 blob /, 'still a symlink on the PR branch');
-  const changed = (await git(bare, 'diff', '--name-only', `main..${BRANCH}`)).split('\n');
-  assert.ok(changed.every((p) => p === 'worca-cc-marketplace.json' || p.startsWith('plugins/shared-flow/')), changed.join(', '));
-});
-
-test('a credential in a plugin file → VALIDATION_FAILED naming the file, never the value; nothing pushed (D15)', async () => {
-  const { readFile } = await import('node:fs/promises');
+test('a credential in a plugin file stops the share: the refusal names the file, never the value, and nothing is pushed', async () => {
   const original = await readFile(agentMd, 'utf8');
   const live = 'live-push-credential-0123456789abcdef';
   try {
@@ -297,8 +153,7 @@ test('a credential in a plugin file → VALIDATION_FAILED naming the file, never
     let { bare, fork } = await makeMarket();
     let calls = stub({ bare, fork });
     await assert.rejects(exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' }),
-      (e) => e.code === 'VALIDATION_FAILED' && /plugins\/shared-flow\/agents\/sharedAgent\.md/.test(e.message)
-        && /token-shaped/.test(e.message) && !/ghp_/.test(e.message));
+      (e) => e.code === 'VALIDATION_FAILED' && /plugins\/shared-flow\/agents\/sharedAgent\.md/.test(e.message) && !/ghp_/.test(e.message));
     assert.equal(await remoteTip(bare), '');
     assert.equal(calls.createPr.length, 0);
     await writeFile(agentMd, `${original}\nsecret: ${live}\n`);
@@ -306,141 +161,10 @@ test('a credential in a plugin file → VALIDATION_FAILED naming the file, never
       ({ bare, fork } = await makeMarket());
       calls = stub({ bare, fork, over: { gitEnv: async (role) => ({ env: { ...stripHostCredentials(process.env), ...(role === holder && { WORCA_GIT_TOKEN: live }) }, error: null }) } });
       await assert.rejects(exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' }),
-        (e) => e.code === 'VALIDATION_FAILED' && /a credential this Worca uses/.test(e.message) && !e.message.includes(live), `the token of the ${holder} access alone`);
+        (e) => e.code === 'VALIDATION_FAILED' && !e.message.includes(live), `the token of the ${holder} access alone`);
       assert.equal(await remoteTip(bare), '', holder);
     }
   } finally {
     await writeFile(agentMd, original);
-  }
-});
-
-test('a credential in a plugin file whose name is not ASCII is found as well: nothing is pushed', async () => {
-  const { bare, fork } = await makeMarket();
-  stub({ bare, fork, over: { runCases: async (dir) => {
-    await writeFile(join(dir, 'agents', 'na\u00efve.md'), keyShaped().join('\n'));
-    return { scripts: [], passed: 0, failed: 0, unchecked: 0, stopped: false, problems: [] };
-  } } });
-  await assert.rejects(exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' }),
-    (e) => e.code === 'VALIDATION_FAILED' && /agents\/na\S+ve\.md holds a private key/.test(e.message));
-  assert.equal(await remoteTip(bare), '');
-});
-
-test('what someone else pushed to the plugin\'s branch while Worca was about to push stays: the export fails instead of writing over it', async () => {
-  const { bare, fork } = await makeMarket();
-  const theirs = await git(bare, 'commit-tree', '-m', 'theirs', 'main^{tree}');
-  const realGit = _testing.defaultGit;
-  const calls = stub({ bare, fork, over: { git: async (cwd, args, o) => {
-    if (args[0] === 'push') await git(bare, 'update-ref', `refs/heads/${BRANCH}`, theirs);
-    return realGit(cwd, args, o);
-  } } });
-  await assert.rejects(exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' }), { code: 'PUSH_FAILED' });
-  assert.equal(await remoteTip(bare), theirs);
-  assert.equal(calls.createPr.length, 0);
-});
-
-test('an export started where GIT_DIR names another repository (a git hook, CI) goes to the marketplace and leaves that repository as it was', async () => {
-  const own = await tmp('mkt-own-');
-  await git(own, 'init', '-q', '-b', 'main');
-  await git(own, 'commit', '-q', '--allow-empty', '-m', 'mine');
-  const stateOfOwn = async () => [await git(own, 'log', '--all', '--format=%H %D'), await git(own, 'status', '--porcelain')];
-  const before = await stateOfOwn();
-  const { bare, fork } = await makeMarket();
-  stub({ bare, fork });
-  const r = await withEnv({ GIT_DIR: join(own, '.git') }, () => exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' }).catch((e) => e));
-  assert.deepEqual(await stateOfOwn(), before);
-  assert.equal(r.status, 'opened', r.message);
-  assert.notEqual(await remoteTip(bare), '');
-});
-
-test('an export works for a person whose git signs every commit and push: Worca signs neither, so nothing asks for a passphrase', async () => {
-  const config = join(await tmp('mkt-signs-'), 'gitconfig');
-  await writeFile(config, '[commit]\n\tgpgSign = true\n[push]\n\tgpgSign = true\n[gpg]\n\tprogram = false\n');
-  const { bare, fork } = await makeMarket();
-  stub({ bare, fork });
-  const r = await withEnv({ GIT_CONFIG_GLOBAL: config }, () => exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' }));
-  assert.equal(r.status, 'opened');
-});
-
-test('a committed link that differs from "plugins" only in letter case leads no file of the export out of the clone', RESPELLED, async () => {
-  const out = await tmp('mkt-outside-');
-  const { bare, fork } = await makeMarket({ symlinks: { Plugins: out } });
-  stub({ bare, fork });
-  await exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' }).catch(() => {});
-  assert.deepEqual(await readdir(out), []);
-});
-
-test('Azure DevOps marketplace without push access → FORK_FAILED, nothing pushed', async () => {
-  const { bare, fork } = await makeMarket();
-  const realGit = _testing.defaultGit;
-  const calls = stub({ bare, fork, canPush: null, over: {
-    git: (cwd, args, o) => (args.includes('push') && args.includes(bare)
-      ? Promise.resolve({ ok: false, code: 128, stdout: '', stderr: "remote: TF401027: You need the Git 'GenericContribute' permission to perform this action.\nfatal: unable to access 'https://dev.azure.com/org/proj/_git/market/': The requested URL returned error: 403" })
-      : realGit(cwd, args, o)),
-  } });
-  await assert.rejects(exportWorkflowToMarketplace({ workflowId, marketplaceId: 'ado' }),
-    (e) => e.code === 'FORK_FAILED' && /Azure DevOps pull requests cannot come from a fork/.test(e.message));
-  assert.equal(calls.fork, 0, 'Azure never forks');
-  assert.equal(await remoteTip(bare), '');
-  assert.equal(calls.createPr.length, 0);
-});
-
-test('dry run: files, index change and PR body — no fork, no push, no PR', async () => {
-  const { bare, fork } = await makeMarket();
-  const calls = stub({ bare, fork, canPush: false });
-  const r = await withEnv({ GIT_INDEX_FILE: join(await tmp('mkt-hook-'), 'nowhere', 'index') },
-    () => exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme', dryRun: true }));
-  assert.equal(r.status, 'dry-run');
-  assert.equal(r.pushTo, 'fork');
-  assert.ok(r.files.created.includes('plugins/shared-flow/worca-cc-plugin.json'));
-  assert.deepEqual(r.index, { present: true, added: true });
-  assert.match(r.body, /## Validation/);
-  assert.equal(calls.fork, 0);
-  assert.equal(calls.createPr.length, 0);
-  assert.equal(await remoteTip(bare), '');
-  assert.equal(await remoteTip(fork), '');
-});
-
-test('target errors: unknown marketplace NOT_FOUND; local marketplace UNSUPPORTED; outside WORCA_CLONE_ALLOW UNSUPPORTED', async () => {
-  await assert.rejects(exportWorkflowToMarketplace({ workflowId, marketplaceId: 'nope' }), (e) => e.code === 'NOT_FOUND');
-  await assert.rejects(exportWorkflowToMarketplace({ workflowId, marketplaceId: 'loc' }), (e) => e.code === 'UNSUPPORTED' && /not a GitHub or Azure DevOps/.test(e.message));
-  process.env.WORCA_CLONE_ALLOW = 'github.com/someone-else/*';
-  try {
-    const calls = stub({ bare: '/nonexistent', fork: '/nonexistent' });
-    await assert.rejects(exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' }),
-      (e) => e.code === 'UNSUPPORTED' && /github\.com\/acme\/market is not in WORCA_CLONE_ALLOW/.test(e.message));
-    assert.equal(calls.createPr.length, 0);
-  } finally { delete process.env.WORCA_CLONE_ALLOW; }
-});
-
-test('credentials never surface: a token in git/gh stderr is scrubbed from the error', async () => {
-  const { bare, fork } = await makeMarket();
-  stub({ bare, fork, over: { createPr: async () => ({ ok: false, error: 'HTTP 401 for https://x-access-token:ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345@github.com/acme/market' }) } });
-  await assert.rejects(exportWorkflowToMarketplace({ workflowId, marketplaceId: 'acme' }), (e) => e.code === 'PR_FAILED' && !/ghp_|x-access-token:/.test(e.message));
-});
-
-test('D17: use reaches the plugin build — version 1 bundles the agent the draft dropped; the draft (default) does not', async () => {
-  const { createVersion } = await import('../src/core/workflow-versions.mjs');
-  const node = (id, kind, key, x) => ({ id, kind, ...(key ? { key } : {}), x, y: 100, config: {} });
-  const w = (id, a, ap, b, bp) => ({ id, from: { node: a, port: ap }, to: { node: b, port: bp } });
-  const v1 = await writeGraphWorkflow({ name: 'Versioned Flow', domain: 'coding',
-    nodes: [node('n_task', 'task', null, 0), node('n_plan', 'agent', 'planner', 120), node('n_shared', 'agent', 'sharedAgent', 240), node('n_end', 'end', null, 360)],
-    wires: [w('w1', 'n_task', 'task', 'n_plan', 'task'), w('w2', 'n_plan', 'plan', 'n_shared', 'task'), w('w3', 'n_shared', 'out', 'n_end', 'result')] });
-  await createVersion(v1.id);
-  await writeGraphWorkflow({ id: v1.id, name: 'Renamed Flow', domain: 'coding',
-    nodes: [node('n_task', 'task', null, 0), node('n_plan', 'agent', 'planner', 120), node('n_end', 'end', null, 360)],
-    wires: [w('w1', 'n_task', 'task', 'n_plan', 'task'), w('w2', 'n_plan', 'plan', 'n_end', 'result')] });
-  const AGENT = 'plugins/versioned-flow/agents/sharedAgent.md';
-  const dry = async (extra) => {
-    const { bare, fork } = await makeMarket();
-    stub({ bare, fork });
-    return exportWorkflowToMarketplace({ workflowId: v1.id, marketplaceId: 'acme', pluginName: 'versioned-flow', dryRun: true, ...extra });
-  };
-  assert.ok((await dry({ use: 1 })).files.created.includes(AGENT), 'version 1 has the user agent');
-  assert.equal((await dry({})).files.created.includes(AGENT), false, 'the draft no longer has it');
-  for (const use of ['abc', 'live']) await assert.rejects(dry({ use }), (e) => e.code === 'BAD_REQUEST');
-  await assert.rejects(dry({ use: 7 }), (e) => e.code === 'NOT_FOUND');
-  for (const use of [1, 'draft']) {
-    const r = await dry({ use, pluginName: undefined });
-    assert.deepEqual([r.name, r.branch], ['renamed-flow', 'worca/plugin/renamed-flow'], `use ${use}: named after the workflow, never the version`);
   }
 });

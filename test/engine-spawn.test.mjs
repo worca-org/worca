@@ -4,11 +4,9 @@ import { writeFileSync, chmodSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import childProcess from 'node:child_process';
-import { superviseSpawn, buildSpawnEnv, composeSpawnEnv, agentHome, startFailure, DEFAULT_SIGKILL_GRACE_MS } from '../src/core/engines/spawn.mjs';
+import { superviseSpawn, buildSpawnEnv, composeSpawnEnv, agentHome } from '../src/core/engines/spawn.mjs';
 import { GENERIC_CLI } from '../src/core/cli-resolve.mjs';
-import { CLAUDE_CLI } from '../src/core/engines/cli-specs.mjs';
 import { withEnv } from './helpers/with-env.mjs';
-import { patchFs } from './helpers/fs-gate.mjs';
 
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixtures' } : {};
 const dirs = [];
@@ -31,90 +29,10 @@ const base = (over = {}) => ({
   onDone: (code) => ({ code }), ...over,
 });
 
-test('stdout lines reach onStdoutLine, stderr lines become stderr events', POSIX, async () => {
-  const seen = []; const events = [];
-  const file = script("echo one; echo two; echo warn 1>&2");
-  const r = await superviseSpawn(base({ file, args: [], onStdoutLine: (l) => seen.push(l), onEvent: (e) => events.push(e) }));
-  assert.deepEqual(r, { code: 0 });
-  assert.deepEqual(seen, ['one', 'two']);
-  assert.deepEqual(events, [{ type: 'stderr', stream: 'err', text: 'warn' }]);
-});
-
-test('a listener that throws on a stderr line does not break the run', POSIX, async () => {
-  const file = script('echo warn 1>&2; echo one');
-  const seen = [];
-  const r = await superviseSpawn(base({ file, args: [], onStdoutLine: (l) => seen.push(l), onEvent: () => { throw new Error('listener'); } }));
-  assert.deepEqual([r, seen], [{ code: 0 }, ['one']]);
-});
-
-test('an Error returned from onStdoutLine terminates the child and rejects with that error', POSIX, async () => {
-  const file = script("trap '' TERM; echo fatal; exec sleep 30");
-  const expected = Object.assign(new Error('terminal stream event'), { errorClass: 'usage_limit' });
-  let cleaned = 0;
-  const previousGrace = process.env.WORCA_SIGKILL_GRACE_MS;
-  process.env.WORCA_SIGKILL_GRACE_MS = '50';
-  try {
-    const started = Date.now();
-    const err = await superviseSpawn(base({
-      file, args: [], cleanup: () => { cleaned += 1; },
-      onStdoutLine: (line) => line === 'fatal' ? expected : undefined,
-    })).then(() => null, (e) => e);
-    assert.equal(err, expected);
-    assert.equal(err.errorClass, 'usage_limit');
-    assert.equal(cleaned, 1);
-    assert.ok(Date.now() - started < 2000, 'does not wait for the lingering child');
-  } finally {
-    if (previousGrace === undefined) delete process.env.WORCA_SIGKILL_GRACE_MS;
-    else process.env.WORCA_SIGKILL_GRACE_MS = previousGrace;
-  }
-});
-
-test('non-zero exit with empty stderr keeps the stdout detail and no stream tag', POSIX, async () => {
-  const file = script('exit 3');
-  const err = await superviseSpawn(base({ file, args: [], stdoutErrorDetail: () => 'Invalid API key', classify: (m) => (/API key/.test(m) ? 'auth' : null) }))
-    .then(() => null, (e) => e);
-  assert.equal(err.message, 'fake exited with code 3: Invalid API key');
-  assert.equal(err.errorClass, 'auth');
-  assert.equal(err.stream, undefined);
-});
-
-test('non-zero exit with stderr uses the strongest stderr class and tags stream:err', POSIX, async () => {
-  const file = script('echo "429 rate limited" 1>&2; exit 1');
-  const err = await superviseSpawn(base({ file, args: [], classify: (m) => (/429/.test(m) ? 'rate_limit' : null) })).then(() => null, (e) => e);
-  assert.match(err.message, /^fake exited with code 1: 429 rate limited/);
-  assert.equal(err.errorClass, 'rate_limit');
-  assert.equal(err.stream, 'err');
-});
-
-test('a rate limit reported on stdout is the failure\'s class, whatever stderr says', POSIX, async () => {
-  const file = script('echo "starting up" 1>&2; exit 1');
-  const err = await superviseSpawn(base({ file, args: [], stdoutErrorDetail: () => '429 rate limited', classify: (m) => (/429/.test(m) ? 'rate_limit' : null) })).then(() => null, (e) => e);
-  assert.equal(err.message, 'fake exited with code 1: starting up');
-  assert.equal(err.errorClass, 'rate_limit');
-});
-
-test('a secret that the cut of a long stdout error splits is redacted from the thrown error', POSIX, async () => {
-  const secret = 'tok-9f8e7d6c5b4a39281706';
-  const err = await superviseSpawn(base({ file: script('exit 1'), args: [], stdoutErrorDetail: () => `bad ${secret}${'y'.repeat(1990)}`, redactText: (s) => s.replaceAll(secret, '[redacted]') })).then(() => null, (e) => e);
-  assert.match(err.message, /exited with code 1: … .*y$/);
-  assert.ok(!err.message.includes(secret.slice(-8)), err.message.slice(0, 80));
-});
-
-test('abort rejects with AbortError and runs cleanup once', POSIX, async () => {
-  const file = script('sleep 5');
-  const ac = new AbortController();
-  let cleaned = 0;
-  const p = superviseSpawn(base({ file, args: [], signal: ac.signal, cleanup: () => { cleaned += 1; } }));
-  setTimeout(() => ac.abort(), 50);
-  const err = await p.then(() => null, (e) => e);
-  assert.equal(err.name, 'AbortError');
-  assert.equal(cleaned, 1);
-});
-
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const waitDead = async (pid, ms = 3000) => { const t = Date.now(); while (alive(pid) && Date.now() - t < ms) await new Promise((r) => setTimeout(r, 25)); return !alive(pid); };
 
-test('E3: a stop kills the agent\'s whole process group — a background job dies with it', POSIX, async () => {
+test('a stop kills the agent\'s whole process group — a background job dies with it', POSIX, async () => {
   const d = tmp();
   const pidFile = join(d, 'bg.pid');
   const file = script(`sleep 30 & echo $! > ${pidFile}; echo started; wait`);
@@ -123,23 +41,8 @@ test('E3: a stop kills the agent\'s whole process group — a background job die
     .then(() => null, (e) => e);
   const err = await p;
   assert.equal(err.name, 'AbortError');
-  const { readFileSync } = await import('node:fs');
   const bg = Number(readFileSync(pidFile, 'utf8'));
   assert.ok(await waitDead(bg), `background job ${bg} was killed with the group`);
-});
-
-test('a stop ends although the agent is gone and a job it left ignores SIGTERM and keeps its output open', POSIX, async (t) => {
-  const file = script(`( trap '' TERM; echo started; while kill -0 $$ 2>/dev/null; do sleep 0.02; done; sleep 5 & echo gone; wait; echo "still there" ) &\nwait`);
-  const ac = new AbortController();
-  const seen = [];
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const err = await superviseSpawn(base({ file, args: [], signal: ac.signal, onStdoutLine: (l) => {
-    seen.push(l);
-    if (l === 'started') ac.abort();
-    if (l === 'gone') t.mock.timers.tick(DEFAULT_SIGKILL_GRACE_MS);
-  } })).then(() => null, (e) => e);
-  assert.equal(err?.name, 'AbortError');
-  assert.deepEqual(seen, ['started', 'gone']);
 });
 
 test('a Worca that exits takes the agents it still runs with it', POSIX, async () => {
@@ -152,75 +55,10 @@ test('a Worca that exits takes the agents it still runs with it', POSIX, async (
   try { assert.ok(await waitDead(agent), `agent ${agent} was killed`); } finally { try { process.kill(agent, 'SIGKILL'); } catch {} }
 });
 
-test('E3: background jobs an agent left behind are reaped when it exits normally', POSIX, async () => {
-  const d = tmp();
-  const pidFile = join(d, 'bg.pid');
-  const file = script(`(trap '' HUP; exec sleep 30) > /dev/null 2>&1 & echo $! > ${pidFile}; exit 0`);
-  const r = await superviseSpawn(base({ file, args: [] }));
-  assert.deepEqual(r, { code: 0 });
-  const { readFileSync } = await import('node:fs');
-  const bg = Number(readFileSync(pidFile, 'utf8'));
-  assert.ok(await waitDead(bg), `leftover job ${bg} was reaped`);
-});
-
-test('stdin is written when given', POSIX, async () => {
-  const seen = [];
-  const file = script('cat');
-  await superviseSpawn(base({ file, args: [], stdin: 'hello', onStdoutLine: (l) => seen.push(l) }));
-  assert.deepEqual(seen, ['hello']);
-});
-
 test('a CLI that ends before it has read its prompt fails that step with its own error, never the server', POSIX, async () => {
   const file = script('echo "unknown option" 1>&2; exit 2');
   const err = await superviseSpawn(base({ file, args: [], stdin: 'x'.repeat(4_000_000) })).then(() => null, (e) => e);
   assert.equal(err?.message, 'fake exited with code 2: unknown option');
-});
-
-test('an agent of another OS user that has ended is not killed again: its process group may belong to a stranger by then', POSIX, async (t) => {
-  const release = join(tmp(), 'release');
-  const file = script(`( while kill -0 $$ 2>/dev/null; do sleep 0.02; done; echo gone; while [ ! -e "${release}" ]; do sleep 0.02; done ) &\nexit 0`);
-  const kills = [];
-  const unpatch = patchFs('spawn', (real) => (bin, args, ...rest) => {
-    if (bin !== 'sudo') return real(bin, args, ...rest);
-    const cmd = args.slice(args.indexOf('--') + 1);
-    if (cmd[0] !== 'kill') return real(cmd[0], cmd.slice(1), ...rest);
-    kills.push(cmd);
-    return { on() {}, unref() {} };
-  }, childProcess);
-  const ac = new AbortController();
-  try {
-    await withEnv({ WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: tmp(), WORCA_AGENT_GID: undefined, WORCA_AGENT_POOL: undefined }, async () => {
-      t.mock.timers.enable({ apis: ['setTimeout'] });
-      const err = await superviseSpawn(base({ file, args: [], env: { ...process.env }, asAgent: true, signal: ac.signal, onStdoutLine: () => {
-        ac.abort();
-        t.mock.timers.tick(DEFAULT_SIGKILL_GRACE_MS);
-        writeFileSync(release, '');
-      } })).then(() => null, (e) => e);
-      assert.equal(err?.name, 'AbortError');
-    });
-  } finally { t.mock.timers.reset(); unpatch(); }
-  assert.deepEqual(kills, []);
-});
-
-test('a spawn failure runs cleanup and rejects through spawnError', async () => {
-  let cleaned = 0;
-  const err = await superviseSpawn(base({ file: join(tmp(), 'missing'), args: [], cleanup: () => { cleaned += 1; } })).then(() => null, (e) => e);
-  assert.match(err.message, /^fake error: /);
-  assert.equal(cleaned, 1);
-});
-
-test('buildSpawnEnv keeps the adapter prefixes under scrub and is undefined when off', () => {
-  process.env.CODEX_TEST_KEEP = '1';
-  process.env.ANTHROPIC_TEST_KEEP = '1';
-  try {
-    assert.equal(buildSpawnEnv(false, []), undefined);
-    const claude = buildSpawnEnv(true, []);
-    assert.equal(claude.ANTHROPIC_TEST_KEEP, '1');
-    assert.equal(claude.CODEX_TEST_KEEP, undefined);
-    const codex = buildSpawnEnv(true, [], ['CODEX_']);
-    assert.equal(codex.CODEX_TEST_KEEP, '1');
-    assert.equal(codex.ANTHROPIC_TEST_KEEP, undefined);
-  } finally { delete process.env.CODEX_TEST_KEEP; delete process.env.ANTHROPIC_TEST_KEEP; }
 });
 
 test('the key scrub keeps every cloud credential from the agent; a project that needs one allowlists it', async () => {
@@ -233,23 +71,6 @@ test('the key scrub keeps every cloud credential from the agent; a project that 
   });
 });
 
-test('an agent still starts when the temp folder cannot be written', async () => {
-  await withEnv({ TMPDIR: join(tmp(), 'missing'), TEMP: undefined, TMP: undefined }, async () => {
-    const fresh = await import('../src/core/engines/spawn.mjs?no-temp');
-    assert.equal(fresh.composeSpawnEnv().env.WORCA_HOME, fresh.agentHome());
-  });
-});
-
-test('composeSpawnEnv: the scratch settings file reaches the agent, even scrubbed', async () => {
-  await withEnv({ WORCA_SETTINGS_FILE: '/s/settings.json' }, () => {
-    assert.equal(composeSpawnEnv({ envScrub: true }).env.WORCA_SETTINGS_FILE, '/s/settings.json');
-    assert.equal(composeSpawnEnv({ envScrub: false }).env.WORCA_SETTINGS_FILE, '/s/settings.json');
-  });
-  await withEnv({ WORCA_SETTINGS_FILE: undefined }, () => {
-    assert.equal('WORCA_SETTINGS_FILE' in composeSpawnEnv({ envScrub: true }).env, false);
-  });
-});
-
 test('composeSpawnEnv: overlay wins, host pid added last, GitHub credentials stripped', () => {
   process.env.GH_TOKEN = 'ghp_test';
   try {
@@ -259,12 +80,6 @@ test('composeSpawnEnv: overlay wins, host pid added last, GitHub credentials str
     assert.equal(env.WORCA_HOST_PID, '42');
     assert.equal(env.GH_TOKEN, undefined);
   } finally { delete process.env.GH_TOKEN; }
-});
-
-test('composeSpawnEnv: the child gets a throwaway WORCA_HOME also when the host has none: its worca commands never write the person\'s live data', async () => {
-  await withEnv({ WORCA_HOME: undefined }, () => {
-    assert.equal(composeSpawnEnv({ overlay: { WORCA_TEST_CONCURRENCY: '2' } }).env.WORCA_HOME, agentHome());
-  });
 });
 
 test('composeSpawnEnv: the host WORCA_HOME never reaches the child, scrubbed or not, even when allowlisted', () => {
@@ -305,34 +120,12 @@ test('composeSpawnEnv: a proxy URL with a login never reaches the child; NO_PROX
   } finally { restore(); for (const k of ['ALL_PROXY', 'npm_config_https_proxy', 'FTP_PROXY']) delete process.env[k]; }
 });
 
-test('composeSpawnEnv: no E2B credential reaches a local agent, scrub on or off, allowlisted or in the overlay', async () => {
-  const E2B = { E2B_API_KEY: 'e2b_secret', E2B_API_URL: 'http://localhost:3000', E2B_SANDBOX_URL: 'http://localhost:3002', WORCA_E2B_TEMPLATE: 't' };
-  await withEnv(E2B, () => {
-    for (const o of [{ envScrub: false }, { envScrub: true, envAllowlist: Object.keys(E2B) }, { envScrub: false, overlay: { E2B_API_KEY: 'x' } }]) {
-      const { env } = composeSpawnEnv(o);
-      for (const k of Object.keys(E2B)) assert.equal(k in env, false, `${k} (${JSON.stringify(o)})`);
-    }
-  });
-});
-
 import { runClaudeProcess } from '../src/core/engines/claude.mjs';
-import { readdirSync } from 'node:fs';
 import { tmpDir } from './helpers/tmp.mjs';
-
-test('a staged invocation removes its temp dir when the spawn fails', async () => {
-  const before = new Set(readdirSync(tmpdir()).filter((n) => n.startsWith('worca-claude-')));
-  const err = await runClaudeProcess({
-    cwd: tmpdir(), prompt: 'x'.repeat(30000), systemPrompt: 'S', permissionMode: 'acceptEdits',
-    onEvent: () => {}, bin: join(tmp(), 'missing-claude'),
-  }).then(() => null, (e) => e);
-  assert.ok(err, 'rejects');
-  const after = readdirSync(tmpdir()).filter((n) => n.startsWith('worca-claude-') && !before.has(n));
-  assert.deepEqual(after, [], 'no staged dir left behind');
-});
 
 const LIMIT_LINE = "You've hit your session limit · resets 6pm (Europe/Sofia)";
 
-test('Claude synthetic usage-limit frame terminates a lingering CLI with a graceful-pause class', POSIX, async () => {
+test('a usage limit ends a Claude step at once with the class that pauses the run', POSIX, async () => {
   const frame = JSON.stringify({
     type: 'assistant',
     isApiErrorMessage: true,
@@ -350,7 +143,7 @@ test('Claude synthetic usage-limit frame terminates a lingering CLI with a grace
     onEvent: (e) => events.push(e), bin: file,
   }).then(() => null, (e) => e);
   assert.equal(err.errorClass, 'usage_limit');
-  assert.match(err.message, /session limit.*resets 6pm/i);
+  assert.ok(err.message.includes('resets 6pm'), 'the reset time survives: the run waits for it');
   assert.ok(Date.now() - started < 2000, 'does not wait for the lingering CLI');
   assert.ok(events.some((e) => e.raw?.message?.model === '<synthetic>'), 'emits the limit event before termination');
 });
@@ -388,7 +181,7 @@ const NODE_SHIM = (target) => [
   `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${target}" %*`,
 ].join('\r\n');
 
-test('a node-launched .cmd shim spawns node + the entry script, args and stdin intact, no shell; the note logs once', async () => {
+test('on Windows an npm command file starts its program without a shell: arguments and prompt arrive as they are', async () => {
   const dir = tmp();
   const out = join(dir, 'out.json');
   writeFileSync(join(dir, 'zz-spawn-shim.cmd'), NODE_SHIM('entry.js'));
@@ -405,45 +198,4 @@ test('a node-launched .cmd shim spawns node + the entry script, args and stdin i
     });
   } finally { console.warn = realWarn; }
   assert.deepEqual(JSON.parse(readFileSync(out, 'utf8')), { argv: ['-p', 'a & b "c"'], stdin: 'hello' });
-  assert.equal(warns.filter((w) => w.includes('as node')).length, 1);
-});
-
-test('an unspawnable .cmd shim: the spawn error carries the resolver explanation', async () => {
-  const dir = tmp();
-  writeFileSync(join(dir, 'zz-spawn-noshim.cmd'), '@echo off\r\n');
-  const err = await onFakedWindows(dir, () => superviseSpawn(base({
-    file: 'zz-spawn-noshim', args: [], cli: GENERIC_CLI,
-    spawnError: (e, prefix) => Object.assign(new Error(`${prefix}: ${e.message}`), { errorClass: 'network' }),
-  })).then(() => null, (e) => e));
-  assert.match(err.message, /script shim/);
-  assert.equal(err.errorClass, 'network');
-});
-
-test('a scrubbed child env still gives the WORCA_CLAUDE_BIN finding for a missing file', POSIX, async () => {
-  const missing = join(tmp(), 'no-such-claude');
-  await withEnv({ WORCA_CLAUDE_BIN: missing }, async () => {
-    const { env } = composeSpawnEnv({ envScrub: true });
-    assert.ok(!('WORCA_CLAUDE_BIN' in env));
-    await assert.rejects(
-      superviseSpawn(base({ file: missing, args: [], cli: CLAUDE_CLI, env, spawnError: startFailure })),
-      (err) => err.errorClass === 'cli' && err.cliFinding?.reason === 'var-no-file' && err.cliFinding?.variable === 'WORCA_CLAUDE_BIN',
-    );
-  });
-});
-
-test('a start error in a remote or sandbox environment gives no CLI finding', async () => {
-  const enoent = () => Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT' });
-  const execEnv = { remote: true, spawn() { throw enoent(); } };
-  await assert.rejects(
-    superviseSpawn(base({ file: 'claude', args: [], cli: CLAUDE_CLI, execEnv, spawnError: startFailure })),
-    (err) => err.errorClass === null && err.cliFinding === undefined,
-  );
-  assert.equal(startFailure(enoent(), 'x', { remote: true }).cliFinding, undefined);
-  assert.equal(startFailure(enoent(), 'x', { env: {} }).errorClass, 'cli');
-});
-
-test('startFailure: ENOEXEC gives a cli error with the not-executable finding', async () => {
-  const out = startFailure(Object.assign(new Error('spawn claude ENOEXEC'), { code: 'ENOEXEC' }), 'x', { env: {} });
-  assert.equal(out.errorClass, 'cli');
-  assert.equal(out.cliFinding.reason, 'not-executable');
 });

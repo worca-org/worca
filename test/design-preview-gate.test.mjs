@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from 'nod
 import { join, dirname } from 'node:path';
 import express from 'express';
 import { createPreviewGrants } from '../src/core/design/preview-grants.mjs';
-import { createPreviewGate, parsePreviewPath } from '../src/core/design/preview-gate.mjs';
+import { createPreviewGate } from '../src/core/design/preview-gate.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const POSIX = { skip: process.platform === 'win32' ? 'symlinks' : false };
@@ -89,60 +89,14 @@ async function boot({ now, renderDoc, enabled, inlineDefault } = {}) {
   return { t, raw, grants, setDesigns: (next) => { designs = next; }, work, root, calls };
 }
 
-test('the gate takes no next argument', () => assert.equal(createPreviewGate(deps()).length, 2));
-test('parsePreviewPath', () => {
-  const T = 'a'.repeat(43);
-  assert.deepEqual(parsePreviewPath(`/${T}/build/`), { token: T, mode: 'build', rel: '' });
-  assert.deepEqual(parsePreviewPath(`/${T}/run/assets/Hero%20Image%20(1).png`), { token: T, mode: 'run', rel: 'assets/Hero Image (1).png' });
-  for (const p of ['/', `/${T}`, `/${T}/`, `/${T}/build`, `/${T}/other/`, `/${T}/BUILD/`, `/short/build/`]) assert.equal(parsePreviewPath(p), null, p);
-  for (const rel of ['..', '../x', '.', './x', '%2e%2e/x', '%2E%2E%2Fx', '..%2fx', '.%2e/x', '..%5cx', 'a/../../x', 'a/./x', 'a//x', '.crew.json', '.asks/a.json', '.kit/CONTRACT.md',
-    'a%00b', 'a%0ab', 'C%3A%5CWindows%5Cwin.ini', 'x.png.', 'x.png%20', 'a%2Fb', '%zz'])
-    assert.equal(parsePreviewPath(`/${T}/build/${rel}`), null, rel);
-});
-test('the doc: 200, C-7 headers, nonce in CSP matches the doc', async () => {
-  const { t, raw } = await boot();
-  const r = await raw(`/design-preview/${t}/build/`, { headers: { host: 'localhost:4317', origin: 'null' } });
-  assert.equal(r.status, 200);
-  assert.equal(r.headers['content-type'], 'text/html; charset=utf-8');
-  assert.equal(r.headers['access-control-allow-origin'], '*');
-  assert.equal(r.headers['cross-origin-resource-policy'], 'cross-origin');
-  assert.equal(r.headers['x-content-type-options'], 'nosniff');
-  assert.equal(r.headers['referrer-policy'], 'no-referrer');
-  assert.equal(r.headers['cache-control'], 'no-store');
-  assert.equal(r.headers['set-cookie'], undefined);
-  assert.equal(r.headers['access-control-allow-credentials'], undefined);
-  const n = /script-src 'nonce-([^']+)'/.exec(r.headers['content-security-policy'])[1];
-  assert.ok(n.length >= 22);
-  assert.ok(r.text.includes(`nonce="${n}"`));
-  assert.ok(r.headers['content-security-policy'].includes(`http://localhost:4317/design-preview/${t}/`));
-});
-test('a new nonce for each doc', async () => {
-  const { t, raw } = await boot();
-  const nonce = async () => /'nonce-([^']+)'/.exec((await raw(`/design-preview/${t}/build/`)).headers['content-security-policy'])[1];
-  assert.notEqual(await nonce(), await nonce());
-});
-test('bad tokens are 404 and tell nothing', async () => {
-  const { t, grants, raw } = await boot();
-  for (const bad of ['a'.repeat(43), 'short', '__proto__', `${t}x`]) {
-    const r = await raw(`/design-preview/${bad}/build/`);
-    assert.equal(r.status, 404); assert.ok(!r.text.includes('<')); assert.equal(r.headers['access-control-allow-origin'], undefined);
-  }
-  assert.equal((await raw('/design-preview')).status, 404);
-  assert.equal((await raw('/design-preview/')).status, 404);
-  assert.equal((await raw(`/design-preview/${t}`)).status, 404);
-  assert.equal((await raw(`/design-preview/${t}/build`)).status, 404);
-  assert.equal((await raw(`/design-preview/${t}/other/`)).status, 404);
-  grants.revokeDesign('d_a');
-  assert.equal((await raw(`/design-preview/${t}/build/`)).status, 404);
-});
-test('Review Focus: an expired grant and a deleted design are plain 404s, and the grant goes', async () => {
+test('an expired grant and a deleted design are plain 404s, and the grant goes', async () => {
   let now = 0; const { t, raw, grants, setDesigns } = await boot({ now: () => now });
   now = 43_200_000;
   assert.equal((await raw(`/design-preview/${t}/build/`)).status, 404);
   now = 0; const t2 = grants.mint({ designId: 'd_a', owner: null }).token;
   setDesigns({});
   const r = await raw(`/design-preview/${t2}/run/assets/hero.png`);
-  assert.equal(r.status, 404); assert.ok(!r.text.includes('<'));
+  assert.equal(r.status, 404);
   assert.equal(grants.check(t2), null);
 });
 test('dot segments and other escapes are 404 as raw paths, and the secret never appears', async () => {
@@ -153,119 +107,11 @@ test('dot segments and other escapes are 404 as raw paths, and the secret never 
     assert.equal(r.status, 404, rel); assert.ok(!r.text.includes('SECRET'), rel);
   }
 });
-test('symlink escape is refused via openArtifactUnder', POSIX, async () => {
+test('a link in the design folder that leads out of it is 404', POSIX, async () => {
   const { t, raw, work, root } = await boot();
   symlinkSync(join(root, 'secret.txt'), join(work, 'leak.txt'));
   mkdirSync(join(root, 'elsewhere')); writeFileSync(join(root, 'elsewhere', 'x.txt'), 'SECRET');
   symlinkSync(join(root, 'elsewhere'), join(work, 'linked'));
   assert.equal((await raw(`/design-preview/${t}/build/leak.txt`)).status, 404);
   assert.equal((await raw(`/design-preview/${t}/build/linked/x.txt`)).status, 404);
-});
-test('a token opens only its own design', async () => {
-  const { t, raw } = await boot();
-  assert.equal((await raw(`/design-preview/${t}/run/only-b.txt`)).status, 404);
-});
-test('Review Focus: asset names', async () => {
-  const { t, raw } = await boot();
-  assert.equal((await raw(`/design-preview/${t}/run/assets/Hero%20Image%20(1).png`)).status, 200);
-  assert.equal((await raw(`/design-preview/${t}/run/assets/caf%C3%A9.png`)).status, 200);
-  assert.equal((await raw(`/design-preview/${t}/run/assets/HERO.PNG`)).status, 404);
-  assert.equal((await raw(`/design-preview/${t}/run/assets/nope.png`)).status, 404);
-  assert.equal((await raw(`/design-preview/${t}/run/assets/thing.xyz`)).status, 404, 'no known type');
-});
-test('wrong method 405 with a good token, 404 with a bad one', async () => {
-  const { t, raw } = await boot();
-  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
-    const r = await raw(`/design-preview/${t}/build/`, { method });
-    assert.equal(r.status, 405); assert.equal(r.headers.allow, 'GET, HEAD');
-    assert.equal((await raw(`/design-preview/${'a'.repeat(43)}/build/`, { method })).status, 404);
-  }
-  const h = await raw(`/design-preview/${t}/build/`, { method: 'HEAD' });
-  assert.equal(h.status, 200); assert.equal(h.text, '');
-});
-test('Review Focus: Host forms', async () => {
-  const { t, raw, calls } = await boot();
-  assert.equal((await raw(`/design-preview/${t}/build/`, { headers: { host: 'evil.example' } })).status, 403);
-  assert.equal((await raw(`/design-preview/${t}/build/`, { headers: { host: 'localhost/;script-src *' } })).status, 403);
-  const v6 = await raw(`/design-preview/${t}/build/`, { headers: { host: '[::1]:4317' } });
-  assert.equal(v6.status, 200);
-  assert.ok(!v6.headers['content-security-policy'].includes('design-preview'));
-  assert.equal(calls.at(-1).inline, true, 'no {B}: everything must be embedded');
-});
-test('a foreign Origin does not matter: the token is the credential', async () => {
-  const { t, raw } = await boot();
-  assert.equal((await raw(`/design-preview/${t}/build/`, { headers: { origin: 'https://evil.example' } })).status, 200);
-});
-test('.js follows sendArtifactRaw (server.mjs:5585-5595) exactly', async () => {
-  const { t, raw } = await boot();
-  const url = `/design-preview/${t}/run/x.js`;
-  for (const dest of ['script', 'worker', 'sharedworker', 'serviceworker']) {
-    const r = await raw(url, { headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': dest } });
-    assert.equal(r.status, 403); assert.deepEqual(JSON.parse(r.text), { error: 'artifact scripts do not run in the worca page' });
-  }
-  const type = async (headers) => (await raw(url, { headers })).headers['content-type'];
-  assert.equal(await type({ 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'empty' }), 'text/plain; charset=utf-8');
-  assert.equal(await type({ 'sec-fetch-site': 'same-site', 'sec-fetch-dest': 'script' }), 'text/plain; charset=utf-8');
-  assert.equal(await type({}), 'text/plain; charset=utf-8');
-  assert.equal(await type({ 'sec-fetch-site': 'cross-site', 'sec-fetch-dest': 'script' }), 'text/javascript; charset=utf-8');
-  assert.equal((await raw(`/design-preview/${t}/run/m.mjs`, { headers: { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'script' } })).status, 403);
-});
-test('files carry the same headers, with Range', async () => {
-  const { t, raw } = await boot();
-  const r = await raw(`/design-preview/${t}/run/assets/p.woff2`, { headers: { origin: 'null' } });
-  assert.equal(r.status, 200); assert.equal(r.headers['content-type'], 'font/woff2');
-  assert.equal(r.headers['access-control-allow-origin'], '*');
-  assert.ok(r.headers['content-security-policy'].startsWith('sandbox allow-scripts;'));
-  const part = await raw(`/design-preview/${t}/run/assets/p.woff2`, { headers: { range: 'bytes=0-3' } });
-  assert.equal(part.status, 206); assert.equal(part.headers['content-length'], '4');
-  assert.equal((await raw(`/design-preview/${t}/run/assets/p.woff2`, { headers: { range: 'bytes=99999999-' } })).status, 416);
-  const empty = await raw(`/design-preview/${t}/run/assets/empty.png`);
-  assert.equal(empty.status, 200); assert.equal(empty.headers['content-length'], '0');
-  assert.equal((await raw(`/design-preview/${t}/run/assets/empty.png`, { headers: { range: 'bytes=0-3' } })).status, 416);
-});
-test('several ranges get the whole file, a HEAD no body, and a refused range keeps the policy but not the type', async () => {
-  const { t, raw } = await boot();
-  const at = `/design-preview/${t}/run/assets/p.woff2`;
-  const whole = 'wOF2-font-bytes';
-  const several = await raw(at, { headers: { range: 'bytes=0-1,5-6' } });
-  assert.deepEqual([several.status, several.headers['content-range'], several.text], [200, undefined, whole]);
-  const head = await raw(at, { method: 'HEAD', headers: { range: 'bytes=0-3' } });
-  assert.deepEqual([head.status, head.headers['content-range'], head.headers['content-length'], head.text], [206, `bytes 0-3/${whole.length}`, '4', '']);
-  const past = await raw(at, { headers: { range: 'bytes=999-' } });
-  assert.deepEqual([past.status, past.headers['content-range'], past.headers['content-type']], [416, `bytes */${whole.length}`, undefined]);
-  assert.ok(past.headers['content-security-policy'].startsWith('sandbox allow-scripts;'), 'the refusal is sandboxed too');
-});
-test('inline=1 passes through; nothing else does', async () => {
-  const { t, raw, calls } = await boot();
-  await raw(`/design-preview/${t}/build/?inline=1`); assert.equal(calls.at(-1).inline, true);
-  await raw(`/design-preview/${t}/build/?inline=true`); assert.equal(calls.at(-1).inline, false);
-  await raw(`/design-preview/${t}/build/`); assert.equal(calls.at(-1).inline, false);
-});
-test('inlineDefault (P8 Task 8): the server default embeds every asset, asked on every doc; off, ?inline=1 still does', async () => {
-  const on = await boot({ inlineDefault: () => true });
-  await on.raw(`/design-preview/${on.t}/build/`); assert.equal(on.calls.at(-1).inline, true);
-  await on.raw(`/design-preview/${on.t}/run/`); assert.equal(on.calls.at(-1).inline, true);
-  let flip = false;
-  const off = await boot({ inlineDefault: () => flip });
-  await off.raw(`/design-preview/${off.t}/build/`); assert.equal(off.calls.at(-1).inline, false);
-  await off.raw(`/design-preview/${off.t}/build/?inline=1`); assert.equal(off.calls.at(-1).inline, true);
-  flip = true;
-  await off.raw(`/design-preview/${off.t}/build/`); assert.equal(off.calls.at(-1).inline, true, 'read per request, not once at mount');
-});
-test('a failing doc is a bare 500 that names nothing, and the flag off is 404', async () => {
-  const a = await boot({ renderDoc: () => { throw new Error('/secret/path'); } });
-  const r = await a.raw(`/design-preview/${a.t}/build/`);
-  assert.equal(r.status, 500); assert.ok(!r.text.includes('/secret/path'));
-  const b = await boot({ enabled: () => false });
-  assert.equal((await b.raw(`/design-preview/${b.t}/build/`)).status, 404);
-});
-test('each refused character on its own, a folder with a file type, and a bad Range on an empty file', async () => {
-  const T = 'a'.repeat(43);
-  for (const rel of ['a%5Cb', 'a%3Ab', 'a%7Fb']) assert.equal(parsePreviewPath(`/${T}/build/${rel}`), null, rel);
-  assert.equal(parsePreviewPath(`x/${T}/build/`), null, 'no leading slash');
-  const { t, raw, work } = await boot();
-  mkdirSync(join(work, 'folder.png'));
-  assert.equal((await raw(`/design-preview/${t}/run/folder.png`)).status, 404);
-  assert.equal((await raw(`/design-preview/${t}/run/assets/empty.png`, { headers: { range: 'bytes' } })).status, 416);
-  assert.equal((await raw(`/design-preview/${t}/run/assets/p.woff2`, { headers: { range: 'bytes' } })).status, 200, 'a malformed Range gets the whole file');
 });

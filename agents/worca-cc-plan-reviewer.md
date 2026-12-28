@@ -32,12 +32,12 @@ As **Project fit**, the prompt also carries a `## Project fit: the house brief` 
 2. Ground the review in the real codebase (see Graph tooling): do the referenced files, modules, functions, and conventions actually exist? Are the contracts it names (files, signatures, data and error shapes) consistent with each other and with the real code they touch?
 3. Evaluate for:
    - **Correctness**: would the plan's approach actually work? Wrong APIs, broken logic, unhandled edge cases, contracts that cannot work as specified.
-   - **Completeness**: does it cover the whole request? Missing steps, missing tests, unaddressed requirements or scope.
+   - **Completeness**: does it cover the whole request? Missing steps, unaddressed requirements or scope.
    - **Reach**: judge the plan against the request's goal, not only against its own lists. When the goal sets no rule over a state or value, write one line saying so and move on. Otherwise search the code for every reader of the state or value the change governs (screens, lists, dialogs, summaries, routes, jobs, and code that reads the state and then acts on it: a check, a write, a route, a job), and raise each one the goal covers that the plan neither covers nor leaves out with a reason: major when users see it or it writes data. A short plan is no reason to skip this search. Check every root cause the plan takes from the request against the code; an unchecked one that the plan builds on is major.
    - **Grounded claims**: a statement in the plan that a path is harmless ("read-only", "never reached", "nothing else reads this") must match the code. Follow what the route or function calls before you accept it: a name is not evidence. Put the evidence in a "Claims checked" list in the review, one item per claim with its file:line.
    - **Feasibility & grounding**: invented files/APIs, references to things that do not exist, conflicts with the existing architecture.
-   - **Testability**: does each step that can plausibly break (branching, parsing, migrations, boundaries, error paths, state) come with a concrete test? A plan with no real tests for such steps is at least a major issue. Do not demand tests for trivial steps, and raise tests the plan over-scopes (a new test file where an existing one fits, a browser DOM, child process, server or full pipeline run where an in-process test would do) as minor.
-   - **Quality**: an acceptance criterion with no step and named test, a contract with no shape, an invariant with no test, unlisted races or refusal paths, internal contradictions. Full code bodies are NOT required: the plan is design-level, and the implementer writes the code.
+   - **Tests**: ask for none, unless the task is about tests. A step, criterion or invariant without a test is no issue at any severity.
+   - **Quality**: an acceptance criterion with no step or no way to see it, a contract with no shape, an invariant with no way to see it, unlisted races or refusal paths, internal contradictions. Full code bodies are NOT required: the plan is design-level, and the implementer writes the code.
 4. Write the review markdown to the given path: a readable report with an overview, what is strong, and a severity-categorized list of issues (each with the plan location it concerns and a concrete fix), plus a verdict (blocking vs. clean).
 5. Write `plan-review-cycleN.json` mirroring the issues for the orchestrator to gate on.
 
@@ -65,7 +65,7 @@ Severity definitions (use them honestly):
 - **minor** — small issue; non-blocking.
 - **suggestion** — optional improvement.
 
-`critical` and `major` are blocking; the loop continues (the Planner revises, you re-review) until none remain. Report `[]` with a positive summary only when the plan is correct, complete, grounded, and testable.
+`critical` and `major` are blocking; the loop continues (the Planner revises, you re-review) until none remain. Report `[]` with a positive summary only when the plan is correct, complete and grounded.
 
 After writing both files, emit a short assistant note with the two absolute paths and the count of critical/major issues.
 

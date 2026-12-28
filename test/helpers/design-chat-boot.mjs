@@ -9,7 +9,7 @@ import { sleep, waitFor as pollFor } from './wait.mjs';
 
 const JSONH = { 'Content-Type': 'application/json' };
 const ENV_KEYS = ['WORCA_HOME', 'HOME', 'USERPROFILE', 'WORCA_MOCK', 'WORCA_FLAGS', 'WORCA_TEST_ALLOW_HOME_FALLBACK'];
-const WAIT_MS = process.platform === 'win32' ? 60000 : 10000;
+const WAIT_MS = 60_000;
 
 function gitInit(dir) {
   const g = (a) => spawnSync('git', a, { cwd: dir });

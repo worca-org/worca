@@ -1,9 +1,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { getDb } from '../src/core/db.mjs';
-import { setupFromBody } from '../src/shared/run-presets.mjs';
-import { createPreset, readPreset, listPresets, updatePreset, duplicatePreset, deletePreset, readRunSetup, createPresetFromRun } from '../src/core/run-presets-store.mjs';
+import { createPreset, deletePreset, duplicatePreset, listPresets, readPreset, updatePreset } from '../src/core/run-presets-store.mjs';
+import { completeSnapshot, presetRefusals } from '../src/core/run-presets-check.mjs';
 
 useTempHome(after, 'worca-run-presets-store-');
 
@@ -20,100 +19,37 @@ test('a preset round-trips and never keeps the task, the new-branch name or a co
   assert.deepEqual(back.scope, { kind: 'project', ref: 'api-12345678' });
 });
 
-test('names are unique per owner ignoring case; duplicate picks a free name; owners are isolated', () => {
-  const a = createPreset({ name: 'Nightly', setup: {} });
-  assert.throws(() => createPreset({ name: 'NIGHTLY', setup: {} }), (e) => e.code === 'DUPLICATE');
-  assert.equal(duplicatePreset(a.id).name, 'Nightly (copy)');
-  assert.equal(duplicatePreset(a.id).name, 'Nightly (copy 2)');
-  const b = createPreset({ name: 'Nightly', setup: {} }, { owner: 'ana' });
-  assert.equal(readPreset(b.id, { owner: 'bo' }), null);
-  assert.equal(deletePreset(b.id, { owner: 'bo' }), false);
-  assert.equal(listPresets({ owner: 'ana' }).length, 1);
+test('a preset is for the person who made it: another one does not see, copy, change or delete it', () => {
+  const p = createPreset({ name: 'Mine', scope: { kind: 'global' }, setup: SETUP }, { owner: 'ada' });
+  const bob = { owner: 'bob' };
+  assert.equal(readPreset(p.id, bob), null);
+  assert.deepEqual(listPresets(bob), []);
+  assert.throws(() => updatePreset(p.id, { name: 'Taken' }, bob), { code: 'NOT_FOUND' });
+  assert.throws(() => duplicatePreset(p.id, bob), { code: 'NOT_FOUND' });
+  assert.equal(deletePreset(p.id, bob), false);
+  assert.deepEqual(readPreset(p.id, { owner: 'ada' }), p);
+  assert.equal(deletePreset(p.id, { owner: 'ada' }), true);
+  assert.equal(readPreset(p.id), null);
 });
 
-test('update renames and re-scopes; a global scope drops branch names; bad input throws BAD_PRESET', () => {
-  const p = createPreset({ name: 'Scoped', scope: { kind: 'project', ref: 'api-12345678' }, setup: SETUP });
-  const u = updatePreset(p.id, { name: 'Global now', scope: { kind: 'global' } });
-  assert.equal(u.name, 'Global now');
-  assert.equal(u.setup.sourceBranch, undefined);
-  assert.throws(() => updatePreset(p.id, { name: '' }), (e) => e.code === 'BAD_PRESET');
-  assert.throws(() => createPreset({ name: 'Big', setup: { tags: ['x'.repeat(40000)] } }), (e) => e.code === 'BAD_PRESET');
-  assert.throws(() => updatePreset('rp_000000000000', { name: 'x' }), (e) => e.code === 'NOT_FOUND');
-});
+test('a preset keeps what the form showed for every step and loop, and its check names everything of it that is gone since', async () => {
+  const setup = { workflowId: 'wf_mine', guardrailsId: 'mine', overlay: { nodes: { n_plan: { model: 'claude-opus-5-5' }, n_rev: { fanOut: false } } } };
+  const node = (over) => ({ kind: 'agent', model: 'claude-sonnet-5-5', effort: 'high', engine: 'claude', fanOut: true, askQuestions: true, subagentModel: 'sonnet', ...over });
+  const kept = completeSnapshot(setup, { nodes: { n_plan: node(), n_impl: node({ model: 'gpt-5.5', engine: 'codex', pinned: true }), n_rev: node(), n_sh: { kind: 'script' } }, wires: { w5: { maxCycles: 4 } } });
+  const rest = { fanOut: true, askQuestions: true, subagentModel: 'sonnet' };
+  assert.deepEqual(kept, { ...setup, overlay: { wires: { w5: { maxCycles: 4 } }, nodes: { n_plan: { model: 'claude-opus-5-5', ...rest },
+    n_impl: { model: 'gpt-5.5', effort: 'high', engine: 'codex', ...rest }, n_rev: { model: 'claude-sonnet-5-5', effort: 'high', ...rest, fanOut: false } } } });
 
-const FULL = { workflowId: 'wf_default', guardrailsId: 'normal', sourceBranch: 'main', sameAsSource: true, mock: true,
-  overlay: { nodes: { n_plan: { model: 'claude-haiku-4-5', effort: 'medium', fanOut: false },
-    n_impl: { model: 'claude-opus-5-5', effort: 'high', fanOut: true } }, wires: { w5: { maxCycles: 2 } } } };
-const TASK = { prompt: 'fix login', title: 'Fix login', promptMarkdown: '# x', extras: ['a.md'], featureBranch: 'feat/x',
-  allowUnguardedEngine: true, pastTeamCap: true, policyReason: 'r', scheduledFor: '2026-10-18T10:00:00.000Z', projectDir: '/tmp/api' };
-const runSetupOfBody = (body) => setupFromBody(body, { scope: 'project' });
-const seedRun = (id, runSetup, { target = 'project', ws = null } = {}) => getDb()
-  .prepare('INSERT INTO pipelines (id, project_key, workspace_key, target, run_setup) VALUES (?, ?, ?, ?, ?)')
-  .run(id, 'api-12345678', ws, target, runSetup == null ? null : JSON.stringify(runSetup));
-
-test('writeState keeps run_setup from the INSERT; a later write (a resume) never clears it', async () => {
-  const { writeState } = await import('../src/core/artifacts.mjs');
-  const st = { id: 'rsetup01', projectKey: 'api-12345678', status: 'running', phase: 'plan' };
-  await writeState('/tmp/x-rsetup01', st, { runSetup: JSON.stringify({ workflowId: 'wf_default' }) });
-  await writeState('/tmp/x-rsetup01', { ...st, status: 'done' });
-  assert.deepEqual(readRunSetup('rsetup01').setup, { workflowId: 'wf_default' });
-});
-
-test('writeState stores rerun_of and extras_names at the INSERT; a later write never changes or clears them', async () => {
-  const { writeState } = await import('../src/core/artifacts.mjs');
-  const st = { id: 'rerun001', projectKey: 'api-12345678', status: 'running', phase: 'plan' };
-  await writeState('/tmp/x-rerun001', st, { rerunOf: 'src00001', extrasNames: ['a.md', 'b.md'] });
-  const cols = () => getDb().prepare('SELECT rerun_of, extras_names FROM pipelines WHERE id = ?').get('rerun001');
-  assert.deepEqual({ ...cols() }, { rerun_of: 'src00001', extras_names: '["a.md","b.md"]' });
-  await writeState('/tmp/x-rerun001', { ...st, status: 'done' });
-  await writeState('/tmp/x-rerun001', { ...st, status: 'done' }, { rerunOf: 'other', extrasNames: [] });
-  assert.deepEqual({ ...cols() }, { rerun_of: 'src00001', extras_names: '["a.md","b.md"]' });
-  await writeState('/tmp/x-rerun002', { ...st, id: 'rerun002' });
-  assert.deepEqual({ ...getDb().prepare('SELECT rerun_of, extras_names FROM pipelines WHERE id = ?').get('rerun002') }, { rerun_of: null, extras_names: null });
-});
-
-test('writeState stores plan_ref at the INSERT like rerun_of; a later write never changes or clears it', async () => {
-  const { writeState } = await import('../src/core/artifacts.mjs');
-  const ref = { from: 'text', name: 'plan.md', bytes: 4, sha256: 'ab12cd34' + '0'.repeat(56) };
-  const st = { id: 'plnref01', projectKey: 'api-12345678', status: 'running', phase: 'plan' };
-  await writeState('/tmp/x-plnref01', st, { planRef: ref });
-  const col = () => getDb().prepare('SELECT plan_ref FROM pipelines WHERE id = ?').get('plnref01').plan_ref;
-  assert.deepEqual(JSON.parse(col()), ref);
-  await writeState('/tmp/x-plnref01', { ...st, status: 'done' });
-  await writeState('/tmp/x-plnref01', { ...st, status: 'done' }, { planRef: { ...ref, name: 'other.md' } });
-  assert.deepEqual(JSON.parse(col()), ref);
-  await writeState('/tmp/x-plnref02', { ...st, id: 'plnref02' });
-  assert.equal(getDb().prepare('SELECT plan_ref FROM pipelines WHERE id = ?').get('plnref02').plan_ref, null);
-});
-
-test('a preset saved from a run equals the preset saved from the same picks in New run', () => {
-  const stored = runSetupOfBody({ ...TASK, ...FULL });
-  for (const k of Object.keys(TASK)) assert.equal(k in stored, false, `${k} is never stored`);
-  seedRun('runeq001', stored);
-  const scope = { kind: 'project', ref: 'api-12345678' };
-  const fromRun = createPresetFromRun('runeq001', { name: 'From run', scope });
-  const byHand = createPreset({ name: 'By hand', scope, setup: setupFromBody({ ...FULL, title: 'other', prompt: 'other' }, { scope: 'project' }) });
-  assert.deepEqual(fromRun.setup, byHand.setup);
-  assert.deepEqual(fromRun.scope, byHand.scope);
-});
-
-test('a global preset saved from a run drops the branch names, like one saved in New run', () => {
-  seedRun('runeq002', runSetupOfBody(FULL));
-  const p = createPresetFromRun('runeq002', { name: 'Any from run', scope: { kind: 'global' } });
-  assert.equal(p.setup.sourceBranch, undefined);
-  assert.equal(p.setup.sameAsSource, true);
-});
-
-test('a pre-v62 run has no setup: readRunSetup answers null and saving throws NO_RUN_SETUP; an unknown run is NOT_FOUND', () => {
-  seedRun('legacy02', null);
-  assert.deepEqual(readRunSetup('legacy02'), { setup: null, target: { kind: 'project', ref: 'api-12345678' } });
-  assert.throws(() => createPresetFromRun('legacy02', { name: 'x', scope: { kind: 'global' } }), (e) => e.code === 'NO_RUN_SETUP');
-  assert.equal(readRunSetup('nope0000'), undefined);
-  assert.equal(readRunSetup('../etc'), undefined);
-  assert.throws(() => createPresetFromRun('nope0000', { name: 'x' }), (e) => e.code === 'NOT_FOUND');
-});
-
-test('a corrupt run_setup reads as no setup, and a workspace run names its workspace as the target', () => {
-  getDb().prepare("INSERT INTO pipelines (id, project_key, workspace_key, target, run_setup) VALUES ('wsrun001', 'api-12345678', 'wks-abc', 'workspace', '{bad')").run();
-  assert.deepEqual(readRunSetup('wsrun001'), { setup: null, target: { kind: 'workspace', ref: 'wks-abc' } });
+  const agent = (id, key) => ({ id, kind: 'agent', key, config: {} });
+  const models = [{ id: 'claude-opus-5-5', efforts: ['high'] }, { id: 'claude-sonnet-5-5', efforts: ['high'] }, { id: 'gpt-5.5', efforts: ['high'], engine: 'codex' }];
+  const ctx = { scope: { kind: 'project', ref: 'api-12345678' }, scopeExists: async () => true, models, engine: 'claude', guardrailExists: async () => true, defaultGuardrailsId: () => 'normal',
+    assertWorkflow: async (id) => ({ id, nodes: [agent('n_plan', 'planner'), agent('n_impl', 'implementer'), agent('n_rev', 'reviewer')], wires: [{ id: 'w5' }] }) };
+  const broken = async (over) => (await presetRefusals(kept, { ...ctx, ...over })).map((b) => `${b.item} ${b.ref}`);
+  assert.deepEqual(await broken({}), []);
+  assert.deepEqual(await broken({ scopeExists: async () => false }), ['project api-12345678']);
+  assert.deepEqual(await broken({ guardrailExists: async () => false }), ['guardrails mine']);
+  assert.deepEqual(await broken({ assertWorkflow: async () => { throw Object.assign(new Error('gone'), { code: 'NOT_FOUND' }); } }), ['workflow wf_mine']);
+  assert.deepEqual(await broken({ assertWorkflow: async (id) => ({ id, nodes: [agent('n_plan', 'planner'), agent('n_impl', 'implementer')], wires: [] }) }), ['node n_rev', 'loop w5']);
+  assert.deepEqual(await broken({ models: models.slice(1) }), ['model n_plan']);
+  assert.deepEqual(await broken({ engineRefusal: async () => 'not signed in' }), ['engine claude']);
 });

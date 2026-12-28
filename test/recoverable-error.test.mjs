@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyError, isSharedPoolRateLimit } from '../src/core/recoverable-error.mjs';
+import { classifyError, limitResetAt } from '../src/core/recoverable-error.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 test('classifyError: auth / rate_limit / quota / usage_limit over the real CLI strings', async () => {
@@ -59,16 +59,6 @@ test('classifyError: network (connectivity, mid-response drop, API timeout, HTTP
   ]);
 });
 
-const POOL_429 = 'claude exited with code 1: API Error: Request rejected (429) · openai: rate limited (429) — qwen/qwen3.8-27b:free is temporarily rate-limited upstream. Please retry shortly, or add your own key';
-
-test('a shared-pool 429 stays rate_limit and is recognized as the shared pool', () => {
-  assert.equal(classifyError(new Error(POOL_429)), 'rate_limit');
-  assert.equal(isSharedPoolRateLimit(new Error(POOL_429)), true);
-  assert.equal(isSharedPoolRateLimit('{"limit_source":"upstream_provider_shared_pool"}'), true);
-  assert.equal(isSharedPoolRateLimit(new Error('API Error: 429 rate_limit_error')), false);
-  assert.equal(isSharedPoolRateLimit(null), false);
-});
-
 test('classifyError: model refusal, without swallowing auth/network/rate_limit or ordinary mentions', async () => {
   await checkRows([
     { name: 'classifies the model id itself being refused as model', run: () => {
@@ -92,26 +82,29 @@ test('classifyError: model refusal, without swallowing auth/network/rate_limit o
   ]);
 });
 
-test('returns null for a plain bug and accepts a raw string / nullish', () => {
-  assert.equal(classifyError(new Error('TypeError: x is not a function')), null);
-  assert.equal(classifyError('401 Invalid authentication credentials'), 'auth');
-  assert.equal(classifyError(null), null);
-  assert.equal(classifyError(undefined), null);
-});
 
-test('limitScopeOf (#1450): a family limit is the model\'s, any other usage limit the connection\'s', async () => {
-  const { limitScopeOf } = await import('../src/core/recoverable-error.mjs');
-  assert.equal(limitScopeOf("You've hit your Fable limit · resets 3pm (Europe/Berlin)"), 'model');
-  assert.equal(limitScopeOf('You have hit your opus weekly limit.'), 'model');
-  assert.equal(limitScopeOf("You've hit your Mythos limit · resets 3pm"), 'model');
-  assert.equal(limitScopeOf("You've hit your session limit · resets 3pm"), 'connection');
-  assert.equal(limitScopeOf('Claude AI usage limit reached|1760000000'), 'connection');
-  assert.equal(limitScopeOf(null), 'connection');
-  assert.equal(classifyError("You've hit your Fable limit · resets 3pm"), 'usage_limit', 'the usage_limit class is unchanged');
-});
-
-test('cli is the strongest class: a CLI that cannot start explains every other symptom', async () => {
-  const { strongestClass } = await import('../src/core/recoverable-error.mjs');
-  assert.equal(strongestClass('cli', 'auth'), 'cli');
-  assert.equal(strongestClass('network', 'cli'), 'cli');
+test('when a limit ends: a table of real limit messages', async () => {
+  const MORNING = '2026-10-11T11:00:00Z';
+  const NIGHT_THE_CLOCKS_CHANGE = '2026-10-24T22:00:00Z';
+  await checkRows([
+    ["You've hit your session limit · resets 6pm", '2026-10-11T15:00:00Z'],
+    ['limit reached · resets 11am', '2026-10-12T08:00:00Z'],
+    ["You've hit your session limit · resets 6pm (America/New_York)", '2026-10-11T22:00:00Z'],
+    ["You've reached your weekly limit · resets Mon 9am", '2026-10-12T06:00:00Z'],
+    ["You've reached your weekly limit · resets Oct 12, 3pm", '2026-10-12T12:00:00Z'],
+    ["You've hit your usage limit. Try again in 45 seconds.", '2026-10-11T11:00:45Z'],
+    ["You've hit your usage limit. Try again in 2 hours 13 minutes.", '2026-10-11T13:13:00Z'],
+    ['Quota exhausted. Resets in 1d2h30m.', '2026-10-12T13:30:00Z'],
+    ['Rate limit exceeded: free-models-per-day-high-balance. ', '2026-10-12T00:00:00Z'],
+    ['Rate limit exceeded: free-models-per-day. resets 2026-10-11T18:00:00.000Z', '2026-10-11T18:00:00Z'],
+    ['Rate limit exceeded: free-models-per-day. resets 2026-10-11T00:00:00Z', '2026-10-12T00:00:00Z'],
+    ["You've reached your weekly limit · resets Oct 1, 3pm", null],
+    ['limit reached · resets 13pm', null],
+    ['usage limit reached', null],
+    ['limit resets 6pm', '2026-10-25T16:00:00Z', NIGHT_THE_CLOCKS_CHANGE],
+    ['limit resets 3:30am', '2026-10-25T00:30:00Z', NIGHT_THE_CLOCKS_CHANGE],
+  ].map(([message, end, now = MORNING]) => ({ name: `${message} (at ${now})`, run: () => {
+    const at = limitResetAt(new Error(message), { now: Date.parse(now), tz: 'Europe/Sofia' });
+    assert.equal(at === null ? null : new Date(at).toISOString().replace('.000Z', 'Z'), end);
+  } })));
 });

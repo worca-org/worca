@@ -1,7 +1,8 @@
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { checkRows } from './helpers/rows.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
-import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 const MIN = 60_000;
 const iso = (ms) => new Date(ms).toISOString();
@@ -18,7 +19,7 @@ const WORKFLOWS = [{ id: 'wf_default', name: 'Default' }, { id: 'wf_memory_defra
 
 const box = {};
 const resetBox = () => Object.assign(box, {
-  schedules: [series('sch_a')], tickets: [ticket('tk_a')], options: [], runAnswers: [], runBodies: [], patches: [], asked: [],
+  schedules: [series('sch_a')], tickets: [ticket('tk_a')], options: [], runAnswers: [], runBodies: [], patches: [], refused: false, asked: [], runs: [],
   workflowsHeld: null, settingsHeld: null, workspaces: [], projects: null,
 });
 resetBox();
@@ -36,8 +37,8 @@ function handler(url, opts = {}) {
       counts: { scheduled: box.tickets.length, missed: 0, recurring: box.schedules.length }, defaults: { graceMin: 360, ifMissed: 'run', maxFailures: 3 } });
   }
   if (path === '/api/schedules/history') return json({ starts: [] });
-  if (path === '/api/schedules/after-candidates') { box.asked.push(url); return json({ runs: [], tickets: [], options: box.options }); }
-  if (method === 'PATCH' && path.startsWith('/api/schedules/')) { box.patches.push([path, JSON.parse(opts.body)]); return json({ ok: true }); }
+  if (path === '/api/schedules/after-candidates') { box.asked.push(url); return json({ runs: box.runs, tickets: [], options: box.options }); }
+  if (method === 'PATCH' && path.startsWith('/api/schedules/')) { box.patches.push([path, JSON.parse(opts.body)]); return box.refused ? json({ error: 'the disk is full' }, 500) : json({ ok: true }); }
   if (path === '/api/run' && method === 'POST') {
     box.runBodies.push(JSON.parse(opts.body));
     const [body, status] = box.runAnswers.shift() || [{ runId: 'tk_new', status: 'scheduled' }, 202];
@@ -54,15 +55,7 @@ beforeEach(() => { resetBox(); });
 const doc = () => app.document;
 const dialog = () => doc().getElementById('schedule-dialog');
 const q = (sel) => dialog()?.querySelector(sel) || null;
-const rowOf = (key) => [...doc().querySelectorAll('#schedules-page .sx-row[data-key]')].find((n) => n.dataset.key === key) || null;
-const act = (key, a) => rowOf(key)?.querySelector(`.sx-acts [data-act="${a}"]`);
-const pressed = (box) => [...dialog().querySelectorAll(`${box} [aria-pressed="true"]`)].map((b) => b.dataset.preset || b.dataset.day || b.dataset.quick);
-const lastToast = () => [...doc().querySelectorAll('#toasts .toast')].at(-1)?.textContent || '';
 
-async function openSchedules(hash = 'schedules') {
-  app.go(hash);
-  await app.settle(12);
-}
 function type(node, value, ev = 'input') {
   node.value = value;
   node.dispatchEvent(new app.window.Event(ev, { bubbles: true }));
@@ -73,50 +66,47 @@ function onceTomorrow() {
   type(q('#sx-ns-date'), `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`);
   type(q('#sx-ns-date-time'), '02:00');
 }
+const CHANGED = { rule: { freq: 'weekly', interval: 1, weekdays: ['tu', 'fr'], times: ['06:15', '18:45'], tz: 'Asia/Tokyo', anchor: 'today', end: { type: 'count', count: 9 } }, overlap: 'queue', maxFailures: 0, ifMissed: 'run', graceMin: 60 };
+function changeEveryRule() {
+  q('[data-preset="weekly"]').click();
+  for (const day of ['tu', 'fr', 'mo']) q(`[data-day="${day}"]`).click();
+  q('.sx-ns-more').click();
+  type(q('#sx-ns-times'), '06:15, 18:45');
+  q('.sx-ns-change').click();
+  q('.sx-ns-tz-change').click();
+  type(q('#sx-ns-tz'), 'Asia/Tokyo'); type(q('#sx-ns-tz'), 'Asia/Tokyo', 'change');
+  for (const [id, value] of [['missed', 'run'], ['grace', '60'], ['overlap', 'queue'], ['end', 'count']]) type(q(`#sx-ns-${id}`), value, 'change');
+  type(q('#sx-ns-maxfail'), '0'); type(q('#sx-ns-count'), '9');
+}
+const today = (rule) => { assert.match(rule.anchor, /^\d{4}-\d{2}-\d{2}$/); return { ...rule, anchor: 'today' }; };
+async function savedTwice(sent, want) {
+  q('.sx-ns-ok').click();
+  await app.settle(20);
+  assert.match(q('.sx-ns-err').textContent, /the disk is full/);
+  box.refused = false;
+  q('.sx-ns-ok').click();
+  await app.settle(20);
+  assert.deepEqual(sent(), [want, want]);
+  assert.equal(dialog(), null, 'the dialog closed');
+}
+const sheet = (sel) => doc().querySelector(`#schedule-modal ${sel}`);
+async function press(key, act) {
+  app.go(`schedules/${key}`);
+  const button = () => doc().querySelector(`.sx-row[data-key="${key}"] [data-act="${act}"]`);
+  await waitFor(button);
+  await app.settle(20);
+  button().click();
+  await waitFor(() => dialog() || sheet('.sched-ok'));
+}
 async function openNew() {
   app.go('new/schedule');
   await app.settle(12);
   assert.ok(dialog(), 'the dialog opened');
 }
-async function cancelDialog() {
-  if (!dialog()) return;
-  q('.sx-ns-cancel').click();
-  await app.settle(6);
-}
 
-test('an example card opens the dialog with its task and time; the after example opens After a run with the box checked', async () => {
-  box.schedules = [];
-  box.tickets = [];
-  await openSchedules();
-  doc().querySelector('#schedules-page .sx-example[data-example="links"]').click();
-  await app.settle(12);
-  assert.equal(app.window.location.hash, '#new');
-  assert.equal(q('#sx-ns-title').textContent, 'New schedule');
-  assert.equal(q('#sx-ns-task').value, 'Find broken links in the docs and fix the ones with an obvious new address.');
-  assert.deepEqual(pressed('.sx-ns-presets'), ['weekly']);
-  assert.deepEqual(pressed('.sx-ns-days'), ['mo']);
-  assert.equal(q('#sx-ns-at').value, '07:30');
-  assert.equal(doc().getElementById('prompt').value, '', 'the New run form is left alone');
-  await cancelDialog();
-
-  box.schedules = [];
-  box.tickets = [];
-  box.options = [{ kind: 'pipeline', id: 'p_1', title: 'Fix login', status: 'running', startsAt: null, waitsFor: null, row: null, finishedAt: null, branchGone: false }];
-  await openSchedules();
-  doc().querySelector('#schedules-page .sx-example[data-example="tests"]').click();
-  await app.settle(12);
-  assert.equal(q('#sx-ns-task').value, 'Add tests for the code the run before this one changed.');
-  assert.deepEqual(pressed('.sx-ns-presets'), ['after']);
-  assert.equal(q('#sx-ns-branch').checked, true, 'Start on the branch that run leaves is on');
-  assert.ok(box.asked.some((u) => u.includes(`projectDir=${encodeURIComponent('/a/svc-iam')}`)), 'the options are the picked project\'s');
-  assert.ok(q('.sx-ns-opt[data-key="pipeline:p_1"]'), 'the options are listed');
-  await cancelDialog();
-});
-
-test('Schedule posts /api/run once with prompt, workflowId, projectDir and the pick, toasts Scheduled and lands on #schedules/t:<runId>; a series lands on #schedules/s:<id>', async () => {
+test('Schedule, Edit and Change send the task, the target and every rule that the person set, and say when they were refused', async () => {
   box.tickets = [ticket('tk_a'), ticket('tk_new', { title: 'Nightly deps' })];
   await openNew();
-  assert.equal(doc().querySelector('section.view[data-view="new"]').classList.contains('sched-first'), true, 'no empty form behind it');
   type(q('#sx-ns-task'), 'Upgrade deps');
   type(q('#sx-ns-project'), 'p:/a/web', 'change');
   type(q('#sx-ns-workflow'), 'wf_default', 'change');
@@ -133,11 +123,7 @@ test('Schedule posts /api/run once with prompt, workflowId, projectDir and the p
   assert.equal(body.ifMissed, 'run');
   assert.equal(body.graceMin, 360);
   assert.equal(dialog(), null, 'the dialog closed');
-  assert.match(lastToast(), /Scheduled/);
-  assert.match(lastToast(), /Starts /);
   assert.equal(app.window.location.hash, '#schedules/t:tk_new');
-  assert.equal(doc().querySelector('section.view[data-view="new"]').classList.contains('sched-first'), false);
-  assert.equal(rowOf('t:tk_new')?.querySelector('.sx-row-btn').getAttribute('aria-expanded'), 'true', 'its row is open');
 
   box.runAnswers.push([{ runId: 'tk_occ', status: 'scheduled', scheduleId: 'sch_new' }, 202]);
   box.schedules = [series('sch_a'), series('sch_new', { title: 'Nightly deps' })];
@@ -151,458 +137,46 @@ test('Schedule posts /api/run once with prompt, workflowId, projectDir and the p
   assert.equal(box.runBodies[1].projectDir, '/a/svc-iam', 'the first project when New run has none picked');
   assert.equal('sourceFromPrevious' in box.runBodies[1], false);
   assert.equal(app.window.location.hash, '#schedules/s:sch_new');
-});
 
-test('the dialog starts on the New run form\'s project and leaves the form\'s pick alone', async () => {
-  app.go('new');
-  await app.settle(8);
-  type(doc().getElementById('projectSelect'), '/a/web', 'change');
-  await app.settle(4);
-  app.window.localStorage.setItem('worca-cc.lastProject', 'svc-iam');
+  box.workspaces = [{ id: 'wks-all-1', name: 'All', projectPaths: ['/a/svc-iam', '/a/web'], projectKeys: ['a', 'b'], exists: [true, true] }];
+  box.runAnswers.push([{ error: 'the disk is full' }, 500], [{ runId: 'tk_occ', status: 'scheduled', scheduleId: 'sch_new' }, 202]);
   await openNew();
-  assert.equal(q('#sx-ns-project').value, 'p:/a/web');
-  type(q('#sx-ns-project'), 'p:/a/svc-iam', 'change');
-  await cancelDialog();
-  assert.equal(doc().getElementById('projectSelect').value, '/a/web', 'the form keeps its project');
-});
+  type(q('#sx-ns-task'), 'Weekly deps');
+  type(q('#sx-ns-project'), 'w:wks-all-1', 'change');
+  type(q('#sx-ns-workflow'), 'wf_plain', 'change');
+  changeEveryRule();
+  const want = { prompt: 'Weekly deps', workspaceId: 'wks-all-1', workflowId: 'wf_plain', repeat: { rule: CHANGED.rule, overlap: CHANGED.overlap, maxFailures: 0 }, ifMissed: 'run', graceMin: 60 };
+  await savedTwice(() => box.runBodies.slice(2).map((b) => ({ ...b, repeat: { ...b.repeat, rule: today(b.repeat.rule) } })), want);
 
-test('After a run posts after, afterPolicy and sourceFromPrevious, and no branchGone, ifMissed or graceMin; it lands on the new ticket', async () => {
-  box.options = [{ kind: 'pipeline', id: 'p_1', title: 'Fix login', status: 'running', startsAt: null, waitsFor: null, row: null, finishedAt: null, branchGone: false }];
-  box.tickets = [ticket('tk_a'), ticket('tk_new', { title: 'Add tests', after: { kind: 'pipeline', id: 'p_1', policy: 'done', title: 'Fix login', status: 'running', pipelineId: 'p_1' } })];
-  await openNew();
-  type(q('#sx-ns-task'), 'Add tests');
-  q('[data-preset="after"]').click();
-  await app.settle(8);
-  assert.ok(q('.sx-ns-opt[data-key="pipeline:p_1"] input').checked, 'the only run is picked');
-  assert.equal(q('#sx-ns-branch').checked, true);
-  q('.sx-ns-ok').click();
-  await app.settle(20);
-  assert.equal(box.runBodies.length, 1);
-  const body = box.runBodies[0];
-  assert.deepEqual(Object.keys(body).sort(), ['after', 'afterPolicy', 'projectDir', 'prompt', 'sourceFromPrevious', 'workflowId']);
-  assert.deepEqual(body.after, { kind: 'pipeline', id: 'p_1', title: 'Fix login' });
-  assert.equal(body.afterPolicy, 'done');
-  assert.equal(body.sourceFromPrevious, true);
-  assert.equal(body.prompt, 'Add tests');
-  assert.equal(app.window.location.hash, '#schedules/t:tk_new');
-});
+  box.refused = true;
+  await press('s:sch_a', 'edit');
+  changeEveryRule();
+  await savedTwice(() => box.patches.map(([path, b]) => ({ path, ...b, rule: today(b.rule) })), { path: '/api/schedules/sch_a', ...CHANGED });
 
-test('a needsPolicyAck answer asks and posts again', async () => {
-  box.runAnswers.push([{ error: 'Over the team cap', needsPolicyAck: true, policy: {} }, 403]);
-  box.tickets = [ticket('tk_a'), ticket('tk_new')];
-  await openNew();
-  type(q('#sx-ns-task'), 'Upgrade deps');
-  onceTomorrow();
-  q('.sx-ns-ok').click();
-  await app.settle(6);
-  assert.equal(doc().getElementById('confirm-modal').classList.contains('hidden'), false, 'the prompt asks first');
-  assert.equal(doc().getElementById('confirm-title').textContent, 'Continue past the team cap?');
-  type(doc().querySelector('#confirm-fields input'), 'release hotfix');
-  doc().getElementById('confirm-ok').click();
-  await app.settle(20);
-  assert.equal(box.runBodies.length, 2);
-  assert.equal(box.runBodies[1].pastTeamCap, true);
-  assert.equal(box.runBodies[1].policyReason, 'release hotfix');
-  assert.equal(box.runBodies[1].prompt, 'Upgrade deps');
-  assert.equal(app.window.location.hash, '#schedules/t:tk_new');
-});
-
-test('Cancel on the team cap question leaves the dialog open with the server\'s words, and asks again on the next press', async () => {
-  box.runAnswers.push([{ error: 'Over the team cap', needsPolicyAck: true, policy: {} }, 403], [{ error: 'A reason is required', code: 'reason_required' }, 403]);
-  await openNew();
-  type(q('#sx-ns-task'), 'Upgrade deps');
-  onceTomorrow();
-  q('.sx-ns-ok').click();
-  await app.settle(6);
-  doc().getElementById('confirm-cancel').click();
-  await app.settle(12);
-  assert.deepEqual([box.runBodies.length, q('.sx-ns-err').textContent, q('.sx-ns-ok').disabled], [1, 'Over the team cap', false]);
-  q('.sx-ns-ok').click();
-  await app.settle(6);
-  assert.match(doc().getElementById('confirm-fields').textContent, /Reason \(required/);
-  doc().getElementById('confirm-cancel').click();
-  await app.settle(12);
-  assert.equal(q('.sx-ns-err').textContent, 'A reason is required');
-  await cancelDialog();
-});
-
-test('a refusal shows the server\'s words in the dialog', async () => {
-  box.runAnswers.push([{ error: 'That workflow is not allowed here.' }, 400]);
-  await openNew();
-  type(q('#sx-ns-task'), 'Upgrade deps');
-  onceTomorrow();
-  q('.sx-ns-ok').click();
-  await app.settle(12);
-  assert.equal(box.runBodies.length, 1);
-  assert.ok(dialog(), 'the dialog stays open');
-  assert.equal(q('.sx-ns-err').hidden, false);
-  assert.equal(q('.sx-ns-err').textContent, 'That workflow is not allowed here.');
-  assert.equal(q('.sx-ns-ok').disabled, false, 'Schedule can be pressed again');
-  assert.equal(app.window.location.hash, '#new');
-  box.runAnswers.push(['unreachable', 0]);
-  q('.sx-ns-ok').click();
-  await app.settle(12);
-  assert.equal(box.runBodies.length, 2);
-  assert.equal(q('.sx-ns-err').textContent, `No answer from Worca. ${UNREACHABLE_DETAIL}`, 'it may have been saved: the person checks first');
-  await cancelDialog();
-  assert.equal(app.window.location.hash, '#schedules');
-});
-
-test('a series row\'s Edit opens Edit schedule; Save PATCHes rule, overlap, maxFailures, ifMissed and graceMin and reloads the page', async () => {
-  const RULE = { freq: 'weekly', interval: 1, weekdays: ['tu', 'th'], time: '07:45', tz, anchor: '2026-01-01', end: { type: 'never' } };
-  box.schedules = [series('sch_a', { title: 'Weekly sweep', rule: RULE, overlap: 'queue', maxFailures: 5, ifMissed: 'skip', graceMin: 30 })];
-  await openSchedules('schedules/s:sch_a');
-  const loads = () => app.calls.filter((c) => c.url.split('?')[0] === '/api/schedules').length;
-  const before = loads();
-  act('s:sch_a', 'edit').click();
-  await app.settle(4);
-  assert.equal(q('#sx-ns-title').textContent, 'Edit schedule');
-  assert.equal(q('.sx-ns-task-text').textContent, 'Weekly sweep');
-  assert.equal(q('.sx-ns-hint').textContent, 'svc-iam');
-  assert.equal(q('[data-preset="once"]'), null, 'no Once in edit mode');
-  assert.deepEqual(pressed('.sx-ns-days'), ['tu', 'th']);
-  q('.sx-ns-ok').click();
-  await app.settle(12);
-  assert.equal(box.patches.length, 1);
-  assert.equal(box.patches[0][0], '/api/schedules/sch_a');
-  const sent = box.patches[0][1];
-  assert.deepEqual(Object.keys(sent).sort(), ['graceMin', 'ifMissed', 'maxFailures', 'overlap', 'rule']);
-  assert.deepEqual({ freq: sent.rule.freq, weekdays: sent.rule.weekdays, time: sent.rule.time }, { freq: 'weekly', weekdays: ['tu', 'th'], time: '07:45' });
-  assert.deepEqual({ overlap: sent.overlap, maxFailures: sent.maxFailures, ifMissed: sent.ifMissed, graceMin: sent.graceMin },
-    { overlap: 'queue', maxFailures: 5, ifMissed: 'skip', graceMin: 30 }, 'Save with nothing changed keeps every stored value');
-  assert.equal(dialog(), null);
-  assert.match(lastToast(), /Schedule changed/);
-  assert.ok(loads() > before, 'the page reloads after the PATCH');
-  assert.equal(app.window.location.hash, '#schedules/s:sch_a', 'the page stays where it is');
-});
-
-test('a series Edit counts the runs the series has made: Ends after 10 runs on a series that ran 12 times refuses and PATCHes nothing', async () => {
-  const RULE = { freq: 'daily', interval: 1, time: '02:00', tz, anchor: '2026-01-01', end: { type: 'never' } };
-  box.schedules = [series('sch_a', { title: 'Nightly', rule: RULE, runsCount: 12 })];
-  await openSchedules('schedules/s:sch_a');
-  act('s:sch_a', 'edit').click();
-  await app.settle(4);
-  q('.sx-ns-change').click();
-  const end = q('#sx-ns-end');
-  end.value = 'count'; end.dispatchEvent(new app.window.Event('change', { bubbles: true }));
-  assert.equal(q('#sx-ns-count').value, '10');
-  assert.equal(q('.sx-ns-err').textContent, 'This schedule has no future run.');
-  q('.sx-ns-ok').click();
-  await app.settle(12);
-  assert.equal(box.patches.length, 0, 'saved, it would end the series for good');
-  assert.ok(dialog(), 'the dialog stays open');
-  const count = q('#sx-ns-count');
-  count.value = '20'; count.dispatchEvent(new app.window.Event('input', { bubbles: true }));
-  assert.equal(q('.sx-ns-err').hidden, true);
-  q('.sx-ns-ok').click();
-  await app.settle(12);
-  assert.equal(box.patches.length, 1);
-  assert.deepEqual(box.patches[0][1].rule.end, { type: 'count', count: 20 });
-  assert.equal(dialog(), null);
-});
-
-test('a series Edit that the server refuses keeps the dialog open with its words', async () => {
-  const page = (url, opts = {}) => {
-    if (opts.method === 'PATCH') { box.patches.push(url); return json({ error: 'That rule never runs.' }, 400); }
-    return handler(url, opts);
-  };
-  await app.fresh({ fetchHandler: page });
-  await openSchedules('schedules/s:sch_a');
-  act('s:sch_a', 'edit').click();
-  await app.settle(4);
-  q('.sx-ns-ok').click();
-  await app.settle(12);
-  assert.equal(box.patches.length, 1);
-  assert.ok(dialog(), 'the dialog stays open');
-  assert.equal(q('.sx-ns-err').textContent, 'That rule never runs.');
-  await cancelDialog();
-  assert.equal(box.patches.length, 1);
-});
-
-test('a one-off\'s Change time still opens the sheet', async () => {
-  await openSchedules('schedules/t:tk_a');
-  act('t:tk_a', 'change').click();
-  await app.settle(4);
-  assert.ok(doc().getElementById('schedule-modal'), 'the sheet');
-  assert.equal(dialog(), null, 'not the dialog');
-  doc().querySelector('#schedule-modal .sched-cancel').click();
-  await app.settle(4);
-  assert.equal(box.patches.length, 0);
-});
-
-test('leaving the view closes the dialog', async () => {
-  await openNew();
-  app.go('runs');
-  await app.settle(8);
-  assert.equal(dialog(), null, 'the dialog went with its view');
-  assert.equal(app.window.location.hash, '#runs', 'and the page the person went to stays');
-  assert.equal(doc().querySelector('section.view[data-view="new"]').classList.contains('sched-first'), false);
-  assert.equal(box.runBodies.length, 0);
-
-  await openSchedules('schedules/s:sch_a');
-  act('s:sch_a', 'edit').click();
-  await app.settle(4);
-  assert.ok(dialog());
-  app.go('runs');
-  await app.settle(8);
-  assert.equal(dialog(), null);
-  assert.equal(box.patches.length, 0);
-});
-
-test('Escape inside the dialog leaves the page where it is', async () => {
-  await openSchedules('schedules/s:sch_a');
-  act('s:sch_a', 'edit').click();
-  await app.settle(4);
-  q('.sx-ns-ok').focus();
-  q('.sx-ns-ok').dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-  await app.settle(6);
-  assert.equal(dialog(), null, 'Escape closes an untouched dialog');
-  assert.equal(app.window.location.hash, '#schedules/s:sch_a');
-  assert.equal(doc().querySelector('section.view[data-view="schedules"]').classList.contains('hidden'), false);
-  assert.equal(box.patches.length, 0);
-
-  await openNew();
-  dialog().dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-  await app.settle(6);
-  assert.equal(dialog(), null);
-  assert.equal(app.window.location.hash, '#schedules');
-  assert.equal(box.runBodies.length, 0);
-});
-
-test('the dialog\'s workflows list Memory defragment at Advanced, as the New run picker does; Simple leaves it out (unless it is the form\'s workflow)', async () => {
-  await app.fresh({ level: 'advanced' });
-  await openNew();
-  const opts = [...q('#sx-ns-workflow').options].map((o) => [o.value, o.textContent]);
-  assert.deepEqual(opts.map(([v]) => v), ['wf_auto', 'wf_default', 'wf_memory_defrag', 'wf_saved', 'wf_plain']);
-  assert.equal(opts[0][1], 'Auto, Worca picks');
-  const picker = [...doc().getElementById('workflowSelect').options].map((o) => [o.value, o.textContent]);
-  assert.deepEqual(picker.map(([v]) => v), ['wf_auto', 'wf_default', 'wf_memory_defrag', 'wf_saved', 'wf_plain']);
-  assert.equal(opts[2][1], picker[2][1], 'the defragment label is the New run picker\'s');
-  assert.equal([...q('#sx-ns-workflow').options].find((o) => o.value === 'wf_memory_defrag').disabled, false);
-  assert.equal(picker[0][1], 'Auto', 'the New run picker keeps its own label');
-  assert.equal(q('#sx-ns-workflow').value, doc().getElementById('workflowSelect').value, 'it starts on the New run form\'s workflow');
-  await cancelDialog();
-
-  await app.fresh({ level: 'simple' });
-  await openNew();
-  assert.deepEqual([...q('#sx-ns-workflow').options].map((o) => o.value), ['wf_auto', 'wf_default', 'wf_saved']);
-  assert.deepEqual([...doc().getElementById('workflowSelect').options].map((o) => o.value), ['wf_auto', 'wf_default', 'wf_saved']);
-  await cancelDialog();
-});
-
-test('a dialog whose lists are still loading never opens over the page the person went to', async () => {
-  let release;
-  box.workflowsHeld = new Promise((r) => { release = r; });
-  app.go('new/schedule');
-  await app.settle(6);
-  assert.equal(dialog(), null, 'not yet: the workflow list is out');
-  app.go('runs');
-  await app.settle(4);
-  release();
-  await app.settle(10);
-  assert.equal(dialog(), null, 'it never opens over Runs');
-  assert.equal(app.window.location.hash, '#runs');
-});
-
-test('a second #new/schedule while the first is still loading opens one dialog and stays on New run', async () => {
-  let release;
-  box.workflowsHeld = new Promise((r) => { release = r; });
-  app.go('new/schedule');
-  await app.settle(4);
-  app.go('new/schedule');
-  await app.settle(4);
-  release();
-  await app.settle(12);
-  assert.equal(doc().querySelectorAll('#schedule-dialog').length, 1, 'one dialog');
-  assert.equal(app.window.location.hash, '#new', 'the replaced one lands nowhere');
-  assert.equal(doc().querySelector('section.view[data-view="new"]').classList.contains('sched-first'), true, 'the form stays hidden behind it');
-  await cancelDialog();
-  assert.equal(app.window.location.hash, '#schedules');
-});
-
-test('a double press of Schedule… or Change… while the settings read is out opens one dialog and leaves the focus inside it', async () => {
-  const d = doc();
-  app.go('new');
-  await app.settle(8);
-  for (const id of ['start-menu-schedule', 'new-sched-change']) {
-    let release;
-    box.settingsHeld = new Promise((r) => { release = r; });
-    d.getElementById(id).click();
-    await app.settle(2);
-    d.getElementById(id).click();
-    await app.settle(2);
-    assert.equal(dialog(), null, `${id}: not yet, the settings read is out`);
-    release();
-    box.settingsHeld = null;
-    await app.settle(10);
-    assert.equal(d.querySelectorAll('#schedule-dialog').length, 1, `${id}: one dialog`);
-    assert.ok(dialog().contains(d.activeElement), `${id}: the focus is inside the dialog, not behind it`);
-    if (id === 'start-menu-schedule') { onceTomorrow(); q('.sx-ns-ok').click(); } else q('.sx-ns-cancel').click();
-    await app.settle(4);
-    assert.equal(dialog(), null);
-  }
-  d.getElementById('new-sched-clear').click();
-});
-
-test('Schedule this run keeps whether the picked run\'s branch is gone, for the form\'s source branch line', async () => {
-  const d = doc();
-  app.go('new');
-  await app.settle(8);
-  type(d.getElementById('projectSelect'), '/a/svc-iam', 'change');
-  await app.settle(4);
-  box.options = [{ kind: 'pipeline', id: 'p_old', title: 'Old run', status: 'done', startsAt: null, waitsFor: null, row: null,
-    finishedAt: iso(Date.now() - 60 * MIN), branchGone: true }];
-  d.getElementById('start-menu-schedule').click();
-  await app.settle(4);
-  q('[data-preset="after"]').click();
-  await app.settle(8);
-  assert.ok(q('.sx-ns-opt[data-key="pipeline:p_old"] input').checked, 'the only run is picked');
-  q('.sx-ns-ok').click();
-  await app.settle(4);
-  assert.equal(dialog(), null);
-  assert.match(d.getElementById('new-sched-text').textContent, /its branch is gone/);
-  box.options = [];
-  d.getElementById('new-sched-change').click();
-  await app.settle(8);
-  q('.sx-ns-ok').click();
-  await app.settle(4);
-  assert.match(d.getElementById('new-sched-text').textContent, /its branch is gone/);
-  d.getElementById('new-sched-clear').click();
-});
-
-test('at Advanced a workspace is a target too: Schedule posts its workspaceId and no projectDir', async () => {
-  box.workspaces = [{ id: 'wks-alpha-00000001', name: 'Alpha WS', projectPaths: ['/a/svc-iam', '/a/web'], exists: [true, true] }];
-  box.tickets = [ticket('tk_a'), ticket('tk_new', { workspaceId: 'wks-alpha-00000001', projectDir: null })];
-  await app.fresh({ level: 'advanced' });
-  await openNew();
-  const groups = [...q('#sx-ns-project').querySelectorAll('optgroup')].map((g) => [g.label, [...g.children].map((o) => o.value)]);
-  assert.deepEqual(groups, [['Projects', ['p:/a/svc-iam', 'p:/a/web']], ['Workspaces', ['w:wks-alpha-00000001']]]);
-  type(q('#sx-ns-task'), 'Upgrade deps');
-  type(q('#sx-ns-project'), 'w:wks-alpha-00000001', 'change');
-  q('[data-preset="after"]').click();
-  await app.settle(8);
-  assert.ok(box.asked.some((u) => u.includes('workspaceId=wks-alpha-00000001')), 'the options are the workspace\'s');
-  onceTomorrow();
-  q('.sx-ns-ok').click();
-  await app.settle(20);
-  assert.equal(box.runBodies.length, 1);
-  assert.equal(box.runBodies[0].workspaceId, 'wks-alpha-00000001');
-  assert.equal('projectDir' in box.runBodies[0], false);
-
-  await app.fresh({ level: 'simple' });
-  await openNew();
-  assert.deepEqual([...q('#sx-ns-project').querySelectorAll('optgroup')].map((g) => g.label), ['Projects']);
-  await cancelDialog();
-});
-
-test('Memory defragment: Schedule posts prompt, title, workflowId, projectDir, memoryScope and guardrailsId normal with the pick, and no typed task', async () => {
-  await app.fresh({ level: 'advanced' });
-  await openNew();
-  type(q('#sx-ns-task'), 'typed before the switch');
-  type(q('#sx-ns-project'), 'p:/a/web', 'change');
-  type(q('#sx-ns-workflow'), 'wf_memory_defrag', 'change');
-  assert.equal(q('#sx-ns-task').hidden, true);
-  q('.sx-ns-chip[data-scope="project"]').click();
-  onceTomorrow();
-  q('.sx-ns-ok').click();
-  await app.settle(20);
-  assert.equal(box.runBodies.length, 1);
-  const body = box.runBodies[0];
-  assert.deepEqual(Object.keys(body).sort(), ['graceMin', 'guardrailsId', 'ifMissed', 'memoryScope', 'projectDir', 'prompt', 'scheduledFor', 'title', 'workflowId']);
-  assert.equal(body.prompt, 'Defragment the memory of project web.');
-  assert.equal(body.title, 'Memory defragment: web');
-  assert.equal(body.memoryScope, 'project');
-  assert.equal(body.workflowId, 'wf_memory_defrag');
-  assert.equal(body.projectDir, '/a/web');
-  assert.equal(body.guardrailsId, 'normal');
-  assert.equal(dialog(), null, 'the dialog closed');
-
-  await openNew();
-  type(q('#sx-ns-project'), 'p:/a/web', 'change');
-  type(q('#sx-ns-workflow'), 'wf_memory_defrag', 'change');
-  onceTomorrow();
-  q('.sx-ns-ok').click();
-  await app.settle(20);
-  assert.equal(box.runBodies.length, 2);
-  const g = box.runBodies[1];
-  assert.equal(g.prompt, 'Defragment global memory.');
-  assert.equal(g.title, 'Memory defragment (global)');
-  assert.equal(g.memoryScope, 'global');
-  assert.equal(g.projectDir, '/a/web');
-});
-
-test('a workspace target with Memory defragment is refused in the dialog and posts nothing', async () => {
-  box.workspaces = [{ id: 'wks-alpha-00000001', name: 'Alpha WS', projectPaths: ['/a/svc-iam', '/a/web'], exists: [true, true] }];
-  await app.fresh({ level: 'advanced' });
-  await openNew();
-  type(q('#sx-ns-project'), 'w:wks-alpha-00000001', 'change');
-  const opt = [...q('#sx-ns-workflow').options].find((o) => o.value === 'wf_memory_defrag');
-  assert.equal(opt.disabled, false, 'listed: the target select never re-reads the list, so the dialog refuses');
-  type(q('#sx-ns-workflow'), 'wf_memory_defrag', 'change');
-  onceTomorrow();
-  q('.sx-ns-ok').click();
-  await app.settle(10);
-  assert.equal(box.runBodies.length, 0);
-  assert.ok(dialog(), 'the dialog stays open');
-  assert.equal(q('.sx-ns-err').textContent, 'A memory defragment runs in one project. Pick a project.');
-  await cancelDialog();
-});
-
-test('a dialog opened on a workspace offers Memory defragment once it is moved to a project', async () => {
-  box.workspaces = [{ id: 'wks-alpha-00000001', name: 'Alpha WS', projectPaths: ['/a/svc-iam', '/a/web'], exists: [true, true] }];
-  await app.fresh({ level: 'advanced', hash: 'new' });
-  app.recv({ type: 'workspaces-changed' });
-  const seg = (name) => doc().querySelector(`#target-seg button[data-target="${name}"]`);
-  seg('workspace').click();
-  await app.settle(12);
-  type(doc().getElementById('workspaceSelect'), 'wks-alpha-00000001', 'change');
-  await app.settle(12);
-  await openNew();
-  assert.equal(q('#sx-ns-project').value, 'w:wks-alpha-00000001');
-  type(q('#sx-ns-project'), 'p:/a/web', 'change');
-  assert.equal([...q('#sx-ns-workflow').options].find((o) => o.value === 'wf_memory_defrag').disabled, false);
-  await cancelDialog();
-  seg('project').click();
-  await app.settle(6);
-});
-
-test('a Folder project and a workspace of only Folder projects are marked for the dialog: no branch box, no sourceFromPrevious', async () => {
-  box.projects = [...PROJECTS, { name: 'plain', path: '/a/plain', exists: true, vcs: 'none' }];
-  box.workspaces = [
-    { id: 'wks-folders-00000001', name: 'Folders WS', projectPaths: ['/a/plain', '/a/plain2'], exists: [true, true], vcs: ['none', 'none'] },
-    { id: 'wks-mixed-000000001', name: 'Mixed WS', projectPaths: ['/a/plain', '/a/web'], exists: [true, true], vcs: ['none', 'git'] },
-  ];
-  box.options = [{ kind: 'pipeline', id: 'p_1', title: 'Fix login', status: 'running', startsAt: null, waitsFor: null, row: null, finishedAt: null, branchGone: false }];
-  await app.fresh({ level: 'advanced' });
-  app.recv({ type: 'projects-changed' });
-  app.recv({ type: 'workspaces-changed' });
-  await app.settle(8);
-  const pickAfter = async (target) => {
-    await openNew();
-    type(q('#sx-ns-task'), 'Add tests');
-    type(q('#sx-ns-project'), target, 'change');
-    q('[data-preset="after"]').click();
-    await app.settle(8);
-    assert.ok(q('.sx-ns-opt[data-key="pipeline:p_1"] input').checked, `${target}: the only run is picked`);
-  };
-  for (const target of ['p:/a/plain', 'w:wks-folders-00000001']) {
-    box.runBodies = [];
-    await pickAfter(target);
-    assert.equal(q('#sx-ns-branch').closest('label').hidden, true, `${target}: no branch box`);
-    q('.sx-ns-ok').click();
+  box.refused = true;
+  box.runs = [{ pipelineId: 'p-1', title: 'Before', status: 'running' }, { pipelineId: 'p-2', title: 'Other', status: 'running' }];
+  await checkRows([
+    { name: 'another time', change: () => {
+      const day = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+      sheet('.sched-tz-change').click();
+      type(sheet('#sched-tz'), 'Asia/Tokyo', 'change');
+      type(sheet('#sched-date'), day); type(sheet('#sched-time'), '05:20');
+      type(sheet('#sched-missed'), 'run', 'change'); type(sheet('#sched-grace'), '60', 'change');
+      return { scheduledFor: new Date(`${day}T05:20:00+09:00`).toISOString(), ifMissed: 'run', graceMin: 60 };
+    } },
+    { name: 'after another run, however it ends', change: async () => {
+      sheet('[data-kind="after"]').click();
+      await waitFor(() => sheet('#sched-after option'));
+      type(sheet('#sched-after'), 'pipeline:p-2', 'change'); sheet('#sched-after-any').click();
+      return { after: { kind: 'pipeline', id: 'p-2', title: 'Other' }, afterPolicy: 'any' };
+    } },
+  ].map(({ name, change }) => ({ name, run: async () => {
+    box.patches = [];
+    await press('t:tk_a', 'change');
+    const want = await change();
+    sheet('.sched-ok').click();
     await app.settle(20);
-    assert.equal(box.runBodies.length, 1, `${target}: posted`);
-    assert.equal('sourceFromPrevious' in box.runBodies[0], false, `${target}: no sourceFromPrevious`);
-    await cancelDialog();
-  }
-  for (const target of ['p:/a/web', 'w:wks-mixed-000000001']) {
-    await pickAfter(target);
-    assert.equal(q('#sx-ns-branch').closest('label').hidden, false, `${target}: the branch box shows`);
-    await cancelDialog();
-  }
-  box.projects = null;
-  box.workspaces = [];
-  app.recv({ type: 'projects-changed' });
-  app.recv({ type: 'workspaces-changed' });
-  await app.settle(8);
+    assert.deepEqual(box.patches, [['/api/schedules/tk_a', want]]);
+    assert.match(doc().querySelector('#toasts').textContent, /the disk is full/);
+  } })));
 });

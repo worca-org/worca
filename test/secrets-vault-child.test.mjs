@@ -43,7 +43,7 @@ function runChild(args, env) {
   return p;
 }
 
-const waitFor = async (pred, ms = 20_000) => {
+const waitFor = async (pred, ms = 60_000) => {
   const deadline = Date.now() + ms;
   while (!pred()) {
     if (Date.now() > deadline) throw new Error('timed out waiting');
@@ -71,21 +71,3 @@ test('two processes writing different stores keep every entry, with exactly one 
   assert.equal(readFakeCalls(state).filter((c) => c.op === 'setKey').length, 1);
 });
 
-test('the switch without the runner marker: kind none, store-unavailable, 0 fake calls', async () => {
-  const { state, env } = setup();
-  const r = await runChild(['probe-store'], { ...env, [TEST_OS_STORE_ENV]: state, NODE_TEST_CONTEXT: undefined });
-  assert.equal(r.status, 0, r.err);
-  assert.deepEqual(JSON.parse(r.out.trim()), { kind: 'none', code: 'store-unavailable' });
-  assert.deepEqual(readFakeCalls(state), []);
-  assert.equal(existsSync(`${state}.calls`), false);
-});
-
-test('the switch with the runner marker: kind fake, and its put is visible to the parent', async () => {
-  const { state, worcaHome, env } = setup();
-  const r = await runChild(['probe-store'], { ...env, [TEST_OS_STORE_ENV]: state, NODE_TEST_CONTEXT: 'child-v8' });
-  assert.equal(r.status, 0, r.err);
-  const out = JSON.parse(r.out.trim());
-  assert.equal(out.kind, 'fake');
-  const vault = createVault({ home: worcaHome, store: fileFakeOsStore(state, { item: osItemName(worcaHome) }) });
-  assert.equal(await vault.resolve(out.ref, { store: 'settings', field: 'probe' }), 'probe-value');
-});

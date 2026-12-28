@@ -562,7 +562,10 @@ export async function snapshotWorktreePatch(worktreeDir, outFile, { gitEnv = nul
     await rm(part, { force: true }).catch(() => {});
     return done({ ok: true, file: null, bytes: 0, ...leftOut });
   }
-  await rename(part, outFile);
+  try { await rename(part, outFile); } catch (err) {
+    await rm(part, { force: true }).catch(() => {});
+    return done({ ok: false, step: 'diff', message: err.message, fromStderr: false });
+  }
   return done({ ok: true, file: outFile, bytes, ...leftOut });
 }
 

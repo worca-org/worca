@@ -853,7 +853,7 @@ export function siblingsBlock(siblings, { code = true } = {}) {
     `${siblings.length} other implementer(s) are editing THIS SAME working tree right now, each on its own task:\n` +
     `${lines}\n\n` +
     `Hard rules:\n` +
-    `1. Edit ONLY the files your TASK file lists. If you need another file to make your step work, DO NOT touch it — record a deviation and stop that step. When your task's goal reaches another file, do not touch it either: name it, with the reason, in your final note and in the \`.reach.md\` file beside your TASK file, then finish the rest of the step.\n` +
+    `1. Edit ONLY the files your TASK file lists, and your own new test files. If you need another file to make your step work, DO NOT touch it — record a deviation and stop that step. When your task's goal reaches another file, do not touch it either: name it, with the reason, in your final note and in the \`.reach.md\` file beside your TASK file, then finish the rest of the step.\n` +
     `2. Run tests SCOPED to your task (the TASK file's verify command or your own test files). Do NOT run the full suite — siblings' in-progress red tests make it nondeterministic. Full-suite verification happens after the phase.\n` +
     `3. A failure in a file you do not own is a sibling's work in progress. Ignore it. Never edit or "fix" a sibling's file.\n` +
     `4. No tree-wide git operations: no stash, no checkout --, no reset, no clean, no add, no commit.\n`
@@ -877,7 +877,7 @@ export function implementerBody({ mode = 'implement', planPath, reviewPath, task
   }
   if (taskPath) {
     return (
-      `Implement the task below using TDD (red-green-refactor). The TASK file is a ` +
+      `Implement the task below, test first for every change that can plausibly break (see the agent's Tests section). The TASK file is a ` +
       `self-contained task and is AUTHORITATIVE — do exactly what it says and ` +
       `nothing outside its scope. The plan is reference/context only; you do NOT need to ` +
       `read the whole plan. When the task's goal reaches a file outside its list, do not edit that file, ` +
@@ -891,7 +891,7 @@ export function implementerBody({ mode = 'implement', planPath, reviewPath, task
     );
   }
   return (
-    `Implement the plan using TDD (red-green-refactor). Follow its contracts; deviate only if a contract ` +
+    `Implement the plan, test first for every change that can plausibly break (see the agent's Tests section). Follow its contracts; deviate only if a contract ` +
     `does not work at all. The plan's goal sets the reach: cover every place the goal governs that the plan ` +
     `missed, and list each one under Reach (see the agent's Recording section).\n\n` +
     `Plan: ${planPath}\n`

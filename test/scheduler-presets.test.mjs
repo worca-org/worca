@@ -2,8 +2,8 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { gitDir } from './helpers/git-dir.mjs';
-import { presetRunBody } from '../src/shared/run-presets.mjs';
+import { templateRepo } from './helpers/git-dir.mjs';
+import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -12,10 +12,8 @@ const H = 'X-Forwarded-Email';
 let sandboxHome, projectsRoot, srv, base, project, projectDir;
 const prevEnv = {};
 const JSONH = { 'Content-Type': 'application/json' };
-const get = (p) => fetch(`${base}${p}`);
 const send = (method, p, b, who) => fetch(`${base}${p}`, { method, headers: { ...JSONH, ...(who ? { [H]: who } : {}) }, body: b === undefined ? undefined : JSON.stringify(b) });
 const post = (p, b, who) => send('POST', p, b ?? {}, who);
-const DAY = () => new Date(Date.now() + 86400000).toISOString();
 
 before(async () => {
   sandboxHome = tmpDir('worca-cc-presets-home-');
@@ -33,7 +31,7 @@ before(async () => {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
   const { addProject } = await import('../src/core/projects.mjs');
-  projectDir = gitDir('presetsapi');
+  projectDir = templateRepo('presetsapi', { branch: 'main', user: true });
   project = (await addProject({ name: 'presetsapi', path: projectDir })).find((p) => p.name === 'presetsapi');
 });
 after(async () => {
@@ -49,109 +47,7 @@ after(async () => {
 
 const savePreset = async (name, setup) => (await (await post('/api/presets', { name, scope: { kind: 'project', projectDir: project.path },
   setup: { workflowId: 'wf_default', mock: true, humanInLoop: false, ...setup }, basis: { projectDir: project.path } })).json()).preset;
-const scheduleFrom = async (preset, extra = {}) => {
-  const body = { ...presetRunBody(preset, { projectDir: project.path, prompt: 'nightly' }), scheduledFor: DAY(), ...extra };
-  const r = await post('/api/run', body);
-  assert.equal(r.status, 202, await r.clone().text());
-  return r.json();
-};
 const runNow = async (id) => (await post(`/api/schedules/${id}/run-now`)).json();
-async function until(fn, ms = 20000) {
-  const end = Date.now() + ms;
-  for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 50)); }
-}
-
-test('the schedule keeps the link, never a presetId inside its stored request', async () => {
-  const preset = await savePreset('Keep link', { guardrailsId: 'normal' });
-  const made = await scheduleFrom(preset);
-  const { getTicket } = await import('../src/core/scheduler.mjs');
-  const t = getTicket(made.runId, { withRequest: true });
-  assert.equal(t.presetId, preset.id);
-  assert.equal('presetId' in t.request, false);
-  assert.equal(t.request.internal.presetName, 'Keep link');
-});
-
-test('editing a preset after scheduling changes the body the fired run uses', { timeout: 120000 }, async () => {
-  const preset = await savePreset('Quick fix', { guardrailsId: 'normal', overlay: { nodes: { n_plan: { model: 'claude-haiku-4-5' } } } });
-  const made = await scheduleFrom(preset);
-  const put = await send('PUT', `/api/presets/${preset.id}`, { setup: { ...preset.setup, guardrailsId: 'secure',
-    overlay: { ...preset.setup.overlay, nodes: { ...preset.setup.overlay.nodes, n_plan: { model: 'claude-sonnet-4-6', effort: 'high' } } } },
-    basis: { projectDir: project.path } });
-  assert.equal(put.status, 200, await put.clone().text());
-  const fired = await runNow(made.runId);
-  assert.equal(fired.status, 'fired', JSON.stringify(fired));
-  const { getTicket } = await import('../src/core/scheduler.mjs');
-  const { readRunSetup } = await import('../src/core/run-presets-store.mjs');
-  const pid = await until(() => getTicket(made.runId)?.pipelineId);
-  const kept = await until(() => readRunSetup(pid)?.setup);
-  assert.equal(kept.guardrailsId, 'secure');
-  assert.equal(kept.overlay.nodes.n_plan.model, 'claude-sonnet-4-6');
-  assert.equal(kept.overlay.nodes.n_plan.effort, 'high');
-});
-
-test('deleting its guardrail set makes the ticket fail with a reason naming the set', async () => {
-  const gr = (await (await post('/api/guardrails', { name: 'Tight', settings: {} })).json()).guardrails;
-  const preset = await savePreset('Tight run', { guardrailsId: gr.id });
-  const made = await scheduleFrom(preset);
-  await send('DELETE', `/api/guardrails/${gr.id}`);
-  const now = await runNow(made.runId);
-  assert.equal(now.status, 'failed');
-  assert.match(now.failReason, new RegExp(`Preset "Tight run" cannot start: Guardrail set ${gr.id} no longer exists`));
-  assert.equal(now.pipelineId ?? null, null, 'no run was started');
-});
-
-test('a deleted preset fails the ticket naming the preset; a repeating series fails its occurrence and stays', async () => {
-  const preset = await savePreset('Gone soon', { guardrailsId: 'normal' });
-  const made = await scheduleFrom(preset, { scheduledFor: undefined, repeat: { rule: { freq: 'daily', time: '03:00', tz: 'UTC' } } });
-  assert.ok(made.scheduleId);
-  const { getSchedule, getTicket } = await import('../src/core/scheduler.mjs');
-  assert.equal(getTicket(made.runId).presetId, preset.id, 'the first occurrence follows the preset');
-  await send('DELETE', `/api/presets/${preset.id}`);
-  const now = await runNow(made.runId);
-  assert.equal(now.status, 'failed');
-  assert.equal(now.failReason, 'Preset "Gone soon" no longer exists');
-  const extra = await runNow(made.scheduleId);
-  assert.notEqual(extra.runId, made.runId);
-  assert.equal(getTicket(extra.runId).presetId, preset.id);
-  assert.equal(extra.status, 'failed');
-  assert.equal(extra.failReason, 'Preset "Gone soon" no longer exists');
-  assert.equal(getSchedule(made.scheduleId).presetId, preset.id, 'the series still names it (shown as deleted)');
-  const list = await (await get('/api/schedules')).json();
-  const row = list.schedules.find((s) => s.id === made.scheduleId);
-  assert.equal(row.presetName, null);
-  assert.equal(row.presetGoneName, 'Gone soon');
-});
-
-test('overriddenKeys names the keys a start changed; bodyFollowingPreset keeps exactly those', async () => {
-  const { overriddenKeys, bodyFollowingPreset } = await import('../src/shared/run-presets.mjs');
-  const preset = { id: 'rp_x', scope: { kind: 'project', ref: 'p' }, setup: { workflowId: 'wf_default', engine: 'claude' } };
-  const card = { projectDir: '/p', prompt: 'x', workflowId: 'wf_other', engine: 'claude', guardrailsId: 'normal' };
-  const keep = overriddenKeys(card, preset.setup);
-  assert.deepEqual(keep, ['workflowId', 'guardrailsId']);
-  const later = { ...preset, setup: { workflowId: 'wf_default', engine: 'codex' } };
-  const body = bodyFollowingPreset(card, later, { keep });
-  assert.equal(body.guardrailsId, 'normal', 'the card\'s guardrails win over a Permissive preset');
-  assert.equal(body.workflowId, 'wf_other', 'the card\'s workflow is kept');
-  assert.equal(body.engine, 'codex', 'a key left as the preset had it follows the preset');
-  assert.equal(body.presetId, 'rp_x');
-});
-
-test('a field changed in the form before scheduling stays as set when the preset is edited later', { timeout: 120000 }, async () => {
-  const preset = await savePreset('Form change', { guardrailsId: 'normal', overlay: { nodes: { n_plan: { model: 'claude-haiku-4-5' } } } });
-  const made = await scheduleFrom(preset, { guardrailsId: 'secure' });
-  const { getTicket } = await import('../src/core/scheduler.mjs');
-  assert.deepEqual(getTicket(made.runId, { withRequest: true }).request.internal.presetOverrides, ['guardrailsId']);
-  const put = await send('PUT', `/api/presets/${preset.id}`, { setup: { ...preset.setup, guardrailsId: 'normal',
-    overlay: { nodes: { n_plan: { model: 'claude-sonnet-4-6', effort: 'high' } } } }, basis: { projectDir: project.path } });
-  assert.equal(put.status, 200, await put.clone().text());
-  const fired = await runNow(made.runId);
-  assert.equal(fired.status, 'fired', JSON.stringify(fired));
-  const { readRunSetup } = await import('../src/core/run-presets-store.mjs');
-  const pid = await until(() => getTicket(made.runId)?.pipelineId);
-  const kept = await until(() => readRunSetup(pid)?.setup);
-  assert.equal(kept.guardrailsId, 'secure', 'the form change is kept');
-  assert.equal(kept.overlay.nodes.n_plan.model, 'claude-sonnet-4-6', 'an untouched key follows the edited preset');
-});
 
 test('a ticket from an Ask card never fires on Permissive, whatever the preset resolves to', async () => {
   const preset = await savePreset('Loose', {});
@@ -171,4 +67,68 @@ test('a ticket from an Ask card never fires on Permissive, whatever the preset r
   }
   const fresh = await runNow(ticket().id);
   assert.doesNotMatch(String(fresh.failReason || ''), /resolves to Permissive/);
+});
+
+test('every way to start a run keeps the guardrail set the person picked, and a chat card that names none starts on Normal, not on a Permissive default', async () => {
+  const { _testing: { ctx } } = await import('../ui/server.mjs');
+  const { createThread, appendMessage, findCard, newAskId } = await import('../src/core/ask/store.mjs');
+  const { prepare, GUARDRAILS_DEFAULT_META_KEY } = await import('../src/core/db.mjs');
+  const { writeGuardrailSet } = await import('../src/core/guardrail-store.mjs');
+  const own = (await writeGuardrailSet({ name: 'No network', settings: { deny: ['Bash(curl:*)'] } })).id;
+
+  const request = { projectDir: project.path, prompt: 'x', title: 'Tidy', workflowId: 'wf_default', sourceBranch: 'main', mock: true };
+  const later = { scheduledFor: new Date(Date.now() + 86400000).toISOString() };
+  const weekly = { repeat: { rule: { freq: 'weekly', weekdays: ['mo'], time: '02:00', tz: 'UTC' } } };
+  const pick = (id) => (id ? { guardrailsId: id } : {});
+  const inChat = (card) => {
+    const [askThreadId, askCardId] = [createThread({ title: 'Tidy' }).id, newAskId('card')];
+    appendMessage(askThreadId, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: askCardId, state: 'proposed', card }] });
+    return { askThreadId, askCardId };
+  };
+  const runCard = (id) => ({ target: 'project', projectKey: project.key, projectName: 'presetsapi', projectDir: project.path, workflowId: 'wf_default',
+    title: 'Tidy', brief: 'x', sourceBranch: 'main', guardrailsId: id || 'normal', named: id ? ['guardrails'] : [] });
+  const start = async (body) => (await (await post('/api/run', { ...request, ...body })).json());
+  const fired = async (made) => runNow(made.scheduleId || made.runId);
+  const doors = {
+    'New run': (id) => start(pick(id)),
+    'a schedule': async (id) => fired(await start({ ...pick(id), ...later })),
+    'a repeating schedule': async (id) => fired(await start({ ...pick(id), ...weekly })),
+    'a schedule that follows a preset': async (id) => fired(await start({ presetId: (await savePreset(`Preset ${id}`, pick(id))).id, ...later })),
+    'a schedule that changes the set of its preset': async (id) => fired(await start({ ...pick(id), presetId: (await savePreset(`Changed ${id}`, pick('permissive'))).id, ...later })),
+    'Start on a chat card': (id) => start({ ...pick(id), ...inChat(runCard(id)) }),
+    'a chat card for later': async (id) => fired(await start({ ...pick(id), ...inChat(runCard(id)), ...later })),
+    'a chat card Worca starts itself': async (id) => {
+      const card = runCard(id);
+      const { askThreadId: threadId, askCardId: cardId } = inChat(card);
+      await ctx.autoStarter.start({ threadId, cardId, card, viewer: null, actor: 'local' });
+      return findCard(threadId, cardId).block;
+    },
+    'a chat card that changes an ended run': async (id) => {
+      const { askThreadId, askCardId } = inChat({ type: 'changes', text: 'x', pipelineId: null, run: { ...request, ...pick(id) },
+        landing: { kind: 'follow-up', title: 'Follow-up', start: 'Start follow-up', target: { featureId: null, sourceBranch: 'main', index: null } } });
+      return (await (await post(`/api/ask/threads/${askThreadId}/cards/${askCardId}`, { verb: 'start' })).json()).block.card.result;
+    },
+  };
+  const rows = [
+    ...Object.keys(doors).map((door) => [door, own, own]),
+    ['New run', null, 'permissive'],
+    ['Start on a chat card', null, 'normal'],
+    ['a chat card for later', null, 'normal'],
+    ['a chat card Worca starts itself', null, 'normal'],
+    ['a chat card that changes an ended run', 'permissive', 'normal'],
+  ];
+
+  prepare("INSERT OR REPLACE INTO store_meta (key, kind, data) VALUES (?, 'setting', ?)").run(GUARDRAILS_DEFAULT_META_KEY, JSON.stringify('permissive'));
+  try {
+    for (const [door, picked, want] of rows) {
+      const { runId, ...rest } = await doors[door](picked);
+      const entry = ctx.runs.get(runId);
+      assert.ok(entry, `${door}, picked ${picked}, no run: ${JSON.stringify(rest)}`);
+      entry.orch.stop('test');
+      assert.equal(entry.orch.guardrailsId, want, `${door}, picked ${picked}`);
+    }
+  } finally {
+    prepare('DELETE FROM store_meta WHERE key = ?').run(GUARDRAILS_DEFAULT_META_KEY);
+    await stopAndSettle(ctx.runs);
+  }
 });

@@ -30,10 +30,8 @@ test/live/out/
 # browser extension builds (tools/build-extension.mjs) and Playwright E2E output
 extension/dist/
 e2e/extension/test-results/
-e2e/extension/playwright-report/
 # demo video output (tools/demo/extension-video)
 tools/demo/extension-video/out/
 .gstack/
-.test-timings/
 # PowerShell's module-analysis cache: a stray `pwsh` whose cwd is the repo writes Microsoft/Windows/PowerShell/
 Microsoft/Windows/PowerShell/

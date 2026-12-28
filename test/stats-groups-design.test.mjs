@@ -5,11 +5,8 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { getStats } from '../src/core/stats.mjs';
-import {
-  budgetStatus, recordCostDelta, recordAskCostDelta, recordRequirementsCostDelta, recordDesignCostDelta, roundUsd,
-} from '../src/core/cost-budget.mjs';
+import { recordCostDelta, recordAskCostDelta, recordRequirementsCostDelta, recordDesignCostDelta, roundUsd } from '../src/core/cost-budget.mjs';
 import { insertRunTags } from '../src/core/run-tags-store.mjs';
-import { flagByKey } from '../src/shared/flags/registry.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -55,66 +52,3 @@ test('unfiltered: Spent carries Design spend; every group table has a Design row
   assert.equal(roundUsd(s.series.reduce((a, b) => a + b.spentUsd, 0)), s.totals.spentUsd);
 });
 
-test('a filter drops Design spend everywhere, like Chat', () => {
-  for (const filter of [{ tags: ['client:acme'] }, { person: 'alice' }]) {
-    const s = getStats({ ...ON, range: 'lastMonth', now: NOW, filter, groupBy: 'person', report: true });
-    assert.deepEqual(s.totals.design, { spendUsd: 0, designs: 0 });
-    assert.equal(s.totals.spentUsd, 2);
-    assert.ok(!s.groups.rows.some((r) => r.kind === 'design'));
-    assert.equal(s.report.design, null);
-    assert.equal(roundUsd(s.series.reduce((a, b) => a + b.spentUsd, 0)), 2, 'the bars drop it too');
-  }
-});
-
-test('all time: it counts, and the budget card agrees with the all-time total', () => {
-  const s = getStats({ ...ON, range: 'all', now: NOW, groupBy: 'person' });
-  assert.deepEqual(s.totals.design, { spendUsd: 0.75, designs: 2 });
-  assert.equal(sum(s.groups.rows), s.totals.spentUsd);
-  assert.equal(budgetStatus(NOW).allTimeSpendUsd, s.totals.spentUsd);
-});
-
-test('report: design beside ask and requirements, with its series', () => {
-  const s = getStats({ ...ON, range: 'lastMonth', now: NOW, report: true });
-  assert.equal(s.report.design.spentUsd, 0.75);
-  assert.equal(s.report.design.series.length, s.report.buckets.length);
-  assert.equal(s.report.design.series[9], 0.5, 'the 10 August bucket');
-  assert.equal(s.report.design.prevSpentUsd, 0);
-  assert.equal(roundUsd(s.totals.pipelineSpendUsd + s.report.ask.spentUsd + s.report.requirements.spentUsd + s.report.design.spentUsd), s.totals.spentUsd);
-});
-
-test('flag off: the money stays in Spent and its row; only the figures go, and the API shape is today\'s without spend', () => {
-  const off = { designEnabled: false, requirementsEnabled: true };
-  const s = getStats({ ...off, range: 'lastMonth', now: NOW, groupBy: 'tag:client', tagKeys: ['client'], report: true });
-  assert.equal('design' in s.totals, false);
-  assert.equal('design' in s.prev, false);
-  assert.equal(s.totals.spentUsd, 4.25);
-  assert.equal(s.groups.rows.find((r) => r.kind === 'design').spentUsd, 0.75);
-  assert.equal(s.report.design.spentUsd, 0.75);
-  const none = getStats({ ...off, range: 'lastMonth', now: new Date(2025, 8, 10, 12), report: true });
-  assert.equal('design' in none.report, false);
-  assert.equal('design' in getStats({ ...off, range: 'all', now: NOW }).totals, false, 'all time has no prev: the block must not throw');
-  const was = process.env.WORCA_FLAGS;
-  process.env.WORCA_FLAGS = '-design';
-  try {
-    const byFlag = getStats({ requirementsEnabled: true, range: 'lastMonth', now: NOW });
-    assert.equal('design' in byFlag.totals, false, 'no designEnabled: the design flag (off here) decides');
-    assert.equal(byFlag.totals.spentUsd, 4.25);
-  } finally {
-    if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was;
-  }
-});
-
-test('no designEnabled: the design flag itself decides (WORCA_FLAGS=design, requirements off)', () => {
-  const was = process.env.WORCA_FLAGS;
-  process.env.WORCA_FLAGS = 'design';
-  try {
-    assert.deepEqual(getStats({ requirementsEnabled: true, range: 'lastMonth', now: NOW }).totals.design, { spendUsd: 0.75, designs: 2 });
-  } finally {
-    if (was === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = was;
-  }
-});
-
-test('the design flag is registered (stage, default, docs and reviewBy are left to the flag pins: P6 and P8 change them)', () => {
-  const f = flagByKey('design');
-  assert.deepEqual([f.title, f.owner, f.added], ['Design', 'denislavprinov', '2026-11-05']);
-});

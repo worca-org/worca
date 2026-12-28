@@ -31,6 +31,7 @@ Rules for questions:
 - Provide **2–4** distinct, plausible `options` (short strings), ordered most-likely first when there is a sane default. Use just 2 for a genuine binary; never pad with filler choices.
 - Every question allows free text: set `allowFreeText: true`.
 - `confidence`: one integer per option (0–100, summing to 100) = how likely each option is right given the codebase and the user's stated preferences; `recommended`: the option you would pick (verbatim). Both optional; omit both when you genuinely cannot tell.
+- Never ask which tests to write, unless the task is about tests.
 - Give each question a short stable `id` (kebab-case, e.g. `auth-storage`, `error-format`).
 - Ask as many questions as there are genuinely material, unresolved decisions, **up to 8**. Prefer fewer when fewer will do — surfacing a real hidden assumption is good; padding the list with low-value questions is not. Never split one decision into several questions. If the task is unambiguous or the codebase answers it, write an EMPTY questions array — never fabricate questions.
 
