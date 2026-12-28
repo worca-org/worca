@@ -7,6 +7,7 @@ const wf = YAML.parse(readFileSync('.github/workflows/pr-review.yml', 'utf8'));
 const review = wf.jobs.review;
 const post = wf.jobs.post;
 const evidence = wf.jobs.evidence;
+const budget = wf.jobs.budget;
 const run = (s) => String(s.run || '');
 const stepNamed = (job, re) => job.steps.find((s) => re.test(s.name || ''));
 const reviewStep = () => stepNamed(review, /^Review\b/);
@@ -45,8 +46,9 @@ const groupOf = (o) => {
 
 test('workflow: one start condition in the concurrency group and every job', () => {
   const cond = startCondition();
-  for (const job of [evidence, review, post]) assert.ok(job.if.includes(cond), job.name);
+  for (const job of [budget, evidence, review, post]) assert.ok(job.if.includes(cond), job.name);
   const sameRepo = /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/;
+  assert.match(budget.if, sameRepo);
   assert.match(evidence.if, sameRepo);
   assert.match(review.if, sameRepo);
   assert.doesNotMatch(post.if, sameRepo);
@@ -160,7 +162,7 @@ test('workflow: the review is headless, settings-free, flag-free and behind the 
 });
 
 test('workflow: no expression is expanded inside a run script', () => {
-  for (const job of [review, post]) {
+  for (const job of [budget, review, post]) {
     for (const s of job.steps) assert.doesNotMatch(run(s), /\$\{\{/, s.name);
   }
 });
@@ -237,7 +239,7 @@ test('workflow: evidence: the artifact is uploaded always', () => {
 });
 
 test('workflow: review needs evidence but runs when it is skipped or fails', () => {
-  assert.deepEqual([].concat(review.needs), ['evidence']);
+  assert.deepEqual([].concat(review.needs), ['evidence', 'budget']);
   assert.match(review.if, /^\$\{\{ !cancelled\(\) && /);
   assert.match(review.if, /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
 });
@@ -257,7 +259,7 @@ test('workflow: review downloads the evidence and names its folder in the task t
 test('workflow: Post still has no checkout and no secret', () => {
   assertPostSecretsAreTheApp();
   for (const s of checkouts(post)) assert.doesNotMatch(s.with.ref || '', /head\.sha/);
-  assert.equal(post.needs, 'review');
+  assert.deepEqual(post.needs, ['budget', 'review']);
 });
 
 test('workflow: evidence: no expression inside a run script', () => {
@@ -329,12 +331,13 @@ test('workflow: the app steps sit between the result download and the post, and 
 });
 
 test('workflow: a re-run of Post re-reads its settings and finds the result', () => {
-  assert.equal(post.needs, 'review');
+  assert.deepEqual(post.needs, ['budget', 'review']);
   const dl = stepNamed(post, /^Download the result/);
   const up = review.steps.find((s) => /actions\/upload-artifact/.test(s.uses || '') && s.with.name === 'pr-review-result');
   assert.ok(!('run-id' in dl.with));
   assert.equal(up.with['retention-days'], 7);
-  for (const s of post.steps) if (s !== dl) assert.doesNotMatch(JSON.stringify(s), /needs\./);
+  for (const s of post.steps) if (s !== dl && s !== postStep()) assert.doesNotMatch(JSON.stringify(s), /needs\./);
+  assert.deepEqual(JSON.stringify(postStep()).match(/needs\.[\w.-]+/g), ['needs.budget.outputs.held']);
 });
 
 test('workflow: Post takes the result by the ID the Review job reports, never by name', () => {
@@ -346,4 +349,94 @@ test('workflow: Post takes the result by the ID the Review job reports, never by
   assert.equal(dl.with['artifact-ids'], '${{ needs.review.outputs.result-id }}');
   assert.equal(dl.if, "needs.review.outputs.result-id != ''", 'without an ID the action would download every artifact');
   for (const k of ['name', 'pattern']) assert.ok(!(k in dl.with), k);
+});
+
+const BUDGET_VAR = 'vars.PR_REVIEW_MONTHLY_BUDGET_USD';
+const jobExpr = (job) => job.if.replace(/^\$\{\{ /, '').replace(/ \}\}$/, '');
+function evalJob(job, { action = 'labeled', budgetVar = '', outputs = {}, repo = 'o/r', headRepo = 'o/r' } = {}) {
+  const c = ctxOf({ action, vars: { PR_REVIEW_MONTHLY_BUDGET_USD: budgetVar } });
+  c.github.repository = repo;
+  c.github.event.pull_request.head = { repo: { full_name: headRepo } };
+  const js = jobExpr(job).replace(/\.labels\.\*\.name/g, '.labels.map((l) => l.name)');
+  return new Function('github', 'vars', 'contains', 'needs', 'cancelled', `return (${js});`)(c.github, c.vars, (a, b) => a.includes(b), { budget: { outputs } }, () => false);
+}
+
+test('workflow: Budget: no secret, no PR checkout, the pinned plugin checkout, its settings check refuses a value that is not a number', () => {
+  assert.equal(budget.name, 'Budget');
+  assert.deepEqual(budget.permissions, { actions: 'read', contents: 'read' });
+  assert.doesNotMatch(JSON.stringify(budget), /secrets\./);
+  const cos = checkouts(budget);
+  assert.equal(cos.length, 1);
+  assert.equal(cos[0].with.path, 'pr-review-plugin');
+  assert.match(cos[0].with.ref, /vars\.PR_REVIEW_PLUGIN_REF/);
+  assert.equal(cos[0].with['persist-credentials'], false);
+  assert.equal(budget.steps[0].name, 'Check the pin and settings');
+  const check = run(budget.steps[0]);
+  const line = check.split('\n').find((l) => /MONTHLY_BUDGET_USD/.test(l) && /grep/.test(l));
+  const pat = new RegExp(line.match(/'(\^[^']+\$)'/)[1]);
+  for (const ok of ['5', '0.5', '100']) assert.ok(pat.test(ok), ok);
+  for (const bad of ['', '-1', '1e3', 'abc', '$5', '5.']) assert.ok(!pat.test(bad), bad);
+  assert.ok(check.includes('PR review: PR_REVIEW_MONTHLY_BUDGET_USD must be a number'));
+  assert.match(check, /exit \$bad/);
+  const count = stepNamed(budget, /^Count/);
+  assert.equal(count.id, 'budget');
+  assert.equal(count.env.GH_TOKEN, '${{ github.token }}');
+  assert.equal(run(count).trim(), 'node pr-review-plugin/plugins/pr-review/ci/budget.mjs');
+  assert.deepEqual(budget.outputs, { allowed: '${{ steps.budget.outputs.allowed }}', held: '${{ steps.budget.outputs.held }}' });
+});
+
+test('workflow: variable not set: Budget is skipped, Evidence, Review and Post run exactly when they ran before', () => {
+  assert.equal(evalJob(budget, { budgetVar: '' }), false);
+  assert.equal(evalJob(budget, { budgetVar: '20' }), true);
+  for (const job of [evidence, review, post]) {
+    assert.equal(evalJob(job, { budgetVar: '' }), true, job.name);
+    assert.equal(evalJob(job, { budgetVar: '', action: 'synchronize' }), false, job.name);
+  }
+});
+
+test('workflow: budget gates: allowed runs Evidence and Review; held, failed or empty skips them', () => {
+  for (const job of [evidence, review]) {
+    assert.equal(evalJob(job, { budgetVar: '20', outputs: { allowed: 'true' } }), true, job.name);
+    for (const allowed of ['false', '', undefined]) assert.equal(evalJob(job, { budgetVar: '20', outputs: { allowed } }), false, `${job.name} ${allowed}`);
+  }
+  assert.equal(evalJob(post, { budgetVar: '20', outputs: { allowed: 'false' } }), true, 'Post still runs to publish the check');
+});
+
+test('workflow: Evidence gets no new permission and no new input', () => {
+  assert.deepEqual(evidence.permissions, { contents: 'read' });
+  assert.deepEqual(Object.keys(evidence.env).sort(), ['BASE_REF', 'HEAD_SHA', 'PR_REVIEW_CRITERIA_DIR', 'PR_REVIEW_PLUGIN_REF']);
+  assert.doesNotMatch(JSON.stringify(evidence.steps), /needs\.|MONTHLY_BUDGET/);
+  assert.deepEqual([].concat(evidence.needs), ['budget']);
+});
+
+test('workflow: Review records its cost always, as pr-review-cost-${{ github.run_attempt }}, overwrite, 45 days', () => {
+  const rec = stepNamed(review, /^Record the cost/);
+  const up = stepNamed(review, /^Upload the cost/);
+  assert.equal(rec.if, 'always()');
+  assert.match(run(rec), /export-cost\.mjs --worca-app "\$\(npm root -g\)\/@worca\/app" --log \/work\/run\.log --out \/work\/cost/);
+  assert.equal(up.if, 'always()');
+  assert.equal(up.with.name, 'pr-review-cost-${{ github.run_attempt }}');
+  assert.equal(up.with.overwrite, true);
+  assert.equal(up.with['retention-days'], 45);
+  assert.equal(up.with['if-no-files-found'], 'ignore');
+  assert.ok(review.steps.indexOf(up) > review.steps.indexOf(rec));
+  assert.deepEqual(review.outputs, { 'result-id': '${{ steps.result.outputs.artifact-id }}' });
+});
+
+test('workflow: both cost steps continue on error, with a Why comment above them', () => {
+  assert.equal(stepNamed(review, /^Record the cost/)['continue-on-error'], true);
+  assert.equal(stepNamed(review, /^Upload the cost/)['continue-on-error'], true);
+  const lines = readFileSync('.github/workflows/pr-review.yml', 'utf8').split('\n');
+  const at = lines.findIndex((l) => l.includes('- name: Record the cost'));
+  assert.match(lines[at - 1], /^\s+# Why: /);
+});
+
+test('workflow: forks: Budget is skipped and Post behaves as before', () => {
+  assert.equal(evalJob(budget, { budgetVar: '20', headRepo: 'fork/r' }), false);
+  assert.equal(evalJob(post, { budgetVar: '20', headRepo: 'fork/r' }), true);
+  assert.equal(postStep().env.PR_REVIEW_BUDGET, '${{ needs.budget.outputs.held }}');
+  assert.ok(!('if' in postStep()));
+  const text = run(postStep());
+  assert.match(text, /-e PR_REVIEW_BUDGET/);
+  assert.ok(text.includes('--budget "$PR_REVIEW_BUDGET"'));
 });

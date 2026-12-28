@@ -5,7 +5,7 @@ import { getDb } from '../src/core/db.mjs';
 import {
   createRule, updateRule, issueEvent, listEvents, getEvent, normalizeOptions, optionsError, validateRule, debounceMsOf,
   isTriggerComment, commentActivity, settleFollowUp, latestRound, itemRanBefore, baseSubject, roundOf, decide, normalizeFilter,
-  createAutomationEngine, conversationText, recordPostedComment, getCursor, AUTOMATION_MARKER, DEFAULT_DEBOUNCE_MINUTES,
+  createAutomationEngine, normalizeLimits, conversationText, recordPostedComment, getCursor, AUTOMATION_MARKER, DEFAULT_DEBOUNCE_MINUTES,
 } from '../src/core/automations.mjs';
 import { threadActivity } from '../src/core/automation-reviews.mjs';
 import { WATCH_MARKER } from '../src/core/pr-watch.mjs';
@@ -1116,4 +1116,25 @@ test('threadActivity: an answer starts round 2 after a round 1 that never ran', 
   const res = threadActivity(r, REPO, PR, '900', T0 + 5 * MIN, { now: T0 + 6 * MIN });
   assert.equal(res?.kind, 'round');
   assert.equal(res.event.subject, `${base}~r2`);
+});
+
+test('engine: a reply round and a re-review are held by the monthly budget, and start once it is raised', async () => {
+  const h = replyHarness();
+  const limits = (usd) => normalizeLimits({ dailyRuns: 50, maxConcurrent: 5, maxCostUsd: 5, monthlyBudgetUsd: usd });
+  const r = replyRule({ limits: limits(5) }); reviewedRow(r); worcaThread(h);
+  getDb().prepare('UPDATE automation_events SET cost_usd = 5 WHERE rule_id = ?').run(r.id);
+  await h.engine.handleReviewComment({ repo: REPO, comment: inline(901, T0 + 5 * MIN) });
+  await h.engine.handleComment({ repo: REPO, number: PR, comment: prComment(T0 + 5 * MIN) }, { on: 'pr' });
+  h.gh.comments.push(prComment(T0 + 5 * MIN));
+  h.clock.t = T0 + 9 * MIN;
+  await h.engine.tick({ force: true });
+  assert.equal(h.calls.start.length, 0);
+  const held = listEvents({ status: 'queued', limit: 100 });
+  assert.deepEqual(held.map((e) => e.phase).sort(), [null, 'reply']);
+  assert.ok(held.every((e) => e.reason === 'monthly-budget'));
+  assert.ok(h.calls.notify.some((n) => /Queued .*Monthly review budget reached/.test(n.message)));
+  assert.equal(h.gh.posted.length, 0);
+  updateRule(r.id, { limits: limits(100) });
+  await h.engine.tick({ force: true });
+  assert.equal(h.calls.start.length, 2);
 });
