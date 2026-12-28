@@ -90,15 +90,3 @@ test('POST /api/run: a run started with noCheckoutSettings carries it', async ()
   });
 });
 
-test('POST /api/run: with WORCA_FLAGS=prReview left over, a run with noCheckoutSettings still starts', async () => {
-  await withFlags('prReview', async () => {
-    const prev = newestId();
-    const r = await api('POST', '/api/run', { projectDir: await runDir(), prompt: 'demo task', workflowId: 'wf_auto', humanInLoop: false, noCheckoutSettings: true, mock: true });
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    const orch = runs.get(r.body.runId)?.orch;
-    assert.equal(orch?.noCheckoutSettings, true);
-    await waitForRow((x) => x.status === 'done', prev);
-    const log = await waitForLog(join(orch.pipeline.dir, 'live-log.ndjson'), /Checkout settings: not loaded/);
-    assert.match(log, /Checkout settings: not loaded/);
-  });
-});

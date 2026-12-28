@@ -48,13 +48,6 @@ exit 0
 
 const GOOD = { verdict: 'pass', summary: 'Looks fine.', issues: [{ severity: 'major', title: 'Null deref in parser', detail: 'x', location: 'src/a.js:3' }] };
 
-test('worca pr post --dry-run works with an old WORCA_FLAGS=prReview set', async () => {
-  const v = verdict('old-flag.json', GOOD);
-  const r = await run(['pr', 'post', '--verdict', v, '--dry-run', '--json'], { WORCA_FLAGS: 'prReview' });
-  assert.equal(r.code, 0, r.stderr);
-  assert.equal(JSON.parse(r.stdout).dryRun, true);
-});
-
 test('dry run from a verdict file prints the review and calls no host', async () => {
   const gh = fakeGh('dry');
   const v = verdict('dry.json', GOOD);

@@ -48,8 +48,6 @@ Chat › **Reply when a run asks or ends** is off ([Following a run from the cha
 
 `gitAutomations` has graduated: Git event automations are always on. An install that had it off keeps its rules and Auto-handle switches, turned off, until you turn them on in the Automations tab.
 
-The PR review flag has graduated: a review rule that names a workflow or a reply workflow runs it (see [PR review](pr-review.md)); `worca pr post` and runs without the checkout's settings need no flag. An old setting or `WORCA_FLAGS` entry is ignored.
-
 ## Smart run naming
 
 Flag `smartRunNaming`, with a card in Settings › Runs.

@@ -133,7 +133,7 @@ export const REMOVED_FLAGS = Object.freeze([
   'chatRunReplies', 'chatWidgets', 'chatsColumn', 'flagsDemo', 'proposedPerspectives', 'rail', 'runPresets', 'runTags',
   'shapeFirst', 'shapeRequirements', 'shaperSmallRuns',
 ]);
-export const UPGRADED_FLAGS = Object.freeze(['corporateProxy', 'gitAutomations', 'keepAwake', 'prReview', 'secretVault']);
+export const UPGRADED_FLAGS = Object.freeze(['corporateProxy', 'gitAutomations', 'keepAwake', 'secretVault']);
 export const wasFlag = (key) => REMOVED_FLAGS.includes(key) || UPGRADED_FLAGS.includes(key);
 
 const BY_KEY = new Map(FLAGS.map((f) => [f.key, f]));

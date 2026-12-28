@@ -1,17 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { flagByKey, UPGRADED_FLAGS } from '../src/shared/flags/registry.mjs';
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
-
-test('flag: prReview has graduated and feature-flags.md says so', () => {
-  assert.equal(flagByKey('prReview'), null);
-  assert.ok(UPGRADED_FLAGS.includes('prReview'));
-  const lines = read('docs/feature-flags.md').split('\n');
-  assert.ok(!lines.some((l) => l.startsWith('| `prReview` |')));
-  assert.ok(lines.some((l) => l.startsWith('The PR review flag has graduated')));
-});
 
 test('docs: the feature page exists and is in the docs index', () => {
   assert.ok(existsSync(new URL('../docs/pr-review.md', import.meta.url)));

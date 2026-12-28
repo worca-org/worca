@@ -33,7 +33,7 @@ test('walk: the fixture set runs in mock mode, writes a report with two rows, co
   const r = spawnSync(process.execPath, ['plugins/pr-review/measure/measure.mjs', '--set', join(dir, 'set.json'), '--out', out,
     '--worca', `${process.execPath} src/cli/worca-cc.mjs`, '--bar', join(FIX, 'bar.json'), '--judgements', join(FIX, 'judgements.json')], {
     cwd: ROOT, encoding: 'utf8',
-    env: { ...process.env, HOME: home, WORCA_HOME: home, WORCA_MOCK: '1', WORCA_FLAGS: 'prReview', GH_TOKEN: 'not-a-token', PATH: `${bin}${delimiter}${process.env.PATH}` },
+    env: { ...process.env, HOME: home, WORCA_HOME: home, WORCA_MOCK: '1', GH_TOKEN: 'not-a-token', PATH: `${bin}${delimiter}${process.env.PATH}` },
   });
   assert.ok(r.status === 0 || r.status === 1, `${r.stdout}\n${r.stderr}`);
   assert.match(r.stdout, /^Silent mode: nothing is posted; host tokens are removed from the review runs\.$/m);
