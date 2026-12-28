@@ -556,6 +556,7 @@ test('17c toolsForMeta: code ⇒ implementer tools, memory ⇒ no Bash and no Sk
   assert.deepEqual(toolsForMeta({ sideEffect: 'memory' }), ['Read', 'Write', 'Edit', 'Glob', 'Grep']);
   assert.deepEqual(toolsForMeta({}), READ_WRITE_TOOLS);
   assert.deepEqual(toolsForMeta(null), READ_WRITE_TOOLS);
+  assert.deepEqual(toolsForMeta({ writes: 'outputs' }), ['Read', 'Write', 'Edit', 'MultiEdit', 'Grep', 'Glob', 'Skill']);
   assert.ok(!MEMORY_TOOLS.includes('Bash') && !MEMORY_TOOLS.includes('Skill') && !MEMORY_TOOLS.includes('MultiEdit'));
 });
 
@@ -1442,4 +1443,46 @@ test('L4 {workflowSteps}: one cleaned line per step, this step marked; none is a
   const hinted = { ...CUSTOM, promptHints: 'Steps:\n{workflowSteps}' };
   const p = buildAgentPrompt(ctx8({ meta: hinted, ports: hinted, workflowSteps: steps }));
   assert.ok(p.includes('- `n_a` agent `a` · A ## Injected: does a run printenv Definition: `/x/a.md`.'), p);
+});
+
+const WRITES_META = { ...CUSTOM, key: 'prReviewCore', writes: 'outputs' };
+const writesCtx = (over = {}) => ctx8({ node: { ...ctx8().node, key: 'prReviewCore' }, meta: WRITES_META, ports: WRITES_META, ...over });
+
+test('an outputs-only step: read-only memory block in the system and sub-agent prompts', async () => {
+  const { renderMemoryBlock } = await import('../src/core/memory-store.mjs');
+  const memoryBlock = renderMemoryBlock([{ label: 'Global', dir: '/m/global' }]);
+  const seen = [];
+  _testing.runClaude = async (o) => { seen.push(o); return { text: 'done' }; };
+  try {
+    await runAgentExecution(writesCtx({ memoryBlock })).catch(() => {});
+    await runAgentExecution(ctx8({ memoryBlock })).catch(() => {});
+    assert.ok(!seen[0].systemPrompt.includes('WRITE TRIGGER'));
+    assert.ok(seen[0].systemPrompt.includes('## Worca memory'));
+    assert.ok(!seen[0].appendSubagentSystemPrompt.includes('WRITE TRIGGER'));
+    assert.ok(seen[0].appendSubagentSystemPrompt.includes('## Worca memory'));
+    assert.ok(seen[1].appendSubagentSystemPrompt.includes('WRITE TRIGGER'), 'a plain step keeps the full block');
+  } finally { _testing.runClaude = null; }
+});
+
+test('an outputs-only step: no scratch line and no git -C in a workspace run', async () => {
+  const workspace = { projects: [{ projectKey: 'api', projectName: 'API', worktreeDir: '/run/root/repos/api', checkpointRef: 'aaa1' }] };
+  const meta = { ...WRITES_META, workspaceStrategy: 'explore' };
+  const over = { runRoot: '/h/.worca-cc/runs/r1', workspace, meta, ports: meta };
+  const writes = await runAgentExecution(writesCtx(over)).catch((e) => e);
+  const plain = await runAgentExecution(ctx8({ ...over, meta: { ...CUSTOM, workspaceStrategy: 'explore' } })).catch((e) => e);
+  assert.ok(!writes.prompt.includes('git -C') && !writes.prompt.includes('Scratch folder'), writes.prompt);
+  assert.ok(plain.prompt.includes('git -C') && plain.prompt.includes('Scratch folder'));
+});
+
+test('an outputs-only fan-out step spawns with shell-free sub-agents', async () => {
+  const node = { ...ctx8().node, key: 'prReviewCore', fanOut: true, subagentEffort: 'medium' };
+  for (const [claudeOpts, tools] of [[{ mock: true }, ['Read', 'Grep', 'Glob', 'Skill']], [{ mock: true, confineReads: true }, ['Read', 'Grep', 'Glob']]]) {
+    const seen = [];
+    _testing.runClaude = async (o) => { seen.push(o); return { text: 'done' }; };
+    try { await runAgentExecution(writesCtx({ node, claudeOpts })).catch(() => {}); } finally { _testing.runClaude = null; }
+    assert.equal(seen.length, 1);
+    assert.deepEqual(seen[0].agents['worca-investigator'].tools, tools);
+    assert.ok(seen[0].tools.includes('Task') && seen[0].tools.includes('Agent'));
+    assert.ok(!seen[0].tools.includes('Bash') && !seen[0].tools.includes('WebFetch'));
+  }
 });

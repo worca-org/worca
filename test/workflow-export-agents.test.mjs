@@ -116,3 +116,21 @@ test('a node pinned to another harness exports no model and no effort, as a Worc
   assert.doesNotMatch(plannerBlock, /- Effort:/);
   assert.match(skill.slice(at('implementer'), at('code-reviewer')), /- Model: dispatch with `model: opus`/);
 });
+
+test('an outputs-only agent exports only the allowed tools, with a warning that the restriction does not come along', async () => {
+  const dest = await tmp();
+  await createV2Agent({ key: 'outOnlyExp', displayName: 'Out Only', description: 'writes outputs', order: 0, writes: 'outputs', fanOut: true, tools: 'Read, Bash, Monitor' });
+  await createV2Agent({ key: 'plainExp', displayName: 'Plain', description: 'plain', order: 1, tools: 'Read, Bash' });
+  const tpl = await writeKeyGraph({ name: 'Out Only Flow', keys: ['outOnlyExp', 'plainExp'] });
+  const applied = await applyExport({ workflowId: tpl.id, destination: 'project', projectDir: dest, onConflict: 'overwrite' });
+  const md = await readFile(join(dest, '.claude/agents/outOnlyExp.md'), 'utf8');
+  assert.match(md, /^tools: Read, Write, Edit, MultiEdit, Grep, Glob, Skill$/m);
+  assert.doesNotMatch(md.match(/^tools:.*$/m)[0], /Bash|Monitor|Agent|Task/);
+  assert.doesNotMatch(md, /you have the `Agent` tool/);
+  const skillMd = await readFile(join(dest, '.claude/skills/out-only-flow/SKILL.md'), 'utf8');
+  assert.doesNotMatch(skillMd.slice(skillMd.indexOf('outOnlyExp')), /it has `Agent`/);
+  const hits = applied.warnings.filter((w) => /write restriction .* does not come along/.test(w));
+  assert.equal(hits.length, 1);
+  assert.match(hits[0], /left out: Bash, Monitor, Agent, Task/);
+  assert.match(await readFile(join(dest, '.claude/agents/plainExp.md'), 'utf8'), /^tools: Read, Bash$/m);
+});

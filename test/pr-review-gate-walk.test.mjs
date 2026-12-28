@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
-import { recordGuards, allowedBy, ownFiles } from './helpers/guard-spawns.mjs';
+import { recordGuards, allowedBy } from './helpers/guard-spawns.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { readPipelineExtras } from '../src/core/artifacts.mjs';
@@ -168,6 +168,8 @@ test('walk: only the assemble verdict is a review the automation would post', ()
 const POSIX = { timeout: 120000, skip: process.platform === 'win32' ? 'symlinks are POSIX here' : false };
 const git = (dir, ...args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir });
 const AGENTS = [...REVIEWERS, 'n_chal'];
+const lens = (name) => [`pr-${name}-review-cycle1.md`, `pr-${name}-review-cycle1.json`];
+const CONTRACT = { n_sec: lens('security'), n_core: lens('core'), n_tests: lens('tests'), n_design: lens('design'), n_chal: ['pr-challenged-cycle1.md', 'pr-challenge-cycle1.json'] };
 
 test('walk: a run with another guardrail set stops at the gate: no reviewer starts and nothing is posted', { timeout: 120000 }, async () => {
   const r = await walk('wf_pr_review_walk_open', codeRepo(), { guardrailsId: 'secure' });
@@ -220,26 +222,27 @@ test('walk: a copy without the evidence wires runs to the end', { timeout: 12000
   assert.equal(r.bindings.n_core.evidence, undefined);
 });
 
-test('walk: the tools a review agent is spawned with: no Bash, Skill, WebFetch, ToolSearch or MCP, and the read scope on', () => {
+test('walk: each review agent\'s guard allows exactly the files its own contract names; the tools a review agent is spawned with: no Bash, Skill, WebFetch, ToolSearch or MCP, and the read scope on', () => {
   assert.equal(code.res.status, 'done', String(code.res.detail));
   for (const id of AGENTS) {
     const o = code.spawns[id];
     const args = buildClaudeArgs(o);
-    assert.equal(args[args.indexOf('--tools') + 1], 'Read,Write,Edit,Grep,Glob', id);
-    assert.equal(args[args.indexOf('--allowedTools') + 1], 'Read,Write,Edit,Grep,Glob', id);
+    assert.equal(args[args.indexOf('--tools') + 1], 'Read,Write,Edit,MultiEdit,Grep,Glob', id);
+    assert.equal(args[args.indexOf('--allowedTools') + 1], 'Read,Write,Edit,MultiEdit,Grep,Glob', id);
     assert.match(args[args.indexOf('--settings') + 1], /--within/, id);
     assert.deepEqual(o.mcpServerGrants, [], id);
     const guard = code.guards.get(id);
     assert.ok(guard?.allowedFiles?.length > 0, id);
-    const own = ownFiles(o.__ctx);
-    assert.ok(own.length > 0, id);
-    for (const f of own) assert.ok(allowedBy(guard, f), `${id} may write ${f}`);
-    assert.equal(allowedBy(guard, join(dirname(own[0]), 'pr-scan.json')), false, id);
+    const pair = CONTRACT[id];
+    assert.deepEqual(guard.allowedFiles.map((f) => basename(f)).sort(), [...pair].sort(), id);
+    for (const f of guard.allowedFiles) assert.ok(allowedBy(guard, f), `${id} may write ${f}`);
+    const dir = dirname(guard.allowedFiles[0]);
+    assert.equal(allowedBy(guard, join(dir, 'pr-scan.json')), false, id);
     for (const other of AGENTS.filter((a) => a !== id)) {
-      for (const f of ownFiles(code.spawns[other].__ctx)) assert.equal(allowedBy(guard, f), false, `${id} may not write ${other}'s ${f}`);
+      for (const f of CONTRACT[other]) assert.equal(allowedBy(guard, join(dir, f)), false, `${id} may not write ${other}'s ${f}`);
     }
     const open = buildClaudeArgs(runOpts({ ...o.__ctx, claudeOpts: { ...o.__ctx.claudeOpts, confineReads: undefined } }, { role: 'reviewer', prompt: 'p', allowedTools: toolsForMeta(o.__ctx.meta) }));
-    assert.equal(open[open.indexOf('--tools') + 1], 'Read,Write,Edit,Grep,Glob,Skill,WebFetch,ToolSearch', id);
+    assert.equal(open[open.indexOf('--tools') + 1], 'Read,Write,Edit,MultiEdit,Grep,Glob,Skill,WebFetch,ToolSearch', id);
   }
 });
 

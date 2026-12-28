@@ -27,7 +27,8 @@ import { roleChecklistOf, genericRoleBrief, roleTargetOf } from '../../shared/gr
 import { requirementConcernBlock } from '../../shared/review/plan-concern.mjs';
 import { criterionIds } from '../../shared/review/coverage.mjs';
 import { runScriptExecution } from './script-runner.mjs';
-import { applyLockdown, applyOutputsGuard, lockdownFor, OUTPUTS_WRITER_TOOLS } from './agent-lockdown.mjs';
+import { applyLockdown, applyOutputsGuard, lockdownFor, writesOutputsNode, OUTPUTS_WRITER_TOOLS } from './agent-lockdown.mjs';
+import { readOnlyMemoryBlock } from '../memory-store.mjs';
 import { worcaHome } from '../projects.mjs';
 import { cleanText } from '../../shared/graph/assemble.mjs';
 import { BUSY_PROBE_MS, treeBusy, watchSpawns } from '../agent-tree.mjs';
@@ -433,7 +434,7 @@ export function buildAgentPrompt(ctx) {
     roleBrief +
     modeBlock(selectMode({ ports, bindings, freshPorts: trigger.freshPorts })) +
     fanOutDirective(ctxFanOut(ctx), { omitProjectAgents: relative, subagentModel: ctxSubagentModel(ctx), endpointRouted: routed, investigator: !!ctxSubagentEffort(ctx), engine: node?.engine, personalOff: ctx?.pluginsOff === true, parentModel: ctxParentModel(ctx) }) +
-    workspaceFanOutDirective(meta.workspaceStrategy, ctx.workspace, { relative, endpointRouted: routed, serial: node?.noSubagents === true, code: meta.sideEffect === 'code' }) +
+    workspaceFanOutDirective(meta.workspaceStrategy, ctx.workspace, { relative, endpointRouted: routed, serial: node?.noSubagents === true, code: meta.sideEffect === 'code', noShell: ctx.noShell === true }) +
     (siblings ? siblings + '\n' : '') +
     portIoBlock({ node, ports, bindings, outputs, verdict, ctx }) +
     decompositionContractBlock(expandsPort, runCtx) +
@@ -499,8 +500,10 @@ async function prepare(ctx) {
   if (!String(body || '').trim()) {
     console.warn(`[executor] node "${node?.id}": no agent .md body resolved, running with an empty system prompt`);
   }
-  const systemPrompt = buildSystemPrompt(ctx.toolInstruction, withCommentRule(body, meta), role, ctx.workspace, ctx.memoryBlock);
-  const full = { ...ctx, ports, meta, outputs, verdict, expandsPort, mockRole, priorAnswers };
+  const outputsOnly = writesOutputsNode({ key: node?.key, meta });
+  const memoryBlock = outputsOnly ? readOnlyMemoryBlock(ctx.memoryBlock) : ctx.memoryBlock;
+  const systemPrompt = buildSystemPrompt(ctx.toolInstruction, withCommentRule(body, meta), role, ctx.workspace, memoryBlock);
+  const full = { ...ctx, ports, meta, outputs, verdict, expandsPort, mockRole, priorAnswers, ...(outputsOnly ? { memoryBlock, noShell: true } : {}) };
   const prompt = buildAgentPrompt(full);
   const allowedTools = toolsForMeta(meta);
   const storedPin = ctxSubagentModel(ctx);

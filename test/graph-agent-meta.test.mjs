@@ -209,3 +209,9 @@ test('writes: "outputs" round-trips, other values, sideEffect and no output are 
   assert.ok(errs(base({ writes: 'outputs', outputs: [] })).includes('writes "outputs" needs an output port or a verdict to write'));
   assert.equal('writes' in normalizeAgentMeta(base()).meta, false);
 });
+
+test('writes outputs with extraFiles is refused', () => {
+  const raw = base({ writes: 'outputs', outputs: [{ id: 'notes', type: 'md', filename: 'notes.md', extraFiles: [{ kind: 'notes', glob: 'x/*.md' }] }] });
+  assert.ok(errs(raw).includes('writes "outputs" cannot go with extraFiles (outputs.notes)'));
+  assert.deepEqual(errs(base({ writes: 'outputs' })), []);
+});

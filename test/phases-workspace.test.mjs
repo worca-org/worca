@@ -438,3 +438,26 @@ test('detached workspace renders: a shortened checkout is named by its dir, not 
     assert.ok(!`${h}${workspaceDiffInstruction(ctx)}`.includes('repos/identity-access-management'), 'no projectKey path');
   });
 });
+
+test('noShell: taskHeader, the diff lines and the workspace fan-out directives carry no git -C and no scratch line; without it nothing changes', () => {
+  withMode('detached', () => {
+    const ctx = wsCtx({ projectDir: RUN_ROOT, runRoot: '/h/.worca-cc/runs/r1', workMode: 'git', workspace: WS_D });
+    const plain = taskHeader(ctx, 'Review');
+    assert.ok(plain.includes('Scratch folder') && plain.includes('git -C'));
+    const quiet = { ...ctx, noShell: true };
+    const h = taskHeader(quiet, 'Review');
+    assert.ok(!h.includes('Scratch folder') && !h.includes('git -C'), h);
+    assert.ok(workspaceDiffInstruction(ctx).includes('git -C'));
+    assert.ok(!workspaceDiffInstruction(quiet).includes('git -C'));
+    for (const strategy of ['explore', 'task', 'review']) {
+      for (const serial of [false, true]) {
+        const opts = { relative: true, serial, code: false };
+        assert.ok(workspaceFanOutDirective(strategy, WS_D, opts).includes('git -C'), strategy);
+        assert.ok(!workspaceFanOutDirective(strategy, WS_D, { ...opts, noShell: true }).includes('git -C'), `${strategy} ${serial}`);
+      }
+    }
+    const io = { code: { kind: 'runroot', dir: RUN_ROOT, repos: [{ projectKey: 'iam-1a2b3c4d', relDir: 'repos/iam-1a2b3c4d', checkpointRef: 'sha-iam' }] } };
+    assert.ok(!genericIoBlock(io, {}, { noShell: true }).includes('git -C'));
+    assert.ok(genericIoBlock(io, {}).includes('git -C'));
+  });
+});

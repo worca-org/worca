@@ -109,6 +109,9 @@ export function normalizeAgentMeta(raw, opts = {}) {
     else {
       if (raw.sideEffect !== undefined) err('writes "outputs" cannot go with sideEffect');
       if (!outputs.length && !verdict) err('writes "outputs" needs an output port or a verdict to write');
+      for (const p of Array.isArray(raw.outputs) ? raw.outputs : []) {
+        if (p && typeof p === 'object' && p.extraFiles !== undefined) err(`writes "outputs" cannot go with extraFiles (outputs.${p.id})`);
+      }
     }
   }
   if (raw.progressStage !== undefined && !PROGRESS_STAGE_SET.has(raw.progressStage)) {

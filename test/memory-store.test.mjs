@@ -462,3 +462,22 @@ test('renderMemoryBlock local: text L on Claude Code and on Codex, with and with
     } },
   ]);
 });
+
+test('readOnlyMemoryBlock keeps the notes and their folders and drops every write request, in each intro variant', async () => {
+  const { renderMemoryBlock, readOnlyMemoryBlock, MEMORY_BLOCK_HEADING } = await import('../src/core/memory-store.mjs');
+  const sections = [{ label: 'Global', dir: '/m/global' }, { label: 'Project p', dir: '/m/project' }];
+  for (const opts of [{}, { engine: 'codex' }, { local: true }, { direct: true }, { engine: 'codex', local: true }]) {
+    const full = renderMemoryBlock(sections, { ...opts, teamDir: '/m/team' });
+    const out = readOnlyMemoryBlock(full);
+    assert.ok(out.startsWith(MEMORY_BLOCK_HEADING), JSON.stringify(opts));
+    assert.match(out, /Durable rules, preferences and traps/);
+    assert.match(out, /This step writes only its own output files: read these notes, never write one\./);
+    assert.ok(out.includes('Global — /m/global:\nProject p — /m/project:\n'), JSON.stringify(opts));
+    for (const gone of ['WRITE TRIGGER', 'WRITABLE', 'write a file with the same name']) assert.ok(!out.includes(gone), gone);
+  }
+  assert.equal(readOnlyMemoryBlock(''), '');
+  assert.equal(readOnlyMemoryBlock(undefined), '');
+  assert.equal(readOnlyMemoryBlock('## Body heading\nplain\n'), '## Body heading\nplain\n');
+  const withRole = `${renderMemoryBlock(sections)}\n### Role notes\nkeep me\n`;
+  assert.ok(readOnlyMemoryBlock(withRole).endsWith('### Role notes\nkeep me\n'));
+});
