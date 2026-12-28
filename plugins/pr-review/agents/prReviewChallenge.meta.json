@@ -16,7 +16,8 @@
     { "id": "tests", "type": "md" },
     { "id": "design", "type": "md" },
     { "id": "diff", "type": "md" },
-    { "id": "scan", "type": "json" }
+    { "id": "scan", "type": "json" },
+    { "id": "evidence", "type": "md", "required": false }
   ],
   "outputs": [
     { "id": "challenged", "type": "md", "when": "always", "filename": "pr-challenged-cycle{cycle}.md" }

@@ -71,6 +71,8 @@ function verdictWord(policy, issues) {
   return issues.some((i) => asks.includes(i.severity)) ? 'request_changes' : 'comment';
 }
 
+const evidenceLine = (scan) => (typeof scan.evidence?.line === 'string' ? scan.evidence.line.replace(/\s+/g, ' ').trim().slice(0, 600) : '');
+
 export default async function ({ inputs, outputs, params, ctx, log }) {
   let scan = null;
   let scanError = null;
@@ -93,6 +95,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const rendered = renderComment(template.value, {
     score: s.score, band: s.band, areas: renderAreas(s.lenses), counts: countPhrase(counts) || 'No points', closing: s.closing,
     dropped: dropped.length, liveCheck: scan.liveCheck?.why ?? '', base: scan.base ?? '', head: String(scan.head ?? '').slice(0, 7),
+    evidence: evidenceLine(scan),
   }).trim();
   const verdict = verdictWord(params.requestChanges, issues);
   const criteria = { sources: { score: config.source, template: template.source }, warnings };

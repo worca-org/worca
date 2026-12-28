@@ -1,6 +1,6 @@
 import { areaName, cleanText } from './merge.mjs';
 
-export const TEMPLATE_PLACEHOLDERS = ['score', 'band', 'areas', 'counts', 'closing', 'dropped', 'liveCheck', 'base', 'head'];
+export const TEMPLATE_PLACEHOLDERS = ['score', 'band', 'areas', 'counts', 'closing', 'dropped', 'liveCheck', 'base', 'head', 'evidence'];
 const MAX_BYTES = 16 * 1024;
 const MAX_CHARS = 20000;
 const PLACEHOLDER = /\{\{\s*([^{}]*?)\s*\}\}/g;
@@ -15,8 +15,11 @@ export function validateTemplate(text) {
   return errors.length ? { ok: false, errors } : { ok: true };
 }
 
+const EVIDENCE_LINE = /^[ \t]*\{\{\s*evidence\s*\}\}[ \t]*\n(?:[ \t]*\n)?/gm;
+
 export function renderComment(text, values) {
-  const out = String(text).replace(PLACEHOLDER, (_, n) => (n === 'areas' ? String(values.areas ?? '') : cleanText(values[n] ?? (n === 'score' ? '–' : ''))));
+  const source = String(values.evidence ?? '') === '' ? String(text).replace(EVIDENCE_LINE, '').replace(/\n[ \t]*\{\{\s*evidence\s*\}\}[ \t]*$/, '') : String(text);
+  const out = source.replace(PLACEHOLDER, (_, n) => (n === 'areas' ? String(values.areas ?? '') : cleanText(values[n] ?? (n === 'score' ? '–' : ''))));
   return out.length > MAX_CHARS ? out.slice(0, MAX_CHARS) : out;
 }
 

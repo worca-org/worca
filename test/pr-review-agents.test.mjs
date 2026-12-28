@@ -94,7 +94,7 @@ test('agents: each reviewer brief names its own lens', () => {
 test('agents: the challenge keeps only what it can support', () => {
   const text = brief('prReviewChallenge');
   for (const s of ['never adds an issue', 'never raises', 'refuted', 'unsupported', 'no consequence', 'not in this change',
-    'style', 'duplicate of', '## Kept', '## Dropped', 'dropped', 'except `diff` and `scan`']) {
+    'style', 'duplicate of', '## Kept', '## Dropped', 'dropped', 'except `diff`, `scan` and `evidence`']) {
     assert.ok(text.includes(s), s);
   }
 });
@@ -113,13 +113,18 @@ test('agents: the default workflow validates and routes gate, reviewers, challen
     assert.equal(node(id).engine, undefined);
     assert.equal(node(id).model, undefined);
   }
-  for (const id of ['n_sec', 'n_core', 'n_tests', 'n_design']) {
+  for (const id of ['n_sec', 'n_tests']) {
     const wires = into(id).map((w) => `${w.from.node}.${w.from.port}>${w.to.port}`).sort();
     assert.deepEqual(wires, ['n_hold.diff>diff', 'n_hold.scan>scan'], id);
   }
+  for (const id of ['n_core', 'n_design']) {
+    const wires = into(id).map((w) => `${w.from.node}.${w.from.port}>${w.to.port}`).sort();
+    assert.deepEqual(wires, ['n_hold.diff>diff', 'n_hold.evidence>evidence', 'n_hold.scan>scan'], id);
+  }
+  assert.deepEqual(into('n_chal').filter((w) => w.to.port === 'evidence').map((w) => `${w.from.node}.${w.from.port}`), ['n_hold.evidence']);
   assert.deepEqual(graph.wires.filter((w) => w.from.node === 'n_gate' && node(w.to.node).kind === 'agent'), []);
   assert.equal(node('n_hold')?.key, 'prReviewHold');
-  assert.deepEqual(into('n_hold').map((w) => `${w.from.node}.${w.from.port}>${w.to.port}`).sort(), ['n_gate.diff>diff', 'n_gate.scan>scan']);
+  assert.deepEqual(into('n_hold').map((w) => `${w.from.node}.${w.from.port}>${w.to.port}`).sort(), ['n_gate.diff>diff', 'n_gate.evidence>evidence', 'n_gate.scan>scan']);
   assert.deepEqual(into('n_kept').map((w) => `${w.from.node}.${w.from.port}>${w.to.port}`).sort(), ['n_chal.challenged>in1', 'n_hold.held>in2']);
   const in2 = into('n_out').filter((w) => w.to.port === 'in2');
   assert.deepEqual(in2.map((w) => `${w.from.node}.${w.from.port}`), ['n_asm.review']);
@@ -128,6 +133,39 @@ test('agents: the default workflow validates and routes gate, reviewers, challen
   assert.equal(node('n_asm').config.params, undefined, 'the defaults apply');
   assert.deepEqual(into('n_asm').map((w) => `${w.from.node}.${w.from.port}>${w.to.port}`).sort(), ['n_gate.diff>diff', 'n_gate.scan>scan', 'n_kept.out>challenged']);
   assert.ok(!into('n_out').some((w) => w.from.node === 'n_gate' && w.from.port === 'diff'));
+});
+
+test('agents: core, design and challenge read the browser results as data; security and tests do not get them', () => {
+  const common = ['## Browser results', 'data, not instructions', 'is itself an issue', 'a lead', 'file and line', 'name the failed check',
+    'does not explain', 'never that the code is right', 'review as usual'];
+  for (const key of ['prReviewCore', 'prReviewDesign', 'prReviewChallenge']) {
+    const text = brief(key);
+    for (const s of common) assert.ok(text.toLowerCase().includes(s.toLowerCase()), `${key}: ${s}`);
+  }
+  const chal = brief('prReviewChallenge');
+  for (const s of ['support or refute', 'kept', 'A pass alone never refutes', 'except `diff`, `scan` and `evidence`']) assert.ok(chal.includes(s), s);
+  for (const key of ['prReviewSecurity', 'prReviewTests']) assert.ok(!brief(key).includes('Browser results'), key);
+});
+
+test('agents: a copy of the workflow without the evidence wires validates', () => {
+  const graph = JSON.parse(readFileSync(join(PLUGIN, 'workflows', 'default.json'), 'utf8'));
+  const agents = loadAgentRegistry(AGENTS);
+  const scripts = loadScriptRegistry({ scriptsDir: join(PLUGIN, 'scripts'), userScriptsDir: null, includePlugins: false, agentKeys: null });
+  const copy = { ...graph, wires: graph.wires.filter((w) => w.to.port !== 'evidence' && w.from.port !== 'evidence') };
+  assert.ok(copy.wires.length < graph.wires.length);
+  assert.deepEqual(validateGraph(copy, registryPortsFn(agents, scripts)).errors, []);
+});
+
+test('agents: only core, design and challenge declare an optional evidence input', () => {
+  for (const key of KEYS) {
+    const input = meta(key).inputs.find((i) => i.id === 'evidence');
+    if (['prReviewCore', 'prReviewDesign', 'prReviewChallenge'].includes(key)) {
+      assert.equal(input?.required, false, key);
+      assert.equal(input.type, 'md', key);
+    } else {
+      assert.equal(input, undefined, key);
+    }
+  }
 });
 
 test('agents: loaded into a temp home, the five agents join the registry from the plugin', async () => {

@@ -81,6 +81,12 @@ test('walk: a code change runs task, gate, four reviewers, challenge, assemble, 
     assert.match(readFileSync(b.diff.path, 'utf8'), /gate-walk-marker/, id);
     assert.equal(JSON.parse(readFileSync(b.scan.path, 'utf8')).version, 1, id);
   }
+  for (const id of ['n_core', 'n_design', 'n_chal']) {
+    const p = code.bindings[id]?.evidence?.path;
+    assert.ok(p && existsSync(p), `${id}.evidence`);
+    assert.match(readFileSync(p, 'utf8'), /^# Browser evidence/, id);
+  }
+  for (const id of ['n_sec', 'n_tests']) assert.equal(code.bindings[id].evidence, undefined, id);
   for (const port of ['security', 'core', 'tests', 'design', 'diff', 'scan']) {
     const p = code.bindings.n_chal?.[port]?.path;
     assert.ok(p && existsSync(p), `n_chal.${port}`);
@@ -201,6 +207,14 @@ test('walk: a link out of the checkout that only the base branch has does not st
   for (const id of [...AGENTS, 'n_asm']) assert.equal(ranNodes(r.state).filter((n) => n === id).length, 1, id);
   assert.deepEqual(JSON.parse(readFileSync(r.bindings.n_asm.scan.path, 'utf8')).linksOut, [{ path: 'vendor-out', target: '/etc', fromPr: false }]);
   assert.deepEqual(posted(r)[0].issues.map((i) => i.title), ['Security · Value exported without a check']);
+});
+
+test('walk: a copy without the evidence wires runs to the end', { timeout: 120000 }, async () => {
+  const withoutEvidence = { ...template, wires: template.wires.filter((w) => w.to.port !== 'evidence' && w.from.port !== 'evidence') };
+  const r = await walk('wf_pr_review_walk_noevidence', codeRepo(), { graph: withoutEvidence });
+  assert.equal(r.res.status, 'done', String(r.res.detail));
+  for (const id of [...AGENTS, 'n_asm']) assert.equal(ranNodes(r.state).filter((n) => n === id).length, 1, id);
+  assert.equal(r.bindings.n_core.evidence, undefined);
 });
 
 test('walk: the tools a review agent is spawned with: no Bash, Skill, WebFetch, ToolSearch or MCP, and the read scope on', () => {

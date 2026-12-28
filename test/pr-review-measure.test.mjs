@@ -31,7 +31,7 @@ const setErr = (...cases) => { const r = parseSetText(setOf(...cases)); assert.e
 test('set: a valid set parses (planted and real)', () => {
   assert.equal(SET_VERSION, 1);
   assert.equal(MAX_CASES, 50);
-  const r = parseSetText(JSON.stringify({ version: 1, workflow: 'wf_own', note: 'words', cases: [planted({ expect: [{ id: 'd1', path: 'src/a.mjs', lines: [3, 5], minSeverity: 'major', lens: 'security' }] }), real({ pr: 'https://example.com/o/r/pull/1' })] }));
+  const r = parseSetText(JSON.stringify({ version: 1, workflow: 'wf_own', note: 'words', cases: [planted({ expect: [{ id: 'd1', path: 'src/a.mjs', lines: [3, 5], minSeverity: 'major', lens: 'security' }] }), real({ pr: 'https://example.com/o/r/pull/1', evidence: 'ev/one' })] }));
   assert.equal(r.ok, true, r.error);
   assert.equal(r.set.workflow, 'wf_own');
   assert.deepEqual(r.set.cases.map((c) => [c.id, c.kind, c.body]), [['sql-concat', 'planted', ''], ['real-1', 'real', '']]);
@@ -56,6 +56,9 @@ test('set: refuses bad sets', () => {
   assert.equal(setErr(planted({ base: 'a;b' })), 'case "sql-concat": base is not a safe branch name');
   assert.equal(setErr(planted({ expect: [{ id: 'd1', path: 'a', lines: [5, 3], minSeverity: 'major' }] })), 'case "sql-concat": expect[0].lines must be [from, to] with from ≤ to');
   assert.equal(setErr(planted({ expect: [{ id: 'd1', path: 'a', lines: [1, 2], minSeverity: 'suggestion' }] })), 'case "sql-concat": expect[0].minSeverity must be minor, major or critical');
+  for (const evidence of [7, '', 'a\nb', 'a`b', 'a\rb', 'a\0b', 'x'.repeat(1001)]) {
+    assert.equal(setErr(planted({ evidence })), 'case "sql-concat": evidence must be a folder path', JSON.stringify(evidence));
+  }
   assert.equal(setErr(planted({ title: 'x'.repeat(301) })), 'case "sql-concat": title must be text of at most 300 characters');
   assert.equal(setErr(planted({ repo: 'git@example.com:o/r.git' })), 'case "sql-concat": repo must be a local path or an https:// git URL');
   assert.equal(setErr(planted({ id: 'Bad Id' })), 'case 1: id must match /^[a-z0-9][a-z0-9-]{0,63}$/');
@@ -235,7 +238,7 @@ const PARENT_ENV = () => ({
 });
 const run = (c, w, over = {}) => runCase(c, { worcaBin: 'worca', workflow: 'wfp_pr-review_default', scratch: tmpDir('worca-cc-measure-scratch-'), env: PARENT_ENV(), spawn: w.spawn, ...over });
 
-test('runner: the review run gets the CI flags, WORCA_FLAGS=prReview, no FORCE_COLOR and no host token', async () => {
+test('runner: the review run gets the CI flags, no FORCE_COLOR and no host token; WORCA_FLAGS is never set by the harness', async () => {
   const w = await seededWorca();
   const scratch = tmpDir('worca-cc-measure-scratch-');
   const row = await run(caseOf(), w, { scratch });
@@ -245,7 +248,7 @@ test('runner: the review run gets the CI flags, WORCA_FLAGS=prReview, no FORCE_C
   assert.deepEqual(review.args, ['--project', join(scratch, 'shell-concat', 'repo'), '--file', join(scratch, 'shell-concat', 'task.md'),
     '--workflow', 'wfp_pr-review_default', '--no-human', '--yes', '--no-checkout-settings', '--guardrails', 'confined']);
   for (const call of w.calls) {
-    assert.equal(call.env.WORCA_FLAGS, 'prReview');
+    assert.equal(call.env.WORCA_FLAGS, 'other');
     assert.equal(call.env.NO_COLOR, '1');
     for (const k of ['FORCE_COLOR', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'WORCA_ADO_PAT', 'AZURE_DEVOPS_EXT_PAT', 'WORCA_GITHUB_APP_KEY']) {
       assert.equal(k in call.env, false, k);
@@ -260,6 +263,11 @@ test('runner: the review run gets the CI flags, WORCA_FLAGS=prReview, no FORCE_C
   const at = (...args) => execFileSync('git', ['-C', join(scratch, 'shell-concat', 'repo'), ...args], { encoding: 'utf8' }).trim();
   assert.deepEqual([at('rev-parse', '--abbrev-ref', 'HEAD'), at('rev-parse', 'HEAD')], ['pr-review-measure', fixture.head]);
   assert.ok(at('rev-parse', 'origin/main'));
+  const w3 = await seededWorca();
+  const { WORCA_FLAGS, ...noFlags } = PARENT_ENV();
+  void WORCA_FLAGS;
+  await run(caseOf(), w3, { env: noFlags });
+  for (const call of w3.calls) assert.equal('WORCA_FLAGS' in call.env, false);
   const w2 = await seededWorca();
   await run(caseOf(), w2, { worcaBin: 'node src/cli/worca-cc.mjs' });
   assert.deepEqual([w2.calls[0].cmd, w2.calls[0].args[0], w2.calls[0].args[1]], ['node', 'src/cli/worca-cc.mjs', '--project']);
@@ -288,7 +296,37 @@ test("runner: the task text is review-task's text for the case", async () => {
   const event = { pull_request: { number: 0, title: 'List a folder', body: 'Adds listFolder.', draft: false, base: { ref: fixture.base }, head: { sha: fixture.head } } };
   assert.deepEqual(JSON.parse(readFileSync(join(scratch, 'shell-concat', 'event.json'), 'utf8')), event);
   assert.equal(text, buildTask(prEventOf(event).ev, { action: 'review' }));
+  assert.equal((await run(caseOf(), w)).evidence, false);
   assert.ok(text.includes('git diff origin/main...HEAD'));
+});
+
+const evidenceFolder = () => {
+  const dir = tmpDir('worca-cc-measure-evidence-');
+  writeFileSync(join(dir, 'evidence.json'), '{}');
+  return dir;
+};
+
+test('runner: an evidence folder adds --evidence-dir and the folder line to the task text', async () => {
+  const w = await seededWorca();
+  const scratch = tmpDir('worca-cc-measure-scratch-');
+  const evidence = evidenceFolder();
+  const row = await run(caseOf({ evidence }), w, { scratch });
+  assert.equal(row.error, null);
+  assert.equal(row.evidence, true);
+  const text = readFileSync(join(scratch, 'shell-concat', 'task.md'), 'utf8');
+  assert.ok(text.endsWith(`Browser evidence folder: \`${evidence}\`\n`), text);
+});
+
+test('runner: a missing evidence folder, or one without evidence.json, is an error of the case and runs no worca', async () => {
+  const w = await seededWorca();
+  const missing = join(tmpDir('worca-cc-measure-evidence-'), 'nope');
+  const a = await run(caseOf({ evidence: missing }), w);
+  assert.equal(a.error, `evidence folder not found: ${missing}`);
+  const empty = tmpDir('worca-cc-measure-evidence-');
+  const b = await run(caseOf({ evidence: empty }), w);
+  assert.equal(b.error, `evidence folder has no evidence.json: ${empty}`);
+  assert.deepEqual([a.evidence, b.evidence], [true, true]);
+  assert.deepEqual(w.calls, []);
 });
 
 test('runner: a missing head gives an error row and runs no worca', async () => {
@@ -382,13 +420,34 @@ const reportOf = (bar) => {
 
 test('report: the md has a row per case and says no bar agreed when there is none', () => {
   const md = renderReportMd(reportOf(null));
-  assert.ok(md.includes('| p1 | planted | verdict | 1/2 caught | 1 | $1.50 | 1m 01s |'), md);
-  assert.ok(md.includes('| r1 | real | verdict | 2/3 valid, 1 not judged | - | $2.00 | 5s |'), md);
-  assert.ok(md.includes('| r2 | real | error: head abc not found in /r | - | - | - | - |'), md);
+  assert.ok(md.includes('| p1 | planted | no | verdict | 1/2 caught | 1 | $1.50 | 1m 01s |'), md);
+  assert.ok(md.includes('| r1 | real | no | verdict | 2/3 valid, 1 not judged | - | $2.00 | 5s |'), md);
+  assert.ok(md.includes('| r2 | real | no | error: head abc not found in /r | - | - | - | - |'), md);
   assert.ok(md.includes('No bar agreed yet: pass or fail is not decided.'));
   assert.ok(md.includes('- Catch rate: 0.50 (1 of 2 planted defects)'), md);
   assert.ok(md.includes('r1: the cost could not be read: x'));
   assert.doesNotMatch(md.replace('No bar agreed yet: pass or fail is not decided.', ''), /\b(pass|fail)\b/);
+});
+
+test('report: a case given evidence reads yes', () => {
+  const rows = [rowOf({ id: 'e1', evidence: true, wallMs: 1000, pr: null, warnings: [] }), rowOf({ id: 'e2', evidence: true, outcome: null, error: 'x', pr: null, warnings: [] })];
+  const md = renderReportMd({ version: 1, workflow: 'w', startedAt: '2026-01-01T00:00:00.000Z', cli: '9', tolerance: 3, bar: null, rows, totals: summarize(rows, null) });
+  assert.ok(md.includes('| Case | Kind | Evidence | Outcome |'), md);
+  assert.ok(md.includes('| e1 | planted | yes | verdict |'), md);
+  assert.ok(md.includes('| e2 | planted | yes | error: x |'), md);
+  assert.ok(md.includes("The Evidence column says whether a case's review was given browser evidence."), md);
+  assert.ok(!md.includes('ran without browser evidence'));
+});
+
+test('measure: a relative evidence folder is read from the set file\'s folder', async () => {
+  const w = await seededWorca();
+  const dir = tmpDir('worca-cc-measure-evrel-');
+  const set = join(dir, 'set.json');
+  const abs = join(dir, 'abs-missing');
+  writeFileSync(set, setOf(caseOf({ evidence: 'ev' }), caseOf({ id: 'second', evidence: abs })));
+  await main(['--set', set, '--out', join(dir, 'out')], { spawn: w.spawn, env: PARENT_ENV(), log: () => {} });
+  const rows = JSON.parse(readFileSync(join(dir, 'out', 'report.json'), 'utf8')).rows;
+  assert.deepEqual(rows.map((r) => r.error), [`evidence folder not found: ${join(dir, 'ev')}`, `evidence folder not found: ${abs}`]);
 });
 
 test('report: with a bar, each line says pass or fail and the exit is 1 on a fail', async () => {

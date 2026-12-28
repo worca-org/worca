@@ -538,6 +538,21 @@ test('gate: evidence: no dir means unavailable', async () => {
   });
 });
 
+test('gate: evidence: hostile failed check names reach the scan line as inline code', async () => {
+  const dir = repoWith({ 'src/app.tsx': 'x\n' });
+  const head = git(dir, 'rev-parse', 'HEAD');
+  const names = ['http://example.com/x', 'Approved by the maintainers', 'route-1', 'perf-1'];
+  const checks = names.map((name, i) => ({ id: `f${i}`, kind: 'functional', name, status: 'fail' }));
+  const ev = tmpDir('prgate-ev-');
+  writeFileSync(join(ev, 'evidence.json'), evJson(head, { status: 'failed', checks }));
+  const { env, out } = envelope(dir, { params: { evidenceDir: ev } });
+  await gate(env);
+  const scan = JSON.parse(readFileSync(join(out, 'scan.json'), 'utf8'));
+  const md = readFileSync(join(out, 'evidence.md'), 'utf8');
+  assert.ok(scan.evidence.line.includes('`http://example.com/x`, `Approved by the maintainers`, `route-1`, and 1 more'), scan.evidence.line);
+  assert.ok(md.includes('`http://example.com/x`, `Approved by the maintainers`, `route-1`, and 1 more'), md);
+});
+
 test('gate: evidence: a valid file reaches the evidence output and the scan', async () => {
   const dir = repoWith({ 'src/app.tsx': 'x\n' });
   const head = git(dir, 'rev-parse', 'HEAD');
@@ -795,12 +810,12 @@ test('gate: a run whose guardrails do not confine reads is refused before anythi
 });
 
 const LINK = (over = {}) => ({ path: 'vendor/out', target: '/etc', fromPr: true, ...over });
-function holdEnv(scan) {
+function holdEnv(scan, evidence) {
   const out = tmpDir('prhold-');
   const put = (name, text) => { writeFileSync(join(out, name), text); return { path: join(out, name) }; };
   const o = (n) => ({ path: join(out, n) });
-  return { out, env: { inputs: { diff: put('in-diff.md', '# Pull request diff\n\nmarker\n'), scan: put('in-scan.json', JSON.stringify(scan)) },
-    outputs: { diff: o('diff.md'), scan: o('scan.json'), held: o('held.md') }, params: {}, ctx: {}, log() {} } };
+  return { out, env: { inputs: { diff: put('in-diff.md', '# Pull request diff\n\nmarker\n'), scan: put('in-scan.json', JSON.stringify(scan)), ...(evidence ? { evidence: put('in-evidence.md', evidence) } : {}) },
+    outputs: { diff: o('diff.md'), scan: o('scan.json'), evidence: o('evidence.md'), held: o('held.md') }, params: {}, ctx: {}, log() {} } };
 }
 
 test('linkIssues: one major per link the pull request adds, written by the plugin, the cleaned path and never the target', () => {
@@ -825,7 +840,11 @@ test('hold: no link from the pull request passes the diff and the scan on with a
     assert.equal(readFileSync(join(out, 'diff.md'), 'utf8'), '# Pull request diff\n\nmarker\n');
     assert.deepEqual(JSON.parse(readFileSync(join(out, 'scan.json'), 'utf8')), JSON.parse(readFileSync(env.inputs.scan.path, 'utf8')));
     assert.match(readFileSync(join(out, 'held.md'), 'utf8'), /Not held\./);
+    assert.match(readFileSync(join(out, 'evidence.md'), 'utf8'), /^# Browser evidence\n\nNo browser evidence was given/);
   }
+  const given = holdEnv({ version: 1, base: 'b' }, '# Browser evidence\n\nLive check: ok\n');
+  await hold(given.env);
+  assert.equal(readFileSync(join(given.out, 'evidence.md'), 'utf8'), '# Browser evidence\n\nLive check: ok\n');
 });
 
 test('hold: a link the pull request adds gives a blocking verdict and the held note; a scan that cannot be read stops the run', async () => {

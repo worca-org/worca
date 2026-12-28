@@ -18,6 +18,11 @@
     {
       "id": "scan",
       "type": "json"
+    },
+    {
+      "id": "evidence",
+      "type": "md",
+      "required": false
     }
   ],
   "outputs": [

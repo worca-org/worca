@@ -41,6 +41,10 @@
     { "id": "w22", "from": { "node": "n_gate", "port": "diff" }, "to": { "node": "n_hold", "port": "diff" } },
     { "id": "w23", "from": { "node": "n_gate", "port": "scan" }, "to": { "node": "n_hold", "port": "scan" } },
     { "id": "w24", "from": { "node": "n_hold", "port": "held" }, "to": { "node": "n_kept", "port": "in2" } },
-    { "id": "w25", "from": { "node": "n_kept", "port": "out" }, "to": { "node": "n_asm", "port": "challenged" } }
+    { "id": "w25", "from": { "node": "n_kept", "port": "out" }, "to": { "node": "n_asm", "port": "challenged" } },
+    { "id": "w26", "from": { "node": "n_gate", "port": "evidence" }, "to": { "node": "n_hold", "port": "evidence" } },
+    { "id": "w27", "from": { "node": "n_hold", "port": "evidence" }, "to": { "node": "n_core", "port": "evidence" } },
+    { "id": "w28", "from": { "node": "n_hold", "port": "evidence" }, "to": { "node": "n_design", "port": "evidence" } },
+    { "id": "w29", "from": { "node": "n_hold", "port": "evidence" }, "to": { "node": "n_chal", "port": "evidence" } }
   ]
 }

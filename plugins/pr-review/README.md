@@ -1,6 +1,6 @@
 # pr-review plugin
 
-Review workflow `wfp_pr-review_default` with a gate script and criteria files. Needs the `prReview` flag.
+Review workflow `wfp_pr-review_default` with a gate script and criteria files.
 See [PR review](../../docs/pr-review.md).
 
 ## Reviewers
@@ -43,6 +43,10 @@ The GitHub Actions workflow runs this plugin with the scripts in `ci/`: `review-
 [Reviewing in CI](../../docs/pr-review.md#reviewing-in-ci-github-actions); the job is described in
 [Browser evidence (CI)](../../docs/pr-review.md#browser-evidence-ci).
 
+The gate hands the browser results to the core, design and challenge reviewers through the hold step, as data. A failed
+check is a lead to find in the changed code, and a pass proves only what that check covers. The comment has one line on
+what was checked or failed, or that the change was not tested in a browser.
+
 ## Measure
 
 The harness in `measure/` runs the review on planted defects and real pull requests in silent mode, with
@@ -50,3 +54,6 @@ The harness in `measure/` runs the review on planted defects and real pull reque
 issues, valid share, cost and outages. `bar.json` holds the agreed bar and `real-prs.json` the list of real pull
 requests; the cost limit and that list are the owner's to fill in. See
 [Measuring before release](../../docs/pr-review.md#measuring-before-release).
+
+A case may set `evidence`, a folder that holds `evidence.json` for the case's head commit. The path is relative to the
+set file or absolute. A missing folder or file is an error of that case, and the report has an Evidence column.

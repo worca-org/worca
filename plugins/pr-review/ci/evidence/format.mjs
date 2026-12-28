@@ -133,6 +133,8 @@ const REASON_LINES = {
   'invalid-evidence': 'the evidence did not validate',
 }
 
+const codeSpan = (name) => `\`${String(name).replace(/[`\r\n]/g, ' ').slice(0, 80)}\``
+
 export function evidenceSummary(evidence, { required = false, available = false, criteriaDir = '' } = {}) {
   const counts = { pass: 0, fail: 0, warn: 0, notRun: 0 }
   const failed = []
@@ -157,7 +159,7 @@ export function evidenceSummary(evidence, { required = false, available = false,
         `Live check: ${counts.pass} checks passed in a headless browser ` +
         `(functional ${by('functional')}, non-functional ${by('nonfunctional')}, performance ${by('performance')})${warn}. ${ARTIFACT_TAIL}`
     } else if (status === 'failed') {
-      const shown = failed.slice(0, 3).join(', ')
+      const shown = failed.slice(0, 3).map(codeSpan).join(', ')
       const more = failed.length > 3 ? `, and ${failed.length - 3} more` : ''
       line = `Live check: ${counts.fail} of ${checks.length} checks failed in a headless browser: ${shown}${more}. ${ARTIFACT_TAIL}`
     } else if (!required) {
