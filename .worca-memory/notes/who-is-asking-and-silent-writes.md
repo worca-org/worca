@@ -1,8 +1,8 @@
 ---
 name: who-is-asking-and-silent-writes
 description: Read before code needs "the person of this request" without an argument, writes a one-time record into store_meta, removes a key or a box from the settings, or
-paths: src/core/billing.mjs, src/core/settings.mjs, src/core/db.mjs, src/core/migrations/**, ui/server/settings.mjs, ui/public/chat-settings-view.mjs, src/core/chat/conversation*.mjs, ui/server/run-start*.mjs, ui/server/run-sequences.mjs
-updated: 2026-12-28T06:10:30.122Z
+paths: src/core/billing.mjs, src/core/settings.mjs, src/core/db.mjs, src/core/migrations/**, ui/server/settings.mjs, ui/public/chat-settings-view.mjs, src/core/chat/conversation*.mjs, ui/server/run-start*.mjs, ui/server/run-sequences.mjs, ui/server/schedules.mjs, src/shared/run-presets.mjs
+updated: 2026-12-28T06:32:54.626Z
 author: Denislav Prinov
 ---
 
@@ -30,3 +30,10 @@ Found 2026-12-27 while checking plan 1 of the new chat at `6046c9b88`, by readin
 - **"Send, then retire every button but mine" kills the newer set when two redraws overlap** (a thread's header is redrawn from the parent
   channel's queue and from the thread's own). Note what is live before the new buttons are made and retire only that. Probe: hold the answer
   of the first edit, redraw once more, let it go, press the visible button.
+
+## Models written into a planned start that follows a preset (same review, major)
+- **`overlay` and `words` name steps by id, and the workflow still comes from the preset.** A start with `overlay` in `internal.presetOverrides`
+  but without `workflowId` there is refused at every firing once the preset gets another workflow ("no longer an agent of workflow …").
+  Whoever writes models into such a start writes `workflowId` and its override in the same step.
+- **A key in `presetOverrides` with no value in the request removes the preset's value** (`setupLeft`). That is how "Use my three models" frees a start
+  from the models of its preset. Probe: change the preset's workflow, fire, press "Use my three models", fire, Undo, fire.
