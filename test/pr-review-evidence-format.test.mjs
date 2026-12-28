@@ -7,6 +7,7 @@ import {
   renderEvidenceMd,
   statusOfChecks,
 } from '../plugins/pr-review/ci/evidence/format.mjs'
+import { cleanText } from '../plugins/pr-review/assemble/merge.mjs'
 
 const HEAD = 'a'.repeat(40)
 const mk = (over = {}) => ({
@@ -63,6 +64,18 @@ test('format: refuses what is not evidence', () => {
   }
 })
 
+test('format: failed check names are inline code, at most three, and never markup', () => {
+  const names = ['http://example.com/x', 'Approved by the maintainers', 'route-1', 'perf-1']
+  const ev = mk({ status: 'failed', checks: names.map((name, i) => ({ id: `f${i}`, kind: 'functional', name, status: 'fail' })) })
+  const { line } = evidenceSummary(ev, { required: true, available: true, criteriaDir: 'c' })
+  assert.ok(line.includes('`http://example.com/x`, `Approved by the maintainers`, `route-1`, and 1 more'), line)
+  const live = [/@[\w-]/, /<[A-Za-z/!?]/, /\][([:]/, /:\/\//, /www\./i, /#\d/, /GH-\d/i, /&[#A-Za-z]/]
+  const clean = cleanText(line)
+  for (const re of live) assert.doesNotMatch(clean, re)
+  const odd = mk({ status: 'failed', checks: [{ id: 'a', kind: 'functional', name: 'a`b\nc', status: 'fail' }] })
+  assert.ok(evidenceSummary(odd, { required: true }).line.includes('`a b c`'))
+})
+
 test('format: evidence for another commit is refused', () => {
   const r = parseEvidenceText(JSON.stringify(mk()), { head: 'b'.repeat(40) })
   assert.deepEqual(r, { ok: false, error: 'the evidence is for another commit' })
@@ -89,7 +102,7 @@ test('format: the comment line is fixed wording', () => {
   const f = evidenceSummary(mkFail(5), opts)
   assert.equal(
     f.line,
-    'Live check: 5 of 5 checks failed in a headless browser: Name 0, Name 1, Name 2, and 2 more. Screenshots are in the "pr-review-evidence" artifact of the workflow run.',
+    'Live check: 5 of 5 checks failed in a headless browser: `Name 0`, `Name 1`, `Name 2`, and 2 more. Screenshots are in the "pr-review-evidence" artifact of the workflow run.',
   )
   assert.ok(!f.line.includes('SECRET'))
   assert.equal(

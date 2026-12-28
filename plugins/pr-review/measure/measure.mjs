@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn as nodeSpawn } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseSetText, parseJudgementsText, parseBarText } from './set.mjs';
@@ -49,7 +49,7 @@ export async function main(argv, { spawn = nodeSpawn, env = process.env, log = (
     const r = read(file, parseSetText);
     if (!r.ok) return fail(r.error);
     workflow ??= r.set.workflow;
-    cases.push(...r.set.cases);
+    cases.push(...r.set.cases.map((c) => (c.evidence === undefined || isAbsolute(c.evidence) ? c : { ...c, evidence: resolve(dirname(file), c.evidence) })));
   }
   const twice = cases.find((c, i) => cases.findIndex((o) => o.id === c.id) !== i);
   if (twice) return fail(`case "${twice.id}": the id is used in two sets`);

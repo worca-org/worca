@@ -8,13 +8,14 @@ function time(ms) {
 }
 
 function caseRow(r) {
-  if (r.error) return [r.id, r.kind, `error: ${r.error}`, '-', '-', '-', '-'];
+  const ev = r.evidence ? 'yes' : 'no';
+  if (r.error) return [r.id, r.kind, ev, `error: ${r.error}`, '-', '-', '-', '-'];
   let result = '-';
   if (r.match) result = `${r.match.caught.length}/${r.match.caught.length + r.match.missed.length} caught`;
   else if (r.judge) result = `${r.judge.valid}/${r.judge.valid + r.judge.invalid} valid${r.judge.unjudged ? `, ${r.judge.unjudged} not judged` : ''}`;
   else if (r.outcome === 'verdict') result = `${r.issues.length} issues, not judged`;
   const outcome = r.reason ? `${r.outcome} (${r.reason})` : r.outcome;
-  return [r.id, r.kind, outcome, result, r.match ? r.match.unexpected.length : '-', r.costUsd === null ? '-' : usd(r.costUsd), time(r.wallMs ?? 0)];
+  return [r.id, r.kind, ev, outcome, result, r.match ? r.match.unexpected.length : '-', r.costUsd === null ? '-' : usd(r.costUsd), time(r.wallMs ?? 0)];
 }
 
 const BAR_LINES = {
@@ -40,12 +41,12 @@ export function renderReportMd(report) {
     '# PR review measurement',
     '',
     `Workflow \`${report.workflow}\`, CLI ${report.cli || 'unknown'}, started ${report.startedAt}. Line tolerance ±${report.tolerance}.`,
-    'Silent mode: nothing was posted. The reviews ran without browser evidence.',
+    "Silent mode: nothing was posted. The Evidence column says whether a case's review was given browser evidence.",
     '',
     '## Cases',
     '',
-    '| Case | Kind | Outcome | Result | Unexpected | Cost | Time |',
-    '| --- | --- | --- | --- | --- | --- | --- |',
+    '| Case | Kind | Evidence | Outcome | Result | Unexpected | Cost | Time |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- |',
     ...report.rows.map((r) => `| ${caseRow(r).map(cell).join(' | ')} |`),
     '',
     ...(notes.length ? ['Notes:', '', ...notes, ''] : []),

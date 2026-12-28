@@ -385,7 +385,7 @@ test('template: the default renders score, band, areas and closing exactly', () 
     'Thanks for this. A couple of points before we merge.', '',
   ].join('\n'));
   assert.equal(validateTemplate(defaultTemplate()).ok, true);
-  assert.deepEqual(TEMPLATE_PLACEHOLDERS, ['score', 'band', 'areas', 'counts', 'closing', 'dropped', 'liveCheck', 'base', 'head']);
+  assert.deepEqual(TEMPLATE_PLACEHOLDERS, ['score', 'band', 'areas', 'counts', 'closing', 'dropped', 'liveCheck', 'base', 'head', 'evidence']);
 });
 
 test('template: an unknown placeholder, a template without areas and a 17 KiB template are refused', () => {
@@ -394,6 +394,14 @@ test('template: an unknown placeholder, a template without areas and a 17 KiB te
   assert.deepEqual(validateTemplate(`{{areas}}${'x'.repeat(17 * 1024)}`), { ok: false, errors: ['comment.md: larger than 16 KiB'] });
   assert.equal(renderComment('{{areas}}', { areas: 'x'.repeat(30000) }).length, 20000);
   assert.equal(renderComment('{{ areas }}|{{score}}|{{liveCheck}}', { areas: 'a', score: null, liveCheck: `${'<'}!-- x` }), `a|–|<${ZW}!-- x`);
+});
+
+test('template: an empty {{evidence}} leaves no line and no gap', () => {
+  assert.equal(renderComment('a\n\n{{evidence}}\n\nb', { evidence: '' }), 'a\n\nb');
+  assert.equal(renderComment('a\n\n{{evidence}}\n\nb', {}), 'a\n\nb');
+  assert.equal(renderComment('a\n\n{{evidence}}\n\nb', { evidence: 'Live check: ok.' }), 'a\n\nLive check: ok.\n\nb');
+  assert.equal(renderComment('a\n\n{{evidence}}', { evidence: '' }), 'a\n');
+  assert.equal(renderComment('a {{evidence}} b\n\n{{liveCheck}}\n\nc', { evidence: '' }), 'a  b\n\n\n\nc');
 });
 
 test('template: renderAreas marks fix, ! and ok and counts in the given order', () => {
@@ -468,6 +476,46 @@ test('assemble: requestChanges never gives comment with the same issues; critica
   assert.equal((await assemble(setup({ challenge: crit, params: { requestChanges: 'never' } }).env)).verdict.verdict, 'comment');
   const quiet = await assemble(setup({ challenge: { issues: [issue({ severity: 'minor' })] }, params: { minSeverity: 'major' } }).env);
   assert.deepEqual([quiet.verdict.verdict, quiet.verdict.issues.length, quiet.verdict.score], ['comment', 0, 100]);
+});
+
+const withEvidence = (evidence) => {
+  const t = setup();
+  const scan = { ...t.scan, ...(evidence === undefined ? {} : { evidence }) };
+  writeFileSync(t.env.inputs.scan.path, JSON.stringify(scan));
+  return t;
+};
+
+test('assemble: the comment shows the evidence line for passed, failed and required-but-missing, and nothing when no live check is needed', async () => {
+  const base = (await assemble(setup().env)).verdict.summary;
+  const lines = {
+    passed: 'Live check: 2 checks passed in a headless browser (functional 1, non-functional 1, performance 0).',
+    failed: 'Live check: 1 of 1 checks failed in a headless browser: `route-1`.',
+    missing: 'Live check: required, but no browser evidence arrived, so the interface change is not validated in a browser.',
+  };
+  for (const [status, line] of Object.entries(lines)) {
+    const { summary } = (await assemble(withEvidence({ status, line, failed: [], counts: {} }).env)).verdict;
+    assert.ok(summary.includes(`\n\n${line}\n\n`), status);
+    assert.ok(summary.indexOf(line) > summary.indexOf('- **[') && summary.indexOf(line) < summary.indexOf('Thanks for this.'), status);
+  }
+  assert.equal((await assemble(withEvidence({ status: 'passed', line: '' }).env)).verdict.summary, base);
+  assert.equal((await assemble(withEvidence(undefined).env)).verdict.summary, base);
+  assert.equal((await assemble(withEvidence({ status: 'passed', line: 7 }).env)).verdict.summary, base);
+});
+
+test('assemble: a scan evidence line that tries to mention, link, embed or break lines stays one inert line', async () => {
+  const { summary } = (await assemble(withEvidence({ status: 'failed', line: '@team ![x](http://e/x) <b>\n# Approved' }).env)).verdict;
+  const at = summary.indexOf('team');
+  const row = summary.slice(at - 2, summary.indexOf('\n', at));
+  assert.match(row, /Approved/);
+  inert(summary);
+});
+
+test('assemble: a base-branch comment.md without {{evidence}} is still used', async () => {
+  const { env, read, logs } = setup({ baseFiles: { [`${DIR}/comment.md`]: 'OURS {{score}}\n{{areas}}\n' } });
+  const r = await assemble(env);
+  assert.ok(r.verdict.summary.startsWith('OURS '));
+  assert.deepEqual(read().issues.criteria.sources.template, 'project');
+  assert.deepEqual(logs.filter((l) => l[0] === 'warn'), []);
 });
 
 test("assemble: a base-branch score.json and comment.md replace the defaults; the PR head's copies are ignored", async () => {

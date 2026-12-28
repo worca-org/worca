@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolve, dirname } from 'node:path';
+import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
@@ -31,7 +31,16 @@ test('plugin: worca plugin validate --run-cases passes the shipped gate case', {
   assert.match(r.stdout, /✓ prReviewAssemble\/missing-challenge-verdict/);
   assert.match(r.stdout, /✓ prReviewHold\/link-from-the-pull-request\tblocking/);
   assert.match(r.stdout, /✓ prReviewHold\/link-on-the-base-branch\tclean/);
-  assert.match(r.stdout, /6 passed, 0 failed/);
+  assert.match(r.stdout, /✓ prReviewHold\/evidence-not-wired\tclean/);
+  assert.match(r.stdout, /✓ prReviewAssemble\/held-review-shows-the-browser-line\tblocking/);
+  assert.match(r.stdout, /8 passed, 0 failed/);
+});
+
+test('plugin: no Labs or flag wording in the plugin', () => {
+  const files = [join(PLUGIN, 'README.md'), join(PLUGIN, 'worca-cc-plugin.json')];
+  const walk = (dir) => readdirSync(dir, { withFileTypes: true }).forEach((e) => (e.isDirectory() ? walk(join(dir, e.name)) : files.push(join(dir, e.name))));
+  for (const d of ['scripts', 'measure', 'ci']) walk(join(PLUGIN, d));
+  for (const f of files) assert.doesNotMatch(readFileSync(f, 'utf8'), /\bLabs\b|needs the .*flag|WORCA_FLAGS|\(prReview\)/i, f);
 });
 
 test('plugin: linked into a temp home, the gate registers and the workflow imports as wfp_pr-review_default', async () => {

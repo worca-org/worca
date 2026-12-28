@@ -13,7 +13,7 @@ const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 const HEAD_BRANCH = 'pr-review-measure';
 
 export function silentEnv(env) {
-  const out = { ...env, WORCA_FLAGS: 'prReview', NO_COLOR: '1', GIT_TERMINAL_PROMPT: '0' };
+  const out = { ...env, NO_COLOR: '1', GIT_TERMINAL_PROMPT: '0' };
   delete out.FORCE_COLOR;
   for (const k of Object.keys(out)) {
     if (HOST_TOKENS.includes(k) || k.startsWith('WORCA_GITHUB_') || k.startsWith('WORCA_ADO_')) delete out[k];
@@ -68,7 +68,7 @@ function gateSkipOf(pipelineDir) {
 
 export async function runCase(c, { worcaBin = 'worca', workflow, scratch, env = process.env, spawn = nodeSpawn, timeoutMs = DEFAULT_TIMEOUT_MS, worcaApp = APP_ROOT, tolerance, judgements } = {}) {
   const row = {
-    id: c.id, kind: c.kind, pr: c.pr ?? null, outcome: null, reason: null, runId: null, pipelineDir: null,
+    id: c.id, kind: c.kind, pr: c.pr ?? null, evidence: Boolean(c.evidence), outcome: null, reason: null, runId: null, pipelineDir: null,
     costUsd: null, wallMs: 0, verdict: null, review: null, issues: [], warnings: [], error: null,
   };
   const end = (error) => { if (error) row.error = error; return scoreRow(row, c, { tolerance, judgements }); };
@@ -82,6 +82,10 @@ export async function runCase(c, { worcaBin = 'worca', workflow, scratch, env = 
 
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
+  if (c.evidence) {
+    if (!existsSync(c.evidence)) return end(`evidence folder not found: ${c.evidence}`);
+    if (!existsSync(join(c.evidence, 'evidence.json'))) return end(`evidence folder has no evidence.json: ${c.evidence}`);
+  }
   const local = !c.repo.startsWith('https://');
   if (!tried('clone', '--quiet', '--no-checkout', ...(local ? ['--no-hardlinks'] : []), '--', c.repo, repo)) return end(`${c.repo} could not be cloned`);
   const commit = `${c.head}^{commit}`;
@@ -94,7 +98,7 @@ export async function runCase(c, { worcaBin = 'worca', workflow, scratch, env = 
   const event = { pull_request: { number: 0, title: c.title, body: c.body ?? '', draft: false, base: { ref: c.base }, head: { sha: git('-C', repo, 'rev-parse', 'HEAD') } } };
   const task = join(dir, 'task.md');
   writeFileSync(join(dir, 'event.json'), JSON.stringify(event));
-  if (await writeTask(['--worca-app', worcaApp, '--event', join(dir, 'event.json'), '--out', task]) !== 0) return end('the task text could not be written');
+  if (await writeTask(['--worca-app', worcaApp, '--event', join(dir, 'event.json'), '--out', task, ...(c.evidence ? ['--evidence-dir', c.evidence] : [])]) !== 0) return end('the task text could not be written');
 
   const started = Date.now();
   const ran = await worca(['--project', repo, '--file', task, '--workflow', workflow, '--no-human', '--yes', '--no-checkout-settings', '--guardrails', 'confined'], { timeoutMs });

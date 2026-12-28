@@ -10,7 +10,7 @@ const WORKFLOW = /^[A-Za-z0-9_-]{1,100}$/;
 const MIN_SEVERITIES = ['minor', 'major', 'critical'];
 const LENSES = ['security', 'core', 'tests', 'design'];
 const SET_KEYS = ['version', 'workflow', 'note', 'cases'];
-const CASE_KEYS = ['id', 'kind', 'repo', 'base', 'head', 'title', 'body', 'pr', 'expect'];
+const CASE_KEYS = ['id', 'kind', 'repo', 'base', 'head', 'title', 'body', 'pr', 'evidence', 'expect'];
 const EXPECT_KEYS = ['id', 'path', 'lines', 'minSeverity', 'lens'];
 const BAR_LIMITS = {
   minCatchRate: [(n) => n >= 0 && n <= 1, 'a number from 0 to 1'],
@@ -60,6 +60,7 @@ function caseError(c) {
   if (!isText(c.title, 300)) return 'title must be text of at most 300 characters';
   if (c.body !== undefined && !isText(c.body, 20000)) return 'body must be text of at most 20000 characters';
   if (c.pr !== undefined && (!isText(c.pr, 500) || !c.pr.startsWith('https://'))) return 'pr must be an https:// URL';
+  if (c.evidence !== undefined && (!isText(c.evidence, 1000) || !c.evidence || /[\0\r\n`]/.test(c.evidence))) return 'evidence must be a folder path';
   if (c.kind === 'real') return c.expect === undefined ? null : 'a real case has no expect';
   if (!Array.isArray(c.expect) || !c.expect.length) return 'a planted case needs a non-empty expect list';
   if (c.expect.length > MAX_EXPECT) return `expect lists more than ${MAX_EXPECT} defects`;
