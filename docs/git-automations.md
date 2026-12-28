@@ -308,6 +308,8 @@ needs it; open it in the Workflows view and edit it like any other. Worca never 
 
 None of them has a Clarify step: nobody is watching an event run.
 
+On GitHub, a review rule also reviews pull requests from forks, on the machine where Worca runs.
+
 ## Delivery
 
 - **Local install (polling).** Worca checks each repository that has an enabled rule once a minute, using

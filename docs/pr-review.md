@@ -448,7 +448,7 @@ while it carries the label. Reopening starts nothing.
 
 A newer triggering event cancels the older review of the same pull request. An event that starts no review never does.
 
-Pull requests from forks are not reviewed. The `PR review` check ends neutral and says why.
+Pull requests from forks are not reviewed yet. The `PR review` check ends neutral and says why.
 
 ### Settings
 
