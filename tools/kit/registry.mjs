@@ -1,6 +1,5 @@
 const pick = (pairs) => pairs.map(([name, cls = '']) => ({ name, class: cls }));
 const guests = (why, ...classes) => classes.map((cls) => ({ class: cls, why }));
-const audit = (controls = [], stray = []) => ({ controls, stray });
 
 export const COMPONENTS = Object.freeze([
   {
@@ -24,7 +23,7 @@ export const COMPONENTS = Object.freeze([
       { name: 'quiet, danger', html: '<button class="btn btn-quiet is-danger">Delete</button>' },
       { name: 'link as a button', html: '<a class="btn btn-quiet" href="#runs">Open</a>' },
     ],
-    builder: { file: 'button.mjs', export: 'makeButton' }, audit: audit(),
+    builder: { file: 'button.mjs', export: 'makeButton' },
   },
   {
     id: 'split-button', name: 'Split button', kind: 'control',
@@ -33,7 +32,7 @@ export const COMPONENTS = Object.freeze([
     variants: [], sizes: [], shapes: [], tones: [], states: [], parts: ['btn-split-menu'],
     guests: guests('split-button.css opens the menu of a small split button downward', 'mini'), hooks: [],
     example: '<div class="{class}"><button class="btn">Run</button><button class="btn" aria-label="More"><span class="ic" aria-hidden="true" style="width:16px;height:16px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 9.5l6 6 6-6"></path></svg></span></button></div>',
-    examples: [], builder: null, audit: audit(['.btn-split-menu button']),
+    examples: [], builder: null,
   },
   {
     id: 'copy-button', name: 'Copy button', kind: 'control',
@@ -46,7 +45,7 @@ export const COMPONENTS = Object.freeze([
     hooks: [],
     example: '<button class="btn btn-sm btn-quiet btn-icon {class}" aria-label="Copy"{attrs}></button>',
     examples: [{ name: 'with its text', html: '<button class="btn btn-sm btn-quiet copy-btn mono" aria-label="Copy branch name"><span class="copy-btn-text">worca/fix-1</span></button>' }],
-    builder: { file: 'copy-button.mjs', export: 'copyButton' }, audit: audit(),
+    builder: { file: 'copy-button.mjs', export: 'copyButton' },
   },
   {
     id: 'link-button', name: 'Link button', kind: 'control',
@@ -54,14 +53,14 @@ export const COMPONENTS = Object.freeze([
     css: ['design-system/link-button.css'], base: ['link-btn', 'linkish'], elements: [],
     variants: [], sizes: pick([['small', 'link-btn-sm'], ['tall', 'link-btn-tall'], ['line', 'link-btn-line']]), shapes: [], tones: pick([['ink', 'link-btn-ink'], ['quiet', 'link-btn-quiet']]),
     states: [], parts: [], guests: [], hooks: [],
-    example: '<button class="{class}"{attrs}>{label}</button>', examples: [], builder: null, audit: audit(['.link-btn', '.linkish']),
+    example: '<button class="{class}"{attrs}>{label}</button>', examples: [], builder: null,
   },
   {
     id: 'row-button', name: 'Row button', kind: 'control',
     purpose: 'A row a person opens: full width inside its divided list, a --hover fill on hover.',
     css: ['design-system/buttons-component.css'], base: ['row-btn'], elements: [],
     variants: [], sizes: [], shapes: pick([['card', 'row-btn-card']]), tones: [], states: [], parts: [], guests: [], hooks: [],
-    example: '<button class="{class}"{attrs}>{label}</button>', examples: [], builder: null, audit: audit(['.row-btn'], ['.row-btn']),
+    example: '<button class="{class}"{attrs}>{label}</button>', examples: [], builder: null,
   },
   {
     id: 'info-tip', name: 'Info tip', kind: 'control',
@@ -69,7 +68,6 @@ export const COMPONENTS = Object.freeze([
     css: ['design-system/info-tip.css'], base: ['info-tip'], elements: [],
     variants: [], sizes: [], shapes: [], tones: [], states: [], parts: ['info-bubble', 'tip-desc', 'tip-line'], guests: [], hooks: [],
     example: '<button class="{class}" aria-label="About this setting"{attrs}>?</button>', examples: [], builder: null,
-    audit: audit(['.info-tip'], ['.info-tip']),
   },
   {
     id: 'menu', name: 'Menu', kind: 'surface',
@@ -82,7 +80,6 @@ export const COMPONENTS = Object.freeze([
     example: null,
     examples: [{ name: 'rows', html: '<div class="menu" role="menu"><div class="menu-h">Run</div><button class="menu-item" role="menuitem">Open</button><div class="menu-sep"></div><button class="menu-item is-danger" role="menuitem">Delete</button></div>' }],
     builder: null,
-    audit: audit(['[role="menuitem"]', '[role="menuitemradio"]', '[role="menuitemcheckbox"]'], ['[role^="menuitem"]']),
   },
   {
     id: 'tabs', name: 'Tabs', kind: 'control',
@@ -94,7 +91,7 @@ export const COMPONENTS = Object.freeze([
     hooks: ['hd-tab', 'pd-tab'],
     example: null,
     examples: [{ name: 'tab list', html: '<div class="tabs" role="tablist"><button class="tab on" role="tab" aria-selected="true">Overview</button><button class="tab" role="tab" aria-selected="false">Log</button></div>' }],
-    builder: null, audit: audit(['.tab', '[role="tab"]', '.hd-tab', '.pd-tab'], ['.tab', '[role="tab"]']),
+    builder: null,
   },
   {
     id: 'segmented-control', name: 'Segmented control', kind: 'control',
@@ -104,7 +101,7 @@ export const COMPONENTS = Object.freeze([
     states: [{ name: 'selected', class: 'on', attrs: ['aria-pressed', 'aria-checked'] }], parts: [], guests: [], hooks: [],
     example: null,
     examples: [{ name: 'two options', html: '<div class="seg" role="group" aria-label="View"><button class="on" aria-pressed="true">List</button><button aria-pressed="false">Board</button></div>' }],
-    builder: null, audit: audit(['.seg button', '.seg-btn'], ['.seg button', '.seg-btn']),
+    builder: null,
   },
   {
     id: 'switch', name: 'Switch', kind: 'control',
@@ -116,7 +113,7 @@ export const COMPONENTS = Object.freeze([
     guests: guests('switch.css names the text beside the switch in its row', 'switch-label', 'switch-why', 'txt'), hooks: [],
     example: null,
     examples: [{ name: 'checked', html: '<input class="sw-input" type="checkbox" role="switch" aria-label="Setting" checked><span class="switch" aria-hidden="true"></span>' }],
-    builder: { file: 'switch.mjs', export: 'makeSwitch' }, audit: audit(['[role="switch"]', '.switch'], ['.switch', '[role="switch"]']),
+    builder: { file: 'switch.mjs', export: 'makeSwitch' },
   },
   {
     id: 'checkbox-radio', name: 'Checkbox and radio', kind: 'control',
@@ -133,7 +130,7 @@ export const COMPONENTS = Object.freeze([
       { name: 'checkbox row', html: '<label class="check-row"><input type="checkbox" checked> Keep a copy</label>' },
       { name: 'radio row', html: '<label class="opt-row"><input type="radio" name="kit-opt" checked><span class="opt-name">Fast</span><span class="opt-sub">Fewer checks</span></label>' },
     ],
-    builder: null, audit: audit(['[role="radio"]'], ['[role="radio"]']),
+    builder: null,
   },
   {
     id: 'field', name: 'Field', kind: 'field',
@@ -156,7 +153,7 @@ export const COMPONENTS = Object.freeze([
       { name: 'invalid', html: '<input class="input field-invalid" aria-invalid="true" value="oops">' },
       { name: 'hint box', html: '<p class="hint warn hint-box">This starts at once.</p>' },
     ],
-    builder: { file: 'field.mjs', export: 'makeField' }, audit: audit(),
+    builder: { file: 'field.mjs', export: 'makeField' },
   },
   {
     id: 'filter-chip', name: 'Filter chip', kind: 'chip',
@@ -166,7 +163,7 @@ export const COMPONENTS = Object.freeze([
     states: [{ name: 'pressed', class: 'on', attrs: ['aria-pressed'] }], parts: ['n'], guests: [], hooks: [],
     example: '<button class="{class}" aria-pressed="false"{attrs}>{label}</button>',
     examples: [{ name: 'pressed, with a count', html: '<button class="filter-chip on" aria-pressed="true">Failed <span class="n">3</span></button>' }],
-    builder: null, audit: audit([], ['.filter-chip']),
+    builder: null,
   },
   {
     id: 'badge', name: 'Chips and badges', kind: 'chip',
@@ -193,7 +190,7 @@ export const COMPONENTS = Object.freeze([
     hooks: [],
     example: '<span class="{class} green">{label}</span>',
     examples: [{ name: 'tones', html: '<span class="badge green">Done</span> <span class="badge amber">Waiting</span> <span class="badge red">Failed</span> <span class="badge grey">Idle</span>' }],
-    builder: { file: 'badge.mjs', export: 'makeBadge' }, audit: audit(),
+    builder: { file: 'badge.mjs', export: 'makeBadge' },
   },
   {
     id: 'tag-chip', name: 'Tags', kind: 'chip',
@@ -202,14 +199,14 @@ export const COMPONENTS = Object.freeze([
     variants: [], sizes: [], shapes: [], tones: [], states: [{ name: 'missing', class: 'tag-missing' }], parts: ['tag-x'], guests: [], hooks: [],
     example: '<span class="{class}">{label}</span>',
     examples: [{ name: 'removable', html: '<span class="tag-chip">area:ui <button class="tag-x" aria-label="Remove tag"><span class="ic" aria-hidden="true" style="width:12px;height:12px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 7l10 10M17 7 7 17"></path></svg></span></button></span>' }],
-    builder: null, audit: audit(),
+    builder: null,
   },
   {
     id: 'key-chip', name: 'Key chip', kind: 'chip',
     purpose: 'A keyboard key as a 20px chip, shared by the top search and the shortcuts dialog.',
     css: ['design-system/design-system.css'], base: ['kbd', 'tsearch-kbd'], elements: [],
     variants: [], sizes: [], shapes: [], tones: [], states: [], parts: [], guests: [], hooks: [],
-    example: '<kbd class="{class}">{label}</kbd>', examples: [], builder: null, audit: audit(),
+    example: '<kbd class="{class}">{label}</kbd>', examples: [], builder: null,
   },
   {
     id: 'time-pill', name: 'Time pill', kind: 'chip',
@@ -218,7 +215,7 @@ export const COMPONENTS = Object.freeze([
     variants: [], sizes: [], shapes: [], tones: [], states: [{ name: 'next', class: 'is-next' }, { name: 'on-field', class: 'on-field' }], parts: [], guests: [], hooks: [],
     example: '<span class="{class}">{label}</span>',
     examples: [{ name: 'first start, on a field', html: '<span class="time-pill on-field is-next">Today 16:30</span> <span class="time-pill on-field">Today 16:45</span>' }],
-    builder: null, audit: audit(),
+    builder: null,
   },
   {
     id: 'day-cell', name: 'Calendar day', kind: 'control',
@@ -228,7 +225,7 @@ export const COMPONENTS = Object.freeze([
     states: [{ name: 'today', class: 'is-today' }, { name: 'other-month', class: 'is-other' }, { name: 'picked', attrs: ['aria-pressed'] }], parts: [], guests: [], hooks: [],
     example: '<button class="{class}" aria-pressed="false"{attrs}>{label}</button>',
     examples: [{ name: 'today and picked', html: '<button class="day-cell is-today" aria-pressed="false">12</button> <button class="day-cell" aria-pressed="true">13</button>' }],
-    builder: null, audit: audit(['.day-cell']),
+    builder: null,
   },
   {
     id: 'divided-rows', name: 'Divided rows', kind: 'surface',
@@ -243,7 +240,7 @@ export const COMPONENTS = Object.freeze([
     hooks: [],
     example: null,
     examples: [{ name: 'two rows', html: '<div class="drows"><div class="drow"><div class="drow-label">Name</div><div class="drow-help">Shown in the list.</div><div class="drow-control"><input class="input" value="Nightly"></div></div><div class="drow drow-stack"><div class="drow-label">Notes</div><div class="drow-control"><textarea class="textarea" rows="2"></textarea></div></div></div>' }],
-    builder: null, audit: audit(),
+    builder: null,
   },
   {
     id: 'table', name: 'Table', kind: 'surface',
@@ -252,7 +249,7 @@ export const COMPONENTS = Object.freeze([
     variants: [], sizes: [], shapes: [], tones: [], states: [], parts: ['table-main', 'num'], guests: [], hooks: [],
     example: null,
     examples: [{ name: 'three columns', html: '<div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>State</th><th class="num">Runs</th></tr></thead><tbody><tr><td class="table-main">Nightly</td><td>On</td><td class="num">12</td></tr></tbody></table></div>' }],
-    builder: null, audit: audit(),
+    builder: null,
   },
   {
     id: 'card', name: 'Card', kind: 'surface',
@@ -266,7 +263,7 @@ export const COMPONENTS = Object.freeze([
     hooks: [],
     example: null,
     examples: [{ name: 'with a head', html: '<section class="card"><div class="card-head"><h3 class="section-title">Settings</h3></div><p>Body text.</p></section>' }],
-    builder: null, audit: audit(),
+    builder: null,
   },
   {
     id: 'dialog', name: 'Modals', kind: 'surface',
@@ -285,7 +282,7 @@ export const COMPONENTS = Object.freeze([
     example: null,
     examples: [{ name: 'sheet', html: '<div class="dlg dlg-sheet"><div class="dlg-head"><h3 class="section-title">New schedule</h3></div><div class="dlg-body"><p>Pick a time.</p></div><div class="dlg-foot"><button class="btn btn-pill">Cancel</button></div></div>' },
       { name: 'head, body and foot', html: '<div class="dlg"><div class="dlg-head"><h3 class="section-title">Delete run</h3></div><div class="dlg-body"><p>This cannot be undone.</p></div><div class="dlg-foot"><button class="btn">Cancel</button><button class="btn btn-danger">Delete</button></div></div>' }],
-    builder: null, audit: audit(),
+    builder: null,
   },
   {
     id: 'toast', name: 'Toasts', kind: 'surface',
@@ -296,7 +293,7 @@ export const COMPONENTS = Object.freeze([
     parts: ['toast-x', 'toast-act', 'ti', 'tb', 'tt', 'td'], guests: [], hooks: [],
     example: null,
     examples: [{ name: 'with an action', html: '<div class="toast ok" role="status"><span class="ti"></span><div class="tb"><div class="tt">Saved</div><div class="td">Your changes are live.</div><button class="btn btn-sm toast-act">Undo</button></div><button class="btn btn-sm btn-quiet btn-icon toast-x" aria-label="Dismiss"></button></div>' }],
-    builder: { file: 'feedback.mjs', export: 'notify' }, audit: audit(),
+    builder: { file: 'feedback.mjs', export: 'notify' },
   },
   {
     id: 'empty-line', name: 'Empty, loading, error', kind: 'surface',
@@ -307,7 +304,7 @@ export const COMPONENTS = Object.freeze([
     hooks: [],
     example: '<div class="{class}"><span class="el-t">{label}</span></div>',
     examples: [{ name: 'failed, with an action', html: '<div class="empty-line is-err"><span class="el-t">Could not load runs.</span><span class="el-acts"><button class="btn btn-sm">Retry</button></span></div>' }],
-    builder: null, audit: audit(),
+    builder: null,
   },
   {
     id: 'status-dot', name: 'Status dot and symbols', kind: 'mark',
@@ -320,7 +317,7 @@ export const COMPONENTS = Object.freeze([
     parts: ['status-sym', 'status-ic'], guests: [], hooks: [],
     example: '<span class="{class} is-green" aria-hidden="true"></span>',
     examples: [{ name: 'working, pulsing', html: '<span class="status-dot is-peach is-pulse" aria-hidden="true"></span>' }],
-    builder: { file: 'status-dot.mjs', export: 'renderStatusDot' }, audit: audit(),
+    builder: { file: 'status-dot.mjs', export: 'renderStatusDot' },
   },
   {
     id: 'status-ring', name: 'Status ring', kind: 'mark',
@@ -331,7 +328,7 @@ export const COMPONENTS = Object.freeze([
     sizes: [], shapes: [], tones: [], states: [{ name: 'pulse', class: 'is-pulse' }],
     parts: ['ring-track', 'ring-arc', 'ring-mark', 'ring-dash', 'ring-full', 'ring-glyph'], guests: [], hooks: [],
     example: '<span class="{class} is-working" aria-hidden="true"></span>', examples: [],
-    builder: { file: 'status-ring.mjs', export: 'renderStatusRing' }, audit: audit(),
+    builder: { file: 'status-ring.mjs', export: 'renderStatusRing' },
   },
   {
     id: 'state-word', name: 'State word', kind: 'mark',
@@ -342,7 +339,7 @@ export const COMPONENTS = Object.freeze([
     parts: [], guests: [], hooks: [],
     example: '<span class="{class} ok">Ready</span>',
     examples: [{ name: 'cannot run', html: '<span class="mdl-st fail">Can\'t run</span>' }],
-    builder: null, audit: audit(),
+    builder: null,
   },
   {
     id: 'disclosure', name: 'Disclosure', kind: 'surface',
@@ -351,7 +348,7 @@ export const COMPONENTS = Object.freeze([
     variants: [], sizes: [], shapes: [], tones: [], states: [{ name: 'open', attrs: ['open'] }], parts: [], guests: [], hooks: [],
     example: null,
     examples: [{ name: 'open', html: '<details class="disclosure" open><summary>Advanced</summary><p>More options.</p></details>' }],
-    builder: null, audit: audit(),
+    builder: null,
   },
   {
     id: 'titles', name: 'Titles and page intro', kind: 'text',
@@ -361,7 +358,7 @@ export const COMPONENTS = Object.freeze([
     parts: [], guests: guests('design-system.css places the title row and the line under it', 'topbar', 'sub'), hooks: [],
     example: '<h2 class="{class}">{label}</h2>',
     examples: [{ name: 'page title and intro', html: '<h1 class="page-title">Schedules</h1><p class="page-intro">Runs that start on their own.</p>' }],
-    builder: null, audit: audit(),
+    builder: null,
   },
   {
     id: 'syntax', name: 'Highlighted code', kind: 'text',
@@ -375,7 +372,7 @@ export const COMPONENTS = Object.freeze([
     hooks: [],
     example: null,
     examples: [{ name: 'a line of code', html: '<pre class="apv-code"><span class="hljs-keyword">const</span> <span class="hljs-title">runs</span> = <span class="hljs-number">3</span>; <span class="hljs-comment">// today</span></pre>' }],
-    builder: null, audit: audit(),
+    builder: null,
   },
   {
     id: 'form-message', name: 'Form message', kind: 'text',
@@ -390,7 +387,7 @@ export const COMPONENTS = Object.freeze([
     hooks: [],
     example: '<p class="{class}">{label}</p>',
     examples: [{ name: 'card alert', html: '<div class="card-alert err" role="alert"><span class="ca-ic"></span><div class="ca-body"><strong class="ca-title">Could not save</strong><div class="ca-detail">The name is taken.</div></div></div>' }],
-    builder: { file: 'feedback.mjs', export: 'cardAlert' }, audit: audit(),
+    builder: { file: 'feedback.mjs', export: 'cardAlert' },
   },
 ]);
 
@@ -424,36 +421,3 @@ export const PATTERNS = Object.freeze([
   ['Models tabs', 'Tabs in the models feature'],
   ['Model picker (columns)', 'owned by the models feature'],
 ].map(([heading, why]) => Object.freeze({ heading, why })));
-
-const GENERIC = 'a feature control that draws its own box: audited as a control, not as a .btn';
-const except = (control, stray, why, ...selectors) => selectors.map((selector) => ({ selector, control, stray, why }));
-
-export const CONTROL_EXCEPTIONS = Object.freeze([
-  ...except(true, false, 'the sidebar rows: navigation between pages, not actions', '.nav button'),
-  ...except(true, true, 'an option row of a listbox or picker a feature builds', '[role="option"]'),
-  ...except(true, false, 'a chip a person presses is drawn as a chip (Chips and badges, Filter chip), not as a .btn', '[class*="chip"]'),
-  ...except(true, false, 'the Actions page tiles: cards a person opens', '.act-tile'),
-  ...except(true, false, 'the first-run doors: large cards a person opens', '.ob-door'),
-  ...except(false, true, 'the first-run doors: large cards a person opens', 'button.ob-door'),
-  ...except(true, false, 'a per-view tab class: Tabs spacing for one screen\'s tab strip, audited as a control',
-    '.rd-tab', '.tp-tab', '.md-tab', '.af-tab', '.wfl-tab', '.chat-feat-tab', '.hd-cmt-tab'),
-  ...except(true, false, 'a row or head a person opens or folds (Cards versus divided rows), not an action button',
-    'button.rd-srow', 'button.runs-sec-head', 'button.ask-activity-head', 'button.act-srow-name', 'button.agent-row-head', 'button.hd-tree-file',
-    'button.hd-tree-dir', 'button.xtoggle', 'button.gp-row', 'button.release-row-edit', 'button.chat-home-plan-open', '.plan-fold',
-    '.plan-persp-edit', '.hd-dl-more-btn', '.afb-main', '.afb-folder'),
-  ...except(true, false, 'a tile, card or thumbnail a person opens: it is its own box', 'button.tl-tile', 'button.af-gal-card', 'button.pd-ov-card',
-    'button.wd-member', 'button.ask-filescard-thumb', 'button.ask-filescard-name', 'button.chat-feat-card'),
-  ...except(true, false, GENERIC, '.qopt', '.acct', '.sn-btn', '.cost-bd-btn', 'button.chat-head-meter'),
-  ...except(true, true, 'the run page\'s fact action and the pager dots of a gallery: small inline controls', 'button.rd-fact-act', '.dz-dots button'),
-  ...except(true, true, 'a tile of the getting-started page', 'button.gs-tile'),
-  ...except(true, true, 'a tile, facet or name a person opens on the Marketplace page, and its update disclosure',
-    'button.mk-tile', 'button.mk-facet', 'button.mk-name', '.mk-upd > button.mk-disc'),
-  ...except(true, true, 'a history toggle, tile or picker of the Models page (Model picker, columns)', 'button.mdl-hx-t', 'button.mdl-tile', 'button.mdl-pick', 'button.mdl-cols-inherit'),
-  ...except(true, true, 'the fold of a chat card (Chat widgets, Run cards): a row a person opens', 'button.chat-widget-fold', 'button.chat-run-fold'),
-  ...except(false, true, 'the open control of a chat widgets chip: a chip a person presses', 'button.chat-widgets-chip-open'),
-  ...except(true, true, 'the agent icon picker\'s preview and tiles (Icon picker)', 'button.aip-preview', 'button.aip-tile', 'button.aip-tile-x'),
-  ...except(true, true, 'the setup guide\'s step nav, tiles, chips, role model triggers and model checklist (ui/public/setup-assistant)',
-    'button.sg-nav-step', 'button.sg-tile', 'button.sg-missing', 'button.sg-role-pick', 'button.sg-src', 'button.sg-add-tile'),
-  ...except(false, true, 'a workflow list row: a div a person opens', 'div.wfl-main'),
-  ...except(false, true, 'a chip button of the workflow canvas', 'button.wfc-chip-btn'),
-]);

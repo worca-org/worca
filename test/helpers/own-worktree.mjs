@@ -12,20 +12,6 @@ const git = (cwd, ...args) => {
 
 export const isRegistered = (repo, dir) => git(repo, 'worktree', 'list', '--porcelain').split('\n').includes(`worktree ${dir}`);
 
-export function agentWorktree(repo, dir, branch) {
-  const exists = spawnSync('git', ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { cwd: repo }).status === 0;
-  git(repo, 'worktree', 'add', '-q', ...(exists ? [dir, branch] : ['-b', branch, dir]));
-  const real = realpathSync(dir);
-  return {
-    dir: real,
-    assertForgotten(why = '') {
-      assert.equal(existsSync(real), false, `${why}: the folder is gone`);
-      assert.equal(isRegistered(repo, real), false, `${why}: git still knows ${real}`);
-      if (!exists) git(repo, 'branch', '-D', branch);
-    },
-  };
-}
-
 export function moveAway(dir) {
   const away = join(realpathSync(tmpDir('away-')), 'folder');
   renameSync(dir, away);

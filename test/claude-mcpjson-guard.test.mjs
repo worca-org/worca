@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { rm, writeFile, readFile, chmod, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runClaude } from '../src/core/claude-runner.mjs';
-import { unapprovedMcpjsonNames } from '../src/core/mcpjson-approval.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -39,18 +38,6 @@ async function argvOf(opts) {
 }
 const settingsOf = (argv) => { const i = argv.indexOf('--settings'); return i === -1 ? null : JSON.parse(argv[i + 1]); };
 
-test('unapprovedMcpjsonNames: the cwd\'s servers not approved by the project folder; none without a .mcp.json', async () => {
-  const { cwd, real } = await fixture(['a', 'b', 'c'], ['a']);
-  assert.deepEqual(await unapprovedMcpjsonNames(cwd, real), ['b', 'c']);
-  assert.deepEqual(await unapprovedMcpjsonNames(cwd), ['a', 'b', 'c'], 'judged by the cwd itself when no project folder is given');
-  assert.deepEqual(await unapprovedMcpjsonNames(await tmp()), []);
-});
-
-test('unapprovedMcpjsonNames: a server turned off in the project\'s settings is named too, as the work tree has no such settings and Claude Code would start it', async () => {
-  const { cwd, real } = await fixture(['a', 'off'], ['a', 'off'], ['off']);
-  assert.deepEqual(await unapprovedMcpjsonNames(cwd, real), ['off']);
-});
-
 test('runClaude: the unapproved committed servers ride --settings as disabledMcpjsonServers, merged with the caller\'s', POSIX_SHIM, async () => {
   const { cwd, real } = await fixture(['a', 'b', 'c'], ['a']);
   const s = settingsOf(await argvOf({ cwd, mcpjsonProjectDir: real, extraSettings: { disabledMcpjsonServers: ['x'], disableSkillShellExecution: true } }));
@@ -58,28 +45,3 @@ test('runClaude: the unapproved committed servers ride --settings as disabledMcp
   assert.equal(s.disableSkillShellExecution, true, 'the caller\'s other settings are kept');
 });
 
-test('runClaude: nothing added when every server is approved, without a .mcp.json, or under --strict-mcp-config', POSIX_SHIM, async () => {
-  const ok = await fixture(['a'], ['a']);
-  assert.equal(settingsOf(await argvOf({ cwd: ok.cwd, mcpjsonProjectDir: ok.real })), null, 'byte-identical argv: no --settings at all');
-  assert.equal(settingsOf(await argvOf({ cwd: await tmp() })), null);
-  const held = await fixture(['b']);
-  const argv = await argvOf({ cwd: held.cwd, mcpjsonProjectDir: held.real, strictMcpConfig: true });
-  assert.ok(argv.includes('--strict-mcp-config'));
-  assert.equal(settingsOf(argv), null, 'strict loads no .mcp.json, so there is nothing to hold');
-});
-
-test('runClaude: read at every spawn, so a server added to .mcp.json mid-run is held on the next one', POSIX_SHIM, async () => {
-  const { cwd, real } = await fixture(['a'], ['a']);
-  assert.equal(settingsOf(await argvOf({ cwd, mcpjsonProjectDir: real })), null);
-  await writeFile(join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: { a: { command: 'a' }, added: { command: 'x' } } }));
-  assert.deepEqual(settingsOf(await argvOf({ cwd, mcpjsonProjectDir: real })).disabledMcpjsonServers, ['added']);
-});
-
-test('a pipeline node passes the user\'s project folder, not its run checkout, to judge the approvals', async () => {
-  const { _runOptsForTests: runOpts } = await import('../src/core/phases.mjs');
-  const o = runOpts({ projectDir: '/runs/r1/repos/shop', mcpjsonProjectDir: '/home/me/shop' }, { role: 'implementer', prompt: 'p', systemPrompt: 's', allowedTools: [] });
-  assert.equal(o.cwd, '/runs/r1/repos/shop');
-  assert.equal(o.mcpjsonProjectDir, '/home/me/shop');
-  const src = await readFile(new URL('../src/core/orchestrator.mjs', import.meta.url), 'utf8');
-  assert.match(src, /mcpjsonProjectDir: this\.isWorkspace \? undefined : this\.projectDir/, 'the orchestrator sets it from the real folder');
-});

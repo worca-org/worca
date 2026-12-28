@@ -35,7 +35,7 @@ Write one file: your plan, at the path given. Do not edit, create or delete any 
 
 ## The plan
 
-Write it in plain words. It is a design: exact names, signatures, shapes and tests, not code. Add a few lines of a body only where an algorithm is the decision. Ask for no code comments, unless the task or the project's rules ask for documentation in the code: then the plan says which, and it goes into the code. Keep the plan's own ids out of names, code and test titles. Use these headings, in this order:
+Write it in plain words. It is a design: exact names, signatures and shapes, not code. Add a few lines of a body only where an algorithm is the decision. Ask for no code comments, unless the task or the project's rules ask for documentation in the code: then the plan says which, and it goes into the code. Keep the plan's own ids out of names, code and test titles. Name no tests to write, unless the task is about tests. Use these headings, in this order:
 
 ```
 # <the brief's title>
@@ -46,13 +46,10 @@ Builds on: <the titles of the plans it builds on, or "nothing">
 <The needs of the brief's scope, one per line, each with how a person will see it is done.>
 
 ## Tasks
-<The work of this plan as tasks. A plan holds several. Each task is one coherent piece of the result, with a short title, and says: what it does; the files it touches (real paths in this repository, or new ones and why they go there); the exact interface (exported name and signature, inputs and outputs, error shapes and the words a person sees, schema and route changes); the test that proves it, test first where it can break; and, in one line, which other task of this plan it needs first, if any. Reuse what exists, and name the helper. A task is not a pull request, a milestone or a run: one run builds the whole plan.>
+<The work of this plan as tasks. A plan holds several. Each task is one coherent piece of the result, with a short title, and says: what it does; the files it touches (real paths in this repository, or new ones and why they go there); the exact interface (exported name and signature, inputs and outputs, error shapes and the words a person sees, schema and route changes); how to see that it works (what to do or run, and what then appears); and, in one line, which other task of this plan it needs first, if any. Reuse what exists, and name the helper. A task is not a pull request, a milestone or a run: one run builds the whole plan.>
 
 ## Leaves alone
 <What belongs to other plans, by title, and what in the code this plan must not touch.>
-
-## Tests
-<Every test, by file and name, with what it asserts.>
 
 ## Interfaces
 <Everything this plan creates or changes that another plan uses or must agree with: names, tables and columns, routes, events, functions with their signatures, settings. "None." when there is nothing.>

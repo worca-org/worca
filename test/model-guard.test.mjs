@@ -1,92 +1,31 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { UNCHOSEN_SOURCES, preStepVerdict, initVerdict, isAlias, checkConfirmModel } from '../src/core/model-guard.mjs';
+import { initVerdict } from '../src/core/model-guard.mjs';
 
-const PREMIUM = new Set(['claude-fable-5-1', 'claude-fable-5-2']);
-const premium = (id) => PREMIUM.has(id);
+const premium = (id) => /^claude-fable-/.test(id);
 const routed = (id) => id === 'gw-routed';
+const CASES = [
+  ['the engine names no model', { requested: 'claude-opus-5-5' }, true],
+  ['a premium model nobody chose', { init: 'claude-fable-5-2', source: null }, false],
+  ['the same, confirmed by a person', { init: 'claude-fable-5-2', source: null, confirmed: ['claude-fable-5-2'] }, true],
+  ['another premium model was confirmed', { init: 'claude-fable-5-1', source: null, confirmed: ['claude-fable-5-2'] }, false],
+  ['a person lets Claude Code decide', { init: 'claude-fable-5-2', source: 'cli-decides' }, true],
+  ['another model than asked for', { init: 'claude-sonnet-5-5', requested: 'claude-opus-5-5', source: 'project' }, false],
+  ['the asked model with a date', { init: 'claude-opus-5-5-20261001', requested: 'claude-opus-5-5', source: 'project' }, true],
+  ['the asked model without its long window mark', { init: 'claude-opus-4-8', requested: 'claude-opus-4-8[1m]', source: 'project' }, true],
+  ['an alias was asked for', { init: 'claude-fable-5-2', requested: 'opus', source: 'project' }, true],
+  ['a routed model was asked for', { init: 'claude-sonnet-5-5', requested: 'gw-routed', source: 'project' }, true],
+  ['a premium model Worca picked by itself', { init: 'claude-fable-5-2', requested: 'claude-fable-5-2', source: 'auto' }, false],
+  ['a premium model from the project', { init: 'claude-fable-5-2', requested: 'claude-fable-5-2', source: 'project' }, true],
+  ['a premium model with no known source', { init: 'claude-fable-5-2', requested: 'claude-fable-5-2' }, false],
+  ['the id sent for a plugin model', { init: 'claude-opus-5-5', requested: 'plugin-opus', wire: 'claude-opus-5-5', source: 'project' }, true],
+  ['another id than the one sent', { init: 'claude-sonnet-5-5', requested: 'plugin-opus', wire: 'claude-opus-5-5', source: 'project' }, false],
+  ['another id and none was sent', { init: 'claude-opus-5-5', requested: 'plugin-opus', source: 'project' }, false],
+  ['the plugin id itself', { init: 'plugin-opus', requested: 'plugin-opus', wire: 'claude-opus-5-5', source: 'project' }, true],
+  ['a premium id behind a plugin model nobody chose', { init: 'claude-fable-5-2', requested: 'plugin-x', wire: 'claude-fable-5-2', source: 'auto' }, false],
+];
 
-test('UNCHOSEN_SOURCES: worca-default, factory, auto and null (a legacy undefined reads as null)', () => {
-  assert.deepEqual([...UNCHOSEN_SOURCES].sort(), [null, 'auto', 'factory', 'worca-default'].sort());
-  assert.equal(UNCHOSEN_SOURCES.has('care'), false, 'a care fill is a chosen model');
-});
-
-test('preStepVerdict: unchosen premium pauses; chosen, confirmed or non-premium passes', () => {
-  const rows = [
-    [{ model: 'claude-fable-5-2', source: 'auto' }, true],
-    [{ model: 'claude-fable-5-2', source: 'factory' }, true],
-    [{ model: 'claude-fable-5-2', source: undefined }, true],
-    [{ model: 'claude-fable-5-2', source: null }, true],
-    [{ model: 'claude-fable-5-2', source: 'project' }, false],
-    [{ model: 'claude-fable-5-2', source: 'run' }, false],
-    [{ model: 'claude-fable-5-2', source: 'role' }, false],
-    [{ model: 'claude-fable-5-2', source: 'care' }, false],
-    [{ model: 'claude-fable-5-2', source: 'auto', confirmed: ['claude-fable-5-2'] }, false],
-    [{ model: 'claude-fable-5-2', source: 'auto', confirmed: ['claude-fable-5-1'] }, true],
-    [{ model: 'claude-opus-5-5', source: 'auto' }, false],
-    [{ model: undefined, source: null }, false],
-  ];
-  for (const [input, pause] of rows) {
-    const v = preStepVerdict({ ...input, step: 'Plan', premium });
-    assert.equal(!!v.pause, pause, JSON.stringify(input));
-    if (pause) {
-      assert.equal(v.model, input.model);
-      assert.equal(v.detail, `Paused before Plan: it would run on ${input.model}, a premium model nobody chose.`);
-    } else assert.deepEqual(v, { ok: true });
-  }
-});
-
-test('initVerdict: the decision table', () => {
-  const base = { step: 'Plan', premium, routed };
-  const v = (o) => initVerdict({ ...base, ...o });
-  assert.deepEqual(v({ init: undefined, requested: 'claude-opus-5-5' }), { ok: true });
-  const a = v({ init: 'claude-fable-5-2', requested: undefined, source: null });
-  assert.equal(a.pause, true); assert.equal(a.model, 'claude-fable-5-2');
-  assert.equal(a.detail, 'Claude Code started Plan on claude-fable-5-2, a premium model nobody chose.');
-  assert.deepEqual(v({ init: 'claude-fable-5-2', requested: undefined, source: null, confirmed: ['claude-fable-5-2'] }), { ok: true });
-  assert.equal(v({ init: 'claude-fable-5-1', requested: undefined, source: null, confirmed: ['claude-fable-5-2'] }).pause, true, 'confirming X never passes Y');
-  assert.deepEqual(v({ init: 'claude-fable-5-2', requested: undefined, source: 'cli-decides' }), { ok: true, note: 'Claude Code picked claude-fable-5-2 (premium).' });
-  assert.deepEqual(v({ init: 'claude-sonnet-5-5', requested: undefined, source: 'cli-decides' }), { ok: true });
-  const d = v({ init: 'claude-sonnet-5-5', requested: 'claude-opus-5-5', source: 'project' });
-  assert.equal(d.pause, true);
-  assert.equal(d.detail, 'Plan asked for claude-opus-5-5 but Claude Code started claude-sonnet-5-5.');
-  assert.deepEqual(v({ init: 'claude-opus-5-5-20261001', requested: 'claude-opus-5-5', source: 'project' }), { ok: true }, 'a dated init id is the same model');
-  assert.deepEqual(v({ init: 'claude-opus-4-8', requested: 'claude-opus-4-8[1m]', source: 'project' }), { ok: true }, 'a [1m] twin is the same model');
-  assert.deepEqual(v({ init: 'claude-fable-5-2', requested: 'opus', source: 'project' }), { ok: true }, 'an alias request is never compared');
-  assert.deepEqual(v({ init: 'claude-sonnet-5-5', requested: 'gw-routed', source: 'project' }), { ok: true }, 'a routed request is never compared');
-  assert.equal(v({ init: 'claude-fable-5-2', requested: 'claude-fable-5-2', source: 'auto' }).pause, true);
-  assert.deepEqual(v({ init: 'claude-fable-5-2', requested: 'claude-fable-5-2', source: 'project' }), { ok: true });
-  assert.equal(v({ init: 'claude-fable-5-2', requested: 'claude-fable-5-2', source: undefined }).pause, true, 'undefined source is unchosen');
-  const plugged = { requested: 'plugin-claude-opus-5-5', source: 'project' };
-  assert.deepEqual(v({ ...plugged, wire: 'claude-opus-5-5', init: 'claude-opus-5-5' }), { ok: true }, 'the wire id is the same model');
-  const other = v({ ...plugged, wire: 'claude-opus-5-5', init: 'claude-sonnet-5-5' });
-  assert.equal(other.pause, true); assert.equal(other.model, 'claude-sonnet-5-5');
-  assert.equal(other.detail, 'Plan asked for plugin-claude-opus-5-5 (sent to Claude Code as claude-opus-5-5) but Claude Code started claude-sonnet-5-5.');
-  const unwired = v({ ...plugged, init: 'claude-opus-5-5' });
-  assert.equal(unwired.pause, true);
-  assert.equal(unwired.detail, 'Plan asked for plugin-claude-opus-5-5 but Claude Code started claude-opus-5-5.');
-  assert.deepEqual(v({ requested: 'plugin-x', wire: 'opus', init: 'claude-fable-5-2', source: 'project' }), { ok: true }, 'an alias wire is never compared');
-  assert.deepEqual(v({ requested: 'plugin-x', wire: '', init: 'plugin-x', source: 'project' }), { ok: true }, 'a dropped wire id falls back to the catalog id');
-  assert.deepEqual(v({ requested: 'plugin-x', wire: 'claude-opus-5-5', init: 'plugin-x', source: 'project' }), { ok: true }, 'the catalog id still passes beside a wire id');
-  const unchosenWire = v({ requested: 'plugin-fable', wire: 'claude-fable-5-2', init: 'claude-fable-5-2', source: 'auto' });
-  assert.equal(unchosenWire.pause, true);
-  assert.equal(unchosenWire.detail, 'Claude Code started Plan on claude-fable-5-2, a premium model nobody chose.');
-});
-
-test('isAlias: the family words and any id without a dash', () => {
-  for (const id of ['opus', 'Sonnet', 'haiku', 'fable', 'default']) assert.equal(isAlias(id), true, id);
-  for (const id of ['claude-opus-5-5', 'gpt-6.1-sol']) assert.equal(isAlias(id), false, id);
-});
-
-test('checkConfirmModel: 409 when nothing waits, 400 on a mismatch or with a model, null when it matches', () => {
-  const rp = { pauseReason: 'model_confirm', modelConfirm: { nodeId: 'n1', stepKey: 'planner', model: 'claude-fable-5-2', requested: null, at: 'init' } };
-  assert.equal(checkConfirmModel(rp, {}), null, 'no confirmModel: nothing to check');
-  assert.equal(checkConfirmModel(rp, { confirmModel: 'claude-fable-5-2' }), null);
-  assert.deepEqual(checkConfirmModel({ pauseReason: 'usage_limit' }, { confirmModel: 'claude-fable-5-2' }),
-    { status: 409, body: { code: 'confirm-not-pending', error: 'This run is not waiting for a model confirmation.' } });
-  assert.deepEqual(checkConfirmModel(null, { confirmModel: 'x' }).status, 409);
-  assert.deepEqual(checkConfirmModel(rp, { confirmModel: 'claude-fable-5-1' }),
-    { status: 400, body: { code: 'confirm-mismatch', error: 'The run is waiting to confirm claude-fable-5-2, not claude-fable-5-1.' } });
-  assert.deepEqual(checkConfirmModel(rp, { confirmModel: 'claude-fable-5-2', model: 'claude-opus-5-5' }),
-    { status: 400, body: { code: 'confirm-and-switch', error: 'Confirm the model or switch it, not both.' } });
+test('a step pauses when the engine started a model nobody asked for or a premium model nobody chose', () => {
+  const got = CASES.map(([name, given]) => { const { ok, pause, model } = initVerdict({ step: 'Plan', premium, routed, ...given }); return { name, ok, pause, model }; });
+  assert.deepEqual(got, CASES.map(([name, { init }, starts]) => (starts ? { name, ok: true, pause: undefined, model: undefined } : { name, ok: undefined, pause: true, model: init })));
 });

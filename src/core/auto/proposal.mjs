@@ -14,7 +14,7 @@ export function remapTunables(tunables, nodeMap) {
   return out;
 }
 
-export function buildProposal({ round, shape, template, match = null, tunables = {}, registry = {}, models = [], warnings = [], costUsd = 0, fingerprint = '', ignoredProjectOverrides = false, isWorkspace = false, members = [] }) {
+export function buildProposal({ round, shape, template, match = null, tunables = {}, registry = {}, scripts = {}, models = [], warnings = [], costUsd = 0, fingerprint = '', ignoredProjectOverrides = false, isWorkspace = false, members = [] }) {
   const name = shape?.name || template?.name || 'Auto workflow';
   const variants = isWorkspace ? workspaceVariants(registry) : {};
   const agentsByKey = {};
@@ -46,7 +46,7 @@ export function buildProposal({ round, shape, template, match = null, tunables =
       ...(fanOutLocked ? { fanOutLocked: true } : {}),
     };
   }
-  const manifest = buildGraphManifest({ ...template, id: match ? match.id : AUTO_WORKFLOW_ID, name }, agentsByKey, { overlays: { nodes: overlays } });
+  const manifest = buildGraphManifest({ ...template, id: match ? match.id : AUTO_WORKFLOW_ID, name }, agentsByKey, { overlays: { nodes: overlays }, scripts });
   const order = (manifest.steps || [])
     .filter((s) => s.kind === 'agents')
     .flatMap((s) => s.nodes.filter((n) => n.key).map((n) => n.id));

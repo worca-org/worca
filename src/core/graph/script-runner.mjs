@@ -103,8 +103,7 @@ export function buildEnvelope(ctx) {
     if (!p) continue;
     outs[p.id] = { type: p.type, path: p.type === 'void' ? null : (outputs[p.id]?.path ?? null) };
   }
-  const detached = Boolean(ctx.runRoot) && Boolean(ctx.workspace);
-  const repos = detached && Array.isArray(ctx.repos) && ctx.repos.length
+  const repos = ctx.workspace && Array.isArray(ctx.repos) && ctx.repos.length
     ? ctx.repos.map((r) => ({ key: r.projectKey, dir: r.dir, ...(r.checkpointRef ? { checkpointRef: r.checkpointRef } : {}),
       ...(r.workMode === 'folder' ? { workMode: 'folder', changesPatch: r.changesPatch ?? null } : {}) }))
     : null;

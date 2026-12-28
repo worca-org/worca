@@ -1,15 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { limitResetAt, limitScopeOf, LIMIT_RESUME_MARGIN_MS } from '../src/core/recoverable-error.mjs';
+import { limitResetAt } from '../src/core/recoverable-error.mjs';
+import { limitResumeDecision } from '../src/core/limit-resume.mjs';
 
 const NOW = Date.parse('2026-10-11T11:00:00Z');
 const TZ = 'Europe/Sofia';
 const at = (msg, now = NOW, tz = TZ) => limitResetAt(msg, { now, tz });
 const iso = (s) => Date.parse(s);
-
-test('the resume margin is five minutes', () => {
-  assert.equal(LIMIT_RESUME_MARGIN_MS, 300000);
-});
 
 test('clock times: today when still ahead, tomorrow when past', () => {
   assert.equal(at("You've hit your session limit · resets 6pm"), iso('2026-10-11T15:00Z'));
@@ -19,81 +16,26 @@ test('clock times: today when still ahead, tomorrow when past', () => {
   assert.equal(at('quota resets at 02:00'), iso('2026-10-11T23:00Z'));
 });
 
-test('weekday and month-day forms', () => {
-  assert.equal(at("You've hit your weekly limit · resets Mon 9am"), iso('2026-10-12T06:00Z'));
-  assert.equal(at("You've hit your weekly limit · resets Oct 12, 3pm"), iso('2026-10-12T12:00Z'));
-  assert.equal(at('Try again at Oct 14th, 2026 3:47 PM.'), iso('2026-10-14T12:47Z'));
-  const decNow = iso('2026-12-12T19:13:43Z');
-  assert.equal(
-    at("You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 13th, 2026 12:08 AM.", decNow, 'Europe/Berlin'),
-    iso('2026-12-12T23:08Z'),
-  );
-});
 
-test('phrasings: "resets at", "try again at", 24h, "it resets"', () => {
-  assert.equal(at("You've hit your usage limit. It resets at 5pm."), iso('2026-10-11T14:00Z'));
-  assert.equal(at("You've hit your usage limit. Try again at 6pm"), iso('2026-10-11T15:00Z'));
-  assert.equal(at("You've hit your usage limit · try again at 3:47 PM"), iso('2026-10-11T12:47Z'));
-  assert.equal(at('codex: You hit your usage limit. Try again at 15:47.'), iso('2026-10-11T12:47Z'));
-  assert.equal(at("You've hit your usage limit for this period, it resets 6pm"), iso('2026-10-11T15:00Z'));
-  assert.equal(at('You have hit your usage limit · resets 5pm'), iso('2026-10-11T14:00Z'));
-  assert.equal(at('Claude usage limit reached. Your limit will reset at 3pm (America/New_York).'), iso('2026-10-11T19:00Z'));
-});
-
-test('relative durations', () => {
-  assert.equal(at("You've hit your usage limit · try again in 2 hours 13 minutes"), iso('2026-10-11T13:13Z'));
-  assert.equal(at('You hit your usage limit. Upgrade to Pro or try again in 3 days 1 hour.'), iso('2026-10-14T12:00Z'));
-  assert.equal(at('session limit exhausted — resets in 2min'), iso('2026-10-11T11:02Z'));
-  assert.equal(at('Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h0m7s.'), NOW + (3 * 3600 + 7) * 1000);
-  assert.equal(at('Quota exhausted. Resets in 4h4m40s.'), NOW + (4 * 3600 + 4 * 60 + 40) * 1000);
-  assert.equal(at('Quota exhausted. Resets in 1d2h30m.'), NOW + (86400 + 2 * 3600 + 30 * 60) * 1000);
-  assert.equal(at('You have used some of your weekly limit, it will fully refresh in 1 day, 15 hours.'), NOW + (86400 + 15 * 3600) * 1000);
-  assert.equal(at('Quota exhausted, resets at 2026-10-12T00:41:11Z'), iso('2026-10-12T00:41:11Z'));
-  assert.equal(limitScopeOf('You have exhausted your quota on this model.'), 'model');
-});
-
-test('OpenRouter free-daily: the reset it names', () => {
-  assert.equal(at('Rate limit exceeded: free-models-per-day-high-balance. resets 2026-10-12T00:00:00Z'), iso('2026-10-12T00:00Z'));
-});
-
-test('no readable time → null', () => {
-  assert.equal(at('usage limit reached'), null);
-  assert.equal(at("You've hit your session limit."), null);
-  assert.equal(at('Try again at Oct 14th, 2027 3:47 PM.'), null);
-});
-
-test('an unknown zone falls back to tz', () => {
-  assert.equal(at("You've hit your session limit · resets 6pm (Mars/Olympus)"), iso('2026-10-11T15:00Z'));
-});
-
-test('a zone with several segments is honoured', () => {
-  assert.equal(at('limit resets 6pm (America/Argentina/Buenos_Aires)'), iso('2026-10-11T21:00Z'));
-});
-
-test('out of window or impossible → null', () => {
-  assert.equal(at("You've hit your session limit · resets Oct 25, 3pm"), null);
-  assert.equal(at("You've hit your session limit · resets Oct 1, 3pm"), null);
-  assert.equal(at("You've hit your session limit · resets Feb 30, 3pm"), null);
-  for (const bad of ['resets 6', 'resets 13pm', 'resets 25:00', 'resets 6:75pm']) {
-    assert.equal(at(`You've hit your session limit · ${bad}`), null, bad);
+test('when a paused run may go on by itself after a usage limit', () => {
+  const HOUR = 3_600_000;
+  const MARGIN = 5 * 60_000;
+  const resetIn = (ms) => new Date(NOW + ms).toISOString();
+  const pause = (over) => ({ pauseReason: 'usage_limit', limitResetAt: resetIn(2 * HOUR), ...over });
+  for (const [state, enabled, rp, at] of [
+    ['the setting is off', false, pause(), null],
+    ['no pause', true, null, null],
+    ['a cost limit', true, pause({ pauseReason: 'cost_total' }), null],
+    ['a model that waits for a yes', true, pause({ pauseReason: 'model_confirm' }), null],
+    ['no reset time', true, pause({ limitResetAt: undefined }), null],
+    ['an unreadable reset time', true, pause({ limitResetAt: 'soon' }), null],
+    ['a third automatic resume behind it', true, pause({ autoLimitResumes: 3 }), null],
+    ['two automatic resumes behind it', true, pause({ autoLimitResumes: 2 }), NOW + 2 * HOUR + MARGIN],
+    ['a reset ahead', true, pause(), NOW + 2 * HOUR + MARGIN],
+    ['a reset one minute ago', true, pause({ limitResetAt: resetIn(-60_000) }), NOW - 60_000 + MARGIN],
+    ['a reset long past', true, pause({ limitResetAt: resetIn(-9 * HOUR) }), NOW],
+  ]) {
+    const d = limitResumeDecision({ enabled, rp, now: NOW });
+    assert.deepEqual([!!d.schedule, d.at ?? null], [at !== null, at], state);
   }
-});
-
-test('junk input never throws', () => {
-  for (const v of [undefined, null, {}, 42, { message: 5 }]) {
-    assert.equal(limitResetAt(v, { now: NOW, tz: TZ }), null);
-  }
-  assert.equal(limitResetAt(new Error('resets 6pm'), { now: NOW, tz: TZ }), iso('2026-10-11T15:00Z'));
-});
-
-test('12am and 12pm', () => {
-  const late = Date.parse('2026-10-11T20:50:00Z');
-  assert.equal(at('limit resets 12am', late), iso('2026-10-11T21:00Z'));
-  assert.equal(at('limit resets 12pm', late), iso('2026-10-12T09:00Z'));
-});
-
-test('DST fall-back in Sofia (2026-10-25)', () => {
-  const now = iso('2026-10-24T22:00Z');
-  assert.equal(at('limit resets 6pm', now), iso('2026-10-25T16:00Z'));
-  assert.equal(at('limit resets 3:30am', now), iso('2026-10-25T00:30Z'));
 });

@@ -1,28 +1,20 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  ROLE_DEFAULT_HARNESSES, CLAUDE_ROLE_DEFAULTS, deriveCodexRoleDefaults, roleDefaultFor, roleDefaultsPayload, noModelLines,
-} from '../src/core/role-defaults.mjs';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { createAskModels } from '../src/core/ask/models.mjs';
+import { modelForJob, resolveJobModel } from '../src/core/model-roles.mjs';
+import { ROLE_DEFAULT_HARNESSES, roleDefaultFor } from '../src/core/role-defaults.mjs';
 import { isPremiumModel } from '../src/core/model-tiers.mjs';
+import { settingsFile } from '../src/core/settings.mjs';
 import { MODEL_ROLES } from '../src/shared/model-roles.mjs';
+import { checkRows } from './helpers/rows.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
-test('Claude Code defaults: Opus 5.5 / Sonnet 5.5 / Haiku 5.5, no effort', () => {
-  assert.deepEqual(ROLE_DEFAULT_HARNESSES, ['claude', 'codex']);
-  assert.deepEqual(roleDefaultFor('claude', 'deep'), { model: 'claude-opus-5-5', effort: undefined, role: 'deep', source: 'worca-default' });
-  assert.equal(roleDefaultFor('claude', 'everyday').model, 'claude-sonnet-5-5');
-  assert.equal(roleDefaultFor('claude', 'quick').model, 'claude-haiku-5-5');
-  assert.equal(CLAUDE_ROLE_DEFAULTS.deep.effort, undefined);
-});
+useTempHome(after);
 
-test('Codex defaults derive by tier: gpt-5.6-sol / gpt-6.2-sol / gpt-6-luna; the tiebreak keeps codex\'s own default', () => {
-  assert.deepEqual(deriveCodexRoleDefaults(), { deep: { model: 'gpt-5.6-sol' }, everyday: { model: 'gpt-6.2-sol' }, quick: { model: 'gpt-6-luna' } });
-  assert.equal(deriveCodexRoleDefaults(), deriveCodexRoleDefaults(), 'memoised for the default args');
-  assert.equal(deriveCodexRoleDefaults(undefined, { prefer: null }).everyday.model, 'gpt-6-sol', 'without prefer the id order decides');
-  assert.deepEqual(deriveCodexRoleDefaults(['gpt-6-astra', 'gpt-6-luna']), { quick: { model: 'gpt-6-luna' } }, 'a tier with no model leaves its role out; premium never');
-  assert.equal(roleDefaultFor('codex', 'deep').model, 'gpt-5.6-sol');
-});
-
-test('no Worca default is premium (invariant 3)', () => {
+test('no model Worca picks by itself is a premium one', () => {
   for (const engine of ROLE_DEFAULT_HARNESSES) for (const role of MODEL_ROLES) {
     const pick = roleDefaultFor(engine, role);
     assert.ok(pick, `${engine}/${role}`);
@@ -30,42 +22,48 @@ test('no Worca default is premium (invariant 3)', () => {
   }
 });
 
-test('signed out, other harnesses and unknown roles have no default', () => {
-  assert.equal(roleDefaultFor('claude', 'deep', { claudeAuth: 'signed-out' }), null);
-  assert.equal(roleDefaultFor('claude', 'deep', { claudeAuth: 'unknown' }).model, 'claude-opus-5-5');
-  assert.equal(roleDefaultFor('codex', 'deep', { claudeAuth: 'signed-out' }).model, 'gpt-5.6-sol', 'claude auth never gates codex');
-  for (const e of ['copilot', 'cursor', 'gemini', 'qwen', 'goose', 'opencode']) assert.equal(roleDefaultFor(e, 'deep'), null, e);
-  assert.equal(roleDefaultFor('claude', 'fast'), null);
-});
+const owners = (id) => (/^claude-/.test(id) ? ['claude'] : /^gpt-/.test(id) ? ['codex'] : null);
+const quick = { claude: { quick: { model: 'claude-haiku-4-5', effort: 'high' } } };
+const everyday = { claude: { everyday: { model: 'claude-sonnet-5-5', effort: 'high' } } };
+const runModel = 'claude-sonnet-5';
+const gone = { inCatalog: (id) => id !== 'plugin-gone' };
+const saveSettings = (settings) => { mkdirSync(dirname(settingsFile()), { recursive: true }); writeFileSync(settingsFile(), JSON.stringify(settings)); };
 
-test('roleDefaultsPayload: { claude:{deep:{model},…}, codex:{…} }', () => {
-  assert.deepEqual(roleDefaultsPayload(), {
-    claude: { deep: { model: 'claude-opus-5-5' }, everyday: { model: 'claude-sonnet-5-5' }, quick: { model: 'claude-haiku-5-5' } },
-    codex: { deep: { model: 'gpt-5.6-sol' }, everyday: { model: 'gpt-6.2-sol' }, quick: { model: 'gpt-6-luna' } },
-  });
-});
+const ROWS = [
+  ['the pick beats the slot, the role and the run', 'title', { explicit: { model: 'claude-opus-5-5', effort: 'max' }, roles: quick, runModel }, { titleModel: 'claude-haiku-5-5' }, ['claude-opus-5-5', 'max', 'explicit']],
+  ['the slot beats the role and the run', 'chat', { roles: everyday, runModel }, { askModels: { claude: { model: 'claude-opus-5-5', effort: 'max' } } }, ['claude-opus-5-5', 'max', 'slot']],
+  ['a slot with an effort only: the model of the role with that effort', 'awayDecider', { own: { effort: 'max' }, roles: { claude: { deep: { model: 'claude-opus-5-5', effort: 'high' } } } }, {}, ['claude-opus-5-5', 'max', 'role']],
+  ['a slot whose model is gone: the role with its own effort', 'commandSummary', { ...gone, roles: quick }, { commandSummaryModel: { model: 'plugin-gone', effort: 'max' } }, ['claude-haiku-4-5', 'high', 'role']],
+  ['the role beats the run', 'title', { roles: quick, runModel }, {}, ['claude-haiku-4-5', 'high', 'role']],
+  ['the run beats Worca\'s default', 'title', { runModel }, {}, ['claude-sonnet-5', 'low', 'run-model']],
+  ['a run model of another engine: Worca\'s default', 'title', { runModel: 'gpt-5.5' }, {}, ['claude-haiku-5-5', 'low', 'worca-default']],
+  ['nothing set: Worca\'s default', 'title', {}, {}, ['claude-haiku-5-5', 'low', 'worca-default']],
+  ['the tool decides, signed in or not', 'title', { roles: { claude: { quick: { cliDecides: true } } }, claudeAuth: 'signed-out', runModel }, {}, [null, undefined, 'cli-decides']],
+  ['signed out and nothing set: a refusal', 'title', { claudeAuth: 'signed-out' }, {}, [null, 'low', 'none', 'model-role-unset']],
+  ['an engine without defaults: its own model', 'title', { engine: 'gemini' }, {}, [null, 'low', 'tool-decides']],
+  ['the pick of a chat stays although the model list lost it', 'chat', { ...gone, roles: everyday }, { askModels: { claude: { model: 'plugin-gone', effort: 'high' } } }, ['plugin-gone', 'high', 'slot']],
+];
 
-const agent = (key, extra = {}) => ({ kind: 'agent', authoredKey: key, meta: { displayName: key[0].toUpperCase() + key.slice(1) }, ...extra });
-
-test('noModelLines: a tool-decides engine (or Claude signed out) warns once for its model-less steps', () => {
-  const nodes = { a: agent('plan'), b: agent('build'), c: agent('check', { model: 'gpt-x' }), t: { kind: 'task' } };
-  assert.deepEqual(noModelLines('copilot', nodes), ["2 steps have no model: GitHub Copilot decides which model runs (Worca can't know it or its price)."]);
-  assert.deepEqual(noModelLines('claude', { a: agent('plan') }, { claudeAuth: 'signed-out' }),
-    ["1 step has no model: Claude Code decides which model runs (Worca can't know it or its price)."]);
-  assert.deepEqual(noModelLines('gemini', { c: agent('check', { model: 'g' }) }), []);
-});
-
-test('noModelLines: Worca-default and cli-decides steps get one line each; a chosen model (project, care fill) gets none', () => {
-  const nodes = {
-    a: agent('plan', { model: 'claude-opus-5-5', modelSource: 'worca-default' }),
-    b: agent('build', { modelSource: 'cli-decides' }),
-    c: agent('check', { model: 'claude-sonnet-5-5', modelSource: 'project' }),
-    d: agent('review', { model: 'claude-haiku-5-5', modelSource: 'care' }),
-  };
-  const roles = { plan: 'deep', build: 'everyday', check: 'everyday', review: 'everyday' };
-  const lines = noModelLines('claude', nodes, { labelOf: (id) => (id === 'claude-opus-5-5' ? 'Opus 5.5' : id), roleOf: (nc) => roles[nc.authoredKey] });
-  assert.deepEqual(lines, [
-    "Plan runs on Opus 5.5 (Worca's default for Deep thinking).",
-    'Build: Claude Code decides the model (your Everyday tasks role).',
-  ]);
+test('which model a job runs on: the pick, then the slot, then the role, then the run, then the default, else a refusal', async () => {
+  const seen = ({ model, effort, source, refusal }) => [model, effort, source, ...(refusal ? [refusal.code] : [])];
+  await withEnv({ WORCA_TEST_ALLOW_HOME_FALLBACK: '1' }, () => checkRows([
+    ...ROWS.map(([name, job, ctx, settings, want]) => ({ name, run: () => {
+      saveSettings(settings);
+      assert.deepEqual(seen(resolveJobModel(job, { owners, claudeAuth: 'signed-in', roles: {}, ...ctx })), want);
+    } })),
+    { name: 'the sign-in is asked for only when the default is at stake', run: async () => {
+      saveSettings({});
+      let asked = 0;
+      const ctx = { owners, claudeAuth: 'unknown', probeAuth: async () => { asked += 1; return 'signed-out'; } };
+      assert.deepEqual([seen(await modelForJob('title', { ...ctx, roles: quick })), asked], [['claude-haiku-4-5', 'high', 'role'], 0]);
+      assert.deepEqual([seen(await modelForJob('title', { ...ctx, roles: {} })), asked], [[null, 'low', 'none', 'model-role-unset'], 1]);
+    } },
+    { name: 'a chat whose model is refused is offered no other one in its place', run: async () => {
+      const refusal = { code: 'model-role-unset', message: 'Pick a model', role: 'everyday' };
+      const { askCatalog } = createAskModels({ listModels: async () => [{ id: 'claude-opus-5-5', efforts: ['high'] }], pluginModels: () => [], effortless: () => new Set(), warmAuth: async () => {}, notInstalled: () => null,
+        askPrefs: () => ({ engine: 'claude', slots: {}, refusals: { claude: refusal } }) });
+      const { askEngine, default: pick, refusals } = await askCatalog();
+      assert.deepEqual([askEngine, pick, refusals], ['claude', null, { claude: refusal }]);
+    } },
+  ]));
 });

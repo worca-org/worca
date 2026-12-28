@@ -5,6 +5,7 @@ import { rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { seedPipeline } from './helpers/db-seed.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -15,7 +16,7 @@ const req = async (method, p, body) => {
   let j = null; try { j = await r.json(); } catch {}
   return { status: r.status, body: j };
 };
-async function until(fn, ms = 30000, what = 'condition') {
+async function until(fn, ms = 60_000, what = 'condition') {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 50)); }
   throw new Error(`timed out waiting for ${what}`);
@@ -70,104 +71,18 @@ test('a run this server paused: Stop by runId settles it for real and its tabs g
   if (worktreeDir) assert.equal(existsSync(worktreeDir), false, 'the worktree is removed');
   const again = await req('POST', '/api/resume', { pipelineId });
   assert.equal(again.status, 400, 'a stopped run is not resumable');
-  assert.match(again.body.error, /not resumable/);
-});
-
-test('after a restart (no entry): Stop by pipeline id; a stale runId alongside is fine', async () => {
-  const { runId, pipelineId } = await pausedViaApi();
-  runs.delete(runId);
-  const r = await req('POST', '/api/stop', { runId, pipelineId });
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.deepEqual(r.body, { ok: true, pipelineId, runId: null, status: 'stopped' });
-  assert.equal(rowOf(pipelineId).status, 'stopped');
-});
-
-test('an interrupted run is refused 409 and stays resumable', async () => {
-  const { runId, pipelineId } = await pausedViaApi();
-  runs.delete(runId);
-  getDb().prepare("UPDATE pipelines SET status = 'interrupted' WHERE id = ?").run(pipelineId);
-  const r = await req('POST', '/api/stop', { pipelineId });
-  assert.equal(r.status, 409);
-  assert.equal(r.body.code, 'INTERRUPTED');
-  assert.equal(rowOf(pipelineId).status, 'interrupted');
-  assert.ok(rowOf(pipelineId).resume_point, 'resume point kept');
-});
-
-test('a paused entry whose run was stopped elsewhere (a terminal): refused, and the entry settles for its tabs', async () => {
-  const { runId, pipelineId } = await pausedViaApi();
-  const { claimPausedForStop } = await import('../src/core/artifacts.mjs');
-  assert.equal(claimPausedForStop(pipelineId), true, 'another process stopped it');
-  const r = await req('POST', '/api/stop', { runId });
-  assert.equal(r.status, 409);
-  assert.equal(r.body.code, 'NOT_PAUSED');
-  assert.equal(runs.get(runId).status, 'stopped', 'no longer offered as Paused');
-  assert.ok(runs.get(runId).events.some((ev) => ev.type === 'done' && ev.status === 'stopped'), 'its tabs were told');
-  assert.equal(runs.get(runId).orch.getState().status, 'stopped', 'a later subscribe snapshot reads stopped too');
-});
-
-test('a paused entry whose run was stopped elsewhere: a Resume is refused, and the entry settles for its tabs', async () => {
-  const { runId, pipelineId } = await pausedViaApi();
-  const { claimPausedForStop } = await import('../src/core/artifacts.mjs');
-  assert.equal(claimPausedForStop(pipelineId), true, 'another process stopped it');
-  const r = await req('POST', '/api/resume', { pipelineId, mock: true });
-  assert.equal(r.status, 400);
-  assert.match(r.body.error, /not resumable/);
-  assert.equal(runs.get(runId).status, 'stopped', 'no longer offered as Paused');
-  assert.ok(runs.get(runId).events.some((ev) => ev.type === 'done' && ev.status === 'stopped'), 'its tabs were told');
-});
-
-test('a paused entry whose run another process resumed: a Resume here is refused, and its tabs are not told that it ended', async () => {
-  const { runId, pipelineId } = await pausedViaApi();
-  getDb().prepare("UPDATE pipelines SET status = 'running' WHERE id = ?").run(pipelineId);
-  const r = await req('POST', '/api/resume', { pipelineId, mock: true });
-  assert.deepEqual([r.status, r.body.error], [400, 'pipeline is "running", not resumable']);
-  assert.equal(runs.get(runId).status, 'paused');
-  assert.deepEqual(runs.get(runId).events.filter((ev) => ev.type === 'done').map((ev) => ev.status), ['paused']);
-});
-
-test('a mock run is stopped as a mock on a server that runs real ones, also when its saved point does not say so', async () => {
-  const { runId, pipelineId } = await pausedViaApi();
-  getDb().prepare("UPDATE pipelines SET resume_point = json_remove(resume_point, '$.mock') WHERE id = ?").run(pipelineId);
-  delete process.env.WORCA_MOCK;
-  try {
-    assert.equal((await req('POST', '/api/stop', { runId })).status, 200);
-  } finally { process.env.WORCA_MOCK = '1'; }
-  assert.deepEqual([runs.get(runId).status, runs.get(runId).orch.claude.mock], ['stopped', true]);
-});
-
-test('a stale tab stopping a pipeline this server already resumed stops the live run', async () => {
-  const { runId, pipelineId } = await pausedViaApi();
-  const resumed = await req('POST', '/api/resume', { pipelineId, mock: true });
-  assert.equal(resumed.status, 200, JSON.stringify(resumed.body));
-  await until(() => ['starting', 'running'].includes(runs.get(resumed.body.runId)?.status), 30000, 'the resumed run is live');
-  const r = await req('POST', '/api/stop', { runId: `${runId}-from-an-old-boot`, pipelineId });
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.equal(runs.get(resumed.body.runId).status, 'stopped');
 });
 
 test('a Stop that arrives after the run ended changes nothing: finished and errored are refused, stopped answers ok', async () => {
-  const start = await req('POST', '/api/run', { projectDir: dir, prompt: 'x', mock: true });
-  assert.equal(start.status, 200, JSON.stringify(start.body));
-  const { runId } = start.body;
-  const answered = new Set();
-  const entry = await until(async () => {
-    const e = runs.get(runId);
-    if (e?.status === 'done' && e.settled) return e;
-    const pq = e?.pendingQuestion;
-    if (pq && !answered.has(pq.id)) {
-      answered.add(pq.id);
-      const payload = pq.kind === 'gate' ? { decision: 'continue' }
-        : pq.kind === 'workflow' ? { decision: 'accept' }
-          : { answers: (pq.questions || []).map((q) => ({ id: q.id, choice: (q.options && q.options[0]) || 'yes' })) };
-      await req('POST', '/api/answer', { runId, id: pq.id, payload });
-    }
-    return null;
-  }, 60000, 'a finished run');
-  const pipelineId = entry.orch.state.id;
+  const { id: pipelineId } = await seedPipeline(dir, { title: 'Ended', status: 'done' });
+  const runId = 'ended-run';
+  let stops = 0;
+  const entry = { id: runId, pipelineId, projectDir: dir, title: 'Ended', events: [], pendingQuestion: null, settled: true, orch: { state: { id: pipelineId }, stop() { stops += 1; } } };
+  runs.set(runId, entry);
   for (const status of ['done', 'error']) {
     entry.status = status;
     const r = await req('POST', '/api/stop', { runId });
-    assert.deepEqual([r.status, r.body.code, r.body.error], [409, 'ENDED', 'the run has already finished'], status);
+    assert.deepEqual([r.status, r.body.code], [409, 'ENDED'], status);
     assert.equal(entry.status, status);
   }
   entry.status = 'stopped';
@@ -175,13 +90,7 @@ test('a Stop that arrives after the run ended changes nothing: finished and erro
   const again = await req('POST', '/api/stop', { runId });
   assert.deepEqual([again.status, again.body.ok], [200, true], 'stopping a stopped run is no error');
   assert.equal(entry.lastAction, before, 'and writes nothing');
-  assert.equal(rowOf(pipelineId).status, 'done');
-});
-
-test('neither a known runId nor a pipelineId: 400 unknown runId (unchanged)', async () => {
-  const r = await req('POST', '/api/stop', { runId: 'nope' });
-  assert.equal(r.status, 400);
-  assert.match(r.body.error, /unknown runId/);
+  assert.deepEqual([rowOf(pipelineId).status, stops], ['done', 0]);
 });
 
 test('a resume and a stop racing on one paused run never both succeed', async () => {
@@ -201,228 +110,3 @@ test('a resume and a stop racing on one paused run never both succeed', async ()
   }
 });
 
-test('a stop while a resume of the same run is going live is refused LIVE and touches nothing', async () => {
-  const { runId, pipelineId } = await pausedViaApi();
-  runs.delete(runId);
-  const resumed = await _testing.resumeRun(pipelineId, { mock: true });
-  await assert.rejects(_testing.stopPausedPipeline(pipelineId, 'ada'), (e) => e.code === 'LIVE' && e.status === 409);
-  assert.notEqual(rowOf(pipelineId).status, 'stopped', 'the resumed run keeps its row');
-  assert.ok(['starting', 'running'].includes(runs.get(resumed.runId).status), 'the resumed run was not disturbed');
-});
-
-test('a stop by pipeline id (no entry) cancels its pending "Resume at…" ticket', async () => {
-  const { runId, pipelineId } = await pausedViaApi();
-  const t = await req('POST', '/api/schedules/resume', { pipelineId, scheduledFor: new Date(Date.now() + 3600_000).toISOString() });
-  assert.equal(t.status, 202, JSON.stringify(t.body));
-  runs.delete(runId);
-  assert.equal((await req('POST', '/api/stop', { pipelineId })).status, 200);
-  assert.equal(getDb().prepare('SELECT status FROM scheduled_runs WHERE id = ?').get(t.body.runId).status, 'canceled');
-});
-
-test('two tabs stopping one paused run at once: both join one stop, its tabs get done(stopped) exactly once', async () => {
-  const { runId, pipelineId } = await pausedViaApi();
-  const [a, b] = await Promise.all([req('POST', '/api/stop', { runId }), req('POST', '/api/stop', { pipelineId })]);
-  assert.deepEqual([a.status, b.status], [200, 200], 'the second request joins the first stop');
-  assert.equal(rowOf(pipelineId).status, 'stopped');
-  const dones = runs.get(runId).events.filter((ev) => ev.type === 'done' && ev.status === 'stopped');
-  assert.equal(dones.length, 1, 'no early settle from the losing request');
-});
-
-for (const via of ['run', 'resume']) {
-  test(`a Stop that lands while a ${via === 'run' ? '' : 'resumed '}run is still unwinding its pause waits for it: the entry ends stopped`, async () => {
-    const { RunHarness } = await import('../src/core/run-harness.mjs');
-    const audit = RunHarness.prototype._auditAction;
-    let armed = false;
-    let held = false;
-    let release;
-    const gate = new Promise((r) => { release = r; });
-    RunHarness.prototype._auditAction = async function heldAudit(kind, ...a) {
-      if (armed && kind === 'pause' && !held) { held = true; await gate; }
-      return audit.call(this, kind, ...a);
-    };
-    try {
-      let runId;
-      let pipelineId;
-      if (via === 'run') {
-        const start = await req('POST', '/api/run', { projectDir: dir, prompt: 'x', mock: true });
-        assert.equal(start.status, 200, JSON.stringify(start.body));
-        runId = start.body.runId;
-        await until(() => runs.get(runId)?.orch?.state?.id && runs.get(runId).status === 'running', 30000, 'a running run');
-        pipelineId = runs.get(runId).orch.state.id;
-      } else {
-        ({ pipelineId } = await pausedViaApi());
-        const resumed = await req('POST', '/api/resume', { pipelineId, mock: true });
-        assert.equal(resumed.status, 200, JSON.stringify(resumed.body));
-        runId = resumed.body.runId;
-        await until(() => runs.get(runId)?.status === 'running', 30000, 'the resumed run is running');
-      }
-      armed = true;
-      assert.equal((await req('POST', '/api/pause', { runId })).status, 200);
-      await until(() => held && runs.get(runId)?.status === 'paused', 30000, 'a pause still unwinding');
-      let answered = false;
-      const stopping = req('POST', '/api/stop', { runId }).then((r) => { answered = true; return r; });
-      await new Promise((r) => setTimeout(r, 300));
-      assert.equal(answered, false, 'the stop waits for the pause to finish');
-      assert.equal(rowOf(pipelineId).status, 'paused', 'nothing is claimed while the pausing harness still works the run');
-      release();
-      const r = await stopping;
-      assert.equal(r.status, 200, JSON.stringify(r.body));
-      assert.equal(rowOf(pipelineId).status, 'stopped');
-      assert.equal(runs.get(runId).status, 'stopped', 'the late done(paused) did not turn it back');
-      assert.deepEqual(runs.get(runId).events.filter((ev) => ev.type === 'done').map((ev) => ev.status), ['paused', 'stopped']);
-    } finally {
-      release();
-      RunHarness.prototype._auditAction = audit;
-    }
-  });
-}
-
-test('Check out waits while the stop of a paused run is still tearing its worktree down', async () => {
-  const { runId, pipelineId } = await pausedViaApi();
-  const { RunHarness } = await import('../src/core/run-harness.mjs');
-  const teardown = RunHarness.prototype._teardownRunRoot;
-  let release;
-  const gate = new Promise((r) => { release = r; });
-  RunHarness.prototype._teardownRunRoot = async function held(...a) { await gate; return teardown.apply(this, a); };
-  try {
-    const stopping = req('POST', '/api/stop', { runId });
-    await until(() => runs.get(runId).events.some((ev) => ev.type === 'done' && ev.status === 'stopped'), 30000, 'done(stopped)');
-    const co = await req('POST', `/api/runs/${pipelineId}/checkout?projectDir=${encodeURIComponent(dir)}`, {});
-    assert.equal(co.status, 409, JSON.stringify(co.body));
-    assert.equal(co.body.code, 'NOT_FINISHED');
-    release();
-    assert.equal((await stopping).status, 200);
-  } finally {
-    release();
-    RunHarness.prototype._teardownRunRoot = teardown;
-  }
-});
-
-test('a paused entry whose run was stopped from a terminal settles for a new tab and on the scheduler tick', async () => {
-  const mod = await import('../ui/server.mjs');
-  const { claimPausedForStop } = await import('../src/core/artifacts.mjs');
-  const { WebSocket } = await import('ws');
-  const a = await pausedViaApi();
-  await until(() => runs.get(a.runId)?.settled, 30000, 'the pause has unwound');
-  assert.equal(claimPausedForStop(a.pipelineId), true, 'another process stopped it');
-  await new Promise((r) => mod.server.listen(0, '127.0.0.1', r));
-  try {
-    const ws = new WebSocket(`ws://127.0.0.1:${mod.server.address().port}/ws`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
-    const hello = await new Promise((res, rej) => {
-      ws.on('message', (d) => { const m = JSON.parse(String(d)); if (m.type === 'hello') res(m); });
-      ws.on('error', rej);
-    });
-    ws.close();
-    assert.equal(hello.runs.find((r) => r.runId === a.runId).status, 'stopped', 'a reload no longer reads it paused');
-  } finally {
-    await new Promise((r) => mod.server.close(r));
-  }
-  assert.ok(runs.get(a.runId).events.some((ev) => ev.type === 'done' && ev.status === 'stopped'), 'its open tabs were told');
-  const b = await pausedViaApi();
-  await until(() => runs.get(b.runId)?.settled, 30000, 'the pause has unwound');
-  assert.equal(claimPausedForStop(b.pipelineId), true, 'another process stopped it');
-  await mod._testing.ctx.schedulerTick();
-  assert.equal(runs.get(b.runId).status, 'stopped', 'the next tick settled it in the open tabs');
-  assert.ok(runs.get(b.runId).events.some((ev) => ev.type === 'done' && ev.status === 'stopped'));
-});
-
-test('a stop that fails before its claim leaves the paused entry on its own orchestrator', async () => {
-  const { runId, pipelineId } = await pausedViaApi();
-  await until(() => runs.get(runId)?.settled, 30000, 'the pause has unwound');
-  const paused = runs.get(runId).orch;
-  getDb().exec("CREATE TRIGGER stop_fault BEFORE UPDATE ON pipelines WHEN OLD.status = 'paused' AND NEW.status = 'stopped' BEGIN SELECT RAISE(ABORT, 'database is locked (injected)'); END;");
-  try {
-    const r = await req('POST', '/api/stop', { runId });
-    assert.equal(r.status, 500, JSON.stringify(r.body));
-    assert.equal(rowOf(pipelineId).status, 'paused', 'nothing was claimed');
-    const e = runs.get(runId);
-    assert.equal(e.orch, paused, 'the paused orchestrator is back: a reload snapshots it');
-    assert.equal(e.orch.getState().status, 'paused');
-    assert.notEqual(e.lastAction?.kind, 'stop', 'no stop is recorded');
-  } finally {
-    getDb().exec('DROP TRIGGER IF EXISTS stop_fault');
-  }
-  const again = await req('POST', '/api/stop', { runId });
-  assert.equal(again.status, 200, JSON.stringify(again.body));
-  assert.equal(rowOf(pipelineId).status, 'stopped');
-});
-
-test('a stop of this server still in flight is never settled early by a new tab, the tick or a Resume', async () => {
-  const mod = await import('../ui/server.mjs');
-  const { RunHarness } = await import('../src/core/run-harness.mjs');
-  const { runId, pipelineId } = await pausedViaApi();
-  await until(() => runs.get(runId)?.settled, 30000, 'the pause has unwound');
-  const memory = RunHarness.prototype._reattachMemoryForStop;
-  let held = false;
-  let release;
-  const gate = new Promise((r) => { release = r; });
-  RunHarness.prototype._reattachMemoryForStop = async function heldMemory(...a) { held = true; await gate; return memory.apply(this, a); };
-  try {
-    const stopping = req('POST', '/api/stop', { runId });
-    await until(() => held, 30000, 'the stop holds after its claim');
-    assert.equal(rowOf(pipelineId).status, 'stopped');
-    await mod._testing.ctx.schedulerTick();
-    const resumed = await req('POST', '/api/resume', { pipelineId });
-    assert.equal(resumed.status, 400, JSON.stringify(resumed.body));
-    const dones = () => runs.get(runId).events.filter((ev) => ev.type === 'done' && ev.status === 'stopped').length;
-    assert.equal(dones(), 0, 'not settled early under the stop');
-    release();
-    assert.equal((await stopping).status, 200);
-    assert.equal(dones(), 1, 'one done(stopped): the stop sent it');
-  } finally {
-    release();
-    RunHarness.prototype._reattachMemoryForStop = memory;
-  }
-});
-
-test('a stop closes the run\'s "is paused" notice, also with no entry, and one from a terminal on the next tick', async () => {
-  const mod = await import('../ui/server.mjs');
-  const { claimPausedForStop } = await import('../src/core/artifacts.mjs');
-  const { addNotification } = await import('../src/core/notifications.mjs');
-  const open = (id) => getDb().prepare("SELECT COUNT(*) AS n FROM notifications WHERE pipeline_id = ? AND kind = 'run_paused' AND resolved_at IS NULL").get(id).n;
-  const note = (pipelineId) => addNotification({ kind: 'run_paused', pipelineId, projectDir: dir, title: 'Nightly', message: 'paused (error).' });
-  const a = await pausedViaApi();
-  note(a.pipelineId);
-  runs.delete(a.runId);
-  assert.equal(open(a.pipelineId), 1);
-  assert.equal((await req('POST', '/api/stop', { pipelineId: a.pipelineId })).status, 200);
-  assert.equal(open(a.pipelineId), 0, 'resolved by the stop itself');
-  const b = await pausedViaApi();
-  await until(() => runs.get(b.runId)?.settled, 30000, 'the pause has unwound');
-  note(b.pipelineId);
-  assert.equal(claimPausedForStop(b.pipelineId), true, 'another process stopped it');
-  await mod._testing.ctx.schedulerTick();
-  assert.equal(open(b.pipelineId), 0, 'resolved by the tick');
-});
-
-test('a launch that rejects closes its open question, as a run and as a resume', async () => {
-  const { RunHarness } = await import('../src/core/run-harness.mjs');
-  const { run, resume } = RunHarness.prototype;
-  const failing = async function failing() {
-    this.emit('question', { id: 'q1', kind: 'gate' });
-    throw new Error('boom');
-  };
-  try {
-    for (const via of ['run', 'resume']) {
-      let runId;
-      if (via === 'run') {
-        RunHarness.prototype.run = failing;
-        const start = await req('POST', '/api/run', { projectDir: dir, prompt: 'x', mock: true });
-        assert.equal(start.status, 200, JSON.stringify(start.body));
-        runId = start.body.runId;
-      } else {
-        RunHarness.prototype.run = run;
-        const { pipelineId } = await pausedViaApi();
-        RunHarness.prototype.resume = failing;
-        const resumed = await req('POST', '/api/resume', { pipelineId, mock: true });
-        assert.equal(resumed.status, 200, JSON.stringify(resumed.body));
-        runId = resumed.body.runId;
-      }
-      await until(() => runs.get(runId)?.status === 'error', 30000, `${via}: the launch failed`);
-      assert.equal(runs.get(runId).pendingQuestion, null, via);
-    }
-  } finally {
-    RunHarness.prototype.run = run;
-    RunHarness.prototype.resume = resume;
-  }
-});

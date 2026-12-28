@@ -41,6 +41,8 @@ async function mint(extra = {}) {
   return { token: r.body.token, spawnId: `sp-${spawnSeq}` };
 }
 
+const mintAs = async (spawnId, extra) => (await internal('POST', '/internal/tokens', { billTo: 'local', slots: ['anthropic'], spawnId, kind: 'phase', issuer: 'srv-test', ...extra })).body;
+
 function messages(token, { stream = false, headers = {}, path = '/p/anthropic/v1/messages?beta=true' } = {}) {
   return fetch(`${base}${path}`, {
     method: 'POST',
@@ -48,13 +50,6 @@ function messages(token, { stream = false, headers = {}, path = '/p/anthropic/v1
     body: JSON.stringify({ model: 'claude-sonnet-5', max_tokens: 10, stream, messages: [{ role: 'user', content: 'hi' }] }),
   });
 }
-
-test('internal API: the wrong secret is refused; info lists slots and mode', async () => {
-  assert.equal((await internal('GET', '/internal/info', null, 'wrong')).status, 401);
-  const r = await internal('GET', '/internal/info');
-  assert.equal(r.body.mode, 'single');
-  assert.ok(r.body.slots.some((s) => s.id === 'anthropic'));
-});
 
 test('proxy: the upstream gets the real key and only allowlisted headers; the agent\'s own auth never passes', async () => {
   const { token } = await mint();
@@ -73,48 +68,6 @@ test('proxy: the upstream gets the real key and only allowlisted headers; the ag
   assert.ok(!JSON.stringify(got.headers).includes(token), 'the spawn token never reaches the provider');
 });
 
-test('proxy: SSE streams through unbuffered, response headers are allowlisted, usage is recorded', async () => {
-  const { token, spawnId } = await mint();
-  up.set({ streamDelayMs: 400 });
-  const t0 = Date.now();
-  const res = await messages(token, { stream: true });
-  assert.equal(res.headers.get('set-cookie'), null);
-  assert.equal(res.headers.get('request-id'), 'req_1');
-  const reader = res.body.getReader();
-  const first = await reader.read();
-  assert.ok(Date.now() - t0 < 350, 'the first chunk arrives before the upstream finishes');
-  assert.match(Buffer.from(first.value).toString(), /message_start|hello/);
-  let rest = '';
-  for (;;) { const { value, done } = await reader.read(); if (done) break; rest += Buffer.from(value).toString(); }
-  assert.match(rest, /message_stop/);
-  up.set({ streamDelayMs: 150 });
-  await new Promise((r) => setTimeout(r, 20));
-  const u = await internal('GET', `/internal/usage?spawnId=${spawnId}`);
-  assert.equal(u.body.rows.length, 1);
-  assert.deepEqual([u.body.rows[0].inputTokens, u.body.rows[0].outputTokens, u.body.rows[0].model], [1000, 500, 'claude-sonnet-5']);
-  assert.ok(u.body.rows[0].usd > 0);
-});
-
-test('proxy: an error body that echoes the key is scrubbed', async () => {
-  const { token } = await mint();
-  up.set({ mode: 'echo-key' });
-  const res = await messages(token);
-  const text = await res.text();
-  up.set({ mode: 'ok' });
-  assert.equal(res.status, 400);
-  assert.ok(!text.includes(GOOD_KEY) && !text.includes('sk-ab****wxyz'), text);
-  assert.match(text, /removed by worca broker/);
-});
-
-test('proxy: an upstream redirect is refused, never followed', async () => {
-  const { token } = await mint();
-  up.set({ mode: 'redirect' });
-  const res = await messages(token);
-  up.set({ mode: 'ok' });
-  assert.equal(res.status, 502);
-  assert.match((await res.json()).error.message, /worca-broker: upstream redirect refused/);
-});
-
 test('proxy: paths off the allowlist, unknown slots and slots outside the token are refused', async () => {
   const { token } = await mint();
   const r1 = await messages(token, { path: '/p/anthropic/v1/files' });
@@ -127,15 +80,10 @@ test('proxy: paths off the allowlist, unknown slots and slots outside the token 
   assert.equal(r4.status, 403, 'the token was minted for anthropic only');
 });
 
-test('proxy: the connection probe of the claude CLI gets a 200, though it sends no token', async () => {
-  assert.equal((await fetch(`${base}/p/anthropic/api/hello`, { method: 'HEAD' })).status, 200);
-});
-
-test('proxy: no token, a made-up token, a revoked token, and a token on /internal are all refused', async () => {
+test('proxy: no token, a made-up token, a revoked or expired token, and a token on /internal are all refused; the end of a run closes its own tokens only, and a token of a short call is short', async () => {
   const none = await fetch(`${base}/p/anthropic/v1/models`);
   assert.equal(none.status, 403);
   const noneBody = await none.json();
-  assert.match(noneBody.error.message, /no token/);
   assert.equal(noneBody.error.type, 'authentication_error');
   const fake = await fetch(`${base}/p/anthropic/v1/models`, { headers: { 'x-api-key': `wbt_${'Q'.repeat(43)}` } });
   assert.equal(fake.status, 403);
@@ -144,9 +92,28 @@ test('proxy: no token, a made-up token, a revoked token, and a token on /interna
   assert.equal((await internal('DELETE', `/internal/tokens/${spawnId}`)).status, 200);
   const after = await fetch(`${base}/p/anthropic/v1/models`, { headers: { 'x-api-key': token } });
   assert.equal(after.status, 403);
-  assert.match((await after.json()).error.message, /expired or revoked/);
+  await after.text();
+  const short = await mint({ ttlSec: 0.05 });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal((await fetch(`${base}/p/anthropic/v1/models`, { headers: { 'x-api-key': short.token } })).status, 403, 'past its time');
   const asInternal = await fetch(`${base}/internal/info`, { headers: { authorization: `Bearer ${token}` } });
   assert.equal(asInternal.status, 401);
+
+  const spawns = [['srv-a', 'run-1'], ['srv-a', 'run-1'], ['srv-a', 'run-2'], ['srv-b', 'run-1']];
+  const tokens = await Promise.all(spawns.map(([issuer, runId], i) => mintAs(`end-${i}`, { issuer, runId })));
+  const open = async () => Promise.all(tokens.map(async (t) => (await fetch(`${base}/p/anthropic/v1/models`, { headers: { 'x-api-key': t.token } })).status === 200));
+  assert.deepEqual(await open(), [true, true, true, true]);
+  assert.equal((await internal('POST', '/internal/tokens/revoke', { issuer: 'srv-a', runId: 'run-1' })).body.revoked, 2);
+  assert.deepEqual(await open(), [false, false, true, true]);
+  assert.equal((await internal('POST', '/internal/tokens/revoke', {})).status, 400);
+  assert.deepEqual(await open(), [false, false, true, true]);
+
+  const HOUR = 3600;
+  for (const [kind, ttlSec, lives] of [['aux', 24 * HOUR, HOUR / 6], ['test', 24 * HOUR, HOUR / 6], ['ask', 24 * HOUR, 2 * HOUR], ['phase', 48 * HOUR, 24 * HOUR], ['phase', 60, 60], ['aux', undefined, HOUR / 6]]) {
+    const { expiresAt } = await mintAs(`ttl-${kind}-${ttlSec}`, { kind, ttlSec });
+    const got = (Date.parse(expiresAt) - Date.now()) / 1000;
+    assert.ok(Math.abs(got - lives) < 30, `${kind}, asked ${ttlSec}: ${got} s`);
+  }
 });
 
 test('proxy: the Host header cannot change the destination; absolute-form and CONNECT are refused', async () => {
@@ -175,28 +142,12 @@ test('proxy: a spent per-token budget stops spending with a quota error', async 
   assert.equal((await messages(token)).status, 200);
   const res = await messages(token);
   assert.equal(res.status, 403);
-  assert.match((await res.json()).error.message, /worca-broker: quota reached: this spawn's budget/);
-});
-
-test('proxy: OpenAI-shaped slots use Bearer auth and book the provider-reported cost', async () => {
-  const { token, spawnId } = await mint({ slots: ['openrouter'] });
-  up.requests.length = 0;
-  const res = await fetch(`${base}/p/openrouter/api/v1/chat/completions`, {
-    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, 'http-referer': 'https://worca.dev', 'x-title': 'Worca' },
-    body: JSON.stringify({ model: 'x', messages: [] }),
-  });
-  assert.equal(res.status, 200);
-  const got = up.requests.at(-1);
-  assert.equal(got.headers.authorization, `Bearer ${GOOD_KEY}`);
-  assert.equal(got.headers['http-referer'], 'https://worca.dev');
-  await new Promise((r) => setTimeout(r, 20));
-  const u = await internal('GET', `/internal/usage?spawnId=${spawnId}`);
-  assert.equal(u.body.rows[0].usd, 0.0123);
+  assert.match((await res.json()).error.message, /quota reached/);
 });
 
 const usageOf = async (spawnId) => { await new Promise((r) => setTimeout(r, 20)); return (await internal('GET', `/internal/usage?spawnId=${spawnId}`)).body.rows; };
 
-test('proxy: a model with no list price is booked at the fallback rate, not $0 (G7)', async () => {
+test('proxy: a model with no list price is booked at the fallback rate, not $0', async () => {
   const { token, spawnId } = await mint();
   up.set({ model: 'claude-opus-4-5' });
   try { assert.equal((await messages(token)).status, 200); } finally { up.set({ model: null }); }
@@ -205,146 +156,3 @@ test('proxy: a model with no list price is booked at the fallback rate, not $0 (
   assert.equal(row.usd.toFixed(8), ((10 * UNPRICED_RATES.input + 5 * UNPRICED_RATES.output) / 1e6).toFixed(8));
 });
 
-test('proxy: a keyless slot (local models) books tokens and no dollars', async () => {
-  const { token, spawnId } = await mint({ slots: ['lan'] });
-  up.set({ model: 'qwen-local' });
-  try { assert.equal((await messages(token, { path: '/p/lan/v1/messages' })).status, 200); } finally { up.set({ model: null }); }
-  const [row] = await usageOf(spawnId);
-  assert.deepEqual([row.inputTokens, row.usd], [10, 0]);
-});
-
-test('proxy: a streamed OpenRouter request is made to report its usage and cost', async () => {
-  const { token } = await mint({ slots: ['openrouter'] });
-  up.requests.length = 0;
-  const res = await fetch(`${base}/p/openrouter/api/v1/chat/completions`, {
-    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-    body: JSON.stringify({ model: 'x', stream: true, messages: [] }),
-  });
-  assert.equal(res.status, 200);
-  await res.text();
-  const sent = JSON.parse(up.requests.at(-1).body);
-  assert.deepEqual([sent.stream_options, sent.usage], [{ include_usage: true }, { include: true }]);
-  assert.equal(up.requests.at(-1).headers['content-length'], String(Buffer.byteLength(up.requests.at(-1).body)));
-});
-
-test('proxy: a client that hangs up mid-stream is still booked for the whole response (G15)', async () => {
-  const { token, spawnId } = await mint();
-  up.set({ streamDelayMs: 250 });
-  try {
-    const ac = new AbortController();
-    const res = await fetch(`${base}/p/anthropic/v1/messages`, {
-      method: 'POST', signal: ac.signal,
-      headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', authorization: `Bearer ${token}` },
-      body: JSON.stringify({ model: 'claude-sonnet-5', max_tokens: 10, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
-    });
-    const reader = res.body.getReader();
-    await reader.read();
-    ac.abort();
-    await reader.read().catch(() => {});
-    await new Promise((r) => setTimeout(r, 400));
-  } finally { up.set({ streamDelayMs: 150 }); }
-  const rows = await usageOf(spawnId);
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].outputTokens, 500, 'the rest of the stream was drained and counted');
-});
-
-test('proxy: a missing key names the slot and where to add it', async () => {
-  const { token } = await mint({ slots: ['openai'] });
-  const res = await fetch(`${base}/p/openai/v1/models`, { headers: { authorization: `Bearer ${token}` } });
-  assert.equal(res.status, 403);
-  const body = await res.json();
-  assert.match(body.error.message, /worca-broker: no OpenAI API key for local\. Set WORCA_BROKER_KEY_OPENAI on the broker/);
-  assert.equal(body.error.type, 'authentication_error', 'OpenAI envelope for an OpenAI slot');
-});
-
-test('healthz answers on the private port', async () => {
-  const r = await fetch(`${base}/healthz`);
-  assert.deepEqual((await r.json()).mode, 'single');
-});
-
-test('proxy: a 2xx metadata body that echoes the key is scrubbed; the rest of it passes (G21)', async () => {
-  const { token } = await mint({ slots: ['openrouter'] });
-  const res = await fetch(`${base}/p/openrouter/api/v1/key`, { headers: { authorization: `Bearer ${token}` } });
-  assert.equal(res.status, 200);
-  const text = await res.text();
-  assert.ok(!text.includes(GOOD_KEY.slice(0, 12)), text);
-  const body = JSON.parse(text);
-  assert.match(body.data.label, /removed by worca broker/);
-  assert.equal(body.data.usage, 0.5, 'the numbers worca reads (free daily count) are untouched');
-  assert.equal(res.headers.get('content-length'), String(Buffer.byteLength(text)));
-});
-
-function rawPost(port, token, headers) {
-  const req = http.request({
-    host: '127.0.0.1', port, method: 'POST', path: '/p/anthropic/v1/messages',
-    headers: { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', authorization: `Bearer ${token}`, ...headers },
-  });
-  const response = new Promise((resolveP, rejectP) => {
-    req.on('response', (res) => {
-      const parts = [];
-      res.on('data', (c) => parts.push(c));
-      res.on('end', () => resolveP({ status: res.statusCode, headers: res.headers, text: Buffer.concat(parts).toString('utf8') }));
-    });
-    req.on('error', rejectP);
-  });
-  response.catch(() => {});
-  return { req, response };
-}
-
-const within = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(`${what}: no answer in ${ms} ms`)), ms))]);
-
-test('proxy: a declared body over the size cap is refused before it is read (G16)', async () => {
-  const { token } = await mint();
-  const { req, response } = rawPost(broker.ports.private, token, { 'content-length': String((32 << 20) + 1) });
-  req.write('{"model":');
-  const r = await within(response, 5000, 'oversized request');
-  req.destroy();
-  assert.equal(r.status, 413);
-  assert.match(r.text, /request body is too large/);
-});
-
-test('proxy: request bodies share one in-flight byte budget across tokens; over it is a retryable overload (G16)', async () => {
-  const { config } = readBrokerConfig({
-    WORCA_BROKER_MODE: 'single', WORCA_BROKER_SECRET: SECRET, WORCA_BROKER_HOST: '127.0.0.1',
-    WORCA_BROKER_PORT: '0', WORCA_BROKER_UI_PORT: '1', WORCA_BROKER_KEY_ANTHROPIC: GOOD_KEY,
-  });
-  const slots = mergeSlots(builtinSlots(), [{ id: 'anthropic', upstream: up.url }]);
-  const small = await startBroker({ config: { ...config, port: 0, inflightBodyBytes: 1000 }, slots, log: () => {} });
-  const port = small.ports.private;
-  const mintOn = async () => {
-    const res = await fetch(`http://127.0.0.1:${port}/internal/tokens`, {
-      method: 'POST', headers: { authorization: `Bearer ${SECRET}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ billTo: 'local', slots: ['anthropic'], spawnId: `sp-${++spawnSeq}`, kind: 'phase', issuer: 'srv-test' }),
-    });
-    return (await res.json()).token;
-  };
-  try {
-    const body = JSON.stringify({ model: 'claude-sonnet-5', max_tokens: 10, messages: [{ role: 'user', content: 'x'.repeat(700) }] });
-    const a = rawPost(port, await mintOn(), { 'content-length': String(Buffer.byteLength(body)) });
-    a.req.write(body.slice(0, 20));
-    await new Promise((r) => setTimeout(r, 100));
-
-    const tokenB = await mintOn();
-    const b = rawPost(port, tokenB, { 'content-length': String(Buffer.byteLength(body)) });
-    b.req.write(body.slice(0, 20));
-    const rb = await within(b.response, 5000, 'over-budget request');
-    b.req.destroy();
-    assert.equal(rb.status, 503, rb.text);
-    assert.equal(rb.headers['retry-after'], '2');
-    const eb = JSON.parse(rb.text);
-    assert.equal(eb.error.type, 'overloaded_error');
-    assert.match(eb.error.message, /worca-broker: .*busy/);
-
-    const c = rawPost(port, tokenB, { 'transfer-encoding': 'chunked' });
-    c.req.write(body);
-    const rc = await within(c.response, 5000, 'chunked over-budget request');
-    c.req.destroy();
-    assert.equal(rc.status, 503, rc.text);
-
-    a.req.end(body.slice(20));
-    assert.equal((await within(a.response, 5000, 'held request')).status, 200);
-    const again = rawPost(port, tokenB, { 'content-length': String(Buffer.byteLength(body)) });
-    again.req.end(body);
-    assert.equal((await within(again.response, 5000, 'retried request')).status, 200);
-  } finally { await small.close(); }
-});

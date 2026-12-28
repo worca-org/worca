@@ -894,7 +894,7 @@ export function buildTask(ev, rule, { plan = null, triage = null, workspace = nu
   if (rule.action === 'triage') return `${head}${body}\n\n${triageInstructions(rule)}`;
   if (rule.action === 'propose' && triage === 'feature') {
     return `${head}${body}\n\nThis is a feature request. Read the code it touches and write a plan for the change: what changes, where, `
-      + 'and the tests that prove it. Do not change any code: a person approves the plan before anything is built.';
+      + 'and how to see that it works. Do not change any code: a person approves the plan before anything is built.';
   }
   if (rule.action === 'propose') {
     return `${head}${body}\n\nInvestigate this ${issueWord(ev.repo)} in the repository: reproduce it where you can, find the root cause and write a fix plan. `
@@ -902,8 +902,8 @@ export function buildTask(ev, rule, { plan = null, triage = null, workspace = nu
   }
   if (rule.action === 'fix') {
     const approved = plan ? `\n\nA person approved this plan for the fix:\n\n${quote(plan)}` : '';
-    if (plan) return `${head}${body}${approved}\n\nImplement the approved plan. Keep the change focused on it, add or update tests, and leave the repository passing them.`;
-    return `${head}${body}\n\nFix this ${issueWord(ev.repo)}. Keep the change focused on it, add or update tests, and leave the repository passing them.`;
+    if (plan) return `${head}${body}${approved}\n\nImplement the approved plan. Keep the change focused on it, and leave the repository's tests passing.`;
+    return `${head}${body}\n\nFix this ${issueWord(ev.repo)}. Keep the change focused on it, and leave the repository's tests passing.`;
   }
   if (rule.action === 'review' && thread !== null) {
     return `${head}\n\n${quote(ev.body || '(no description)')}${thread}\n\nAnswer the newest comment in the review thread above, about the code as it is now on this branch `

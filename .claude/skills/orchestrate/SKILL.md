@@ -8,7 +8,7 @@ description: Drive the current project through a deterministic multi-agent pipel
 # Orchestrate (native)
 
 You are the **conductor** of a deterministic multi-agent pipeline:
-**Preflight -> Clarify -> Plan -> Refine (loop) -> Implement -> Review (loop) -> Done.**
+**Preflight -> Clarify -> Plan -> Refine (loop) -> Implement -> Review (loop) -> Discard tests -> Done.**
 Run it using only Claude Code tools — Agent (subagents), AskUserQuestion, Bash (git),
 Read/Write. Do **not** write product code yourself: every phase is a fresh subagent so
 each role keeps clean context. You sequence them, read their outputs, evaluate the
@@ -45,7 +45,9 @@ cannot set it per subagent.
    ```bash
    PREFIX=$(date +%d-%m-%y); ID=$(date +%Y%m%d-%H%M%S)
    mkdir -p ai-artifacts/plans ai-artifacts/reviews "ai-artifacts/pipelines/$ID"
+   { git -c core.quotePath=false ls-files --others --exclude-standard --full-name :/; git -c core.quotePath=false diff --name-only HEAD; } > "ai-artifacts/pipelines/$ID/files-before.txt"
    ```
+   `files-before.txt` lists what the user had changed and not committed (Step 6 needs it).
    Derive `NAME` = a short kebab slug of the task (<=40 chars).
    Plan path = `ai-artifacts/plans/$PREFIX-$NAME.md`; later refined versions append
    `-v2`, `-v3`, … before `.md`. Review path =
@@ -99,7 +101,7 @@ Set `cycle = 1`.
 
 1. Spawn **worca-cc-implementer** in `implement` mode. Task prompt: `MODE: implement`,
    the latest plan path (`PLAN`), the graph instruction, the user's task. It writes
-   real code with strict TDD and does NOT commit.
+   real code and does NOT commit.
 2. Stage intent-to-add so new files appear in the reviewer's diff:
    ```bash
    git add -A -N
@@ -121,17 +123,52 @@ Set `cycle = 1`.
    - Blocking and `cycle < 3`:
      a. Spawn **worca-cc-implementer** in `fix` mode. Task prompt: `MODE: fix`, the
         plan path, the review markdown + JSON paths, the graph instruction. It fixes
-        the flagged critical/major issues and every site with the same shape, with TDD.
+        the flagged critical/major issues and every site with the same shape.
      b. `git add -A -N`
      c. `cycle += 1`, go to 1.
    - Blocking and `cycle == 3` -> **AskUserQuestion gate** ("Continue (accept open
      issues)" / "Run another review cycle"). On "Continue" -> exit. On another ->
      run the fix sub-steps (a, b), `cycle += 1`, go to 1.
 
-## Step 6 — Done
+## Step 6 — Discard tests
+
+The tests this run wrote were a tool to build the change. Remove the test files it created, and nothing
+else. Deleting a file the project needs is the worst result, a test that stays behind does no harm. When
+you are not sure, the file stays.
+1. List what changed since the start (`A` marks a new file):
+   ```bash
+   git add -A -N && git -c core.quotePath=false diff --name-status -M $CHECKPOINT
+   ```
+   `ai-artifacts/`, installed packages and what a merge brought in do not count. A file that
+   `<pipelineDir>/files-before.txt` names is the user's: never delete it, but count it as changed by the
+   run when it is newer than that list (`test <file> -nt <list>`, run in the repository's top folder, where
+   these paths start). Without the list, delete nothing.
+   When the run changed nothing but tests, documentation, package manifests, lock files and the
+   configuration of tests, build and CI, the tests were the task: keep them all.
+2. Of the new files, a test file has a test name (`x.test.ts`, `x_test.go`, `test_x.py`, `XTest.java`) and
+   something in it that shows a test, such as a test case or the import of a test framework. Or it lies in
+   a folder that holds the project's tests (`test`, `tests`, `spec`, `e2e`, `__tests__`, `__snapshots__`,
+   `testdata`), with its helpers, fixtures and snapshots. A name is not enough: pages in `app/tests/`, a
+   class `LabTest` or a command `test_email.py` are the product. Of the test files, keep:
+   - one with content that came out of an old test, or that took the place of one;
+   - one that a file which stays imports, names or uses, and what that test file needs in turn. A class or
+     module can be used without its path. Search for it.
+3. In the repository's top folder, where these paths start, save them, check the copy, and only then delete:
+   ```bash
+   P="<absolute pipelineDir>/discarded-tests.patch"
+   git --literal-pathspecs diff --binary --no-color --no-ext-diff --no-textconv --src-prefix=a/ --dst-prefix=b/ \
+     $CHECKPOINT -- <files> > "$P" && test -s "$P" && git apply --check -R "$P" \
+     && git --literal-pathspecs rm -f -q -- <files>
+   ```
+   When it fails, delete nothing and say so in the summary.
+Touch no other file.
+
+## Step 7 — Done
 
 Print: the final plan path, the review path, the pipeline dir, and a one-paragraph
-summary of what was built and any open (accepted) issues. Append a closing line to
+summary of what was built, which test files went
+(`git apply --whitespace=nowarn "<pipelineDir>/discarded-tests.patch"` brings them back)
+and any open (accepted) issues. Append a closing line to
 `<pipelineDir>/audit.md` (create it; log each phase as you go for the audit trail).
 
 ## Notes

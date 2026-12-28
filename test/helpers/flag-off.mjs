@@ -1,15 +1,10 @@
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { VAULT_NAME_PREFIX } from '../../src/core/secrets/files.mjs';
-import { readFakeCalls, writeFakeState } from './os-store-fake.mjs';
-import { tmpDir } from './tmp.mjs';
 
 const REPO = fileURLToPath(new URL('../../', import.meta.url));
 const RECORDER = pathToFileURL(fileURLToPath(new URL('./import-recorder.mjs', import.meta.url))).href;
-const FAKE_MODULE = 'test/helpers/os-store-fake.mjs';
 const modeOf = (st) => (process.platform === 'win32' ? null : st.mode & 0o777);
 
 export function snapshotTree(root) {
@@ -41,53 +36,4 @@ export function diffTrees(a, b) {
   }
   for (const path of b.keys()) if (!a.has(path)) diff.push({ path, kind: 'extra' });
   return diff.sort((p, q) => (p.path < q.path ? -1 : p.path > q.path ? 1 : 0));
-}
-
-function runSide(root, name, steps, extraEnv) {
-  const dir = join(root, name);
-  const home = join(dir, 'home');
-  const worca = join(dir, 'worca');
-  mkdirSync(home, { recursive: true });
-  mkdirSync(worca, { recursive: true });
-  mkdirSync(join(home, '.worca-cc'), { recursive: true, mode: 0o700 });
-  writeFileSync(join(home, '.worca-cc', 'settings.json'), JSON.stringify({ secretVault: { enabled: false } }), { mode: 0o600 });
-  const importLog = join(root, `${name}.imports.log`);
-  const env = { ...process.env };
-  for (const k of ['WORCA_FLAGS', 'WORCA_TEST_OS_STORE', 'WORCA_TEST_IMPORT_LOG']) delete env[k];
-  Object.assign(env, {
-    HOME: home, USERPROFILE: home, WORCA_HOME: worca,
-    NODE_TEST_CONTEXT: 'child-v8', WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_TEST_IMPORT_LOG: importLog,
-  }, extraEnv);
-  const runs = steps.map(({ args }) => {
-    const r = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--import', RECORDER, ...args],
-      { cwd: REPO, env, encoding: 'utf8', timeout: 60_000 });
-    return { args, status: r.status, stdout: r.stdout, stderr: r.stderr };
-  });
-  let imports = [];
-  try { imports = readFileSync(importLog, 'utf8').split('\n').filter(Boolean); } catch {}
-  return { dir, tree: snapshotTree(dir), stdout: runs.map((r) => r.stdout), runs, imports };
-}
-
-export function runFlagOffPair({ steps, forbidModules = [] }) {
-  const root = tmpDir('worca-flag-off-');
-  const state = join(root, 'fake', 'state.json');
-  writeFakeState(state, { state: 'available' });
-  const baseline = runSide(root, 'baseline', steps, {});
-  const flagOff = runSide(root, 'flag-off', steps, { WORCA_TEST_OS_STORE: state });
-  const vaultFiles = [];
-  for (const side of [baseline, flagOff]) {
-    for (const p of side.tree.keys()) {
-      if (p.split('/').pop().toLowerCase().startsWith(VAULT_NAME_PREFIX)) vaultFiles.push(`${relative(root, side.dir)}/${p}`);
-    }
-  }
-  const forbid = [...new Set([FAKE_MODULE, ...forbidModules])];
-  const forbiddenHits = [];
-  for (const url of flagOff.imports) for (const module of forbid) if (url.includes(module)) forbiddenHits.push({ module, url });
-  return {
-    root, baseline, flagOff,
-    diff: diffTrees(baseline.tree, flagOff.tree),
-    vaultFiles,
-    fakeCalls: readFakeCalls(state).length,
-    forbiddenHits,
-  };
 }

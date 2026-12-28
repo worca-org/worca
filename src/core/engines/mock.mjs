@@ -1,8 +1,8 @@
 import { writeFile, mkdir, appendFile, readFile, access, readdir } from 'node:fs/promises';
 import { constants as FS, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { mockShapeFor } from '../auto/recipes.mjs';
-import { normalizeShape } from '../../shared/graph/assemble.mjs';
+import { mockShape } from '../auto/recipes.mjs';
+import { loadAgentRegistry } from '../agent-registry.mjs';
 import { extractChecklist } from '../../shared/review/checklist.mjs';
 import { uncoveredTitle } from '../../shared/review/requirements-coverage.mjs';
 import { extractText, extractResultCost } from './claude.mjs';
@@ -314,7 +314,7 @@ async function mockAsk({ markers, prompt, cwd, onEvent, signal, resumeSessionId 
       answerMsg = MSG2;
     }
     if (workflow) {
-      const shape = normalizeShape(mockShapeFor(userText, { humanInLoop: true }));
+      const shape = mockShape(userText, loadAgentRegistry(), { humanInLoop: true });
       const target = card.workspaceId ? { workspaceId: card.workspaceId } : { projectKey: card.projectKey || null };
       const targetName = card.workspaceId ? { workspaceName: null } : { projectName: null };
       const wfInput = { task: userText.slice(0, 2000), ...target, thenRun: /\brun\b/i.test(userText) };

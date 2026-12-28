@@ -3,6 +3,42 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## The tests of a run go when it is done
+
+**Worca's agents still work test-first, but the workflows that come with Worca no longer leave the new ones
+in your project.**
+
+The workflows that write code have a new last card, **Discard tests**: Default, Lean, Build a plan, the fix runs of Watch
+PR and of the Git automations, and the ones Auto makes. It removes the test files the run created, and only those. Tests
+your project already had stay, a new file stays when in doubt, and a run that changed nothing but tests keeps them all. The
+removed files are saved in the run's folder as `discarded/discarded-tests.patch`, and the card's report has the
+`git apply` command that brings them back. A run that stops or fails before the card still has its tests.
+
+A test you ask for together with other work goes too. To keep it, open the workflow with **Use as template**, delete the
+card, wire the step before it to End and save. Auto leaves the card out when your task asks for a test. To discard tests in
+a workflow of your own, put the card before End. Which files count as tests is a setting on the card. A workflow with the
+card can still be exported as a Claude Code skill: a script can say in its sidecar, under `byHand`, how to do its step
+without Worca.
+
+The update adds the card to workflows that came with Worca or that Auto or the chat made, if nobody changed them since.
+Workflows you built or changed in the editor stay as they are, also when you only picked another model.
+
+A review no longer asks for tests, unless you, the task or the plan did, and it leaves the new ones alone. It runs the
+change instead and tries to break it. An old test that was weakened or deleted without a good reason is still a finding.
+Plans say how to see that the change works, and name tests only when your task is about tests.
+
+A new workflow, **Tests from past runs**, looks back over the finished runs of a project. It adds a test only for a
+serious mistake that keeps coming back or got past the review, three at most. Often it adds none.
+
+Chips: Agents · Workflows · Scripts
+
+Read it: [Tests of a run](../runs.md#tests-of-a-run) · [Tests from past
+runs](../workflows.md#tests-from-past-runs) · [Scripts](../scripts.md)
+
+Pull requests (add each number when it opens):
+
+- The tests of a run go when it is done
+
 ## Plugin installs no longer undo each other
 
 **Installing, updating and removing plugins now run one after another, and each changes only its own plugin.**
@@ -587,9 +623,7 @@ Pull requests (add each number when it opens):
 The panel's tab strip is as tall as the top bar, so its line meets the top bar's line on every page, in the narrow
 full-screen sheet too. The **+**, **Maximize** and **Hide** buttons sit on the tabs' middle. Beside a chat, the first
 bar of each tool (Terminal, Browser, Files, Design) is as tall as the chat's header, so the second line continues
-across as well. A new browser check, `npm run verify:tool-panel-head`, measures both lines and the buttons beside a
-chat at 1440px in light and dark, beside the project page, beside a live run page (where the tools' first bars keep
-their own height) and in the 800px sheet.
+across as well.
 
 Chips: Chat · Tools
 
@@ -726,7 +760,7 @@ The header row now reads the tools first: **Terminal**, **Browser** and **Files*
 
 A finished run's buttons now sit in the header row too, between Stop and ⋯, on every tab: **Try it** (and its next step, Setting up… then Start and Open), then the pull request button, **Create PR**, **Push** or **View PR ▾** (a workspace's **View PRs ▾**, with its Create PR while one is due), and a failed run's **Report**. Try it stays while the pull request is open, as it does once a run is ready. The branch's own buttons (How to merge, Link remote, Publish or Push changes, Update, Re-check, Fix in terminal, Discard or Apply to folder) stay at the end of the route's current row in Where the work is. A failed run with no route, which had Report as that card's only button, no longer shows the card.
 
-The fogged picture of the workflow is gone from the Overview, on a live and on a finished run, at every width: the **Workflow** tab is where a run's graph is. A new browser check, `npm run verify:run-page`, now opens a run on the full page at six widths, in light and dark, while it waits for an answer and once it is done, and checks the header, the tabs and the Overview's cards on each.
+The fogged picture of the workflow is gone from the Overview, on a live and on a finished run, at every width: the **Workflow** tab is where a run's graph is.
 
 Chips: Runs
 

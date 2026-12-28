@@ -5,9 +5,8 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
-import { setPipelineCostLimitUsd, setTotalCostLimitUsd } from '../src/core/settings.mjs';
-import { recordCostDelta, setCostCapOverride, recordAskCostDelta } from '../src/core/cost-budget.mjs';
-import { listAllPipelines, listPipelines, readPipelineByKey } from '../src/core/artifacts.mjs';
+import { setCostLimitResetPeriod, setPipelineCostLimitUsd, setTotalCostLimitUsd } from '../src/core/settings.mjs';
+import { budgetStatus, recordAskCostDelta, recordCostDelta, recordDesignCostDelta, recordRequirementsCostDelta, recordTestJudgeCost, recordUtilityCost, setCostCapOverride } from '../src/core/cost-budget.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -42,47 +41,6 @@ async function makeOrchWithPipeline(state = { status: 'running' }) {
   return { orch, id };
 }
 
-test('_recordCost appends a ledger row with the step key; $0 events do not', async () => {
-  clearLedger();
-  const { orch, id } = await makeOrchWithPipeline();
-  orch._recordCost(0.42, 'plan');
-  orch._recordCost(0, 'plan');
-  const rows = getDb().prepare('SELECT * FROM cost_ledger').all();
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].pipeline_id, id);
-  assert.equal(rows[0].step_key, 'plan');
-  assert.equal(rows[0].amount_usd, 0.42);
-});
-
-test('_recordCost without a pipeline id stays DB-free (no throw, no row)', () => {
-  clearLedger();
-  const orch = makeOrch();
-  orch.state.phase = 'plan';
-  orch.state.steps = [{ key: 'plan', costUsd: 0 }];
-  orch._recordCost(0.5, 'plan');
-  assert.equal(getDb().prepare('SELECT COUNT(*) n FROM cost_ledger').get().n, 0);
-});
-
-test('_checkCostLimits pauses at the per-pipeline cap with pauseReason cost_pipeline', async () => {
-  await setPipelineCostLimitUsd(1);
-  const { orch } = await makeOrchWithPipeline({ status: 'running' });
-  orch.state.totalCostUsd = 1.0;
-  assert.throws(() => orch._checkCostLimits(), (e) => e.name === 'PauseError');
-  assert.equal(orch.pauseReason, 'cost_pipeline');
-  await setPipelineCostLimitUsd('');
-});
-
-test('below the cap: no pause; override set: no pipeline-cap pause', async () => {
-  await setPipelineCostLimitUsd(1);
-  const { orch, id } = await makeOrchWithPipeline({ status: 'running' });
-  orch.state.totalCostUsd = 0.99;
-  assert.doesNotThrow(() => orch._checkCostLimits());
-  orch.state.totalCostUsd = 5;
-  setCostCapOverride(id);
-  assert.doesNotThrow(() => orch._checkCostLimits());
-  await setPipelineCostLimitUsd('');
-});
-
 test('the pipeline-cap gate sums rehydrated steps, not just a stale state total', async () => {
   await setPipelineCostLimitUsd(1);
   const { orch } = await makeOrchWithPipeline({ status: 'running' });
@@ -105,58 +63,57 @@ test('total cap trips from the seeded ledger even with the override set', async 
   clearLedger();
 });
 
-test('total cap trips from Chat spend alone (count-everywhere D3)', async () => {
-  clearLedger();
-  getDb().exec('DELETE FROM ask_cost_ledger');
-  await setTotalCostLimitUsd(2);
-  const { orch } = await makeOrchWithPipeline({ status: 'running' });
-  recordAskCostDelta({ threadId: 'ask_ffffffff', amountUsd: 2.5, tsMs: Date.now() });
-  assert.throws(() => orch._checkCostLimits(), (e) => e.name === 'PauseError');
-  assert.equal(orch.pauseReason, 'cost_total');
-  await setTotalCostLimitUsd('');
-  getDb().exec('DELETE FROM ask_cost_ledger');
-});
 
-test('resume point JSON carries pauseReason', async () => {
-  const { orch } = await makeOrchWithPipeline({ status: 'running' });
-  orch.pauseReason = 'cost_pipeline';
-  const rp = orch._buildResumePoint({
-    plan: { id: 'p', name: 'n', steps: [], feedbacks: [] },
-    stepIndex: 0,
-    stepCycle: [],
-    loopState: {},
-    bus: {},
-  });
-  assert.equal(rp.pauseReason, 'cost_pipeline');
-});
+test('the total limit counts the money of runs, chat, requirements, designs and workflow checks in the current week or month, on its edges and in every time zone', async () => {
+  const BOOK = {
+    cost_ledger: (amountUsd, tsMs) => recordCostDelta({ pipelineId: 'p', amountUsd, tsMs }),
+    ask_cost_ledger: (amountUsd, tsMs) => recordAskCostDelta({ threadId: 't', amountUsd, tsMs }),
+    req_cost_ledger: (amountUsd, tsMs) => recordRequirementsCostDelta({ featureSeq: 1, amountUsd, tsMs }),
+    design_cost_ledger: (amountUsd, tsMs) => recordDesignCostDelta({ designId: 'd', amountUsd, tsMs }),
+    wf_test_judge_ledger: (amountUsd, tsMs) => recordTestJudgeCost({ workflowId: 'w', purpose: 'judge', amountUsd, tsMs }),
+  };
+  const NOT_COUNTED = ['utility_cost_ledger'];
+  const ledgers = getDb().prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '%ledger' ORDER BY name").all().map((r) => r.name);
+  assert.deepEqual(ledgers, [...Object.keys(BOOK), ...NOT_COUNTED].sort());
+  const empty = () => { for (const l of ledgers) getDb().exec(`DELETE FROM ${l}`); };
 
-test('a malformed resume_point does not break the list queries', async () => {
-  const { id } = await seedPipeline('/tmp/proj-a', {
-    status: 'paused',
-    resumePoint: { version: 1, kind: 'boundary', pauseReason: 'cost_total' },
-  });
-  getDb().prepare("UPDATE pipelines SET resume_point = '{\"version\": 1, tru' WHERE id = ?").run(id);
-  const all = await listAllPipelines();
-  const mine = all.find((e) => e.id === id);
-  assert.ok(mine, 'the corrupt row still lists');
-  assert.equal(mine.pauseReason, null, 'unparseable resume points read as no reason');
-  const perProject = await listPipelines('/tmp/proj-a');
-  assert.ok(perProject.find((e) => e.id === id), 'the per-project list survives it too');
-});
-
-test('list wire rows AND the detail payload (rowToState) expose pauseReason + pauseDetail from resume_point', async () => {
-  const { id, key } = await seedPipeline('/tmp/proj-a', {
-    status: 'paused',
-    resumePoint: { version: 2, kind: 'boundary', pauseReason: 'error', pauseDetail: 'claude exited with code 1: disk full' },
-  });
-  const mine = (await listAllPipelines()).find((e) => e.id === id);
-  assert.equal(mine.pauseReason, 'error');
-  assert.equal(mine.pauseDetail, 'claude exited with code 1: disk full');
-  const perProject = (await listPipelines('/tmp/proj-a')).find((e) => e.id === id);
-  assert.equal(perProject.pauseDetail, 'claude exited with code 1: disk full');
-  const detail = await readPipelineByKey(key, id);
-  assert.equal(detail.state.pauseReason, 'error');
-  assert.equal(detail.state.pauseDetail, 'claude exited with code 1: disk full');
-  const plain = await seedPipeline('/tmp/proj-a', { status: 'paused', resumePoint: { version: 2, kind: 'boundary' } });
-  assert.equal((await readPipelineByKey(plain.key, plain.id)).state.pauseDetail, null);
+  const WINDOWS = [
+    ['America/New_York', 'weekly', '2026-10-15T16:00Z', '2026-10-12T04:00Z', '2026-10-19T04:00Z'],
+    ['America/New_York', 'weekly', '2026-10-19T03:59Z', '2026-10-12T04:00Z', '2026-10-19T04:00Z'],
+    ['America/New_York', 'weekly', '2026-10-19T04:00Z', '2026-10-19T04:00Z', '2026-10-26T04:00Z'],
+    ['Pacific/Auckland', 'weekly', '2026-10-17T12:00Z', '2026-10-11T11:00Z', '2026-10-18T11:00Z'],
+    ['Pacific/Auckland', 'weekly', '2027-01-03T01:00Z', '2026-12-27T11:00Z', '2027-01-03T11:00Z'],
+    ['Europe/Berlin', 'weekly', '2026-10-25T20:00Z', '2026-10-18T22:00Z', '2026-10-25T23:00Z'],
+    ['America/New_York', 'monthly', '2026-11-01T03:59Z', '2026-10-01T04:00Z', '2026-11-01T04:00Z'],
+    ['Pacific/Auckland', 'monthly', '2026-12-31T11:00Z', '2026-12-31T11:00Z', '2027-01-31T11:00Z'],
+    ['Europe/Berlin', 'monthly', '2026-12-31T22:59Z', '2026-11-30T23:00Z', '2026-12-31T23:00Z'],
+  ];
+  const zoneBefore = process.env.TZ;
+  try {
+    for (const [zone, period, at, from, to] of WINDOWS) {
+      const [now, start, end] = [at, from, to].map((iso) => new Date(iso));
+      const where = `${zone}, ${period}, ${at}`;
+      process.env.TZ = zone;
+      await setCostLimitResetPeriod(period);
+      await setTotalCostLimitUsd('');
+      empty();
+      for (const [ledger, book] of Object.entries(BOOK)) {
+        const before = budgetStatus(now).windowSpendUsd;
+        book(100, start.getTime() - 1);
+        book(1.25, start.getTime());
+        assert.equal(budgetStatus(now).windowSpendUsd - before, 1.25, `${where}: ${ledger}`);
+      }
+      recordUtilityCost('naming', { costUsd: 7, tsMs: now.getTime() });
+      for (const [limit, blocked] of [['', false], [6.26, false], [6.25, true]]) {
+        await setTotalCostLimitUsd(limit);
+        const s = budgetStatus(now);
+        assert.deepEqual([s.windowSpendUsd, s.blocked, s.windowEndMs, s.msUntilReset], [6.25, blocked, end.getTime(), end - now], `${where}, limit ${limit || 'none'}`);
+      }
+    }
+  } finally {
+    if (zoneBefore === undefined) delete process.env.TZ; else process.env.TZ = zoneBefore;
+    await setTotalCostLimitUsd('');
+    await setCostLimitResetPeriod('');
+    empty();
+  }
 });

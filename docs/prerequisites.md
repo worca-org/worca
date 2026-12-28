@@ -103,6 +103,6 @@ wire `report` into the `await` of each of them. Move the other nodes' `x` right 
   definition). Agents whose hints do not name it are not affected. A generic `shell`, `js` or `py` step keeps its
   program in the node's own settings, not in a definition file, so the agent cannot see what it runs: name what such
   a step needs in the Prerequisites node's prompt hints.
-- **Auto runs do not place it.** An Auto shape holds agents only, and the agent is no use without its check script, so
-  Auto's classifier and Ask's `propose_workflow` ladder are never offered it. Add the pair to a workflow by hand, or
+- **Auto runs do not place it.** Auto's classifier chooses agents, never a script, and the agent is no use without its check
+  script, so the classifier and Ask's `propose_workflow` ladder are never offered it. Add the pair to a workflow by hand, or
   ask the Workflows chat.

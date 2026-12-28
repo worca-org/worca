@@ -362,7 +362,8 @@ needs it; open it in the Workflows view and edit it like any other. Worca never 
 | Approved plan → implement and open a draft PR | The fix after an approval: Implement ⇄ Review on the approved plan, no planner |
 | PR → review | Automatic review, unless the rule names its own workflow ([PR review](pr-review.md)). A rule that names its review workflow requests changes and scores, and its run loads none of the checkout's Claude Code settings; a rule that names none posts a comment and runs the ready-made review with the checkout's settings ([PR review](pr-review.md)) |
 
-None of them has a Clarify step: nobody is watching an event run.
+None of them has a Clarify step: nobody is watching an event run. The two that open a draft PR end with the card
+**Discard tests**, so the PR brings no new test files ([Tests of a run](runs.md#tests-of-a-run)).
 
 On GitHub, a review rule also reviews pull requests from forks, on the machine where Worca runs.
 

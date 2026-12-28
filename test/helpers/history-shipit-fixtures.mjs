@@ -65,5 +65,4 @@ export function historyArms(box, detailUrls = () => [`/api/history/${KEY}/${ROW.
   };
 }
 
-export const groupsArm = (groups) => (url) => (url.startsWith('/api/run-groups') ? ok(groups) : null);
 export const hello = (ctx) => ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'hello', runs: [] }) });

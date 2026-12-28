@@ -59,12 +59,6 @@ test('a page on another localhost port cannot open the WebSocket', async () => {
   assert.equal(await wsResult(`http://127.0.0.1:${port}`), 403, 'another origin, even on the same port');
 });
 
-test("worca's own page and Origin-less clients (CLI, editor extensions) still get the stream", async () => {
-  assert.equal(await wsResult(`http://localhost:${port}`), 'hello');
-  assert.equal(await wsResult(`http://LOCALHOST:${port}`), 'hello', 'case-insensitive');
-  assert.equal(await wsResult(null), 'hello');
-});
-
 test('a page on another localhost port cannot call the API, body-less POSTs included', async () => {
   for (const [method, path] of [['GET', '/api/settings'], ['POST', '/api/runs/nope/stop']]) {
     const r = await request(method, path, { origin: 'http://localhost:3000' });

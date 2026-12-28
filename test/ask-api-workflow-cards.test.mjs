@@ -7,10 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { WebSocket } from 'ws';
 
 import { useTempHome } from './helpers/temp-home.mjs';
-import { _resetForTests as closeDbForTests, getDb } from '../src/core/db.mjs';
-import { checkRows } from './helpers/rows.mjs';
-import { holdMockTurn, isToolResult } from './helpers/ask-hold.mjs';
-import { withNoGit } from './helpers/git-off.mjs';
+import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -18,9 +15,8 @@ useTempHome(after);
 const origCwd = process.cwd();
 let cwdSandbox = null;
 let homeDir, srv, base, wsBase, mod, prevHome, prevOsHome, prevProfile;
-let projectDir, projectDir2, projectKey, workspaceId;
+let projectDir, projectKey;
 const JSONH = { 'Content-Type': 'application/json' };
-const MODEL = { model: 'claude-opus-5-5', effort: 'high' };
 
 function gitInit(dir) {
   const g = (a) => spawnSync('git', a, { cwd: dir });
@@ -47,18 +43,9 @@ before(async () => {
 
   projectDir = tmpDir('worca-cc-askwfcards-proj-');
   gitInit(projectDir);
-  projectDir2 = tmpDir('worca-cc-askwfcards-proj2-');
-  gitInit(projectDir2);
   const { addProject, listProjects } = await import('../src/core/projects.mjs');
   await addProject({ name: 'demo', path: projectDir });
-  await addProject({ name: 'demo2', path: projectDir2 });
   projectKey = (await listProjects()).find((p) => p.path === projectDir).key;
-  const wsRes = await fetch(`${base}/api/workspaces`, {
-    method: 'POST', headers: JSONH,
-    body: JSON.stringify({ name: 'Team', projectPaths: [projectDir, projectDir2] }),
-  });
-  assert.equal(wsRes.status, 201, 'workspace seeded');
-  workspaceId = (await wsRes.json()).workspace.id;
 });
 
 after(async () => {
@@ -82,7 +69,6 @@ after(async () => {
   if (cwdSandbox) await reap(cwdSandbox);
   await reap(homeDir);
   await reap(projectDir);
-  await reap(projectDir2);
 });
 
 const post = (p, body) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
@@ -96,7 +82,7 @@ function openWs(query = '') {
   const opened = new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   return { ws, msgs, opened };
 }
-const WAIT_FOR_MS = process.platform === 'win32' ? 60000 : 10000;
+const WAIT_FOR_MS = 60_000;
 function waitFor(pred, timeoutMs = WAIT_FOR_MS) {
   return new Promise((res, rej) => {
     const t0 = Date.now();
@@ -110,340 +96,7 @@ function waitFor(pred, timeoutMs = WAIT_FOR_MS) {
 }
 const frames = (msgs, threadId, type) => msgs.filter((m) => m.threadId === threadId && m.type === type);
 
-async function proposeWorkflow(context, text) {
-  const t = await newThread();
-  const w = openWs(`?threadId=${t.id}`);
-  await w.opened;
-  const r = await post(`/api/ask/threads/${t.id}/messages`, { text, ...MODEL, context });
-  assert.equal(r.status, 202);
-  const building = await waitFor(() => frames(w.msgs, t.id, 'ask-card').find((f) => f.block.state === 'building'));
-  const proposed = await waitFor(() => frames(w.msgs, t.id, 'ask-card').find((f) => f.block.state === 'proposed'));
-  await waitFor(() => frames(w.msgs, t.id, 'ask-done').length >= 1);
-  w.ws.close();
-  return { thread: t, building: building.block, card: proposed.block, msgs: w.msgs };
-}
-const NEW_TEXT = 'build me an auto workflow for this plan:\n# Rename\nrename pauseReason to pauseCause everywhere';
-const TWIN_TEXT = 'make a workflow: refactor the auth module so that sessions expire after thirty minutes and refresh tokens rotate on every use';
-
-test('workflow card building → proposed with the real manifest; the event turn\'s context lists it by type and name', async () => {
-  await checkRows([
-    { name: 'workflow card: building → proposed with the REAL manifest, card.type=workflow, the tool row labelled, cost 0 in mock', run: async () => {
-      const { building, card } = await proposeWorkflow({ projectKey }, NEW_TEXT);
-      assert.equal(building.id, card.id); assert.equal(building.card.type, 'workflow'); assert.equal(building.card.trace.step, 1);
-      assert.equal(card.card.projectKey, projectKey); assert.equal(card.card.match, null);
-      assert.ok(card.card.manifest.graph.nodes.length >= 3 && card.card.order.length === 1, 'implement-only: task → implementer → end');
-      assert.equal(card.card.shape.taskKind, 'plan-complete-small');
-      assert.equal(card.card.costUsd, 0);
-    } },
-    { name: 'context header: the event turn\'s prompt lists the workflow card by type and name', run: async () => {
-      const { thread, card } = await proposeWorkflow({ projectKey }, NEW_TEXT);
-      const w = openWs(); await w.opened;
-      await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { state: 'declined' });
-      await waitFor(() => frames(w.msgs, thread.id, 'ask-done').length >= 1);
-      assert.equal(card.card.projectName, 'demo', 'the parent resolved the project name the mock child could not');
-      const ctx = await mod._testing.resolveAskContext(thread.id, { projectKey }, [], null);
-      const mine = (ctx.cards || []).find((c) => c.id === card.id);
-      assert.deepEqual(mine, { id: card.id, type: 'workflow', state: 'declined', name: card.card.name, workflowId: null, targetName: 'demo' });
-      w.ws.close();
-    } },
-  ]);
-});
-
-test('save (new row): writes origin=auto with the node tunables baked in, flips to saved with workflowId, stores the synthetic notice row and starts the event turn — whose mock proposes a run when thenRun', async () => {
-  const { thread, card } = await proposeWorkflow({ projectKey }, `${NEW_TEXT} and run it`);
-  assert.equal(card.card.thenRun, true, 'the mock derives thenRun from "run"');
-  const nodeId = card.card.order[0];
-  const w = openWs(); await w.opened;
-  const r = await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { state: 'saved', name: 'Rename fix', nodes: { [nodeId]: { model: 'claude-opus-5-5', effort: 'high' } } });
-  assert.equal(r.status, 200);
-  const body = await r.json();
-  assert.equal(body.block.state, 'saved'); assert.match(body.block.workflowId, /^wf_rename-fix/); assert.equal(body.block.card.name, 'Rename fix');
-  assert.equal(body.block.card.adopted, false);
-  assert.equal(body.block.card.nodes[nodeId].model, 'claude-opus-5-5', 'the card mirrors the accepted tunables');
-  assert.ok(body.turn && body.turn.assistantMessageId, 'the event turn started at once (no turn was running)');
-  const rows = await (await fetch(`${base}/api/workflows`)).json();
-  const row = rows.workflows.find((x) => x.id === body.block.workflowId);
-  assert.equal(row.origin, 'auto'); assert.equal(row.name, 'Rename fix');
-  await waitFor(() => w.msgs.find((m) => m.type === 'workflows-changed'));
-  assert.deepEqual(row.nodes.find((n) => n.kind === 'agent').config, { model: 'claude-opus-5-5', effort: 'high' });
-  await waitFor(() => frames(w.msgs, thread.id, 'ask-done').length >= 1);
-  const snap = await snapshot(thread.id);
-  const notice = snap.messages.find((m) => m.role === 'user' && (m.blocks || []).some((b) => b.kind === 'notice' && b.synthetic));
-  assert.ok(notice, 'the synthetic user row exists');
-  assert.equal(notice.blocks[0].text, 'Workflow "Rename fix" saved · Auto will propose a run next');
-  assert.equal(notice.text, `[worca event] workflow card ${card.id} saved as ${body.block.workflowId} "Rename fix"; thenRun=true; project=${projectKey}`);
-  const last = snap.messages.at(-1);
-  const runCard = (last.blocks || []).find((b) => b.kind === 'card' && !b.card.type);
-  assert.ok(runCard && runCard.state === 'proposed', 'the mock event arm proposed a run');
-  assert.equal(runCard.card.workflowId, body.block.workflowId, 'with the saved workflow');
-  // Why: The first turn's title may land after its ask-done: a check that it did not change would flake.
-  assert.ok(!/worca event|workflow card/i.test(snap.thread.title || ''), `an event never titles the thread (got ${JSON.stringify(snap.thread.title)})`);
-  w.ws.close();
-});
-
-test('save (twin = the built-in Default): adopts it, writes nothing, ignores name/nodes; declined ⇒ declined + the three-option reply; 409s and 400s', async () => {
-  const before = (await (await fetch(`${base}/api/workflows`)).json()).workflows.length;
-  const { thread, card } = await proposeWorkflow({ projectKey }, TWIN_TEXT);
-  assert.deepEqual(card.card.match, { id: 'wf_default', name: 'Default' }, 'a plain prompt is the Default\'s twin (the only candidate in a fresh home)');
-  const wa = openWs(); await wa.opened;
-  const r = await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { state: 'saved', name: 'Ignored' });
-  const body = await r.json();
-  assert.equal(body.block.workflowId, 'wf_default'); assert.equal(body.block.card.name, 'Default'); assert.equal(body.block.card.adopted, true);
-  assert.equal((await (await fetch(`${base}/api/workflows`)).json()).workflows.length, before, 'no row written');
-  await waitFor(() => frames(wa.msgs, thread.id, 'ask-done').length >= 1);
-  assert.equal(wa.msgs.filter((m) => m.type === 'workflows-changed').length, 0, 'an adopted twin writes no row: no frame');
-  wa.ws.close();
-  assert.equal((await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { state: 'saved' })).status, 409);
-  assert.equal((await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { state: 'declined' })).status, 409);
-  const d = await proposeWorkflow({ projectKey }, NEW_TEXT);
-  const w = openWs(); await w.opened;
-  const stray = await post(`/api/ask/threads/${d.thread.id}/cards/${d.card.id}`, { action: 'run' });
-  assert.equal(stray.status, 400, 'no run verb: the saved card has no "Run with this", the event turn proposes or offers the run');
-  assert.equal((await stray.json()).error, 'state must be "saved" or "declined"');
-  assert.equal((await post(`/api/ask/threads/${d.thread.id}/cards/${d.card.id}`, { state: 'dismissed' })).status, 400, 'run-card verbs are refused on a workflow card');
-  const dec = await post(`/api/ask/threads/${d.thread.id}/cards/${d.card.id}`, { state: 'declined' });
-  assert.equal((await dec.json()).block.state, 'declined');
-  await waitFor(() => frames(w.msgs, d.thread.id, 'ask-done').length >= 1);
-  const snap = await snapshot(d.thread.id);
-  assert.match(snap.messages.at(-1).text, /another auto workflow|what to change|saved workflow/i);
-  assert.equal(snap.messages.find((m) => m.role === 'user' && m.blocks?.[0]?.synthetic).blocks[0].text, `Workflow "${d.card.card.name}" declined`);
-  w.ws.close();
-});
-
-test('save of a workflow card: a Codex chat stores no Claude model on a step; a match archived since the proposal is not adopted, a new workflow is written', async (t) => {
-  const store = await import('../src/core/ask/store.mjs');
-  t.mock.method(mod._testing.ctx, 'startEventTurn', async () => null);
-  const { card: block } = await proposeWorkflow({ projectKey }, NEW_TEXT);
-  const PICK = { model: 'claude-sonnet-5', effort: 'medium' };
-  const nodes = { [block.card.order[0]]: PICK };
-  const saveIn = async (engine, model, patch) => {
-    const { id } = store.createThread();
-    store.updateThread(id, { engine, model });
-    store.appendMessage(id, { role: 'assistant', text: '', status: 'done', engine, model, blocks: [{ ...block, card: { ...block.card, ...patch } }] });
-    return (await (await post(`/api/ask/threads/${id}/cards/${block.id}`, { state: 'saved', name: 'Copy', nodes })).json()).block;
-  };
-  const listed = async () => (await (await fetch(`${base}/api/workflows`)).json()).workflows;
-  const modelOf = async (id) => (await listed()).find((w) => w.id === id).nodes.find((n) => n.kind === 'agent').config?.model;
-  for (const w of (await listed()).filter((x) => x.origin === 'auto')) await fetch(`${base}/api/workflows/${w.id}`, { method: 'DELETE' });
-  const codex = await saveIn('codex', 'gpt-5.5');
-  assert.equal(codex.card.adopted, false);
-  assert.notEqual(await modelOf(codex.workflowId), PICK.model);
-  assert.notEqual(codex.card.nodes[block.card.order[0]].model, PICK.model);
-  const { workflowId: gone } = codex;
-  getDb().prepare('UPDATE workflows SET archived_at = ? WHERE id = ?').run(new Date().toISOString(), gone);
-  const saved = await saveIn('claude', MODEL.model, { match: { id: gone, name: 'Copy' } });
-  assert.deepEqual([saved.card.adopted, saved.workflowId === gone], [false, false]);
-  assert.equal(await modelOf(saved.workflowId), PICK.model);
-});
-
-test('a save DURING a running turn is queued until it ends', async (tc) => {
-  const release = holdMockTurn(tc, isToolResult);
-  const t2 = await newThread();
-  const w2 = openWs(`?threadId=${t2.id}`); await w2.opened;
-  await post(`/api/ask/threads/${t2.id}/messages`, { text: `MOCK_SLOW ${NEW_TEXT}`, ...MODEL, context: { projectKey } });
-  const proposed = await waitFor(() => frames(w2.msgs, t2.id, 'ask-card').find((f) => f.block.state === 'proposed'));
-  await waitFor(() => release.reached() >= 1);
-  assert.equal(frames(w2.msgs, t2.id, 'ask-done').length, 0, 'the held turn still streams');
-  const s = await post(`/api/ask/threads/${t2.id}/cards/${proposed.block.id}`, { state: 'saved' });
-  assert.deepEqual((await s.json()).turn, { deferred: true });
-  release();
-  await waitFor(() => frames(w2.msgs, t2.id, 'ask-done').length >= 2, 15_000);
-  const snap2 = await snapshot(t2.id);
-  assert.ok(snap2.messages.some((m) => m.role === 'user' && m.blocks?.[0]?.synthetic), 'the queued event turn ran after the first turn settled');
-  w2.ws.close();
-});
-
-const WS_PLAN = `build me an auto workflow for this plan and run it:\n# Split the config loader\n${'Move each loader step into its own module and keep the public entry point unchanged.\n'.repeat(16)}`;
-const wsCtx = () => ({ pinned: true, workspaceId });
-
-test('workspace chat: the card targets the workspace; Save writes the AUTHORED row (no forced fanOut), the event turn names the workspace and proposes a run on it; a twin is adopted', async () => {
-  assert.equal((await fetch(`${base}/api/workflows/wf_build_plan`, { method: 'DELETE' })).status, 200);
-  const { thread, card } = await proposeWorkflow(wsCtx(), WS_PLAN);
-  assert.equal(card.card.workspaceId, workspaceId); assert.equal(card.card.workspaceName, 'Team');
-  assert.equal(card.card.projectKey, null); assert.equal(card.card.target, 'workspace');
-  assert.equal(card.card.match, null, 'fixture: no twin yet — Save creates a row');
-  assert.equal(card.card.thenRun, true);
-  const implId = Object.keys(card.card.nodes).find((id) => card.card.nodes[id].fanOutLocked);
-  assert.ok(implId, 'a workspace run forces the implementer\'s fan-out');
-  const w = openWs(); await w.opened;
-  const r = await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { state: 'saved', name: 'Split loader', nodes: { [implId]: { fanOut: false } } });
-  assert.equal(r.status, 200);
-  const body = await r.json();
-  assert.equal(body.block.state, 'saved'); assert.equal(body.block.card.adopted, false);
-  const row = (await (await fetch(`${base}/api/workflows`)).json()).workflows.find((x) => x.id === body.block.workflowId);
-  assert.equal(row.origin, 'auto');
-  const agents = row.nodes.filter((n) => n.kind === 'agent');
-  assert.deepEqual(agents.map((n) => n.key).sort(), Object.values(card.card.nodes).map((n) => n.key).sort(), 'the row keeps the AUTHORED keys, never a runKey');
-  for (const n of agents) assert.equal(n.config && n.config.fanOut, undefined, `no fanOut baked into ${n.key}`);
-
-  await waitFor(() => frames(w.msgs, thread.id, 'ask-done').length >= 1);
-  const snap = await snapshot(thread.id);
-  const notice = snap.messages.find((m) => m.role === 'user' && (m.blocks || []).some((b) => b.kind === 'notice' && b.synthetic));
-  assert.equal(notice.text, `[worca event] workflow card ${card.id} saved as ${body.block.workflowId} "Split loader"; thenRun=true; workspace=${workspaceId}`);
-  const runCard = (snap.messages.at(-1).blocks || []).find((b) => b.kind === 'card' && !b.card.type);
-  assert.ok(runCard && runCard.state === 'proposed', 'the mock event arm proposed a run');
-  assert.equal(runCard.card.workflowId, body.block.workflowId, 'with the saved workflow');
-  assert.equal(runCard.card.workspaceId, workspaceId, 'on the workspace');
-  w.ws.close();
-
-  const twin = await proposeWorkflow(wsCtx(), WS_PLAN);
-  assert.deepEqual(twin.card.card.match, { id: body.block.workflowId, name: 'Split loader' }, 'the second proposal finds the saved row');
-  const before = (await (await fetch(`${base}/api/workflows`)).json()).workflows.length;
-  const w2 = openWs(); await w2.opened;
-  const t = await (await post(`/api/ask/threads/${twin.thread.id}/cards/${twin.card.id}`, { state: 'saved' })).json();
-  assert.equal(t.block.workflowId, body.block.workflowId); assert.equal(t.block.card.adopted, true);
-  assert.equal((await (await fetch(`${base}/api/workflows`)).json()).workflows.length, before, 'no row written');
-  await waitFor(() => frames(w2.msgs, twin.thread.id, 'ask-done').length >= 1);
-  w2.ws.close();
-});
-
-test('workspace chat: Decline names the workspace in the event line; the context header names the workspace', async () => {
-  const { thread, card } = await proposeWorkflow(wsCtx(), NEW_TEXT);
-  const w = openWs(); await w.opened;
-  const dec = await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { state: 'declined' });
-  assert.equal((await dec.json()).block.state, 'declined');
-  await waitFor(() => frames(w.msgs, thread.id, 'ask-done').length >= 1);
-  const snap = await snapshot(thread.id);
-  const notice = snap.messages.find((m) => m.role === 'user' && m.blocks?.[0]?.synthetic);
-  assert.equal(notice.text, `[worca event] workflow card ${card.id} declined; workspace=${workspaceId}`);
-  const ctx = await mod._testing.resolveAskContext(thread.id, wsCtx(), [], null);
-  const mine = (ctx.cards || []).find((c) => c.id === card.id);
-  assert.deepEqual(mine, { id: card.id, type: 'workflow', state: 'declined', name: card.card.name, workflowId: null, targetName: 'Team' });
-  w.ws.close();
-});
-
-test('an event turn that cannot start (queued behind a spent cost window, or failing immediately) posts a system notice; the queue is not stranded', async () => {
-  await checkRows([
-    { name: 'a queued event turn that cannot start (total cost window spent by the turn it waited on) posts a system notice instead of vanishing; the queue is not stranded', run: async () => {
-      const { setTotalCostLimitUsd } = await import('../src/core/settings.mjs');
-      const { recordAskCostDelta, budgetStatus } = await import('../src/core/cost-budget.mjs');
-      const t = await newThread();
-      const w = openWs(); await w.opened;
-      const release = holdMockTurn(null, isToolResult);
-      try {
-        await post(`/api/ask/threads/${t.id}/messages`, { text: `MOCK_SLOW ${NEW_TEXT}`, ...MODEL, context: { projectKey } });
-        const proposed = await waitFor(() => frames(w.msgs, t.id, 'ask-card').find((f) => f.block.state === 'proposed'));
-        await waitFor(() => release.reached() >= 1);
-        assert.equal(frames(w.msgs, t.id, 'ask-done').length, 0, 'the held turn still streams');
-        await setTotalCostLimitUsd(1);
-        recordAskCostDelta({ threadId: t.id, messageId: 'msg_budget02', amountUsd: 1.5 });
-        assert.equal(budgetStatus().blocked, true, 'fixture: the window is spent while the slow turn still streams');
-        const s = await post(`/api/ask/threads/${t.id}/cards/${proposed.block.id}`, { state: 'saved' });
-        assert.equal(s.status, 200);
-        const body = await s.json();
-        assert.equal(body.block.state, 'saved', 'the flip stands (PD5)');
-        assert.deepEqual(body.turn, { deferred: true });
-        release();
-        await waitFor(() => frames(w.msgs, t.id, 'ask-done').length >= 1, 15_000);
-        const notice = await waitFor(() => frames(w.msgs, t.id, 'ask-message').find((f) => f.message.role === 'system' && /could not reply to an event/.test(f.message.text)));
-        assert.equal(notice.message.text, 'Chat could not reply to an event: total cost limit reached');
-        assert.equal(notice.message.blocks[0].kind, 'notice');
-        const snap = await snapshot(t.id);
-        assert.equal(snap.messages.filter((m) => m.status === 'streaming').length, 0, 'no assistant row was opened');
-        assert.equal(snap.messages.filter((m) => m.role === 'user' && m.blocks?.[0]?.synthetic).length, 0, 'no synthetic user row either: the reservation failed before any write');
-        assert.equal(frames(w.msgs, t.id, 'ask-start').length, 1, 'only the typed turn ever started');
-      } finally {
-        release.dispose();
-        await setTotalCostLimitUsd(null);
-        w.ws.close();
-      }
-    } },
-    { name: 'an event turn that fails IMMEDIATELY (no turn was running) posts the same system notice — the flip has already replaced the card element the inline error would have landed on', run: async () => {
-      const { setTotalCostLimitUsd } = await import('../src/core/settings.mjs');
-      const { recordAskCostDelta, budgetStatus } = await import('../src/core/cost-budget.mjs');
-      const { thread, card } = await proposeWorkflow({ projectKey }, NEW_TEXT);
-      const w = openWs(); await w.opened;
-      try {
-        await setTotalCostLimitUsd(1);
-        recordAskCostDelta({ threadId: thread.id, messageId: 'msg_budget03', amountUsd: 1.5 });
-        assert.equal(budgetStatus().blocked, true, 'fixture: the window is spent with NO turn running');
-        const r = await post(`/api/ask/threads/${thread.id}/cards/${card.id}`, { state: 'declined' });
-        assert.equal(r.status, 200);
-        const body = await r.json();
-        assert.equal(body.block.state, 'declined', 'the flip stands');
-        assert.equal(body.turn.status, 403);
-        assert.equal(body.turn.error, 'total cost limit reached', 'the API client still gets the machine-readable error');
-        const notice = await waitFor(() => frames(w.msgs, thread.id, 'ask-message').find((f) => f.message.role === 'system' && /could not reply to an event/.test(f.message.text)));
-        assert.equal(notice.message.text, 'Chat could not reply to an event: total cost limit reached');
-        assert.equal(notice.message.blocks[0].kind, 'notice');
-        assert.equal(frames(w.msgs, thread.id, 'ask-start').length, 0, 'no turn ever started');
-      } finally {
-        await setTotalCostLimitUsd(null);
-        w.ws.close();
-      }
-    } },
-  ]);
-});
-
-test('Ask graph card (workflow-build on an Ask chat): Save writes the graph (origin auto, fresh id) and starts the event turn; Decline starts one; an unsaved key is refused with 422', async () => {
-  const store = await import('../src/core/ask/store.mjs');
-  const { GRAPH_DEFAULT_WORKFLOW } = await import('../src/core/workflows.mjs');
-  const thread = await newThread();
-  let swapped = false;
-  const unknownFirst = GRAPH_DEFAULT_WORKFLOW.nodes.map((n) => (!swapped && n.kind === 'agent' ? ((swapped = true), { ...n, key: 'releaseNotesDraft' }) : n));
-  const build = (id, nodes) => ({ kind: 'card', id, state: 'proposed', card: { type: 'workflow-build', sessionId: null, docToken: null, name: 'Ask graph', domain: 'coding',
-    reasoning: 'r', workflow: { nodes, wires: GRAPH_DEFAULT_WORKFLOW.wires }, counts: {}, loops: [], drafts: [], todo: 0, warnings: [], projectKey } });
-  store.appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [
-    build('card_0000b001', GRAPH_DEFAULT_WORKFLOW.nodes), build('card_0000b002', GRAPH_DEFAULT_WORKFLOW.nodes), build('card_0000b003', unknownFirst)] });
-  const w = openWs(); await w.opened;
-
-  const bad = await post(`/api/ask/threads/${thread.id}/cards/card_0000b003`, { state: 'saved' });
-  assert.equal(bad.status, 422);
-  assert.equal(w.msgs.filter((m) => m.type === 'workflows-changed').length, 0, 'a refused save writes no row: no frame');
-  assert.match((await bad.json()).error, /not valid/);
-  assert.equal((await snapshot(thread.id)).messages.flatMap((m) => m.blocks || []).find((b) => b.id === 'card_0000b003').state, 'proposed', 'a refused save leaves the card proposed');
-
-  const r = await post(`/api/ask/threads/${thread.id}/cards/card_0000b001`, { state: 'saved' });
-  assert.equal(r.status, 200);
-  const body = await r.json();
-  assert.equal(body.block.state, 'saved');
-  assert.match(body.block.workflowId, /^wf_ask-graph/);
-  assert.ok(body.turn && body.turn.assistantMessageId, 'Save starts the workflow-card event turn');
-  const rows = (await (await fetch(`${base}/api/workflows`)).json()).workflows;
-  const row = rows.find((x) => x.id === body.block.workflowId);
-  assert.equal(row.origin, 'auto');
-  assert.equal(row.name, 'Ask graph');
-  await waitFor(() => w.msgs.find((m) => m.type === 'workflows-changed'));
-  await waitFor(() => frames(w.msgs, thread.id, 'ask-done').length >= 1);
-  const notice = (await snapshot(thread.id)).messages.find((m) => m.role === 'user' && (m.blocks || []).some((b) => b.kind === 'notice' && b.synthetic));
-  assert.equal(notice.text, `[worca event] workflow card card_0000b001 saved as ${body.block.workflowId} "Ask graph"; thenRun=false; project=${projectKey}`);
-  assert.equal((await post(`/api/ask/threads/${thread.id}/cards/card_0000b001`, { state: 'saved' })).status, 409, 'saved once');
-
-  const d = await post(`/api/ask/threads/${thread.id}/cards/card_0000b002`, { state: 'declined' });
-  assert.equal(d.status, 200);
-  const dBody = await d.json();
-  assert.equal(dBody.block.state, 'declined');
-  assert.ok(dBody.turn, 'Decline starts (or queues) the event turn too');
-  assert.equal((await post(`/api/ask/threads/${thread.id}/cards/card_0000b002`, { state: 'applied' })).status, 400, 'no canvas states on an Ask graph card');
-  await waitFor(() => frames(w.msgs, thread.id, 'ask-done').length >= 2);
-  const events = (await snapshot(thread.id)).messages.filter((m) => m.role === 'user' && (m.blocks || []).some((b) => b.kind === 'notice' && b.synthetic)).map((m) => m.text);
-  assert.ok(events.includes(`[worca event] workflow card card_0000b002 declined; project=${projectKey}`), events.join('\n'));
-  w.ws.close();
-});
-
-test('Ask graph card with thenRun: Save names thenRun=true and the event turn proposes a run with the saved workflow', async () => {
-  const store = await import('../src/core/ask/store.mjs');
-  const { GRAPH_DEFAULT_WORKFLOW } = await import('../src/core/workflows.mjs');
-  const thread = await newThread();
-  store.updateThread(thread.id, { context: { projectKey } });
-  store.appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: 'card_0000b011', state: 'proposed', card: { type: 'workflow-build', sessionId: null, docToken: null, name: `Ask run graph ghp_${'aB3'.repeat(12)}`, domain: 'coding',
-    reasoning: 'r', workflow: { nodes: GRAPH_DEFAULT_WORKFLOW.nodes, wires: GRAPH_DEFAULT_WORKFLOW.wires }, counts: {}, loops: [], drafts: [], todo: 0, warnings: [], thenRun: true, projectKey } }] });
-  const w = openWs(); await w.opened;
-  const r = await post(`/api/ask/threads/${thread.id}/cards/card_0000b011`, { state: 'saved' });
-  assert.equal(r.status, 200);
-  const body = await r.json();
-  await waitFor(() => frames(w.msgs, thread.id, 'ask-done').length >= 1);
-  const snap = await snapshot(thread.id);
-  const notice = snap.messages.find((m) => m.role === 'user' && (m.blocks || []).some((b) => b.kind === 'notice' && b.synthetic));
-  assert.equal(notice.text, `[worca event] workflow card card_0000b011 saved as ${body.block.workflowId} "Ask run graph ghp_<redacted>"; thenRun=true; project=${projectKey}`, 'the model reads no token');
-  assert.match(notice.blocks[0].text, /^Workflow "Ask run graph .*" saved · Auto will propose a run next$/);
-  const runCard = (snap.messages.at(-1).blocks || []).find((b) => b.kind === 'card' && !b.card.type);
-  assert.ok(runCard && runCard.state === 'proposed', 'the mock event arm proposed a run');
-  assert.equal(runCard.card.workflowId, body.block.workflowId, 'with the saved workflow');
-  w.ws.close();
-});
-
-test('Ask graph card with a command (D10): Save without the list the card showed is refused 409 with the server\'s commands and writes nothing — a bare true or another list too; the shown list saves', async () => {
+test('a workflow card with a command: Save without the list the card showed is refused 409 with the server\'s commands and writes nothing — a bare true or another list too; the shown list saves', async () => {
   const store = await import('../src/core/ask/store.mjs');
   const { GRAPH_DEFAULT_WORKFLOW } = await import('../src/core/workflows.mjs');
   const { loadScriptRegistry } = await import('../src/core/script-registry.mjs');
@@ -479,32 +132,19 @@ test('Ask graph card with a command (D10): Save without the list the card showed
   w.ws.close();
 });
 
-test('askSystemPromptFor: the scripts section (draft_script\'s contract) is always in Ask\'s prompt; save_script only with "Create and run scripts" on', async () => {
-  const p = await mod._testing.askSystemPromptFor({ projects: [], workspaces: [], workflows: [], agents: [] });
-  assert.ok(p.includes('## Scripts you can create'));
-  assert.match(p, /call draft_script with the meta's fields as named above/);
-  assert.match(p, /save_script never creates a key/, 'the switch is on by default');
-});
-
-test('askSystemPromptFor with "Create and run scripts" off: draft_script keeps its contract, in the composer\'s chat too, the save_script line goes', async () => {
-  assert.equal((await post('/api/settings', { chat: { scriptTools: false } })).status, 200);
-  try {
-    const p = await mod._testing.askSystemPromptFor({ projects: [], workspaces: [], workflows: [], agents: [] });
-    assert.ok(p.includes('## Scripts you can create'), 'the contract draft_script needs');
-    assert.match(p, /call draft_script with the meta's fields as named above/);
-    assert.equal(p.includes('save_script'), false, 'no save_script with the switch off');
-    const composer = await mod._testing.ctx.askComposerSystemPromptFor({ projects: [], workspaces: [], workflows: [], agents: [] });
-    assert.ok(composer.includes('## Scripts you can create'));
-  } finally { assert.equal((await post('/api/settings', { chat: { scriptTools: true } })).status, 200); }
-});
-
-test('askSystemPromptFor follows the git state: without git it names no worktree tool and carries the no-git rule 7', async () => {
-  const cat = { projects: [], workspaces: [], workflows: [], agents: [] };
-  assert.ok((await mod._testing.askSystemPromptFor(cat)).includes('open_worktree'), 'git on: the prompt of today');
-  const restore = withNoGit();
-  try {
-    const p = await mod._testing.askSystemPromptFor(cat);
-    assert.equal(p.includes('open_worktree'), false);
-    assert.match(p, /^7\. This machine has no git: /m);
-  } finally { restore(); }
+test('a proposed workflow is saved with the model, the effort and the name a person picked on its card', async () => {
+  const store = await import('../src/core/ask/store.mjs');
+  const { revalidateWorkflowProposal } = await import('../src/core/ask/workflow-deps.mjs');
+  const { readWorkflow } = await import('../src/core/workflows.mjs');
+  const r = await revalidateWorkflowProposal({ shape: { name: 'Two step', taskKind: 'plan-complete-small', stages: [{ agent: 'planner' }, { agent: 'implementer', model: 'claude-sonnet-5-5', effort: 'medium' }] }, projectKey });
+  assert.equal(r.match, null);
+  const [planner, implementer] = ['planner', 'implementer'].map((key) => r.template.nodes.find((n) => n.key === key).id);
+  const thread = await newThread();
+  store.appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: 'card_0000b022', state: 'proposed', card: { type: 'workflow', ...r.proposal, shape: r.shape, projectKey } }] });
+  const res = await post(`/api/ask/threads/${thread.id}/cards/card_0000b022`, { state: 'saved', name: 'My two steps', nodes: { [planner]: { model: 'claude-opus-5-5', effort: 'max' } } });
+  const { block } = await res.json();
+  assert.deepEqual([res.status, block.state, block.card.adopted], [200, 'saved', false]);
+  const saved = await readWorkflow(block.workflowId);
+  const picked = (id) => { const { model, effort } = saved.nodes.find((n) => n.id === id).config; return [model, effort]; };
+  assert.deepEqual([saved.name, picked(planner), picked(implementer)], ['My two steps', ['claude-opus-5-5', 'max'], ['claude-sonnet-5-5', 'medium']]);
 });

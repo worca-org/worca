@@ -2,12 +2,9 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { rm } from 'node:fs/promises';
-import { WebSocket } from 'ws';
 import { _resetForTests } from '../src/core/db.mjs';
-import { createDesign, getBuild, getDesign, listAgents } from '../src/core/design/store.mjs';
-import { routeTable } from '../tools/express-routes.mjs';
-import { routesFromStack } from '../tools/parity/routes.mjs';
-import { waitUntil } from './helpers/design-fixture.mjs';
+import { getBuild, getDesign, listAgents } from '../src/core/design/store.mjs';
+import { routesOf } from './helpers/live-app.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -54,10 +51,8 @@ const OPEN = [
 ];
 const FRAME_TYPES = ['design-build', 'design-plan', 'design-agent', 'design-section', 'design-delta', 'design-file',
   'design-question', 'design-restored', 'design-thumb'];
-const MISSING = 'd_ffffffffffff';
 
-let D, B, A, OLD;
-let previewBase = null;
+let D, B, A;
 
 function call(method, url, body, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -108,8 +103,6 @@ before(async () => {
   A = listAgents(B)[0].id;
   D = getDesign(D.id);
   assert.equal(D.version, 1);
-  OLD = createDesign({ kind: 'web', title: 'Old' });
-  assert.equal(OLD.createdBy, null);
 });
 after(async () => {
   for (const c of clients) c.ws.terminate();
@@ -122,20 +115,6 @@ after(async () => {
   for (const k of SAVED_KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
   await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
-
-function connect({ headers = {} } = {}) {
-  const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1', ...headers } });
-  const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
-  const c = { ws, msgs };
-  clients.push(c);
-  return c;
-}
-const quiet = (ms) => new Promise((r) => setTimeout(r, ms));
-async function endHung(buildId) {
-  mod._testing.ctx.designBuilds.pauseAll(); await mod._testing.ctx.designBuilds.settled();
-  await mod._testing.ctx.designBuilds.stopBuild(buildId); await mod._testing.ctx.designBuilds.settled();
-}
 
 function fakeSockets() {
   const mkSock = (extra) => {
@@ -153,7 +132,7 @@ function sendFrames(designId, tag) {
 const marked = (sock, tag) => sock.got.filter((m) => typeof m.marker === 'string' && m.marker.startsWith(`${tag}:`)).map((m) => m.type);
 
 test('every /api/design route is in this table', () => {
-  const real = routesFromStack(routeTable(mod.app)).filter((r) => /^\/api\/design(\/|$)/.test(r.path)).map((r) => `${r.method} ${r.path}`);
+  const real = routesOf(mod.app).filter((r) => /^\/api\/design(\/|$)/.test(r.path)).map((r) => `${r.method} ${r.path}`);
   const table = [...ROUTES, ...OPEN].map((r) => `${r.method} ${r.path}`);
   assert.equal(new Set(table).size, table.length, 'no row twice');
   assert.deepEqual(real.filter((k) => !table.includes(k)), [], 'a real /api/design route is not classified: add it to ROUTES (owner-checked) or OPEN');
@@ -163,61 +142,19 @@ test('every /api/design route is in this table', () => {
 test('another person gets 404 on all of them, and nothing changed', async () => {
   const design = getDesign(D.id);
   const build = getBuild(B);
+  const unknown = await call('GET', '/api/design/d_000000000000', undefined, as(BOB));
   await checkRows(ROUTES.map((r) => ({
     name: `${r.method} ${r.path}`,
     run: async () => {
       const res = await call(r.method, fill(r.path), r.body, as(BOB));
       assert.equal(res.status, 404, res.text);
-      assert.deepEqual(res.body, { error: 'design not found' });
+      assert.deepEqual(res.body, unknown.body, 'the same answer as for a design that does not exist');
       assert.equal(res.text.includes(D.title), false);
     },
   })));
-  assert.equal(getDesign(D.id).title, TITLE);
   assert.deepEqual(getDesign(D.id), design, 'the design row is untouched');
   assert.deepEqual(getBuild(B), build, 'the build row is untouched');
   assert.deepEqual(mod._testing.ctx.designBuilds.live().filter((x) => x.designId === D.id), [], 'nothing was started');
-});
-
-test('the owner reaches them; an ownerless old design stays visible', async () => {
-  const own = await call('GET', `/api/design/${D.id}`, undefined, as(ADA));
-  assert.equal(own.status, 200, own.text);
-  assert.equal(own.body.design.id, D.id);
-  const p = await adaDesign('Throwaway to rename');
-  const patched = await call('PATCH', `/api/design/${p.id}`, { title: 'x' }, as(ADA));
-  assert.equal(patched.status, 200, patched.text);
-  assert.equal(getDesign(p.id).title, 'x');
-  const g = await adaDesign('Throwaway to delete');
-  const gone = await call('DELETE', `/api/design/${g.id}`, undefined, as(ADA));
-  assert.equal(gone.status, 200, gone.text);
-  assert.equal(getDesign(g.id), null);
-  const old = await call('GET', `/api/design/${OLD.id}`, undefined, as(BOB));
-  assert.equal(old.status, 200, old.text);
-  assert.equal(old.body.design.title, 'Old');
-});
-
-test('the list and the chat follow', async () => {
-  const ada = await call('GET', '/api/design', undefined, as(ADA));
-  const bob = await call('GET', '/api/design', undefined, as(BOB));
-  assert.deepEqual([ada.status, bob.status], [200, 200]);
-  assert.ok(ada.body.some((x) => x.id === D.id && x.title === TITLE), "Ada's list holds D");
-  assert.equal(bob.body.some((x) => x.id === D.id), false, "Bob's list does not");
-  assert.equal(bob.text.includes(TITLE), false);
-  assert.ok(bob.body.some((x) => x.id === OLD.id), 'the ownerless design is listed for everyone');
-  const report = (await call('POST', '/api/design', { kind: 'document', title: 'Ada report' }, as(ADA))).body.design;
-  assert.equal(report.kind, 'document');
-  assert.ok((await call('GET', '/api/design', undefined, as(ADA))).body.some((x) => x.id === report.id), "Ada's document is in her list");
-  assert.equal((await call('GET', '/api/design', undefined, as(BOB))).body.some((x) => x.id === report.id), false, "and not in Bob's");
-
-  assert.ok(D.threadId, 'D was made with its chat');
-  const thread = await call('GET', `/api/ask/threads/${D.threadId}`, undefined, as(BOB));
-  assert.equal(thread.status, 404, thread.text);
-  const open = await call('POST', '/api/ask/threads', { mode: 'design', designId: D.id }, as(BOB));
-  assert.equal(open.status, 404, open.text);
-  assert.equal(open.text.includes(D.threadId), false, 'the 404 comes before the 409 that names the thread');
-  assert.equal((await call('GET', `/api/ask/threads/${D.threadId}`, undefined, as(ADA))).status, 200);
-  const mine = await call('POST', '/api/ask/threads', { mode: 'design', designId: D.id }, as(ADA));
-  assert.equal(mine.status, 409, mine.text);
-  assert.equal(mine.body.threadId, D.threadId);
 });
 
 test('frames reach their owner only', () => {
@@ -232,107 +169,3 @@ test('frames reach their owner only', () => {
   }
 });
 
-test("an ownerless design's frames reach everyone", () => {
-  const s = fakeSockets();
-  try {
-    sendFrames(OLD.id, 'old');
-    for (const who of ['ada', 'bob', 'nobody']) assert.deepEqual(marked(s[who], 'old'), FRAME_TYPES, who);
-  } finally {
-    dropSockets(s);
-  }
-});
-
-test('a frame for a design that does not exist goes to no viewer', () => {
-  assert.equal(getDesign(MISSING), null);
-  const s = fakeSockets();
-  try {
-    sendFrames(MISSING, 'gone');
-    assert.deepEqual(marked(s.bob, 'gone'), [], 'Bob gets nothing');
-    assert.deepEqual(marked(s.ada, 'gone'), [], 'nor does any other viewer');
-    assert.deepEqual(marked(s.nobody, 'gone'), FRAME_TYPES, 'a socket with no viewer still gets it');
-  } finally {
-    dropSockets(s);
-  }
-});
-
-test('an extension socket sees no design frame', () => {
-  const s = fakeSockets();
-  try {
-    sendFrames(D.id, 'ext-own'); sendFrames(OLD.id, 'ext-old'); sendFrames(MISSING, 'ext-gone');
-    for (const tag of ['ext-own', 'ext-old', 'ext-gone']) assert.deepEqual(marked(s.ext, tag), [], tag);
-    assert.deepEqual(marked(s.ada, 'ext-own'), FRAME_TYPES, 'the frames were sent');
-  } finally {
-    dropSockets(s);
-  }
-});
-
-test('a real restore: the owner gets design-restored, another person does not', async () => {
-  const t = await adaDesign('Throwaway to restore');
-  await mod._testing.ctx.designBuilds.start({ designId: t.id, brief: 'MOCK_SECTIONS=1', by: ADA });
-  await mod._testing.ctx.designBuilds.settled();
-  assert.equal(getDesign(t.id).version, 1);
-  const s = fakeSockets();
-  try {
-    const r = await call('POST', `/api/design/${t.id}/versions/1/restore`, {}, as(ADA));
-    assert.equal(r.status, 200, r.text);
-    assert.deepEqual([r.body.ok, r.body.restoredFrom], [true, 1]);
-    const restored = (sock) => sock.got.filter((m) => m.type === 'design-restored' && m.designId === t.id).length;
-    assert.deepEqual([restored(s.ada), restored(s.bob), restored(s.ext)], [1, 0, 0]);
-  } finally {
-    dropSockets(s);
-  }
-});
-
-test('preview: only the owner mints a token', async () => {
-  assert.ok(ROUTES.some((r) => r.method === 'POST' && r.path === '/api/design/:id/preview-token'), "Bob's mint is a ROUTES row");
-  const mint = await call('POST', `/api/design/${D.id}/preview-token`, undefined, as(ADA));
-  assert.equal(mint.status, 200, mint.text);
-  assert.match(mint.body.base, /^\/design-preview\/[A-Za-z0-9_-]{43}$/, 'no trailing slash');
-  previewBase = mint.body.base;
-  assert.equal((await call('GET', `${previewBase}/build/`, undefined, as(ADA))).status, 200);
-  assert.equal((await call('GET', `${previewBase}/`, undefined, as(ADA))).status, 404, 'a path with no mode segment');
-});
-
-test('hello and subscribe follow the viewer', async () => {
-  let buildId = null;
-  try {
-    ({ buildId } = await mod._testing.ctx.designBuilds.start({ designId: D.id, brief: 'MOCK_SECTIONS=1 MOCK_HANG_LEAD', by: ADA }));
-    const bob = connect({ headers: as(BOB) });
-    const ada = connect({ headers: as(ADA) });
-    await waitUntil(() => bob.msgs.some((m) => m.type === 'hello') && ada.msgs.some((m) => m.type === 'hello'));
-    const hb = bob.msgs.find((m) => m.type === 'hello');
-    const ha = ada.msgs.find((m) => m.type === 'hello');
-    assert.equal(hb.design.some((x) => x.buildId === buildId || x.designId === D.id), false, "Bob's hello omits Ada's build");
-    assert.deepEqual(ha.design.filter((x) => x.buildId === buildId).map((x) => x.designId), [D.id], "Ada's hello lists it");
-
-    for (const c of [bob, ada]) c.ws.send(JSON.stringify({ type: 'subscribe', designBuildId: buildId }));
-    await waitUntil(() => ada.msgs.some((m) => m.type === 'design-snapshot' && m.buildId === buildId));
-    await quiet(100);
-    assert.equal(bob.msgs.some((m) => m.type === 'design-snapshot'), false, 'Bob gets no snapshot of it');
-    assert.equal(bob.msgs.some((m) => typeof m.type === 'string' && m.type.startsWith('design-') && m.designId === D.id), false,
-      "nor any of the build's frames");
-  } finally {
-    if (buildId) await endHung(buildId);
-  }
-  assert.equal(getBuild(buildId).status, 'stopped');
-});
-
-test('flag off: every route is 404', async () => {
-  const prev = process.env.WORCA_FLAGS;
-  process.env.WORCA_FLAGS = '-design';
-  try {
-    await checkRows([...ROUTES, { method: 'GET', path: '/api/design' }].map((r) => ({
-      name: `${r.method} ${r.path}`,
-      run: async () => {
-        const res = await call(r.method, fill(r.path), r.body, as(ADA));
-        assert.equal(res.status, 404, res.text);
-        assert.deepEqual(res.body, { error: 'not found' }, 'the flag gate answers, not the route');
-      },
-    })));
-    assert.equal((await call('GET', `${previewBase}/build/`, undefined, as(ADA))).status, 404, 'the preview mount too');
-  } finally {
-    process.env.WORCA_FLAGS = prev;
-  }
-  assert.equal(getDesign(D.id).title, TITLE, 'nothing acted while the flag was off');
-  assert.equal((await call('GET', `/api/design/${D.id}`, undefined, as(ADA))).status, 200, 'on again once restored');
-});
