@@ -176,5 +176,7 @@
   { "file": "ui/public/runs-list.mjs", "from": 1216, "to": 1218, "commit": "9f97decf9",
     "why": "dev's change: a sequence card marks the run it stopped at because nothing changed" },
   { "file": "src/core/orchestrator.mjs", "from": 2311, "to": 2312, "commit": "785f4d8b4",
-    "why": "promo video: each step's context carries the workflow's steps, for the Prerequisites agent's {workflowSteps} hint" }
+    "why": "promo video: each step's context carries the workflow's steps, for the Prerequisites agent's {workflowSteps} hint" },
+  { "file": "src/core/db.mjs", "from": 2119, "to": 2120, "commit": "5e67b4764",
+    "why": "PR review plugin: the v121 step that clears workflow ids stored on review rules" }
 ]
