@@ -37,7 +37,8 @@ const DOC = {
   },
   workspaceRuns: {},
   catalogs: {
-    guardrailSets: [{ id: 'gateway-normal', name: 'Gateway normal', protectedPaths: ['.env*'], deny: ['Bash(git push)'] }],
+    guardrailSets: [{ id: 'gateway-normal', name: 'Gateway normal', protectedPaths: ['.env*'], deny: ['Bash(git push)'] },
+      { id: 'gateway-confined', name: 'Gateway confined', confineReads: true }],
     models: [
       { id: 'acme-proxy-opus', label: 'Opus via Acme gateway', efforts: ['medium', 'high'], env: { ANTHROPIC_BASE_URL: 'https://llm.acme.internal', ANTHROPIC_AUTH_TOKEN: '${ACME_LLM_TOKEN}' } },
       { id: 'gpt-5.5', label: 'GPT-5.5 via Acme gateway', efforts: ['medium'], env: { ANTHROPIC_BASE_URL: 'https://llm.acme.internal' } },
@@ -108,7 +109,9 @@ test('guardrail catalog: gp:<id> reads as a virtual, sanitised set with a policy
   assert.equal(s.name, 'Gateway normal'); assert.equal(s.origin, 'policy:acme/gateway');
   assert.deepEqual(s.settings.protectedPaths, ['.env*']);
   assert.equal(await readGuardrailSet('gp:nope'), null, 'a vanished set reads as missing (the fail-open path)');
-  assert.deepEqual(listPolicyGuardrailSets().map((x) => x.id), ['gp:gateway-normal']);
+  assert.deepEqual(listPolicyGuardrailSets().map((x) => x.id), ['gp:gateway-normal', 'gp:gateway-confined']);
+  assert.equal((await readGuardrailSet('gp:gateway-confined')).settings.confineReads, true, 'a team set keeps the read scope');
+  assert.equal(s.settings.confineReads === true, false);
 });
 
 test('Chat limits: team defaults for a pinned governed project, never over a stored value', async () => {

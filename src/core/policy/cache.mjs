@@ -93,6 +93,7 @@ export function policyGuardrailSets() {
       out.push({
         id, name: s.name, origin: `policy:${h.slug}`,
         settings: { honorProjectSettings: s.honorProjectSettings !== false, envScrub: s.envScrub === true,
+          ...(s.confineReads === true ? { confineReads: true } : {}),
           envAllowlist: [...s.envAllowlist], protectedPaths: [...s.protectedPaths], deny: [...s.deny] },
         createdAt: '1970-01-01T00:00:00.000Z', updatedAt: '1970-01-01T00:00:00.000Z',
       });
