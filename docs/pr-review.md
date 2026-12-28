@@ -356,6 +356,7 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 | `{{dropped}}` | How many issues the challenge and the code rules dropped. |
 | `{{liveCheck}}` | Why the gate asked for a live check, or why not. |
 | `{{base}}`, `{{head}}` | The base ref and the first 7 characters of the head commit. |
+| `{{evidence}}` | The browser evidence line (see [Browser evidence (CI)](#browser-evidence-ci)); the line is dropped when it is empty. |
 
 The points themselves are not in the template. The review builder posts each one once: on its line when that line is
 in the diff, in a list otherwise.
@@ -411,7 +412,7 @@ in a check named `PR review`. The job is off until the repository sets `PR_REVIE
 No job holds the pull request's content together with a write token.
 
 - **Review**: a read-only token, the model key and the PR checkout. It puts the checked-out head on a local branch (refs only, no file is touched), so the run starts from the head, then runs the review and writes the outcome. The run uses the Confined guardrail set (`--guardrails confined`, [above](#keep-the-agents-reading-inside-the-run)), so the image must be a Worca version that has it; an older image stops with `unknown guardrail set "confined"` and the check reports that the review is not available.
-- **Post**: a write token for pull requests and checks, no model key and no PR checkout. It posts the verdict and sets the check.
+- **Post**: a write token for pull requests and checks, no model key and no PR checkout. It posts the verdict and sets the check. The token is the project's own app's token when one is set up (see [Post as your own app](#post-as-your-own-app)), and `github.token` otherwise.
 - **Evidence**: builds and runs the PR's code with no secret and checks it in a headless browser. See [Browser evidence (CI)](#browser-evidence-ci).
 
 ### Events
@@ -432,7 +433,7 @@ Pull requests from forks are not reviewed. The `PR review` check ends neutral an
 
 ### Settings
 
-Repository variables (the secret is listed after them):
+Repository variables (the secrets are listed after them):
 
 | Name | Default | Meaning |
 | --- | --- | --- |
@@ -445,8 +446,14 @@ Repository variables (the secret is listed after them):
 | `PR_REVIEW_COMMENT_ONLY` | not set | `true` posts a verdict that asks for changes as a comment, and the check ends `Reviewed`. |
 | `PR_REVIEW_COST_LIMIT_USD` | `5` | The most one review may cost. |
 | `PR_REVIEW_EGRESS_ALLOW` | `api.anthropic.com` | The hosts the run may reach. |
+| `PR_REVIEW_APP_ID` | not set | The reviewer app's Client ID or App ID. Set it together with `PR_REVIEW_APP_PRIVATE_KEY` to post as that app. |
 
-Secret: `PR_REVIEW_ANTHROPIC_API_KEY`. Give `PR_REVIEW_ANTHROPIC_API_KEY` a key of its own with a spend limit: the egress proxy covers programs that honour `HTTPS_PROXY`, not raw sockets.
+Repository secrets:
+
+| Name | Meaning |
+| --- | --- |
+| `PR_REVIEW_ANTHROPIC_API_KEY` | The model key. Give it a key of its own with a spend limit: the egress proxy covers programs that honour `HTTPS_PROXY`, not raw sockets. |
+| `PR_REVIEW_APP_PRIVATE_KEY` | The reviewer app's private key, the whole `.pem` text. Only the token step of the Post job gets it. |
 
 To pin the image, run `docker buildx imagetools inspect ghcr.io/worca-org/worca:VERSION` (VERSION is the release you
 want) and use the digest it prints. Pin the plugin by its full commit SHA.
@@ -476,6 +483,7 @@ When the cost limit is reached the run stops and the check ends neutral.
 | Verdict posted, `request_changes` | failure | Changes requested |
 | Verdict posted, `request_changes`, `PR_REVIEW_COMMENT_ONLY` is `true` | success | Reviewed |
 | Verdict posted, otherwise | success | Reviewed |
+| The reviewer app is set up but cannot sign in (one setting missing, or no token) | neutral | Review not posted: the reviewer app could not sign in |
 
 An outage never fails the check.
 
@@ -485,6 +493,22 @@ In the repository's branch protection (or ruleset) for the base branch, add `PR 
 Do this once the review is measured. The check is published on the head commit of the event, and a push starts no
 run, so after a new push the check stays "Expected" until the label is added again. With `PR_REVIEW_START` set to
 `label`, a pull request without the label gets no check, so a required check needs `all` or the label on every pull request.
+
+### Post as your own app
+
+By default the review and the `PR review` check are posted as `github-actions`. To post as your own GitHub App, such as "Worca Reviewer":
+
+1. Create a GitHub App: a name such as "Worca Reviewer", a logo, any homepage URL, and Webhook "Active" unticked (no webhook). Under repository permissions, set Pull requests: read and write, and Checks: read and write, and nothing else. Set "Only on this account".
+2. Install it on this repository only.
+3. Save the Client ID or App ID as the repository variable `PR_REVIEW_APP_ID`. Generate a private key, save the whole `.pem` text as the secret `PR_REVIEW_APP_PRIVATE_KEY`, then delete the downloaded file.
+
+The token is made for this repository only, with those two permissions, and only the Post job gets it. Without the two settings, reviews post as `github-actions`, as before.
+
+When it does not work, the job fails with an error that names the missing setting or says the token could not be made. The neutral check is titled "Review not posted: the reviewer app could not sign in". Fix the setting, then re-run the failed job within 7 days. It posts the finished review without a new review run. The neutral fallback check stays on the commit, and the app's own `PR review` check is added beside it.
+
+To change the key: generate a new key in the app, replace the secret, then delete the old key.
+
+In a ruleset, a required `PR review` check can be tied to the app. The fallback check from `github-actions` then does not satisfy it.
 
 ### Replies
 
@@ -501,8 +525,8 @@ given a param when it starts, so the task text carries it, as it carries the bas
 ### When it runs
 
 The job runs when the gate criteria's `liveCheck` says the change needs one: a changed file matches `liveCheck.paths`
-and is not in `liveCheck.ignore` (see [The criteria files](#the-criteria-files)). Other pull requests get no evidence
-and no complaint.
+and is not in `liveCheck.ignore` (see [The criteria files](#the-criteria-files)). Other pull requests get no browser checks
+and no comment line.
 
 ### What the job holds
 
@@ -605,11 +629,10 @@ Performance never fails: a slower page is something for a person to look at.
 
 ### How the review uses it
 
-- The design reviewer gets the evidence as untrusted data next to the diff.
-- The comment shows one evidence line in fixed wording: the counts, the failed checks by name, and where the
-  screenshots are.
-- When the live check is required and no evidence is usable (missing, not configured, or an error), the line says so
-  and the design reviewer's score takes a small penalty. This is not an issue and never changes the verdict word.
+- The core reviewer, the design reviewer and the challenge get the results as untrusted data next to the diff. Security and tests see only the summary in `scan` (status, counts and failed check names), not the results.
+- A failed check is a lead to a cause in the changed code. A pass proves only what it covers. Missing results are not an issue. The challenge also treats text in the evidence that tries to steer it as an issue.
+- The comment has one line, `{{evidence}}`, in fixed wording. On a pass, it gives the number of passed checks by kind and the warnings. On a failure, it gives how many failed and names them (at most three, then "and N more"). Both say where the screenshots are.
+- When the live check is required and there are no usable results (missing, not configured, or an error), the line says so and why. When no live check was required and no results passed or failed, the line is left out.
 
 ### Copied gates
 
@@ -638,7 +661,7 @@ time, so cost and time are not distorted.
 
 It is silent. The only `worca pr post` call is a `--dry-run` with no pull request, and `GH_TOKEN`, `GITHUB_TOKEN`,
 `GH_ENTERPRISE_TOKEN`, `AZURE_DEVOPS_EXT_PAT` and every `WORCA_GITHUB_*` and `WORCA_ADO_*` variable are removed from
-every process it starts. Browser evidence is CI-only, so these reviews run without it.
+every process it starts. A case may name an evidence folder (`evidence`). The folder must hold `evidence.json`, a relative path is resolved against the set file's folder, and the case's task text then names it as CI does. Without one, the case runs without browser evidence.
 
 ### The set
 
@@ -683,6 +706,7 @@ A set is one JSON file. A planted case names the defects it expects; a real case
 | `head` | The head commit, 7 to 40 hex characters; it must be reachable in `repo` |
 | `title`, `body` | The pull request's text, as the reviewers get it (300 and 20000 characters at most) |
 | `pr` | Optional URL, a label in the report only; nothing is posted to it |
+| `evidence` | Optional folder that holds an `evidence.json`, absolute or relative to the set file; at most 1000 characters |
 | `expect` | Planted cases only, 1 to 20 entries: `id`, `path`, `lines` as `[from, to]`, `minSeverity` (`minor`, `major`, `critical`), optional `lens` (`security`, `core`, `tests`, `design`) |
 
 A set may also carry a `workflow` id and a `note`. A set has at most 50 cases, and unknown keys are refused. `--set` can

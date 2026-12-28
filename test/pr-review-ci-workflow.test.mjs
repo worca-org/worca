@@ -111,7 +111,7 @@ test('workflow: the model key reaches only the Review job\'s review step, and th
   assert.equal(withKey[0].s, reviewStep());
   for (const s of review.steps) assert.doesNotMatch(JSON.stringify(s), /github\.token|GITHUB_TOKEN/);
   assert.doesNotMatch(JSON.stringify(review.env || {}), /github\.token|secrets\./);
-  for (const s of post.steps) assert.doesNotMatch(JSON.stringify(s), /secrets\./);
+  assertPostSecretsAreTheApp();
 });
 
 test('workflow: Post never checks out the PR', () => {
@@ -174,6 +174,19 @@ test('workflow: a broken Post publishes a neutral check', () => {
   assert.match(run(s), /conclusion=neutral/);
   assert.match(run(s), /name='PR review'/);
 });
+
+const KEY = 'PR_REVIEW_APP_PRIVATE_KEY';
+const appCheck = () => post.steps.find((s) => s.id === 'app');
+const appToken = () => post.steps.find((s) => s.id === 'app-token');
+const postStep = () => stepNamed(post, /^Post the check run/);
+
+function assertPostSecretsAreTheApp() {
+  const refs = post.steps.flatMap((s) => (JSON.stringify(s).match(/secrets\.[A-Z_]+/g) || []).map((m) => [s, m]));
+  assert.deepEqual(refs.map(([, m]) => m), [`secrets.${KEY}`, `secrets.${KEY}`]);
+  assert.equal(appCheck().env.PR_REVIEW_APP_KEY_SET, `\${{ secrets.${KEY} != '' }}`);
+  assert.equal(appToken().with['private-key'], `\${{ secrets.${KEY} }}`);
+  assert.doesNotMatch(JSON.stringify(post), /PR_REVIEW_ANTHROPIC_API_KEY/);
+}
 
 const checkouts = (job) => job.steps.filter((s) => /actions\/checkout/.test(s.uses || ''));
 
@@ -242,7 +255,7 @@ test('workflow: review downloads the evidence and names its folder in the task t
 });
 
 test('workflow: Post still has no checkout and no secret', () => {
-  for (const s of post.steps) assert.doesNotMatch(JSON.stringify(s), /secrets\./);
+  assertPostSecretsAreTheApp();
   for (const s of checkouts(post)) assert.doesNotMatch(s.with.ref || '', /head\.sha/);
   assert.equal(post.needs, 'review');
 });
@@ -272,4 +285,55 @@ test('workflow: the plugin is installed from PR_REVIEW_PLUGIN_REPO, checked, thr
   assert.match(install, /-e PR_REVIEW_PLUGIN_REPO/);
   assert.match(install, /worca plugin install pr-review --repo "https:\/\/github\.com\/\$PR_REVIEW_PLUGIN_REPO" --ref "\$PR_REVIEW_PLUGIN_REF" --yes/);
   assert.doesNotMatch(install, /vars\./);
+});
+
+test('workflow: only the Post job names the app settings', () => {
+  const text = JSON.stringify([evidence, review, wf.env, wf.concurrency, wf.on]);
+  assert.doesNotMatch(text, /PR_REVIEW_APP_ID|PR_REVIEW_APP_PRIVATE_KEY/);
+  assert.doesNotMatch(JSON.stringify(post.env), /PR_REVIEW_APP_ID|PR_REVIEW_APP_PRIVATE_KEY/);
+});
+
+test('workflow: the app token action is pinned to the timings commit, for this repository and two permissions', () => {
+  const timings = YAML.parse(readFileSync('.github/workflows/refresh-test-timings.yml', 'utf8'));
+  const pinned = Object.values(timings.jobs).flatMap((j) => j.steps).find((s) => /create-github-app-token/.test(s.uses || '')).uses;
+  const t = appToken();
+  assert.equal(t.uses, pinned);
+  assert.match(t.uses, /@[0-9a-f]{40}$/);
+  assert.deepEqual(Object.keys(t.with).sort(), ['client-id', 'permission-checks', 'permission-pull-requests', 'private-key']);
+  const perms = Object.fromEntries(Object.entries(t.with).filter(([k]) => k.startsWith('permission-')));
+  assert.deepEqual(perms, { 'permission-pull-requests': 'write', 'permission-checks': 'write' });
+  assert.equal(t.with['client-id'], '${{ vars.PR_REVIEW_APP_ID }}');
+  assert.equal(t.id, 'app-token');
+  assert.equal(t.if, "steps.app.outputs.mode == 'app'");
+  assert.ok(!('continue-on-error' in t));
+});
+
+test('workflow: the app key is in no run text but a message, and no other step\'s env', () => {
+  for (const job of [evidence, review, post]) {
+    for (const s of job.steps) {
+      for (const line of run(s).split('\n').filter((l) => l.includes(KEY))) assert.match(line, /::error::|summary=/, s.name);
+      for (const v of Object.values(s.env || {})) {
+        if (new RegExp(KEY).test(String(v))) assert.match(String(v), /^\$\{\{ secrets\.PR_REVIEW_APP_PRIVATE_KEY != '' \}\}$/);
+      }
+    }
+    for (const v of Object.values(job.env || {})) assert.doesNotMatch(String(v), new RegExp(KEY));
+  }
+  assert.ok(!('env' in appToken()) && !('run' in appToken()));
+});
+
+test('workflow: the app steps sit between the result download and the post, and the post runs only on success', () => {
+  const i = (s) => post.steps.indexOf(s);
+  assert.ok(i(appCheck()) < i(appToken()) && i(appToken()) < i(postStep()));
+  assert.ok(i(stepNamed(post, /^Download the result/)) < i(appToken()));
+  assert.ok(!('if' in appCheck()) && !('if' in postStep()));
+});
+
+test('workflow: a re-run of Post re-reads its settings and finds the result', () => {
+  assert.equal(post.needs, 'review');
+  const dl = stepNamed(post, /^Download the result/);
+  const up = review.steps.find((s) => /actions\/upload-artifact/.test(s.uses || '') && s.with.name === 'pr-review-result');
+  assert.equal(dl.with.name, up.with.name);
+  assert.ok(!('run-id' in dl.with));
+  assert.equal(up.with['retention-days'], 7);
+  for (const s of post.steps) assert.doesNotMatch(JSON.stringify(s), /needs\./);
 });

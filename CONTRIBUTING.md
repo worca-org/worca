@@ -241,7 +241,7 @@ Every other workflow is listed with the reason it does not gate.
 | `release-npm-app.yml` | no | — | Runs on `worca-app-v*` tags only, after merge. |
 | `label-by-author.yml` | no | — | `pull_request_target` labelling: judges who opened the PR, not the change. |
 | `worca-metrics-pr-events.yml` | no | — | `pull_request_target` metrics recorder: writes the `worca-metrics` branch, never checks code. |
-| `pr-review.yml` | no | — | Worca's own PR review, off until the repository sets `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF`; then the label starts a review. Its `PR review` check may be made required once the review is measured. |
+| `pr-review.yml` | no | — | Worca's own PR review, off until the repository sets `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF`; then the label starts a review. Its `PR review` check may be made required once the review is measured. With the variable `PR_REVIEW_APP_ID` and the secret `PR_REVIEW_APP_PRIVATE_KEY` it posts as the repository's own app, and the required check can be tied to that app. |
 | `pr-context.yml` | yes | `Linked issue` | The ticket rule: fails a PR whose description names no issue; the `no-issue` label is the bypass. Judges the description, not the change. |
 | `quarantine.yml` | no | — | Non-blocking: runs the quarantined tests on `dev` pushes, nightly and by hand, and reports each pass rate; never runs on a pull request. |
 | `refresh-test-timings.yml` | no | — | Weekly schedule and manual runs only: opens or updates the timings refresh PR, which then gets the three required checks like any PR. |

@@ -141,3 +141,33 @@ test('docs: CI start, comments-only and the plugin repository are documented', (
   const ends = page.slice(page.indexOf('### How the run ends'), page.indexOf('### Making the check required'));
   assert.ok(ends.split('\n').some((l) => l.startsWith('|') && l.includes('PR_REVIEW_COMMENT_ONLY')));
 });
+
+const between = (page, from, to) => page.slice(page.indexOf(from), page.indexOf(to, page.indexOf(from)));
+
+test("docs: posting as the project's own app is documented", () => {
+  const page = read('docs/pr-review.md');
+  const guide = between(page, '### Post as your own app', '### Replies');
+  for (const needle of ['Webhook', 'Pull requests', 'Checks', 'read and write', 'Only on this account', 'PR_REVIEW_APP_ID', 'PR_REVIEW_APP_PRIVATE_KEY', 'Client ID', 'Review not posted: the reviewer app could not sign in', 're-run', 'required', 'new key']) {
+    assert.ok(guide.includes(needle), needle);
+  }
+  const lines = page.split('\n');
+  assert.ok(lines.some((l) => l.startsWith('| `PR_REVIEW_APP_ID` | ')));
+  const key = lines.findIndex((l) => l.startsWith('| `PR_REVIEW_APP_PRIVATE_KEY` | '));
+  assert.ok(key > -1 && key < lines.indexOf('### Cost'));
+  assert.ok(between(page, '### How the run ends', '### Making the check required').split('\n').some((l) => l.startsWith('| ') && l.includes('Review not posted: the reviewer app could not sign in')));
+  assert.ok(read('CONTRIBUTING.md').includes('PR_REVIEW_APP_ID'));
+});
+
+test('docs: the evidence and comment sections match the code', async () => {
+  const { TEMPLATE_PLACEHOLDERS } = await import('../plugins/pr-review/assemble/template.mjs');
+  const page = read('docs/pr-review.md');
+  const uses = between(page, '### How the review uses it', '### Copied gates');
+  for (const who of ['core reviewer', 'design reviewer', 'challenge']) assert.ok(uses.includes(who), who);
+  assert.doesNotMatch(uses, /penalt/);
+  assert.ok(uses.includes('Security and tests see only the summary'));
+  assert.ok(uses.includes('no results passed or failed, the line is left out'));
+  const table = between(page, '### The comment template', '### Params');
+  for (const name of TEMPLATE_PLACEHOLDERS) assert.ok(table.split('\n').some((l) => l.startsWith('|') && l.includes(`\`{{${name}}}\``)), name);
+  assert.ok(page.split('\n').some((l) => l.startsWith('| `evidence` | ')));
+  assert.ok(!page.includes('Browser evidence is CI-only, so these reviews run without it'));
+});
