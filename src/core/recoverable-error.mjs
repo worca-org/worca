@@ -182,7 +182,7 @@ export function brokerHint(err, cls = classifyError(err)) {
   return '';
 }
 
-const CLASS_ORDER = ['auth', 'model', 'usage_limit', 'rate_limit', 'quota', 'network'];
+const CLASS_ORDER = ['cli', 'auth', 'model', 'usage_limit', 'rate_limit', 'quota', 'network'];
 
 export function strongestClass(a, b) {
   if (!a) return b ?? null;

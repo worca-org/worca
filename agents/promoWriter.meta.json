@@ -2,7 +2,7 @@
   "key": "promoWriter",
   "metaVersion": 2,
   "mockRole": "generic-producer",
-  "promptHints": "Write the narration script (script.json) and the storyboard with its plate shot list (storyboard.md) against promo-kit/CONTRACT.md in the pipeline directory, copy both under promo/, then ask approve-script. Pipeline directory: {pipelineDir}",
+  "promptHints": "Write the narration script (script.json) and the storyboard with its plate shot list (storyboard.md) against promo-kit/CONTRACT.md in the pipeline directory, copy both under promo/, then ask approve-script. Pipeline directory: {pipelineDir} Follow promo/brand.md and its Approved elements; design the first five seconds (## Opening).",
   "inputs": [
     {
       "id": "task",
@@ -16,6 +16,11 @@
       "id": "answers",
       "type": "json",
       "as": "answers"
+    },
+    {
+      "id": "brand",
+      "type": "md",
+      "required": false
     }
   ],
   "outputs": [
@@ -34,7 +39,7 @@
   ],
   "domain": "video",
   "displayName": "Promo: script",
-  "description": "Writes the narration script, sized to the chosen length and pace and matched to the tone, and the storyboard: hook, title, chapters, close, one real component per beat, the plates to capture and the mascot beats. Asks you to approve it or apply your changes.",
+  "description": "Writes the narration script, sized to the chosen length and pace and matched to the tone, and the storyboard: hook, title, chapters, close, one real component per beat, the plates to capture and, when the film has a mascot, the mascot beats; it designs the first five seconds on purpose. Asks you to approve it or apply your changes.",
   "color": "amber",
   "icon": "<path d=\"M6 3h9l4 4v14H6z\" stroke-linejoin=\"round\"/><path d=\"M15 3v4h4\" stroke-linejoin=\"round\"/><path d=\"M9 11h7M9 14h7M9 17h4\" stroke-linecap=\"round\"/>",
   "agentFile": "worca-cc-promo-writer.md",

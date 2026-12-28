@@ -1,4 +1,5 @@
 import { pauseConsequences, describePauseReason, giveUpOption } from '../failure-policy.mjs';
+import { pauseDetailLine } from '../../shared/cli-finding.mjs';
 import { projectForm } from '../../shared/forms/project.mjs';
 import { CHAT_PROJECTION_MAX } from '../ask-projection.mjs';
 import { awayAnswersSummary } from '../../shared/away-mode/labels.mjs';
@@ -55,7 +56,7 @@ export function renderDone(meta, payload = {}) {
     const parts = head(isError ? '\u{1F534}' : '⏸', meta);
     parts.push(`   **Status:** paused${reason ? `: ${reason}` : ''}`);
     if (payload.detail && payload.reason) {
-      parts.push(`   **${isError ? 'Error' : 'Cause'}:** ${outside(payload.detail)}`);
+      parts.push(`   **${isError ? 'Error' : 'Cause'}:** ${outside(pauseDetailLine(payload.detail))}`);
     }
     pushAway(parts, meta);
     parts.push(`   Resume in the Worca UI, or reply: /resume ${runRef(meta.runId)}`);
@@ -123,10 +124,12 @@ export function renderQuestion(meta, payload = {}) {
     if (kind === 'recovery' && payload.recovery?.message) {
       parts.push(`   **Cause:** ${outside(payload.recovery.message, 200)}`);
     }
+    const retryOffered = !Array.isArray(payload.recovery?.options) || payload.recovery.options.some((o) => o.id === 'retry');
     const giveUp = giveUpOption(payload.recovery?.options).id === 'abort' ? 'abort the run' : 'pause the run';
     parts.push(kind === 'gate'
       ? `   Reply: \`/approve ${ref}\`: no more cycles, continue · \`/retry ${ref}\`: run another cycle`
-      : `   Reply: \`/approve ${ref}\` to retry · \`/abort ${ref}\` to ${giveUp}`);
+      : retryOffered ? `   Reply: \`/approve ${ref}\` to retry · \`/abort ${ref}\` to ${giveUp}`
+        : `   Reply: \`/abort ${ref}\` to ${giveUp}`);
     return mdMsg(parts.join('\n'), 'warning');
   }
 

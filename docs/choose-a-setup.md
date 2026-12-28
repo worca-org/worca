@@ -205,6 +205,20 @@ Local sandbox (Docker) and E2B sandbox. It is not a sandbox: an agent that runs 
 store, and only guardrail rules hold it back. In the Hardened box and a Shared instance it does nothing. A container
 has no OS key store, and the egress sidecar and the credential broker hold the secrets there.
 
+## Windows and WSL
+
+Keep Worca, your projects and the coding CLIs on the same side. Worca can run in WSL while a project sits on the Windows
+drive (for example `/mnt/c/src/shop`), or run on Windows while a project sits inside WSL (for example
+`\\wsl.localhost\Ubuntu\home\me\shop`). Then the project opens slower, and a CLI from the other side may fail to start.
+
+Worca tells you at start, in the setup assistant, in one notice and with a line in the terminal. It says nothing when
+everything is on one side. It only reads paths and mount names: it never opens a file on the other side.
+
+To move a project, copy or clone it into `~/src` (or into `C:\src` when Worca runs on Windows), add the new folder in
+Projects, then remove the old entry. If a CLI cannot run because it is the other side's version, install it on the side
+where Worca runs, then use Check again. When a variable such as `WORCA_CLAUDE_BIN` leads to it, correct the
+variable and restart Worca instead.
+
 ## Related pages
 
 - [Security overview](security-overview.md): what Worca treats as untrusted, the claims, and the known limits.

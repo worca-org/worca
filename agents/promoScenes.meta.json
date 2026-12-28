@@ -2,7 +2,7 @@
   "key": "promoScenes",
   "metaVersion": 2,
   "mockRole": "generic-producer",
-  "promptHints": "Build promo/film/scenes/<id>.js (and .css) for every timeline scene against promo-kit/CONTRACT.md, drafted by one sub-agent per scene group; rebuild data.js, then fix every snap violation and fluency problem. Pipeline directory: {pipelineDir}. Cycle: {cycle}.",
+  "promptHints": "Build promo/film/scenes/<id>.js (and .css) for every timeline scene against promo-kit/CONTRACT.md, drafted by one sub-agent per scene group; rebuild data.js, then fix every snap violation and fluency problem. Pipeline directory: {pipelineDir}. Cycle: {cycle}. Build the storyboard's ## Opening exactly and check it with promo-kit/tools/opening.mjs; use only brand.md's approved elements; create no mascot when mascot.md has none; on a fix cycle re-capture only the plates a finding names (capture.mjs --only).",
   "inputs": [
     {
       "id": "storyboard",
@@ -27,7 +27,12 @@
       "required": false,
       "loop": true,
       "as": "fix-review",
-      "directive": "## Fix cycle\n\nAddress EVERY critical and major finding in the review named below. Fix each finding's defect in every scene that has it; keep every other scene byte-identical; rebuild data.js, re-run snap and fluency, and list what changed under \"Changed this cycle\" in your report."
+      "directive": "## Fix cycle\n\nAddress EVERY critical and major finding in the review named below. Fix each finding's defect in every scene that has it; keep every other scene byte-identical; rebuild data.js, re-run snap and fluency over the windows of the changed scenes and of every scene using a re-captured plate, and list what changed under \"Changed this cycle\" in your report. Fix the spec of a plate a finding names in promo/capture/capture.mjs, then re-capture it with --only <name>."
+    },
+    {
+      "id": "brand",
+      "type": "md",
+      "required": false
     }
   ],
   "outputs": [
@@ -46,7 +51,7 @@
   ],
   "domain": "video",
   "displayName": "Promo: scenes",
-  "description": "Animates the film scene by scene on the kit: the real UI plates, the mascot crew, captions and chapter cards, every beat synced to the narrated words. Checks its own frames for pops, flashes, frozen holds and blank frames.",
+  "description": "Animates the film scene by scene on the kit: the real UI plates, captions and chapter cards, and the film's mascot when it has one, every beat synced to the narrated words. Checks its own frames for pops, flashes, frozen holds and blank frames.",
   "color": "green",
   "icon": "<rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"1.5\"/><path d=\"M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4\"/><path d=\"M10.5 9.5v5l4-2.5z\" stroke-linejoin=\"round\"/>",
   "agentFile": "worca-cc-promo-scenes.md",

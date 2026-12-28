@@ -28,6 +28,7 @@ export function hintFor(errorClass) {
   switch (errorClass) {
     case 'auth': return 'authentication failed; check the token/secret for this model';
     case 'model': return 'this model id is not served by the endpoint; pick a model the endpoint serves, or add yours on the Models page';
+    case 'cli': return "the CLI can't run; see Models for the cause and fix";
     case 'network': return 'endpoint unreachable; check ANTHROPIC_BASE_URL';
     case 'rate_limit': return 'the endpoint is rate-limiting or overloaded; try again shortly';
     case 'quota': return 'quota/billing problem; check the account behind this endpoint';

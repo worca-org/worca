@@ -85,6 +85,8 @@
 .setup-card .sg-look-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0;}
 .setup-card .sg-look-title{min-width:0;font-weight:600;overflow-wrap:anywhere;}
 .setup-card .sg-look-body{margin:0;font-size:var(--fs-meta);color:var(--ink-2);overflow-wrap:anywhere;}
+.setup-card .sg-look-body code{font-family:var(--mono);}
+.setup-card .sg-look-body strong{color:var(--ink);}
 .setup-card .sg-check-line{margin:0;}
 .setup-card .sg-route{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;row-gap:8px;min-width:0;padding:20px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--field);}
 .setup-card .sg-route-node{display:flex;align-items:center;gap:8px;height:36px;box-sizing:border-box;padding:0 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--panel);font-weight:500;white-space:nowrap;}

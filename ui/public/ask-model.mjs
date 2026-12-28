@@ -200,6 +200,12 @@ export function createThreadModel({ threadId }) {
     return { ok: true };
   }
 
+  function suggestionFits(messageId) {
+    const last = rows[rows.length - 1];
+    return !!last && !live && !inFlight && last.id === messageId && last.role === 'assistant'
+      && last.status === 'done' && staleReply !== messageId;
+  }
+
   function applyOutOfTurn(frame) {
     switch (frame.type) {
       case 'ask-title':
@@ -239,9 +245,7 @@ export function createThreadModel({ threadId }) {
         return { ok: true };
       case 'ask-suggestion': {
         const text = typeof frame.text === 'string' ? frame.text.trim() : '';
-        const last = rows[rows.length - 1];
-        if (!text || live || inFlight || !last || last.id !== frame.messageId || last.role !== 'assistant'
-          || last.status !== 'done' || staleReply === frame.messageId) return { dropped: 'stale' };
+        if (!text || !suggestionFits(frame.messageId)) return { dropped: 'stale' };
         suggestion = { messageId: frame.messageId, text };
         dirty.suggestion = true;
         return { ok: true };
@@ -275,7 +279,11 @@ export function createThreadModel({ threadId }) {
       inFlight = snapshot.inFlight ?? null;
       suggestion = null;
       staleReply = null;
+      const last = rows[rows.length - 1];
+      const saved = last && typeof last.suggestion === 'string' ? last.suggestion.trim() : '';
+      if (saved && suggestionFits(last.id)) suggestion = { messageId: last.id, text: saved };
       dirty = newDirty();
+      dirty.suggestion = true;
       dirty.structure = true;
       dirty.title = true;
       dirty.meters = true;

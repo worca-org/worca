@@ -28,11 +28,12 @@
             <div class="field">
               <label for="proj-add-path">Folder</label>
               <div class="path-row">
-                <input id="proj-add-path" class="input" type="text" spellcheck="false" placeholder="/absolute/path/to/project" aria-describedby="proj-add-detect" />
+                <input id="proj-add-path" class="input" type="text" spellcheck="false" placeholder="/absolute/path/to/project" aria-describedby="proj-add-detect proj-add-note" />
                 <button type="button" id="proj-add-browse" class="btn btn-sm" title="Pick the project folder">Choose folder&hellip;</button>
                 <button type="button" id="proj-add-browse-many" class="btn btn-sm" title="Tick several folders in Worca's folder browser and add them together">Several folders&hellip;</button>
               </div>
               <div class="proj-add-detect" id="proj-add-detect" role="status" aria-live="polite" hidden></div>
+              <p class="hint proj-add-note" id="proj-add-note" role="status" aria-live="polite" hidden></p>
               <button type="button" class="link-btn proj-add-root" id="proj-add-root" hidden></button>
             </div>
           </div>

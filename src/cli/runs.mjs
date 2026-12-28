@@ -1,5 +1,6 @@
 import { basename } from 'node:path';
 
+import { pauseDetailLine } from '../shared/cli-finding.mjs';
 import { getDb } from '../core/db.mjs';
 import { listAllPipelines } from '../core/runs/run-history.mjs';
 import { readPipelineByKey } from '../core/runs/run-lookup.mjs';
@@ -231,7 +232,7 @@ async function runsShow(argv, { out, c, fail, unknownVerb = false }) {
   out(c('bold', row.title || row.id));
   out(`  id       ${row.id}`);
   out(`  project  ${projectLabel(row)}${row.target === 'workspace' ? `  (${basename(String(row.workspace_key || ''))})` : ''}`);
-  const where = row.pause_detail ? `: ${row.pause_detail}` : '';
+  const where = row.pause_detail ? `: ${pauseDetailLine(row.pause_detail)}` : '';
   out(`  status   ${row.status}${row.pause_reason ? ` (${pauseReasonWords(row.pause_reason)})${where}` : ''}`);
   if (statusLine) out(`  state    ${statusLine}`);
   if (row.status === 'stopped' && st.reviewStop) out(`  reason   stopped by the reviewer: ${reviewReasonShown(st.reviewStop.reason)}`);

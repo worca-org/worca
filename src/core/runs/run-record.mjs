@@ -69,6 +69,10 @@ function nightOf(aWrap) {
   return aWrap && aWrap.night && typeof aWrap.night === 'object' ? { night: aWrap.night } : {};
 }
 
+function sourceOf(aWrap) {
+  return aWrap && typeof aWrap.source === 'string' && aWrap.source ? { source: aWrap.source } : {};
+}
+
 function formFieldsOf(qWrap, aWrap) {
   const ask = formAskOf(qWrap, aWrap);
   return ask ? { ask, formAnswer: formAnswerOf(aWrap) } : {};
@@ -96,6 +100,7 @@ export function readStepQuestions(pipelineId) {
       ...formFieldsOf(qWrap, aWrap),
       ...answeredByOf(aWrap),
       ...nightOf(aWrap),
+      ...sourceOf(aWrap),
     };
   });
 }

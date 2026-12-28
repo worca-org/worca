@@ -16,8 +16,8 @@ export const PACES = Object.freeze(['Relaxed', 'Lively', 'Fast']);
 export const LENGTHS = Object.freeze([30, 60, 90, 150]);
 
 export const DEFAULT_SETUP = Object.freeze({
-  tone: 'Playful', lengthSec: 60, pace: 'Lively', mascots: true, mascotSource: 'design', mascotImage: null,
-  mascotAmount: 40, narrated: false, voiceGender: 'either', music: true,
+  tone: 'Playful', lengthSec: 60, pace: 'Lively', narrated: false, voiceGender: 'either', music: true,
+  brand: 'freedom', brandReference: '', brandNotes: '',
 });
 
 export const FALLBACK_SFX = Object.freeze(['whoosh', 'whoosh-short', 'swoosh-up', 'swish-down', 'pop', 'pop-high', 'bubble',
@@ -69,6 +69,7 @@ export function promoPaths(pipelineDir) {
     music: join(promo, 'audio', 'music'),
     sfx: join(promo, 'audio', 'sfx'),
     videoMd: join(promo, 'video.md'),
+    brandDir: join(promo, 'brand'), brandMd: join(promo, 'brand.md'),
     video: join(pipelineDir, 'video'),
   };
 }
@@ -111,15 +112,13 @@ export function normalizeSetup(values) {
   out.tone = pickCase(v.tone, TONES) || out.tone;
   out.lengthSec = parseLength(v.length ?? v.lengthSec) || out.lengthSec;
   out.pace = pickCase(v.pace, PACES) || out.pace;
-  out.mascots = bool(v.mascots, out.mascots);
-  out.mascotSource = /attach/i.test(String(v.mascotSource ?? '')) ? 'attached' : 'design';
-  out.mascotImage = typeof v.mascotImage === 'string' && v.mascotImage.trim() ? v.mascotImage.trim() : null;
-  const amount = Number(v.mascotAmount);
-  out.mascotAmount = Number.isFinite(amount) ? Math.max(0, Math.min(100, Math.round(amount))) : out.mascotAmount;
   out.narrated = typeof v.narrated === 'boolean' ? v.narrated : /^\s*narrat/i.test(String(v.audio ?? ''));
   const g = String(v.voiceGender ?? '').trim().toLowerCase();
   out.voiceGender = g.startsWith('f') ? 'female' : g.startsWith('m') ? 'male' : 'either';
   out.music = bool(v.music, out.music);
+  out.brand = /guide|reference/i.test(String(v.brand ?? '')) ? 'guide' : 'freedom';
+  out.brandReference = typeof v.brandReference === 'string' ? v.brandReference.slice(0, 2000) : '';
+  out.brandNotes = typeof v.brandNotes === 'string' ? v.brandNotes.slice(0, 4000) : '';
   return out;
 }
 
