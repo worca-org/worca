@@ -5,6 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { validateCriteria, DEFAULTS_DIR } from '../plugins/pr-review/gate/criteria.mjs';
 import { scanDiff } from '../plugins/pr-review/gate/scan.mjs';
 import { globToRegExp } from '../plugins/pr-review/gate/glob.mjs';
+import { LIMIT_RANGES } from '../src/core/automations.mjs';
 import { validateEvidenceConfig } from '../plugins/pr-review/ci/evidence/config.mjs';
 
 const ROOT = new URL('..', import.meta.url);
@@ -338,40 +339,31 @@ test('unless ["**"] on any question, or always false on a reviewer, fails those 
   }
 });
 
-test('credential-var names lists and guards that hold its variables', () => {
-  const rule = criteria().tripwires.tripwires.find((t) => t.id === 'credential-var').rule;
-  const files = rule.match(/src\/[\w./-]+\.mjs/g);
-  const sources = files.map((f) => readFileSync(new URL(f, ROOT), 'utf8'));
-  for (const name of rule.match(/\b[A-Z_]+_KEYS\b/g)) {
-    assert.ok(sources.some((src) => src.includes(`export const ${name}`)), `${name} is exported by a file the rule names`);
-  }
-  const listOf = (name) => sources.map((src) => src.match(new RegExp(`export const ${name} = Object\\.freeze\\(\\[([^\\]]*)\\]`))).find(Boolean)[1];
-  for (const v of ['GH_TOKEN', 'GITHUB_TOKEN']) assert.ok(listOf('GITHUB_CREDENTIAL_KEYS').includes(`'${v}'`), v);
-  for (const v of ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN']) assert.ok(listOf('MODEL_CREDENTIAL_KEYS').includes(`'${v}'`), v);
-  assert.ok(readFileSync(new URL('src/core/engines/spawn.mjs', ROOT), 'utf8').includes('delete env.WORCA_BROKER_SECRET'));
-});
+test('credential-var: what its rule says about each list and guard is what the code does', async () => {
+  const { rule, pattern } = criteria().tripwires.tripwires.find((t) => t.id === 'credential-var');
+  const named = {};
+  for (const file of new Set(rule.match(/src\/[\w./-]+\.mjs/g))) Object.assign(named, await import(new URL(file, ROOT)));
+  const { stripHostCredentials, sandboxEnv, composeSpawnEnv, MODEL_CREDENTIAL_KEYS } = {
+    ...(await import('../src/core/host-credentials.mjs')), ...(await import('../src/core/exec-env/policy.mjs')), ...named };
+  const envOf = (keys) => Object.fromEntries(keys.map((k) => [k, 'x']));
+  const lists = rule.match(/\b[A-Z_]+_(?:KEYS|PREFIXES)\b/g);
+  for (const name of lists) assert.ok(Array.isArray(named[name]) && named[name].length, `${name} is exported by a file the rule names`);
 
-test('credential-var applies to stripHostCredentials exactly the lists it names, and covers every family it matches', () => {
-  const rule = criteria().tripwires.tripwires.find((t) => t.id === 'credential-var').rule;
-  const src = (f) => readFileSync(new URL(f, ROOT), 'utf8');
-  const applied = rule.split('; ')[0];
-  const host = src('src/core/host-credentials.mjs');
-  const stripSources = [host, ...[...host.matchAll(/from '\.\/([\w-]+\.mjs)'/g)].map((m) => src(`src/core/${m[1]}`))].join('\n');
-  for (const name of applied.match(/\b[A-Z_]+_KEYS\b|\b[A-Z_]+_PREFIXES\b/g)) {
-    assert.ok(stripSources.includes(name), `${name} is read by stripHostCredentials or the strips it imports`);
+  for (const name of rule.split('; ')[0].match(/\b[A-Z_]+_(?:KEYS|PREFIXES)\b/g)) {
+    const keys = name.endsWith('_PREFIXES') ? named[name].map((k) => `${k}SITE`) : named[name];
+    assert.deepEqual(stripHostCredentials(envOf(keys)), {}, `stripHostCredentials removes ${name}`);
   }
-  assert.ok(!host.includes('MODEL_CREDENTIAL_KEYS'));
-  assert.ok(!applied.includes('MODEL_CREDENTIAL_KEYS'));
-  assert.match(rule, /MODEL_CREDENTIAL_KEYS \(src\/core\/exec-env\/policy\.mjs\) stay on the server for a sandbox \(sandboxEnv\)/);
-  assert.ok(src('src/core/exec-env/policy.mjs').includes('relayOwned(k)'));
-  const pattern = new RegExp(criteria().tripwires.tripwires.find((t) => t.id === 'credential-var').pattern);
-  const lists = rule.match(/\b[A-Z_]+_(?:KEYS|PREFIXES)\b/g).map((name) => {
-    const m = [...stripSources.matchAll(new RegExp(`export const ${name} = Object\\.freeze\\(\\[([^\\]]*)\\]`, 'g'))][0];
-    return m ? m[1] : '';
-  });
-  for (const v of ['WORCA_BB_SERVER_TOKEN', 'WORCA_ADO_BOARDS_TOKEN', 'WORCA_JIRA_TOKEN', 'WORCA_GH_READ_TOKEN']) {
-    assert.match(v, pattern, v);
-    assert.ok(lists.some((l) => l.includes(`'${v}'`)), `${v} is on a list the rule names`);
+  assert.deepEqual(Object.keys(stripHostCredentials(envOf(MODEL_CREDENTIAL_KEYS))), [...MODEL_CREDENTIAL_KEYS]);
+  assert.deepEqual(sandboxEnv(envOf(MODEL_CREDENTIAL_KEYS)), {});
+  const overlay = envOf(['WORCA_BROKER_SECRET', 'WORCA_RULES_TEST']);
+  const { env } = composeSpawnEnv({ overlay });
+  assert.equal(env.WORCA_RULES_TEST, 'x');
+  assert.ok(!('WORCA_BROKER_SECRET' in env));
+
+  const listed = new Set(lists.flatMap((name) => named[name]));
+  for (const v of ['GH_TOKEN', 'GITHUB_TOKEN', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'WORCA_BB_SERVER_TOKEN', 'WORCA_ADO_BOARDS_TOKEN', 'WORCA_JIRA_TOKEN', 'WORCA_GH_READ_TOKEN']) {
+    assert.match(v, new RegExp(pattern), v);
+    assert.ok(listed.has(v), `${v} is on a list the rule names`);
   }
 });
 
@@ -383,7 +375,7 @@ test('the rules section says where the cost limit per review is set', () => {
   assert.ok(section.includes('PR_REVIEW_COST_LIMIT_USD'));
   assert.ok(section.includes('Cost cap per run'));
   assert.ok(readFileSync(new URL('.github/workflows/pr-review.yml', ROOT), 'utf8').includes('PR_REVIEW_COST_LIMIT_USD'));
-  assert.ok(readFileSync(new URL('src/core/automations.mjs', ROOT), 'utf8').includes("word: 'Cost cap per run'"));
+  assert.equal(LIMIT_RANGES.maxCostUsd.word, 'Cost cap per run');
 });
 
 test('rules: no pattern hangs on a hostile line, in the rules here and in the plugin defaults', () => {
