@@ -1160,3 +1160,9 @@ test('runsStartedSince ignores resolve attempts', async () => {
   ins('aev_a', 'review'); ins('aev_b', 'resolve');
   assert.equal(runsStartedSince(r.id, T0 - MIN), 1);
 });
+
+test('skipWords: already-posted and pr-unread have words', async () => {
+  const { skipWords } = await import('../src/core/automations.mjs');
+  assert.match(skipWords('already-posted'), /already posted/);
+  assert.match(skipWords('pr-unread'), /could not be read/);
+});

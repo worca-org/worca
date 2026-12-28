@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { execFile } from 'node:child_process';
 import process from 'node:process';
 import { createHash } from 'node:crypto';
 import { listRunArtifacts, resolveIndexedArtifactForRow } from '../../src/core/runs/artifact-index.mjs';
@@ -18,8 +17,8 @@ import { createOwnIdentityResolver } from '../../src/core/automation-identity.mj
 import { createGithubIssuePictures, githubLabelOps, githubPermissionOps, githubReviewOps, githubThreadOps, newestItems } from '../../src/core/automation-github.mjs';
 import { listModels, modelCostConfig } from '../../src/core/config.mjs';
 import { getDb } from '../../src/core/db.mjs';
-import { fetchPullHead, fetchRefs, remoteBranchSha, pushCommitTo, hookFreeArgs } from '../../src/core/git-sync.mjs';
-import { stripHostCredentials } from '../../src/core/host-credentials.mjs';
+import { fetchPullHead, fetchRefs, remoteBranchSha, pushCommitTo } from '../../src/core/git-sync.mjs';
+import { conflictGit } from '../../src/core/pr-conflict.mjs';
 import { listRemotes, anyPrHost, ghApi, branchExists, commitsAhead } from '../../src/core/git-info.mjs';
 import { forgeOfPrUrl } from '../../src/core/forge.mjs';
 import { setWatch, getWatch, watchActive } from '../../src/core/pr-watch.mjs';
@@ -28,7 +27,7 @@ import {
 } from '../../src/core/automations.mjs';
 import { automationNotificationKind, replyFromVerdict } from '../../src/core/automation-reviews.mjs';
 import { runVerdicts } from '../../src/core/pr-post.mjs';
-import { createPrResolver, reviewConflictNote, offerPosted, RESOLVE_LIMITS } from '../../src/core/pr-resolve.mjs';
+import { createPrResolver, reviewConflictNote, offerPosted } from '../../src/core/pr-resolve.mjs';
 import { ensureAutomationTemplate, TEMPLATE_FOR_ACTION } from '../../src/core/automation-templates.mjs';
 import { createAzureAutomationHost } from '../../src/core/automation-azure.mjs';
 import { workspaceMembers as prStateMembers, openWorkspaceRunPrs, createPrWithDraftRetry } from '../../src/core/workspace-prs.mjs';
@@ -118,7 +117,6 @@ const automationHost = {
     const r = await ghApi({ repo, path: `repos/${repo}/issues?${q}`, etag });
     return r.ok ? { ok: true, notModified: !!r.notModified, items: Array.isArray(r.json) ? r.json : [], etag: r.etag } : r;
   },
-  getPr: async ({ repo, number }) => { const r = await ghApi({ repo, path: `repos/${repo}/pulls/${Number(number)}` }); return r.ok ? { ok: true, pr: r.json } : r; },
   getIssue: async ({ repo, number }) => { const r = await ghApi({ repo, path: `repos/${repo}/issues/${Number(number)}` }); return r.ok ? { ok: true, issue: r.json } : r; },
   listComments: async ({ repo, since }) => {
     const q = new URLSearchParams({ sort: 'updated', direction: 'asc', since, per_page: '100' });
@@ -242,11 +240,7 @@ const automationDeps = {
   fixConflictsCommand: (a) => prResolver.handleCommand(a),
 };
 const automations = createAutomationEngine(automationDeps);
-const resolveGit = (args, { cwd, env = {} } = {}) => new Promise((resolve) => {
-  execFile('git', [...hookFreeArgs(), ...args], { cwd, timeout: RESOLVE_LIMITS.gitMs, maxBuffer: 16 * 1024 * 1024,
-    env: { ...stripHostCredentials(process.env), LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', ...env } },
-  (err, stdout, stderr) => resolve({ ok: !err, code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout, stderr }));
-});
+const resolveGit = (args, { cwd, env = {} } = {}) => conflictGit(args, { cwd, env });
 const prResolver = createPrResolver({
   hostFor: automationHostFor,
   remoteOf: automationRemote,

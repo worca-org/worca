@@ -1,7 +1,7 @@
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -9,6 +9,7 @@ import { tmpDir } from './helpers/tmp.mjs';
 import { world, g, GITCONFIG } from './helpers/base-world.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { createRule, getEvent } from '../src/core/automations.mjs';
+import { conflictGit } from '../src/core/pr-conflict.mjs';
 import { fetchRefs, remoteBranchSha, pushCommitTo } from '../src/core/git-sync.mjs';
 import { createPrResolver } from '../src/core/pr-resolve.mjs';
 
@@ -52,7 +53,7 @@ function scenario({ verdict = { cycle: 1, summary: GOOD }, status = 'done', cost
       review: async () => { h.calls.push('review'); return { ok: true }; },
     }),
     remoteOf: async () => 'origin',
-    git: { fetchRefs, remoteBranchSha, pushCommitTo, run },
+    git: { fetchRefs, remoteBranchSha, pushCommitTo, run: (a, o) => conflictGit(a, { cwd: o?.cwd, env: o?.env }) },
     startRun: async (body, opts) => { h.started.push({ body, opts }); h.onStart?.(); return { status: 200, body: { runId: 'run-1', pipelineId: 'pipe-1' } }; },
     pipelineOfRun: () => 'pipe-1',
     pipelineStatus: () => h.pipe.status,
@@ -141,6 +142,18 @@ test('a marker left in a file: nothing is pushed', async () => {
   await nothingPushed(h, await attempt(h, { markers: true }), 'markers', 'conflict markers');
 });
 
+test('a merge driver planted in the checkout never runs while verifying', async () => {
+  const h = scenario();
+  const proof = join(h.w.dir, 'driver-ran');
+  await h.command();
+  const id = await h.mergeInRun();
+  g(h.w.b, 'config', 'merge.evil.driver', `touch ${proof}; false`);
+  writeFileSync(join(h.w.b, '.git', 'info', 'attributes'), '* merge=evil\n');
+  await h.resolver.tick();
+  assert.equal(getEvent(id).status, 'done');
+  assert.equal(existsSync(proof), false);
+});
+
 test('two commits: nothing is pushed', async () => {
   const h = scenario();
   await nothingPushed(h, await attempt(h, { extraCommit: true }), 'commits', 'the run made 2 commits');
@@ -158,6 +171,13 @@ test('tests failed, or not reported: nothing is pushed', async () => {
   await nothingPushed(silent, await attempt(silent), 'tests', 'the run did not say which tests ran');
   const changes = scenario({ verdict: { cycle: 1, summary: GOOD, verdict: 'request_changes' } });
   await nothingPushed(changes, await attempt(changes), 'tests', 'the run');
+});
+
+test('no related tests, or tests that could not run: nothing is pushed, the reply says why', async () => {
+  const none = scenario({ verdict: { cycle: 1, summary: 'Resolved f.txt: x\nNo related tests: docs only' } });
+  await nothingPushed(none, await attempt(none), 'tests', 'the run found no related tests: docs only');
+  const could = scenario({ verdict: { cycle: 1, summary: 'Resolved f.txt: x\nTests could not run: npm test: offline' } });
+  await nothingPushed(could, await attempt(could), 'tests', 'the related tests could not run: npm test: offline');
 });
 
 test('a run that did not finish: nothing is pushed', async () => {

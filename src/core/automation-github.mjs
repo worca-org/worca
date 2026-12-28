@@ -41,6 +41,11 @@ export function githubReviewOps(ghApi) {
   return {
     review: ({ repo, number, commitId, review }) => ghApi({ role: 'write', repo, method: 'POST', path: `repos/${repo}/pulls/${Number(number)}/reviews`,
       body: githubReviewRequest({ commitId, review }) }),
+    getPr: async ({ repo, number }) => { const r = await ghApi({ repo, path: `repos/${repo}/pulls/${Number(number)}` }); return r.ok ? { ok: true, pr: r.json } : r; },
+    reviewBodies: async ({ repo, number }) => {
+      const r = await newestItems(ghApi, { repo, path: `repos/${repo}/pulls/${Number(number)}/reviews`, want: 100 });
+      return r.ok ? { ok: true, items: r.items.map((x) => ({ login: x?.user?.login ?? '', body: x?.body ?? '', commitId: x?.commit_id ?? null })) } : r;
+    },
     prFiles: async ({ repo, number }) => {
       const r = await ghApi({ repo, path: `repos/${repo}/pulls/${Number(number)}/files?per_page=100` });
       return r.ok ? { ok: true, files: (Array.isArray(r.json) ? r.json : []).map((f) => f.filename) } : r;

@@ -105,6 +105,14 @@ It posts a run's verdict, or a verdict file, as a review on a GitHub or Azure De
 
 `--dry-run` is the silent mode: it checks the verdict and prints what would be posted, and posts nothing. Run it before anything is posted. The options, the limits on the verdict file, the tokens and the exit codes are in [the CLI guide](cli.md).
 
+### One review per head, and the size of a review
+
+Before it posts, Worca reads the pull request. A closed or merged pull request, or one whose head moved on, gets nothing, and the CI check reads "Superseded: the pull request has moved on" or "Closed: the pull request is closed or merged". If Worca's own review of that head is already there, no second one is posted and the check is set from the result as usual. Line 2 of a posted review is a stamp, `<!-- worca:review head=SHA key=KEY -->`. The key tells two rounds of one head apart: the rule uses the event, `worca pr post` uses `--key`, else the `--run` id, and CI passes the workflow run id together with `--as`, the login Worca posts as. Own means the signed-in login plus Worca's marker. When the pull request, its reviews or the login cannot be read, nothing is posted and the reason is said.
+
+A review stays below GitHub's limit of 65,536 characters. Points are kept in severity order and dropped whole, and the last line says "N more points are not shown." The head, the score and the marker always stay.
+
+On Azure DevOps the same checks run as far as its API gives the facts: it cannot tell a merged pull request from an abandoned one (both read closed), its threads carry no commit, so the head comes from the stamp, and there is no check run.
+
 ## Answers to the review
 
 A review rule can answer the people who reply to it. In [Git event automations](git-automations.md):

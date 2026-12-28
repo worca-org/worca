@@ -19,9 +19,9 @@ const prOf = (over = {}) => ({ number: 7, state: 'open', html_url: `https://gith
   head: { sha: 'a'.repeat(40), ref: 'feat', repo: { full_name: REPO } }, base: { ref: 'main', repo: { full_name: REPO } }, ...over });
 
 test('isFixCommand: the exact command on a line, not quoted, fenced, indented, inline or extended', () => {
-  for (const ok of ['/worca fix conflicts', '  /WORCA  fix   conflicts  ', 'thanks\n/worca fix conflicts\nbye', '```\nx\n```\n/worca fix conflicts']) assert.equal(isFixCommand(ok), true, ok);
+  for (const ok of ['/worca fix conflicts', '  /WORCA  fix   conflicts  ', '\n\n/worca fix conflicts', '/worca fix conflicts\nplease']) assert.equal(isFixCommand(ok), true, ok);
   for (const no of ['> /worca fix conflicts', '```\n/worca fix conflicts\n```', '~~~\n/worca fix conflicts\n~~~', '    /worca fix conflicts', '\t/worca fix conflicts',
-    '`/worca fix conflicts`', '/worca fix conflicts now', 'please /worca fix conflicts', '/worca approve', '', null]) assert.equal(isFixCommand(no), false, String(no));
+    '`/worca fix conflicts`', '/worca fix conflicts now', 'please /worca fix conflicts', '/worca approve', '', null, 'thanks\n/worca fix conflicts', '```\nx\n```\n/worca fix conflicts']) assert.equal(isFixCommand(no), false, String(no));
 });
 
 test('isFreshComment: an edited comment is not fresh', () => {
@@ -105,7 +105,12 @@ test('resolveOutcome parses, cleans and refuses doubt', () => {
   const ok = resolveOutcome([{ cycle: 1, summary: 'x' }, { cycle: 2, summary: `- Resolved \`a.js\`: kept\u0007 both ${AUTOMATION_MARKER}\nResolved b.js: took theirs\nTests passed: npm run t\nTests passed: node --test x` }]);
   assert.deepEqual(ok.files, [{ path: 'a.js', how: 'kept both' }, { path: 'b.js', how: 'took theirs' }]);
   assert.deepEqual(ok.tests, { kind: 'passed', commands: ['npm run t', 'node --test x'] });
-  assert.deepEqual(resolveOutcome([{ summary: 'No related tests: docs only' }]).tests, { kind: 'none', why: 'docs only' });
+  const none = resolveOutcome([{ summary: 'No related tests: docs only' }]);
+  assert.equal(none.ok, false);
+  assert.match(none.why, /found no related tests: docs only/);
+  const could = resolveOutcome([{ summary: 'Tests could not run: npm t: no network' }]);
+  assert.equal(could.ok, false);
+  assert.match(could.why, /could not run: npm t: no network/);
   assert.equal(resolveOutcome([{ summary: 'No related tests: a\nNo related tests: b' }]).ok, false);
   assert.equal(resolveOutcome([{ summary: 'Tests passed: x\nNo related tests: y' }]).ok, false);
   assert.equal(resolveOutcome([{ summary: 'Tests passed: x\nTests failed: y' }]).ok, false);

@@ -164,6 +164,19 @@ export function createAzureAutomationHost({ env = () => process.env, fetchHead, 
         return { ok: true, items };
       } catch (e) { return failure(e); }
     },
+    async reviewBodies({ repo, number }) {
+      try {
+        const c = coords(repo);
+        const { json } = await code('read', `${repoApi(c)}/pullRequests/${Number(number)}/threads`);
+        const items = [];
+        for (const t of Array.isArray(json?.value) ? json.value : []) {
+          if (t?.isDeleted) continue;
+          const first = (t.comments || []).find((x) => x && !x.isDeleted && (x.commentType === 1 || x.commentType === 'text'));
+          if (first) items.push({ login: login(first.author) || '', body: String(first.content ?? '') });
+        }
+        return { ok: true, items };
+      } catch (e) { return failure(e); }
+    },
     async reviewThread({ repo, number, threadId }) {
       try {
         const c = coords(repo);

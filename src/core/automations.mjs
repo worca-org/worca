@@ -751,7 +751,7 @@ const SKIP_WORDS = Object.freeze({
   question: 'triage read it as a question. Worca commented and started no run',
   'needs-info': 'triage could not tell a bug from a feature. Worca asked for details and started no run',
   comment: 'a trusted comment asked for another round. It starts once the issue has been quiet for the rule\'s debounce time',
-  'rule-off': 'the rule was turned off',
+  'rule-off': 'the rule was turned off', 'already-posted': 'a review of this head was already posted', 'pr-unread': 'the pull request or its reviews could not be read, so nothing was posted. Worca tries again',
 });
 export const skipWords = (reason, cap = null) => (reason === 'monthly-budget' ? budgetWords(cap?.budget ?? null) : SKIP_WORDS[reason] || reason || 'skipped');
 

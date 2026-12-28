@@ -52,6 +52,8 @@ export function checkFor({ fork, outcome, post, verdictField }) {
   }
   if (outcome.outcome === 'none') return res('neutral', 'No review: the gate skipped this pull request or the run wrote none', 'The run wrote no review for this pull request.');
   if (post?.exit === 2) return res('failure', 'The review result did not validate', 'The review did not validate, so nothing was posted.');
+  if (post?.exit === 3 && post.json?.skipped === 'superseded') return res('neutral', 'Superseded: the pull request has moved on', 'The pull request has a newer head, so this review was not posted.');
+  if (post?.exit === 3 && post.json?.skipped === 'closed') return res('neutral', 'Closed: the pull request is closed or merged', 'The pull request is closed or merged, so this review was not posted.');
   if (post?.exit !== 0) return res('neutral', 'Review not posted', 'The review could not be posted.');
   const json = post.json;
   if (json?.event === 'REQUEST_CHANGES' || verdictField === 'request_changes') return res('failure', 'Changes requested', `The review asks for changes. ${POSTED}`);

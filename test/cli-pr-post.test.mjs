@@ -28,7 +28,7 @@ function run(args, extraEnv = {}) {
 
 const verdict = (name, obj) => { const p = join(home, name); writeFileSync(p, typeof obj === 'string' ? obj : JSON.stringify(obj)); return p; };
 
-function fakeGh(tag, { reviewStatus = '200 OK' } = {}) {
+function fakeGh(tag, { reviewStatus = '200 OK', pr = '{"state":"open","head":{"sha":"abc1234def5678abc1234def5678abc1234def56"}}', reviews = '[]', user = '{"login":"worca-bot"}', prStatus = '200 OK' } = {}) {
   const dir = join(home, `bin-${tag}`);
   mkdirSync(dir, { recursive: true });
   const log = join(dir, 'gh.log');
@@ -36,6 +36,9 @@ function fakeGh(tag, { reviewStatus = '200 OK' } = {}) {
 echo "$@" >> "${log}"
 case "$*" in
   *"/files"*) printf 'HTTP/2.0 200 OK\\r\\n\\r\\n[{"filename":"src/a.js"}]'; exit 0;;
+  *"-X GET"*"/reviews"*) printf 'HTTP/2.0 200 OK\\r\\n\\r\\n%s' '${reviews}'; exit 0;;
+  *"-X GET"*"/pulls/7") case "${prStatus}" in 200*) printf 'HTTP/2.0 200 OK\\r\\n\\r\\n%s' '${pr}'; exit 0;; *) printf 'HTTP/2.0 ${prStatus}\\r\\n\\r\\n{}'; echo "HTTP ${prStatus}" >&2; exit 1;; esac;;
+  *"-X GET"*" user") printf 'HTTP/2.0 200 OK\\r\\n\\r\\n%s' '${user}'; exit 0;;
   *"/reviews"*) case "${reviewStatus}" in 200*) printf 'HTTP/2.0 200 OK\\r\\n\\r\\n{"id":1}'; exit 0;; *) printf 'HTTP/2.0 ${reviewStatus}\\r\\n\\r\\n{"message":"refused"}'; echo "HTTP ${reviewStatus}" >&2; exit 1;; esac;;
 esac
 exit 0
@@ -142,6 +145,54 @@ test('posts on GitHub through the existing host', async () => {
   const calls = gh.calls().split('\n');
   assert.equal(calls.filter((l) => /\/files/.test(l)).length, 1);
   assert.equal(calls.filter((l) => /-X POST .*repos\/o\/r\/pulls\/7\/reviews/.test(l)).length, 1);
+});
+
+const PR7 = 'https://github.com/o/r/pull/7';
+const HEAD7 = 'abc1234def5678abc1234def5678abc1234def56';
+
+test('a moved head exits 3 with skipped superseded and posts nothing', async () => {
+  const gh = fakeGh('moved');
+  const v = verdict('mv.json', GOOD);
+  const r = await run(['pr', 'post', '--pr', PR7, '--verdict', v, '--head', 'ffffff0', '--json'], { PATH: gh.path, GH_TOKEN: 'test-token' });
+  assert.equal(r.code, 3, r.stderr);
+  const o = JSON.parse(r.stdout);
+  assert.equal(o.skipped, 'superseded'); assert.equal(o.posted, false);
+  assert.doesNotMatch(gh.calls(), /-X POST/);
+});
+
+test('a closed pull request exits 3 with skipped closed', async () => {
+  const gh = fakeGh('closed', { pr: '{"state":"closed","merged":true,"head":{"sha":"abc1234def5678abc1234def5678abc1234def56"}}' });
+  const r = await run(['pr', 'post', '--pr', PR7, '--verdict', verdict('cl.json', GOOD), '--json'], { PATH: gh.path, GH_TOKEN: 'test-token' });
+  assert.equal(r.code, 3);
+  assert.equal(JSON.parse(r.stdout).skipped, 'closed');
+  assert.match(r.stderr, /merged/);
+});
+
+test('an own review of this head and key: exit 0, alreadyPosted, no POST', async () => {
+  const body = `<!-- worca:automation -->\n<!-- worca:review head=${HEAD7} key=k1 -->\nx`;
+  const gh = fakeGh('own', { reviews: JSON.stringify([{ user: { login: 'worca-bot' }, body, commit_id: HEAD7 }]) });
+  const r = await run(['pr', 'post', '--pr', PR7, '--verdict', verdict('own.json', GOOD), '--key', 'k1', '--json'], { PATH: gh.path, GH_TOKEN: 'test-token' });
+  assert.equal(r.code, 0, r.stderr);
+  const o = JSON.parse(r.stdout);
+  assert.equal(o.alreadyPosted, true); assert.equal(o.posted, false);
+  assert.doesNotMatch(gh.calls(), /-X POST/);
+  const other = await run(['pr', 'post', '--pr', PR7, '--verdict', verdict('own.json', GOOD), '--key', 'k2', '--as', 'worca-bot'], { PATH: gh.path, GH_TOKEN: 'test-token' });
+  assert.equal(other.code, 0, other.stderr);
+  assert.match(other.stdout, /Review posted/);
+});
+
+test('an unreadable pull request exits 1 and says why', async () => {
+  const gh = fakeGh('unread', { prStatus: '500 Server Error' });
+  const r = await run(['pr', 'post', '--pr', PR7, '--verdict', verdict('un.json', GOOD)], { PATH: gh.path, GH_TOKEN: 'test-token' });
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /the review was not posted: the pull request could not be read/);
+  assert.doesNotMatch(gh.calls(), /-X POST/);
+});
+
+test('usage: a bad --key or --as exits 2', async () => {
+  const v = verdict('ka.json', GOOD);
+  assert.equal((await run(['pr', 'post', '--verdict', v, '--dry-run', '--key', 'a b'])).code, 2);
+  assert.equal((await run(['pr', 'post', '--verdict', v, '--dry-run', '--as', '-x'])).code, 2);
 });
 
 test('a refused post exits 1', async () => {

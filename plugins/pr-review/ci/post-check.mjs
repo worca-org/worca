@@ -1,4 +1,4 @@
-// Usage: --result <dir> --pr <url> --head <sha> --repo <owner/name> --fork <true|false> [--comment-only true] [--budget <json>].
+// Usage: --result <dir> --pr <url> --head <sha> --repo <owner/name> --fork <true|false> [--comment-only true] [--budget <json>] [--key <text>] [--login <name>].
 // Exit: 0 once the check is published, 1 when the check-run call fails, 2 on a bad argument.
 import { readFileSync, statSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -75,7 +75,10 @@ export async function main(argv, { spawn = spawnSync } = {}) {
     outcome = readOutcome(result);
     if (outcome?.outcome === 'verdict') {
       const posted = (commentOnly && commentCopyOf(result)) || join(result, 'verdict.json');
-      const r = spawn('worca', ['pr', 'post', '--pr', pr, '--verdict', posted, '--head', head, '--json'], { encoding: 'utf8' });
+      const key = arg(argv, '--key');
+      const login = arg(argv, '--login');
+      const r = spawn('worca', ['pr', 'post', '--pr', pr, '--verdict', posted, '--head', head, '--json',
+        ...(key ? ['--key', key] : []), ...(login ? ['--as', login] : [])], { encoding: 'utf8' });
       let json = {};
       try { json = JSON.parse(String(r.stdout ?? '')) ?? {}; } catch { json = {}; }
       post = { exit: r.status ?? 1, json };

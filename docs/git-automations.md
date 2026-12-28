@@ -269,7 +269,7 @@ Closed on Azure DevOps. Trust, debounce and limits work as for issues. Azure Dev
 fix, once per conflict. Without it the line only says that the branch conflicts with its base. A fork, and Azure DevOps,
 only get that plain line, and Azure DevOps comments are not read for the command.
 
-- The command is a whole line `/worca fix conflicts` in a new comment. Quoted text, code blocks, inline code, edited
+- The command is the first line of a new comment, exactly `/worca fix conflicts`. A later line, quoted text, code blocks, inline code, edited
   comments and Worca's own comments never count, and the command never starts a review round.
 - Permission is read from GitHub for the commenter: admin, maintain or write. Anyone else gets no answer, only an
   entry in the rule's events. It is read again just before the run starts.
@@ -281,9 +281,12 @@ only get that plain line, and Azure DevOps comments are not read for the command
   smaller of $5 and the rule's cap. Attempts count against the monthly review budget, not against the runs per day.
 - Before anything is pushed, Worca checks in code: the pull request's branch did not move, the run made one merge commit
   of the head and the base, no conflict markers are left, only files in the conflict changed, and the run reported its
-  related tests as passed (or that none relate). Then it pushes one ordinary merge commit by Worca, never forced, and
+  related tests as passed. No related tests, or tests that could not run, push nothing. Then it pushes one ordinary merge commit by Worca, never forced, and
   posts one comment with the files and the tests. Any doubt pushes nothing and says why. Worca never merges, closes or
   approves the pull request.
+- The same steps are four commands that read no database: `worca pr conflict check`, `prepare`, `verify` and `push`.
+  Each prints one result with `--json` and exits 0 for yes, 3 for refused and 1 when it could not be found out. The rule
+  calls the same functions.
 
 ## Workspaces
 

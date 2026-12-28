@@ -198,7 +198,7 @@ function postFixture({ outcome, verdict = true } = {}) {
   return dir;
 }
 
-async function runPost({ dir, worca = { status: 0, stdout: '{"event":"COMMENT"}' }, gh = { status: 0, stdout: '' }, fork = 'false', head = SHA, repo = 'o/r', commentOnly, budget }) {
+async function runPost({ dir, worca = { status: 0, stdout: '{"event":"COMMENT"}' }, gh = { status: 0, stdout: '' }, fork = 'false', head = SHA, repo = 'o/r', commentOnly, budget, extra = [] }) {
   const { main } = await import(POST_SCRIPT);
   const calls = [];
   const spawn = (cmd, args) => {
@@ -213,7 +213,7 @@ async function runPost({ dir, worca = { status: 0, stdout: '{"event":"COMMENT"}'
   process.stdout.write = (s) => { lines.push(String(s)); return true; };
   let code;
   try {
-    code = await main(['--result', dir, '--pr', 'https://github.com/o/r/pull/7', '--head', head, '--repo', repo, '--fork', fork, ...(commentOnly === undefined ? [] : ['--comment-only', commentOnly]), ...(budget === undefined ? [] : ['--budget', budget])], { spawn });
+    code = await main(['--result', dir, '--pr', 'https://github.com/o/r/pull/7', '--head', head, '--repo', repo, '--fork', fork, ...(commentOnly === undefined ? [] : ['--comment-only', commentOnly]), ...(budget === undefined ? [] : ['--budget', budget]), ...extra], { spawn });
   } finally { process.stdout.write = orig; }
   const ghCall = calls.find((c) => c.cmd === 'gh');
   const field = (k) => { const i = ghCall?.args.findIndex((a, j) => ghCall.args[j - 1] === '-f' && a.startsWith(`${k}=`)); return i >= 0 ? ghCall.args[i].slice(k.length + 1) : undefined; };
@@ -235,6 +235,23 @@ test('post-check: a comment verdict posts and publishes a success check', async 
   assert.equal(r.field('name'), 'PR review');
   assert.equal(r.field('head_sha'), SHA);
   assert.match(r.out, /^PR review: success: .+\n$/);
+});
+
+test('post-check: --key and --login reach worca pr post as --key and --as, only when given', async () => {
+  const a = await runPost({ dir: postFixture({ outcome: VERDICT_OUTCOME }), extra: ['--key', '123', '--login', 'app[bot]'] });
+  const args = a.calls[0].args;
+  assert.equal(args[args.indexOf('--key') + 1], '123');
+  assert.equal(args[args.indexOf('--as') + 1], 'app[bot]');
+  const b = await runPost({ dir: postFixture({ outcome: VERDICT_OUTCOME }), extra: ['--key', '', '--login', ''] });
+  assert.ok(!b.calls[0].args.includes('--key') && !b.calls[0].args.includes('--as'));
+});
+
+test('post-check: a post refused as superseded or closed publishes a neutral check', async () => {
+  const sup = await runPost({ dir: postFixture({ outcome: VERDICT_OUTCOME }), worca: { status: 3, stdout: '{"skipped":"superseded"}' } });
+  assert.equal(sup.conclusion, 'neutral');
+  assert.equal(sup.field('output[title]'), 'Superseded: the pull request has moved on');
+  const closed = await runPost({ dir: postFixture({ outcome: VERDICT_OUTCOME }), worca: { status: 3, stdout: '{"skipped":"closed"}' } });
+  assert.equal(closed.field('output[title]'), 'Closed: the pull request is closed or merged');
 });
 
 test('post-check: a request-changes verdict publishes a failure check', async () => {

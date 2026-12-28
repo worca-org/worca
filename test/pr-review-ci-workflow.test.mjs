@@ -440,3 +440,11 @@ test('workflow: forks: Budget is skipped and Post behaves as before', () => {
   assert.match(text, /-e PR_REVIEW_BUDGET/);
   assert.ok(text.includes('--budget "$PR_REVIEW_BUDGET"'));
 });
+
+test('workflow: the post step passes the run id and the app login to the check script', () => {
+  const step = post.steps.find((x) => /post-check\.mjs/.test(x.run || ''));
+  assert.match(step.env.PR_REVIEW_LOGIN, /app-slug/);
+  assert.match(step.env.PR_REVIEW_LOGIN, /github-actions\[bot\]/);
+  assert.match(step.run, /-e PR_REVIEW_LOGIN -e GITHUB_RUN_ID/);
+  assert.match(step.run, /--key "\$GITHUB_RUN_ID" --login "\$PR_REVIEW_LOGIN"/);
+});

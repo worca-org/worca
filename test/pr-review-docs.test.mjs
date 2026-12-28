@@ -222,3 +222,11 @@ test('docs: runs in progress holding the budget are described', () => {
   assert.ok(page.includes('When runs in progress hold the budget, the reason says what is spent, what is held for running reviews and the limit, and the review starts when a review ends.'));
   assert.ok(page.includes('heldUsd, running'));
 });
+
+test('docs: one review per head, the size note and the conflict parts are documented', () => {
+  assert.ok(read('docs/pr-review.md').includes('moved on'));
+  assert.ok(read('docs/pr-review.md').includes('more points are not shown'));
+  assert.ok(read('docs/pr-review.md').includes('On Azure DevOps'));
+  assert.ok(read('docs/cli.md').includes('worca pr conflict'));
+  assert.ok(read('docs/git-automations.md').includes('worca pr conflict'));
+});

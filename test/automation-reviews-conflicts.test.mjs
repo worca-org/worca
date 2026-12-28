@@ -33,6 +33,12 @@ function engineWith(commands) {
     notify: () => {},
   });
 }
+const openHost = (over = {}) => ({
+  getPr: async () => ({ ok: true, pr: { state: 'open', head: { sha: 'a'.repeat(40) } } }),
+  ownLogins: async () => ({ logins: ['worca-bot'], complete: true }),
+  reviewBodies: async () => ({ ok: true, items: [] }),
+  ...over,
+});
 const rounds = () => listEvents({ limit: 100 }).filter((e) => /~r\d+$/.test(e.subject));
 
 test('the command goes to the first rule with the option and starts no round', async () => {
@@ -78,7 +84,7 @@ test('postReview: the tail is the last line in the built review, the folded revi
   const reviews = [{ cycle: 1, summary: 'S', verdict: 'request_changes', issues: [{ severity: 'major', title: 'T', location: 'a.js:1' }] }];
   const sent = [];
   const answers = [{ ok: false, status: 422 }, { ok: false, status: 422 }, { ok: true }];
-  const host = { prFiles: async () => ({ ok: true, files: ['a.js'] }), review: async (a) => { sent.push(a.review); return answers.shift(); } };
+  const host = openHost({ prFiles: async () => ({ ok: true, files: ['a.js'] }), review: async (a) => { sent.push(a.review); return answers.shift(); } });
   const out = await postReview({ host, repo: REPO, number: PR, reviews, verdictFields: true, tail: 'LAST LINE' });
   assert.equal(out.ok, true);
   assert.equal(sent.length, 3);
@@ -88,10 +94,12 @@ test('postReview: the tail is the last line in the built review, the folded revi
   assert.equal(sent[2].event, 'COMMENT');
 });
 
-test('postReview: no tail is byte-identical to the built review', async () => {
+test('postReview: no tail is the built review with only the stamp line added', async () => {
   const reviews = [{ cycle: 1, summary: 'S', issues: [] }];
   const sent = [];
-  const host = { review: async (a) => { sent.push(a.review); return { ok: true }; } };
+  const host = openHost({ review: async (a) => { sent.push(a.review); return { ok: true }; } });
   await postReview({ host, repo: REPO, number: PR, reviews });
-  assert.deepEqual(sent[0], buildReview(reviews, {}));
+  const built = buildReview(reviews, {});
+  assert.equal(sent[0].body, built.body.replace('\n', `\n<!-- worca:review head=${'a'.repeat(40)} -->\n`));
+  assert.deepEqual(sent[0].comments, built.comments);
 });
