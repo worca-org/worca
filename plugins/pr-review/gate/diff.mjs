@@ -45,14 +45,22 @@ const HUNK = /^@@ -\d+(?:,\d+)? \+(\d+)/;
 
 export function parseNameStatus(text) {
   const parts = String(text).split('\0');
-  const paths = [];
+  const sections = [];
+  const all = [];
+  const renames = [];
   for (let i = 0; i + 1 < parts.length; i += 2) {
     const typeChange = parts[i].startsWith('T');
+    const renamed = parts[i].startsWith('R');
     if (/^[RC]/.test(parts[i])) i += 1;
-    paths.push(parts[i + 1]);
-    if (typeChange) paths.push(parts[i + 1]);
+    sections.push(parts[i + 1]);
+    if (typeChange) sections.push(parts[i + 1]);
+    if (renamed) {
+      all.push(parts[i]);
+      renames.push({ from: parts[i], to: parts[i + 1] });
+    }
+    all.push(parts[i + 1]);
   }
-  return paths;
+  return { sections, paths: [...new Set(all)], renames };
 }
 
 export function parseUnifiedDiff(text, paths = null) {
@@ -119,6 +127,7 @@ export function numberDiff(text) {
   const pad = (n) => String(n).padStart(6);
   return text.split('\n').map((line, i, all) => {
     if (i === all.length - 1 && line === '') return line;
+    if (line.startsWith('diff --git ')) { oldLeft = 0; newLeft = 0; }
     if (oldLeft > 0 || newLeft > 0) {
       if (line.startsWith('\\')) return `${pad('')} ${line}`;
       if (line.startsWith('-')) { oldLeft--; return `${pad('')} ${line}`; }

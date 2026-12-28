@@ -12,6 +12,7 @@ const REASONS = [
   'timeout',
   'invalid-config',
   'command-failed',
+  'no-pass',
 ]
 const KINDS = ['functional', 'nonfunctional', 'performance']
 const CHECK_STATUSES = ['pass', 'fail', 'warn', 'not-run']
@@ -19,7 +20,7 @@ const TOP_KEYS = ['version', 'status', 'reason', 'head', 'base', 'checks', 'scre
 const CHECK_KEYS = ['id', 'kind', 'name', 'status', 'route', 'detail', 'metrics', 'screenshot']
 
 const ID_RE = /^[a-z0-9][a-z0-9.-]{0,59}$/
-const NAME_RE = /^[A-Za-z0-9 ._:/#()-]{1,80}$/
+export const NAME_RE = /^[A-Za-z0-9 ._:/#()-]{1,80}$/
 const ROUTE_RE = /^[A-Za-z0-9/#?=&._-]{0,200}$/
 const METRIC_KEY_RE = /^[A-Za-z][A-Za-z0-9]{0,40}$/
 const PNG_RE = /^[a-z0-9-]{1,60}\.png$/
@@ -29,7 +30,8 @@ const CONTROL_RE = /[\u0000-\u0009\u000b-\u001f\u007f]/
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 export function statusOfChecks(checks) {
-  return checks.some((c) => c.status === 'fail') ? 'failed' : 'passed'
+  if (checks.some((c) => c.status === 'fail')) return 'failed'
+  return checks.some((c) => c.status === 'pass') ? 'passed' : 'error'
 }
 
 export function checkError(c, i) {
@@ -117,6 +119,7 @@ export function parseEvidenceText(text, { head } = {}) {
   const anyFail = e.checks.some((c) => c.status === 'fail')
   if (e.status === 'failed' && !anyFail) return fail('The status is failed but no check failed.')
   if (e.status === 'passed' && anyFail) return fail('The status is passed but a check failed.')
+  if (e.status === 'passed' && !e.checks.some((c) => c.status === 'pass')) return fail('The status is passed but no check passed.')
   return { ok: true, evidence: { ...e, reason: e.reason ?? null } }
 }
 
@@ -130,6 +133,7 @@ const REASON_LINES = {
   timeout: 'the checks ran out of time',
   'invalid-config': "the project's evidence config is not valid",
   'command-failed': "one of the project's commands failed",
+  'no-pass': 'no check passed',
   'invalid-evidence': 'the evidence did not validate',
 }
 
@@ -138,6 +142,7 @@ const codeSpan = (name) => `\`${String(name).replace(/[`\r\n]/g, ' ').slice(0, 8
 export function evidenceSummary(evidence, { required = false, available = false, criteriaDir = '' } = {}) {
   const counts = { pass: 0, fail: 0, warn: 0, notRun: 0 }
   const failed = []
+  const notRun = []
   const checks = evidence?.checks ?? []
   for (const c of checks) {
     if (c.status === 'pass') counts.pass++
@@ -145,7 +150,10 @@ export function evidenceSummary(evidence, { required = false, available = false,
       counts.fail++
       failed.push(c.name)
     } else if (c.status === 'warn') counts.warn++
-    else counts.notRun++
+    else {
+      counts.notRun++
+      notRun.push(c.name)
+    }
   }
   let status
   if (!evidence) status = available ? 'missing' : 'unavailable'
@@ -176,7 +184,12 @@ export function evidenceSummary(evidence, { required = false, available = false,
       line = `Live check: required, but ${REASON_LINES[evidence.reason] ?? 'the browser checks did not run'}.`
     }
   }
-  return { status, line, failed, counts }
+  if (line && counts.notRun > 0) {
+    const shown = notRun.slice(0, 3).map(codeSpan).join(', ')
+    const more = notRun.length > 3 ? `, and ${notRun.length - 3} more` : ''
+    line = `${line} Not run: ${shown}${more}.`
+  }
+  return { status, line, failed, notRun, counts }
 }
 
 export function renderEvidenceMd(evidence, summary) {

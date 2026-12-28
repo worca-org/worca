@@ -208,6 +208,9 @@ The criteria are three JSON files in `.worca/pr-review/` on the base branch:
 - `tripwires.json`: patterns that flag a line in the diff, each with a lens, a severity, paths to skip and the rule it
   breaks.
 
+`evidence.json` is read the same way, from the base branch only. Besides the browser setup, it may hold the test map: the key
+`checks` (see [The test map](#the-test-map)).
+
 Each file replaces the plugin's default file as a whole. Nothing is merged line by line. When a file is missing, or is
 not valid, the gate uses the plugin's default for that file and records a warning that names the file and the problem.
 
@@ -367,7 +370,7 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 | Placeholder | Value |
 |---|---|
 | `{{score}}` | The score, or `–` when no lens applies. |
-| `{{band}}` | The band's name, with "(not fully checked)" when the change needed a browser check and got none. |
+| `{{band}}` | The band's name, with "(not fully checked)" when the gate says so: the change needed a browser check and got none, a check did not run, or the diff was cut. |
 | `{{areas}}` | One line per lens that applies, marked `[ok]`, `[!]` or `[fix]`, with its counts. Required. |
 | `{{counts}}` | The counts over all lenses, for example "1 before we merge, 2 ideas", or "No points". |
 | `{{closing}}` | The band's closing line. |
@@ -464,7 +467,7 @@ Repository variables (the secrets are listed after them):
 | `PR_REVIEW_START` | `label` | `label` or `all`: what starts a review (see Events). |
 | `PR_REVIEW_COMMENT_ONLY` | not set | `true` posts a verdict that asks for changes as a comment, and the check ends `Reviewed`. |
 | `PR_REVIEW_COST_LIMIT_USD` | `5` | The most one review may cost. |
-| `PR_REVIEW_MONTHLY_BUDGET_USD` | not set | The most all reviews of a calendar month (UTC) may cost, replies included. Not set: no budget. |
+| `PR_REVIEW_MONTHLY_BUDGET_USD` | not set | The most all reviews of a calendar month (UTC) may cost, replies included. Not set: no budget. A value that is not an amount stops the Budget job with "… is not a valid amount. No review was started." |
 | `PR_REVIEW_EGRESS_ALLOW` | `api.anthropic.com` | The hosts the run may reach. |
 | `PR_REVIEW_APP_ID` | not set | The reviewer app's Client ID or App ID. Set it together with `PR_REVIEW_APP_PRIVATE_KEY` to post as that app. |
 
@@ -487,6 +490,8 @@ and shipped in a plugin of its own.
 ### Cost
 
 When the cost limit is reached the run stops and the check ends neutral.
+
+`export-verdict.mjs` also writes `checked.json` (`notFullyChecked` and `reasons` of the last cycle) next to `verdict.json`; when it cannot be read, it says not fully checked with the reason `result`.
 
 The Review job records what the run cost, in an artifact named `pr-review-cost-N` (N is the run attempt), kept 45 days. A cost is recorded only when it is above 0 and the run finished, or stopped at its cost limit with every model step reported; a review the gate skipped records 0; otherwise the cost is not known. With `PR_REVIEW_MONTHLY_BUDGET_USD` set, the Budget job sums the cost artifacts of the workflow runs created this month (UTC). A cost counts only when its artifact is not expired, was created while that attempt's Review job ran (between its start and its end), holds one `cost.json` and reads a number from 0 to 1000; when an attempt has several such artifacts, the largest cost counts. A Review that ran with no valid cost counts at the cost limit and is reported as "cost not known". That includes a review that was cancelled, for example by adding the label again. An attempt whose Review job was not run again (a partial re-run lists it with its first start) counts once. A run still in progress that started before this one also counts at the cost limit, unless its Review job was skipped, the budget held it back, or it comes from a fork; of two runs at once, only the newer one counts the older. The budget is reached when the sum is at least the budget, and a review that starts below it may pass it by one review. The cost limit per review is checked between steps, so a review can end above its own limit by the cost of the steps that were running. If the run list cannot be read (a failed call, more than 10 pages, or more than 1000 runs on one day; a month with more than 1000 runs is listed day by day), no review starts and the check says so. Budget makes about three API calls per counted run, and `GITHUB_TOKEN` allows 1000 calls an hour. When the budget is reached, raise it and add the trigger label again: the review does not restart on its own. "Re-run failed jobs" does not check the budget again; adding the trigger label does.
 
@@ -549,7 +554,9 @@ given a param when it starts, so the task text carries it, as it carries the bas
 ### When it runs
 
 The job runs when the gate criteria's `liveCheck` says the change needs one: a changed file matches `liveCheck.paths`
-and is not in `liveCheck.ignore` (see [The criteria files](#the-criteria-files)). Other pull requests get no browser checks
+and is not in `liveCheck.ignore` (see [The criteria files](#the-criteria-files)), or when a path matches an entry of the
+test map (see [The test map](#the-test-map)). The gate and the job get the same answer from the same code, so the gate's
+`liveCheck.required` is what the job acts on. Other pull requests get no browser checks
 and no comment line.
 
 ### What the job holds
@@ -611,6 +618,77 @@ An example:
 }
 ```
 
+### The test map
+
+`evidence.json` on the base branch may hold the key `checks`: a fixed map from changed paths to the checks they need,
+also for a change that touches no interface file. No model decides anything and no model drives the browser. The smoke
+`routes` stay the check every live change gets; matched entries run on top. Without `checks`, everything works as before.
+
+```json
+"checks": [
+  { "id": "page-runs", "name": "Runs page", "when": ["ui/public/runs/**"], "unless": ["**/*.md"], "page": { "path": "/#runs" } },
+  { "id": "api-runs", "name": "Runs API", "when": ["ui/routes/runs/**"], "script": ".worca/pr-review/checks/api-runs.mjs", "compare": true }
+]
+```
+
+| Key | Meaning |
+| --- | --- |
+| `id` | Lower case letters, digits and `-`, up to 30 characters, unique. It may not be, or start with, `route`, `nf`, `perf`, `cmd`, `checks` or `invalid`. |
+| `name` | The name shown for the check. |
+| `when`, `unless` | Globs, up to 20 each. A changed path hits the entry when it matches a `when` glob and no `unless` glob. |
+| `page` | `path` (and an optional `selector`, default `body`). The job runs the route check and the quality checks at 1280 and 375 px, light and dark, with a screenshot of each. |
+| `script` | A `.mjs`, `.cjs` or `.js` file in the repository, run with `node`. |
+| `compare` | Only for a script: it needs the base app too. |
+
+Exactly one of `page` and `script` is set. At most 40 entries.
+
+- **Scripts come from the base.** The job checks out `origin/<base>` into its own temp folder and runs the script from
+  there, with that folder as its working directory. A pull request that edits its own script is judged by the base's
+  script; a script missing on the base is `not-run` with the reason. A script gets the variables of the functional command
+  and writes its checks the same way (up to 20 results; ids are prefixed with the entry id).
+- **`PR_REVIEW_COMPARE_URL`** is the address of the running base app. A `compare: true` script always gets it (it is
+  `not-run` when the base cannot be built); any other script gets it when the base app is already running.
+- **A failed check is repeated once, then compared once.** A check that fails is run again on the head. When it fails again,
+  the job runs it against the base app. The base checkout and the base app are built lazily, at most once per job, and
+  shared with `performance.compareBase`. This holds for the smoke routes too, with or without a `checks` map: a failing
+  route is repeated and compared with the base. A script that runs twice on one server must not depend on a fixed name:
+  Worca's own scripts register a project with a random suffix. The result keeps the format's statuses; only the wording of `detail` tells the cases apart:
+
+| Case | Status | Detail starts with |
+| --- | --- | --- |
+| It failed, then passed when repeated | `warn` | unstable: it failed, then passed when repeated. |
+| It fails the same way on the base | `warn` | already on the base: it fails the same way on the base branch. |
+| It fails twice on the head and passes on the base | `fail` | new in this pull request: it failed twice on the head and passed on the base branch. |
+| The base could not be compared | `fail` | the head's detail, then "; not compared with the base: " and the reason (the base could not be built, the checks ran out of time, the base gave no result for it, the base did not run it) |
+
+- **Limits.** At most 12 map checks run per pull request, in map order; the rest are `not-run` ("over the limit of 12 map
+  checks per pull request"). Each run of one entry gets 180 s, within the job's `checksMs`; an entry that hits its own cap is
+  `not-run` ("it ran out of its 180 s") and the job goes on. The map never blocks: only a plain `fail` makes the evidence
+  `failed`. A check that is "already on the base", "unstable" or not compared with the base is not evidence of a fault of this pull request; every other failed check stays a lead. The runner strips those labels from the start of a detail that a script or command wrote. Screenshots stay capped at 20, so later ones are dropped.
+- **Coverage.** The gate lists the changed code files no entry covers in the scan as `notCovered` (`count`, and up to 200
+  `paths`). A code file is a changed path that the areas do not put in `docs` or `tests` and that is not under `.github/`.
+  When the project has a map and `count` is above 0, the comment adds one sentence after the evidence line: "No check
+  covers N changed files." The sentence names no path. The tests reviewer reads the list in the scan.
+
+- **The base copy comes first.** When a run can need the base (a script entry, a smoke route or page entry, or
+  `performance.compareBase`), the job makes the base copy before any setup command runs, with git hooks off, and records
+  a hash of every tracked file, taken from git's list for the base commit. The hashes are compared before each script run
+  (first, repeat, base), before the base app starts and before a result is worded "already on the base". A change gives
+  `not-run` with "a tracked file of the base copy changed after it was made, so the check was not run on it". Untracked
+  files, such as `node_modules`, do not count. A base setup that rewrites a tracked file, for example a lockfile, makes
+  every comparison `not-run`.
+- **A silent script is not a pass.** A script that exits 0 and writes no file or an empty list gives one `not-run` check.
+  A result is `passed` only when a check passed; when nothing passed and nothing failed, it is `error` with the reason
+  `no-pass`. A `not-run` check is named in the comment line.
+- **A cut diff.** When the gate cannot fit the whole diff, it takes sensitive files and files with hits first, takes small
+  files before large ones, cuts a large file at a line, even inside one hunk, and records `diffCut` in the scan. A text
+  file that the diff shows as binary (for example through `.gitattributes`) is left out, adds a security question and
+  also counts in `diffCut`. The review then reads as not fully checked.
+- **Scope.** The app and the scripts run as the same user on one machine, so a result is a check of honest changes, not proof against a hostile one.
+
+The map is read from the base branch, like the other criteria, and an invalid map is not used: the gate records a warning
+and the job reports `invalid-config`.
+
 ### The project's own functional command
 
 `functional.command` runs with the PR checkout as its folder and the scrubbed environment plus:
@@ -632,7 +710,7 @@ is not a valid list of checks, adds one failed functional check, "Project checks
 | Field | Values |
 | --- | --- |
 | `status` | `passed`, `failed`, `not-needed`, `not-configured`, `error` |
-| `reason` | only with `error`: `setup-failed`, `start-failed`, `not-ready`, `browser-missing`, `timeout`, `invalid-config`, `command-failed` |
+| `reason` | only with `error`: `setup-failed`, `start-failed`, `not-ready`, `browser-missing`, `timeout`, `invalid-config`, `command-failed`, `no-pass` (no check passed) |
 | `head` | the 40-character commit the evidence is for; evidence for another commit is refused |
 | `checks[].kind` | `functional`, `nonfunctional`, `performance` |
 | `checks[].status` | `pass`, `fail`, `warn`, `not-run` |

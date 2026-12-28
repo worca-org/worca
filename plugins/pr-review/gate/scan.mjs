@@ -1,4 +1,5 @@
 import { matchesAny } from './glob.mjs';
+import { mapHits, notCoveredOf } from './test-map.mjs';
 
 const MAX_HITS = 200;
 const MAX_TEXT = 110;
@@ -14,7 +15,7 @@ export function isCommentLine(path, text) {
 
 const anyMatch = (path, globs) => Boolean(globs) && globs.length > 0 && matchesAny(path, globs);
 
-function areaOf(path, areas) {
+export function areaOf(path, areas) {
   for (const a of areas) if (anyMatch(path, a.paths)) return a.id;
   return 'code';
 }
@@ -86,7 +87,7 @@ function skipRule(paths, changed, gate, areaIds) {
   return null;
 }
 
-export function scanDiff(files, criteria) {
+export function scanDiff(files, criteria, map = null) {
   const { gate, areas, tripwires } = criteria;
   const paths = [...files.keys()];
   let addedLines = 0;
@@ -118,11 +119,14 @@ export function scanDiff(files, criteria) {
 
   const band = gate.size.bands.find((b) => b.max === undefined || codeAdded <= b.max).name;
 
-  const live = paths.filter((p) => anyMatch(p, gate.liveCheck.paths) && !anyMatch(p, gate.liveCheck.ignore));
+  const mapped = Array.isArray(map) ? mapHits(paths, map) : null;
+  const mappedPaths = new Set(mapped?.paths);
+  const live = paths.filter((p) => (anyMatch(p, gate.liveCheck.paths) && !anyMatch(p, gate.liveCheck.ignore)) || mappedPaths.has(p));
   const liveCheck = {
     required: live.length > 0,
     why: live.length > 0 ? `${live.slice(0, 2).join(', ')} changed` : `only ${[...new Set(areaIds)].join(', ')} changed`,
     paths: live,
+    ...(mapped ? { checks: mapped.ids } : {}),
   };
 
   const reviewers = {};
@@ -141,6 +145,10 @@ export function scanDiff(files, criteria) {
     reviewers,
     skip: skipRule(paths, addedLines + removedLines, gate, areaIds),
   };
+  if (mapped) {
+    const uncovered = notCoveredOf(paths, map, areas.areas);
+    result.notCovered = { count: uncovered.length, paths: uncovered.slice(0, MAX_HITS) };
+  }
   if (all.length > MAX_HITS) result.hitsCapped = true;
   return result;
 }

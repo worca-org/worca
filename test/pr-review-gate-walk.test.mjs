@@ -15,6 +15,8 @@ import { runOpts } from '../src/core/phases.mjs';
 import { buildClaudeArgs } from '../src/core/engines/claude.mjs';
 import { runScriptExecution } from '../src/core/graph/script-runner.mjs';
 import { buildReview } from '../src/core/automation-reviews.mjs';
+import { main as exportVerdict } from '../plugins/pr-review/ci/export-verdict.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -107,6 +109,18 @@ test('walk: a code change runs task, gate, four reviewers, challenge, assemble, 
   assert.deepEqual(issues.issues, []);
   assert.ok(issues.dropped.length > 0 && issues.dropped.every((d) => d.reason === 'no consequence'), JSON.stringify(issues.dropped));
   assert.deepEqual([rows[0].verdict, rows[0].score, rows[0].issues.length], ['comment', 100, 0]);
+});
+
+test("walk: export-verdict writes the last cycle's notFullyChecked and reasons next to the verdict", { timeout: 120000 }, async () => {
+  const dir = dirname(code.state.result.path);
+  const out = tmpDir('prgatewalk-export-');
+  const log = join(out, 'run.log');
+  writeFileSync(log, `Pipeline directory: ${dir}\n`);
+  assert.equal(await exportVerdict(['--worca-app', ROOT, '--log', log, '--exit', '0', '--out', out]), 0);
+  assert.ok(existsSync(join(out, 'verdict.json')));
+  const issues = JSON.parse(readFileSync(join(dir, 'pr-issues-cycle1.json'), 'utf8'));
+  assert.equal(typeof issues.notFullyChecked, 'boolean');
+  assert.deepEqual(JSON.parse(readFileSync(join(out, 'checked.json'), 'utf8')), { version: 1, notFullyChecked: issues.notFullyChecked, reasons: issues.reasons });
 });
 
 test('walk: a kept major reaches the review as request_changes', { timeout: 120000 }, async () => {

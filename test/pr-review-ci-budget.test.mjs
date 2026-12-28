@@ -83,9 +83,9 @@ function world() {
 const stateOf = (w, over = {}) => monthState({ api: createApi({ fetch: w.fetch, base: 'https://api.test', token: 'tok' }), repo: REPO, workflowFile: FILE,
   runId: 200, runAttempt: 1, budgetUsd: 20, capUsd: 5, nowMs: NOW, ...over });
 
-test('parseUsd: not a number fails with the variable\'s name', () => {
+test('parseUsd: not an amount fails with the variable\'s name', () => {
   assert.equal(parseUsd('12.5', 'X'), 12.5);
-  for (const bad of ['', '-1', '1e3', ' 5', 'abc', '1.']) assert.throws(() => parseUsd(bad, 'PR_REVIEW_MONTHLY_BUDGET_USD'), /^Error: PR review: PR_REVIEW_MONTHLY_BUDGET_USD must be a number$/);
+  for (const bad of ['', '-1', '1e3', ' 5', 'abc', '1.']) assert.throws(() => parseUsd(bad, 'PR_REVIEW_MONTHLY_BUDGET_USD'), /^Error: PR review: PR_REVIEW_MONTHLY_BUDGET_USD is not a valid amount\. No review was started\.$/);
 });
 
 test('monthOf and workflowFileOf: UTC month start and next, the file of the ref', () => {
@@ -291,7 +291,7 @@ test('unreadable: non-2xx, bad JSON, over 10 pages, total_count over 1000 → ex
   assert.equal((await run((w) => { w.fail = (u) => (u.pathname.endsWith('/jobs') ? err(500)() : null); })).code, 1);
 });
 
-test('main: allowed writes allowed=true; reached writes the held JSON and exits 0; a bad number writes no outputs', async () => {
+test('main: allowed writes allowed=true; reached writes the held JSON and exits 0; a bad number writes no outputs', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'budget-'));
   const w = world(); w.run(100); w.review(100, { cost: 25 });
   const out1 = join(dir, 'a');
@@ -303,6 +303,12 @@ test('main: allowed writes allowed=true; reached writes the held JSON and exits 
   assert.deepEqual([held.kind, held.spentUsd, held.limitUsd, held.resetsAt], ['reached', 25, 20, '2027-01-01T00:00:00.000Z']);
   const out3 = join(dir, 'c');
   assert.equal(await main({ ...ENV, PR_REVIEW_MONTHLY_BUDGET_USD: '', GITHUB_OUTPUT: out3 }, { fetch: w.fetch, now: () => NOW }), 1);
+  assert.throws(() => readFileSync(out3), /ENOENT/);
+  const printed = [];
+  t.mock.method(process.stdout, 'write', (s) => { printed.push(String(s)); return true; });
+  assert.equal(await main({ ...ENV, PR_REVIEW_MONTHLY_BUDGET_USD: 'abc', GITHUB_OUTPUT: out3 }, { fetch: w.fetch, now: () => NOW }), 1);
+  t.mock.restoreAll();
+  assert.deepEqual(printed, ['::error::PR review: PR_REVIEW_MONTHLY_BUDGET_USD is not a valid amount. No review was started.\n']);
   assert.throws(() => readFileSync(out3), /ENOENT/);
 });
 

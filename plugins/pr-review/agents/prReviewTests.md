@@ -93,4 +93,6 @@ Look for these:
 - sleeps and real clocks;
 - tests that reach the real home folder or the network;
 - changed source with no test change (the scan's `source-without-tests` question);
+- `notCovered` in the scan: changed code files that no check of the project's test map covers (`count`, and up to 200 `paths`). Name the ones that carry behaviour;
+- the test map's checks reach you through the scan, not the browser results.
 - CI and gate files: the scan's hits and questions with the lens `gates` are yours too, for example `ci-changed`.
