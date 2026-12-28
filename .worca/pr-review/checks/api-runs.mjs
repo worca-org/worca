@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addProject, api, finishRun, readEnv, results, settledRead, shapeDiff, shapeOf } from './lib.mjs';
+import { addProject, api, finishRun, readEnv, results, settledRead, shapeDiff, shapeOf, writeThenClean } from './lib.mjs';
 
 const env = readEnv();
 const r = results(env.out);
@@ -69,6 +69,5 @@ try {
 } catch (e) {
   r.fail('error', 'The API check ran', e.message);
 } finally {
-  rmSync(dir, { recursive: true, force: true });
-  r.write();
+  writeThenClean(r, () => rmSync(dir, { recursive: true, force: true }));
 }

@@ -26,6 +26,13 @@ export function results(out) {
   return { list, pass: add('pass'), fail: add('fail'), warn: add('warn'), write: () => writeFileSync(out, JSON.stringify(list)) };
 }
 
+export function writeThenClean(r, ...cleanups) {
+  try { r.write(); } catch (e) { console.error(`the result was not written: ${e.message}`); }
+  for (const cleanup of cleanups) {
+    try { cleanup(); } catch (e) { console.error(`cleanup failed: ${e.message}`); }
+  }
+}
+
 export async function api(base, method, path, body) {
   try {
     const res = await fetch(new URL(path, base), {

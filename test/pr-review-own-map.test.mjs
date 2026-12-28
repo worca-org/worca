@@ -79,3 +79,27 @@ test('lib.mjs: shapeOf and shapeDiff tell removed, added and changed keys apart'
   assert.deepEqual(shapeDiff(shapeOf({ at: 'x', run: { id: 1 } }), shapeOf({ at: null, run: null })), { removed: [], added: [], changed: [] });
   assert.deepEqual(shapeDiff(shapeOf({ list: [] }), shapeOf({ list: [{ a: 1 }] })), { removed: [], added: [], changed: [] });
 });
+
+test('lib.mjs: writeThenClean writes the result before a cleanup that throws, and does not throw', async () => {
+  const { writeThenClean } = await import('../.worca/pr-review/checks/lib.mjs');
+  const order = [];
+  const r = { write: () => order.push('write') };
+  const quiet = console.error;
+  console.error = () => {};
+  try {
+    writeThenClean(r, () => { order.push('first'); throw new Error('boom'); }, () => order.push('second'));
+    writeThenClean({ write: () => { throw new Error('disk'); } }, () => order.push('after failed write'));
+  } finally { console.error = quiet; }
+  assert.deepEqual(order, ['write', 'first', 'second', 'after failed write']);
+});
+
+test('every map script ends in writeThenClean and calls no rmSync or write outside it', () => {
+  for (const f of ['mock-run', 'chat', 'api-runs']) {
+    const src = read(`.worca/pr-review/checks/${f}.mjs`);
+    const finallyAt = src.lastIndexOf('} finally {');
+    const tail = src.slice(finallyAt);
+    assert.match(tail, /^\} finally \{\n  writeThenClean\(r, .*\);\n\}\n$/, f);
+    assert.doesNotMatch(src.slice(0, finallyAt), /r\.write\(\)/, f);
+    assert.equal((src.match(/rmSync\(/g) || []).length, 1, f);
+  }
+});

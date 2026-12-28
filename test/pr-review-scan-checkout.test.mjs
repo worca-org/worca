@@ -108,3 +108,54 @@ test('scan-checkout: an invalid evidence.json gives no map and one warning', () 
   assert.equal(r.warnings.filter((w) => /test map/.test(w)).length, 1);
   assert.match(r.warnings.at(-1), /^the test map in \.worca\/pr-review\/evidence\.json is not used: /);
 });
+
+function renameRepo(baseFiles, moves, baseMap) {
+  const dir = tmpDir('scancheckout-rename-');
+  git(dir, 'init', '-q');
+  const files = { 'README.md': '# hi\n', ...baseFiles, ...(baseMap ? { '.worca/pr-review/evidence.json': evidenceJson(baseMap) } : {}) };
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(join(dir, ...rel.split('/'), '..'), { recursive: true });
+    writeFileSync(join(dir, ...rel.split('/')), text);
+  }
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'first');
+  git(dir, 'branch', 'pr-base');
+  for (const [from, to] of moves) {
+    mkdirSync(join(dir, ...to.split('/'), '..'), { recursive: true });
+    git(dir, 'mv', from, to);
+  }
+  git(dir, 'commit', '-q', '-m', 'move');
+  return dir;
+}
+const scanOf = (cwd) => scanCheckout({ cwd, base: 'pr-base', criteriaDir: '.worca/pr-review', exec: exec(cwd) });
+const BODY = Array.from({ length: 20 }, (_, i) => `line ${i}\n`).join('');
+
+test("scan-checkout: a rename out of a sensitive area keeps the old path's area, the sensitive flag and the questions", () => {
+  const cwd = renameRepo({ 'package.json': `{"name":"x",\n${BODY.replaceAll('line', '"k":')}}\n` }, [['package.json', 'docs/old.txt']]);
+  const r = scanOf(cwd);
+  assert.deepEqual(r.renames, [{ from: 'package.json', to: 'docs/old.txt' }]);
+  assert.ok(r.scan.sensitive.some((x) => x.path === 'package.json'));
+  assert.equal(r.scan.areas.deps, 1);
+  assert.ok(r.scan.questions.some((q) => q.paths.includes('package.json')));
+});
+
+test('scan-checkout: a code file renamed into docs is not skipped as docs-only', () => {
+  const cwd = renameRepo({ 'src/a.mjs': BODY }, [['src/a.mjs', 'docs/a.md']]);
+  const { scan } = scanOf(cwd);
+  assert.equal(scan.skip, null);
+  assert.equal(scan.files, 2);
+});
+
+test('scan-checkout: the test map entry of the old path is matched; notCovered lists the old path when nothing covers it', () => {
+  const map = [{ id: 'lib-check', name: 'Lib', when: ['lib/**'], script: 'c.mjs' }];
+  const hit = scanOf(renameRepo({ 'lib/a.mjs': BODY }, [['lib/a.mjs', 'docs/a.md']], map)).scan;
+  assert.deepEqual(hit.liveCheck.checks, ['lib-check']);
+  const miss = scanOf(renameRepo({ 'other/a.mjs': BODY }, [['other/a.mjs', 'docs/a.md']], map)).scan;
+  assert.deepEqual(miss.notCovered.paths, ['other/a.mjs']);
+});
+
+test('scan-checkout: a copy adds no old path', () => {
+  const cwd = repoWithMap({ 'src/a.mjs': BODY }, { 'src/copy.mjs': BODY });
+  const r = scanOf(cwd);
+  assert.deepEqual([r.renames, r.paths, r.scan.files], [[], ['src/copy.mjs'], 1]);
+});

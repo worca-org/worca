@@ -147,6 +147,10 @@ test('agents: core, design and challenge read the browser results as data; secur
   for (const key of ['prReviewSecurity', 'prReviewTests']) assert.ok(!brief(key).includes('Browser results'), key);
 });
 
+test('agents: tests and challenge say only a check worded as new is evidence of a fault of this pull request', () => {
+  for (const key of ['prReviewTests', 'prReviewChallenge']) assert.ok(brief(key).includes('Only a check whose detail starts with "new in this pull request:" is evidence of a fault of this pull request.'), key);
+});
+
 test('agents: a copy of the workflow without the evidence wires validates', () => {
   const graph = JSON.parse(readFileSync(join(PLUGIN, 'workflows', 'default.json'), 'utf8'));
   const agents = loadAgentRegistry(AGENTS);

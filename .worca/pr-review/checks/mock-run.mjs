@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addProject, finishRun, openBrowser, readEnv, results, waitFor } from './lib.mjs';
+import { addProject, finishRun, openBrowser, readEnv, results, waitFor, writeThenClean } from './lib.mjs';
 
 const env = readEnv();
 const r = results(env.out);
@@ -41,7 +41,5 @@ try {
 } catch (e) {
   r.fail('error', 'The mock run check ran', e.message);
 } finally {
-  browser?.close();
-  rmSync(dir, { recursive: true, force: true });
-  r.write();
+  writeThenClean(r, () => browser?.close(), () => rmSync(dir, { recursive: true, force: true }));
 }

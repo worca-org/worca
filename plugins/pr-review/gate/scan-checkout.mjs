@@ -14,9 +14,11 @@ export function scanCheckout({ cwd, base, criteriaDir, exec, readMap = loadEvide
   const warnings = [...loaded.warnings];
   if (evidence.invalid) warnings.push(`the test map in ${criteriaDir}/evidence.json is not used: ${evidence.invalid}`);
   const u0 = exec([...DIFF_ARGS, '-U0', `${base}...HEAD`]);
-  const paths = parseNameStatus(exec([...DIFF_ARGS, '--name-status', '-z', `${base}...HEAD`]));
-  const scan = scanDiff(parseUnifiedDiff(u0, paths), loaded.criteria, map);
-  return { criteria: loaded.criteria, sources: loaded.sources, warnings, scan, paths };
+  const { sections, paths, renames } = parseNameStatus(exec([...DIFF_ARGS, '--name-status', '-z', `${base}...HEAD`]));
+  const files = parseUnifiedDiff(u0, sections);
+  for (const { from } of renames) if (!files.has(from)) files.set(from, { status: 'D', added: [], removed: [] });
+  const scan = scanDiff(files, loaded.criteria, map);
+  return { criteria: loaded.criteria, sources: loaded.sources, warnings, scan, paths, sections, renames };
 }
 
 export const liveCheckOf = (args) => scanCheckout(args).scan.liveCheck;

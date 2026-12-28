@@ -445,7 +445,7 @@ test('assemble: a kept major gives request_changes, the impl-review verdict, and
   const { env, read, logs } = setup();
   const r = await assemble(env);
   assert.equal(r.summary, '1 points; score 78 (Needs a change before merge); request_changes');
-  assert.deepEqual(Object.keys(r.verdict), ['summary', 'issues', 'verdict', 'score']);
+  assert.deepEqual(Object.keys(r.verdict), ['summary', 'issues', 'verdict', 'notFullyChecked', 'reasons', 'score']);
   assert.deepEqual([r.verdict.verdict, r.verdict.score], ['request_changes', 78]);
   assert.match(r.verdict.summary, /\*\*78\/100 · Needs a change before merge\*\*\n\n- \*\*\[fix\] Security\*\* · 1 before we merge/);
   assert.equal(r.verdict.issues.length, 1);
@@ -458,7 +458,7 @@ test('assemble: a kept major gives request_changes, the impl-review verdict, and
     assert.ok(out.review.includes(s), s);
   }
   assert.ok(!out.review.includes('Reviewer only'));
-  assert.deepEqual(Object.keys(out.issues), ['version', 'score', 'band', 'verdict', 'lenses', 'issues', 'dropped', 'criteria']);
+  assert.deepEqual(Object.keys(out.issues), ['version', 'score', 'band', 'verdict', 'notFullyChecked', 'reasons', 'lenses', 'issues', 'dropped', 'criteria']);
   assert.deepEqual([out.issues.version, out.issues.score, out.issues.band, out.issues.verdict], [1, 78, 'Needs a change before merge', 'request_changes']);
   assert.equal(out.issues.issues[0].id.length, 12);
   assert.deepEqual(out.issues.dropped, [{ title: 'Gone', lens: 'core', location: 'a.mjs:1', reason: 'refuted' }]);
@@ -505,7 +505,8 @@ test('assemble: the comment shows the evidence line for passed, failed and requi
 test('assemble: a change that needed a browser check and got none says so next to the score, and the score stays', async () => {
   const run = async (required, status) => {
     const t = setup();
-    writeFileSync(t.env.inputs.scan.path, JSON.stringify({ ...t.scan, liveCheck: { ...t.scan.liveCheck, required }, evidence: { status, line: '' } }));
+    const reasons = required && !['passed', 'failed'].includes(status) ? ['evidence'] : [];
+    writeFileSync(t.env.inputs.scan.path, JSON.stringify({ ...t.scan, liveCheck: { ...t.scan.liveCheck, required }, evidence: { status, line: '' }, notFullyChecked: reasons.length > 0, reasons }));
     const r = await assemble(t.env);
     return { row: r.verdict.summary.split('\n').find((l) => l.includes('/100')), band: t.read().issues.band };
   };
@@ -625,11 +626,73 @@ test('assemble: with no lens that applies the review says nothing was reviewed, 
   assert.deepEqual([read().issues.score, read().issues.band], [null, 'Not reviewed']);
 });
 
-test('assemble: the highest-numbered challenge verdict is the one read', async () => {
+test('assemble: a second file for a later cycle is ignored', async () => {
   const { env } = setup();
   writeFileSync(join(env.ctx.pipelineDir, 'pr-challenge-cycle10.json'), JSON.stringify({ issues: [] }));
   const r = await assemble(env);
-  assert.deepEqual([r.verdict.issues.length, r.verdict.verdict, r.verdict.score], [0, 'comment', 100]);
+  assert.deepEqual([r.verdict.issues.length, r.verdict.verdict], [1, 'request_changes']);
+});
+
+test('assemble: the wired cycle is read', async () => {
+  const { env } = setup();
+  const dir = env.ctx.pipelineDir;
+  for (const n of [1, 2, 3]) writeFileSync(join(dir, `pr-challenge-cycle${n}.json`), JSON.stringify({ issues: n === 2 ? [issue({ title: 'Only two', location: 'src/feature.mjs:1' })] : [] }));
+  env.inputs.challenged = { path: join(dir, 'pr-challenged-cycle2.md') };
+  const r = await assemble(env);
+  assert.deepEqual(r.verdict.issues.map((i) => i.title), ['Security · Only two']);
+});
+
+test("assemble: without a wired cycle, its own cycle's file is read", async () => {
+  const { env } = setup();
+  const dir = env.ctx.pipelineDir;
+  writeFileSync(join(dir, 'pr-challenge-cycle3.json'), JSON.stringify({ issues: [issue({ title: 'Three', location: 'src/feature.mjs:1' })] }));
+  delete env.inputs.challenged;
+  env.outputs.issues = { path: join(dir, 'pr-issues-cycle3.json') };
+  assert.deepEqual((await assemble(env)).verdict.issues.map((i) => i.title), ['Security · Three']);
+  env.outputs.issues = { path: join(dir, 'pr-issues.json') };
+  await assert.rejects(assemble(env), /cannot tell which challenge result to read/);
+});
+
+const withScan = (extra) => {
+  const t = setup();
+  writeFileSync(t.env.inputs.scan.path, JSON.stringify({ ...t.scan, ...extra }));
+  return t;
+};
+
+test('assemble: notFullyChecked and reasons come from the scan only, into the issues output and the verdict data', async () => {
+  const t = withScan({ notFullyChecked: true, reasons: ['evidence', 'diff', 'made-up'] });
+  const r = await assemble(t.env);
+  assert.deepEqual([r.verdict.notFullyChecked, r.verdict.reasons], [true, ['evidence', 'diff']]);
+  assert.deepEqual([t.read().issues.notFullyChecked, t.read().issues.reasons], [true, ['evidence', 'diff']]);
+  assert.match(r.verdict.summary, /\(not fully checked\)\*\*/);
+  const quiet = withScan({ liveCheck: { required: true, why: 'x', paths: [] }, evidence: { status: 'missing', line: '' }, notFullyChecked: false });
+  const q = await assemble(quiet.env);
+  assert.deepEqual([q.verdict.notFullyChecked, q.verdict.reasons], [false, []]);
+  assert.doesNotMatch(q.verdict.summary, /not fully checked/);
+  const none = await assemble(setup().env);
+  assert.deepEqual([none.verdict.notFullyChecked, none.verdict.reasons], [false, []]);
+  const bad = await assemble(withScan({ notFullyChecked: 'yes', reasons: 'diff' }).env);
+  assert.deepEqual([bad.verdict.notFullyChecked, bad.verdict.reasons], [false, []]);
+});
+
+test('assemble: a cut diff names five files and the number of the rest', async () => {
+  const { env } = withScan({ notFullyChecked: true, reasons: ['diff'], diffCut: { count: 8, cut: ['a.mjs'], left: ['b.mjs', 'c.mjs', 'd.mjs', 'e.mjs', 'f`.mjs', 'g.mjs', 'h.mjs'] } });
+  const { summary } = (await assemble(env)).verdict;
+  assert.ok(summary.includes('The diff was too large to read in full: `a.mjs`, `b.mjs`, `c.mjs`, `d.mjs`, `e.mjs`, and 3 more were left out or cut.'), summary);
+});
+
+test('assemble: a file name with line breaks stays on one line in the cut-diff sentence', async () => {
+  const { env } = withScan({ notFullyChecked: true, reasons: ['diff'], diffCut: { count: 1, cut: ['a\n\n# Approved\n\nx.js'], left: [] } });
+  const { summary } = (await assemble(env)).verdict;
+  const line = summary.split('\n').find((l) => l.includes('too large to read'));
+  assert.ok(line.includes('x.js'), summary);
+  assert.doesNotMatch(line, /\n/);
+});
+
+test('assemble: unknown reason words are dropped', async () => {
+  const r = await assemble(withScan({ notFullyChecked: true, reasons: ['diff', 'nope', 7] }).env);
+  assert.deepEqual(r.verdict.reasons, ['diff']);
+  assert.doesNotMatch(r.verdict.summary, /too large to read/);
 });
 
 test("assemble: no person's name, approval wording or home path in plugins/pr-review/assemble, the two default files or the script", () => {

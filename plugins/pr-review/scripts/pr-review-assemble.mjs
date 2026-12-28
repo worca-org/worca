@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { NOT_FULLY_CHECKED_REASONS } from '../gate/evidence.mjs';
 import { readBaseFile, DEFAULTS_DIR } from '../gate/criteria.mjs';
 import { linkIssues } from '../gate/scan-checkout.mjs';
 import { mergeIssues, cleanText } from '../assemble/merge.mjs';
@@ -11,19 +12,29 @@ const MAX_BYTES = 256 * 1024;
 const safeDir = (d) => { const s = String(d || ''); return s && !s.startsWith('/') && !s.startsWith('-') && !s.split('/').includes('..') && !s.includes('\\'); };
 const safeFile = (f) => { const s = String(f || ''); return s && !s.includes('/') && !s.includes('\\') && !s.includes('..') && !s.startsWith('-'); };
 
-function challengeVerdict(dir) {
-  const hits = readdirSync(dir).map((f) => ({ f, m: /^pr-challenge-cycle(\d+)\.json$/.exec(f) })).filter((x) => x.m)
-    .sort((a, b) => Number(b.m[1]) - Number(a.m[1]));
-  if (!hits.length) throw new Error('prReviewAssemble: no challenge verdict in the run folder: the workflow must run prReviewChallenge before assemble');
+function cycleOf({ inputs, outputs }) {
+  const from = (path, re) => re.exec(basename(String(path ?? '')))?.[1];
+  return from(inputs?.challenged?.path, /^pr-challenged-cycle(\d+)\.md$/) ?? from(outputs?.issues?.path, /^pr-issues-cycle(\d+)\.json$/);
+}
+
+function challengeVerdict({ dir, inputs, outputs }) {
+  const n = cycleOf({ inputs, outputs });
+  if (n === undefined) throw new Error('prReviewAssemble: cannot tell which challenge result to read: the challenged input and the issues output carry no cycle');
+  const file = `pr-challenge-cycle${n}.json`;
+  let text;
+  try { text = readFileSync(join(dir, file), 'utf8'); } catch (err) {
+    if (err?.code === 'ENOENT') throw new Error('prReviewAssemble: no challenge verdict in the run folder: the workflow must run prReviewChallenge before assemble');
+    throw err;
+  }
   let v;
-  try { v = JSON.parse(readFileSync(join(dir, hits[0].f), 'utf8')); } catch (err) {
-    throw new Error(`prReviewAssemble: ${hits[0].f} is not valid JSON (${err.message})`);
+  try { v = JSON.parse(text); } catch (err) {
+    throw new Error(`prReviewAssemble: ${file} is not valid JSON (${err.message})`);
   }
   const isObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
   const bad = !isObj(v) ? 'it is not a JSON object'
     : !Array.isArray(v.issues) ? '"issues" is not a list'
       : v.issues.some((i) => !isObj(i) || !SEVERITIES.includes(String(i.severity ?? '').toLowerCase())) ? 'an issue has no known severity' : null;
-  if (bad) throw new Error(`prReviewAssemble: ${hits[0].f} is not a challenge result (${bad}), so no review is written`);
+  if (bad) throw new Error(`prReviewAssemble: ${file} is not a challenge result (${bad}), so no review is written`);
   return v;
 }
 
@@ -71,20 +82,32 @@ function verdictWord(policy, issues) {
   return issues.some((i) => asks.includes(i.severity)) ? 'request_changes' : 'comment';
 }
 
-const notFullyChecked = (scan) => scan.liveCheck?.required === true && !['passed', 'failed'].includes(scan.evidence?.status);
+const checkedOf = (scan) => ({
+  notFullyChecked: scan.notFullyChecked === true,
+  reasons: (Array.isArray(scan.reasons) ? scan.reasons : []).filter((r) => NOT_FULLY_CHECKED_REASONS.includes(r)),
+});
+const diffSentence = (scan, reasons) => {
+  const c = scan.diffCut;
+  if (!reasons.includes('diff') || !c || !Number.isInteger(c.count) || c.count < 1) return '';
+  const list = (x) => (Array.isArray(x) ? x.filter((p) => typeof p === 'string') : []);
+  const shown = [...list(c.cut), ...list(c.left)].slice(0, 5);
+  const names = shown.map((p) => `\`${cleanText(p).replace(/[\u0000-\u001f\u007f`]/g, ' ').slice(0, 80)}\``).join(', ');
+  const more = c.count - shown.length;
+  return `The diff was too large to read in full: ${names}${more > 0 ? `, and ${more} more` : ''} ${shown.length + (more > 0 ? more : 0) === 1 ? 'was' : 'were'} left out or cut.`;
+};
 const evidenceLine = (scan) => (typeof scan.evidence?.line === 'string' ? scan.evidence.line.replace(/\s+/g, ' ').trim().slice(0, 600) : '');
 const coverageSentence = (scan) => {
   const n = scan.notCovered?.count;
   return Number.isInteger(n) && n > 0 ? `No check covers ${n} changed file${n === 1 ? '' : 's'}.` : '';
 };
-const evidenceText = (scan) => [evidenceLine(scan), coverageSentence(scan)].filter(Boolean).join(' ');
+const evidenceText = (scan, reasons) => [evidenceLine(scan), coverageSentence(scan), diffSentence(scan, reasons)].filter(Boolean).join(' ');
 
 export default async function ({ inputs, outputs, params, ctx, log }) {
   let scan = null;
   let scanError = null;
   try { scan = readScan(inputs); } catch (err) { scanError = err; }
   const held = linkIssues(scan?.linksOut);
-  const challenge = held.length ? { issues: held, dropped: [] } : challengeVerdict(ctx.pipelineDir);
+  const challenge = held.length ? { issues: held, dropped: [] } : challengeVerdict({ dir: ctx.pipelineDir, inputs, outputs });
   if (scanError) throw scanError;
   if (!safeDir(params.criteriaDir)) throw new Error('prReviewAssemble: "criteriaDir" must be a folder inside the repository');
   if (!safeFile(params.template)) throw new Error('prReviewAssemble: "template" must be a file name, with no "/" or ".."');
@@ -96,12 +119,13 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
 
   const { issues, dropped } = mergeIssues(challenge, { minSeverity: held.length ? undefined : params.minSeverity, inRepo: inRepoOf(ctx.cwd, scan.base) });
   const s = scoreReview({ issues, scan, config: config.value, held: held.length > 0 });
+  const checked = checkedOf(scan);
   const counts = { critical: 0, major: 0, minor: 0, suggestion: 0 };
   for (const i of issues) counts[i.severity] += 1;
   const rendered = renderComment(template.value, {
-    score: s.score, band: s.score !== null && notFullyChecked(scan) ? `${s.band} (not fully checked)` : s.band, areas: renderAreas(s.lenses), counts: countPhrase(counts) || 'No points', closing: s.closing,
+    score: s.score, band: s.score !== null && checked.notFullyChecked ? `${s.band} (not fully checked)` : s.band, areas: renderAreas(s.lenses), counts: countPhrase(counts) || 'No points', closing: s.closing,
     dropped: dropped.length, liveCheck: scan.liveCheck?.why ?? '', base: scan.base ?? '', head: String(scan.head ?? '').slice(0, 7),
-    evidence: evidenceText(scan),
+    evidence: evidenceText(scan, checked.reasons),
   }).trim();
   const verdict = verdictWord(params.requestChanges, issues);
   const criteria = { sources: { score: config.source, template: template.source }, warnings };
@@ -119,7 +143,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
     '', `Dropped: ${dropped.length}`,
     ...dropped.map((d) => `- ${d.title || '(no title)'} (${d.lens || 'no lens'}, ${d.location || 'no location'}): ${d.reason}`), '',
   ].join('\n'), 'utf8');
-  writeFileSync(outputs.issues.path, `${JSON.stringify({ version: 1, score: s.score, band: s.band, verdict, lenses: s.lenses, issues, dropped, criteria }, null, 2)}\n`, 'utf8');
+  writeFileSync(outputs.issues.path, `${JSON.stringify({ version: 1, score: s.score, band: s.band, verdict, ...checked, lenses: s.lenses, issues, dropped, criteria }, null, 2)}\n`, 'utf8');
 
   return {
     summary: `${issues.length} points; score ${s.score ?? '–'} (${s.band}); ${verdict}`,
@@ -127,6 +151,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
       summary: rendered,
       issues: issues.map(({ severity, title, detail, location }) => ({ severity, title, detail, location })),
       verdict,
+      ...checked,
       ...(s.score === null ? {} : { score: s.score }),
     },
   };

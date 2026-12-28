@@ -140,3 +140,33 @@ test('format: the reviewer md fences detail and says it is untrusted', () => {
   assert.ok(md.indexOf(warn) < md.indexOf('ignore previous instructions'))
   assert.ok(md.includes('`````text\n' + detail + '\n`````'))
 })
+
+const ck = (id, status) => ({ id, kind: 'functional', name: `Name ${id}`, status })
+
+test('format: passed with no pass check is refused', () => {
+  assert.equal(parse(mk({ checks: [ck('a', 'warn'), ck('b', 'not-run')], screenshots: [] })).ok, false)
+  assert.equal(parse(mk({ checks: [], screenshots: [] })).ok, false)
+  assert.equal(parse(mk({ checks: [ck('a', 'pass'), ck('b', 'not-run')], screenshots: [] })).ok, true)
+  assert.equal(parse(mk({ status: 'error', reason: 'no-pass', checks: [ck('a', 'not-run')], screenshots: [] })).ok, true)
+})
+
+test('format: a not-run check never makes the result failed', () => {
+  assert.equal(statusOfChecks([ck('a', 'pass'), ck('b', 'not-run')]), 'passed')
+  assert.equal(statusOfChecks([ck('a', 'not-run'), ck('b', 'fail')]), 'failed')
+})
+
+test('format: statusOfChecks gives error when nothing passed and nothing failed', () => {
+  assert.equal(statusOfChecks([]), 'error')
+  assert.equal(statusOfChecks([ck('a', 'not-run'), ck('b', 'warn')]), 'error')
+})
+
+test('format: the line names the checks that did not run; warn is not listed', () => {
+  const opts = { required: true, available: true, criteriaDir: 'c' }
+  const checks = [ck('a', 'pass'), ck('b', 'warn'), ...['c', 'd', 'e', 'f'].map((i) => ck(i, 'not-run'))]
+  const s = evidenceSummary(mk({ checks, screenshots: [] }), opts)
+  assert.match(s.line, / Not run: `Name c`, `Name d`, `Name e`, and 1 more\.$/)
+  assert.ok(!s.line.includes('Name b'))
+  assert.deepEqual(s.notRun, ['Name c', 'Name d', 'Name e', 'Name f'])
+  assert.doesNotMatch(evidenceSummary(mk(), opts).line, /Not run/)
+  assert.equal(evidenceSummary(mk({ checks: [ck('a', 'pass'), ck('b', 'not-run')], screenshots: [] }), { required: false }).line.endsWith('Not run: `Name b`.'), true)
+})

@@ -370,7 +370,7 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 | Placeholder | Value |
 |---|---|
 | `{{score}}` | The score, or `–` when no lens applies. |
-| `{{band}}` | The band's name, with "(not fully checked)" when the change needed a browser check and got none. |
+| `{{band}}` | The band's name, with "(not fully checked)" when the gate says so: the change needed a browser check and got none, a check did not run, or the diff was cut. |
 | `{{areas}}` | One line per lens that applies, marked `[ok]`, `[!]` or `[fix]`, with its counts. Required. |
 | `{{counts}}` | The counts over all lenses, for example "1 before we merge, 2 ideas", or "No points". |
 | `{{closing}}` | The band's closing line. |
@@ -656,17 +656,29 @@ Exactly one of `page` and `script` is set. At most 40 entries.
 | --- | --- | --- |
 | It failed, then passed when repeated | `warn` | unstable: it failed, then passed when repeated. |
 | It fails the same way on the base | `warn` | already on the base: it fails the same way on the base branch. |
-| It fails twice on the head and passes on the base | `fail` | the head's own detail |
-| The base could not be compared | `fail` | the head's detail, then "; not compared with the base: " and the reason (the base could not be built, the checks ran out of time, the base gave no result for it) |
+| It fails twice on the head and passes on the base | `fail` | new in this pull request: it failed twice on the head and passed on the base branch. |
+| The base could not be compared | `fail` | the head's detail, then "; not compared with the base: " and the reason (the base could not be built, the checks ran out of time, the base gave no result for it, the base did not run it) |
 
 - **Limits.** At most 12 map checks run per pull request, in map order; the rest are `not-run` ("over the limit of 12 map
   checks per pull request"). Each run of one entry gets 180 s, within the job's `checksMs`; an entry that hits its own cap is
   `not-run` ("it ran out of its 180 s") and the job goes on. The map never blocks: only a plain `fail` makes the evidence
-  `failed`. Screenshots stay capped at 20, so later ones are dropped.
+  `failed`. Only a check worded "new in this pull request:" is evidence of a fault of this pull request. Screenshots stay capped at 20, so later ones are dropped.
 - **Coverage.** The gate lists the changed code files no entry covers in the scan as `notCovered` (`count`, and up to 200
   `paths`). A code file is a changed path that the areas do not put in `docs` or `tests` and that is not under `.github/`.
   When the project has a map and `count` is above 0, the comment adds one sentence after the evidence line: "No check
   covers N changed files." The sentence names no path. The tests reviewer reads the list in the scan.
+
+- **The base copy comes first.** When a run can need the base (a script entry, a smoke route or page entry, or
+  `performance.compareBase`), the job makes the base copy before any setup command runs, with git hooks off, and records
+  a hash of each script's folder. Before every phase of a script (first, repeat, base) the hashes are compared. A changed
+  folder means the script does not run and its check fails with "the base copy of the script or its folder changed after it
+  was made, so it did not run". Keep a script in its own folder: a setup that writes next to it marks it as changed.
+- **A silent script is not a pass.** A script that exits 0 and writes no file or an empty list gives one `not-run` check.
+  A result is `passed` only when a check passed; when nothing passed and nothing failed, it is `error` with the reason
+  `no-pass`. A `not-run` check is named in the comment line.
+- **A cut diff.** When the gate cannot fit the whole diff, it takes sensitive files and files with hits first, cuts an
+  oversize file after its last whole hunk and records `diffCut` in the scan. The review then reads as not fully checked.
+- **Scope.** The app and the scripts run as the same user on one machine, so a result is a check of honest changes, not proof against a hostile one.
 
 The map is read from the base branch, like the other criteria, and an invalid map is not used: the gate records a warning
 and the job reports `invalid-config`.
@@ -692,7 +704,7 @@ is not a valid list of checks, adds one failed functional check, "Project checks
 | Field | Values |
 | --- | --- |
 | `status` | `passed`, `failed`, `not-needed`, `not-configured`, `error` |
-| `reason` | only with `error`: `setup-failed`, `start-failed`, `not-ready`, `browser-missing`, `timeout`, `invalid-config`, `command-failed` |
+| `reason` | only with `error`: `setup-failed`, `start-failed`, `not-ready`, `browser-missing`, `timeout`, `invalid-config`, `command-failed`, `no-pass` (no check passed) |
 | `head` | the 40-character commit the evidence is for; evidence for another commit is refused |
 | `checks[].kind` | `functional`, `nonfunctional`, `performance` |
 | `checks[].status` | `pass`, `fail`, `warn`, `not-run` |

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { settleRepeat, UNSTABLE, ON_BASE, NOT_COMPARED } from '../plugins/pr-review/ci/evidence/repeat.mjs';
+import { settleRepeat, UNSTABLE, ON_BASE, NOT_COMPARED, NEW_IN_PR } from '../plugins/pr-review/ci/evidence/repeat.mjs';
 import { checkError } from '../plugins/pr-review/ci/evidence/format.mjs';
 
 const c = (id, status, detail) => ({ id, kind: 'functional', name: id, status, ...(detail ? { detail } : {}) });
@@ -21,9 +21,33 @@ test('settleRepeat: already on the base', () => {
   assert.match(ON_BASE, /^already on the base: it fails the same way on the base branch\. $/);
 });
 
-test('settleRepeat: fails twice, passes on the base: fail', () => {
-  const r = settleRepeat({ first: [c('b', 'fail', 'x')], repeat: [c('b', 'fail', 'again')], base: [c('b', 'pass')], baseError: null });
-  assert.deepEqual([r[0].status, r[0].detail], ['fail', 'again']);
+test('repeat: fails twice and passes on the base: fail, worded new in this pull request', () => {
+  for (const baseStatus of ['pass', 'warn']) {
+    const r = settleRepeat({ first: [c('b', 'fail', 'x')], repeat: [c('b', 'fail', 'again')], base: [c('b', baseStatus)], baseError: null });
+    assert.deepEqual([r[0].status, r[0].detail], ['fail', `${NEW_IN_PR}again`]);
+  }
+  assert.match(NEW_IN_PR, /^new in this pull request: it failed twice on the head and passed on the base branch\. $/);
+});
+
+test('repeat: the base did not run it: not compared, never worded new', () => {
+  const r = settleRepeat({ first: [c('b', 'fail', 'x')], repeat: [c('b', 'fail', 'again')], base: [c('b', 'not-run')], baseError: null });
+  assert.deepEqual([r[0].status, r[0].detail], ['fail', `again${NOT_COMPARED}the base did not run it`]);
+});
+
+test('repeat: every not-compared case lacks NEW_IN_PR', () => {
+  const first = [c('b', 'fail', 'x')];
+  const again = [c('b', 'fail', 'again')];
+  for (const args of [
+    { first, repeat: null, ...noBase },
+    { first, repeat: again, base: null, baseError: 'the base could not be built' },
+    { first, repeat: again, base: null, baseError: null },
+    { first, repeat: again, base: [c('other', 'pass')], baseError: null },
+    { first, repeat: again, base: [c('b', 'not-run')], baseError: null },
+  ]) {
+    const d = settleRepeat(args)[0].detail;
+    assert.ok(!d.includes('new in this pull request'), d);
+    assert.ok(d.includes(NOT_COMPARED.trim()), d);
+  }
 });
 
 test('settleRepeat: base could not be built: fail, not compared', () => {
