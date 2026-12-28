@@ -6,6 +6,15 @@ import {
   isBotComment, isOwnComment, isTriggerComment, isTrustedCommenter, latestRound, postedCommentIds, quote, setCursor,
 } from './automations.mjs';
 
+export const REVIEW_GUARDRAILS = 'confined';
+
+export function reviewRuleGuardrails(rule, { prReview = false } = {}) {
+  return prReview && rule?.event === 'pr.opened' && rule.action === 'review' && (rule.workflowId || rule.options?.replyWorkflowId)
+    ? REVIEW_GUARDRAILS : null;
+}
+
+export const automationNotificationKind = (kind) => (kind === 'paused' ? 'run_paused' : `automation_${kind}`);
+
 const threadIdOf = (event) => /:([^:]+)$/.exec(baseSubject(event.subject))?.[1];
 const isAzure = (repo) => forgeOfRepo(repo) === 'azure';
 const nowIso = (ms) => new Date(ms).toISOString();
@@ -268,5 +277,22 @@ export function createReviewFollowUps({ deps, now, flagOn, H, ownOf, rulesFor, c
     } catch (err) { return { error: err?.message || 'could not read the review thread' }; }
   }
 
-  return { handlePrComment, handleReviewComment, scanReviewComments, replyThread, finishReply, finishReview };
+  function pausedReview(rule, event, pipelineId, status) {
+    if ((event.phase && event.phase !== 'reply') || rule.action !== 'review' || !flagOn('prReview')) return event;
+    if ((status === 'paused') === (event.status === 'paused')) return event;
+    if (status !== 'paused') {
+      const next = upd(event.id, { status: 'running', reason: null });
+      changed();
+      return next;
+    }
+    let p = null;
+    try { p = deps.pipelinePause?.(pipelineId) || null; } catch {}
+    const reason = p?.detail ? `${p.reason}: ${String(p.detail).slice(0, 300)}` : (p?.reason || 'paused');
+    const next = upd(event.id, { status: 'paused', reason });
+    notify('paused', next, rule, `${event.phase === 'reply' ? 'Reply on' : 'Review of'} PR #${event.number} paused: ${reason.replace(/\.$/, '')}.`);
+    changed();
+    return next;
+  }
+
+  return { handlePrComment, handleReviewComment, scanReviewComments, replyThread, finishReply, finishReview, pausedReview };
 }

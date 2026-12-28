@@ -24,7 +24,7 @@ import { setWatch } from '../../src/core/pr-watch.mjs';
 import {
   createAutomationEngine, listRules as listAutomationRules, forgeOfRepo, TRIAGE_SYSTEM, triagePrompt, parseTriage, mockTriage, CONVERSATION_LIMITS,
 } from '../../src/core/automations.mjs';
-import { replyFromVerdict } from '../../src/core/automation-reviews.mjs';
+import { automationNotificationKind, replyFromVerdict } from '../../src/core/automation-reviews.mjs';
 import { runVerdicts } from '../../src/core/pr-post.mjs';
 import { ensureAutomationTemplate, TEMPLATE_FOR_ACTION } from '../../src/core/automation-templates.mjs';
 import { createAzureAutomationHost } from '../../src/core/automation-azure.mjs';
@@ -174,7 +174,7 @@ const automationAzureHost = createAzureAutomationHost({
 const automationHostFor = (repo) => (forgeOfRepo(repo) === 'azure' ? automationAzureHost : automationHost);
 function automationNotify({ kind, event, rule, message }) {
   const quiet = kind === 'started' || kind === 'done' || kind === 'queued' || (kind === 'skipped' && event?.reason !== 'daily-cap');
-  addNotification({ kind: `automation_${kind}`, severity: quiet ? 'info' : 'problem', pipelineId: event?.pipelineId || null,
+  addNotification({ kind: automationNotificationKind(kind), severity: quiet ? 'info' : 'problem', pipelineId: event?.pipelineId || null,
     projectDir: rule?.projectDir || null, title: event ? `${event.repo}#${event.number}` : 'Automation', message });
   ctx.emitChanged('notifications-changed');
 }
@@ -208,6 +208,14 @@ const automations = createAutomationEngine({
     return findPipelineRowById(id)?.status || null;
   },
   pipelineCost: (id) => Number(findPipelineRowById(id)?.total_cost_usd) || 0,
+  pipelineArchived: (id) => {
+    try { const row = findPipelineRowById(id); return !row || !!row.archived_at; } catch { return false; }
+  },
+  pipelinePause: (id) => {
+    const live = ctx.liveRunEntry(id);
+    const { pauseReason, pauseDetail } = live?.pauseReason ? live : readPipelineStateById(id) || {};
+    return pauseReason ? { reason: pauseReason, detail: pauseDetail || null } : null;
+  },
   stopRun: async (pipelineId) => {
     const e = ctx.liveRunEntry(pipelineId);
     const runId = e ? [...ctx.runs.entries()].find(([, v]) => v === e)?.[0] : null;

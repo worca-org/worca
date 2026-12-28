@@ -1,5 +1,6 @@
 import { listAutomationTemplates } from '../../../src/core/automation-templates.mjs';
-import { AUTO_HANDLE, DEFAULT_LIMITS as AUTOMATION_DEFAULT_LIMITS, DEFAULT_WORKSPACE_LIMITS as AUTOMATION_WORKSPACE_LIMITS, autoHandleState, createRule as createAutomationRule, deleteRule as deleteAutomationRule, forgeOfRepo, getRule as getAutomationRule, limitsError as automationLimitsError, listEvents as listAutomationEvents, listRules as listAutomationRules, memberForEvent, normalizeFilter as normalizeAutomationFilter, normalizeLimits as normalizeAutomationLimits, setAutoHandle, updateRule as updateAutomationRule, validateRule as validateAutomationRule, workspaceOwnerKey, optionsError as automationOptionsError } from '../../../src/core/automations.mjs';
+import { AUTO_HANDLE, DEFAULT_GUARDRAILS, DEFAULT_LIMITS as AUTOMATION_DEFAULT_LIMITS, DEFAULT_WORKSPACE_LIMITS as AUTOMATION_WORKSPACE_LIMITS, autoHandleState, createRule as createAutomationRule, deleteRule as deleteAutomationRule, forgeOfRepo, getRule as getAutomationRule, limitsError as automationLimitsError, listEvents as listAutomationEvents, listRules as listAutomationRules, memberForEvent, normalizeFilter as normalizeAutomationFilter, normalizeLimits as normalizeAutomationLimits, setAutoHandle, updateRule as updateAutomationRule, validateRule as validateAutomationRule, workspaceOwnerKey, optionsError as automationOptionsError } from '../../../src/core/automations.mjs';
+import { reviewRuleGuardrails } from '../../../src/core/automation-reviews.mjs';
 import { readGuardrailSet } from '../../../src/core/guardrail-store.mjs';
 import { flagEnabled } from '../../../src/core/flags.mjs';
 import { actorOf } from '../../../src/core/identity.mjs';
@@ -107,6 +108,10 @@ app.patch('/api/automations/rules/:id', async (req, res) => {
   if (b.guardrailsId !== undefined) {
     if (typeof b.guardrailsId !== 'string' || !(await readGuardrailSet(b.guardrailsId))) return badRequest(res, 'unknown guardrailsId');
     patch.guardrailsId = b.guardrailsId;
+  } else if ((patch.workflowId || patch.options?.replyWorkflowId) && cur.guardrailsId === DEFAULT_GUARDRAILS) {
+    const set = reviewRuleGuardrails({ ...cur, workflowId: patch.workflowId ?? cur.workflowId, options: { ...cur.options, ...(patch.options || {}) } },
+      { prReview: flagEnabled('prReview') });
+    if (set) patch.guardrailsId = set;
   }
   const rule = updateAutomationRule(cur.id, patch);
   ctx.broadcast({ type: 'automations-changed' });

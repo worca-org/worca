@@ -86,6 +86,9 @@ and optionally:
   [Who can start a run](#who-can-start-a-run).
 - **Limits**: runs per day (default 10), a cost cap per run (default $5) and how many event runs may
   run at once in the project (default 1).
+- **Guardrail set** (Labs `prReview`): the Add rule dialog always shows it, with Confined preselected, and sends it for
+  "review it" with a workflow other than Default or a reply workflow. A review rule that names a workflow or a reply
+  workflow and is saved without a set gets Confined from the server.
 - **Re-run on comments** (`options.comments`, "Issue opened" rules that run a workflow): a trusted author's new comment
   starts another round. See [Comments and debounce](#comments-and-debounce). A "PR created or ready" review rule
   also takes `options.replyWorkflowId`, the workflow that answers review threads (see
@@ -97,7 +100,10 @@ Each switch and each rule shows its limits on a line of their own. **Edit limits
 on a switch once it has been turned on (before that it shows the defaults it starts with). Runs per day accepts 1 to
 200, the cost cap $0.10 to $1000, runs at a time 1 to 10; anything else is refused. When a limit is reached:
 
-- **Runs at a time:** the event waits in the queue and starts when a run ends.
+- **Runs at a time:** the event waits in the queue and starts when a run ends. A PR review or reply run that pauses
+  (Labs `prReview`) reads Paused with the run's reason, writes one notice and no longer holds a slot; Resume continues it
+  (the event reads Running again, even if another run took the slot meanwhile) and the review or reply is posted when it
+  ends. Archiving or deleting the paused run ends its event like a stopped run.
 - **Runs per day:** the event waits in the queue and starts the next day (the count resets at midnight UTC). A run
   counts on the day it starts, so a backlog drains at the daily limit, not all at once.
 - **Cost cap:** a run that passes it is stopped and its event fails.
@@ -249,6 +255,7 @@ current head. An answer in an inline thread Worca started runs the rule's reply 
 and the reply lands in that thread. A point that is fixed or withdrawn resolves the thread on GitHub and sets Fixed or
 Closed on Azure DevOps. Trust, debounce and limits work as for issues. Azure DevOps PR comments are polled only. See
 [Answers to the review](pr-review.md#answers-to-the-review).
+
 ## Workspaces
 
 A workspace page has its own **Automations** tab with the same switches and rules. It watches the repository of every

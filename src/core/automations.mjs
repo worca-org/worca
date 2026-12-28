@@ -7,7 +7,7 @@ import { fmtUsd } from '../shared/format.mjs';
 import { WATCH_MARKER } from './pr-watch.mjs';
 import { flagEnabled } from './flags.mjs';
 import { reviewCommentOf } from './automation-github.mjs';
-import { commentBlocks, createReviewFollowUps } from './automation-reviews.mjs';
+import { commentBlocks, createReviewFollowUps, reviewRuleGuardrails } from './automation-reviews.mjs';
 import { outerBraces } from './protocol.mjs';
 import { parseJsonOr } from './json-file.mjs';
 import { proseHead, redactAskText } from './ask/redact.mjs';
@@ -199,12 +199,14 @@ export function validateRule(body = {}, { scope = 'project' } = {}) {
   if (b.guardrailsId != null && (typeof b.guardrailsId !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(b.guardrailsId))) {
     return { ok: false, error: 'guardrailsId is not valid' };
   }
-  const oe = optionsError(b.options, { event: b.event, action: b.action, prReview: flagEnabled('prReview') });
+  const prReview = flagEnabled('prReview');
+  const oe = optionsError(b.options, { event: b.event, action: b.action, prReview });
   if (oe) return { ok: false, error: oe };
+  const options = normalizeOptions(b.options);
   return { ok: true, rule: {
     event: b.event, action: b.action, workflowId, filter: normalizeFilter(b.filter), limits: normalizeLimits(b.limits, limitsFor(scope)),
-    options: normalizeOptions(b.options),
-    guardrailsId: typeof b.guardrailsId === 'string' && b.guardrailsId ? b.guardrailsId : DEFAULT_GUARDRAILS,
+    options,
+    guardrailsId: b.guardrailsId || reviewRuleGuardrails({ event: b.event, action: b.action, workflowId, options }, { prReview }) || DEFAULT_GUARDRAILS,
     enabled: b.enabled !== false,
   } };
 }
@@ -309,7 +311,7 @@ export function automationsWasOn(settings, env = process.env.WORCA_FLAGS) {
 }
 
 const GRADUATED_KEY = 'automations-graduated';
-const OPEN_EVENT_STATUSES = ['debouncing', 'queued', 'starting', 'running', 'awaiting-approval'];
+const OPEN_EVENT_STATUSES = ['debouncing', 'queued', 'starting', 'running', 'paused', 'awaiting-approval'];
 
 export function graduateAutomations({ settings, env = process.env.WORCA_FLAGS, now = Date.now() } = {}) {
   const db = getDb();
@@ -432,7 +434,7 @@ export function activityLadder(rule, cur, atMs, { via, author, now }) {
     return { kind: 'extended', event: getEvent(cur.id) };
   }
   if (cur.status === 'queued') { set('activity_at = ?', act); return { kind: 'queued', event: getEvent(cur.id) }; }
-  if (cur.status === 'starting' || cur.status === 'running') {
+  if (cur.status === 'starting' || cur.status === 'running' || cur.status === 'paused') {
     set('follow_up = 1, activity_at = ?', act);
     return { kind: 'follow-up', event: getEvent(cur.id) };
   }
@@ -1471,7 +1473,8 @@ export function createAutomationEngine(deps = {}) {
       return event;
     }
     if (event.status === 'starting') event = upd(event.id, { status: 'running' });
-    const status = deps.pipelineStatus?.(pipelineId) || null;
+    const archived = flagOn('prReview') && event.status === 'paused' && deps.pipelineArchived?.(pipelineId);
+    const status = archived ? 'stopped' : deps.pipelineStatus?.(pipelineId) || null;
     const cost = Number(deps.pipelineCost?.(pipelineId)) || 0;
     if (cost && cost !== event.costUsd) event = upd(event.id, { costUsd: cost });
     if (!['done', 'error', 'stopped', 'failed', 'interrupted'].includes(status)) {
@@ -1479,7 +1482,7 @@ export function createAutomationEngine(deps = {}) {
         try { await deps.stopRun?.(pipelineId, 'cost-cap'); } catch (err) { log(`automations: stop ${pipelineId}: ${err?.message || err}`); }
         return fail(event, rule, 'cost-cap', `${fmtUsd(cost, { round: 'fixed' })} of ${fmtUsd(rule.limits.maxCostUsd, { round: 'fixed' })}`);
       }
-      return event;
+      return followUps.pausedReview(rule, event, pipelineId, status);
     }
     const action = event.phase === 'fix' ? 'fix' : event.phase === 'reply' ? 'reply' : rule.action;
     if (action === 'reply') return followUps.finishReply(rule, event, pipelineId, status);
@@ -1709,7 +1712,7 @@ export function createAutomationEngine(deps = {}) {
 
   let lastPoll = 0;
   async function tick({ force = false } = {}) {
-    for (const e of listEvents({ status: ['starting', 'running'], limit: 200 })) {
+    for (const e of [...listEvents({ status: ['starting', 'running'], limit: 200 }), ...listEvents({ status: ['paused'], limit: 200 })]) {
       try { await observe(e); } catch (err) { log(`automations: observe ${e.id}: ${err?.message || err}`); }
     }
     try { settleFollowUps(); } catch (err) { log(`automations: follow-ups: ${err?.message || err}`); }

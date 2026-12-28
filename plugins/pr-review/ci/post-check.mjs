@@ -1,7 +1,8 @@
-// Usage: --result <dir> --pr <url> --head <sha> --repo <owner/name> --fork <true|false>.
+// Usage: --result <dir> --pr <url> --head <sha> --repo <owner/name> --fork <true|false> [--comment-only true].
 // Exit: 0 once the check is published, 1 when the check-run call fails, 2 on a bad argument.
-import { readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, statSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { parseOutcomeText, checkFor } from './outcome.mjs';
@@ -34,12 +35,26 @@ function readVerdictField(dir) {
   } catch { return undefined; }
 }
 
+// Why: `worca pr post` reads other spellings as request_changes too, so every verdict but `comment` is replaced.
+function commentCopyOf(dir) {
+  try {
+    const file = join(dir, 'verdict.json');
+    if (statSync(file).size > MAX_VERDICT_BYTES) return null;
+    const obj = JSON.parse(readFileSync(file, 'utf8'));
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj) || obj.verdict === 'comment') return null;
+    const out = join(mkdtempSync(join(tmpdir(), 'pr-review-post-')), 'verdict.json');
+    writeFileSync(out, JSON.stringify({ ...obj, verdict: 'comment' }));
+    return out;
+  } catch { return null; }
+}
+
 export async function main(argv, { spawn = spawnSync } = {}) {
   const result = arg(argv, '--result');
   const pr = arg(argv, '--pr');
   const head = arg(argv, '--head');
   const repo = arg(argv, '--repo');
   const fork = arg(argv, '--fork') === 'true';
+  const commentOnly = arg(argv, '--comment-only') === 'true';
   if (!result || !pr || !/^[0-9a-f]{40}$/i.test(head ?? '') || !/^[\w.-]+\/[\w.-]+$/.test(repo ?? '')) {
     process.stderr.write('post-check: --result, --pr, a 40-hex --head and an owner/name --repo are required\n');
     return 2;
@@ -51,11 +66,12 @@ export async function main(argv, { spawn = spawnSync } = {}) {
   if (!fork) {
     outcome = readOutcome(result);
     if (outcome?.outcome === 'verdict') {
-      const r = spawn('worca', ['pr', 'post', '--pr', pr, '--verdict', join(result, 'verdict.json'), '--head', head, '--json'], { encoding: 'utf8' });
+      const posted = (commentOnly && commentCopyOf(result)) || join(result, 'verdict.json');
+      const r = spawn('worca', ['pr', 'post', '--pr', pr, '--verdict', posted, '--head', head, '--json'], { encoding: 'utf8' });
       let json = {};
       try { json = JSON.parse(String(r.stdout ?? '')) ?? {}; } catch { json = {}; }
       post = { exit: r.status ?? 1, json };
-      verdictField = readVerdictField(result);
+      verdictField = readVerdictField(dirname(posted));
     }
   }
 

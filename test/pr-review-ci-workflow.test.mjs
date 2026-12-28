@@ -6,6 +6,7 @@ import YAML from 'yaml';
 const wf = YAML.parse(readFileSync('.github/workflows/pr-review.yml', 'utf8'));
 const review = wf.jobs.review;
 const post = wf.jobs.post;
+const evidence = wf.jobs.evidence;
 const run = (s) => String(s.run || '');
 const stepNamed = (job, re) => job.steps.find((s) => re.test(s.name || ''));
 const reviewStep = () => stepNamed(review, /^Review\b/);
@@ -17,18 +18,80 @@ test('workflow: starts on pull_request_target (opened, ready_for_review, labeled
   assert.deepEqual(wf.on.pull_request_target.types, ['opened', 'ready_for_review', 'labeled']);
 });
 
-test('workflow: inert without the image variable, skips drafts and other labels', () => {
-  for (const job of [review, post]) {
-    assert.match(job.if, /vars\.PR_REVIEW_IMAGE != ''/);
-    assert.match(job.if, /pull_request\.draft == false/);
-    assert.match(job.if, /github\.event\.action != 'labeled' \|\| github\.event\.label\.name == \(vars\.PR_REVIEW_LABEL \|\| 'worca-review'\)/);
+const GROUP_RE = /\$\{\{ \((.*)\) && 'review' \|\| github\.run_id \}\}/s;
+const startCondition = () => wf.concurrency.group.match(GROUP_RE)[1];
+
+function evalExpr(text, ctx) {
+  const js = text
+    .replace(/\.labels\.\*\.name/g, '.labels.map((l) => l.name)')
+    .replace(/contains\(/g, 'contains(');
+  const contains = (a, b) => a.includes(b);
+  return new Function('github', 'vars', 'contains', `return (${js});`)(ctx.github, ctx.vars, contains);
+}
+
+function ctxOf({ action, label = 'worca-review', draft = false, labels = [], vars = {}, event_name = 'pull_request_target' }) {
+  return {
+    github: { event_name, run_id: 42, event: { action, label: { name: label }, pull_request: { draft, labels: labels.map((name) => ({ name })) } } },
+    vars: { PR_REVIEW_IMAGE: 'img', PR_REVIEW_LABEL: '', PR_REVIEW_START: '', ...vars },
+  };
+}
+const starts = (o) => evalExpr(startCondition(), ctxOf(o));
+const groupOf = (o) => {
+  const c = ctxOf(o);
+  const expr = wf.concurrency.group.replace(/\$\{\{ (.*?) \}\}/gs, (_, e) => `\${${e.replace(/github\.event\.pull_request\.number/, '7')}}`);
+  const js = expr.replace(/\.labels\.\*\.name/g, '.labels.map((l) => l.name)');
+  return new Function('github', 'vars', 'contains', `return \`${js}\`;`)(c.github, c.vars, (a, b) => a.includes(b));
+};
+
+test('workflow: one start condition in the concurrency group and every job', () => {
+  const cond = startCondition();
+  for (const job of [evidence, review, post]) assert.ok(job.if.includes(cond), job.name);
+  const sameRepo = /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/;
+  assert.match(evidence.if, sameRepo);
+  assert.match(review.if, sameRepo);
+  assert.doesNotMatch(post.if, sameRepo);
+  assert.ok(review.if.startsWith('${{ !cancelled() && '));
+  assert.ok(post.if.startsWith('${{ !cancelled() && '));
+});
+
+test('workflow: label mode (unset, label, any other value) starts on the label only', () => {
+  for (const START of ['', 'label', 'bogus']) {
+    const v = { PR_REVIEW_START: START };
+    assert.equal(starts({ action: 'opened', vars: v }), false);
+    assert.equal(starts({ action: 'opened', labels: ['worca-review'], vars: v }), false);
+    assert.equal(starts({ action: 'labeled', vars: v }), true);
+    assert.equal(starts({ action: 'labeled', label: 'other', vars: v }), false);
+    assert.equal(starts({ action: 'labeled', draft: true, vars: v }), false);
+    assert.equal(starts({ action: 'ready_for_review', labels: ['worca-review'], vars: v }), true);
+    assert.equal(starts({ action: 'ready_for_review', labels: ['x'], vars: v }), false);
+    assert.equal(starts({ action: 'synchronize', vars: v }), false);
+    assert.equal(starts({ action: 'labeled', vars: { ...v, PR_REVIEW_IMAGE: '' } }), false);
+    assert.equal(starts({ action: 'labeled', label: 'ai-review', vars: { ...v, PR_REVIEW_LABEL: 'ai-review' } }), true);
+    assert.equal(starts({ action: 'labeled', label: 'worca-review', vars: { ...v, PR_REVIEW_LABEL: 'ai-review' } }), false);
   }
+});
+
+test('workflow: a PR opened with the label starts one review', () => {
+  const n = [starts({ action: 'opened', labels: ['worca-review'] }), starts({ action: 'labeled', labels: ['worca-review'] })].filter(Boolean).length;
+  assert.equal(n, 1);
+});
+
+test('workflow: all starts as today', () => {
+  const v = { PR_REVIEW_START: 'all' };
+  assert.equal(starts({ action: 'opened', vars: v }), true);
+  assert.equal(starts({ action: 'ready_for_review', vars: v }), true);
+  assert.equal(starts({ action: 'labeled', vars: v }), true);
+  assert.equal(starts({ action: 'labeled', label: 'other', vars: v }), false);
+  assert.equal(starts({ action: 'opened', draft: true, vars: v }), false);
 });
 
 test('workflow: a newer trigger cancels the older review; other events never do', () => {
   assert.equal(wf.concurrency['cancel-in-progress'], true);
-  assert.match(wf.concurrency.group, /github\.event\.pull_request\.number/);
-  assert.match(wf.concurrency.group, /&& 'review' \|\| github\.run_id/);
+  assert.equal(groupOf({ action: 'labeled' }), 'pr-review-7-review');
+  assert.equal(groupOf({ action: 'opened', vars: { PR_REVIEW_START: 'all' } }), 'pr-review-7-review');
+  assert.equal(groupOf({ action: 'opened' }), 'pr-review-7-42');
+  assert.equal(groupOf({ action: 'labeled', label: 'other' }), 'pr-review-7-42');
+  assert.equal(groupOf({ action: 'synchronize' }), 'pr-review-7-42');
 });
 
 test('workflow: top-level permissions are empty; Review reads, Post writes pull requests and checks only', () => {
@@ -111,7 +174,6 @@ test('workflow: a broken Post publishes a neutral check', () => {
   assert.match(run(s), /name='PR review'/);
 });
 
-const evidence = wf.jobs.evidence;
 const checkouts = (job) => job.steps.filter((s) => /actions\/checkout/.test(s.uses || ''));
 
 test('workflow: evidence: no secrets, a read token and no persisted credentials', () => {
@@ -186,4 +248,27 @@ test('workflow: Post still has no checkout and no secret', () => {
 
 test('workflow: evidence: no expression inside a run script', () => {
   for (const s of evidence.steps) assert.doesNotMatch(run(s), /\$\{\{/, s.name);
+});
+
+test('workflow: Post passes the comment-only setting through the environment', () => {
+  assert.equal(post.env.PR_REVIEW_COMMENT_ONLY, '${{ vars.PR_REVIEW_COMMENT_ONLY }}');
+  const text = run(stepNamed(post, /^Post the check run/));
+  assert.match(text, /-e PR_REVIEW_COMMENT_ONLY/);
+  assert.ok(text.includes('--comment-only "$PR_REVIEW_COMMENT_ONLY"'));
+  assert.deepEqual(post.permissions, { contents: 'read', 'pull-requests': 'write', checks: 'write' });
+});
+
+test('workflow: the plugin is installed from PR_REVIEW_PLUGIN_REPO, checked, through the environment', () => {
+  assert.equal(review.env.PR_REVIEW_PLUGIN_REPO, "${{ vars.PR_REVIEW_PLUGIN_REPO || 'worca-org/worca' }}");
+  const guard = guardOf(review);
+  assert.equal(review.steps[0], guard);
+  const line = run(guard).split('\n').find((l) => /PLUGIN_REPO/.test(l) && /grep/.test(l));
+  assert.ok(line, 'guard names PR_REVIEW_PLUGIN_REPO');
+  const pat = new RegExp(line.match(/'(\^[^']+\$)'/)[1]);
+  for (const ok of ['worca-org/worca', 'o.r/n_a-me']) assert.ok(pat.test(ok), ok);
+  for (const bad of ['', 'worca', 'a/b/c', 'a/b c', 'a/b;rm', 'https://github.com/a/b', '$(x)/y']) assert.ok(!pat.test(bad), bad);
+  const install = run(stepNamed(review, /^Install/));
+  assert.match(install, /-e PR_REVIEW_PLUGIN_REPO/);
+  assert.match(install, /worca plugin install pr-review --repo "https:\/\/github\.com\/\$PR_REVIEW_PLUGIN_REPO" --ref "\$PR_REVIEW_PLUGIN_REF" --yes/);
+  assert.doesNotMatch(install, /vars\./);
 });

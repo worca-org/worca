@@ -248,6 +248,36 @@ test('PATCH: a review rule names its workflow only with prReview on', async () =
   } finally { delete process.env.WORCA_FLAGS; }
 });
 
+test('POST/PATCH: with prReview on a review rule that names a workflow is saved Confined unless a set is given; with it off it stays Strict', async () => {
+  const post = async (extra) => { const r = await call('POST', '/api/automations/rules', { projectDir: repo, event: 'pr.opened', action: 'review', ...extra }); assert.equal(r.status, 201); return (await r.json()).rule; };
+  const patch = async (rule, body) => { const r = await call('PATCH', `/api/automations/rules/${rule.id}`, body); assert.equal(r.status, 200); return (await r.json()).rule; };
+  process.env.WORCA_FLAGS = 'prReview';
+  try {
+    assert.equal((await post({ workflowId: 'wf_default' })).guardrailsId, 'confined');
+    assert.equal((await post({ workflowId: 'wf_default', guardrailsId: 'normal' })).guardrailsId, 'normal');
+    const bare = await post({});
+    assert.equal(bare.guardrailsId, 'secure');
+    assert.equal((await patch(bare, { workflowId: 'wf_default' })).guardrailsId, 'confined');
+    const normal = await post({ guardrailsId: 'normal' });
+    assert.equal((await patch(normal, { workflowId: 'wf_default' })).guardrailsId, 'normal');
+    const again = await post({});
+    assert.equal((await patch(again, { workflowId: 'wf_default', guardrailsId: 'secure' })).guardrailsId, 'secure');
+    const conf = await post({ workflowId: 'wf_default' });
+    assert.equal((await patch(conf, { workflowId: null })).guardrailsId, 'confined');
+    const reply = { comments: true, replyWorkflowId: 'wf_default' };
+    assert.equal((await post({ options: reply })).guardrailsId, 'confined');
+    assert.equal((await post({ options: reply, guardrailsId: 'normal' })).guardrailsId, 'normal');
+    assert.equal((await patch(await post({}), { options: reply })).guardrailsId, 'confined');
+    assert.equal((await patch(await post({ guardrailsId: 'normal' }), { options: reply })).guardrailsId, 'normal');
+    assert.equal((await patch(await post({}), { options: reply, guardrailsId: 'secure' })).guardrailsId, 'secure');
+    delete process.env.WORCA_FLAGS;
+    const issueRule = await call('POST', '/api/automations/rules', { projectDir: repo, event: 'issue.opened', action: 'run', workflowId: 'wf_default' });
+    assert.equal((await issueRule.json()).rule.guardrailsId, 'secure');
+    const r = await post({ workflowId: 'wf_default' });
+    assert.equal(r.guardrailsId, 'secure');
+  } finally { delete process.env.WORCA_FLAGS; }
+});
+
 test('POST/PATCH: a PR review rule takes comments and replyWorkflowId only with prReview on; an unknown reply workflow is refused', async () => {
   const body = { projectDir: repo, event: 'pr.opened', action: 'review', options: { comments: true } };
   const off = await call('POST', '/api/automations/rules', body);
@@ -270,4 +300,24 @@ test('POST/PATCH: a PR review rule takes comments and replyWorkflowId only with 
   const patchOff = await call('POST', '/api/automations/rules', { projectDir: repo, event: 'pr.opened', action: 'review' });
   const ruleOff = (await patchOff.json()).rule;
   assert.equal((await call('PATCH', `/api/automations/rules/${ruleOff.id}`, { options: { comments: true } })).status, 400);
+});
+
+test('a paused review whose run was archived ends; one that only paused keeps its event and takes the run\'s reason', async () => {
+  process.env.WORCA_FLAGS = 'prReview';
+  try {
+    const rule = createRule({ event: 'pr.opened', action: 'review', scope: 'project', projectKey: 'k', projectDir: repo, repo: 'o/r' });
+    const seeded = async (number, status) => {
+      const { id } = await seedPipeline(repo, { title: `review ${number}`, status: 'paused' });
+      db.getDb().prepare('UPDATE pipelines SET resume_point = ? WHERE id = ?').run(JSON.stringify({ pauseReason: 'script_failed', pauseDetail: 'gate' }), id);
+      const { event } = claimEvent(rule, { repo: 'o/r', subject: `pr:o/r#${number}@abc`, kind: 'pr', number, url: `https://github.com/o/r/pull/${number}`, title: 't', author: 'a' }, { status: 'queued', via: 'poll' });
+      updateEvent(event.id, { status, pipelineId: id });
+      return { id, event: () => db.getDb().prepare('SELECT status, reason FROM automation_events WHERE id = ?').get(event.id) };
+    };
+    const gone = await seeded(71, 'paused');
+    db.getDb().prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?').run(new Date().toISOString(), gone.id);
+    const waits = await seeded(72, 'running');
+    await server._testing.ctx.automations.tick();
+    assert.equal(gone.event().status, 'failed');
+    assert.deepEqual({ ...waits.event() }, { status: 'paused', reason: 'script_failed: gate' });
+  } finally { delete process.env.WORCA_FLAGS; }
 });

@@ -133,3 +133,13 @@ test('docs: the measurement harness is documented', () => {
   const readme = read('plugins/pr-review/README.md');
   assert.ok(readme.includes('measure/') && readme.includes('#measuring-before-release'));
 });
+
+test('docs: CI start, comments-only and the plugin repository are documented', () => {
+  const page = read('docs/pr-review.md');
+  for (const s of ['PR_REVIEW_START', 'PR_REVIEW_COMMENT_ONLY', '`label`', '`all`', '--repo', 'default branch']) assert.ok(page.includes(s), s);
+  const events = page.slice(page.indexOf('### Events'), page.indexOf('### Settings'));
+  assert.match(events, /opened/);
+  assert.match(events, /`all`/);
+  const ends = page.slice(page.indexOf('### How the run ends'), page.indexOf('### Making the check required'));
+  assert.ok(ends.split('\n').some((l) => l.startsWith('|') && l.includes('PR_REVIEW_COMMENT_ONLY')));
+});

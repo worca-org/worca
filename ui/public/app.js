@@ -153,7 +153,7 @@ import { createDesignActivity } from './design/activity.mjs';
 import { createLevelController, levelAtLeast, currentLevel, keepVisible, LEVEL_INFO } from './ui-level.mjs';
 import { applyFlags, currentFlags, decorateFlagChips, flagOn, onFlagChange } from './flags.mjs';
 import { gitOn, applyGit, onGitChange as onGitFlip, refreshGit, GIT_MISSING_TEXT } from './git-gate.mjs';
-import { renderAutomations, renderAutomationsOverview } from './automations-view.mjs';
+import { renderAutomations, renderAutomationsOverview, ruleGuardrailField, ruleGuardrailsId } from './automations-view.mjs';
 import { createTagInput, fetchTagVocabulary } from './tag-input.mjs';
 import { createFlagsView, bindFlagSwitch } from './flags-view.mjs';
 import { createFlyout } from './side-flyout.mjs';
@@ -5651,6 +5651,7 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
     onRemoveQueued: async (ev) => { await removeAutomationQueued(ev); await reload(); },
     onOpenRun: (ev) => openRun(ev, r.data),
     onAddRule: async () => {
+      const guardrailField = flagOn('prReview') ? ruleGuardrailField((await mcpApi('GET', '/api/guardrails')).data?.guardrails) : null;
       const v = await promptModal({ title: 'Add rule', confirmLabel: 'Add rule', fields: [
         { id: 'when', label: 'When', value: 'issue.opened:propose', options: [
           { value: 'issue.opened:propose', text: 'An issue is opened → triage, then propose a fix or a plan', group: 'Issues' },
@@ -5661,6 +5662,7 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
           { value: 'pr.opened:run', text: 'A PR is created or ready → run a workflow', group: 'Pull requests' }] },
         { id: 'workflowId', label: 'Workflow (for "run a workflow"; for the comment and labels rule, Default is the ready-made triage workflow' + (flagOn('prReview') ? '; for "review it", Default is the ready-made review workflow' : '') + ')', value: DEFAULT_WORKFLOW_ID,
           options: [{ value: DEFAULT_WORKFLOW_ID, text: DEFAULT_WORKFLOW_NAME }, ...workflows.filter((w) => w.id !== DEFAULT_WORKFLOW_ID).map((w) => ({ value: w.id, text: w.name }))] },
+        ...(guardrailField ? [guardrailField] : []),
         { id: 'labels', label: 'Only with these labels', placeholder: 'bug, regression', hint: 'Comma separated; empty: any.' },
         { id: 'excludeLabels', label: 'Skip issues with these labels', placeholder: 'status: in progress, wontfix', hint: 'Comma separated. Any one of them stops the rule.' },
         { id: 'comments', label: flagOn('prReview') ? 'Run again on new comments (issues: run a workflow; PRs: review again and answer review threads)' : 'Run again on new comments (issues, run a workflow)', value: 'no', options: [{ value: 'no', text: 'No' }, { value: 'yes', text: 'Yes, a trusted author\'s new comment starts another round' }] },
@@ -5688,8 +5690,10 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
         ...(action === 'triage' ? { labelMap, labelGroups } : {}),
       } : event === 'pr.opened' && action === 'review' && flagOn('prReview') && v.comments === 'yes'
         ? { comments: true, ...(v.replyWorkflowId && v.replyWorkflowId !== 'none' ? { replyWorkflowId: v.replyWorkflowId } : {}) } : {};
+      const gid = ruleGuardrailsId(v, { prReview: flagOn('prReview') });
       const res = await mcpApi('POST', '/api/automations/rules', { ...target, event, action,
         ...(action === 'run' || ((action === 'triage' || (action === 'review' && flagOn('prReview'))) && v.workflowId !== DEFAULT_WORKFLOW_ID) ? { workflowId: v.workflowId } : {}),
+        ...(gid ? { guardrailsId: gid } : {}),
         options,
         filter: { labels: v.labels, excludeLabels: v.excludeLabels, triggerLabel: v.triggerLabel, allowLogins: v.allowLogins,
           untrustedLabels: v.untrustedLabels },

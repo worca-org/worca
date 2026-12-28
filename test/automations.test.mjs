@@ -8,10 +8,12 @@ import {
   validateRule, normalizeFilter, normalizeLimits, decide, isTrusted, limitDecision, verifyGithubSignature, webhookEvents,
   issueEvent, prEvent, subjectFor, buildTask, isApproval, planComment, createRule, updateRule, listRules,
   claimEvent, getEvent, listEvents, recordDelivery, hasTriggerLabel, labelGoAhead, setAutoHandle, autoHandleState, pollTargets, createAutomationEngine, createAutomationRunner,
-  setCursor, trustOf, hasUntrustedLabel, skipWords, automationsWasOn, graduateAutomations, getRule,
+  setCursor, trustOf, hasUntrustedLabel, skipWords, automationsWasOn, graduateAutomations, getRule, commentActivity,
   AUTOMATION_MARKER, MISSED_GRACE_MS, getCursor, DEFAULT_GUARDRAILS, MAX_QUEUED_PER_RULE,
 } from '../src/core/automations.mjs';
-import { buildReview, foldReview, asComment, postReview } from '../src/core/automation-reviews.mjs';
+import {
+  buildReview, foldReview, asComment, postReview, reviewRuleGuardrails, REVIEW_GUARDRAILS, automationNotificationKind,
+} from '../src/core/automation-reviews.mjs';
 import { WATCH_MARKER } from '../src/core/pr-watch.mjs';
 
 useTempHome(after, 'automations-');
@@ -46,6 +48,36 @@ test('validateRule: events, actions per event, workflow for run, defaults', () =
   assert.equal(v.rule.guardrailsId, DEFAULT_GUARDRAILS);
   assert.deepEqual(v.rule.limits, { dailyRuns: 10, maxCostUsd: 5, maxConcurrent: 1 });
   assert.equal(v.rule.filter.triggerLabel, 'worca');
+});
+
+test('validateRule: a review rule naming a workflow defaults to confined with prReview on, keeps an explicit set, and stays secure otherwise', () => {
+  const prev = process.env.WORCA_FLAGS;
+  try {
+    process.env.WORCA_FLAGS = 'prReview';
+    const rv = { event: 'pr.opened', action: 'review', workflowId: 'wfp_pr-review_default' };
+    assert.equal(validateRule(rv).rule.guardrailsId, 'confined');
+    assert.equal(validateRule({ ...rv, guardrailsId: 'normal' }).rule.guardrailsId, 'normal');
+    assert.equal(validateRule({ ...rv, guardrailsId: null }).rule.guardrailsId, 'confined');
+    assert.equal(validateRule({ event: 'pr.opened', action: 'review' }).rule.guardrailsId, DEFAULT_GUARDRAILS);
+    const reply = { event: 'pr.opened', action: 'review', options: { comments: true, replyWorkflowId: 'wfp_pr-review_reply' } };
+    assert.equal(validateRule(reply).rule.guardrailsId, 'confined');
+    assert.equal(validateRule({ ...reply, guardrailsId: 'normal' }).rule.guardrailsId, 'normal');
+    assert.equal(validateRule({ event: 'issue.opened', action: 'run', workflowId: 'wf_default' }).rule.guardrailsId, DEFAULT_GUARDRAILS);
+    process.env.WORCA_FLAGS = '';
+    assert.equal(validateRule(rv).rule.guardrailsId, DEFAULT_GUARDRAILS);
+  } finally {
+    if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev;
+  }
+  assert.equal(REVIEW_GUARDRAILS, 'confined');
+  const r = { event: 'pr.opened', action: 'review', workflowId: 'w' };
+  assert.equal(reviewRuleGuardrails(r, { prReview: true }), 'confined');
+  assert.equal(reviewRuleGuardrails(r), null);
+  assert.equal(reviewRuleGuardrails({ ...r, workflowId: null }, { prReview: true }), null);
+  const ro = { ...r, workflowId: null, options: { replyWorkflowId: 'x' } };
+  assert.equal(reviewRuleGuardrails(ro, { prReview: true }), 'confined');
+  assert.equal(reviewRuleGuardrails(ro, { prReview: false }), null);
+  assert.equal(reviewRuleGuardrails({ ...r, action: 'run' }, { prReview: true }), null);
+  assert.equal(reviewRuleGuardrails({ ...r, event: 'issue.opened' }, { prReview: true }), null);
 });
 
 test('normalizeFilter / normalizeLimits keep good values and drop bad ones', () => {
@@ -1492,4 +1524,166 @@ test('webhook: with prComments, a PR comment gives on \'pr\' and a review commen
   assert.equal(item.number, 3);
   assert.equal(item.comment.threadId, '4');
   assert.deepEqual(webhookEvents('pull_request_review_comment', { action: 'edited', repository, pull_request: { number: 3 }, comment }, { prComments: true }), []);
+});
+
+const reviewPaused = (over = {}) => {
+  const h = harness({ flags: over.flags || new Set(['prReview']) });
+  if (over.pause !== null) h.deps.pipelinePause = () => ({ reason: 'script_failed', detail: 'scan-checkout.mjs: Confined' });
+  if (over.pause === null) delete h.deps.pipelinePause;
+  const r = rule({ event: 'pr.opened', action: 'review', workflowId: 'wfp_pr-review_default', limits: normalizeLimits({ maxConcurrent: 1 }) });
+  return { h, r };
+};
+const openPrs = async (h) => {
+  for (const n of [4, 5]) { h.gh.prs.set(n, pull(n)); await h.engine.handleEvent(prEvent(REPO, pull(n))); }
+};
+const setStatus = (h, n, status) => { for (const r of h.runs.values()) if (r.pipelineId === `pipe-${n}`) r.status = status; };
+
+test('paused review: the event says paused with the run\'s reason, one notification, the next PR starts; resume flips it back and the finish posts the review', async () => {
+  const { h } = reviewPaused();
+  await openPrs(h);
+  assert.equal(listEvents({ status: 'queued' })[0].reason, 'concurrency');
+  setStatus(h, 1, 'paused');
+  await h.engine.tick();
+  const e4 = listEvents().find((e) => e.number === 4);
+  assert.equal(e4.status, 'paused');
+  assert.match(e4.reason, /^script_failed: scan-checkout\.mjs: Confined/);
+  assert.equal(h.calls.notify.filter((n) => n.kind === 'paused' && n.event.number === 4).length, 1);
+  h.gh.prs.set(5, pull(5));
+  await h.engine.tick();
+  assert.equal(h.calls.start.length, 2, 'the queued PR got the slot');
+  await h.engine.tick();
+  assert.equal(h.calls.notify.filter((n) => n.kind === 'paused').length, 1);
+  setStatus(h, 1, 'running');
+  await h.engine.tick();
+  const back = getEvent(e4.id);
+  assert.equal(back.status, 'running');
+  assert.equal(back.reason, null);
+  h.finish(1);
+  await h.engine.tick();
+  assert.equal(h.gh.reviews.length, 1);
+  assert.equal(getEvent(e4.id).status, 'done');
+  assert.equal(getEvent(e4.id).posted, true);
+});
+
+test('paused review: the cost cap still stops a resumed run', async () => {
+  const { h } = reviewPaused();
+  await openPrs(h);
+  setStatus(h, 1, 'paused');
+  await h.engine.tick();
+  setStatus(h, 1, 'running');
+  await h.engine.tick();
+  for (const r of h.runs.values()) if (r.pipelineId === 'pipe-1') r.cost = 9;
+  await h.engine.tick();
+  assert.deepEqual(h.calls.stop, ['pipe-1']);
+  const e4 = listEvents().find((e) => e.number === 4);
+  assert.equal(e4.status, 'failed');
+  assert.match(e4.reason, /^cost-cap/);
+});
+
+test('paused review: an archived paused run ends its event like a stopped run, never sent stopRun', async () => {
+  const { h } = reviewPaused();
+  h.deps.reviews = () => [];
+  const archived = new Set();
+  h.deps.pipelineArchived = (id) => archived.has(id);
+  await openPrs(h);
+  setStatus(h, 1, 'paused');
+  await h.engine.tick();
+  assert.equal(listEvents().find((e) => e.number === 4).status, 'paused');
+  archived.add('pipe-1');
+  await h.engine.tick();
+  const e4 = listEvents().find((e) => e.number === 4);
+  assert.equal(e4.status, 'failed');
+  assert.match(e4.reason, /^run-failed/);
+  assert.deepEqual(h.calls.stop, []);
+});
+
+test('paused review: a deleted paused run (no row) ends its event; an archived run that is not paused is untouched', async () => {
+  const { h } = reviewPaused();
+  h.deps.reviews = () => [];
+  await openPrs(h);
+  h.deps.pipelineArchived = (id) => id === 'pipe-1';
+  await h.engine.tick();
+  assert.equal(listEvents().find((e) => e.number === 4).status, 'running');
+  setStatus(h, 1, 'paused');
+  await h.engine.tick();
+  assert.equal(listEvents().find((e) => e.number === 4).status, 'paused');
+  await h.engine.tick();
+  assert.equal(listEvents().find((e) => e.number === 4).status, 'failed');
+});
+
+test('tick: 200 newer paused events do not hide a running one', async () => {
+  const { h } = reviewPaused();
+  await openPrs(h);
+  const e4 = listEvents().find((e) => e.number === 4);
+  const db = getDb();
+  const at = new Date(h.clock.t + 60_000).toISOString();
+  const ins = db.prepare(`INSERT INTO automation_events (id, rule_id, project_key, repo, subject, kind, number, via, status, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, 'pr', ?, 'poll', 'paused', ?, ?)`);
+  for (let i = 0; i < 200; i++) ins.run(`filler-${i}`, e4.ruleId, e4.projectKey, REPO, `pr:${REPO}#${1000 + i}`, 1000 + i, at, at);
+  h.finish(1);
+  await h.engine.tick();
+  assert.equal(getEvent(e4.id).status, 'done');
+  assert.equal(h.gh.reviews.length, 1);
+});
+
+test('paused review: stopped while paused ends like a stopped run', async () => {
+  const { h } = reviewPaused();
+  h.deps.reviews = () => [];
+  await openPrs(h);
+  setStatus(h, 1, 'paused');
+  await h.engine.tick();
+  setStatus(h, 1, 'stopped');
+  await h.engine.tick();
+  const e4 = listEvents().find((e) => e.number === 4);
+  assert.equal(e4.status, 'failed');
+  assert.match(e4.reason, /^run-failed/);
+});
+
+test('paused review: no pause reason still pauses the event', async () => {
+  const { h } = reviewPaused({ pause: null });
+  await openPrs(h);
+  setStatus(h, 1, 'paused');
+  await h.engine.tick();
+  const e4 = listEvents().find((e) => e.number === 4);
+  assert.equal(e4.status, 'paused');
+  assert.equal(e4.reason, 'paused');
+});
+
+test('paused review with prReview off changes nothing', async () => {
+  const { h } = reviewPaused({ flags: new Set() });
+  await openPrs(h);
+  setStatus(h, 1, 'paused');
+  await h.engine.tick();
+  const e4 = listEvents().find((e) => e.number === 4);
+  assert.equal(e4.status, 'running');
+  assert.equal(h.calls.notify.filter((n) => n.kind === 'paused').length, 0);
+  assert.equal(listEvents({ status: 'queued' })[0].reason, 'concurrency');
+});
+
+test('a paused run of a non-review rule keeps its event running', async () => {
+  const h = harness({ flags: new Set(['prReview']) });
+  rule({ limits: normalizeLimits({ maxConcurrent: 1 }) });
+  await h.engine.handleEvent(issueEvent(REPO, issue(1)));
+  await h.engine.handleEvent(issueEvent(REPO, issue(2)));
+  setStatus(h, 1, 'paused');
+  await h.engine.tick();
+  assert.equal(listEvents().find((e) => e.number === 1).status, 'running');
+  assert.equal(listEvents({ status: 'queued' }).length, 1);
+});
+
+test('a comment on a PR whose review is paused asks for one more round', async () => {
+  const { h, r } = reviewPaused();
+  await openPrs(h);
+  setStatus(h, 1, 'paused');
+  await h.engine.tick();
+  const e4 = listEvents().find((e) => e.number === 4);
+  assert.equal(e4.status, 'paused');
+  const out = commentActivity(r, e4.subject, T0 + 10 * 60_000);
+  assert.equal(out.kind, 'follow-up');
+  assert.equal(getEvent(e4.id).followUp, true);
+});
+
+test('automationNotificationKind maps paused to the run-paused kind', () => {
+  assert.equal(automationNotificationKind('paused'), 'run_paused');
+  assert.equal(automationNotificationKind('done'), 'automation_done');
 });
