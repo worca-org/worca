@@ -388,7 +388,7 @@ test('workflow: Budget: a value of PR_REVIEW_MONTHLY_BUDGET_USD that is not an a
   assert.match(cos[0].with.ref, /vars\.PR_REVIEW_PLUGIN_REF/);
   assert.equal(cos[0].with['persist-credentials'], false);
   assert.equal(budget.steps[0].name, 'Check the pin and settings');
-  const env = { ...process.env, PR_REVIEW_PLUGIN_REF: 'a'.repeat(40), PR_REVIEW_COST_LIMIT_USD: '5', PR_REVIEW_MONTHLY_BUDGET_USD: 'abc' };
+  const env = { ...process.env, PR_REVIEW_PLUGIN_REF: 'a'.repeat(40), PR_REVIEW_COST_LIMIT_USD: '5', PR_REVIEW_MONTHLY_BUDGET_USD: 'abc', GITHUB_WORKFLOW_REF: 'acme/shop/.github/workflows/pr-review.yml@refs/heads/main' };
   assert.equal(spawnSync('bash', ['-e', '-c', run(budget.steps[0])], { env }).status, 0);
   assert.equal(spawnSync('bash', ['-e', '-c', run(budget.steps[0])], { env: { ...env, PR_REVIEW_PLUGIN_REF: 'main' } }).status, 1);
   const out = join(mkdtempSync(join(tmpdir(), 'wf-budget-')), 'out');
