@@ -7,6 +7,7 @@ import { rm } from 'node:fs/promises';
 import YAML from 'yaml';
 import { tmpDir } from './helpers/tmp.mjs';
 import { world, g, GITCONFIG, teammatePush, commitOnFeat } from './helpers/base-world.mjs';
+import { WORCA_IDENTITY } from '../src/core/pr-resolve.mjs';
 
 const text = readFileSync('.github/workflows/pr-review-fix.yml', 'utf8');
 const wf = YAML.parse(text);
@@ -292,6 +293,7 @@ const script = args[i + 3];
 fs.appendFileSync(process.env.STAND_IN_LOG, JSON.stringify({ mounts }) + '\\n');
 const callDir = fs.mkdtempSync(path.join(process.env.STAND_IN_DIR, 'call-'));
 fs.mkdirSync(path.join(callDir, 'tmp', 'home'), { recursive: true });
+if (process.env.STAND_IN_GITCONFIG) fs.copyFileSync(process.env.STAND_IN_GITCONFIG, path.join(callDir, 'tmp', 'home', '.gitconfig'));
 const map = mounts.map((m) => { const [src, dst] = m.split(':'); return [dst, src]; }).sort((x, y) => y[0].length - x[0].length);
 const parts = [...map.map(([d]) => d.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&')), '/tmp'];
 const re = new RegExp('(' + parts.join('|') + ')(?![\\\\w.-])', 'g');
@@ -352,7 +354,7 @@ function mergeWorld() {
 function hostStep(step, sandbox, env) {
   const out = join(sandbox.dir, `out${Math.random().toString(36).slice(2)}`);
   writeFileSync(out, '');
-  const r = spawnSync('bash', [...BASH, run(step)], { env: { ...sandbox.env, GIT_CONFIG_GLOBAL: gitconfig, PR_REVIEW_IMAGE: 'img', GITHUB_OUTPUT: out, ...env }, encoding: 'utf8' });
+  const r = spawnSync('bash', [...BASH, run(step)], { cwd: env.GITHUB_WORKSPACE, env: { ...sandbox.env, GIT_CONFIG_GLOBAL: gitconfig, PR_REVIEW_IMAGE: 'img', GITHUB_OUTPUT: out, ...env }, encoding: 'utf8' });
   return { status: r.status, out: readFileSync(out, 'utf8'), stderr: r.stderr, stdout: r.stdout };
 }
 
@@ -448,4 +450,101 @@ test('Record the cost: no run.log writes a cost of 0', () => {
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(readFileSync(join(temp, 'worca', 'cost', 'cost.json'), 'utf8')), { version: 1, costUsd: 0 });
   assert.ok(!r.stdout.includes('docker-was-called'));
+});
+
+test('Resolve sets the git identity of WORCA_IDENTITY in the checkout only, right before Prepare the merge', () => {
+  const at = resolve.steps.findIndex((s) => /^Prepare the merge/.test(s.name));
+  const step = resolve.steps[at - 1];
+  assert.equal(step.name, 'Set the git identity');
+  assert.doesNotMatch(run(step), /--global|--system/);
+  const dir = join(root, `id${Math.random().toString(36).slice(2)}`);
+  mkdirSync(join(dir, 'home'), { recursive: true });
+  g(dir, 'init', '-q', 'repo');
+  const globalFile = join(dir, 'global');
+  writeFileSync(globalFile, '');
+  const r = spawnSync('bash', [...BASH, run(step)], { cwd: dir, env: { PATH: process.env.PATH, HOME: join(dir, 'home'), GIT_CONFIG_GLOBAL: globalFile, GITHUB_WORKSPACE: dir }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(g(join(dir, 'repo'), 'config', '--local', 'user.name'), WORCA_IDENTITY.name);
+  assert.equal(g(join(dir, 'repo'), 'config', '--local', 'user.email'), WORCA_IDENTITY.email);
+  assert.equal(readFileSync(globalFile, 'utf8'), '');
+});
+
+test('Prepare the merge prints prepare.json whatever the exit code', () => {
+  const step = stepNamed(resolve, /^Prepare the merge/);
+  const prepare = (writes) => {
+    const temp = join(root, `pm${Math.random().toString(36).slice(2)}`);
+    mkdirSync(join(temp, 'worca'), { recursive: true });
+    const fake = `docker() { ${writes ? `printf '%s' '{"status":"unknown","detail":"who are you"}' > "$RUNNER_TEMP/worca/prepare.json"; ` : ''}return 1; }\n`;
+    const r = spawnSync('bash', [...BASH, `${fake}${run(step)}`], { env: { PATH: process.env.PATH, RUNNER_TEMP: temp, GITHUB_WORKSPACE: temp, PR_REVIEW_IMAGE: 'img' }, encoding: 'utf8' });
+    return { r, exit: readFileSync(join(temp, 'worca', 'prepare.exit'), 'utf8').trim() };
+  };
+  const shown = prepare(true);
+  assert.equal(shown.r.status, 0);
+  assert.ok(shown.r.stdout.includes('{"status":"unknown","detail":"who are you"}'));
+  assert.equal(shown.exit, '1');
+  const missing = prepare(false);
+  assert.equal(missing.r.status, 0);
+  assert.equal(missing.exit, '1');
+});
+
+test('Resolve and Test run end to end with a home that has no git identity', () => {
+  const w = world(root);
+  commitOnFeat(w, 'f.txt', 'feat\n');
+  mkdirSync(join(w.b, '.worca'), { recursive: true });
+  writeFileSync(join(w.b, '.worca', 'fix.json'), JSON.stringify({ version: 1, test: 'true', timeoutMs: 30000 }));
+  g(w.b, 'add', '-A');
+  teammatePush(w, 'f.txt', 'dev\n');
+  g(w.a, 'push', '-q', 'origin', 'feat');
+  const head = g(w.a, 'rev-parse', 'feat');
+  g(w.a, 'push', '-q', 'origin', `${head}:refs/pull/7/head`);
+  const strict = '[user]\n\tuseConfigOnly = true\n';
+  const hostHome = join(root, `host${++worlds}`);
+  mkdirSync(hostHome, { recursive: true });
+  writeFileSync(join(hostHome, '.gitconfig'), strict);
+  const ws = join(root, `ws${++worlds}`);
+  const temp = join(ws, 'temp');
+  mkdirSync(join(temp, 'worca', 'home'), { recursive: true });
+  writeFileSync(join(temp, 'worca', 'home', '.gitconfig'), strict);
+  cpSync(w.b, join(ws, 'repo'), { recursive: true });
+  mkdirSync(join(ws, 'pr-review-plugin', 'plugins'), { recursive: true });
+  symlinkSync(join(ROOT, 'plugins', 'pr-review'), join(ws, 'pr-review-plugin', 'plugins', 'pr-review'));
+  const event = join(ws, 'event.json');
+  writeFileSync(event, JSON.stringify({ issue: { title: 't' } }));
+  assert.equal(spawnSync('git', ['-C', join(ws, 'repo'), 'config', '--local', '--get', 'user.name']).status, 1);
+  const sandbox = standIn();
+  const env = { HOME: hostHome, GIT_CONFIG_GLOBAL: join(hostHome, '.gitconfig'), RUNNER_TEMP: temp, GITHUB_WORKSPACE: ws, GITHUB_EVENT_PATH: event, PR_URL: 'https://github.com/o/r/pull/7', BASE_REF: 'dev', HEAD_REF: 'feat', HEAD_SHA: head, PR_REVIEW_CRITERIA_DIR: '.worca', GH_TOKEN: 't' };
+  for (const k of Object.keys(env)) assert.ok(!/^(GIT_AUTHOR|GIT_COMMITTER|EMAIL)/.test(k), k);
+  const step = (name) => hostStep(stepNamed(resolve, new RegExp(`^${name}`)), sandbox, env);
+  assert.equal(step('Set the git identity').status, 0);
+  const prepared = step('Prepare the merge');
+  assert.equal(prepared.status, 0, prepared.stderr);
+  const started = step('Start the merge');
+  assert.equal(started.out.split('\n')[0], 'stage=ready', `${prepared.stdout}${started.stdout}${started.stderr}`);
+  const merge = join(temp, 'worca', 'merge');
+  writeFileSync(join(merge, 'f.txt'), 'feat\ndev\n');
+  g(merge, 'commit', '-qam', 'resolved');
+  writeFileSync(join(temp, 'worca', 'run.log'), 'Pipeline directory: /x/y\n');
+  const finishOut = join(ws, 'finish.out');
+  writeFileSync(finishOut, '');
+  const code = `import { main } from ${JSON.stringify(join(ROOT, 'plugins/pr-review/ci/fix-resolve.mjs'))};
+const deps = { reviewsOf: () => [{ cycle: 1, verdict: 'approve', summary: 'Resolved \`f.txt\`: kept both' }], tipOf: () => null, pauseOf: () => null };
+process.exit(await main(['finish', '--worca-app', ${JSON.stringify(ROOT)}, '--dir', ${JSON.stringify(merge)}, '--prepared', ${JSON.stringify(join(temp, 'worca', 'prepare.json'))}, '--log', ${JSON.stringify(join(temp, 'worca', 'run.log'))}, '--exit', '0', '--out', ${JSON.stringify(join(temp, 'worca', 'result'))}, '--output', ${JSON.stringify(finishOut)}], { env: process.env, deps }));
+`;
+  const fin = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: { PATH: process.env.PATH, HOME: join(temp, 'worca', 'home'), WORCA_HOME: join(temp, 'worca', 'home'), WORCA_GIT: '1', BASE_REF: 'dev', HEAD_REF: 'feat' }, encoding: 'utf8' });
+  const done = readFileSync(finishOut, 'utf8');
+  assert.match(done, /^status=yes\ncommit=[0-9a-f]{40}\n/, `${fin.stdout}${fin.stderr}`);
+  const commit = /commit=([0-9a-f]{40})/.exec(done)[1];
+  const base = /base=([0-9a-f]{40})/.exec(done)[1];
+  const tws = join(root, `ws${++worlds}`);
+  const ttemp = join(tws, 'temp');
+  mkdirSync(ttemp, { recursive: true });
+  cpSync(join(temp, 'worca', 'result'), join(ttemp, 'bundle'), { recursive: true });
+  g(w.b, 'fetch', '-q', 'origin', 'feat');
+  cpSync(w.b, join(tws, 'repo'), { recursive: true });
+  mkdirSync(join(tws, 'pr-review-plugin', 'plugins'), { recursive: true });
+  symlinkSync(join(ROOT, 'plugins', 'pr-review'), join(tws, 'pr-review-plugin', 'plugins', 'pr-review'));
+  const tsandbox = standIn();
+  tsandbox.env.STAND_IN_GITCONFIG = join(hostHome, '.gitconfig');
+  const tested = hostStep(stepNamed(testJob, /^Test the merge/), tsandbox, { HOME: hostHome, RUNNER_TEMP: ttemp, GITHUB_WORKSPACE: tws, HEAD_SHA: head, BASE_SHA: base, COMMIT: commit, PR_REVIEW_CRITERIA_DIR: '.worca' });
+  assert.equal(tested.out, 'result=passed\n', tested.stderr);
 });

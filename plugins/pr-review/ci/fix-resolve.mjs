@@ -22,9 +22,9 @@ const SPECS = {
 const NEEDS = { start: ['worca-app', 'dir', 'prepared', 'event', 'tests-file', 'repo-dir', 'out', 'output'], finish: ['worca-app', 'dir', 'prepared', 'log', 'exit', 'out', 'output'] };
 
 class Stop extends Error {
-  constructor(status, reason, detail = '') { super(reason); this.status = status; this.reason = reason; this.detail = detail; }
+  constructor(status, reason, detail = '', note = detail) { super(reason); this.status = status; this.reason = reason; this.detail = detail; this.note = note; }
 }
-const stop = (status, reason, detail = '') => { throw new Stop(status, reason, detail); };
+const stop = (status, reason, detail = '', note = detail) => { throw new Stop(status, reason, detail, note); };
 const oneLine = (text) => String(text ?? '').replace(/[\r\n]+/g, ' ').slice(0, 300);
 const PREPARED_REF = 'refs/worca/prepared-merge';
 
@@ -59,7 +59,7 @@ async function start(values, { env, lib }) {
   const out = resolve(values.out);
   const prepared = readJson(values.prepared);
   if (!prepared || !STATUSES.has(prepared.status)) stop('unknown', 'git-failed');
-  if (prepared.status !== 'yes') stop(prepared.status, prepared.reason || 'git-failed');
+  if (prepared.status !== 'yes') stop(prepared.status, prepared.reason || 'git-failed', '', prepared.detail);
   if (!SHA_RE.test(prepared.headSha) || !SHA_RE.test(prepared.baseSha) || !Array.isArray(prepared.conflicted) || !prepared.refs?.base) stop('unknown', 'git-failed');
   if (!lib.isSafeBranchName(env.BASE_REF)) stop('refused', 'branch-names');
   const cfg = await readFixConfig({ dir: resolve(values['repo-dir']), baseSha: prepared.baseSha, path: values['tests-file'] });
@@ -121,7 +121,7 @@ async function finish(values, { env, lib, deps }) {
   } finally { rmSync(scratch, { recursive: true, force: true }); }
   const commit = await ok(['commit-tree', tree, '-p', headSha, '-p', baseSha, '-m', `Merge branch '${env.BASE_REF}' into ${env.HEAD_REF}`], { env: lib.identityEnv });
   const checked = await conflictVerify({ dir, headSha, baseSha, commit, prHead: headSha });
-  if (checked.status !== 'yes') stop(checked.status, checked.reason || 'git-failed');
+  if (checked.status !== 'yes') stop(checked.status, checked.reason || 'git-failed', '', checked.detail);
   await ok(['update-ref', 'refs/heads/worca-fix', commit]);
   mkdirSync(out, { recursive: true });
   await ok(['bundle', 'create', join(out, 'fix.bundle'), 'refs/heads/worca-fix', `^${headSha}`, `^${baseSha}`]);
@@ -158,7 +158,7 @@ export async function main(argv, { env = process.env, deps = null } = {}) {
       if (!(err instanceof Stop)) throw err;
       const detail = err.detail ? `detail=${oneLine(err.detail)}\n` : '';
       write(part === 'start' ? `stage=done\nstatus=${err.status}\nreason=${err.reason}\n${detail}${testsFile}` : `status=${err.status}\nreason=${err.reason}\n${detail}`);
-      process.stdout.write(`fix-resolve ${part}: ${err.status}: ${err.reason}\n`);
+      process.stdout.write(`fix-resolve ${part}: ${err.status}: ${err.reason}${err.note ? `: ${oneLine(err.note)}` : ''}\n`);
     }
     return 0;
   } catch (err) {

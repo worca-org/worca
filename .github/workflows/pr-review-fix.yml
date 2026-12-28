@@ -197,6 +197,11 @@ jobs:
               worca config set pipeline-cost-limit "$FIX_COST_LIMIT_USD"
             '
 
+      - name: Set the git identity
+        run: |
+          git -C repo config user.name 'Worca'
+          git -C repo config user.email 'worca@localhost'
+
       - name: Prepare the merge
         env:
           GH_TOKEN: ${{ github.token }}
@@ -212,6 +217,7 @@ jobs:
               node /plugin/ci/conflict.mjs prepare --worca-app "$(npm root -g)/@worca/app" --dir /work/repo --pr "$PR_URL" --base "$BASE_REF" --head "$HEAD_SHA" --into /work/merge --id fix --json > /work/prepare.json
             ' || code=$?
           echo "$code" > "$RUNNER_TEMP/worca/prepare.exit"
+          cat "$RUNNER_TEMP/worca/prepare.json" || true
 
       - name: Start the merge
         id: start

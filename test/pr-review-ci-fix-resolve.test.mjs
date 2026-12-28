@@ -215,6 +215,52 @@ test('finish: a newline in the detail never splits the output line', async () =>
   assert.ok(r.out.detail.length <= 300);
 });
 
+async function logged(fn) {
+  const real = process.stdout.write;
+  let text = '';
+  process.stdout.write = (chunk) => { text += String(chunk); return true; };
+  try { await fn(); } finally { process.stdout.write = real; }
+  return text;
+}
+
+test('start: a prepare.json with a detail puts it in the log line on one line, and not in the output', async () => {
+  const s = await scenario();
+  writeFileSync(s.preparedFile, JSON.stringify({ part: 'prepare', status: 'unknown', reason: 'git-failed', stage: 'merge', detail: 'Committer identity unknown\n\n*** Please tell me who you are.' }));
+  let r;
+  const text = await logged(async () => { r = await start(s); });
+  assert.equal(text, 'fix-resolve start: unknown: git-failed: Committer identity unknown *** Please tell me who you are.\n');
+  assert.deepEqual(r.out, { stage: 'done', status: 'unknown', reason: 'git-failed', 'tests-file': '.worca/fix.json' });
+});
+
+test('start: a long detail is cut as oneLine cuts it', async () => {
+  const s = await scenario();
+  writeFileSync(s.preparedFile, JSON.stringify({ status: 'unknown', reason: 'git-failed', detail: `${'x\n'.repeat(200)}` }));
+  const text = await logged(() => start(s));
+  const note = text.slice('fix-resolve start: unknown: git-failed: '.length, -1);
+  assert.equal(note.length, 300);
+  assert.ok(!note.includes('\n'));
+});
+
+test('start: bad-tests shows its error in the log line too', async () => {
+  const s = await scenario({ tests: false });
+  let r;
+  const text = await logged(async () => { r = await start(s, { testsFile: '../x.json' }); });
+  assert.ok(text.endsWith(`: ${r.out.detail}\n`), text);
+});
+
+test('finish: a refusal with a detail logs it; the output keeps its old lines', async () => {
+  const s = await scenario();
+  await start(s);
+  const tip = runTip(s, { 'f.txt': 'feat\ndev\n' });
+  const asked = await logged(() => finish(s, { tip, reviews: [{ cycle: 1, verdict: 'request_changes', summary: '' }] }));
+  assert.equal(asked, "fix-resolve finish: unknown: run-failed: the run's reviewer asked for changes\n");
+  const marked = runTip(s, { 'f.txt': '<<<<<<< a\nx\n=======\ny\n>>>>>>> b\n' });
+  let r;
+  const text = await logged(async () => { r = await finish(s, { tip: marked }); });
+  assert.match(text, /^fix-resolve finish: refused: markers: .*f\.txt/);
+  assert.deepEqual(r.out, { status: 'refused', reason: 'markers' });
+});
+
 test('usage errors exit 2', async () => {
   assert.equal(await main([]), 2);
   assert.equal(await main(['start', '--worca-app', APP]), 2);
