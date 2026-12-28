@@ -264,7 +264,7 @@ test('10: readiness and the default', () => {
   ]);
   const why = build(data({ engines: [{ name: 'claude', ready: true }, { name: 'codex', ready: false, cause: 'signin' },
     { name: 'copilot', ready: false, cause: 'missing' }], uses: { 'gpt-6-luna': [{ label: 'Plan' }], 'copilot/claude-opus-5.5': [{ label: 'Review' }] } }));
-  assert.deepEqual(why.groups.map((g) => [g.state.text, g.defaultHint]), [['Ready', ''], ['Not signed in', 'Not signed in'], ['Not installed', 'Not installed']]);
+  assert.deepEqual(why.groups.map((g) => [g.state.text, g.defaultHint]), [['Ready', ''], ['Not signed in', 'Not signed in'], ['Not found', 'Not found']]);
   const partial = build(data({ engines: [{ name: 'claude', ready: true }] }));
   assert.deepEqual(partial.groups.map((g) => [g.state?.text, g.canDefault, g.defaultHint]), [
     ['Ready', false, ''], ['Not ready', false, 'Not ready'], ['Not ready', false, 'Not ready'],

@@ -1,8 +1,22 @@
 import { cardHead, answerSender, errLine, ownButton } from './card-chrome.mjs';
 import { dueTime } from '../../../src/shared/format.mjs';
+import { recoveryText } from '../../../src/shared/cli-finding.mjs';
+import { appendInline } from '../engine-setup.mjs';
 
-export function recoveryTitle(who = '') {
+export function recoveryTitle(who = '', recovery = null) {
+  if (recovery?.finding) return recoveryText(recovery.finding).title;
   return who ? `${who} failed` : 'A step failed';
+}
+
+function appendFindingBody(doc, panel, rec, now) {
+  const t = recoveryText(rec.finding, { until: rec.network?.until ?? null, now: now() });
+  const box = doc.createElement('div');
+  box.className = 'finding-text recovery-finding';
+  const line = (cls, text) => box.appendChild(appendInline(doc, doc.createElement('p'), text)).classList.add(cls);
+  line('finding-cause', t.cause);
+  if (t.fix) line('finding-fix', t.fix);
+  if (t.hint) line('finding-hint', t.hint);
+  panel.appendChild(box);
 }
 
 function appendRecoveryBody(doc, panel, rec) {
@@ -32,8 +46,9 @@ function appendRecoveryBody(doc, panel, rec) {
 export function renderRecoveryCard(panel, pq, deps) {
   const { doc } = deps;
   const rec = pq.recovery || {};
-  panel.appendChild(cardHead(doc, deps.title, deps.chip));
-  appendRecoveryBody(doc, panel, rec);
+  panel.appendChild(cardHead(doc, rec.finding ? recoveryTitle('', rec) : deps.title, deps.chip));
+  if (rec.finding) appendFindingBody(doc, panel, rec, deps.now ?? Date.now);
+  else appendRecoveryBody(doc, panel, rec);
   const giveUp = (Array.isArray(rec.options) && rec.options.find((o) => o && o.id !== 'retry')) || { id: 'pause' };
   const abort = giveUp.id === 'abort';
   const err = errLine(doc);
@@ -44,6 +59,8 @@ export function renderRecoveryCard(panel, pq, deps) {
     : 'Park the run here with this error as the reason. Nothing is discarded. Resume retries the step later.';
   const foot = doc.createElement('div');
   foot.className = 'qpanel-foot gate-actions';
-  foot.append(quit, ownButton(doc, 'btn-primary recovery-retry', 'Retry', () => send({ decision: 'retry' })));
+  const offersRetry = !Array.isArray(rec.options) || rec.options.some((o) => o?.id === 'retry');
+  foot.append(quit);
+  if (offersRetry) foot.append(ownButton(doc, 'btn-primary recovery-retry', 'Retry', () => send({ decision: 'retry' })));
   panel.append(err, foot);
 }

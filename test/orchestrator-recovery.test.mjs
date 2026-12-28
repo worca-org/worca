@@ -578,10 +578,11 @@ function fakeNetClock() {
 const shortClock = () => ({ now: Date.now, sleep: (ms, s) => new Promise((r) => { const t = setTimeout(r, 5); s?.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); }) });
 function withNetEnv(fn) {
   return async () => {
-    const keep = { a: process.env.WORCA_NETWORK_WAIT, b: process.env.WORCA_NETWORK_WAIT_MAX_MS };
+    const keep = { a: process.env.WORCA_NETWORK_WAIT, b: process.env.WORCA_NETWORK_WAIT_MAX_MS, c: process.env.ANTHROPIC_BASE_URL };
+    delete process.env.ANTHROPIC_BASE_URL;
     process.env.WORCA_NETWORK_WAIT = '1'; process.env.WORCA_NETWORK_WAIT_MAX_MS = '3600000';
     try { await fn(); } finally {
-      for (const [k, v] of [['WORCA_NETWORK_WAIT', keep.a], ['WORCA_NETWORK_WAIT_MAX_MS', keep.b]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+      for (const [k, v] of [['WORCA_NETWORK_WAIT', keep.a], ['WORCA_NETWORK_WAIT_MAX_MS', keep.b], ['ANTHROPIC_BASE_URL', keep.c]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     }
   };
 }
@@ -602,6 +603,22 @@ test('auto + network down: waits for the endpoint, then retries and finishes —
   assert.ok(logs.some((t) => /waiting for network… api\.anthropic\.com is unreachable/.test(t)));
   assert.ok(logs.some((t) => /network back; retrying/.test(t)));
   assert.equal(orch.getState().networkWait, null, 'the banner is gone');
+}));
+
+test('auto + a codex step with the ambient address down: waits, then retries by itself and finishes', withNetEnv(async () => {
+  const keep = process.env.ANTHROPIC_BASE_URL;
+  process.env.ANTHROPIC_BASE_URL = 'http://127.0.0.1:9/secret-path';
+  try {
+    const dir = gitDir(); let calls = 0; let probes = 0;
+    const orch = createOrchestrator({ projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true, engine: 'codex', allowUnguardedEngine: true },
+      networkClock: fakeNetClock(), networkProbe: async () => ++probes >= 3,
+      runners: { producer: async (ctx) => { calls++; if (calls === 1) throw NET_ERR(); return okProducer(ctx); }, verifier: okVerifier } });
+    const logs = []; orch.on('log', (l) => logs.push(l.text));
+    const res = await orch.run();
+    assert.equal(res.status, 'done', res.error);
+    assert.ok(logs.some((t) => /waiting for network… the endpoint is unreachable/.test(t)));
+    assert.ok(!logs.some((t) => /ANTHROPIC_BASE_URL|127\.0\.0\.1|secret-path/.test(t)));
+  } finally { if (keep === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = keep; }
 }));
 
 test('auto + endpoint reachable on the first probe: today\'s bounded retries, then a recoverable pause marked reachable', withNetEnv(async () => {
@@ -631,6 +648,21 @@ test('auto + network never back: past the max wait the run pauses as today (reco
   const rp = readPipelineForResume(orch.getState().id).resumePoint;
   assert.equal(rp.network.reachable, false);
   assert.equal(typeof rp.network.since, 'string');
+}));
+
+test('a resumed network wait keeps the saved label, not the host', withNetEnv(async () => {
+  const dir = gitDir();
+  const first = createOrchestrator({ projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true },
+    networkClock: fakeNetClock(), networkProbe: async () => false,
+    runners: { producer: async () => { throw NET_ERR(); }, verifier: okVerifier } });
+  await first.run();
+  const saved = readPipelineForResume(first.getState().id);
+  saved.resumePoint.network.label = 'ANTHROPIC_BASE_URL in ~/.zshrc';
+  let seen;
+  const orch2 = createOrchestrator({ projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true }, resume: saved,
+    runners: { producer: async () => { seen ??= orch2._net?.label; return { status: 'ok', summary: '' }; }, verifier: okVerifier } });
+  await orch2.resume();
+  assert.equal(seen, 'ANTHROPIC_BASE_URL in ~/.zshrc');
 }));
 
 test('auto: a pause during the wait unwinds at once as the user\'s pause', withNetEnv(async () => {
@@ -704,3 +736,137 @@ test('interactive + endpoint reachable: today\'s prompt, no note, no self-answer
   assert.equal(res.status, 'paused');
   assert.equal(seen.recovery.network, undefined);
 }));
+
+const cliErr = (finding) => Object.assign(new Error(`Failed to spawn claude: spawn /secret/place/claude ENOENT`), { errorClass: 'cli', cliFinding: finding });
+const VAR_NO_FILE = { engine: 'claude', state: 'cli', reason: 'var-no-file', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' };
+const NOT_FOUND = { engine: 'claude', state: 'missing', reason: 'not-found' };
+
+test('auto: a CLI that cannot start pauses at once with the cause and fix, no path, raw error in the log', async () => {
+  const dir = gitDir();
+  let calls = 0;
+  const logs = [];
+  const orch = createOrchestrator({
+    projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true },
+    runners: { producer: async () => { calls++; throw cliErr(VAR_NO_FILE); }, verifier: okVerifier },
+  });
+  orch.on('log', (l) => logs.push(l));
+  const res = await orch.run();
+  assert.equal(res.status, 'paused');
+  assert.equal(res.reason, 'recoverable');
+  assert.equal(calls, 1);
+  assert.equal(res.detail, "Claude Code can't run\n`WORCA_CLAUDE_BIN` leads to a file that doesn't exist.\nCorrect the path, then restart Worca.");
+  assert.equal(orch.pauseClass, 'cli');
+  assert.ok(!res.detail.includes('/secret/place'));
+  assert.ok(logs.some((l) => /^cli error: .*\/secret\/place\/claude ENOENT/.test(l.text)));
+});
+
+for (const [name, finding, offered, decision] of [['var-no-file', VAR_NO_FILE, ['pause'], 'retry'], ['not-found', NOT_FOUND, ['retry', 'pause'], 'pause']]) {
+  test(`interactive: ${name} asks a recovery question with the finding, path-free, options ${offered}`, async () => {
+    const dir = gitDir();
+    const asked = [];
+    let orch;
+    orch = createOrchestrator({
+      projectDir: dir, prompt: 'demo', auto: false, claude: { mock: true },
+      runners: { producer: async () => { throw cliErr(finding); }, verifier: okVerifier },
+    });
+    orch.on('question', (q) => { if (q.kind === 'recovery') asked.push(q.recovery); });
+    orch.on('question', answerOnceTheEventIsOver(() => orch, decision));
+    const res = await orch.run();
+    assert.equal(res.status, 'paused');
+    assert.equal(asked[0].cls, 'cli');
+    assert.deepEqual(asked[0].finding, finding);
+    assert.ok(!asked[0].message.includes('/secret/place'));
+    assert.deepEqual(asked[0].options.map((o) => o.id), offered);
+  });
+}
+
+test('interactive + ambient address down: the question names the variable, never the value', withNetEnv(async () => {
+  const keep = process.env.ANTHROPIC_BASE_URL;
+  process.env.ANTHROPIC_BASE_URL = 'http://127.0.0.1:9/secret-path';
+  try {
+    const dir = gitDir(); let calls = 0; let probes = 0; let asked = null;
+    const orch = createOrchestrator({ projectDir: dir, prompt: 'demo', claude: { mock: true },
+      networkClock: fakeNetClock(), networkProbe: async () => ++probes >= 3,
+      runners: { producer: async (ctx) => { calls++; if (calls === 1) throw NET_ERR(); return okProducer(ctx); }, verifier: okVerifier } });
+    const logs = []; orch.on('log', (l) => logs.push(l.text));
+    orch.on('question', (q) => {
+      if (q.kind === 'recovery') asked = q;
+      else setImmediate(() => orch.answer(q.id, q.kind === 'gate' ? { decision: 'continue' } : { answers: [] }));
+    });
+    const res = await orch.run();
+    assert.equal(res.status, 'done', res.error);
+    assert.equal(asked.recovery.network.host, 'ANTHROPIC_BASE_URL');
+    assert.equal(asked.recovery.finding.reason, 'address');
+    assert.match(asked.recovery.message, /ANTHROPIC_BASE_URL/);
+    assert.ok(asked.recovery.options.some((o) => o.id === 'retry'));
+    assert.ok(!JSON.stringify(asked).includes('127.0.0.1') && !logs.some((t) => t.includes('secret-path')));
+    assert.ok(logs.some((t) => /waiting for network… ANTHROPIC_BASE_URL is unreachable/.test(t)));
+  } finally { if (keep === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = keep; }
+}));
+
+test('a codex step with the ambient address down: waits under a neutral label, no address finding, the variable is not named', withNetEnv(async () => {
+  const keep = process.env.ANTHROPIC_BASE_URL;
+  process.env.ANTHROPIC_BASE_URL = 'http://127.0.0.1:9/secret-path';
+  try {
+    const dir = gitDir(); let asked = null;
+    const orch = createOrchestrator({ projectDir: dir, prompt: 'demo', claude: { mock: true, engine: 'codex', allowUnguardedEngine: true },
+      networkClock: fakeNetClock(), networkProbe: async () => false,
+      runners: { producer: async () => { throw NET_ERR(); }, verifier: okVerifier } });
+    const logs = []; orch.on('log', (l) => logs.push(l.text));
+    orch.on('question', (q) => {
+      if (q.kind === 'recovery') { asked = q; setImmediate(() => orch.answer(q.id, { decision: 'pause' })); }
+      else setImmediate(() => orch.answer(q.id, q.kind === 'gate' ? { decision: 'continue' } : { answers: [] }));
+    });
+    const res = await orch.run();
+    assert.equal(res.status, 'paused', res.error);
+    assert.ok(asked, 'a recovery question was asked');
+    assert.equal(asked.recovery.finding, undefined);
+    assert.equal(asked.recovery.network.host, 'the endpoint');
+    assert.ok(!JSON.stringify(asked).includes('ANTHROPIC_BASE_URL') && !logs.some((t) => t.includes('ANTHROPIC_BASE_URL')));
+    assert.ok(!JSON.stringify(asked).includes('127.0.0.1') && !JSON.stringify(asked).includes('secret-path') && !logs.some((t) => t.includes('127.0.0.1') || t.includes('secret-path')));
+  } finally { if (keep === undefined) delete process.env.ANTHROPIC_BASE_URL; else process.env.ANTHROPIC_BASE_URL = keep; }
+}));
+
+test('an unclassified step failure starts one shell check, the run does not wait; known failures start none', async () => {
+  const run = async (err, extra = {}) => {
+    const dir = gitDir(); let started = 0;
+    const orch = createOrchestrator({ projectDir: dir, prompt: 'demo', auto: true, claude: { mock: true },
+      shellFileTest: () => { started++; return new Promise(() => {}); }, ...extra,
+      runners: { producer: async () => { throw err; }, verifier: okVerifier } });
+    const res = await orch.run();
+    return { res, started };
+  };
+  const odd = await run(new Error('something odd happened'));
+  assert.equal(odd.res.status, 'paused');
+  assert.equal(odd.started, 1);
+  assert.equal((await run(AUTH_ERR())).started, 0);
+  assert.equal((await run(Object.assign(new Error('x'), { code: 'VERDICT_MISSING', errorClass: null }))).started, 0);
+  assert.equal((await run(Object.assign(new Error('x'), { engineRefused: true, errorClass: null }))).started, 0);
+  for (const code of ['OUTPUT_MISSING', 'BAD_DECOMPOSITION']) assert.equal((await run(Object.assign(new Error('x'), { code, errorClass: null }))).started, 0, code);
+  assert.equal((await run(LIMIT_ERR())).started, 0, 'a usage limit');
+  assert.equal((await run(new Error('something odd happened'), { claude: { mock: true, engine: 'codex' } })).started, 0, 'a non-Claude step');
+});
+
+test('a paused run\'s detail names the command, the log keeps the configured path', async () => {
+  const bin = '/opt/secret place/bin/claude';
+  const prev = process.env.WORCA_CLAUDE_BIN;
+  process.env.WORCA_CLAUDE_BIN = bin;
+  try {
+    const long = `${'x'.repeat(380)}${bin}\n${bin} ${'y'.repeat(300)}`;
+    for (const message of [`failed at ${bin}\nagain ${bin}`, long]) {
+      const logs = [];
+      const orch = createOrchestrator({
+        projectDir: gitDir(), prompt: 'demo', auto: true, claude: { mock: true },
+        runners: { producer: async () => { throw new Error(message); }, verifier: okVerifier },
+      });
+      orch.on('log', (l) => logs.push(l));
+      const res = await orch.run();
+      assert.equal(res.status, 'paused');
+      assert.ok(!res.detail.includes('secret place') && !res.detail.includes('/opt/'), res.detail);
+      if (message !== long) assert.ok(res.detail.includes('claude'));
+      const saved = readPipelineForResume(orch.state.id)?.resumePoint?.pauseDetail;
+      if (saved) assert.ok(!saved.includes('secret place'));
+      assert.ok(logs.some((l) => /failed:/.test(l.text) && (message === long || l.text.includes('secret place'))));
+    }
+  } finally { if (prev === undefined) delete process.env.WORCA_CLAUDE_BIN; else process.env.WORCA_CLAUDE_BIN = prev; }
+});

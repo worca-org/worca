@@ -19,6 +19,7 @@ import { withTryGuardEnv } from '../workflow-tests/try-guard-env.mjs';
 import { withoutProxyLogin } from '../env-proxy.mjs';
 import { testWorkerCap } from '../settings.mjs';
 import { redactTail } from '../ask/redact.mjs';
+import { findingFromSpawnError } from '../cli-spawn-finding.mjs';
 
 // Why: Claude Code saves ~/.claude.json while it stops: a SIGKILL inside a save leaves a large temp file behind.
 export const DEFAULT_SIGKILL_GRACE_MS = 5000;
@@ -130,12 +131,23 @@ function noteResolved(r) {
   console.warn('[worca] ' + r.note);
 }
 
-const startFailure = (err, prefix) => Object.assign(new Error(`${prefix}: ${err.message}`), { errorClass: /ENOENT|EINVAL/.test(String(err.code || err.message)) ? 'network' : null });
+const UNSTARTABLE_RE = /ENOENT|EINVAL|EACCES|EISDIR|ENOEXEC/;
+
+export function startFailure(err, prefix, { engine = 'claude', cwd, env, remote = false } = {}) {
+  const out = new Error(`${prefix}: ${err.message}`);
+  out.errorClass = null;
+  if (!remote && UNSTARTABLE_RE.test(String(err.code || err.message))) {
+    const finding = findingFromSpawnError(engine, err, { env, cwd });
+    if (finding) { out.errorClass = 'cli'; out.cliFinding = finding; }
+  }
+  return out;
+}
 
 export function superviseSpawn(o) {
   const { file, args, cli = GENERIC_CLI, displayBin, cwd, env, stdin, signal, asAgent, stagedDir, agentHome = null, cleanup, onEvent,
     onStdoutLine, stdoutErrorDetail, classify, isBenignStderr = () => false, redactText = null, spawnError = startFailure, onDone, execEnv = null } = o;
   const remote = execEnv?.remote ? execEnv : null;
+  const failureCtx = { engine: cli.id, cwd, remote: !!remote };
   return new Promise((resolveP, rejectP) => {
     let childEnv = env;
     const withShimHint = (err) => {
@@ -168,11 +180,11 @@ export function superviseSpawn(o) {
       noteSpawned(child.pid);
     } catch (err) {
       cleanup();
-      rejectP(spawnError(withShimHint(err), `Failed to spawn ${displayBin}`));
+      rejectP(spawnError(withShimHint(err), `Failed to spawn ${displayBin}`, failureCtx));
       return;
     }
     if (!child.stdout) {
-      child.on('error', (err) => { cleanup(); rejectP(spawnError(withShimHint(err), `Failed to spawn ${displayBin}`)); });
+      child.on('error', (err) => { cleanup(); rejectP(spawnError(withShimHint(err), `Failed to spawn ${displayBin}`, failureCtx)); });
       return;
     }
     if (stdin != null && child.stdin) {
@@ -240,7 +252,7 @@ export function superviseSpawn(o) {
     });
 
     child.on('error', (err) => {
-      finish(rejectP, spawnError(withShimHint(err), `${displayBin} error`));
+      finish(rejectP, spawnError(withShimHint(err), `${displayBin} error`, failureCtx));
     });
 
     child.on('close', (code) => {

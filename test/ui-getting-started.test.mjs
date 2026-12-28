@@ -7,6 +7,7 @@ import {
   laterSteps, gsPillText,
 } from '../ui/public/getting-started.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
 import { backdropClick, dragOut } from './helpers/popups.mjs';
 
 const dom = () => new JSDOM('<!doctype html><body><div id="host"></div><div id="pill"></div></body>', { url: 'http://localhost/' });
@@ -224,4 +225,24 @@ test('the team steps are listed at every mode, solo or not', () => {
 
 test('docs keep "Skip all"', () => {
   assert.match(readFileSync(new URL('../docs/getting-started.md', import.meta.url), 'utf8'), /Skip all/);
+});
+
+const ruleOf = (sel) => styleRules().filter((r) => r.sel === sel && !r.media).map((r) => r.body).join('');
+
+test('Connect dialog head: the state word follows the name and the mark box is the tile', () => {
+  assert.doesNotMatch(ruleOf('.ob-setup .card-head .mdl-st'), /margin-left:\s*auto/);
+  assert.match(ruleOf('.ob-setup .card-head > #engine-setup-mark'), /display:\s*flex/);
+  assert.match(ruleOf('.ob-setup .card-head > h2'), /margin:\s*0\s*;/);
+});
+
+test('Connect dialog at 400px: the card is not wider than its box and the command wraps', () => {
+  assert.doesNotMatch(ruleOf('.viewer-modal .card.ob-setup'), /\bvw\b/);
+  assert.match(ruleOf('.ob-setup-cmd'), /white-space:\s*pre-wrap/);
+  assert.match(ruleOf('.ob-setup-cmd'), /overflow-wrap:\s*anywhere/);
+});
+
+test('Connect dialog: an empty status line reserves no height and no top margin', () => {
+  const body = ruleOf('.ob-setup-status:empty');
+  assert.match(body, /min-height:\s*0/);
+  assert.match(body, /margin-top:\s*0/);
 });

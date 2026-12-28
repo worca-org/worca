@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-import promoNarrate, { layoutTimeline, musicSections, LAYOUT } from '../scripts/promo-narrate.mjs';
+import promoNarrate, { layoutTimeline, musicSections, LAYOUT, TTS_CONCURRENCY } from '../scripts/promo-narrate.mjs';
 import { WORDS_PER_SEC } from '../scripts/promo-common.mjs';
 import { findFfmpeg } from '../assets/promo-kit/tools/find-tools.mjs';
 const FINISH_FF = findFfmpeg();
@@ -344,6 +344,54 @@ test('a library voice the account does not hold yet is added once, then spoken',
   await promoNarrate(apiFor(p, { inputs, outputs }), { fetchImpl: f.impl, env: { ELEVENLABS_API_KEY: KEY }, kit: stubKit().kit, ffmpeg: null, sfxNames: [] });
   assert.equal(f.calls.length, again);
   assert.equal(read(outputs.timeline.path).voiceId, 'AddedVoice000000001');
+});
+
+const SEVEN = { ...SCRIPT, lines: [...SCRIPT.lines,
+  { id: 'v05', scene: 'demo', text: 'Drop it on Done and the team sees it at once.' },
+  { id: 'v06', scene: 'demo', text: 'Nothing to set up, nothing to sync by hand.' },
+  { id: 'v07', scene: 'demo', text: 'Acme. Plan less, ship more.' }] };
+
+test('narration speaks at most 3 lines at once; the first new line alone; the timeline keeps script order', async () => {
+  const { p, inputs, outputs } = fixture({ setup: { ...NARRATED, music: false }, script: SEVEN });
+  let live = 0; let peak = 0; const events = [];
+  const f = stubFetch(async (url, init) => {
+    if (!url.includes('/v1/text-to-speech/')) return { status: 404, json: {} };
+    const { text } = JSON.parse(init.body);
+    events.push(`start ${text}`); live += 1; peak = Math.max(peak, live);
+    await new Promise((r) => setTimeout(r, 10));
+    live -= 1; events.push(`end ${text}`);
+    return { json: ttsResponse(text) };
+  });
+  await promoNarrate(apiFor(p, { inputs, outputs }), { fetchImpl: f.impl, env: { ELEVENLABS_API_KEY: KEY }, kit: stubKit().kit, ffmpeg: null, sfxNames: [] });
+  const tl = read(outputs.timeline.path);
+  assert.equal(tl.narrated, true);
+  assert.equal(peak, TTS_CONCURRENCY);
+  assert.deepEqual(events.slice(0, 2), [`start ${SEVEN.lines[0].text}`, `end ${SEVEN.lines[0].text}`], 'the first new line finishes before any other starts');
+  const tts = f.calls.filter((c) => c.url.includes('/v1/text-to-speech/'));
+  assert.deepEqual(tts.map((c) => JSON.parse(c.body).text).sort(), SEVEN.lines.map((l) => l.text).sort(), 'every line once');
+  const b5 = tts.map((c) => JSON.parse(c.body)).find((b) => b.text === SEVEN.lines[4].text);
+  assert.equal(b5.previous_text, SEVEN.lines[3].text);
+  assert.equal(b5.next_text, SEVEN.lines[5].text);
+  assert.deepEqual(Object.keys(tl.vo), ['v01', 'v02', 'v03', 'v04', 'v05', 'v06', 'v07']);
+  assertLayout(tl, SEVEN);
+});
+
+test('an account that takes 2 requests at once: a line turned away with 429 is spoken after the others, the film stays narrated', async () => {
+  const { p, inputs, outputs } = fixture({ setup: { ...NARRATED, music: false }, script: SEVEN });
+  let live = 0; let refused = 0;
+  const f = stubFetch(async (url, init) => {
+    if (!url.includes('/v1/text-to-speech/')) return { status: 404, json: {} };
+    if (live >= 2) { refused += 1; return { status: 429, json: { detail: { status: 'too_many_concurrent_requests', message: 'too many' } } }; }
+    live += 1;
+    await new Promise((r) => setTimeout(r, 10));
+    live -= 1;
+    return { json: ttsResponse(JSON.parse(init.body).text) };
+  });
+  await promoNarrate(apiFor(p, { inputs, outputs }), { fetchImpl: f.impl, env: { ELEVENLABS_API_KEY: KEY }, kit: stubKit().kit, ffmpeg: null, sfxNames: [], sleep: async () => {} });
+  const tl = read(outputs.timeline.path);
+  assert.ok(refused > 0, 'the stub turned some calls away');
+  assert.equal(tl.narrated, true);
+  assert.deepEqual(Object.keys(tl.vo), ['v01', 'v02', 'v03', 'v04', 'v05', 'v06', 'v07']);
 });
 
 test('a kit tool that cannot run is a warning in the report, not a crashed run', async () => {

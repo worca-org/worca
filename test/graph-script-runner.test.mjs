@@ -1016,3 +1016,26 @@ export default async function ({ outputs }) {
     assert.ok(commands().some((x) => /^'cat' < '.*stdin-\d+'$/.test(x)));
   });
 });
+
+test('trackChild: a tracked child is killed when the process exits, an untracked one is left', async () => {
+  const dirPath = tmp('track-child-');
+  const mark = (n) => join(dirPath, n);
+  const host = `import { trackChild } from ${JSON.stringify(pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), '../src/core/graph/script-runner.mjs')).href)};
+    import { spawn } from 'node:child_process';
+    import { writeFileSync } from 'node:fs';
+    const mk = () => spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
+    const a = mk(); const b = mk(); const c = mk();
+    trackChild(a); const release = trackChild(c); release(); release();
+    writeFileSync(${JSON.stringify(mark('pids'))}, [a.pid, b.pid, c.pid].join(','));
+    b.unref(); c.unref();
+    setTimeout(() => process.exit(0), 100);`;
+  spawnSync(process.execPath, ['--input-type=module', '-e', host], { encoding: 'utf8', timeout: 15000 });
+  const [a, b, c] = readFileSync(mark('pids'), 'utf8').split(',').map(Number);
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  try {
+    await waitFor(() => !alive(a), { timeout: 3000 });
+    assert.equal(alive(a), false);
+    assert.equal(alive(b), true);
+    assert.equal(alive(c), true);
+  } finally { for (const p of [a, b, c]) try { process.kill(p, 'SIGKILL'); } catch {} }
+});

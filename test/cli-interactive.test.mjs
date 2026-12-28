@@ -446,3 +446,23 @@ test('a second SIGTERM does not kill the CLI while it still finishes a run that 
   assert.equal(process.emit('SIGTERM'), true, 'the signal still has a handler');
   assert.deepEqual(run.calls, ['pause']);
 });
+
+test('recovery arm: a CLI path that does not exist asks with the cause and offers Pause only', POSIX_STUB, async () => {
+  const repo = freshRepo();
+  const missing = join(repo, 'no-such-dir', 'claude');
+  const r = await driveCli(['--project', repo, '--prompt', 'cli missing e2e'], {
+    mock: false,
+    env: { WORCA_CLAUDE_BIN: missing },
+    script: [{ cue: /Choose \[/, send: '1\n' }],
+  });
+  assert.equal(r.timedOut, false, r.stdout);
+  assert.equal(r.sent, 1, `no recovery prompt rendered:\n${r.stdout}`);
+  assert.match(r.stdout, /WORCA_CLAUDE_BIN leads to a file that doesn't exist/);
+  assert.match(r.stdout, /^ {2}1\) Pause the run/m);
+  assert.doesNotMatch(r.stdout, /Retry/);
+  assert.match(r.stdout, /Pipeline paused: Claude Code can't run\./);
+  assert.match(r.stdout, /^ {2}WORCA_CLAUDE_BIN leads to a file that doesn't exist\.$/m);
+  assert.match(r.stdout, /^ {2}Correct the path, then restart Worca\.$/m);
+  const blocks = r.stdout.replace(/\s*\[\w+\] [^\n]*/g, '');
+  assert.doesNotMatch(blocks, /no-such-dir/);
+});

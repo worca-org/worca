@@ -252,7 +252,7 @@ test('listScripts is the registry order with caseCount; a half-written pair load
   await createScript({ meta: NODE_META, source: SRC, by: 'ui' });
   await writeCases('lint', [{ id: 'c1' }]);
   const list = await listScripts();
-  assert.deepEqual(list.map((s) => s.key), ['shell', 'js', 'py', 'gitDiff', 'deckPdf', 'deckAudio', 'deckBundle', 'c4Discover', 'c4Check', 'c4Render', 'promoVoices', 'promoNarrate', 'promoRender', 'workspaceMapExtract', 'workspaceMapCatalog', 'workspaceMapJoin', 'workspaceMapRender', 'workspaceMapResynth', 'lint']);
+  assert.deepEqual(list.map((s) => s.key), ['shell', 'js', 'py', 'gitDiff', 'deckPdf', 'deckAudio', 'deckBundle', 'c4Discover', 'c4Check', 'c4Render', 'promoBrandFetch', 'promoVoices', 'promoNarrate', 'promoRender', 'workspaceMapExtract', 'workspaceMapCatalog', 'workspaceMapJoin', 'workspaceMapRender', 'workspaceMapResynth', 'prerequisitesCheck', 'lint']);
   assert.equal(list.at(-1).caseCount, 1);
   assert.equal(list[0].caseCount, 0);
   const dir = userScriptsDir();

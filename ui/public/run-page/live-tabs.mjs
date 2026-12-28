@@ -11,6 +11,7 @@ import { projectName } from '../page-util.mjs';
 import { RD_TERMINAL } from '../runs/step-model.mjs';
 import { clockTime } from '../../../src/shared/format.mjs';
 import { stopAfter } from '../../../src/shared/text.mjs';
+import { pauseNoteOf } from '../../../src/shared/cli-finding.mjs';
 
 function rdDataUrl(r) {
   if (!r || !r.pipelineId) return '';
@@ -121,6 +122,11 @@ export function createLiveTabs({ deps }) {
     if (r.pauseReason === 'time_limit') {
       const why = r.pauseDetail ? `: ${r.pauseDetail}` : '';
       return `Paused at a node time limit${why}. Resume re-runs the step. The worktree and progress are kept.`;
+    }
+    const note = (r.pauseReason === 'error' || r.pauseReason === 'recoverable') ? pauseNoteOf(r.pauseDetail) : null;
+    if (note) {
+      const before = note.before.replace(/\.$/, '');
+      return `${r.pauseReason === 'error' ? 'Paused after an error' : 'Paused'}: ${before}. The worktree and progress are kept.`;
     }
     if (r.pauseReason === 'error') {
       const why = r.pauseDetail ? `: ${r.pauseDetail}` : '';

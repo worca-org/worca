@@ -686,8 +686,8 @@ export function createQuestionPanel({ deps }) {
         wireCopy: gateWireCopy(ctx.run, pq.wireId), tagLevel, submit: (p) => stepPost(ctx.run, p) }); },
     });
     registerAskRenderer('recovery', {
-      title: (pq) => `${(((pq.recovery || {}).cls) || 'recoverable').replace('_', ' ')} error: action needed`,
-      render: (panel, pq, ctx) => { const d = stepDeps(ctx, pq); renderRecoveryCard(panel, pq, { doc: d.doc, title: recoveryTitle(d.who), chip: 'Recovery', submit: (p) => stepPost(ctx.run, p) }); },
+      title: (pq) => (pq.recovery?.finding ? recoveryTitle('', pq.recovery) : `${(((pq.recovery || {}).cls) || 'recoverable').replace('_', ' ')} error: action needed`),
+      render: (panel, pq, ctx) => { const d = stepDeps(ctx, pq); renderRecoveryCard(panel, pq, { doc: d.doc, title: recoveryTitle(d.who, pq.recovery), chip: 'Recovery', submit: (p) => stepPost(ctx.run, p) }); },
     });
     registerAskRenderer('workflow', {
       title: (pq) => `Auto proposes a workflow · round ${(pq.workflow && pq.workflow.round) || 1}`,

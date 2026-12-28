@@ -21,8 +21,21 @@ const status = (done = [], flags = {}) => ({
 
 const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 const refuse = (error) => Promise.resolve({ ok: false, status: 500, json: async () => ({ error }) });
+const authOf = (setup) => (setup?.finding?.state === 'signin' ? 'signed-out' : setup?.ready ? 'signed-in' : undefined);
+const onboardingAnswer = (ob, url) => {
+  if (!ob.current.claude || !(ob.setupCalls.length > 0 || url.includes('recheck'))) return ob.current;
+  const auth = ob.auth ?? authOf(ob.setup);
+  return auth === undefined ? ob.current : { ...ob.current, claude: { ...ob.current.claude, auth } };
+};
 const server = (ob, { projects = [], level = null, settingsError = null } = {}) => (url, init) => {
   const post = init.method === 'POST';
+  if (url.includes('/api/engines/claude/setup')) {
+    ob.setupCalls.push(`${init.method} ${url}`);
+    if (ob.hold) return ob.hold.then(() => json(ob.setup));
+    if (ob.fail) return refuse(ob.fail);
+    if (ob.down) return Promise.reject(new TypeError(ob.down));
+    return json(ob.setup);
+  }
   if (url.includes('/api/onboarding')) {
     if (post) {
       const { guidesReset, ...b } = JSON.parse(init.body);
@@ -32,7 +45,7 @@ const server = (ob, { projects = [], level = null, settingsError = null } = {}) 
     }
     ob.gets += 1;
     if (ob.down) return Promise.reject(new TypeError(ob.down));
-    const answer = () => (ob.fail ? refuse(ob.fail) : json(ob.current));
+    const answer = () => (ob.fail ? refuse(ob.fail) : json(onboardingAnswer(ob, url)));
     return ob.hold ? ob.hold.then(answer) : answer();
   }
   if (settingsError && post && url.includes('/api/settings')) return refuse(settingsError);
@@ -40,7 +53,10 @@ const server = (ob, { projects = [], level = null, settingsError = null } = {}) 
   if (url.includes('/api/projects')) return json({ projects });
   return json({ config: { steps: {}, customModels: [] }, models: [], efforts: [], pipelines: 0, projects: 0, workspaces: 0 });
 };
-const onboardingOf = (current) => ({ current, posts: [], gets: 0, hold: null, fail: null, down: null });
+const SETUP_READY = { name: 'claude', bin: 'claude', installed: true, ready: true, reason: null, finding: null, uses: [], shell: null };
+const SETUP_SIGNED_OUT = { ...SETUP_READY, ready: false, finding: { engine: 'claude', state: 'signin', reason: 'signed-out' } };
+const SETUP_MISSING = { ...SETUP_READY, installed: false, ready: false, finding: { engine: 'claude', state: 'missing', reason: 'not-found' } };
+const onboardingOf = (current) => ({ current, posts: [], gets: 0, hold: null, fail: null, down: null, setup: SETUP_READY, setupCalls: [], auth: null });
 
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: server(onboardingOf(status([], { welcomeSeen: true }))) });
 
@@ -135,48 +151,42 @@ test('Settings › Show again brings every How it works mark back, Workspaces in
   assert.equal(runsMark(), 'true', 'Runs mark is back');
 });
 
-test('Connect Claude Code re-checks on open: a page that loaded while signed out does not keep saying so', async () => {
+test('Connect Claude Code reads its setup route on open: a page that loaded while signed out does not keep saying so', async () => {
   const signedOut = status([], { welcomeSeen: true, claude: { bin: 'claude', hint: null, auth: 'signed-out' } });
   const { doc, window, ob } = await boot({ onboarding: signedOut });
-  ob.current = status(['claude'], { welcomeSeen: true, claude: { bin: 'claude', hint: null, auth: 'signed-in' } });
+  ob.setup = SETUP_READY;
   click(window, doc.querySelector('.gs-pill'));
   await settle();
   click(window, doc.querySelector('.gs-tile[data-step="claude"]'));
   await settle();
-  const line = doc.getElementById('engine-setup-status');
-  assert.match(line.textContent, /installed and signed in/);
-  assert.match(line.className, /\bok\b/);
+  assert.deepEqual(ob.setupCalls, ['GET /api/engines/claude/setup']);
+  assert.deepEqual([doc.getElementById('engine-setup-state').className, doc.getElementById('engine-setup-state').textContent], ['mdl-st ok', 'Ready']);
+  assert.match(doc.getElementById('engine-setup-guide').textContent, /`?claude`? is installed and signed in\./);
 });
 
-test('Connect Claude Code › Check again: busy while it asks, a result line every time, the error when it fails, and where it checked when signed out', async () => {
-  const dir = '/tmp/scratch-home/.claude';
-  const signedOut = status([], { welcomeSeen: true, claude: { bin: 'claude', hint: null, auth: 'signed-out', configDirectory: dir } });
-  const { doc, window, ob } = await boot({ onboarding: signedOut });
+test('Connect Claude Code › Check again: busy while it asks, one POST for two presses, a line every time, the error when it fails', async () => {
+  const { doc, window, ob } = await boot({ onboarding: status([], { welcomeSeen: true, claude: { bin: 'claude', hint: null, auth: 'signed-out' } }) });
+  ob.setup = SETUP_SIGNED_OUT;
   click(window, doc.querySelector('.gs-pill'));
   await settle();
   click(window, doc.querySelector('.gs-tile[data-step="claude"]'));
   await settle();
-  const box = doc.getElementById('engine-setup-status');
   const btn = doc.getElementById('engine-setup-check');
-  const where = () => box.querySelector('.ob-setup-where')?.textContent;
-  const checked = () => box.querySelector('.ob-setup-checked')?.textContent;
-  assert.match(box.textContent, /not signed in yet/);
-  assert.equal(where(), `Worca checked ${dir}. If your terminal is signed in, Worca may be running with a different HOME or CLAUDE_CONFIG_DIR.`);
+  const checked = () => doc.querySelector('#engine-setup-status .ob-setup-checked')?.textContent;
+  assert.equal(doc.getElementById('engine-setup-state').textContent, 'Not signed in');
   assert.equal(checked(), undefined, 'the check on open leaves no "Checked just now" line');
   let release; ob.hold = new Promise((r) => { release = r; });
   click(window, btn);
   await settle();
   assert.equal(btn.textContent, 'Checking…');
   assert.equal(btn.disabled, true, 'busy while it asks');
-  const gets = ob.gets;
   click(window, btn);
   ob.hold = null; release();
   await settle();
-  assert.equal(ob.gets, gets, 'one check for the two presses');
+  assert.deepEqual(ob.setupCalls, ['GET /api/engines/claude/setup', 'POST /api/engines/claude/setup'], 'one POST for the two presses');
   assert.equal(btn.textContent, 'Check again');
   assert.equal(btn.disabled, false);
-  assert.equal(checked(), 'Checked just now: still not signed in.', 'an unchanged answer still shows it was asked');
-  assert.ok(where(), 'still signed out: where it was checked');
+  assert.equal(checked(), 'Checked just now: still not signed in.');
   ob.fail = 'probe exploded';
   click(window, btn);
   await settle();
@@ -186,24 +196,63 @@ test('Connect Claude Code › Check again: busy while it asks, a result line eve
   ob.down = 'Failed to fetch';
   click(window, btn);
   await settle();
-  assert.equal(checked(), "Couldn't check just now: Worca's server could not be reached. Try again once the connection is back.", 'a rejected request is a failure, not an answer');
-  assert.equal(btn.disabled, false);
+  assert.equal(checked(), "Couldn't check just now: Worca's server could not be reached. Once the connection is back, check what was changed before you try again.");
   ob.down = null;
-  ob.current = status([], { welcomeSeen: true, claude: { bin: 'claude', hint: null, auth: null, configDirectory: null } });
+  ob.setup = SETUP_MISSING;
   click(window, btn);
   await settle();
-  assert.equal(checked(), 'Checked just now: still not found.', 'no CLI found: the line says so');
-  assert.equal(where(), undefined, 'not found: no folder line');
-  ob.current = status(['claude'], { welcomeSeen: true, claude: { bin: 'claude', hint: null, auth: 'signed-in', configDirectory: dir } });
+  assert.equal(doc.getElementById('engine-setup-state').textContent, 'Not found');
+  assert.equal(checked(), 'Checked just now: still not found.');
+  ob.setup = SETUP_READY;
+  const before = ob.gets;
   click(window, btn);
   await settle();
-  assert.match(box.textContent, /installed and signed in/);
-  assert.equal(checked(), 'Checked just now: signed in.');
-  assert.equal(where(), undefined, 'signed in: no folder line');
+  assert.equal(doc.getElementById('engine-setup-state').textContent, 'Ready');
+  assert.equal(checked(), 'Checked just now: ready.');
+  assert.ok(ob.gets > before, 'a Claude POST repaints Getting started with a plain GET');
+  assert.ok(!ob.setupCalls.some((c) => c.includes('recheck')));
   click(window, doc.getElementById('engine-setup-close'));
   click(window, doc.querySelector('.gs-tile[data-step="claude"]'));
   await settle();
   assert.equal(checked(), undefined, 'opened again: no stale "Checked just now" line');
+});
+
+test('Connect Claude Code › Check again shows the answer of its own check, whatever the onboarding answer says', async () => {
+  const { doc, window, ob } = await boot({ onboarding: status([], { welcomeSeen: true, claude: { bin: 'claude', hint: null, auth: 'signed-out' } }) });
+  ob.setup = SETUP_SIGNED_OUT;
+  click(window, doc.querySelector('.gs-pill'));
+  await settle();
+  click(window, doc.querySelector('.gs-tile[data-step="claude"]'));
+  await settle();
+  const state = () => doc.getElementById('engine-setup-state').textContent;
+  const checked = () => doc.querySelector('#engine-setup-status .ob-setup-checked')?.textContent;
+  assert.equal(state(), 'Not signed in');
+  ob.setup = SETUP_READY;
+  ob.auth = 'signed-out';
+  click(window, doc.getElementById('engine-setup-check'));
+  await settle();
+  assert.equal(state(), 'Ready');
+  assert.equal(checked(), 'Checked just now: ready.');
+  ob.setup = SETUP_SIGNED_OUT;
+  ob.auth = 'signed-in';
+  click(window, doc.getElementById('engine-setup-check'));
+  await settle();
+  assert.equal(state(), 'Not signed in');
+});
+
+test('F12: a done Connect a model tile opens the dialog and it says Ready; a Check again with no finding drops the closed-notice key', async () => {
+  const { doc, window, ob } = await boot({ onboarding: status(['claude'], { welcomeSeen: true }) });
+  window.localStorage.setItem('worca-cc.cliNoticeClosed', 'claude:var-no-file:WORCA_CLAUDE_BIN');
+  click(window, doc.querySelector('.gs-pill'));
+  await settle();
+  click(window, doc.querySelector('.gs-tile[data-step="claude"]'));
+  await settle();
+  assert.equal(doc.getElementById('engine-setup-state').textContent, 'Ready');
+  assert.equal(ob.setupCalls.filter((c) => c.startsWith('POST')).length, 0, 'opening never posts');
+  assert.equal(window.localStorage.getItem('worca-cc.cliNoticeClosed'), 'claude:var-no-file:WORCA_CLAUDE_BIN');
+  click(window, doc.getElementById('engine-setup-check'));
+  await settle();
+  assert.equal(window.localStorage.getItem('worca-cc.cliNoticeClosed'), null);
 });
 
 test('a tile guide: "Connect Claude Code" opens the setup dialog; "Chat" rings the sidebar Chat row, then the composer; nav hops survive navigation', async () => {
@@ -213,7 +262,8 @@ test('a tile guide: "Connect Claude Code" opens the setup dialog; "Chat" rings t
   click(window, doc.querySelector('.gs-tile[data-step="claude"]'));
   const setup = doc.getElementById('engine-setup-modal');
   assert.equal(setup.classList.contains('hidden'), false);
-  assert.match(doc.getElementById('engine-setup-status').textContent, /not on the PATH/);
+  await settle();
+  assert.equal(doc.getElementById('engine-setup-state').textContent, 'Ready');
   click(window, doc.getElementById('engine-setup-close'));
   assert.equal(setup.classList.contains('hidden'), true);
   click(window, doc.querySelector('.gs-tile[data-step="claude"]'));

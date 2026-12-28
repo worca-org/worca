@@ -660,3 +660,12 @@ test('#959 entry rise: a row rises the first time the page shows it — a switch
   assert.equal(rising().length, 1, 'a row this chat never showed still rises');
   assert.match(rising()[0], /more/);
 });
+
+test('Set up… opens the dialog of the finding\'s CLI', async () => {
+  const snap = snapBody([asstRow('askm_00000001', 1, { status: 'error', blocks: [{ kind: 'notice', text: "Codex wasn't found.", errorClass: 'cli', claudeSetup: true, setupEngine: 'codex' }] })]);
+  const opened = [];
+  const ctx = makePanel({ fetchHandler: handlerFor(snap), deps: { openEngineSetup: (e) => { opened.push(e); } } });
+  await openThread(ctx);
+  ctx.doc.querySelector('[data-ask-claude-setup]').click();
+  assert.deepEqual(opened, ['codex']);
+});

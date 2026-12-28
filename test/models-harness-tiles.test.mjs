@@ -104,7 +104,7 @@ test('a not-ready tile says why in short (the readiness row\'s cause, a lock), t
   });
   const word = (engine) => stateOf(tileOf(root, engine));
   assert.deepEqual(['codex', 'goose', 'gemini', 'cursor', 'copilot', 'qwen', 'opencode'].map(word),
-    ['Not signed in', 'Not installed', "Can't run", 'Locked', 'Locked', 'Not ready', 'Not ready']);
+    ['Not signed in', 'Not found', "Can't run", 'Locked', 'Locked', 'Not ready', 'Not ready']);
   assert.equal(tileOf(root, 'codex').title, 'codex is not signed in; run `codex login`');
 });
 

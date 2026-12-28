@@ -9,6 +9,7 @@ import { renderCatalogue, renderModelPanel } from './catalogue-view.mjs';
 import { loadCredentials } from '../credential-badges.mjs';
 import { engineLabel, MODEL_ENGINE_NAMES } from '../../../src/shared/engine-switch.mjs';
 import { plural } from '../../../src/shared/text.mjs';
+import { engineSetup } from '../../../src/shared/engine-setup.mjs';
 import { deleteRefsSummary } from '../models-view.mjs';
 import { openMenu } from '../workflows/menu.mjs';
 import { createModelDialog, freshAddList } from './model-dialog.mjs';
@@ -71,7 +72,7 @@ function providerRevealTarget(row) {
 export function createModelsView({ host: el, deps }) {
   const {
     showView, JOBS_PART_OF, currentView, state, parseHash, views, returnAfterAdd, openSetup, testModelRow,
-    confirmModal, refreshFreeDaily, testFlow, readyEngines, selectedProjectPath, loadConfig, loadRunDefaults,
+    confirmModal, refreshFreeDaily, testFlow, readyEngines, openEngineSetup, selectedProjectPath, loadConfig, loadRunDefaults,
     pageEscapeYields, hideInfoTip, loadSettings,
   } = deps;
   const life = new window.AbortController();
@@ -434,10 +435,12 @@ export function createModelsView({ host: el, deps }) {
   function openGroupMenu(anchor, engine) {
     const g = buildCatalogue(catalogueData(), mvState.cat).groups.find((x) => x.engine === engine);
     if (!g) return;
-    openMenu({ doc: document, anchor, align: 'end', label: `More for ${g.name}`, items: [{
+    const items = [{
       label: 'Default for new runs', checked: g.isDefault, disabled: !g.canDefault, hint: g.defaultHint,
       onSelect: () => { void setDefaultRunEngine(engine); },
-    }] });
+    }];
+    if (engineSetup(engine)) items.push({ label: `Check ${g.name}`, onSelect: () => { openEngineSetup(engine); } });
+    openMenu({ doc: document, anchor, align: 'end', label: `More for ${g.name}`, items });
   }
 
   async function setDefaultRunEngine(engine) {
@@ -629,6 +632,7 @@ export function createModelsView({ host: el, deps }) {
   }
 
   return {
+    repaintCatalogue,
     loadJobs, repaintJobs, paintProvidersTab, repaintProviders, providerRoot, mvState, syncRunEngine, loadModelsView,
     wire, load: loadModelsView, paint: renderModelsViewBody, show: showModelsPage, destroy,
   };

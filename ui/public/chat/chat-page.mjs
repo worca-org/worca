@@ -31,6 +31,7 @@ export function createChatPage({ deps }) {
   let askPanel = null;
   let chatSummariesPref = true;
   function setChatSummariesPref(chat) {
+    askPanel?.setSuggestionsOn(!(chat && chat.suggestions === false));
     const on = !(chat && chat.summariseCommands === false);
     if (on === chatSummariesPref) return;
     chatSummariesPref = on;

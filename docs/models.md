@@ -1097,12 +1097,46 @@ claude auth status                         # check: it should say you are signed
 **Make sure worca finds it.** worca runs the `claude` that is first on its `PATH`. Point it at another binary with
 `WORCA_CLAUDE_BIN=/path/to/claude`. On native Windows, Anthropic's
 [native installer](https://docs.anthropic.com/en/docs/claude-code/setup) (`claude.exe`) and the npm install both
-work. For an npm install worca runs the package's native `claude.exe` next to npm's `claude.cmd` shim.
+work. For an npm install worca runs the package's native `claude.exe` next to npm's `claude.cmd` shim. With both
+installed, the one in the earlier `PATH` folder runs.
 
 **How worca checks it.** Getting started's **Connect Claude Code** step and the setup assistant run
 `claude auth status` (see [getting-started.md](getting-started.md)). An API key, an OAuth token, a custom endpoint
 or the Bedrock / Vertex switch in worca's environment counts as signed in. When a chat turn or a model test fails
 because the CLI is signed out, worca says so instead of showing the bare error.
+
+### Locked-down steps
+
+Two built-in steps run locked down: **Prerequisites** (`prerequisites`) and Promo video's **Promo: brand**
+(`promoBrand`). They read what a person wrote, or files fetched from the web, so they get as little as possible:
+
+- **Tools:** Read, Write and Glob only. No shell, no web, no search tool, no skills, no slash commands, and no MCP server
+  (strict MCP config).
+- **Reads:** the secret files stay denied (`.env*`, key files, `~/.ssh`, cloud and credential stores, the coding CLIs'
+  sign-ins). Promo: brand also has a read guard that refuses a Read or Glob outside the run's pipeline folder;
+  Prerequisites must read the project and the workflow's steps, so it has the deny rules only.
+- **Writes:** a write guard refuses every path but the step's own output files.
+- **Settings:** only the project's settings load. When the run loads your own Claude setup, the step keeps only your
+  sign-in (an API key helper and the sign-in variables): no user hooks, plugins or skills.
+
+Only Claude Code can hold this, so a run that puts one of these steps on another engine is refused at start, and no
+per-step pick can override that. Where each setup stands:
+
+| Setup | The lockdown |
+|---|---|
+| This machine | holds |
+| The hosted Docker image (agent isolation) | holds |
+| The credential broker | holds |
+| A Docker or E2B sandbox | the guards cannot run there: an explicit sandbox pick is refused (pick Local for the workflow); a saved sandbox default steps aside and the run stays local; a paused run that started on such a default is refused on resume |
+| Shared sessions | a locked step never joins one |
+
+**Known gaps.**
+- Managed settings that set `allowManagedHooksOnly` or `disableAllHooks` drop the write and read guards (as they do
+  for Design). The tool list, the deny rules and the strict MCP config still hold, because they ride the command line:
+  no shell, no web, no MCP, and the secret files stay denied. Only the narrowing of writes to exact files, and of reads
+  to folders, is lost.
+- The project's own `.claude/settings.json` hooks still load, as for every agent. The locked step cannot write one, but
+  an earlier shell step in the same workflow can.
 
 ## Codex
 
@@ -1198,6 +1232,9 @@ copilot login                    # follow the prompts to sign in to GitHub
 `WORCA_COPILOT_BIN=/path/to/copilot`. On Windows an npm install needs no `WORCA_*_BIN`: worca runs the package's
 native `.exe` when it finds one next to npm's `.cmd` shim, else `node <entry script>` from the shim (never a shell),
 and the variable may point at a `.exe` or a `.cmd`.
+With several installs, the first `PATH` folder holding a `copilot` worca can run wins. VS Code's Copilot launcher
+(a folder named `copilot-shim`) is used only when `PATH` has no other usable `copilot`, wherever it sits; a
+`WORCA_COPILOT_BIN` path that names it is used as given.
 
 **Use it.** Pick Copilot per run under **Default harness** on New run (Advanced), or run
 `worca --engine copilot …`. To make it the default, use **Default for new runs** (Models › Catalogue or Models › Jobs)
@@ -1450,11 +1487,17 @@ first engine that is installed (in the picker's order) when that engine is your 
 already on it keeps its model, marked *not installed* with the reason, led by a **Set up** row for that engine, and can
 move to another engine. An engine that
 is installed but not signed in stays offered: the chat says what to fix when you send. Claude Code follows the same rule
-(`WORCA_CLAUDE_BIN`, else `claude` on your `PATH`). Every engine's setup row opens its setup dialog (**Connect
-OpenAI Codex**, **Connect Goose**, … **Connect Claude Code**): the install command and sign-in step from that engine's section below, its
-`WORCA_<ENGINE>_BIN`, a link to the section, and **Check again**. Check again asks the server whether the program is
-installed (the same look as the picker's) and, once it is, whether the engine is ready, as Models › Jobs reports it
-(`GET /api/engines/<engine>/setup`). When no engine is installed, the model button says **Set up a harness**, and its
+(`WORCA_CLAUDE_BIN`, else `claude` on your `PATH`). Every engine's setup row opens its setup dialog (**Claude Code**, **OpenAI Codex**, **Goose**, …), and so does **Check
+<engine>** in a Catalogue group's ⋯ menu on Models. The head shows the engine's mark and name with its state word (**Ready**,
+**Not found**, **Can't run**, **Not signed in**, or a failing shell command). The body says the cause and then the fix, in
+the same words as the notice at start. It shows the install and sign-in commands (each with a copy button) only where they
+help, and, when everything works, a grey line and which `WORCA_<ENGINE>_BIN`-style variables the engine uses. The foot has
+the link to the engine's section here, **Close** and **Check again**. Opening the dialog reads the status without running
+anything (`GET /api/engines/<engine>/setup`); **Check again** is `POST /api/engines/<engine>/setup`: it asks the server
+whether the program is installed (the same look as the picker's) and, once it is, whether the engine is ready, as
+Models › Jobs reports it, and it also tests your shell file for Claude Code. Where only a restart helps (a variable that
+leads to a missing file), there is no **Check again**. A program that doesn't answer within 8 seconds isn't
+reported, so a slow machine gives no false warning; a program that hangs can therefore show as **Ready**. When no engine is installed, the model button says **Set up a harness**, and its
 menu lists the engines to set up. A Claude chat sent while it is missing says "Claude Code is not installed" with the path it looked
 for, and its **Set up…** link opens the same dialog. On every engine but Claude, a chat has no shell and no
 file tools of its own, reads through worca's `read_file`, `grep` and `glob`, and stops with an error the moment the engine
@@ -1766,7 +1809,7 @@ talks to answers at all.
 - **`engine cursor: cannot run cursor-agent (ENOENT)`**: install the Cursor CLI or set `WORCA_CURSOR_BIN`.
 - **`engine gemini: cannot run agy (ENOENT)`** / **`engine qwen: cannot run qwen (ENOENT)`**; install the CLI or set `WORCA_AGY_BIN` / `WORCA_QWEN_BIN`.
 - **`engine goose: cannot run goose (ENOENT)`**: install the Goose CLI or set `WORCA_GOOSE_BIN`.
-- **`… resolves to a script shim (…)`** (Windows, any engine), the only thing on `PATH` is npm's `.cmd` launcher and worca found neither a native `.exe` next to it nor a node entry script it names. The message says what was looked for; set the engine's `WORCA_*_BIN` to the full path of its `.exe`, or reinstall the package without `--ignore-scripts` / `--omit=optional`.
+- **`… resolves to a script shim (…)`** (Windows, any engine), no folder on `PATH` holds a CLI worca can run: it found npm's `.cmd` launcher, but neither a native `.exe` next to it nor a node entry script it names. The message says what was looked for; set the engine's `WORCA_*_BIN` to the full path of its `.exe`, or reinstall the package without `--ignore-scripts` / `--omit=optional`.
 - **A Goose step fails with "Ran into this error: … API key not valid"**: Goose reached the provider without a working key: run `goose configure`, or set the provider's key in worca's environment (and allowlist it under a scrubbing guardrail set).
 - **`engine opencode: cannot run opencode (ENOENT)`**: install OpenCode or set `WORCA_OPENCODE_BIN`.
 - **`engine opencode: a step of this run names no model`** or **`refusing to start OpenCode without a model`**; set a model for the run (or each step), or set `WORCA_OPENCODE_ALLOW_DEFAULT_MODEL=1` to let OpenCode pick its own default.

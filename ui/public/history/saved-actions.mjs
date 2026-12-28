@@ -1,4 +1,5 @@
 import { RUN_ICON } from '../icons.mjs';
+import { pauseNoteOf, pauseDetailLine } from '../../../src/shared/cli-finding.mjs';
 import { failedTitle } from '../action-errors.mjs';
 import { jsonFetch, refusalText, safeJson } from '../http.mjs';
 import { hasUnappliedCopy, ONLY_COPY_LOST, UNAPPLIED_COPY_LOST } from '../folder-changes.mjs';
@@ -182,7 +183,8 @@ export function createSavedActions({ host: el, deps }) {
     if (totalBlocked) {
       btn.title = `Total budget reached: blocked until ${fmtResetAt(budget.windowEndMs)} or a higher total limit`;
     } else if (pauseReason === 'error' || pauseReason === 'recoverable') {
-      btn.title = pauseReason === 'recoverable'
+      btn.title = pauseNoteOf(pauseDetail) ? `Paused: ${pauseDetailLine(pauseDetail)}`
+        : pauseReason === 'recoverable'
         ? `Paused on a recoverable error${pauseDetail ? `: ${pauseDetail}` : ''}. Resume once it clears`
         : `Paused after an error${pauseDetail ? `: ${pauseDetail}` : ''}. Fix the cause, then resume`;
     } else {

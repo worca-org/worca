@@ -984,3 +984,34 @@ test('the stylesheet: narrow details sit in the text column once, and the findin
   const issues = rule('.rov-extra .issues');
   assert.deepEqual([issues.gap, issues.margin], ['0', '0'], 'divided rows, as the card\'s other rows');
 });
+
+test('paintRovNeed draws a note\'s cause and bold fix with code, and drops it on the next need', async () => {
+  const { paintRovNeed } = await load();
+  const { host } = needHost();
+  const note = { cause: '`~/.zshrc` replaces `git` with a function that fails.', fix: 'Fix or rename the function, then Resume.' };
+  paintRovNeed(host, N('error-pause', 'alert', 'Paused after an error: claude exited with code 1.', { note }), handlers());
+  assert.deepEqual([...host.querySelectorAll('.rov-need-note .finding-cause code')].map((c) => c.textContent), ['~/.zshrc', 'git']);
+  assert.equal(host.querySelector('.rov-need-note .finding-fix').textContent, 'Fix or rename the function, then Resume.');
+  paintRovNeed(host, N('error-pause', 'alert', 'Paused after an error: claude exited with code 1.'), handlers());
+  assert.equal(host.querySelector('.rov-need-note'), null);
+});
+
+test('paintRovNeed places the note as its own box in the text column, one box per repaint, none on a custom need', async () => {
+  const { paintRovNeed } = await load();
+  const { host } = needHost();
+  const note = (cause) => ({ cause, fix: 'Fix or rename the function, then Resume.' });
+  paintRovNeed(host, N('error-pause', 'alert', 'Paused after an error.', { note: note('`~/.zshrc` replaces `git`.') }), handlers());
+  const box = host.querySelector('.rov-need-note');
+  assert.equal(box.parentElement, host.querySelector('.rov-need-tx'));
+  assert.equal(host.querySelector('.rov-need-text .rov-need-note'), null);
+  assert.equal(box.previousElementSibling.classList.contains('rov-need-more'), true);
+  paintRovNeed(host, N('error-pause', 'alert', 'Paused after an error.', { note: note('`~/.bashrc` replaces `git`.') }), handlers());
+  assert.equal(host.querySelectorAll('.rov-need-note').length, 1);
+  assert.equal(host.querySelector('.rov-need-note .finding-cause code').textContent, '~/.bashrc');
+  paintRovNeed(host, N('usage-limit', 'warn', 'Paused · usage limit', { custom: 'limit' }), handlers());
+  assert.equal(host.querySelector('.rov-need-note'), null);
+  paintRovNeed(host, N('error-pause', 'alert', 'Paused after an error.', { note: note('`~/.zshrc` replaces `git`.') }), handlers());
+  paintRovNeed(host, N('kept', 'warn', 'Kept.'), handlers());
+  assert.equal(host.querySelector('.rov-need-note'), null);
+  assert.deepEqual([...host.querySelector('.rov-need-tx').children].map((c) => c.className.split(' ')[0]), ['rov-need-text', 'rov-need-more']);
+});

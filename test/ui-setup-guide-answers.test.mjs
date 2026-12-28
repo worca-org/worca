@@ -375,6 +375,34 @@ test('stepOfField: work.runEngine goes to Harness, access to Models, models to R
   assert.equal(stepOfField(undefined), 'review');
 });
 
+const FINDING_CLI = { engine: 'claude', state: 'cli', reason: 'var-no-file', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' };
+const FINDING_MISSING = (engine) => ({ engine, state: 'missing', reason: 'not-found' });
+const withFindings = (rows) => ({ checks: [
+  check('claude', 'ok', { facts: { installed: true, auth: 'signed-in' } }),
+  check('harnesses', 'warn', { facts: { engines: rows } }),
+] });
+const engineRow = (name, label, finding, inUse = true) => ({ name, label, ready: false, line: 'x', cause: finding.state, finding, command: name, inUse });
+
+test('harnessCards: a claude with a cli finding is not ready even when its claude fact says installed', () => {
+  const c = harnessCards(withFindings([engineRow('claude', 'Claude Code', FINDING_CLI)]), { catalog: CATALOG });
+  assert.ok(!c.ready.some((r) => r.name === 'claude'));
+  assert.ok(c.notReady.some((r) => r.name === 'claude'));
+});
+
+test('welcomeFindings: engine findings come first, with state word, cause, fix and restart', () => {
+  const d = withFindings([engineRow('claude', 'Claude Code', FINDING_CLI), engineRow('codex', 'OpenAI Codex', FINDING_MISSING('codex'))]);
+  const { look, found } = welcomeFindings(d);
+  assert.deepEqual(look.map((c) => c.key), ['harness.claude', 'harness.codex']);
+  assert.deepEqual(look[0].state, { word: "Can't run", tone: 'fail', cause: "`WORCA_CLAUDE_BIN` leads to a file that doesn't exist.", fix: 'Correct the path, then restart Worca.', restart: true });
+  assert.equal(look[1].state.word, 'Not found');
+  assert.equal(look[1].state.restart, false);
+  assert.ok(!found.some((f) => f.key === 'harness.claude'), 'a Claude that cannot run is not found');
+});
+
+test('welcomeFindings: a missing engine nobody uses gets no look card', () => {
+  assert.deepEqual(welcomeFindings(withFindings([engineRow('goose', 'Goose', FINDING_MISSING('goose'), false)])).look, []);
+});
+
 test('harnessCards: ready, not ready (signin, cli, broker) and missing; a signed-out but installed Claude is pickable; a missing Claude is in missing; a saved run harness that is not ready stays in ready with notReady; Cursor\'s command and install text; no detect answer', () => {
   const d = engineDetect({ claude: 'signin', codex: true, copilot: 'signin', cursor: 'cli', gemini: 'broker', goose: 'missing', opencode: 'missing', qwen: 'missing' }, { claude: SIGNED_OUT });
   const c = harnessCards(d, { catalog: CATALOG });
@@ -836,4 +864,34 @@ test('Smart run names: flag answer, one rule for switch and summary, body, reset
   assert.equal(smartNamingLock({ flags: [{ key: 'smartRunNaming', locked: true }] }), 'Locked by WORCA_FLAGS');
   assert.equal(smartNamingLock({ flags: [{ key: 'smartRunNaming', locked: false }] }), null);
   assert.equal(smartNamingLock({}), null);
+});
+
+test('welcomeFindings: a wsl warn adds the Projects look item after the engine items, both ways; ok adds none', () => {
+  const wsl = (state, facts) => ({ id: 'wsl', label: 'Windows and WSL', state, line: 'x', ...(facts ? { facts } : {}) });
+  const d = (w) => ({ checks: [...withFindings([engineRow('claude', 'Claude Code', FINDING_CLI)]).checks, w] });
+  const { look } = welcomeFindings(d(wsl('warn', { worcaIn: 'wsl', projects: ['shop-api', 'shop-web'] })));
+  assert.deepEqual(look.map((c) => c.key), ['harness.claude', 'wsl']);
+  assert.deepEqual([look[1].title, look[1].action, look[1].state.tone, look[1].state.word, look[1].state.restart], ['Projects', 'recheck', 'need', 'On the Windows drive', false]);
+  assert.equal(look[1].state.cause, 'Worca runs in WSL, where shop-api and shop-web open slower.');
+  const win = welcomeFindings(d(wsl('warn', { worcaIn: 'windows', projects: ['a'] }))).look[1].state;
+  assert.deepEqual([win.word, win.cause], ['In WSL', 'Worca runs on Windows, where a opens slower.']);
+  assert.ok(!welcomeFindings(d(wsl('ok'))).look.some((c) => c.key === 'wsl'));
+});
+
+test('welcomeFindings: the Projects row comes right after the CLI rows and before direct, team setup, GitHub, Git and Docker', () => {
+  const rest = [
+    check('direct', 'no'), check('teamSetup', 'warn', { line: 'Team setup was not used: x' }),
+    check('gh', 'warn', { facts: { installed: false } }), check('git', 'no'), check('docker', 'warn', { facts: { state: 'missing' } }),
+    { id: 'wsl', label: 'Windows and WSL', state: 'warn', line: 'x', facts: { worcaIn: 'wsl', projects: ['shop-api'] } },
+  ];
+  const withRows = (engines) => ({ checks: [...withFindings(engines).checks, ...rest] });
+  assert.deepEqual(welcomeFindings(withRows([engineRow('claude', 'Claude Code', FINDING_CLI)])).look.map((c) => c.key),
+    ['harness.claude', 'wsl', 'direct', 'teamSetup', 'gh', 'git', 'docker']);
+  assert.equal(welcomeFindings(withRows([])).look[0].key, 'wsl');
+});
+
+test('welcomeFindings: a variable-led other-side look card has restart and the variable cause', () => {
+  const { look } = welcomeFindings(withFindings([engineRow('claude', 'Claude Code', { engine: 'claude', state: 'cli', reason: 'other-side', worcaIn: 'wsl', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' })]));
+  assert.equal(look[0].state.restart, true);
+  assert.equal(look[0].state.cause, '`WORCA_CLAUDE_BIN` leads to the Windows version, and Worca runs in WSL.');
 });

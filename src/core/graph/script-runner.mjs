@@ -31,7 +31,8 @@ const PY_HARNESS_PATH = fileURLToPath(new URL('./worca_script.py', import.meta.u
 const PY_ENV = Object.freeze({ PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' });
 const AWAIT_ID = AWAIT_PORT.id;
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
-export const BUILTIN_SCRIPT_PACKAGES = Object.freeze(['yaml', 'smol-toml', 'gsap']);
+export const BUILTIN_SCRIPT_PACKAGES = Object.freeze(['yaml', 'smol-toml', 'gsap',
+  'htmlparser2', 'domelementtype', 'domhandler', 'domutils', 'dom-serializer', 'entities']);
 function packageDir(name) {
   const p = fileURLToPath(import.meta.resolve(name));
   const marker = `${sep}node_modules${sep}${name}${sep}`;
@@ -263,6 +264,11 @@ const KILL_GRACE_MS = 2000;
 
 const live = new Map();
 process.on('exit', () => { for (const [child, platform] of live) killTree(child, platform); });
+
+export function trackChild(child, platform = process.platform) {
+  live.set(child, platform);
+  return () => { live.delete(child); };
+}
 
 export function spawnScript({ file, args, cwd, env, stdin = null, timeoutMs, signal, onLine, stdoutMode, platform = process.platform, execEnv = null }) {
   const remote = execEnv?.remote ? execEnv : null;

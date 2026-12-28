@@ -23,7 +23,7 @@ export const EXTRA_TEXT_CAP = 2_048;
 export const VOCAB_LIMITS = Object.freeze({ maxAgents: 32, purpose: 300, role: 400, hints: 240, tools: 200, maxChars: 24_000 });
 
 export class ClassifierError extends Error {
-  constructor(code, detail, issues = [], { costUsd = 0, usage = null, errorClass = null } = {}) {
+  constructor(code, detail, issues = [], { costUsd = 0, usage = null, errorClass = null, cliFinding = null } = {}) {
     super(`${code === 'CLASSIFIER_TIMEOUT' ? 'the workflow classifier timed out' : 'the workflow classifier failed'}: ${detail}`);
     this.name = 'ClassifierError';
     this.code = code;
@@ -32,6 +32,7 @@ export class ClassifierError extends Error {
     this.costUsd = Number.isFinite(Number(costUsd)) ? Number(costUsd) : 0;
     this.usage = usage;
     this.errorClass = errorClass;
+    if (cliFinding) this.cliFinding = cliFinding;
   }
 }
 
@@ -54,6 +55,12 @@ export function summarizeTools(tools) {
   }
   const folded = [...servers].map(([server, names]) => `${server} MCP (${names.length} tool${names.length === 1 ? '' : 's'}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ', …' : ''})`);
   return [...(plain.length ? [plain.join(', ')] : []), ...folded].join('; ');
+}
+
+export const AUTO_SKIPPED_AGENTS = new Set(['prerequisites', 'promoBrand']);
+
+export function autoAgentVocabulary(registry, opts) {
+  return agentVocabulary(Object.fromEntries(Object.entries(registry || {}).filter(([k]) => !AUTO_SKIPPED_AGENTS.has(k))), opts);
 }
 
 export function agentVocabulary(registry, { domain = null, limit = VOCAB_LIMITS.maxAgents } = {}) {
@@ -255,7 +262,7 @@ export async function classifyTask(input, deps = {}) {
   const timeout = Number.isFinite(timeoutMs) ? timeoutMs : (repoLook ? REPO_LOOK_TIMEOUT_MS : CLASSIFIER_TIMEOUT_MS);
   const run = deps.run || runClaude;
   const usage = { input_tokens: 0, output_tokens: 0 };
-  const agents = agentVocabulary(registry, { domain });
+  const agents = autoAgentVocabulary(registry, { domain });
   if (givenPlan === true) {
     return { shape: withCardsSignal(normalizeShape(givenPlanShape()), agents.length), warnings: [], attempts: 0, costUsd: 0, usage, raw: '', model: model || null };
   }
@@ -319,7 +326,7 @@ export async function classifyTask(input, deps = {}) {
         fb = [...fb, `Your previous attempt ran out of turns before replying with a shape.${nudge || ' Reply with the shape now.'}`];
         continue;
       }
-      throw new ClassifierError('CLASSIFIER_FAILED', err?.message || String(err), [], { costUsd, usage, errorClass: classifyError(err) });
+      throw new ClassifierError('CLASSIFIER_FAILED', err?.message || String(err), [], { costUsd, usage, errorClass: classifyError(err), cliFinding: err?.cliFinding ?? null });
     } finally {
       clearTimeout(timer);
       if (signal) signal.removeEventListener?.('abort', onOuterAbort);

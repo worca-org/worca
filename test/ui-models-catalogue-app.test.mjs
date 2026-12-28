@@ -31,6 +31,7 @@ const ok = (body) => ({ status: 200, body });
 function server({ arms = [], settings = {}, projects = [], config = { steps: {}, customModels: [] }, calls = [], posts = [] } = {}) {
   const all = [
     ...arms,
+    ['GET', '/api/engines/claude/setup', ok({ name: 'claude', bin: 'claude', installed: true, ready: true, reason: null, finding: null, uses: [], shell: null })],
     ['GET', '/api/models/my-copilot-gpt/refs', ok({ predefinedShadow: false, steps: [], nodes: [], jobs: [{}, {}] })],
     ['DELETE', '/api/models/my-copilot-gpt', ok({ ok: true, clearedJobs: 2 })],
     ['GET', '/api/models', () => ok(modelsBody())],
@@ -425,11 +426,16 @@ test('14: a settings-changed frame re-reads the catalogue; the default harness c
 });
 
 test('15: what the page cannot know it does not claim: no engines, no "Not ready"; no Providers payload, no provider state', async () => {
-  const { doc } = await boot({ hash: 'models', arms: [
+  const { doc, calls } = await boot({ hash: 'models', arms: [
     ['GET', '/api/engines', { status: 500, body: { error: 'boom' } }],
     ['GET', '/api/providers', { status: 500, body: { error: 'boom' } }],
   ] });
   assert.ok(group(doc, 'claude'), 'the catalogue drew');
+  const asked = () => calls.filter((c) => c === 'GET /api/engines').length;
+  await settle(20);
+  const first = asked();
+  await settle(20);
+  assert.equal(asked(), first, 'a failure after a good list wipes it and does not loop');
   assert.equal(doc.querySelector('#models-list .mdl-grp-toggle .mdl-st'), null, 'no harness state');
   assert.equal(doc.querySelector('#models-list .mdl-fix'), null, 'no provider fix');
   assert.equal(doc.querySelector('#models-list .mdl-sub-h .mdl-st'), null, 'no provider state');
@@ -437,6 +443,21 @@ test('15: what the page cannot know it does not claim: no engines, no "Not ready
   const known = await boot({ hash: 'models' });
   assert.equal(toggle(known.doc, 'claude').querySelector('.mdl-st').textContent, 'Ready');
   assert.ok(known.doc.querySelector('#models-list .mdl-fix[data-row="copilot"]'), 'the Providers payload replaces the name list');
+});
+
+test('a failing /api/engines is asked once per paint, never in a loop', async () => {
+  const { calls } = await boot({ hash: 'models', arms: [['GET', '/api/engines', { status: 500, body: { error: 'boom' } }]] });
+  const asked = () => calls.filter((c) => c === 'GET /api/engines').length;
+  await settle(20);
+  const first = asked();
+  await settle(20);
+  assert.equal(asked(), first, 'no new paint, no new ask');
+  frame('settings-changed');
+  await settle(20);
+  const repainted = asked();
+  assert.ok(repainted > first, 'the repaint asks again, since nothing was stamped');
+  await settle(20);
+  assert.equal(asked(), repainted, 'and stays flat');
 });
 
 test('15b: a not-ready head words the /api/engines cause (the page hands the rows on, not only ready names)', async () => {
@@ -467,17 +488,32 @@ const ENGINES_BODY = { engines: ENGINE_NAMES.map((name) => ({ name, label: name,
 const frame = (type) => app.recv({ type });
 const defaults = (doc, engine) => [...toggle(doc, engine).querySelectorAll('.badge.slate')].map((b) => b.textContent);
 
-test('3b: Escape on a group\'s More while its menu is open leaves the menu and the panel (Claude Code\'s one item is off, so the focus stays on More)', async () => {
+test('3b: Escape in a group\'s More menu closes the menu and leaves the panel open (Default is off, so the focus lands on Check Claude Code)', async () => {
   const { window, doc } = await boot({ hash: 'models' });
   press(window, row(doc, 'my-copilot-gpt'));
   const more = group(doc, 'claude').querySelector('.mdl-grp-more');
   more.focus();
   press(window, more);
   assert.ok(doc.querySelector('.wfv-menu'), 'the group menu is open');
-  assert.equal(doc.activeElement, more, 'its only item is off: the focus stays on More');
+  assert.equal(doc.activeElement, menuItem(doc, 'Check Claude Code'), 'the one enabled item takes the focus');
   pressEscape(window, doc.activeElement);
-  assert.ok(doc.querySelector('.wfv-menu'), 'the menu is still open');
+  assert.equal(doc.querySelector('.wfv-menu'), null, 'the menu closed');
   assert.ok(side(doc), 'the panel is still open: an open menu closes first');
+});
+
+test('F12: the group menu offers Check Claude Code and it opens the Connect dialog on Ready; an engine without a setup entry has no such item', async () => {
+  const { window, doc } = await boot({ hash: 'models' });
+  press(window, group(doc, 'claude').querySelector('.mdl-grp-more'));
+  press(window, menuItem(doc, 'Check Claude Code'));
+  const modal = doc.getElementById('engine-setup-modal');
+  assert.equal(modal.classList.contains('hidden'), false);
+  await settle();
+  assert.equal(doc.getElementById('engine-setup-title').textContent, 'Claude Code');
+  assert.deepEqual([doc.getElementById('engine-setup-state').className, doc.getElementById('engine-setup-state').textContent], ['mdl-st ok', 'Ready']);
+  doc.getElementById('engine-setup-close').click();
+  press(window, group(doc, 'cursor').querySelector('.mdl-grp-more'));
+  assert.equal(menuItem(doc, 'Check Cursor'), undefined);
+  pressEscape(window, doc.activeElement);
 });
 
 test('4b: the engines answer landing while you type keeps the focus and the caret in the search', async () => {

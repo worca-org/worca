@@ -4,10 +4,10 @@ import { classifyError } from '../recoverable-error.mjs';
 import { bridgeEvents } from '../bridge/telemetry.mjs';
 import { resolveClaudeBin } from '../preflight.mjs';
 import { CLAUDE_CLI } from './cli-specs.mjs';
-import { cliNotInstalled } from '../cli-resolve.mjs';
+import { noticeLine } from '../../shared/cli-finding.mjs';
 import { hostGuardEnabled, hostGuardHookEntry, hostGuardSystemPrompt } from '../host-guard.mjs';
 import { memoryUsageHookEntry } from '../memory-usage.mjs';
-import { readGuardHookEntry, readGuardDecisions } from '../file-read-guard.mjs';
+import { readGuardHookEntry, readGuardDecisions, readRootsHookEntry } from '../file-read-guard.mjs';
 import { writeGuardHookEntry } from '../design/write-guard.mjs';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -20,7 +20,7 @@ import { redactBrokerTokens, redactDeep, createRedactor } from '../redact.mjs';
 import { MODEL_CREDENTIAL_ENV_KEYS } from '../broker-guard.mjs';
 import { modelSlot } from '../broker-routing.mjs';
 import { pluginModelRoute, syncPluginSlots } from '../plugin-broker-slots.mjs';
-import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit } from './spawn.mjs';
+import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit, startFailure } from './spawn.mjs';
 import { CAPABILITY_KEYS } from './capabilities.mjs';
 import { ARGV_INLINE_LIMIT, SUBAGENT_PROMPT_INLINE_LIMIT, argvLength, assertArgvWithinLimit, configuredEffortFlag, redactArgvForLog } from './claude-argv.mjs';
 import { openTryLog } from './try-log-redaction.mjs';
@@ -62,6 +62,7 @@ export function buildSettingsPayload(permissionRules, { hostGuard = false, extra
   }
   const read = readGuard != null ? readGuardHookEntry(readGuard, { log: readGuardLog }) : null;
   const write = writeGuard != null ? writeGuardHookEntry(writeGuard) : null;
+  const readRoots = writeGuard?.readRoots != null ? readRootsHookEntry(writeGuard.readRoots) : null;
   const hostOnly = Array.isArray(mainThreadGuard?.hooks?.PreToolUse) && mainThreadGuard.hooks.PreToolUse.length
     ? mainThreadGuard.hooks.PreToolUse : null;
   if (!hook && !hasRules && !guard && !extra && !usage && !read && !t.tg && !t.signIn && !t.safety && !hostOnly && !write) return null;
@@ -89,21 +90,16 @@ export function buildSettingsPayload(permissionRules, { hostGuard = false, extra
   }
   if (write) {
     settings.hooks = settings.hooks ?? {};
-    settings.hooks.PreToolUse = [...(settings.hooks.PreToolUse ?? []), write];
+    settings.hooks.PreToolUse = [...(settings.hooks.PreToolUse ?? []), write, ...(readRoots ? [readRoots] : [])];
     settings.disableAllHooks = false;
   }
   if (hasRules) settings.permissions = t.rules;
   return t.signIn || t.safety ? { hook: !!hook, settings, signIn: true } : { hook: !!hook, settings };
 }
 
-function spawnFailure(err, prefix) {
-  const unspawnable = /ENOENT|EINVAL/.test(String(err && err.code || err && err.message || ''));
-  const out = new Error(`${prefix}: ${err.message}`);
-  if (unspawnable) {
-    out.errorClass = 'network';
-    const why = cliNotInstalled(err && err.path, CLAUDE_CLI, 'Claude Code');
-    if (why) out.notInstalled = why;
-  }
+export function spawnFailure(err, prefix, { cwd, env, remote = false } = {}) {
+  const out = startFailure(err, prefix, { engine: 'claude', cwd, env, remote });
+  if (out.cliFinding) out.notInstalled = noticeLine(out.cliFinding, { label: 'Claude Code', command: 'claude', surface: 'notice' });
   return out;
 }
 
@@ -452,7 +448,7 @@ export function runClaudeProcess({ cwd, systemPrompt, prompt, allowedTools, perm
         classify: classifyError,
         isBenignStderr: isBenignStderrLine,
         redactText: redactor ? redactor.text : null,
-        spawnError: (err, prefix) => spawnFailure(err, prefix),
+        spawnError: spawnFailure,
         onDone: canary.judgeThen((code) => ({ text: resultText || assistantText, exitCode: code, ...(plan.readGuardLog ? { readGuardDecisions: readGuardDecisions(plan.readGuardLog) } : {}) })),
         onStdoutLine: (trimmed) => {
           let evt;

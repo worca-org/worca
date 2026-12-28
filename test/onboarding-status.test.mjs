@@ -141,7 +141,7 @@ test('derived ticks: project, run, realRun, ask, workflows, teamPolicy (one stor
 test('the claude block carries where the CLI checked (configDirectory) to /api/onboarding', async () => {
   const detect = async () => ({ ready: true, bin: '/usr/local/bin/claude', hint: null, auth: 'signed-out', connected: false, configDirectory: '/tmp/scratch/.claude' });
   const s = await onboardingStatus({ detect, signedIn: async () => ({ signedIn: false, via: [] }) });
-  assert.deepEqual(s.claude, { bin: '/usr/local/bin/claude', hint: null, auth: 'signed-out', configDirectory: '/tmp/scratch/.claude' });
+  assert.deepEqual(s.claude, { bin: 'claude', hint: null, auth: 'signed-out', configDirectory: '/tmp/scratch/.claude' });
   assert.equal(s.steps.claude, false);
 });
 
@@ -318,4 +318,9 @@ test('ensureSetupMarker credits a non-fresh install once, leaves a fresh install
       assert.equal(onboardingPrefs().setupFinished, true);
     } },
   ]);
+});
+
+test('/api/onboarding names the command in claude.bin, never the resolved path', async () => {
+  const s = await onboardingStatus({ detect: async () => ({ ready: true, bin: '/opt/secret/bin/claude', hint: null, auth: 'signed-in', connected: true, configDirectory: null }) });
+  assert.equal(s.claude.bin, 'claude');
 });

@@ -353,7 +353,7 @@ test('a refusal names its reason: the detect row and an invalid path on Folder, 
   click(window, $(doc, '#proj-add-tab-folder'));
   type(window, $(doc, '#proj-add-path'), '/x/repo/docs'); await settle();
   assert.equal($(doc, '#proj-add-save').getAttribute('aria-describedby'), 'proj-add-detect');
-  assert.equal($(doc, '#proj-add-path').getAttribute('aria-describedby'), 'proj-add-detect');
+  assert.equal($(doc, '#proj-add-path').getAttribute('aria-describedby'), 'proj-add-detect proj-add-note');
   assert.equal($(doc, '#proj-add-path').getAttribute('aria-invalid'), 'true');
   click(window, $(doc, '#proj-add-tab-new'));
   type(window, $(doc, '#proj-add-name'), 'CON'); await settle();
@@ -864,4 +864,71 @@ test('Fixed branch shows its name input and posts both keys; Auto (HEAD) again p
   await openAdd(window, doc);
   assert.equal($(doc, '#proj-add-fixed-branch').hidden, true, 'reopens hidden and empty');
   assert.equal($(doc, '#proj-add-fixed-branch').value, '');
+});
+
+test('detectModel: the folder note for a folder on the other side, joined after a nested note, never on a refusal', () => {
+  const tax = { ...PROBES['/x/tax'], otherSide: 'windows' };
+  assert.equal(detectModel(tax).note, 'This folder is on the Windows drive. Worca runs in WSL, where it opens slower.');
+  assert.equal(detectModel({ ...tax, otherSide: 'wsl' }).note, 'This folder is in WSL. Worca runs on Windows, where it opens slower.');
+  const nested = detectModel({ ...PROBES['/x/loose/docs'], insideRepo: false, repoRoot: '/x/r', nestedHint: 'HINT', otherSide: 'windows' });
+  assert.equal(nested.note, 'HINT This folder is on the Windows drive. Worca runs in WSL, where it opens slower.');
+  assert.equal(detectModel({ ...PROBES['/x/gone'], otherSide: 'windows' }).note, undefined);
+  assert.equal(detectModel(PROBES['/x/tax']).note, undefined);
+});
+
+test('the folder note shows before saving and Add project still adds it', async () => {
+  const { window, doc, calls } = await boot({ probe: (p) => json(200, { ...PROBES[p], otherSide: 'windows' }) });
+  await openAdd(window, doc);
+  click(window, $(doc, '#proj-add-tab-folder'));
+  type(window, $(doc, '#proj-add-path'), '/x/tax');
+  await settle();
+  assert.equal($(doc, '#proj-add-note').textContent, 'This folder is on the Windows drive. Worca runs in WSL, where it opens slower.');
+  assert.equal($(doc, '#proj-add-save').disabled, false);
+  click(window, $(doc, '#proj-add-save')); await settle();
+  assert.equal(calls.filter((c) => c.u.endsWith('/api/projects') && c.method === 'POST').length, 1);
+});
+
+const noteOf = (doc) => { const n = $(doc, '#proj-add-note'); return [n.textContent, n.hidden]; };
+const otherSideForTax = (p) => json(200, { ...PROBES[p], otherSide: p === '/x/tax' ? 'windows' : undefined });
+
+test('the folder note empties and hides as soon as the path changes, and stays hidden for a folder on Worca\'s side', async () => {
+  const { window, doc } = await boot({ probe: otherSideForTax });
+  await openAdd(window, doc);
+  click(window, $(doc, '#proj-add-tab-folder'));
+  type(window, $(doc, '#proj-add-path'), '/x/tax');
+  await settle();
+  assert.equal(noteOf(doc)[1], false);
+  type(window, $(doc, '#proj-add-path'), '/x/repo');
+  assert.deepEqual(noteOf(doc), ['', true]);
+  await settle();
+  assert.deepEqual(noteOf(doc), ['', true]);
+});
+
+test('the folder note empties and hides when another tab is chosen', async () => {
+  const { window, doc } = await boot({ probe: otherSideForTax });
+  await openAdd(window, doc);
+  click(window, $(doc, '#proj-add-tab-folder'));
+  type(window, $(doc, '#proj-add-path'), '/x/tax');
+  await settle();
+  assert.equal(noteOf(doc)[1], false);
+  click(window, $(doc, '#proj-add-tab-new'));
+  assert.deepEqual(noteOf(doc), ['', true]);
+  click(window, $(doc, '#proj-add-tab-folder'));
+  assert.deepEqual(noteOf(doc), ['', true]);
+  await settle();
+  assert.equal(noteOf(doc)[1], false);
+});
+
+test('the folder note is empty and hidden each time the dialog opens', async () => {
+  const { window, doc } = await boot({ probe: otherSideForTax });
+  await openAdd(window, doc);
+  click(window, $(doc, '#proj-add-tab-folder'));
+  type(window, $(doc, '#proj-add-path'), '/x/tax');
+  await settle();
+  assert.equal(noteOf(doc)[1], false);
+  click(window, $(doc, '#proj-add-cancel'));
+  if (discardPrompt(doc)) discardChanges(doc);
+  await tick();
+  await openAdd(window, doc);
+  assert.deepEqual(noteOf(doc), ['', true]);
 });

@@ -38,6 +38,7 @@ a.rov-sub:hover{color:var(--ink);}
 .rov-need-text{min-width:0;}
 .rov-need-more{flex:none;color:var(--ink-2);white-space:nowrap;}
 .rov-need[data-one-line] .rov-need-tx{flex-wrap:nowrap;}
+.rov-need-note{flex-basis:100%;margin-top:4px;}
 .rov-need[data-one-line] .rov-need-text{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
 .rov-need-acts{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;min-width:0;}
 .rov-need-acts:empty{display:none;}

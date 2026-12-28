@@ -174,5 +174,7 @@
   { "file": "ui/server.mjs", "from": 2190, "to": 2194, "commit": "9f97decf9",
     "why": "dev's change: the hook of the developer kit (/kit, ?jig=1); the kit is src/core/dev-kit.mjs and tools/kit/" },
   { "file": "ui/public/runs-list.mjs", "from": 1216, "to": 1218, "commit": "9f97decf9",
-    "why": "dev's change: a sequence card marks the run it stopped at because nothing changed" }
+    "why": "dev's change: a sequence card marks the run it stopped at because nothing changed" },
+  { "file": "src/core/orchestrator.mjs", "from": 2311, "to": 2312, "commit": "785f4d8b4",
+    "why": "promo video: each step's context carries the workflow's steps, for the Prerequisites agent's {workflowSteps} hint" }
 ]

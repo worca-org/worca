@@ -136,10 +136,12 @@ import { effectiveNightConfig } from './night/effective.mjs';
 import { PLAN_ASK_KIND } from '../shared/ask-kinds.mjs';
 import { NIGHT_ACTOR, NIGHT_TOGGLES } from './night/config.mjs';
 import { acquireRunSlot } from './run-slots.mjs';
-import { probeTargetForModel, probeReachable, hostOf } from './upstream-probe.mjs';
+import { probeReachable, hostOf } from './upstream-probe.mjs';
 import { waitForNetwork, NETWORK_ACTOR } from './network-wait.mjs';
 import { MCP_TOOL_NAME_400_RE, MCP_TOOL_NAME_TOO_LONG } from '../shared/mcp-tool-name.mjs';
 import { usageLimitSwitches, engineList, engineReportsCost } from '../shared/engine-switch.mjs';
+import { findingText, findingNote } from '../shared/cli-finding.mjs';
+import { withCommandNames } from './cli-check.mjs';
 import { splitTurnCost, splitCarried, reconcileTurn, usageTokens } from './session-cost.mjs';
 import { sessionHostEvent, sessionAuditLine } from './session-trace.mjs';
 import { effortOn, connectionLabel } from '../shared/connections.mjs';
@@ -171,18 +173,20 @@ export function findDisabledPluginFor(key, subdir = 'agents') {
 }
 
 import { WORKTREE_STAGE } from './setup-stages.mjs';
-import { ERR_STREAM, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload } from './run-text.mjs';
+import { ERR_STREAM, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload, answersFrom, answerSourceOf } from './run-text.mjs';
 import { reviewReasonSentence } from '../shared/reviewer-stop-words.mjs';
 import { nightDeskOf } from './night/harness-night.mjs';
 import * as harnessExec from './exec-env/harness-exec.mjs';
 import * as engineGate from './run-engine-gate.mjs';
+import * as cliFindings from './run-cli-findings.mjs';
 import * as runMemory from './run-memory.mjs';
 import * as runFolders from './run-folder-members.mjs';
 import * as codeGraph from './run-code-graph.mjs';
 import * as mergeBases from './run-merge-bases.mjs';
 import * as gitSetup from './run-git-setup.mjs';
 import * as runTeardown from './run-teardown.mjs';
-export { WORKTREE_STAGE, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload };
+export { normalizeClarifyAnswer } from './run-text.mjs';
+export { WORKTREE_STAGE, errStreamAttr, firstLine, clip, clipMiddle, autoChoice, autoAnswerPayload, answersFrom, answerSourceOf };
 
 const PERSIST_FAILURE_PAUSE = 3;
 
@@ -465,25 +469,6 @@ export function scrubErrorRows(snapshot) {
     return { ...rest, status: 'paused' };
   });
   return { ...snapshot, execs };
-}
-
-export function normalizeClarifyAnswer(payload, questions) {
-  if (payload && typeof payload === 'object' && typeof payload.form === 'string' && payload.values) return [];
-  const arr = Array.isArray(payload?.answers)
-    ? payload.answers
-    : Array.isArray(payload)
-      ? payload
-      : [];
-  const byId = new Map();
-  for (const a of arr) {
-    if (a && a.id != null) byId.set(String(a.id), String(a.choice ?? ''));
-  }
-  return (questions || []).map((q) => ({
-    id: q.id,
-    choice: byId.has(q.id)
-      ? byId.get(q.id)
-      : (q.options && q.options.find((o) => o && o.trim())) || '',
-  }));
 }
 
 const HARNESS_GIT_TIMEOUT_MS = 120_000;
@@ -935,6 +920,11 @@ export class RunHarness extends EventEmitter {
     const freeDaily = reason === REASON.USAGE_LIMIT ? freeDailyHint(err, cachedFreeDailyCounts(currentBillTo())) : '';
     const text = detail ?? (reason === REASON.ERROR ? errorDetail(err)
       : reason === REASON.RECOVERABLE ? `${cls || 'recoverable'}: ${line}${hint ? `: ${hint}` : ''}` : (freeDaily || line));
+    const named = err?.message ? { message: withCommandNames(err.message) } : typeof err === 'string' ? { message: withCommandNames(err) } : err;
+    const shownLine = firstLine(named?.message || (named == null ? '' : String(named))) || 'unknown error';
+    const shown = detail != null ? withCommandNames(detail) : (reason === REASON.ERROR ? errorDetail(named)
+      : reason === REASON.RECOVERABLE ? `${cls || 'recoverable'}: ${shownLine}${hint ? `: ${hint}` : ''}` : (freeDaily || shownLine));
+    if (cls === 'cli' && err?.message) this._log(where, 'warn', `cli error: ${clipMiddle(err.message, 500)}`, meta);
     if (reason === REASON.ERROR) {
       this._log(where, 'error', `${ctx ? 'execution' : 'run'} failed: ${clipMiddle(err?.message || err, 500)}`,
         { ...meta, ...(err?.stream ? { stream: err.stream } : {}) });
@@ -942,7 +932,8 @@ export class RunHarness extends EventEmitter {
     if (this.pauseRequested || this.state.status === 'stopped' || this.abort.signal.aborted) return false;
     const conn = reason === REASON.USAGE_LIMIT && ctx && !freeDaily ? this._limitConnection(nc, ctx?.role ?? null) : null;
     const limitEngine = conn?.kind === 'signin' ? this._stepEngine(nc, ctx?.role ?? null) : null;
-    const limitText = conn && conn.kind !== 'signin' && !detail ? `${connectionLabel({ connection: conn })} limit: ${text}` : text;
+    const limitText = conn && conn.kind !== 'signin' && !detail ? `${connectionLabel({ connection: conn })} limit: ${shown}` : shown;
+    const auditLimitText = conn && conn.kind !== 'signin' && !detail ? `${connectionLabel({ connection: conn })} limit: ${text}` : text;
     const resetMs = reason === REASON.USAGE_LIMIT ? limitResetAt(err) : null;
     const recorded = this._setPauseReason(reason, limitText, limitEngine,
       resetMs != null ? new Date(resetMs).toISOString() : null);
@@ -959,7 +950,7 @@ export class RunHarness extends EventEmitter {
     } else if (reason === REASON.USAGE_LIMIT) {
       this._log(where, 'warn', `${describePauseReason(reason)}; pausing for manual resume: ${text}`, meta);
       const others = usageLimitSwitches({ reason, limitEngine }, readyEnginesCached());
-      audit = `Pipeline **paused**: session/usage limit on ${where}: ${limitText}. Resume after the reset${others.length ? `, or continue now on ${engineList(others)}` : ''}, or resume with another model.`;
+      audit = `Pipeline **paused**: session/usage limit on ${where}: ${auditLimitText}. Resume after the reset${others.length ? `, or continue now on ${engineList(others)}` : ''}, or resume with another model.`;
     } else if (reason === REASON.RECOVERABLE) {
       this._log(where, 'warn', `recoverable ${cls || 'error'} error; pausing for manual resume: ${line}${hint ? `: ${hint}` : ''}`,
         { ...meta, ...(err?.stream ? { stream: err.stream } : {}) });
@@ -1332,7 +1323,7 @@ export class RunHarness extends EventEmitter {
       this._clearPauseReason();
       this._confirmModelOnResume(rp);
       this._net = rp.network && typeof rp.network.since === 'string'
-        ? { since: rp.network.since, origin: rp.network.origin ?? null, reachable: null, waiting: false } : null;
+        ? { since: rp.network.since, origin: rp.network.origin ?? null, ...(typeof rp.network.label === 'string' ? { label: rp.network.label } : {}), reachable: null, waiting: false } : null;
       const prevAuto = Number.isSafeInteger(rp.autoLimitResumes) ? rp.autoLimitResumes : 0;
       this._autoLimitResumes = this.opts.autoLimitResume ? prevAuto + 1 : 0;
       this.state.lastAction = null;
@@ -2713,9 +2704,9 @@ export class RunHarness extends EventEmitter {
     throw markTerminal(new Error(detail));
   }
 
-  async _recover({ node, cls, err, attempt, model = null }) {
+  async _recover({ node, cls, err, attempt, model = null, engine = 'claude' }) {
     const verdict = resolveFailure({ site: 'node', cls, auto: this.auto, attempt });
-    const net = cls === 'network' ? await this._networkCheck(model) : null;
+    const net = cls === 'network' ? await this._networkCheck(model, engine) : null;
     const waitNow = !!(net && !net.reachable);
     if (!waitNow && verdict.outcome !== 'retry' && verdict.outcome !== 'prompt') return verdict;
     this._log(node.key, 'warn', `recoverable ${cls} error: ${err.message}`, err?.stream ? ERR_STREAM : null);
@@ -2731,6 +2722,7 @@ export class RunHarness extends EventEmitter {
       if (out === 'aborted') return { outcome: 'retry' };
       if (out === 'timeout') {
         this._log(node.key, 'warn', `network still down after ${untilText(net.maxWaitMs)}; pausing (the max wait is reached)`);
+        if (net.finding) err.cliFinding = net.finding;
         return resolveFailure({ site: 'node', cls, auto: true, attempt: Number.MAX_SAFE_INTEGER });
       }
     }
@@ -2749,27 +2741,30 @@ export class RunHarness extends EventEmitter {
   async _promptRecovery({ cls, err, attempt, verdict, network = null }) {
     this._recovery ||= new Map();
     if (!this._recovery.has(cls)) {
-      const p = this._enqueueRecoveryPrompt(cls, firstLine(err.message), verdict.options, attempt, network)
+      const { finding, message, options } = cliFindings.recoveryQuestion(cls, err, verdict.options);
+      const p = this._enqueueRecoveryPrompt(cls, message, options, attempt, network, finding)
         .finally(() => { if (this._recovery) this._recovery.delete(cls); });
       this._recovery.set(cls, p);
     }
-    const answer = await this._recovery.get(cls);
+    let answer = await this._recovery.get(cls);
+    if (answer === 'retry' && cls === 'cli' && err?.cliFinding && findingText(err.cliFinding).restart) answer = 'giveup';
     return resolveFailure({ site: 'node', cls, auto: this.auto, attempt, answer });
   }
 
   _networkPrompt({ node, cls, err, attempt, verdict, net }) {
     const until = Date.parse(this._net.since) + net.maxWaitMs;
+    if (net.finding) err.cliFinding = net.finding;
     this._log(node.key, 'warn', `waiting for network… ${net.host} is unreachable; worca retries by itself when it answers (until ${hhmm(until)}), or pick Retry / Pause`);
     return this._promptRecovery({ cls, err, attempt, verdict,
       network: { nodeKey: node.key, origin: net.origin, host: net.host, since: this._net.since, until: new Date(until).toISOString(), maxWaitMs: net.maxWaitMs } });
   }
 
-  _enqueueRecoveryPrompt(cls, message, options, attempt = 1, network = null) {
+  _enqueueRecoveryPrompt(cls, message, options, attempt = 1, network = null, finding = null) {
     const run = () => {
       const id = `recovery-${cls}-${this._recoveryNonce()}`;
       const asked = this._ask({
         id, kind: 'recovery',
-        recovery: { cls, message, options, attempt, ...(network ? { network: { host: network.host, since: network.since, until: network.until } } : {}) },
+        recovery: { cls, message, options, attempt, ...(finding ? { finding } : {}), ...(network ? { network: { host: network.host, since: network.since, until: network.until } } : {}) },
       });
       const disarm = network ? this._armNetworkAnswer(id, network) : null;
       return asked.finally(() => disarm?.()).then((ans) => answerFromDecision(ans && ans.decision));
@@ -2781,20 +2776,7 @@ export class RunHarness extends EventEmitter {
     return AbortSignal.any([this.abort.signal, this.pauseAbort.signal, ...(extra ? [extra] : [])]);
   }
 
-  async _networkCheck(model) {
-    const cfg = effectiveNetworkWait();
-    if (!cfg.enabled) return null;
-    if (this.claude.mock && !this._netProbe) return null;
-    const target = probeTargetForModel(model);
-    if (!target) return null;
-    this._net ||= { since: new Date(this._netClock.now()).toISOString(), origin: target.origin, reachable: null, waiting: false };
-    let reachable;
-    try { reachable = await this._probeOnce(target.origin, this._runSignal()); }
-    catch { return null; }
-    this._net.origin = target.origin;
-    this._net.reachable = reachable;
-    return { origin: target.origin, host: hostOf(target.origin), reachable, maxWaitMs: cfg.maxWaitMs };
-  }
+  _networkCheck(model, engine) { return cliFindings.networkCheck(this, model, engine); }
 
   _probeOnce(origin, signal) {
     return this._netProbe ? this._netProbe(origin, { signal }) : probeReachable(origin, { signal });
@@ -2849,7 +2831,7 @@ export class RunHarness extends EventEmitter {
     const waiting = this._netWaiters > 0 && !!this._net;
     if (this._net) this._net.waiting = waiting;
     this.state.networkWait = waiting
-      ? { node: nodeKey, host: hostOf(this._net.origin), since: this._net.since, until: new Date(until).toISOString() }
+      ? { node: nodeKey, host: this._net.label ?? hostOf(this._net.origin), since: this._net.since, until: new Date(until).toISOString() }
       : null;
     if (this.state.resumePoint) this.state.resumePoint = { ...this.state.resumePoint, network: this._net ? { ...this._net } : undefined };
     this._emit('state', this.getState());
@@ -2955,11 +2937,11 @@ export class RunHarness extends EventEmitter {
         }
         if (kind === 'form') {
           this._log('orchestrator', 'info', `auto-answering form ${id} (${form})`);
-          return { form, version, values: autoValues && typeof autoValues === 'object' ? autoValues : {} };
+          return answersFrom('auto', { form, version, values: autoValues && typeof autoValues === 'object' ? autoValues : {} });
         }
         if (kind === 'clarify' || kind === 'questions') {
           this._log('orchestrator', 'info', `auto-answering ${kind} ${id}`);
-          return { answers: (questions || []).map((q) => ({ id: q.id, choice: autoChoice(q) })) };
+          return answersFrom('auto', { answers: (questions || []).map((q) => ({ id: q.id, choice: autoChoice(q) })) });
         }
         this._log('orchestrator', 'info', `auto-answering gate ${id} -> continue`);
         return { decision: 'continue' };
@@ -4394,6 +4376,14 @@ export class RunHarness extends EventEmitter {
     this.telemetry?.persisted(performance.now() - t0, st.steps?.length || 0);
   }
 
+  startShellCheck() { return cliFindings.startShellCheck(this); }
+
+  backgroundChecks() { return cliFindings.backgroundChecks(this); }
+
+  stopBackgroundChecks() { cliFindings.stopBackgroundChecks(this); }
+
+  _noteShellFinding(finding) { return cliFindings.noteShellFinding(this, finding); }
+
   _rowHandedOff() {
     if (!this._pausedHandoff || !this.pipeline?.id) return false;
     if (this._handedOff) return true;
@@ -4545,12 +4535,15 @@ export class RunHarness extends EventEmitter {
 
   _engineAgentKeys() { return new Set(); }
 
+  _cliFindingFor(err, engine) { return cliFindings.cliFindingFor(this, err, engine); }
+
   async _pauseForFailure(err, fallbackPoint = null) {
     const site = !this._rehydrated ? 'resume' : this._setupDone ? 'shell' : 'setup';
     const verdict = isTerminal(err) ? { outcome: 'error' }
       : resolveFailure({ site, cls: classifyError(err), auto: this.auto });
     if (verdict.outcome !== 'pause') { markTerminal(err); return null; }
-    this._pauseFor(verdict.reason, err);
+    if (err?.cliFinding && classifyError(err) === 'cli') this._pauseFor(verdict.reason, err, { cls: 'cli', detail: findingNote(err.cliFinding) });
+    else this._pauseFor(verdict.reason, err);
     const source = this.state.resumePoint || this._engineLastPoint() || fallbackPoint || this._enginePrePausePoint();
     this.state.resumePoint = {
       ...source,

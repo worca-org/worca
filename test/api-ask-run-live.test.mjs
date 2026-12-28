@@ -208,3 +208,13 @@ test('a chat\'s linked run reads the ended run row, not the link\'s stored pause
   getDb().prepare("UPDATE pipelines SET status = 'stopped' WHERE id = ?").run(row.id);
   assert.equal(await statusNow(), 'stopped');
 });
+
+test('a state frame carrying a late pauseDetail updates the live entry of a paused run', async () => {
+  const row = await seeded();
+  const orch = Object.assign(new EventEmitter(), { state: { stepper: STEPPER } });
+  const entry = wired(row, { orch, status: 'paused', pauseDetail: 'first' });
+  try {
+    orch.emit('state', { status: 'paused', pauseDetail: 'first and the shell note' });
+    assert.equal(entry.pauseDetail, 'first and the shell note');
+  } finally { mod._testing.ctx.runs.delete(entry.id); }
+});

@@ -2,12 +2,14 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
 
 const home = useTempHome(after);
 const REAL = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 process.env.HOME = home; process.env.USERPROFILE = home;
 
+const { engineReadiness } = await import('../src/core/engines/readiness.mjs');
 const { detectSetup, DETECT_CHECKS, defaultProbes } = await import('../src/core/setup/detect.mjs');
 const { _testing: gitInfo } = await import('../src/core/git-info.mjs');
 const { detectClaude } = await import('../src/core/onboarding.mjs');
@@ -95,8 +97,8 @@ test('AC-3.1: every check, a state and a line, under 3 s', async () => {
   const { checks } = await detectSetup({ probes: mockProbes });
   assert.ok(Date.now() - t0 < 3000);
   assert.deepEqual(checks.map((c) => c.id), DETECT_CHECKS.map((c) => c.id));
-  assert.equal(checks.length, 11);
-  assert.deepEqual(checks.map((c) => c.id), ['claude', 'git', 'gh', 'proxyEnv', 'direct', 'harnesses', 'ollama', 'apiKey', 'docker', 'e2b', 'teamSetup']);
+  assert.equal(checks.length, 12);
+  assert.deepEqual(checks.map((c) => c.id), ['claude', 'git', 'gh', 'proxyEnv', 'direct', 'harnesses', 'ollama', 'apiKey', 'docker', 'e2b', 'teamSetup', 'wsl']);
   for (const c of checks) {
     assert.ok(['ok', 'warn', 'no'].includes(c.state), c.id);
     assert.ok(c.line.length > 0, c.id);
@@ -238,13 +240,13 @@ test('E2B: a key and the SDK is ok, a key alone warns, no key is no; the key nev
   assert.equal((await at({ keySet: false, installed: true, server: 'E2B Cloud' })).state, 'no');
 });
 
-test('GET /api/setup/detect answers the 11 checks from the injected probes', async () => {
+test('GET /api/setup/detect answers the 12 checks from the injected probes', async () => {
   testing.setSetupProbes(mockProbes);
   const r = await fetch(`${base}/api/setup/detect`);
   assert.equal(r.status, 200);
   const body = await r.json();
   assert.deepEqual(body.checks.map((c) => c.id), DETECT_CHECKS.map((c) => c.id));
-  assert.equal(body.checks.length, 11);
+  assert.equal(body.checks.length, 12);
   assert.equal(body.platform, process.platform);
   assert.doesNotMatch(JSON.stringify(body), /secret|jdoe/);
 });
@@ -300,4 +302,54 @@ test('GET /api/setup/team answers { file, homes, savedKeys }; ?homes=1 answers {
   assert.equal(draft.doc.schema, 1);
   assert.ok(Array.isArray(draft.warnings));
   assert.doesNotMatch(draft.text, /networkProxy|providers|apiKey|token/i);
+});
+
+test('the engines facts keep finding, and carry no key when it is null', async () => {
+  const finding = { engine: 'codex', state: 'missing', reason: 'not-found' };
+  const { checks } = await detectSetup({ probes: { ...mockProbes, engines: fast([
+    { name: 'claude', label: 'Claude Code', ready: true, reason: null },
+    { name: 'codex', label: 'Codex', ready: false, reason: 'x', cause: 'missing', finding },
+  ]) } });
+  const [ready, missing] = checks.find((c) => c.id === 'harnesses').facts.engines;
+  assert.deepEqual(missing.finding, finding);
+  assert.ok(!('finding' in ready));
+});
+
+test('harness facts keep command and inUse next to finding', async () => {
+  const finding = { engine: 'codex', state: 'missing', reason: 'not-found' };
+  const { checks } = await detectSetup({ probes: { ...mockProbes, engines: fast([
+    { name: 'codex', label: 'Codex', ready: false, reason: 'x', cause: 'missing', finding, command: 'codex', inUse: false },
+    { name: 'claude', label: 'Claude Code', ready: true, reason: null },
+  ]) } });
+  const [codex, claude] = checks.find((c) => c.id === 'harnesses').facts.engines;
+  assert.deepEqual([codex.command, codex.inUse], ['codex', false]);
+  assert.ok(!('command' in claude) && !('inUse' in claude));
+});
+
+test('the setup assistant\'s engines check answers inside its own limit with a CLI that hangs', async () => {
+  const wait = (ms, v) => () => new Promise((r) => setTimeout(() => r(v), ms));
+  const { listEngines } = await import('../src/core/engines/index.mjs');
+  const quick = Object.fromEntries(listEngines().map((e) => [e.name, wait(0, {})]));
+  const { checks } = await detectSetup({ budgetMs: 175, probes: { ...mockProbes, engines: () => engineReadiness({ force: true, mock: false, backends: () => [],
+    env: {}, usedEngines: () => ['claude'], cliCheck: wait(400, null), preflights: { ...quick, claude: wait(400, {}) } }) } });
+  assert.notEqual(checks.find((c) => c.id === 'harnesses').line, "Couldn't check this in time.");
+});
+
+test('the wsl check lists project names, no paths', async () => {
+  const at = (r) => detectSetup({ probes: { ...mockProbes, wsl: async () => r } }).then(({ checks }) => checks.find((c) => c.id === 'wsl'));
+  const w = await at({ worcaIn: 'wsl', projects: ['shop-api', 'shop-web'] });
+  assert.equal(w.state, 'warn');
+  assert.deepEqual(w.facts, { worcaIn: 'wsl', projects: ['shop-api', 'shop-web'] });
+  assert.doesNotMatch(JSON.stringify(w.facts), /[\\/]/);
+  assert.equal((await at(null)).state, 'ok');
+  const noProbe = { ...mockProbes };
+  delete noProbe.wsl;
+  assert.equal((await detectSetup({ probes: noProbe })).checks.find((c) => c.id === 'wsl').state, 'ok');
+});
+
+test('docs/setup-assistant.md lists every DETECT_CHECKS id in order', () => {
+  const doc = readFileSync(new URL('../docs/setup-assistant.md', import.meta.url), 'utf8');
+  const sentence = doc.match(/always in this order: ([^.]*)\./s)[1];
+  const ids = [...sentence.matchAll(/`(\w+)`/g)].map((m) => m[1]);
+  assert.deepEqual(ids, DETECT_CHECKS.map((c) => c.id));
 });
