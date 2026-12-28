@@ -106,10 +106,14 @@ without your credentials and settings, and a test that starts the real `claude` 
 each failed test. `--concurrency N` or `WORCA_TEST_CONCURRENCY` (Worca sets it for its agents, Settings › Runs › Machine
 load) lowers the number of files that run at once. Some tests drive a headless Chrome; without one they are skipped.
 
-**Which tests stay.** A change leaves at most three new tests behind, and often none. Each one stands for a way a person
-loses data, access or a secret, money, the main flow or a contract with something outside, and nobody would notice. Every
-table row counts. Write no lasting test for wording, looks, layout or source text. Tests you need while you work carry
-`worcatmp` in their file name and stay out of the commit.
+**Which tests stay.** A change leaves no new test behind. Work test-first for every change that can plausibly break, in test
+files of your own. In a Worca run the step "Discard tests" removes them; outside of one, delete them before you open the
+pull request. An old test that your change made wrong is corrected, or deleted when what it checked is gone.
+
+The workflow "Tests from past runs" looks back over finished runs and adds the few tests that are worth it. Besides that
+only the owner asks for one. Each lasting test stands for a way a person loses data, access or a secret, money, the main
+flow or a contract with something outside, and nobody would notice. Every table row counts. Write no lasting test for
+wording, looks, layout or source text.
 
 **The ceiling.** `test/cap.json` holds the most tests and the most kilobytes of test code the repository may have, and
 `npm run check` keeps to it. At the ceiling a new test takes the place of an old one, and only the owner raises it. So that

@@ -4,7 +4,7 @@
   "needsRepo": true,
   "progressStage": "review",
   "mockRole": "reviewer",
-  "promptHints": "Review the git diff of what was implemented against the request's goal and the plan's contracts and invariants, with a reach check, an adversarial pass and the severity floors. Count the new tests first (see the agent's Tests rule).",
+  "promptHints": "Review the git diff of what was implemented against the request's goal and the plan's contracts and invariants, with a reach check, an adversarial pass and the severity floors.",
   "wantsRequest": true,
   "workspaceStrategy": "review",
   "verdict": { "filename": "impl-review-cycle{cycle}.json" },

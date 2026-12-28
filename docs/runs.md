@@ -17,6 +17,10 @@ Auto knows each agent only by its metadata and the front matter of its agent fil
 From those it assembles a workflow that fits the task. If a saved workflow already has exactly that shape, Auto
 reuses it. Otherwise the proposal is saved as a new workflow once it's accepted.
 
+A workflow that Auto makes for work on your code ends with the card **Discard tests**
+([Tests of a run](#tests-of-a-run)). Auto leaves the card out when your task, or your answer to the proposal, asks for a
+test.
+
 With **Human in the loop** on (the default), you see the proposal first. You can **Accept & run**, **Revise** it in
 plain text (Advanced and up), or **Cancel run**.
 
@@ -33,19 +37,21 @@ The built-in **Default** workflow hands your task to five agents:
    2–4 options, free text and sometimes a recommended pick. When the task is clear, it asks nothing. The planner
    records your answers in the plan's `## Clarifications (Q&A)` section, so every later step sees them.
 2. **Plan** explores the codebase and writes a design-level implementation plan: contracts (files, signatures, data
-   and error shapes), invariants and the acceptance mapping, without full code bodies. It names a test only when the
-   test is to stay.
+   and error shapes), invariants and the acceptance mapping, without full code bodies. It names tests
+   only when your task is about tests.
 3. **Refine Plan** checks the plan against the real code in one read-only pass (no replay, no test runs) and writes
    `-v2`, at most 1.3× the size of the input.
-4. **Implementation** follows the plan's contracts and writes the code itself. It may work test-first, and leaves
-   at most three new tests behind: see [Working tests](#working-tests). It
-   doesn't deviate from the plan, and records any deviation it is forced into. It adds no comments to your code
-   unless your task or your project's rules ask for them, and leaves the ones you have.
+4. **Implementation** follows the plan's contracts and writes the code itself, test-first for every change that
+   can plausibly break. It doesn't deviate from the plan, and records any deviation it is forced into. It adds no
+   comments to your code unless your task or your project's rules ask for them, and leaves the ones you have.
 5. **Review Implementation** reviews the git diff against the plan's contracts and invariants, and runs an
    adversarial pass (races, refusal paths, partial writes, trust boundaries) with severity floors. Blocking findings
-   go back to the implementer, and the two loop until the review is clean.
+   go back to the implementer, and the two loop until the review is clean. It doesn't ask for tests.
 
-The built-in **Lean** workflow skips Refine: Clarify → Plan → Implementation → Review, with one fix pass.
+At the end the script card **Discard tests** removes the new test files: see [Tests of a run](#tests-of-a-run).
+
+The built-in **Lean** workflow skips Refine: Clarify → Plan → Implementation → Review → Discard tests, with one fix
+pass.
 
 Refine runs once and continues with whatever it leaves open. The review loop has a cycle cap: 3 by default, and you
 can change it per loop. When it reaches its cap with blocking findings left, the run pauses and lists the open issues. You choose **I approve another cycle**, or **Don't approve
@@ -240,24 +246,35 @@ If agents read or wrote files outside the run's checkout, the row that needs you
 "3 steps touched 4 files outside the checkout". It is information, not an error. Click **Details** to see the paths
 grouped by step. Its icon turns amber when a path belongs to another run or session.
 
-### Working tests
+### Tests of a run
 
-Agents may write as many tests as they like while they work, but a run leaves at most three new ones per repository,
-and none is the normal result. The rest are working files. They carry `worcatmp` in their name, for example
-`cart.worcatmp.test.ts`, and sit where the project's test runner finds them.
+Agents work test-first and put their tests into new files. What happens to them is up to the workflow:
 
-Worca leaves such files out of every diff. Just before it commits, however the run ends, it saves the new ones as one
-patch, `working-tests.patch`, with the run's files, and deletes them from the checkout. To get them back, run
-`git apply working-tests.patch` in a checkout. If the copy can't be saved, the files are still kept out of the commit and
-the run shows a warning. Without git, Worca saves no patch. In a folder, the files are not listed under **Changes** and
-go with the run's copy. In a run without a project, they stay in its `work` folder and are not listed. Don't use
-`worcatmp` in the name of a new file you want to keep.
+- With the card **Discard tests** before End, as in the workflows that come with Worca and write code, the test files the
+  run created are removed at the end.
+- Without the card they are committed with the rest of the work. [Keep the tests of a
+  run](workflows.md#keep-the-tests-of-a-run) says how to take it out.
 
-A file your project already has under such a name stays, and the run's changes to it are committed. The diff still leaves
-it out, so a warning on the run names it.
+The card never removes a test your project already had, also when the run changed it. A new test stays when a file that
+stays needs it or when it took over from an old test, and when in doubt a file stays. A run that changed nothing but
+tests and what goes with them, such as docs or the setup of tests and CI, keeps them all. The exact rules are under
+[Discard tests](scripts.md#discard-tests).
 
-For more tests, make them the task ("write tests for the parser"), ask for one in a review comment, or write the rule
-down in the project, for example in its contributor guide.
+A new test goes also when somebody asked for it together with other work, for example in a comment on a pull request. To
+keep it, use a workflow without the card, or bring it back from the patch.
+
+The card first saves the files as `discarded/discarded-tests.patch` in the run's folder, in a workspace one patch per
+project. Its report, `discarded-tests.md`, lists what went and why a new file stayed, and has the command that brings the
+files back:
+
+```sh
+git apply --whitespace=nowarn "<path of the patch>"
+```
+
+Run it in a checkout of the run's branch. To bring back one test, add `--include='<path of the test>'`. If the files can't
+be saved, the card removes nothing and fails. Without git it removes nothing either.
+
+A run that stops or fails before the card still has the tests on its branch.
 
 ### Run on the source branch
 

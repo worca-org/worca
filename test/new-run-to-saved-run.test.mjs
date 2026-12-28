@@ -30,7 +30,7 @@ test('a person starts, answers, pauses, resumes, stops and reads runs in the pag
   await press('button', /^Pause$/);
   await press('button', /^Resume$/);
 
-  await press('tab', /^Diff ?2$/);
+  await press('tab', /^Diff ?1$/);
   await until(() => /mock implementer/.test(text()));
   const [done, ...others] = await saved();
   assert.deepEqual([done.id, done.status, others], [first.pipelineId, 'done', []], 'the same run went on to its end');

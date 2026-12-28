@@ -1,11 +1,12 @@
 # Workflows, agents and scripts
 
 A workflow is a graph of agent and script cards. This page covers the agents Worca ships, script cards, the
-workflow editor, and the built-in Presentation, Architecture (C4), Promo video, Build a plan and Shaper workflows.
+workflow editor, and the built-in Presentation, Architecture (C4), Promo video, Build a plan, Tests from past runs and
+Shaper workflows.
 
 ## Agents
 
-### 35 built-in agents
+### 37 built-in agents
 
 Every agent is data: a markdown prompt plus a metadata sidecar that declares its typed input and output ports. A
 new agent drops in without any engine change, and your own agents and plugin agents load the same way.
@@ -13,7 +14,7 @@ new agent drops in without any engine change, and your own agents and plugin age
 The built-in agents, by group:
 
 - **Coding**: Clarify, Plan, Refine Plan, Plan Review, Decompose, Implementation, Review Implementation, Manual
-  Tests Checklist, and Manual web UI testing. Decompose splits a plan into tasks, starting from the tasks the plan
+  Tests Checklist, Manual web UI testing, Test writer and Test keeper. Decompose splits a plan into tasks, starting from the tasks the plan
   lists, one implementer each. Manual web UI testing runs the checklist in a browser through Playwright.
 - **Workspaces**: Workspace Review gives one review per changed project, and per project that consumes what a changed one provides, and one verdict across projects. The
   workspace scan adds Workspace Survey, Workspace Usage and Workspace Synthesis, which only the scan can place.
@@ -100,8 +101,9 @@ text.
 
 ### Shipped scripts
 
-Worca comes with Shell, JavaScript and Python cards, Git diff, and the steps behind the presentation, architecture
-and workspace-map workflows. Plugins can ship their own scripts and test cases.
+Worca comes with Shell, JavaScript and Python cards, Git diff, [Discard tests](scripts.md#discard-tests), Past mistakes
+(for [Tests from past runs](#tests-from-past-runs)), and the steps behind the presentation, architecture and
+workspace-map workflows. Plugins can ship their own scripts and test cases.
 
 ![The Workflows view with the Library on its Scripts tab: the built-in scripts in coding, presentation, architecture, video and general folders (Git diff, Deck PDF, Deck audio, Deck bundle, C4 discover, check and render, Promo voices, narrate and render, Shell and JavaScript), each with a runtime chip and its port line, under the All, Built-in and Yours chips, beside an empty canvas holding Task and End](screenshots/scripts.png)
 
@@ -171,6 +173,12 @@ template** opens a workflow as a new unsaved copy that Save keeps as your own. B
 only that; yours offer it from the row's ⋯ menu. A badge beside the name says what the canvas holds: **Editing** or
 **Unsaved copy**. Saved pipelines appear in New run's **Workflow** picker, and so in schedules too.
 
+### Keep the tests of a run
+
+The built-in workflows that write code end with the script card **Discard tests**. It removes the test files the run
+created ([Tests of a run](runs.md#tests-of-a-run)). To keep them, open the workflow with **Use as template**, delete the
+card, wire the step before it to **End** and save. A workflow of your own keeps its tests unless you put the card in.
+
 ### Sharing a pipeline
 
 **Export…** in a Library row's ⋯ menu, or in **Workflows ▾**, offers three formats:
@@ -178,7 +186,9 @@ only that; yours offer it from the row's ⋯ menu. A badge beside the name says 
 - **JSON file**: the graph only. The recipient opens it with **Workflows ▾ › Import…**. A name that's already taken
   gets a ` (2)` suffix, so nothing is ever overwritten, and any script commands are shown for approval first.
 - **Claude Code skill** (Expert): writes a `SKILL.md` plus the agents it dispatches under `.claude/`, so the
-  pipeline runs inside Claude Code without Worca. This doesn't work yet for pipelines with script cards.
+  pipeline runs inside Claude Code without Worca. A script card goes in as a step in words when its script has them
+  ([The same step in words](scripts.md#the-same-step-in-words)), as Discard tests does. Any other script card, or one
+  inside a loop, stops this export.
 - **Worca plugin**: a folder with the pipeline, your own agents and scripts it uses, and the skills they need.
   Built-in agents are never copied. The recipient runs `worca plugin link <folder>` and picks up your edits with
   `worca plugin reimport <name>`.
@@ -291,8 +301,8 @@ Capture and render need Chrome or Edge and ffmpeg on the host. Without them, Wor
 ### A plan built as written
 
 The built-in **Build a plan** workflow builds a plan that already exists, with no planning step: Decompose turns
-the tasks the plan lists into task files, one Implementation builds each, and Review Implementation checks the work
-against the plan and sends it back up to 3 times. Give it the plan
+the tasks the plan lists into task files, one Implementation builds each, Review Implementation checks the work
+against the plan and sends it back up to 3 times, and Discard tests removes the new test files. Give it the plan
 when you start the run ([Build from a plan](runs.md#build-from-a-plan)). It pins no model, and like every built-in
 seed it is yours to edit or delete: an edited copy stays as you left it, and a deleted one does not come back.
 
@@ -305,6 +315,23 @@ or any workflow of yours with that switch on, takes a plan too. Auto takes one a
 own plan, such as Default, refuses one.
 
 The chat sees which workflows take a plan: its list of workflows ends each such line with `takes a plan`.
+
+## Tests from past runs
+
+### A test only for what keeps going wrong
+
+The built-in **Tests from past runs** workflow looks back over the finished runs of a project, or of a workspace. The
+script **Past mistakes** lists the serious findings of their code reviews and web UI tests, the runs that repaired
+something, and the patches of discarded tests. It reads the newest 100 runs; the number is a setting on the card.
+
+**Test keeper** groups the mistakes by cause and adds a test only when all of this is true: the cause came back in three
+runs or got past a review, it costs something real (data, access or a secret, money, the main flow, a contract with
+something outside), nobody would notice it by using the app, it can still happen, and no test you have catches it. It
+proves each test by putting the mistake in and seeing the test turn red. Three tests at most, often none. **Review
+Implementation** then tries to argue each one away.
+
+Start it by hand or on a schedule ([Scheduled runs](scheduled-runs.md)), for example once a month. The tests wait on the
+run's branch. It opens no pull request unless the project's setting says so.
 
 ## Shaper
 

@@ -1,7 +1,6 @@
 import { rename as fsRename, cp as fsCp, readdir, lstat, mkdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { notThere } from './real-folder.mjs';
-import { isRunOnly } from './run-only-files.mjs';
 
 export const WORK_ARTIFACT_KIND = 'work';
 export const WORK_INDEX_MAX = 2000;
@@ -36,7 +35,7 @@ async function walk(root, max) {
     try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
     entries.sort((a, b) => byCodeUnit(a.name, b.name));
     for (const e of entries) {
-      if (e.isSymbolicLink() || isRunOnly(e.name)) continue;
+      if (e.isSymbolicLink()) continue;
       const abs = join(dir, e.name);
       if (e.isDirectory()) {
         if (WORK_SKIP_DIRS.has(e.name)) continue;

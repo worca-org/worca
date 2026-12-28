@@ -24,7 +24,6 @@ import { memberCheckoutDir, removeWorktree, snapshotWorktreePatch, commitStagedW
 import { branchTip, holderText, removingWorktreesIn } from './worktree-registry.mjs';
 import { canon, keepSavedPatches, membersOfRow, patchDirFor, uncommittedCheckoutsOf, updateBranchRecords, withRunLock, fastForwardSource } from './checkout.mjs';
 import { MEMORY_RULES_REL } from './memory-sync.mjs';
-import { hiddenChangesText } from './run-only-files.mjs';
 import { staleGitLockNote } from './git-lock.mjs';
 import {
   rmGuarded, readRunManifest, updateRunManifest, rescueModifiedMounts, scanStrayEntries, copyRunManifestTo, RETAIN_REASONS, RUN_MANIFEST_FILE,
@@ -616,13 +615,11 @@ async function applyRetainedUnderLock({ storeKey, id, projectDir, by }) {
       }
     }
     const remote = !!execEnvOfRow(row) && execEnvOfRow(row) !== 'local';
-    const c = await commitStagedWork(t.worktreeDir, { message, exclude: [...exclude], bypassHooks: modeOf(br) === 'detached', hooksOff: remote, branch: t.branch,
-      startCommit: br.startHead || br.baseSha || null, diffBase: br.commitFailed?.diffBase || null });
+    const c = await commitStagedWork(t.worktreeDir, { message, exclude: [...exclude], bypassHooks: modeOf(br) === 'detached', hooksOff: remote, branch: t.branch });
     if (!c.ok) {
       report.failed.push({ projectKey: t.projectKey, branch: t.branch, step: c.step, message: c.message });
       continue;
     }
-    if (c.hidden.length) report.warnings.push(`${state.target === 'workspace' ? `${t.projectKey}: ` : ''}${hiddenChangesText(c.hidden)}`);
     const mergeBack = br.sameAsSource === true ? await finishMergeBack({ row, projectDir: t.projectDir, br, branch: t.branch }) : null;
     outcome.set(t.projectKey, { sha: c.sha, hooksBypassed: c.hooksBypassed, unseen: c.unseen, mergeBack });
     report.applied.push({ projectKey: t.projectKey, branch: t.branch, sha: c.sha, committed: c.committed,

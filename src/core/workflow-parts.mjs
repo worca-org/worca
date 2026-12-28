@@ -32,6 +32,7 @@ export const AGENT_HASH_EXCLUDED = Object.freeze({
 export const SCRIPT_HASH_EXCLUDED = Object.freeze({
   displayName: 'display only',
   description: 'display only',
+  byHand: 'the step in words for the skill export, not run behaviour',
   color: 'display only',
   icon: 'display only',
   order: 'palette order, display only',

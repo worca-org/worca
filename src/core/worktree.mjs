@@ -20,7 +20,6 @@ import { branchHolder, branchTip, copyEnvOr, dropBranchSettings, forgetGoneWorkt
 import { guardedWorktreeAdd } from './git-guard.mjs';
 import { asGitWrites, realOnDisk } from './fs-scope.mjs';
 import { mustAnswer, runGit } from './git-run.mjs';
-import { RUN_ONLY, RUN_ONLY_EXCLUDE, isRunOnly, runOnlyBut } from './run-only-files.mjs';
 import { stripHostCredentials } from './host-credentials.mjs';
 import { abortError } from './async-util.mjs';
 import { ENDED_SET } from '../shared/run-status.mjs';
@@ -471,57 +470,7 @@ export async function withoutIgnored(paths, runGit) {
   return paths.filter((p) => !ignored.has(p));
 }
 
-const namesIn = (answer) => answer.stdout.split('\0').filter(Boolean);
-const foldersOver = (names) => new Set(names.flatMap((p) => p.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'))));
-const readerOf = (dir, gitEnv) => (args) => git(dir, args, { timeout: SLOW_GIT_TIMEOUT_MS, fullEnv: gitEnv });
-
-async function markedProjectFiles(read, { startCommit, diffBase }) {
-  const filesOf = async (commit) => ({ commit, answer: await read(['ls-tree', '-r', '-z', '--name-only', commit]) });
-  const lists = await Promise.all([...new Set([diffBase, startCommit])].filter(Boolean).map(filesOf));
-  if (!lists.length || lists.some((l) => !l.answer.ok)) lists.push(await filesOf('HEAD'));
-  const readable = lists.filter((l) => l.answer.ok);
-  if (!readable.length) return lists.at(-1).answer;
-  return { ok: true, against: readable[0].commit, files: new Set(readable.flatMap((l) => namesIn(l.answer)).filter(isRunOnly)) };
-}
-
-async function markedChanges(read, files, range) {
-  if (!files.size) return { ok: true, names: [] };
-  const diff = await read(['diff', '--name-only', '--no-renames', '-z', ...range, '--', RUN_ONLY]);
-  return diff.ok ? { ok: true, names: namesIn(diff).filter((p) => files.has(p)) } : diff;
-}
-
-export const stagedMarkedChanges = (dir, files, against, { gitEnv = null } = {}) => markedChanges(readerOf(dir, gitEnv), files, ['--cached', against]);
-
-export async function splitRunOnlyFiles(dir, write, { startCommit = null, diffBase = null, gitEnv = null, takeOut = null } = {}) {
-  const read = readerOf(dir, gitEnv);
-  const project = await markedProjectFiles(read, { startCommit, diffBase });
-  if (!project.ok) return project;
-  const { files, against } = project;
-  const listed = await read(['ls-files', '-co', '--exclude-standard', '-z', '--', RUN_ONLY]);
-  if (!listed.ok) return listed;
-  const there = namesIn(listed);
-  const add = there.length ? await write(['add', '-A', '--', RUN_ONLY]) : { ok: true };
-  if (there.some((p) => !files.has(p))) {
-    const nowFolders = foldersOver(there);
-    const paths = runOnlyBut([...files].filter((p) => !nowFolders.has(p)));
-    // Why: On a Mac git respells the accents in its arguments, and a project file stored the other way would be taken out.
-    const onIndex = (args) => write(['-c', 'core.precomposeunicode=false', ...args]);
-    const untrack = () => onIndex(['rm', '-r', '-f', '--cached', '-q', '--ignore-unmatch', '--', ...paths]);
-    const out = await (takeOut ? takeOut({ paths, add, onIndex, untrack }) : untrack());
-    if (!out.ok) return out;
-  }
-  if (!add.ok && there.some((p) => files.has(p))) {
-    const again = await write(['add', '-u', '--', RUN_ONLY]);
-    // Why: In a sparse checkout git answers "failed" with nothing to stage, and "done" with a change left out.
-    const left = await markedChanges(read, files, []);
-    if (!left.ok) return left;
-    if (left.names.length) return again.ok ? add : again;
-  }
-  const changed = await markedChanges(read, files, ['--cached', against]);
-  return changed.ok ? { ok: true, files, hidden: changed.names } : changed;
-}
-
-export async function commitStagedWork(worktreeDir, { message, exclude = [], bypassHooks = false, hooksOff = false, branch = null, startCommit = null, diffBase = null } = {}) {
+export async function commitStagedWork(worktreeDir, { message, exclude = [], bypassHooks = false, hooksOff = false, branch = null } = {}) {
   const run = (args, o = {}) => git(worktreeDir, args, { timeout: SLOW_GIT_TIMEOUT_MS, ...o });
   const msgOf = (r) => unreadableFile(r.stderr, worktreeDir)?.text || r.stderr.trim() || r.stdout.trim() || `exit ${r.code}`;
   const indexWrite = async (args, o) => {
@@ -547,21 +496,18 @@ export async function commitStagedWork(worktreeDir, { message, exclude = [], byp
   const unstage = (paths) => (paths.length
     ? indexWrite(['rm', '-r', '-f', '--cached', '-q', '--ignore-unmatch', '--', ...paths]) : { ok: true });
   const notStaged = (r) => ({ ok: false, step: 'add', message: msgOf(r) });
-  const split = await splitRunOnlyFiles(worktreeDir, indexWrite, { startCommit, diffBase });
-  if (!split.ok) return notStaged(split);
-  const { hidden } = split;
   // Why: add -A with an exclude keeps what an agent staged before, so that is taken out first.
   let out = await unstage(exclude);
   if (!out.ok) return notStaged(out);
   const present = await withoutIgnored(exclude.filter((p) => mayBeThere(join(worktreeDir, p))), run);
-  const add = await indexWrite(['add', '-A', '--', '.', ...present.map((p) => `:(exclude)${p}`), RUN_ONLY_EXCLUDE]);
+  const add = await indexWrite(['add', '-A', '--', '.', ...present.map((p) => `:(exclude)${p}`)]);
   const missed = add.ok ? engine.unsure ?? await forceStage(indexWrite, engine.forced) : add;
   // Why: Not as an exclude: git refuses one for a path behind a link, and the commit would fail.
   out = missed ?? await unstage(engine.owned);
   if (!out.ok) return notStaged(out);
   const unseen = unseenIn(status, add);
   const staged = await run(['diff', '--cached', '--quiet']);
-  if (staged.ok) return { ok: true, committed: false, sha: null, hooksBypassed: false, hidden, ...unseen };
+  if (staged.ok) return { ok: true, committed: false, sha: null, hooksBypassed: false, ...unseen };
   const text = typeof message === 'function' ? await message(await readStagedChanges((args) => run(args))) : message;
   const local = ['-c', 'user.email=orchestrator@local', '-c', 'user.name=orchestrator'];
   let commit = await indexWrite(['commit', '-m', text], { hooks: !hooksOff });
@@ -573,7 +519,7 @@ export async function commitStagedWork(worktreeDir, { message, exclude = [], byp
   }
   if (!commit.ok) return { ok: false, step: 'commit', message: msgOf(commit) };
   const head = await run(['rev-parse', 'HEAD']);
-  return { ok: true, committed: true, sha: head.ok ? head.stdout.trim() : null, hooksBypassed, hidden, ...unseen };
+  return { ok: true, committed: true, sha: head.ok ? head.stdout.trim() : null, hooksBypassed, ...unseen };
 }
 
 export async function indexTracks(dir, rel) {
@@ -584,24 +530,6 @@ export async function indexTracks(dir, rel) {
 export async function headHas(dir, rel) {
   const r = await git(dir, ['ls-tree', '--name-only', 'HEAD', '--', rel]);
   return r.ok ? !!r.stdout.trim() : null;
-}
-
-export async function savePatch(run, range, outFile) {
-  // Why: Written aside, then renamed: a kill halfway would leave a cut patch as the only copy of the
-  // work. The name is random: an agent could plant a link at one it can guess.
-  const part = `${outFile}.${randomBytes(4).toString('hex')}.part`;
-  const diff = await run(['diff', '--binary', '--no-ext-diff', `--output=${part}`, ...range]);
-  const fail = async (message, fromStderr) => {
-    await rm(part, { force: true }).catch(() => {});
-    return { ok: false, step: 'diff', message, fromStderr };
-  };
-  if (!diff.ok) return fail(diff.stderr.trim() || `exit ${diff.code}`, !!diff.stderr.trim());
-  try {
-    const bytes = (await stat(part)).size;
-    if (bytes) await rename(part, outFile);
-    else await rm(part, { force: true }).catch(() => {});
-    return { ok: true, file: bytes ? outFile : null, bytes };
-  } catch (err) { return fail(err.message, false); }
 }
 
 export async function snapshotWorktreePatch(worktreeDir, outFile, { gitEnv = null } = {}) {
@@ -618,9 +546,27 @@ export async function snapshotWorktreePatch(worktreeDir, outFile, { gitEnv = nul
   if (!add.ok) return done({ ok: false, step: 'add', message: unreadableFile(add.stderr, worktreeDir)?.text || add.stderr.trim() || `exit ${add.code}`, fromStderr: !!add.stderr.trim() });
   const missed = notSeenBy(add);
   const leftOut = missed ? { leftOut: leftOutText(missed, worktreeDir) } : {};
+  // Why: Written aside, then renamed: a kill halfway would leave a cut patch as the only copy of the
+  // work. The name is random: an agent could plant a link at one it can guess.
+  const part = `${outFile}.${randomBytes(4).toString('hex')}.part`;
   // Why: Without --cached a file that git could not look at reads as deleted in the patch.
-  const saved = await savePatch(run, [...(missed ? ['--cached'] : []), 'HEAD', '--'], outFile);
-  return done(saved.ok ? { ...saved, ...leftOut } : saved);
+  const diff = await run(['diff', ...(missed ? ['--cached'] : []), '--binary', '--no-ext-diff', `--output=${part}`, 'HEAD', '--']);
+
+  if (!diff.ok) {
+    await rm(part, { force: true }).catch(() => {});
+    return done({ ok: false, step: 'diff', message: diff.stderr.trim() || `exit ${diff.code}`, fromStderr: !!diff.stderr.trim() });
+  }
+  let bytes = 0;
+  try { bytes = (await stat(part)).size; } catch (err) { return done({ ok: false, step: 'diff', message: err.message, fromStderr: false }); }
+  if (!bytes) {
+    await rm(part, { force: true }).catch(() => {});
+    return done({ ok: true, file: null, bytes: 0, ...leftOut });
+  }
+  try { await rename(part, outFile); } catch (err) {
+    await rm(part, { force: true }).catch(() => {});
+    return done({ ok: false, step: 'diff', message: err.message, fromStderr: false });
+  }
+  return done({ ok: true, file: outFile, bytes, ...leftOut });
 }
 
 function firstLine(text) {

@@ -127,7 +127,6 @@ import { SKILL_PROBLEM_REASONS, skillSkipMessage, skillSkipReasonText, skillLaye
 import { skillMdFields } from './skills-registry/inspect.mjs';
 import { createRedactor } from './redact.mjs';
 import { readCommitSummary } from './commit-message.mjs';
-import { RUN_ONLY_EXCLUDE } from './run-only-files.mjs';
 import { finalizeWorkspaceScan, WORKSPACE_GRAPH_FILE } from './workspace-scan-run.mjs';
 import { readWorkspaceMap, resynthBlocker } from './workspaces.mjs';
 import { STORED_MAP_FILE } from './workspace-map/join.mjs';
@@ -3279,9 +3278,10 @@ export class RunHarness extends EventEmitter {
     const entries = this.injectedPaths?.[projectKey] ?? [];
     const setup = Array.isArray(this._trySetupPaths) ? this._trySetupPaths.map((p) => `:(exclude,literal)${p}`) : [];
     const plugins = Array.isArray(this._tryPluginPaths) ? this._tryPluginPaths.map((p) => `:(exclude,literal)${p}`) : [];
+    if ((!Array.isArray(entries) || !entries.length) && !setup.length && !plugins.length) return [];
     return [...(Array.isArray(entries) ? entries : [])
       .filter((e) => e && e.path && e.kind !== 'claudeMdSection' && e.kind !== 'engineConfig' && !this._leadsElsewhere(projectKey, e))
-      .map((e) => (root ? gitPathOf(root, e.path) : e.path)).filter(Boolean).map((p) => `:(exclude)${p}`), ...setup, ...plugins, RUN_ONLY_EXCLUDE];
+      .map((e) => (root ? gitPathOf(root, e.path) : e.path)).filter(Boolean).map((p) => `:(exclude)${p}`), ...setup, ...plugins];
   }
 
   async _changedProjectFiles(cwd, { excludePathspecs = [], unstagePaths = [] } = {}) {

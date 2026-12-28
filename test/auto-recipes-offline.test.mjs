@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { RECIPE_SHAPES, mockShapeFor } from '../src/core/auto/recipes.mjs';
+import { RECIPE_SHAPES, finishShape, mockShapeFor } from '../src/core/auto/recipes.mjs';
 import { assembleShape } from '../src/shared/graph/assemble.mjs';
 import { runGraphOffline } from './helpers/graph-run.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
@@ -22,7 +22,8 @@ import { tmpDir } from './helpers/tmp.mjs';
 useTempHome(after);
 
 const REG = loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
-const PORTS = registryPortsFn(REG);
+const SCRIPTS = realScriptIndex();
+const PORTS = registryPortsFn(REG, SCRIPTS);
 const tmp = (p) => tmpDir(p);
 const S2 = (agent, extra = {}) => ({ agent, ...extra });
 
@@ -33,10 +34,12 @@ test('every recipe shape assembles and runs offline to the End card, with and wi
     { id: 'group-member-loop', shape: { stages: [S2('planner'), { parallel: [S2('implementer'), S2('manualTestsChecklist')] }, S2('manualWebUiTesting')] } }];
   for (const { id, shape } of shapes) {
     for (const humanInLoop of [true, false]) {
-      const { template, warnings } = assembleShape(shape, { registry: REG, humanInLoop });
+      const { template, warnings } = assembleShape(finishShape(shape, REG), { registry: REG, scripts: SCRIPTS, humanInLoop });
+      const last = template.wires.find((w) => w.to.port === 'result').from.node;
+      assert.equal(template.nodes.find((n) => n.id === last).key, 'discardTests', `${id}: the last step`);
       assert.deepEqual(warnings.filter((w) => w.code === 'LOOP_UNWIRED'), [], `${id}: every verifier loops somewhere`);
       const r = await runGraphOffline({
-        template: { ...template, id: `wf_${id.replace(/[^a-z0-9]/gi, '')}` }, portsFn: PORTS, registry: REG,
+        template: { ...withStandIns(template, SCRIPTS), id: `wf_${id.replace(/[^a-z0-9]/gi, '')}` }, portsFn: PORTS, registry: REG, scripts: SCRIPTS,
         projectDir: tmp('worca-auto-recipe-proj-'), pipelineDir: tmp('worca-auto-recipe-pipe-'),
         taskText: '# Task\n\nBUILD IT\n',
       });
@@ -65,6 +68,7 @@ function reviewsThat(blockOnce) {
   };
 }
 
+const withStandIns = (graph, scripts) => ({ ...graph, nodes: graph.nodes.map((n) => (n.kind === 'script' ? { ...n, config: { ...n.config, ...standIn(scripts[n.key]) } } : n)) });
 const standIn = (script) => (script.mock ? {} : { mock: { verdict: { issues: [] },
   outputs: Object.fromEntries((script.outputs || []).filter((o) => o.type !== 'void').map((o) => [o.id, { text: '{}' }])) } });
 
@@ -75,7 +79,7 @@ test('every shipped workflow runs to its End card with the real agent files, als
   await checkRows(SHIPPED.flatMap((shipped) => [false, true].map((blockOnce) => ({ name: `${shipped.id}, ${blockOnce ? 'each review blocks once' : 'clean reviews'}`, run: async () => {
     assert.deepEqual(validateGraph(shipped, portsFn, { allowUnplaceable: BUILT_IN.includes(shipped) }).errors, []);
     if (blockOnce && DRIES_UP.includes(shipped.id)) return;
-    const template = { ...shipped, nodes: shipped.nodes.map((n) => (n.kind === 'script' ? { ...n, config: { ...n.config, ...standIn(scripts[n.key]) } } : n)) };
+    const template = withStandIns(shipped, scripts);
     reviewsThat(blockOnce);
     const r = await runGraphOffline({ template, portsFn, registry, scripts, projectDir: tmp('worca-shipped-proj-'), pipelineDir: tmp('worca-shipped-pipe-') });
     assert.equal(r.result, 'done', JSON.stringify(r.events.filter((e) => e.status === 'error')));

@@ -549,35 +549,18 @@ test('detached: a hook-failing commit is retried with hooks bypassed even on the
   });
 });
 
-async function finishedWith(repo, files) {
-  const orch = planOnly(repo);
-  let wrote = false;
-  orch.on('state', ({ branch }) => {
-    if (wrote || !branch?.worktreeDir || !existsSync(branch.worktreeDir)) return;
-    wrote = true;
-    for (const [name, text] of Object.entries(files)) writeFileSync(join(branch.worktreeDir, name), text);
-  });
-  assert.equal((await orch.run()).status, 'done');
-  return { orch, tree: treeOf(repo, orch.getState().branch.feature) };
-}
-
-test('a temporary file never reaches the branch, and a copy of it stays with the run', async () => {
-  const repo = templateRepo('rrt-marked', { branch: 'main', user: true, files: { 'seed.txt': 'seed\n', 'theirs.worcatmp.js': 'old\n' }, into: await tmp() });
-  const { orch, tree } = await finishedWith(repo, { 'cart.js': 'the work\n', 'theirs.worcatmp.js': 'new\n', 'cart.worcatmp.test.js': 'a check\n' });
-  const { branch, pipelineDir } = orch.getState();
-  assert.deepEqual(tree, ['cart.js', 'seed.txt', 'theirs.worcatmp.js'], 'a file the project already has stays');
-  assert.equal(showFile(repo, branch.feature, 'theirs.worcatmp.js'), 'new\n');
-  const patch = readFileSync(join(pipelineDir, 'working-tests.patch'), 'utf8');
-  assert.deepEqual([...patch.matchAll(/^diff --git a\/(\S+)/gm)].map((m) => m[1]), ['cart.worcatmp.test.js']);
-  const { warnings } = JSON.parse(readFileSync(join(pipelineDir, 'run.json'), 'utf8'));
-  assert.match(warnings.join('\n'), /`theirs\.worcatmp\.js`/, 'the diff leaves the change out, so a warning names it');
-});
-
-test('leaving temporary files out loses no work beside them, also when the project ignores a folder Worca put files in', async () => {
-  const repo = templateRepo('rrt-ignores', { branch: 'main', user: true, files: { '.gitignore': '.claude/\n' }, into: await tmp() });
-  const { orch, tree } = await finishedWith(repo, { 'cart.js': 'the work\n', 'cart.worcatmp.test.js': 'a check\n' });
-  assert.ok(Object.values(orch.injectedPaths)[0].some((e) => e.path.startsWith('.claude/')), 'Worca put files under .claude/');
-  assert.deepEqual(tree, ['.gitignore', 'cart.js']);
+test('a run commits its work when the project ignores a folder Worca put files in, also in a workflow try with folders of its own', async () => {
+  for (const tryFolders of [null, ['build']]) {
+    const repo = templateRepo('rrt-ignores', { branch: 'main', user: true, files: { '.gitignore': '.claude/\n' }, into: await tmp() });
+    const orch = planOnly(repo);
+    orch._trySetupPaths = tryFolders;
+    orch.on('state', ({ branch }) => {
+      if (branch?.worktreeDir && existsSync(branch.worktreeDir)) writeFileSync(join(branch.worktreeDir, 'cart.js'), 'the work\n');
+    });
+    assert.equal((await orch.run()).status, 'done');
+    assert.ok(Object.values(orch.injectedPaths)[0].some((e) => e.path.startsWith('.claude/')), 'Worca put files under .claude/');
+    assert.deepEqual(treeOf(repo, orch.getState().branch.feature), ['.gitignore', 'cart.js']);
+  }
 });
 
 async function plantGitLock(repo, ageMs, name = 'index.lock') {

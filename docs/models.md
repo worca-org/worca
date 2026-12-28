@@ -1664,7 +1664,7 @@ picked per run, with findings to Refine. Every node and role pick is cleaned in 
   (the merged findings, `…-code-role-findings-r1.md`, only when a role found a critical or
   major issue) and `pass` (when none did). Use `"sink": "implementer"` and wire `review` to the
   implementer's `fix`, as for a plain reviewer: a reviewer node opts in by config alone, with its
-  wires unchanged. No role takes surplus tests out, as a plain reviewer would. Each fix cycle is
+  wires unchanged. Each fix cycle is
   the next round of the same pass, and a role that was clean is skipped (its record is carried
   forward). The loop's cycle gate lists the roles' rows.
   For example, with `correctness`, `security` and `fit` (Project fit):

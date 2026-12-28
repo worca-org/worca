@@ -1,8 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { readPipelineForResume, reconcileStaleRunning } from '../src/core/artifacts.mjs';
@@ -280,8 +279,8 @@ test('a done row has NULL resume_point; crash -> reconcile -> resume continues f
         checkpointRef: null, pipelineDir: pDir, pausedAt: new Date().toISOString(),
       };
       const savedRow = getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(id);
-      const branchInfo = savedRow?.branch ? JSON.parse(savedRow.branch) : null;
-      if (branchInfo?.worktreeDir) mkdirSync(branchInfo.worktreeDir, { recursive: true });
+      const branchInfo = JSON.parse(savedRow.branch);
+      execFileSync('git', ['worktree', 'add', '-B', branchInfo.feature, branchInfo.worktreeDir], { cwd: dir, stdio: 'ignore' });
       getDb().prepare(
         `UPDATE pipelines SET status='running', owner_pid=?, owner_host=?, heartbeat_at=?,
      resume_point=? WHERE id=?`,

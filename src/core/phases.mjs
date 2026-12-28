@@ -853,7 +853,7 @@ export function siblingsBlock(siblings, { code = true } = {}) {
     `${siblings.length} other implementer(s) are editing THIS SAME working tree right now, each on its own task:\n` +
     `${lines}\n\n` +
     `Hard rules:\n` +
-    `1. Edit ONLY the files your TASK file lists. If you need another file to make your step work, DO NOT touch it — record a deviation and stop that step. When your task's goal reaches another file, do not touch it either: name it, with the reason, in your final note and in the \`.reach.md\` file beside your TASK file, then finish the rest of the step.\n` +
+    `1. Edit ONLY the files your TASK file lists, and your own new test files. If you need another file to make your step work, DO NOT touch it — record a deviation and stop that step. When your task's goal reaches another file, do not touch it either: name it, with the reason, in your final note and in the \`.reach.md\` file beside your TASK file, then finish the rest of the step.\n` +
     `2. Run tests SCOPED to your task (the TASK file's verify command or your own test files). Do NOT run the full suite — siblings' in-progress red tests make it nondeterministic. Full-suite verification happens after the phase.\n` +
     `3. A failure in a file you do not own is a sibling's work in progress. Ignore it. Never edit or "fix" a sibling's file.\n` +
     `4. No tree-wide git operations: no stash, no checkout --, no reset, no clean, no add, no commit.\n`
@@ -864,7 +864,7 @@ export function implementerBody({ mode = 'implement', planPath, reviewPath, task
   if (mode === 'fix') {
     return (
       `Address EVERY critical and major issue in the review below, then run the tests that cover what you changed. ` +
-      `Follow the plan; deviate only if something does not work at all. A test you write for a fix is a working test (see the agent's Tests section). ` +
+      `Follow the plan; deviate only if something does not work at all. ` +
       `An issue found at one site covers every site with the same shape (the same missing guard, the same ` +
       `read-then-act, the same stale read): search for those sites and fix each, naming them in your final note. ` +
       `When the code shows a claim in the review is wrong (an issue's cause, or a path it calls harmless), do not ` +
@@ -877,10 +877,10 @@ export function implementerBody({ mode = 'implement', planPath, reviewPath, task
   }
   if (taskPath) {
     return (
-      `Implement the task below. The TASK file is a ` +
+      `Implement the task below, test first for every change that can plausibly break (see the agent's Tests section). The TASK file is a ` +
       `self-contained task and is AUTHORITATIVE — do exactly what it says and ` +
       `nothing outside its scope. The plan is reference/context only; you do NOT need to ` +
-      `read the whole plan. Every test you write is a working test (see the agent's Tests section), unless the TASK file has a section \`Tests that stay\`. When the task's goal reaches a file outside its list, do not edit that file, ` +
+      `read the whole plan. When the task's goal reaches a file outside its list, do not edit that file, ` +
       `siblings or not: name it, with the reason, in your final note and in a file beside the TASK file ` +
       `named like it with \`.reach.md\` in place of \`.md\`, then finish the rest of the step (the ` +
       `integration task covers it). Only a TASK file that asks for the reach check (the integration task) ` +
@@ -891,9 +891,9 @@ export function implementerBody({ mode = 'implement', planPath, reviewPath, task
     );
   }
   return (
-    `Implement the plan. Follow its contracts; deviate only if a contract ` +
+    `Implement the plan, test first for every change that can plausibly break (see the agent's Tests section). Follow its contracts; deviate only if a contract ` +
     `does not work at all. The plan's goal sets the reach: cover every place the goal governs that the plan ` +
-    `missed, and list each one under Reach (see the agent's Recording section). The tests it lists are working tests; at most three new tests stay (see the agent's Tests section).\n\n` +
+    `missed, and list each one under Reach (see the agent's Recording section).\n\n` +
     `Plan: ${planPath}\n`
   );
 }
@@ -983,7 +983,7 @@ export function renderPromptArtifact(promptText, extras = [], plan = null) {
     return (
       `# Task (the plan of record)\n\n` +
       `This is the task and its plan. Build it as written. Do not plan again. If the code makes a step impossible, ` +
-      `do the nearest thing that works and say so in your summary. A test list in it is a list of working tests, not of tests to leave behind.\n\n` +
+      `do the nearest thing that works and say so in your summary.\n\n` +
       (request ? `## Request\n\n${request}\n\n` : '') +
       `## Plan\n\n${String(plan.text || '').trim()}\n` +
       renderAttachmentsBlock(extras)
@@ -997,7 +997,7 @@ export function renderPromptArtifact(promptText, extras = [], plan = null) {
     `not the edge of the work, and its root causes may be unchecked: confirm each against the code before you build on it. ` +
     `Where it states a goal wider than its lists ("every surface", "anywhere X is shown"), the goal wins: find every ` +
     `place it reaches and cover each, or say why one is left out. Covering such a place is not a deviation from the ` +
-    `request (an implementer records it as a Reach entry); dropping or changing what the request asks is. When it is itself a plan, its test list is a list of working tests, not of tests to leave behind.\n\n` +
+    `request (an implementer records it as a Reach entry); dropping or changing what the request asks is.\n\n` +
     `## Original request\n\n${body}\n` +
     renderAttachmentsBlock(extras)
   );

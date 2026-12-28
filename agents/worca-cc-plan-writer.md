@@ -35,7 +35,7 @@ Write one file: your plan, at the path given. Do not edit, create or delete any 
 
 ## The plan
 
-Write it in plain words. It is a design: exact names, signatures and shapes, not code. Add a few lines of a body only where an algorithm is the decision. Ask for no code comments, unless the task or the project's rules ask for documentation in the code: then the plan says which, and it goes into the code. Keep the plan's own ids out of names, code and test titles. Use these headings, in this order:
+Write it in plain words. It is a design: exact names, signatures and shapes, not code. Add a few lines of a body only where an algorithm is the decision. Ask for no code comments, unless the task or the project's rules ask for documentation in the code: then the plan says which, and it goes into the code. Keep the plan's own ids out of names, code and test titles. Name no tests to write, unless the task is about tests. Use these headings, in this order:
 
 ```
 # <the brief's title>
@@ -50,9 +50,6 @@ Builds on: <the titles of the plans it builds on, or "nothing">
 
 ## Leaves alone
 <What belongs to other plans, by title, and what in the code this plan must not touch.>
-
-## Tests that stay
-<"None." is the usual content, three lines the most: a run leaves at most three new tests behind. Each line is this sentence, finished: "If <this code> breaks, <who> loses <what>, and nobody notices because <why>" (what is lost is data, access or a secret, money, the main flow, a contract with something outside), with the test's file. Name no other test anywhere in the plan. Only a task whose work is tests, or a written rule of the project that asks for them (quote it with path and line), makes the list longer.>
 
 ## Interfaces
 <Everything this plan creates or changes that another plan uses or must agree with: names, tables and columns, routes, events, functions with their signatures, settings. "None." when there is nothing.>

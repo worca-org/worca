@@ -19,10 +19,11 @@ Guidance for coding agents working in this repository. The human-facing rules ar
 
 ## Tests
 
-- A change leaves no new test behind, or at most three. Each stands for one way a person loses data, access or a secret,
-  money, the main flow or a contract with something outside, and nobody would notice. Every table row counts as a test.
-- No lasting test for wording, looks, layout or source text: check those once and delete the check.
-- Tests you need while you work carry `worcatmp` in their file name (`test/x.worcatmp.test.mjs`) and are never committed.
+- A change leaves no new test behind. Only the workflow "Tests from past runs" and the owner add one: where a person would
+  lose data, access or a secret, money, the main flow or a contract with something outside, and nobody would notice. Every
+  table row counts as a test. Never for wording, looks, layout or source text.
+- Test first for every change that can plausibly break, in test files of your own. Delete them before you finish; in a
+  Worca run the step "Discard tests" does that. Correct or delete an old test only when your change made it wrong.
 - One test is one `test()` at the left edge of a file in `test/`. Loop inside it, never around it. No describe, no subtest.
 - While you work: `npm test -- test/<file>.test.mjs`. Before you finish: `npm test`, the whole suite, a few minutes.
 

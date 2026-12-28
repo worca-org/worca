@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
 import { SHIPPED_SEEDS } from '../src/core/graph/shipped-seeds.mjs';
+import { PAST_TESTS_WORKFLOW_ID } from '../src/core/graph/past-tests-workflow.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -33,12 +34,15 @@ function rewired(graph) {
   return copy;
 }
 
+const DELETED = 'deleted: stays deleted';
 const WAYS = {
   'rewired by the person: left as it is': (graph) => db.prepare('UPDATE workflows SET graph = ? WHERE id = ?').run(JSON.stringify(rewired(graph)), graph.id),
-  'deleted: stays deleted': (graph) => db.prepare('DELETE FROM workflows WHERE id = ?').run(graph.id),
+  [DELETED]: (graph) => db.prepare('DELETE FROM workflows WHERE id = ?').run(graph.id),
   'archived: stays archived': (graph, older) => db.prepare('UPDATE workflows SET archived_at = ?, graph = ? WHERE id = ?')
     .run('2026-12-01T00:00:00Z', JSON.stringify(older ?? rewired(graph)), graph.id),
 };
+// Why: The last schema step brings this workflow, so no home from before that step can have deleted it.
+const waysFor = ({ id }) => Object.entries(WAYS).filter(([name]) => name !== DELETED || id !== PAST_TESTS_WORKFLOW_ID);
 
 test("an update brings every shipped workflow up to date and leaves the person's own changes alone", async () => {
   assert.deepEqual(SHIPPED_SEEDS.filter(({ graph }) => !rowOf(graph.id)), [], 'a new home has them all');
@@ -60,7 +64,7 @@ test("an update brings every shipped workflow up to date and leaves the person's
       update();
       assert.deepEqual(rowOf(graph.id), updated, 'a second time changes nothing');
     } })),
-    ...Object.entries(WAYS).map(([name, change]) => ({ name: `${graph.id}, ${name}`, run: () => {
+    ...waysFor(graph).map(([name, change]) => ({ name: `${graph.id}, ${name}`, run: () => {
       asInstalled(graph);
       change(graph, fingerprints[0] && olderShape(graph, fingerprints[0]));
       const before = rowOf(graph.id);

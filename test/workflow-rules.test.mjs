@@ -42,9 +42,9 @@ test('the rules of a workflow: a table of broken graphs, each refused for its re
     ['a list of answers joined to a plan', 'V8', (g) => g.join(wire('w7', 'n_clarify.answers', 'n_review.plan'))],
     ['two wires into one input', 'V7', (g) => g.join(wire('w11', 'n_plan.plan', 'n_impl.plan'))],
     ['two Task cards', 'V20', (g) => { g.add(card('n_task2', 'task'), card('n_ask2', 'agent', 'clarify')); g.join(wire('w11', 'n_task2.task', 'n_ask2.task')); }],
-    ['no End card', 'V21', (g) => { g.drop('n_end'); g.cut('w10'); }],
+    ['no End card', 'V21', (g) => { g.drop('n_end'); g.cut('w_discard'); }],
     ['two End cards', 'V21', (g) => { g.add(card('n_end2', 'end')); g.join(wire('w11', 'n_plan.plan', 'n_end2.result')); }],
-    ['nothing leads to the End card', 'V21', (g) => g.cut('w10')],
+    ['nothing leads to the End card', 'V21', (g) => g.cut('w_discard')],
     ['a step that sends its own result back to itself every time', 'V10', (g) => g.join(wire('w11', 'n_plan.plan', 'n_plan.revise'))],
     ['two steps that always send each other on', 'V10', (g) => g.join(wire('w11', 'n_refine.plan', 'n_plan.revise'))],
     ['a second way back that no review stops', 'V10', (g) => {

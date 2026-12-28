@@ -23,6 +23,12 @@ const resolves = { runId: 'origin' };
 const round = { pipelineId: 'origin', round: 2, request: 'fix', by: 'watch' };
 const shippedBut = (...ids) => SHIPPED_SEEDS.map(({ graph }) => graph.id).filter((id) => !ids.includes(id)).map((id) => `new workflows ${id}`);
 const LATE = shippedBut('wf_presentation', 'wf_architecture_c4', 'wf_promo_video');
+const at = (node, port) => ({ node, port });
+const [TASK, BUILD] = [{ id: 'n_task', kind: 'task', x: 0, y: 5, config: {} }, { id: 'n_impl', kind: 'agent', key: 'implementer', x: 280, y: 5, config: { model: 'mine' } }];
+const BUILD_ONLY = { nodes: [TASK, BUILD, { id: 'n_end', kind: 'end', x: 560, y: 5, config: {} }],
+  wires: [{ id: 'w1', from: at('n_task', 'task'), to: at('n_impl', 'plan') }, { id: 'w2', from: at('n_impl', 'done'), to: at('n_end', 'result') }] };
+const BUILD_AND_DISCARD = { nodes: [TASK, BUILD, { id: 'n_discard', kind: 'script', key: 'discardTests', x: 560, y: 5, config: {} }, { ...BUILD_ONLY.nodes[2], x: 840 }],
+  wires: [BUILD_ONLY.wires[0], { ...BUILD_ONLY.wires[1], to: at('n_discard', 'done') }, { id: 'w_discard', from: at('n_discard', 'pass'), to: at('n_end', 'result') }] };
 const GUARDRAILS = 'new store_meta guardrails:default "permissive"';
 
 const UPGRADES = [
@@ -62,8 +68,11 @@ const UPGRADES = [
   ] },
   { from: '1.4.0', fill: (db) => putRows(db, 'schedules', [{ id: 's1', request: { internal: { startedBy: 'ana' } } }, { id: 's2', request: { prompt: 'x' } }]),
     want: ['new schedules s1 created_by: ana', GUARDRAILS, ...shippedBut()] },
-  { from: '1.19.0', fill: (db) => putRows(db, 'ask_threads', [{ id: 'c1', mode: 'design' }, { id: 'c2', mode: 'plan' }]),
-    want: ['ask_threads c1 mode: null', ...LATE] },
+  { from: '1.19.0', fill: (db) => {
+    putRows(db, 'ask_threads', [{ id: 'c1', mode: 'design' }, { id: 'c2', mode: 'plan' }]);
+    putRows(db, 'workflows', [{ id: 'wf_auto_made', origin: 'auto', updated_at: 'then' }, { id: 'wf_edited', origin: 'auto', updated_at: 'later' }, { id: 'wf_own', origin: null, updated_at: 'then' }]
+      .map((row) => ({ version: 2, created_at: 'then', archived_at: null, graph: BUILD_ONLY, ...row })));
+  }, want: ['ask_threads c1 mode: null', `workflows wf_auto_made graph: ${json(BUILD_AND_DISCARD)}`, ...LATE] },
 ];
 
 test('an upgrade changes the stored rows it is meant to change, once, and no other', async () => {

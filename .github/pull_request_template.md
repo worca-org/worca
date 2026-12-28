@@ -17,7 +17,7 @@ Closes #
 
 ## Checklist
 - [ ] Base branch is `dev`
-- [ ] `npm run check` and `npm test` pass locally, and at most three new tests stay
+- [ ] `npm run check` and `npm test` pass locally, and no new test stays, except from the workflow "Tests from past runs" or at the owner's request
 - [ ] Docs updated (README, docs/) if behaviour changed
 - [ ] New UI elements are listed in docs/ui-levels.md
 - [ ] New experimental UI is behind a flag (docs/feature-flags.md)

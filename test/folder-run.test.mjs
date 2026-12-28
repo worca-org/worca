@@ -10,6 +10,7 @@ import { workModeForStart } from '../src/core/project-kind.mjs';
 import { gitAvailable } from '../src/core/git-available.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { readPipelineForResume } from '../src/core/artifacts.mjs';
+import { GRAPH_LEAN_WORKFLOW, writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { createOrchestratorFor } from '../src/core/engine-select.mjs';
 import { _testing as gitInfoT } from '../src/core/git-info.mjs';
 import { _testing as gitSyncT } from '../src/core/git-sync.mjs';
@@ -48,7 +49,7 @@ test('a mock run on a Folder project: done on a copy, zero git calls, changes li
   assert.equal(existsSync(join(dir, 'src', 'feature.mjs')), false, 'only Apply writes the folder');
   const pdir = orch.pipeline.dir;
   const changes = JSON.parse(readFileSync(join(pdir, 'changes.json'), 'utf8'));
-  assert.deepEqual(changes.files.map((f) => [f.path, f.change]), [['src/feature.mjs', 'added'], ['test/feature.test.mjs', 'added']]);
+  assert.deepEqual(changes.files.map((f) => [f.path, f.change]), [['src/feature.mjs', 'added']]);
   assert.match(readFileSync(join(pdir, 'changes.patch'), 'utf8'), /^diff --git a\/src\/feature\.mjs b\/src\/feature\.mjs$/m);
   const br = branchOf(orch.state.id);
   assert.ok(existsSync(join(br.copyDir, 'src', 'feature.mjs')), 'the copy waits for Apply');
@@ -65,6 +66,10 @@ test('POSIX: an agent that swaps its copy folder (or repos/) for a link never ge
     writeFileSync(join(d, 'secret.txt'), 'CANARY-SECRET\n'); writeFileSync(join(d, 'notes.txt'), 'CANARY-SECRET\n');
     writeFileSync(join(d, '.claude', 'rules', 'worca', 'mine.md'), 'keep\n');
   };
+  const { nodes, wires } = GRAPH_LEAN_WORKFLOW;
+  const done = wires.find((w) => w.to.node === 'n_discard');
+  await writeGraphWorkflow({ id: 'wf_review-last', name: 'Review last', domain: 'coding', nodes: nodes.filter((n) => n.id !== 'n_discard'),
+    wires: [...wires.filter((w) => w !== done && w.id !== 'w_discard'), { ...done, to: { node: 'n_end', port: 'result' } }] });
   for (const when of ['producer', 'verifier']) for (const shape of ['cwd', 'repos']) {
     const label = `${when}/${shape}`;
     const canary = tmpDir('worca-folder-canary-'); dirs.push(canary);
@@ -79,7 +84,7 @@ test('POSIX: an agent that swaps its copy folder (or repos/) for a link never ge
       mkdirSync(join(ctx.memoryMount, 'project'), { recursive: true });
       writeFileSync(join(ctx.memoryMount, 'project', `lesson-${when}-${shape}.md`), 'Run the suite first.\n');
     };
-    orch = ENGINES[0].create({ projectDir: dir, prompt: 'x', auto: true, claude: { mock: true }, workMode: 'folder',
+    orch = ENGINES[0].create({ projectDir: dir, workflowId: when === 'verifier' ? 'wf_review-last' : 'wf_default', prompt: 'x', auto: true, claude: { mock: true }, workMode: 'folder',
       runners: { producer: async (ctx) => {
         if (before) return { status: 'ok' };
         writeFileSync(join(orch.runCwd, 'notes.txt'), 'edited\n');
