@@ -71,6 +71,7 @@ function verdictWord(policy, issues) {
   return issues.some((i) => asks.includes(i.severity)) ? 'request_changes' : 'comment';
 }
 
+const notFullyChecked = (scan) => scan.liveCheck?.required === true && !['passed', 'failed'].includes(scan.evidence?.status);
 const evidenceLine = (scan) => (typeof scan.evidence?.line === 'string' ? scan.evidence.line.replace(/\s+/g, ' ').trim().slice(0, 600) : '');
 
 export default async function ({ inputs, outputs, params, ctx, log }) {
@@ -93,7 +94,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const counts = { critical: 0, major: 0, minor: 0, suggestion: 0 };
   for (const i of issues) counts[i.severity] += 1;
   const rendered = renderComment(template.value, {
-    score: s.score, band: s.band, areas: renderAreas(s.lenses), counts: countPhrase(counts) || 'No points', closing: s.closing,
+    score: s.score, band: s.score !== null && notFullyChecked(scan) ? `${s.band} (not fully checked)` : s.band, areas: renderAreas(s.lenses), counts: countPhrase(counts) || 'No points', closing: s.closing,
     dropped: dropped.length, liveCheck: scan.liveCheck?.why ?? '', base: scan.base ?? '', head: String(scan.head ?? '').slice(0, 7),
     evidence: evidenceLine(scan),
   }).trim();

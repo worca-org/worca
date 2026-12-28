@@ -349,7 +349,7 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 | Placeholder | Value |
 |---|---|
 | `{{score}}` | The score, or `–` when no lens applies. |
-| `{{band}}` | The band's name. |
+| `{{band}}` | The band's name, with "(not fully checked)" when the change needed a browser check and got none. |
 | `{{areas}}` | One line per lens that applies, marked `[ok]`, `[!]` or `[fix]`, with its counts. Required. |
 | `{{counts}}` | The counts over all lenses, for example "1 before we merge, 2 ideas", or "No points". |
 | `{{closing}}` | The band's closing line. |

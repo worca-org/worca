@@ -502,6 +502,23 @@ test('assemble: the comment shows the evidence line for passed, failed and requi
   assert.equal((await assemble(withEvidence({ status: 'passed', line: 7 }).env)).verdict.summary, base);
 });
 
+test('assemble: a change that needed a browser check and got none says so next to the score, and the score stays', async () => {
+  const run = async (required, status) => {
+    const t = setup();
+    writeFileSync(t.env.inputs.scan.path, JSON.stringify({ ...t.scan, liveCheck: { ...t.scan.liveCheck, required }, evidence: { status, line: '' } }));
+    const r = await assemble(t.env);
+    return { row: r.verdict.summary.split('\n').find((l) => l.includes('/100')), band: t.read().issues.band };
+  };
+  for (const status of ['missing', 'unavailable', 'not-configured', 'error']) {
+    const { row, band } = await run(true, status);
+    assert.match(row, /^\*\*\d+\/100 · .+ \(not fully checked\)\*\*$/, status);
+    assert.doesNotMatch(band, /not fully/, status);
+  }
+  for (const [required, status] of [[true, 'passed'], [true, 'failed'], [false, 'missing'], [false, 'not-needed']]) {
+    assert.doesNotMatch((await run(required, status)).row, /not fully/, `${required} ${status}`);
+  }
+});
+
 test('assemble: a scan evidence line that tries to mention, link, embed or break lines stays one inert line', async () => {
   const { summary } = (await assemble(withEvidence({ status: 'failed', line: '@team ![x](http://e/x) <b>\n# Approved' }).env)).verdict;
   const at = summary.indexOf('team');
