@@ -1,11 +1,11 @@
 ---
 name: git-pathspec-traps
-description: Read before you hand file names or excludes to git (add, rm --cached, diff, clean, ls-tree), above all names that came from git itself, or `:(icase)` marks like
-paths: src/core/worktree.mjs, src/core/run-teardown.mjs, src/core/run-harness.mjs, src/core/run-only-files.mjs
-updated: 2026-12-27T00:37:28.268Z
+description: Read before you hand file names or excludes to git (add, rm --cached, diff, clean, ls-tree), or move a branch that is open in a person's folder forward or back
+paths: src/core/worktree.mjs, src/core/run-teardown.mjs, src/core/run-harness.mjs, src/core/run-only-files.mjs, src/core/git-sync.mjs, src/core/tasks/put-in.mjs, src/core/tasks/open-changes.mjs
+updated: 2026-12-28T08:00:30.785Z
 author: Denislav Prinov
 ---
-Checked 2026-12-27 with git on macOS, by probe, while splitting `worcatmp` files into the project's own and the run's.
+Probed with git on macOS.
 
 - **On a Mac git respells accents in its arguments** (`core.precomposeunicode`): a name stored decomposed in a commit (e + U+0301) comes back
   so from `ls-tree -z`, but as `:(exclude,literal)<name>` it is composed first and matches nothing. `git rm --cached` then takes out the very
@@ -26,3 +26,9 @@ Checked 2026-12-27 with git on macOS, by probe, while splitting `worcatmp` files
 - **`git ls-tree` refuses `:(icase)`** ("pathspec magic not supported"): list the names and filter in JS.
 - **The diff base of a run (`checkpointRefs[key]`) can be a synthetic merge commit** whose ref is dropped at teardown: after a `gc` it
   may be gone. Whoever stores its sha needs an answer for "git cannot read it" (`markedProjectFiles` adds HEAD's names).
+- **Moving a branch that is open in a person's folder** (git 2.54): `git reset --keep <sha>` ends with 0, overwrites an IGNORED file the person made
+  anew and drops what lies only in the index; `git merge --ff-only` overwrites ignored files too. Forward: `merge --ff-only --no-overwrite-ignore
+  --no-autostash` (as `fastForwardTo` does). Back: `git checkout --no-overwrite-ignore -B <branch> <sha>`; both refuse, and the second keeps staged and
+  index-only content.
+- **An exclude does not take a file out of a private index:** with `GIT_INDEX_FILE` = a copy of the person's index, `git add -A -- . ':(exclude).env'`
+  and `write-tree` still hold an `.env` that was staged before. Set such paths back to HEAD's entry (or remove them) before `write-tree`.
