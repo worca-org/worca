@@ -226,6 +226,14 @@ function badAgentFile(agentFile, agentsDir) {
   return null;
 }
 
+function upstreamKeySecret(raw, upstream, secretKeys) {
+  const key = typeof raw === 'string' ? raw.trim() : '';
+  if (!key) throw new Error('upstream.apiKeySecret must name a modelSecrets key');
+  if (upstream.provider === 'copilot') throw new Error('upstream.apiKeySecret cannot be set for the copilot provider (sign in instead)');
+  if (!secretKeys.has(key)) throw new Error(`upstream.apiKeySecret references undeclared modelSecrets key ${JSON.stringify(key)}`);
+  return key;
+}
+
 export function normalizeManifest(raw, { dir = '' } = {}) {
   const where = dir ? `${dir}/worca-cc-plugin.json` : 'worca-cc-plugin.json';
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -435,6 +443,7 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
         if (upstream && upstream.apiKey && !/^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(upstream.apiKey)) {
           throw new Error('upstream.apiKey in a plugin must be a ${VAR} reference, never a literal key');
         }
+        if (upstream && m.upstream.apiKeySecret !== undefined) upstream.apiKeySecret = upstreamKeySecret(m.upstream.apiKeySecret, upstream, secretKeys);
         const clash = upstream ? upstreamEnvConflict(env) : null;
         if (clash) { warnings.push(`${at} ("${id}"): env key ${JSON.stringify(clash)} is set by the bridge for an upstream entry; ignored`); delete env[clash]; }
       } catch (e) {

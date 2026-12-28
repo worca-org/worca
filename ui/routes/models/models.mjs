@@ -1,6 +1,6 @@
 import { beginCopilotLogin, copilotLogout, copilotModelsForImport, endpointModelsForImport, geminiModelsForImport, importCopilotModels, importEndpointModels, importGeminiModels, importOpencodeModels, opencodeModelsForImport, patchOpenRouter, patchProvider, patchSpeech, pollCopilotLogin, providersState } from '../../../src/core/bridge/provider-ops.mjs';
 import { agyVariantGroups, mergeAgyVariants } from '../../../src/core/agy-merge.mjs';
-import { providerReadiness } from '../../../src/core/bridge/registry.mjs';
+import { providerReadiness, pluginBridgedUpstream } from '../../../src/core/bridge/registry.mjs';
 import { COPILOT_BUILTIN_MODELS, EFFORTS, PREDEFINED_MODELS, builtinsHidden, codexBuiltinModels, costUnreliableModelIds, globalModelRefs, promoteCustomModel, removeGlobalModelAndRefs } from '../../../src/core/config.mjs';
 import { CODEX_EFFORTS, COPILOT_EFFORTS, GEMINI_EFFORTS, GOOSE_EFFORTS, OPENCODE_EFFORTS, UPSTREAM_PROVIDERS, modelEnvRef } from '../../../src/core/model-env.mjs';
 import { canTestModel, testModel } from '../../../src/core/model-test.mjs';
@@ -16,11 +16,11 @@ import { badRequest } from '../http.mjs';
 export function register(app, ctx) {
 const envField = (k) => { try { return settingsSecretField('models', 'env', k); } catch { return null; } };
 const maskEnvValue = (v, field) => (modelEnvRef(v) ? v : maskStoredSecret(v, field));
-const bridgeFacts = (m, readiness) => {
+const bridgeFacts = (m, readiness, keyed = m.upstream) => {
   if (!m.upstream) return {};
   const p = m.upstream.provider;
-  const key = `${p}\n${m.upstream.apiKey || ''}\n${m.upstream.baseUrl || ''}\n${settingsVaultState().generation}`;
-  if (!readiness.has(key)) readiness.set(key, providerReadiness(m.upstream));
+  const key = `${p}\n${keyed.apiKey || ''}\n${m.upstream.baseUrl || ''}\n${settingsVaultState().generation}`;
+  if (!readiness.has(key)) readiness.set(key, providerReadiness(keyed));
   const r = readiness.get(key);
   return { bridged: p, needsSignIn: !r.ok, ...(r.ok ? {} : { signInReason: r.reason, signInMessage: r.message }) };
 };
@@ -91,7 +91,7 @@ const pluginModelsPayload = () => {
       secrets: status.filter((s) => m.secrets.includes(s.key)),
       ...(m.cost ? { cost: m.cost } : {}),
       ...(m.upstream ? { upstream: { ...m.upstream } } : {}),
-      ...bridgeFacts(m, readiness),
+      ...bridgeFacts(m, readiness, m.upstream && pluginBridgedUpstream(m)),
       ...(flagged.has(m.id.toLowerCase()) ? { costUnreliable: true } : {}),
     };
   });

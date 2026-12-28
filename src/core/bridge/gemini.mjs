@@ -1,6 +1,6 @@
-import { isGeminiBaseUrl } from '../model-env.mjs';
+import { isGeminiBaseUrl, isVertexOpenAiBaseUrl } from '../model-env.mjs';
 
-export const isGemini = isGeminiBaseUrl;
+export const isGemini = (v) => isGeminiBaseUrl(v) || isVertexOpenAiBaseUrl(v);
 
 export const GEMINI_SKIP_SIGNATURE = 'skip_thought_signature_validator';
 

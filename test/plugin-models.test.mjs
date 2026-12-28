@@ -18,6 +18,7 @@ import {
 import { addGlobalModel, removeGlobalModel } from '../src/core/settings.mjs';
 import { pluginReferences } from '../src/core/plugin-store.mjs';
 import { projectKey } from '../src/core/store.mjs';
+import { findBridgedEntry } from '../src/core/bridge/registry.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -176,6 +177,30 @@ test('resolveModelEnv + modelHasBaseUrlRouting: plugin entries route (secrets, $
       assert.equal(shadowRouting, false, 'a global shadow without a base URL comes first');
     } },
   ]);
+});
+
+test('a bridged plugin model takes its key from the plugin\'s Model secret, else from its ${VAR}; the catalog never carries the value', async () => {
+  installFixture('gateway-models', {
+    modelSecrets: [{ key: 'gw-key', label: 'Gateway key' }],
+    models: [{ id: 'gw-open', label: 'Gateway Open', upstream: { provider: 'openai', api: 'openai-chat', model: 'Open-1', baseUrl: 'https://gw.example/v1', apiKey: '${GW_FALLBACK_KEY}', apiKeySecret: 'gw-key' } }],
+  });
+  delete process.env.GW_FALLBACK_KEY;
+  try {
+    assert.deepEqual(allPluginModels().find((m) => m.id === 'gw-open').secrets, ['gw-key']);
+    assert.equal(findBridgedEntry('gw-open').upstream.apiKey, '${GW_FALLBACK_KEY}');
+    assert.equal((await listModels('')).find((m) => m.id === 'gw-open').needsSignIn, true);
+
+    await writePluginConfig('gateway-models', modelSecretsSchema('gateway-models'), { 'gw-key': 'sk-gw-secret-1' });
+    const entry = findBridgedEntry('gw-open');
+    assert.equal(entry.upstream.apiKey, 'sk-gw-secret-1');
+    assert.equal('apiKeySecret' in entry.upstream, false);
+    const row = (await listModels('')).find((m) => m.id === 'gw-open');
+    assert.equal(row.needsSignIn, false);
+    assert.equal(JSON.stringify(await listModels('')).includes('sk-gw-secret-1'), false);
+    assert.equal(JSON.stringify(listPluginModels()).includes('sk-gw-secret-1'), false);
+  } finally {
+    writePluginsLock(Object.fromEntries(Object.entries(readPluginsLock()).filter(([n]) => n !== 'gateway-models')));
+  }
 });
 
 test('referencedPluginModels: refs block; global-shadow and other-plugin carve-outs', async () => {

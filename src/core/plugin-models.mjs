@@ -11,6 +11,7 @@ export function allPluginModels() {
       const secrets = Object.values(m.env ?? {})
         .filter((v) => v && typeof v === 'object')
         .map((v) => v.secret);
+      if (m.upstream && m.upstream.apiKeySecret) secrets.push(m.upstream.apiKeySecret);
       out.push({
         plugin: name, id: m.id, label: m.label, efforts: [...m.efforts],
         ...(m.engine ? { engine: m.engine } : {}),
@@ -57,6 +58,17 @@ export function pluginModelSecretStatus(name) {
   } catch {
     return schema.map((f) => ({ key: f.key, label: f.label, set: false }));
   }
+}
+
+export function pluginUpstream(model, { withSecrets = true } = {}) {
+  const us = model?.upstream;
+  if (!us || !us.apiKeySecret) return us;
+  const { apiKeySecret, ...rest } = us;
+  if (!withSecrets) return rest;
+  let secrets = {};
+  try { secrets = readPluginConfig(model.plugin, modelSecretsSchema(model.plugin)); } catch { secrets = {}; }
+  const value = secrets[apiKeySecret];
+  return typeof value === 'string' && value ? { ...rest, apiKey: value } : rest;
 }
 
 export function flattenPluginModelEnv(model, { withSecrets = true } = {}) {

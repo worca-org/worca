@@ -1,5 +1,5 @@
 import { listGlobalModels, openRouterConfig, providerConfig, providerSecretSet, resolveProviderSecret } from '../settings.mjs';
-import { listPluginModels } from '../plugin-models.mjs';
+import { listPluginModels, pluginUpstream } from '../plugin-models.mjs';
 import { policyCatalogModels } from '../policy/cache.mjs';
 import { isLocalBaseUrl, isOpenRouterBaseUrl, OWN_SIGNIN_ENGINES } from '../model-env.mjs';
 import { brokerEnabled } from '../broker-client.mjs';
@@ -68,6 +68,8 @@ export function openRouterRouting(upstream, cfg = openRouterCfg()) {
   return Object.keys(out).length ? out : undefined;
 }
 
+export const pluginBridgedUpstream = (m) => pluginUpstream(m, { withSecrets: !brokerEnabled() });
+
 const bridgedUpstream = (m) => (m.upstream && ![...OWN_SIGNIN_ENGINES, 'copilot'].includes(m.engine || 'claude') ? m.upstream : null);
 
 export function findBridgedEntry(id) {
@@ -76,7 +78,7 @@ export function findBridgedEntry(id) {
   const g = listGlobalModels().find((m) => m.id.toLowerCase() === key);
   if (g) return bridgedUpstream(g) ? { id: g.id, label: g.label, upstream: g.upstream, cost: g.cost, source: 'global' } : null;
   const p = listPluginModels().find((m) => m.id.toLowerCase() === key);
-  if (p) return bridgedUpstream(p) ? { id: p.id, label: p.label, upstream: p.upstream, cost: p.cost, source: 'plugin', plugin: p.plugin } : null;
+  if (p) return bridgedUpstream(p) ? { id: p.id, label: p.label, upstream: pluginBridgedUpstream(p), cost: p.cost, source: 'plugin', plugin: p.plugin } : null;
   let t = null;
   try { t = policyCatalogModels().find((m) => m.id.toLowerCase() === key); } catch { t = null; }
   if (t && bridgedUpstream(t)) return { id: t.id, label: t.label, upstream: t.upstream, source: 'policy' };

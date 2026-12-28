@@ -826,6 +826,32 @@ test('validatePluginDir: a plugin workflow may reference built-in scripts and it
   assert.match(validatePluginDir(ungated).problems.map((p) => p.message).join('\n'), /b\.json: references script key "broken" whose sidecar is not a valid meta v2 sidecar/);
 });
 
+test('models: a bridged model may take its key from one of the plugin\'s modelSecrets', async () => {
+  const bridged = (upstream) => ({ id: 'gw', upstream: { provider: 'openai', api: 'openai-chat', model: 'm', baseUrl: 'https://gw.example/v1', ...upstream } });
+  const run = (upstream, modelSecrets = [{ key: 'gw-key' }]) => normalizeManifest({ name: 'p', modelSecrets, models: [bridged(upstream)] });
+  await checkRows([
+    { name: 'a declared secret is kept, beside a ${VAR} fallback', run: () => {
+      const r = run({ apiKeySecret: 'gw-key', apiKey: '${GW_KEY}' });
+      assert.equal(r.ok, true, JSON.stringify(r.errors));
+      assert.equal(r.manifest.models[0].upstream.apiKeySecret, 'gw-key');
+      assert.equal(r.manifest.models[0].upstream.apiKey, '${GW_KEY}');
+    } },
+    { name: 'an undeclared secret is an error naming the key', run: () => {
+      const r = run({ apiKeySecret: 'other' });
+      assert.equal(r.ok, false);
+      assert.match(r.errors.join('\n'), /"gw".*upstream\.apiKeySecret references undeclared modelSecrets key "other"/);
+    } },
+    { name: 'a value that is not a secret name is an error', run: () => {
+      const r = run({ apiKeySecret: { secret: 'gw-key' } });
+      assert.match(r.errors.join('\n'), /"gw".*upstream\.apiKeySecret must name a modelSecrets key/);
+    } },
+    { name: 'the copilot provider takes no key at all', run: () => {
+      const r = normalizeManifest({ name: 'p', modelSecrets: [{ key: 'gw-key' }], models: [{ id: 'cp', upstream: { provider: 'copilot', api: 'openai-chat', model: 'gpt-5.5', apiKeySecret: 'gw-key' } }] });
+      assert.match(r.errors.join('\n'), /"cp".*upstream\.apiKeySecret cannot be set for the copilot provider/);
+    } },
+  ]);
+});
+
 test('models: a Codex model names its engine, takes Codex efforts and refuses routing env', () => {
   const ok = normalizeManifest({ name: 'p', models: [{ id: 'acme-codex', engine: 'codex', efforts: ['high', 'low'] }, { id: 'acme-codex-2', engine: 'codex' }] });
   assert.equal(ok.ok, true, JSON.stringify(ok.errors));

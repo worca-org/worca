@@ -983,6 +983,9 @@ worca models import qwen   [--api-key '${DASHSCOPE_API_KEY}'] [--base-url https:
   nowhere to keep it, so the bridge keeps it per tool call and puts it back. A call
   the bridge no longer has (Worca restarted mid-conversation) gets Google's
   documented stand-in, which skips the check for that call instead of failing it.
+  The same holds for Gemini on Vertex AI's OpenAI-compatible endpoint: a base URL
+  whose path ends in `endpoints/openapi` (Google's) or `endpoints/<model>/openapi`
+  (a gateway in front of it).
 - **Qwen**: Model Studio's list carries ids only, so set each model's Prompt limit
   by hand after importing.
 - Neither lists a price: imported entries show *cost not verified* until you set one.
@@ -1070,7 +1073,12 @@ A plugin manifest's `models[]` entry may carry the same `upstream` block
 (`provider`, `api`, `model`, optional `baseUrl` / `headers` / `capabilities`).
 A plugin never ships a credential: a `copilot` entry resolves against each
 user's own sign-in, and an `apiKey` must be a `${VAR}` reference. A team policy
-may ship `upstream` models under the same rule.
+may ship `upstream` models under the same rule. A plugin's entry may instead name
+one of its `modelSecrets` as `apiKeySecret`: the key is then what each teammate
+enters under the plugin's *Model secrets*, the same one its env secrets use, and
+its `${VAR}` `apiKey` is used only while that secret is unset. With the credential
+broker on, the secret is not read, as for env secrets. A Worca without
+`apiKeySecret` ignores it and uses the `${VAR}`.
 
 ## Claude Code
 

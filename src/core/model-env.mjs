@@ -324,6 +324,13 @@ export function isGeminiBaseUrl(v) {
   return new URL(v.trim()).hostname.toLowerCase() === 'generativelanguage.googleapis.com';
 }
 
+export function isVertexOpenAiBaseUrl(v) {
+  if (!isUpstreamBaseUrl(v)) return false;
+  const parts = new URL(v.trim()).pathname.split('/').filter(Boolean);
+  if (parts.at(-1) !== 'openapi') return false;
+  return parts.at(-2) === 'endpoints' || parts.at(-3) === 'endpoints';
+}
+
 export const QWEN_OPENAI_BASE_URL = 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1';
 export const QWEN_CN_OPENAI_BASE_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1';
 export function isQwenBaseUrl(v) {

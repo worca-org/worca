@@ -3,6 +3,22 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## A plugin's gateway models take the key you enter once
+
+**A plugin can now point its bridged models at one of its Model secrets, so a teammate enters a gateway's key once, under the plugin, instead of also exporting it where Worca starts.**
+
+The plugin names the secret as `apiKeySecret` on the model's `upstream`. While the secret is unset, the model's `${VAR}` key is used as before, and a Worca that does not know the field ignores it.
+
+Gemini on Vertex AI's OpenAI-compatible endpoint, from Google or behind a gateway, now gets the same thought-signature handling as Gemini from Google AI Studio, so a conversation continued after a restart no longer fails on its next tool call.
+
+Chips: Models · Plugins
+
+Read it: [Plugins and team policy](../models.md#plugins-and-team-policy)
+
+Pull requests (add each number when it opens):
+
+- A plugin's gateway models take the key you enter once
+
 ## Worca says when Windows and WSL are mixed
 
 **Worca now says when it runs in WSL and a project sits on the Windows drive, or the other way round, because the project then opens slower.**

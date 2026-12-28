@@ -22,6 +22,14 @@ test('the Gemini pieces: base URL, store, stand-in signature, translators', asyn
       assert.equal(isGemini('https://evil.example.com/generativelanguage.googleapis.com'), false);
       assert.equal(isGemini(''), false);
     } },
+    { name: 'isGemini: Vertex AI\'s OpenAI-compatible endpoint, on Google\'s host or behind a gateway', run: async () => {
+      assert.equal(isGemini('https://aiplatform.googleapis.com/v1/projects/p/locations/global/endpoints/openapi'), true);
+      assert.equal(isGemini('https://us-central1-aiplatform.googleapis.com/v1beta1/projects/p/locations/us-central1/endpoints/openapi/'), true);
+      assert.equal(isGemini('https://gateway.example.com/api/google/v1/endpoints/gemini-3-flash/openapi'), true);
+      assert.equal(isGemini('https://gateway.example.com/api/openapi'), false);
+      assert.equal(isGemini('https://gateway.example.com/endpoints/a/b/openapi'), false);
+      assert.equal(isGemini('https://gateway.example.com/endpoints/openapi/v1'), false);
+    } },
     { name: 'ExtraContentStore: bounded, oldest out first, a re-set refreshes', run: async () => {
       const s = new ExtraContentStore(2);
       s.set('a', { x: 1 }); s.set('b', { x: 2 }); s.set('a', { x: 3 }); s.set('c', { x: 4 });
@@ -126,6 +134,15 @@ test('handleMessages → Gemini: the signature streamed on a tool call comes bac
 
   await handleMessages({ entry, body: followUp('call_from_before_a_restart'), fetch, log: () => {} }, fakeReply());
   assert.equal(sent[2].messages[1].tool_calls[0].extra_content.google.thought_signature, GEMINI_SKIP_SIGNATURE);
+});
+
+test('handleMessages → Gemini on Vertex AI\'s OpenAI-compatible endpoint behind a gateway: a call from before a restart gets the stand-in', async () => {
+  _resetBridgeTelemetry(); _resetBridgeWarnings();
+  const sent = [];
+  const fetch = async (url, init) => { sent.push(JSON.parse(init.body)); return sse([{ choices: [{ delta: { content: 'none' }, finish_reason: 'stop' }] }]); };
+  const entry = entryFor('https://gateway.example.com/api/google/v1/endpoints/gemini-3-flash/openapi');
+  await handleMessages({ entry, body: followUp('call_from_before_a_restart_on_vertex'), fetch, log: () => {} }, fakeReply());
+  assert.equal(sent[0].messages[1].tool_calls[0].extra_content.google.thought_signature, GEMINI_SKIP_SIGNATURE);
 });
 
 test('handleMessages → another OpenAI-compatible endpoint: no stand-in signature is invented', async () => {

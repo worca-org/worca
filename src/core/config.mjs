@@ -3,7 +3,7 @@ import { projectKey, PROJECT_KEY_RE } from './store.mjs';
 import { AUTO_WORKFLOW_ID, capabilitiesOf } from './graph/builtin-workflows.mjs';
 import { loadAgentRegistry, registryToSteps } from './agent-registry.mjs';
 import { EFFORTS, ALL_EFFORTS, MODEL_ENGINES, COPILOT_MODEL_PREFIX, prepareModelEnv, withTierModelEnv, withProviderModesOff, PROVIDER_MODE_ENV_KEYS, isSubagentModelValue, subagentModelIssue, BRIDGE_ROUTING_KEYS, bridgeExcludedTools, isTranslatedApi } from './model-env.mjs';
-import { findBridgedEntry, providerReadiness } from './bridge/registry.mjs';
+import { findBridgedEntry, providerReadiness, pluginBridgedUpstream } from './bridge/registry.mjs';
 import { engineLabel, MODEL_ENGINE_NAMES } from '../shared/engine-switch.mjs';
 import { normaliseTags } from '../shared/run-tags.mjs';
 import { isObj } from '../shared/is.mjs';
@@ -137,11 +137,11 @@ function composeCatalog(projectCustom = [], { projectDir = null } = {}) {
     }
     return tenant;
   };
-  const bridgeShape = (m) => {
+  const bridgeShape = (m, keyed = m.upstream) => {
     if (!m.upstream) return {};
     const p = m.upstream.provider;
-    const key = `${p}\n${m.upstream.apiKey || ''}\n${m.upstream.baseUrl || ''}\n${settingsVaultState().generation}`;
-    if (!readiness.has(key)) readiness.set(key, providerReadiness(m.upstream));
+    const key = `${p}\n${keyed.apiKey || ''}\n${m.upstream.baseUrl || ''}\n${settingsVaultState().generation}`;
+    if (!readiness.has(key)) readiness.set(key, providerReadiness(keyed));
     const r = readiness.get(key);
     const host = p === 'copilot' ? copilotTenant() : null;
     return {
@@ -154,7 +154,7 @@ function composeCatalog(projectCustom = [], { projectDir = null } = {}) {
   const routedOrBridged = (m) => routedOf(m.env) || !!m.upstream;
   const pluginShape = (id, m, lc) => ({
     id, label: m.label, efforts: [...m.efforts], engine: engineTag(m), custom: 'plugin', plugin: m.plugin,
-    hasEnv: !!m.env, routed: routedOrBridged(m), ...unreliable(lc), ...bridgeShape(m),
+    hasEnv: !!m.env, routed: routedOrBridged(m), ...unreliable(lc), ...bridgeShape(m, m.upstream && pluginBridgedUpstream(m)),
   });
   for (const m of PREDEFINED_MODELS) {
     const lc = m.id.toLowerCase();
