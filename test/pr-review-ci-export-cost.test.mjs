@@ -97,3 +97,43 @@ test('export-cost: a run paused at its cost limit with every model step reported
   });
   assert.deepEqual(c, { version: 1, costUsd: 3 });
 });
+
+async function seededLog(out, name, cost) {
+  const proj = tmpDir('worca-cc-cost-m-');
+  after(() => rm(proj, { recursive: true, force: true }));
+  const log = join(out, name);
+  if (cost === undefined) { writeFileSync(log, 'nothing here\n'); return log; }
+  const { id, dir } = await seedPipeline(proj);
+  getDb().prepare("UPDATE pipelines SET total_cost_usd = ?, status = 'done' WHERE id = ?").run(cost, id);
+  writeFileSync(log, `Pipeline directory: ${dir}\n`);
+  return log;
+}
+
+test('export-cost: several logs: a missing log counts 0, an unknown run at --cost-limit, also when none is known', async () => {
+  const out = tmpDir('worca-cc-cost-multi-');
+  after(() => rm(out, { recursive: true, force: true }));
+  const a = await seededLog(out, 'a.log', 1.25);
+  const b = await seededLog(out, 'b.log', 2.5);
+  const none = await seededLog(out, 'none.log');
+  assert.equal(await main(['--worca-app', ROOT, '--log', a, '--log', b, '--cost-limit', '5', '--out', out]), 0);
+  assert.deepEqual(costOf(out), { version: 1, costUsd: 3.75 });
+  assert.equal(await main(['--worca-app', ROOT, '--log', a, '--log', none, '--cost-limit', '5', '--out', out]), 0);
+  assert.deepEqual(costOf(out), { version: 1, costUsd: 6.25 });
+  assert.equal(await main(['--worca-app', ROOT, '--log', none, '--log', none, '--cost-limit', '5', '--out', out]), 0);
+  assert.deepEqual(costOf(out), { version: 1, costUsd: 10 });
+  const missing = join(out, 'never-written.log');
+  assert.equal(await main(['--worca-app', ROOT, '--log', a, '--log', none, '--log', missing, '--cost-limit', '5', '--out', out]), 0);
+  assert.deepEqual(costOf(out), { version: 1, costUsd: 6.25 });
+  assert.equal(await main(['--worca-app', ROOT, '--log', missing, '--log', missing, '--log', missing, '--cost-limit', '5', '--out', out]), 0);
+  assert.deepEqual(costOf(out), { version: 1, costUsd: 0 });
+  assert.equal(await main(['--worca-app', ROOT, '--log', a, '--log', none, '--out', out]), 0);
+  assert.deepEqual(costOf(out), { version: 1, costUsd: null });
+  assert.equal(await main(['--worca-app', ROOT, '--log', a, '--cost-limit', '5', '--out', out]), 0);
+  assert.deepEqual(costOf(out), { version: 1, costUsd: 1.25 });
+  assert.equal(await main(['--worca-app', ROOT, '--log', missing, '--cost-limit', '5', '--out', out]), 0);
+  assert.deepEqual(costOf(out), { version: 1, costUsd: 0 });
+  assert.equal(await main(['--worca-app', ROOT, '--log', none, '--cost-limit', '5', '--out', out]), 0);
+  assert.deepEqual(costOf(out), { version: 1, costUsd: 5 });
+  assert.equal(await main(['--worca-app', ROOT, '--log', none, '--out', out]), 0);
+  assert.deepEqual(costOf(out), { version: 1, costUsd: null });
+});

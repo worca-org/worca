@@ -1,5 +1,5 @@
-// Usage: --worca-app <dir> --log <file> --out <dir>. Always exits 0.
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+// Usage: --worca-app <dir> --log <file>... --out <dir> [--cost-limit USD]. Always exits 0.
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { pipelineDirOf } from './outcome.mjs';
@@ -28,11 +28,16 @@ export function knownCost(row, steps) {
   return null;
 }
 
-export async function main(argv) {
-  const app = arg(argv, '--worca-app');
-  const logFile = arg(argv, '--log');
-  const out = arg(argv, '--out');
+function argAll(argv, name) {
+  const out = [];
+  for (let i = 0; i < argv.length; i++) if (argv[i] === name && argv[i + 1] !== undefined) out.push(argv[i + 1]);
+  return out;
+}
+
+async function costOfLog(app, logFile) {
+  const started = existsSync(logFile);
   let costUsd = null;
+  if (!started) return { started, cost: costUsd };
   try {
     const pipelineDir = pipelineDirOf(readFileSync(logFile, 'utf8'));
     if (!pipelineDir) throw new Error('the log names no pipeline directory');
@@ -49,6 +54,21 @@ export async function main(argv) {
     if (costUsd === null) process.stderr.write(`pr-review: the run's cost is not known (status ${row.status})\n`);
   } catch (e) {
     process.stderr.write(`pr-review: could not read the run's cost: ${e?.message ?? e}\n`);
+  }
+  return { started, cost: costUsd };
+}
+
+export async function main(argv) {
+  const app = arg(argv, '--worca-app');
+  const logs = argAll(argv, '--log');
+  const out = arg(argv, '--out');
+  const limitText = arg(argv, '--cost-limit');
+  const limit = /^[0-9]+(\.[0-9]+)?$/.test(limitText ?? '') ? Number(limitText) : null;
+  const costs = [];
+  for (const log of logs) costs.push(await costOfLog(app, log));
+  let costUsd = costs.length === 1 ? costs[0].cost : null;
+  if (costs.length > 0 && limit !== null) {
+    costUsd = Math.round(costs.reduce((sum, c) => sum + (c.started ? c.cost ?? limit : 0), 0) * 100) / 100;
   }
   try {
     mkdirSync(out, { recursive: true });

@@ -139,7 +139,7 @@ criteria files apply, and the base branch's copy wins). It has three placeholder
 `disposition` (a fixed one-line sentence for the disposition) and `title` (the point's title).
 
 Only an issue posted inline has a thread. An issue that was folded into the review body is answered by a new review
-round, which a conversation comment on the PR queues. The CI trigger does not answer comments.
+round, which a conversation comment on the PR queues. In GitHub Actions a reply is answered as described in [Replies from GitHub](#replies-from-github).
 
 A review of a pull request that conflicts with its base branch ends with one line about it. On GitHub, when the rule has
 the option `fixConflicts` on, that line offers a fix once per conflict, and a collaborator with write access answers
@@ -484,6 +484,7 @@ Repository variables (the secrets are listed after them):
 | `PR_REVIEW_COMMENT_ONLY` | not set | `true` posts a verdict that asks for changes as a comment, and the check ends `Reviewed`. |
 | `PR_REVIEW_COST_LIMIT_USD` | `5` | The most one review may cost. |
 | `PR_REVIEW_MONTHLY_BUDGET_USD` | not set | The most all reviews of a calendar month (UTC) may cost, replies included. Not set: no budget. A value that is not an amount stops the Budget job with "… is not a valid amount. No review was started." |
+| `PR_REVIEW_REPLIES` | not set | `false` turns off the answers to replies in review threads. Anything else, or not set, leaves them on. |
 | `PR_REVIEW_EGRESS_ALLOW` | `api.anthropic.com` | The hosts the run may reach. |
 | `PR_REVIEW_APP_ID` | not set | The reviewer app's Client ID or App ID. Set it together with `PR_REVIEW_APP_PRIVATE_KEY` to post as that app. |
 
@@ -511,7 +512,7 @@ When the cost limit is reached the run stops and the check ends neutral.
 
 `export-verdict.mjs` also writes `checked.json` (`notFullyChecked` and `reasons` of the last verdict's cycle) next to `verdict.json`; when it cannot be read, it says not fully checked with the reason `result`; so does a pair whose `notFullyChecked` does not match its `reasons`.
 
-The Review job records what the run cost, in an artifact named `pr-review-cost-N` (N is the run attempt), kept 45 days. A cost is recorded only when it is above 0 and the run finished, or stopped at its cost limit with every model step reported; a review the gate skipped records 0; otherwise the cost is not known. With `PR_REVIEW_MONTHLY_BUDGET_USD` set, the Budget job sums the cost artifacts of the workflow runs created this month (UTC). A cost counts only when its artifact is not expired, was created while that attempt's Review job ran (between its start and its end), holds one `cost.json` and reads a number from 0 to 1000; when an attempt has several such artifacts, the largest cost counts. A Review that ran with no valid cost counts at the cost limit and is reported as "cost not known". That includes a review that was cancelled, for example by adding the label again. An attempt whose Review job was not run again (a partial re-run lists it with its first start) counts once. A run still in progress that started before this one also counts at the cost limit, unless its Review job was skipped, the budget held it back, or it comes from a fork; of two runs at once, only the newer one counts the older. The budget is reached when the sum is at least the budget, and a review that starts below it may pass it by one review. The cost limit per review is checked between steps, so a review can end above its own limit by the cost of the steps that were running. If the run list cannot be read (a failed call, more than 10 pages, or more than 1000 runs on one day; a month with more than 1000 runs is listed day by day), no review starts and the check says so. Budget makes about three API calls per counted run, and `GITHUB_TOKEN` allows 1000 calls an hour. When the budget is reached, raise it and add the trigger label again: the review does not restart on its own. "Re-run failed jobs" does not check the budget again; adding the trigger label does.
+The budget sums the runs of `pr-review.yml`, `pr-review-reply.yml` and `pr-review-fix.yml` together; a workflow file the repository does not have counts nothing. The Review job and the reply workflow's Answer job record what the run cost, in an artifact named `pr-review-cost-N` (N is the run attempt), kept 45 days. A cost is recorded only when it is above 0 and the run finished, or stopped at its cost limit with every model step reported; a review the gate skipped records 0; otherwise the cost is not known. With `PR_REVIEW_MONTHLY_BUDGET_USD` set, the Budget job sums the cost artifacts of the workflow runs created this month (UTC). A cost counts only when its artifact is not expired, was created while that attempt's Review job ran (between its start and its end), holds one `cost.json` and reads a number from 0 to 1000; when an attempt has several such artifacts, the largest cost counts. A Review that ran with no valid cost counts at the cost limit and is reported as "cost not known". That includes a review that was cancelled, for example by adding the label again. An attempt whose Review job was not run again (a partial re-run lists it with its first start) counts once. A run still in progress that started before this one also counts at the cost limit, unless its Review job was skipped, the budget held it back, or it comes from a fork; of two runs at once, only the newer one counts the older. The budget is reached when the sum is at least the budget, and a review that starts below it may pass it by one review. The cost limit per review is checked between steps, so a review can end above its own limit by the cost of the steps that were running. If the run list cannot be read (a failed call, more than 10 pages, or more than 1000 runs on one day; a month with more than 1000 runs is listed day by day), no review starts and the check says so. The deciding job uploads a tally (`pr-review-budget-tally`, kept 45 days) of every finished run attempt with its cost or "not known". The next decision uses the newest tally that job itself wrote, at most three are tried, and reads only the runs it does not hold, so a decision makes a few calls plus about three per newly finished run; `GITHUB_TOKEN` allows 1000 calls an hour. When GitHub's API rate limit is reached, no review starts and the check names the limit and when it opens. Reply runs count too, so the reply workflow checks the budget only when a reply is due. A decision from a workflow file not named `pr-review.yml`, `pr-review-reply.yml` or `pr-review-fix.yml` stops with a sentence that names it. A waiting reply or fix run counts 0; a reply thread whose run never started counts 0, an unknown one at the cost limit. When the budget is reached, raise it and add the trigger label again: the review does not restart on its own. "Re-run failed jobs" does not check the budget again; adding the trigger label does.
 
 ### How the run ends
 
@@ -520,6 +521,7 @@ The Review job records what the run cost, in an artifact named `pr-review-cost-N
 | Pull request from a fork | neutral | Not reviewed: pull requests from forks are not reviewed |
 | No outcome file, or null | neutral | Review not available |
 | Outcome invalid | failure | The review result did not validate |
+| GitHub API rate limit reached | neutral | GitHub API rate limit reached |
 | Stopped, paused | neutral | Review stopped: the cost limit or an error paused it |
 | Stopped, failed | neutral | Review not available |
 | No review (gate skip or none written) | neutral | No review: the gate skipped this pull request or the run wrote none |
@@ -561,9 +563,19 @@ To change the key: generate a new key in the app, replace the secret, then delet
 
 In a ruleset, a required `PR review` check can be tied to the app. The fallback check from `github-actions` then does not satisfy it.
 
-### Replies
+### Replies from GitHub
 
-Replies are not available in CI yet.
+Nothing has to run: when a person replies in a thread that the reviewer started, GitHub Actions answers it.
+
+Who gets an answer: a thread is answered when the reviewer (the app, or `github-actions`) started it with a review point, it is not resolved, and the newest comment of a person with write access to the repository (the `permission` field: admin or write) is not named by a reply of the reviewer. Comments of others are left out of what the model reads. A chosen thread that could not be answered gets one sentence saying so, which counts toward the 10 a day; the Answer job fails when no thread was answered.
+
+Two workflow files do it. `pr-review-reply-signal.yml` runs on every new review comment and does nothing but wake the other: GitHub takes a `pull_request_review_comment` workflow from the pull request itself, so it cannot be trusted. `pr-review-reply.yml` runs on the default branch (a `workflow_run` of the signal) and reads the pull request, its threads and the permissions from GitHub, never from the signal run. It has three jobs: Decide picks the threads, Answer runs the reply workflow in the image, Post writes the replies.
+
+A reply that says `fixed` or `withdrawn` also collapses the first comment of the thread as resolved or outdated, only when the pull request head is still the one that was read. Threads are never resolved, and a comment of anyone else is never edited or collapsed.
+
+Limits: 3 threads per run (the oldest first), 10 answers a day per pull request, and the monthly budget. When the budget holds a due reply back, one comment per pull request and month says so. `PR_REVIEW_REPLIES` set to `false` turns it off.
+
+GitHub sends no signal while the pull request conflicts with its base, so such a reply is answered with the next signal. Pull requests from forks are not answered.
 
 ## Browser evidence (CI)
 

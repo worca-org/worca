@@ -9,7 +9,7 @@
 # The workflow does nothing until the repository variables PR_REVIEW_IMAGE and PR_REVIEW_PLUGIN_REF are set.
 # A review starts when the trigger label is added (or as PR_REVIEW_START says: label, or all).
 # The Budget job runs only when PR_REVIEW_MONTHLY_BUDGET_USD is set. It reads only this workflow's run and artifact list,
-# holds no secret and no PR code, and holds a review back when the month's reviews have cost the budget.
+# holds no secret and no PR code, uploads its tally, and holds a review back when the month's reviews have cost the budget.
 name: PR review
 
 on:
@@ -70,7 +70,18 @@ jobs:
         id: budget
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_REVIEW_BUDGET_TALLY: ${{ runner.temp }}/budget/tally.json
         run: node plugins/pr-review/ci/budget.mjs
+
+      - name: Upload the budget tally
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        with:
+          name: pr-review-budget-tally
+          path: ${{ runner.temp }}/budget/tally.json
+          overwrite: true
+          retention-days: 45
+          if-no-files-found: ignore
 
   evidence:
     name: Evidence

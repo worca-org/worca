@@ -244,3 +244,19 @@ test('docs: one review per head, the size note and the conflict parts are docume
 test('docs: the image and the plugin move together', () => {
   assert.ok(read('docs/pr-review.md').includes('Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together'));
 });
+
+test('docs: replies from GitHub are documented and the old sentences are gone', () => {
+  const page = read('docs/pr-review.md');
+  assert.ok(page.includes('### Replies from GitHub'));
+  assert.ok(page.indexOf('### Replies from GitHub') > page.indexOf('### Post as your own app'));
+  for (const needle of ['pr-review-reply-signal.yml', 'pr-review-reply.yml', 'PR_REVIEW_REPLIES', 'GitHub sends no signal while the pull request conflicts']) assert.ok(page.includes(needle), needle);
+  assert.ok(!page.includes('The CI trigger does not answer comments.'));
+  assert.ok(!page.includes('Replies are not available in CI yet.'));
+  assert.ok(read('plugins/pr-review/README.md').includes('reply-decide.mjs'));
+});
+
+test('docs: the budget tally and the rate-limit row are described', () => {
+  const page = read('docs/pr-review.md');
+  assert.ok(page.includes('`pr-review-budget-tally`'));
+  assert.ok(page.includes('| GitHub API rate limit reached | neutral | GitHub API rate limit reached |'));
+});

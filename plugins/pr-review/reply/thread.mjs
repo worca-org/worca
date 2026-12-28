@@ -1,6 +1,10 @@
 const ROOT_LABEL = 'Worca (an earlier round)';
 const MARKER = /<!-- pr-review:issue ([0-9a-f]{12}) -->/;
 
+export function pointOf(body) {
+  return MARKER.exec(String(body ?? ''))?.[1] ?? null;
+}
+
 function section(text) {
   const lines = String(text || '').split(/\r?\n/);
   const at = lines.findIndex((l) => /^## Review thread\b/.test(l));
@@ -31,9 +35,9 @@ export function parseThreadTask(text) {
   const bodyOf = (b) => b.body.join('\n').replace(/\s+$/, '');
   if (!blocks.length || blocks[0].who !== ROOT_LABEL) return { ok: false, reason: 'the thread was not started by Worca' };
   const root = bodyOf(blocks[0]);
-  const m = MARKER.exec(root);
-  if (!m) return { ok: false, reason: 'no pr-review issue in the thread' };
+  const issueId = pointOf(root);
+  if (!issueId) return { ok: false, reason: 'no pr-review issue in the thread' };
   const answers = blocks.slice(1).map((b) => ({ who: b.who, at: b.at, body: bodyOf(b), trusted: !/untrusted commenter/.test(b.who) }));
   if (!answers.length) return { ok: false, reason: 'no answer after the issue' };
-  return { ok: true, threadId, location, root: { body: root }, answers, issueId: m[1] };
+  return { ok: true, threadId, location, root: { body: root }, answers, issueId };
 }

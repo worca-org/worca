@@ -11,7 +11,7 @@ const GATING = {
   'parity-docker.yml': 'parity (tree against the CI image)',
 };
 const TICKET = { 'pr-context.yml': 'Linked issue' };
-const UNGATED = ['docker-image.yml', 'docker-rebuild.yml', 'label-by-author.yml', 'pr-review.yml', 'quarantine.yml', 'refresh-test-timings.yml', 'release-npm-app.yml', 'worca-metrics-pr-events.yml'];
+const UNGATED = ['docker-image.yml', 'docker-rebuild.yml', 'label-by-author.yml', 'pr-review-reply-signal.yml', 'pr-review-reply.yml', 'pr-review.yml', 'quarantine.yml', 'refresh-test-timings.yml', 'release-npm-app.yml', 'worca-metrics-pr-events.yml'];
 const PR_ONLY = "${{ github.event_name == 'pull_request' }}";
 
 const cells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());

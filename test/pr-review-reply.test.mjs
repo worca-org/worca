@@ -6,7 +6,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { tmpDir } from './helpers/tmp.mjs';
-import { parseThreadTask } from '../plugins/pr-review/reply/thread.mjs';
+import { parseThreadTask, pointOf } from '../plugins/pr-review/reply/thread.mjs';
 import { REPLY_PLACEHOLDERS, DISPOSITION_LINES, validateReplyTemplate, renderReply } from '../plugins/pr-review/reply/template.mjs';
 import replyGate from '../plugins/pr-review/scripts/pr-review-reply-gate.mjs';
 import replyAssemble from '../plugins/pr-review/scripts/pr-review-reply-assemble.mjs';
@@ -247,4 +247,11 @@ test('gate: the reply gate refuses a run without the write guard', async () => {
   const { env, out } = gateEnv(cwd, '# A task\n');
   await assert.rejects(() => replyGate({ ...env, ctx: { cwd, confineReads: true } }), /prReviewReplyGate: this Worca does not keep.*a newer Worca/s);
   assert.equal(existsSync(join(out, 'skip.md')), false);
+});
+
+test('pointOf: the issue id of a root body, null without a marker or with a malformed one', () => {
+  assert.equal(pointOf('text\n<!-- pr-review:issue 0123456789ab -->'), '0123456789ab');
+  assert.equal(pointOf('no marker'), null);
+  assert.equal(pointOf('<!-- pr-review:issue 0123 -->'), null);
+  assert.equal(pointOf(undefined), null);
 });

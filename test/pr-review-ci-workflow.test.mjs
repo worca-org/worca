@@ -469,3 +469,15 @@ test('workflow: the post step passes the run id and the app login to the check s
   assert.match(step.run, /-e PR_REVIEW_LOGIN -e GITHUB_RUN_ID/);
   assert.match(step.run, /--key "\$GITHUB_RUN_ID" --login "\$PR_REVIEW_LOGIN"/);
 });
+
+test('workflow: Budget uploads its tally after counting, with the same path and no new permission', () => {
+  const names = budget.steps.map((x) => x.name);
+  const count = stepNamed(budget, /^Count/);
+  const up = stepNamed(budget, /^Upload the budget tally/);
+  assert.ok(names.indexOf(count.name) < names.indexOf(up.name));
+  assert.equal(up.uses, 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9');
+  assert.deepEqual(up.with, { name: 'pr-review-budget-tally', path: count.env.PR_REVIEW_BUDGET_TALLY, overwrite: true, 'retention-days': 45, 'if-no-files-found': 'ignore' });
+  assert.equal(up['continue-on-error'], true);
+  assert.equal(up.if, undefined);
+  assert.deepEqual(budget.permissions, { actions: 'read', contents: 'read' });
+});
