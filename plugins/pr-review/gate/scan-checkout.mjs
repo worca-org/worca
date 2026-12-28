@@ -56,6 +56,12 @@ export function linkIssues(links) {
   }));
 }
 
+export function requireWritesOutputs(ctx, script) {
+  if (ctx?.bench === true || ctx?.writesOutputs === true) return;
+  throw new Error(`${script}: this Worca does not keep the review agents' writes to their own output files, so the review was not started. `
+    + 'Run reviews on a newer Worca: update the image or the app, with the plugin from the same release.');
+}
+
 export function requireConfined(ctx, script) {
   if (ctx?.bench === true || ctx?.confineReads === true) return;
   throw new Error(`${script}: this run's guardrail set does not keep file reads inside the run's folders, so the review was not started. `

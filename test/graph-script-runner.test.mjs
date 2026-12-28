@@ -1049,3 +1049,11 @@ test('ctx.confineReads rides the envelope and WORCA_CONFINE_READS the shell env 
   assert.equal(confined.apiVersion, 1);
   assert.equal(envForShell(confined, { PATH: '/usr/bin' }).WORCA_CONFINE_READS, '1');
 });
+
+test('ctx.writesOutputs rides the envelope and WORCA_WRITES_OUTPUTS reaches the shell env, never inherited', () => {
+  const env = buildEnvelope(ctxFor({ meta: nodeMeta() }));
+  assert.equal(env.ctx.writesOutputs, true);
+  assert.equal(envForShell(env, { PATH: '/usr/bin' }).WORCA_WRITES_OUTPUTS, '1');
+  const off = { ...env, ctx: { ...env.ctx, writesOutputs: false } };
+  assert.equal('WORCA_WRITES_OUTPUTS' in envForShell(off, { PATH: '/usr/bin', WORCA_WRITES_OUTPUTS: '1' }), false);
+});

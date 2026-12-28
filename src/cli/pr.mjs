@@ -118,7 +118,7 @@ export async function cmdPr(argv, { out, c, fail }) {
   if (r.alreadyPosted) {
     const review = r.review;
     if (values.json) {
-      out(JSON.stringify({ ok: true, posted: false, alreadyPosted: true, dryRun, pr: url, event: review.event, changesRequested: !!r.changesRequested,
+      out(JSON.stringify({ ok: true, posted: false, alreadyPosted: true, dryRun, pr: url, event: r.postedEvent ?? null, changesRequested: r.postedEvent === 'REQUEST_CHANGES',
         ...(review.score !== undefined ? { score: review.score } : {}), review: { event: review.event, body: review.body, comments: review.comments } }, null, 2));
     } else out(`A review of this head is already on ${url}; not posted again.`);
     return 0;

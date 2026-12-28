@@ -181,6 +181,19 @@ test('workflow: a broken Post publishes a neutral check', () => {
   assert.match(run(s), /name='PR review'/);
 });
 
+test('workflow: the fallback keeps an earlier failed check: it runs the script or reads the check-runs, and passes the login', () => {
+  const s = post.steps.find((x) => /^failure\(\)/.test(x.if ?? ''));
+  assert.equal(s.name, 'Publish a neutral check when posting broke');
+  assert.match(run(s), /post-check\.mjs/);
+  assert.match(run(s), /--neutral true .*--login "\$PR_REVIEW_LOGIN"/);
+  assert.match(run(s), /commits\/\$HEAD_SHA\/check-runs/);
+  assert.ok(s.env.PR_REVIEW_LOGIN);
+});
+
+test('workflow: the Post step mounts the job summary', () => {
+  assert.match(run(stepNamed(post, /^Post the check run/)), /GITHUB_STEP_SUMMARY:\/work\/summary\.md/);
+});
+
 const KEY = 'PR_REVIEW_APP_PRIVATE_KEY';
 const appCheck = () => post.steps.find((s) => s.id === 'app');
 const appToken = () => post.steps.find((s) => s.id === 'app-token');

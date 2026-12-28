@@ -397,6 +397,8 @@ jobs:
           docker run --rm \
             -v "$RUNNER_TEMP/result:/work/result:ro" \
             -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
+            -v "$GITHUB_STEP_SUMMARY:/work/summary.md" \
+            -e GITHUB_STEP_SUMMARY=/work/summary.md \
             -e GH_TOKEN -e HOME=/tmp/home -e WORCA_HOME=/tmp/home \
             -e PR_URL -e HEAD_SHA -e REPO -e FORK -e PR_REVIEW_COMMENT_ONLY -e PR_REVIEW_BUDGET -e PR_REVIEW_LOGIN -e GITHUB_RUN_ID \
             "$PR_REVIEW_IMAGE" sh -c '
@@ -411,6 +413,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           APP_CHECK: ${{ steps.app.outcome }}
           APP_TOKEN: ${{ steps.app-token.outcome }}
+          PR_REVIEW_LOGIN: ${{ steps.app.outputs.mode == 'app' && format('{0}[bot]', steps.app-token.outputs.app-slug) || steps.app.outputs.mode == 'actions' && 'github-actions[bot]' || '' }}
         run: |
           title='Review not available'
           summary='The review could not be posted. It does not block the merge.'
@@ -420,5 +423,22 @@ jobs:
           if [ "$APP_CHECK" = "failure" ] || [ "$APP_TOKEN" = "failure" ]; then
             title='Review not posted: the reviewer app could not sign in'
             summary='The review was not posted, because the reviewer app could not sign in. Check that the variable PR_REVIEW_APP_ID and the secret PR_REVIEW_APP_PRIVATE_KEY are both set, that the key is one of the app'"'"'s current keys, and that the app is installed on this repository with Pull requests and Checks write. Then re-run the failed Post review job within 7 days: it posts the finished review without a new review run.'
+          fi
+          script="$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review/ci/post-check.mjs"
+          if [ -f "$script" ]; then
+            exec node "$script" --neutral true --repo "$REPO" --head "$HEAD_SHA" --login "$PR_REVIEW_LOGIN" --title "$title" --summary "$summary"
+          fi
+          APP_SLUG="${PR_REVIEW_LOGIN%\[bot\]}"
+          export APP_SLUG
+          if ! earlier=$(gh api "repos/$REPO/commits/$HEAD_SHA/check-runs?check_name=PR%20review&filter=all&per_page=100" --jq ' if (.check_runs | type) != "array" or (.total_count | type) != "number" or .total_count > (.check_runs | length) then error("the earlier PR review checks could not be read as one page") else [.check_runs[] | select(.name == "PR review" and .status == "completed" and .conclusion != null and .conclusion != "neutral" and (.app.slug == "github-actions" or ($ENV.APP_SLUG != "" and (.app.slug // "" | ascii_downcase) == ($ENV.APP_SLUG | ascii_downcase))))] | sort_by(.completed_at) | last | .conclusion // "" end' 2>&1); then
+            echo "::error::PR review: the earlier PR review check could not be read, so no neutral check was published: $earlier"
+            echo "PR review: no neutral check was published, because the earlier check could not be read: $earlier" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if [ "$earlier" = "failure" ]; then
+            line="PR review: not published: $title. The earlier result stays: this commit already has a failed PR review check."
+            echo "$line"
+            echo "$line" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
           gh api "repos/$REPO/check-runs" -f name='PR review' -f head_sha="$HEAD_SHA" -f status=completed -f conclusion=neutral -f "output[title]=$title" -f "output[summary]=$summary"

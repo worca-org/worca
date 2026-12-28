@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { parseThreadTask } from '../reply/thread.mjs';
-import { requireConfined } from '../gate/scan-checkout.mjs';
+import { requireConfined, requireWritesOutputs } from '../gate/scan-checkout.mjs';
 
 const WINDOW = 40;
 
@@ -51,6 +51,7 @@ function skipped(outputs, reason) {
 
 export default async function ({ inputs, outputs, ctx }) {
   requireConfined(ctx, 'prReviewReplyGate');
+  requireWritesOutputs(ctx, 'prReviewReplyGate');
   const t = parseThreadTask(readTask(inputs));
   if (!t.ok) return skipped(outputs, t.reason);
 

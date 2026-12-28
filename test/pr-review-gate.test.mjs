@@ -334,7 +334,7 @@ function envelope(cwd, { task = 'Review this pull request. Run `git diff pr-base
       inputs: { task: { path: taskPath } },
       outputs: { evidence: { path: join(out, 'evidence.md') }, diff: { path: join(out, 'diff.md') }, scan: { path: join(out, 'scan.json') }, skipped: { path: join(out, 'skip.md') } },
       params: { base: '', criteriaDir: '.worca/pr-review', maxDiffBytes: 512000, ...params },
-      ctx: { cwd, confineReads: true },
+      ctx: { cwd, confineReads: true, writesOutputs: true },
       log: (...a) => logs.push(a),
     },
   };
@@ -1139,4 +1139,17 @@ test('boundDiff: a diff exactly at the limit is whole; one byte less is not', ()
   assert.deepEqual(boundDiff(d, n, ['a.js']), { text: d, left: [], cut: [] });
   const less = boundDiff(d, n - 1, ['a.js']);
   assert.ok(less.left.length + less.cut.length > 0);
+});
+
+test('gate: a run without the write guard is refused before anything is written; a bench check is not a run', async () => {
+  const dir = repoWith({ 'src/feature.mjs': 'x\n' });
+  for (const ctx of [{ cwd: dir, confineReads: true }, { cwd: dir, confineReads: true, writesOutputs: false }]) {
+    const { env, out } = envelope(dir);
+    await assert.rejects(() => gate({ ...env, ctx }), /prReviewGate: this Worca does not keep the review agents' writes.*a newer Worca/s);
+    assert.equal(existsSync(join(out, 'diff.md')), false);
+  }
+});
+
+test('notFullyCheckedOf: a check that failed without a comparison gives the evidence reason', () => {
+  assert.deepEqual(notFullyCheckedOf({ liveRequired: false, summary: { status: 'failed', counts: { notCompared: 1 } } }).reasons, ['evidence']);
 });

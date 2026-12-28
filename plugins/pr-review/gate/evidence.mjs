@@ -47,7 +47,7 @@ export const NOT_FULLY_CHECKED_REASONS = ['evidence', 'diff', 'result', 'held'];
 
 export function notFullyCheckedOf({ liveRequired, summary, diffCut, held }) {
   const reasons = [];
-  if ((liveRequired === true && !['passed', 'failed'].includes(summary?.status)) || summary?.counts?.notRun > 0) reasons.push('evidence');
+  if ((liveRequired === true && !['passed', 'failed'].includes(summary?.status)) || summary?.counts?.notRun > 0 || summary?.counts?.notCompared > 0) reasons.push('evidence');
   if (diffCut?.count > 0) reasons.push('diff');
   if (held === true) reasons.push('held');
   return { notFullyChecked: reasons.length > 0, reasons };

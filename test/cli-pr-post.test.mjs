@@ -178,6 +178,15 @@ test('an own review of this head and key: exit 0, alreadyPosted, no POST', async
   assert.match(other.stdout, /Review posted/);
 });
 
+test('already posted with --json: event is the posted review\'s state, not the new verdict\'s', async () => {
+  const body = `<!-- worca:automation -->\n<!-- worca:review head=${HEAD7} key=k1 -->\nx`;
+  const gh = fakeGh('ownstate', { reviews: JSON.stringify([{ user: { login: 'worca-bot' }, body, commit_id: HEAD7, state: 'CHANGES_REQUESTED' }]) });
+  const r = await run(['pr', 'post', '--pr', PR7, '--verdict', verdict('os.json', GOOD), '--key', 'k1', '--json'], { PATH: gh.path, GH_TOKEN: 'test-token' });
+  const o = JSON.parse(r.stdout);
+  assert.equal(o.event, 'REQUEST_CHANGES');
+  assert.equal(o.changesRequested, true);
+});
+
 test('an unreadable pull request exits 1 and says why', async () => {
   const gh = fakeGh('unread', { prStatus: '500 Server Error' });
   const r = await run(['pr', 'post', '--pr', PR7, '--verdict', verdict('un.json', GOOD)], { PATH: gh.path, GH_TOKEN: 'test-token' });

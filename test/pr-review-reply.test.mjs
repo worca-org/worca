@@ -101,7 +101,7 @@ function gateEnv(cwd, text) {
   const task = join(out, 'task.md');
   writeFileSync(task, text);
   const o = (n) => ({ path: join(out, n) });
-  return { out, env: { inputs: { task: { path: task } }, outputs: { thread: o('thread.md'), issue: o('issue.json'), skipped: o('skip.md') }, params: {}, ctx: { cwd, confineReads: true }, log() {} } };
+  return { out, env: { inputs: { task: { path: task } }, outputs: { thread: o('thread.md'), issue: o('issue.json'), skipped: o('skip.md') }, params: {}, ctx: { cwd, confineReads: true, writesOutputs: true }, log() {} } };
 }
 
 test('gate: a thread gives clean with thread and issue outputs; Location now shows the current code; a gone file says so', async () => {
@@ -240,4 +240,11 @@ test('thread: core\'s own header format keeps an untrusted commenter untrusted, 
   assert.equal(r.answers[0].trusted, false);
   const wf = JSON.parse(readFileSync(join(ROOT, 'plugins/pr-review/workflows/reply.json'), 'utf8'));
   assert.ok(wf.wires.some((w) => w.from.node === 'n_task' && w.to.node === 'n_rasm' && w.to.port === 'task'));
+});
+
+test('gate: the reply gate refuses a run without the write guard', async () => {
+  const cwd = tmpDir('prreply-cwd-');
+  const { env, out } = gateEnv(cwd, '# A task\n');
+  await assert.rejects(() => replyGate({ ...env, ctx: { cwd, confineReads: true } }), /prReviewReplyGate: this Worca does not keep.*a newer Worca/s);
+  assert.equal(existsSync(join(out, 'skip.md')), false);
 });

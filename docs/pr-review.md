@@ -61,7 +61,8 @@ reply workflow) checks that the run's guardrail set has the read scope on, and s
 pauses with a message that says to run reviews with the Confined set, no reviewer starts and nothing is posted. This
 holds for a rule, a manual run, the CLI and a copy of the workflow alike, as long as the copy keeps the gate as its
 first step. The script reads it from `ctx.confineReads` of its envelope ([guardrails.md](guardrails.md#the-read-scope)).
-The Library's test bench runs one script and starts no agent, so the check does not apply there.
+The gates also require the write guard: they stop the run when the host does not say (`ctx.writesOutputs`) that it keeps
+the review agents' writes to their own output files, and the message asks for a newer Worca. The Library's test bench runs one script and starts no agent, so neither check applies there.
 
 **Claude only, and only tools the scope holds.** A Confined run is refused before it starts when a step runs on
 another engine, or when an agent's `tools:` line names `Bash`, `Skill`, an MCP tool or another tool the hook cannot
@@ -383,7 +384,7 @@ The comment is rendered from `comment.md`. The template holds text and placehold
 | Placeholder | Value |
 |---|---|
 | `{{score}}` | The score, or `–` when no lens applies. |
-| `{{band}}` | The band's name, with "(not fully checked)" when the gate says so: the change needed a browser check and got none, a check did not run, the diff was cut, or the pull request was held. |
+| `{{band}}` | The band's name, with "(not fully checked)" when the gate says so: the change needed a browser check and got none, a check did not run, a failed check was not compared with the base, the diff was cut, or the pull request was held. |
 | `{{areas}}` | One line per lens that applies, marked `[ok]`, `[!]` or `[fix]`, with its counts. Required. |
 | `{{counts}}` | The counts over all lenses, for example "1 before we merge, 2 ideas", or "No points". |
 | `{{closing}}` | The band's closing line. |
@@ -527,10 +528,13 @@ The Review job records what the run cost, in an artifact named `pr-review-cost-N
 | Verdict posted, `request_changes` | failure | Changes requested |
 | Verdict posted, `request_changes`, `PR_REVIEW_COMMENT_ONLY` is `true` | success | Reviewed |
 | Verdict posted, otherwise | success | Reviewed |
+| A review of this head is already on the pull request | the posted review's: failure for changes requested, success for a comment, neutral "Reviewed earlier" when its state is unknown | Changes requested, Reviewed, Reviewed earlier |
 | Monthly budget reached | neutral | Monthly review budget reached |
 | Budget setting not a valid amount | neutral | PR_REVIEW_MONTHLY_BUDGET_USD is not a valid amount |
 | Budget list unreadable | neutral | Monthly review budget could not be checked |
 | The reviewer app is set up but cannot sign in (one setting missing, or no token) | neutral | Review not posted: the reviewer app could not sign in |
+
+A neutral check is not published on a commit whose newest non-neutral completed `PR review` check from the posting account (or `github-actions`) is a failure: the earlier result stays, and the job summary says so. When that earlier check cannot be read, no neutral check is published and the step fails. A stamped review with the same key and head from another bot account counts as posted.
 
 An outage never fails the check.
 
@@ -682,7 +686,7 @@ Exactly one of `page` and `script` is set. At most 40 entries.
 - **Limits.** At most 12 map checks run per pull request, in map order; the rest are `not-run` ("over the limit of 12 map
   checks per pull request"). Each run of one entry gets 180 s, within the job's `checksMs`; an entry that hits its own cap is
   `not-run` ("it ran out of its 180 s") and the job goes on. The map never blocks: only a plain `fail` makes the evidence
-  `failed`. A check that is "already on the base", "unstable" or not compared with the base is not evidence of a fault of this pull request; every other failed check stays a lead. The runner strips those labels from the start of a detail that a script or command wrote. Screenshots stay capped at 20, so later ones are dropped.
+  `failed`. A failed check that was not compared with the base is named apart in the evidence line ("Failed, not compared with the base") and marks the review "not fully checked" with the reason `evidence`. A check that is "already on the base", "unstable" or not compared with the base is not evidence of a fault of this pull request; every other failed check stays a lead. The runner strips those labels from the start of a detail that a script or command wrote. Screenshots stay capped at 20, so later ones are dropped.
 - **Coverage.** The gate lists the changed code files no entry covers in the scan as `notCovered` (`count`, and up to 200
   `paths`). A code file is a changed path that the areas do not put in `docs` or `tests` and that is not under `.github/`.
   When the project has a map and `count` is above 0, the comment adds one sentence after the evidence line: "No check

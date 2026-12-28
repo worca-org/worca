@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { isAbsolute, sep } from 'node:path';
-import { scanCheckout, linksOut, linkIssues, requireConfined, DIFF_ARGS } from '../gate/scan-checkout.mjs';
+import { scanCheckout, linksOut, linkIssues, requireConfined, requireWritesOutputs, DIFF_ARGS } from '../gate/scan-checkout.mjs';
 import { numberDiff } from '../gate/diff.mjs';
 import { readEvidence, notFullyCheckedOf } from '../gate/evidence.mjs';
 import { renderEvidenceMd } from '../ci/evidence/format.mjs';
@@ -140,6 +140,7 @@ const plain = (s) => JSON.stringify(Array.from(String(s).replace(/\p{Cc}/gu, '?'
 
 export default async function ({ inputs, outputs, params, ctx, log }) {
   requireConfined(ctx, 'prReviewGate');
+  requireWritesOutputs(ctx, 'prReviewGate');
   const top = runGit(ctx.cwd, ['rev-parse', '--show-toplevel']);
   if (top.status !== 0) {
     writeFileSync(outputs.diff.path, `# Pull request diff\n\n${NOT_A_CHECKOUT}\n`, 'utf8');
@@ -209,7 +210,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   });
   writeEvidence(outputs, evidence, ev);
   const checked = notFullyCheckedOf({ liveRequired: scan.liveCheck.required, summary: ev, diffCut: scan.diffCut, held: held > 0 });
-  const evidenceScan = { status: ev.status, line: ev.line, failed: ev.failed, counts: ev.counts };
+  const evidenceScan = { status: ev.status, line: ev.line, failed: ev.failed.concat(ev.notCompared), counts: ev.counts };
   writeFileSync(outputs.scan.path, `${JSON.stringify({ version: 1, base, head, criteria: { sources, warnings }, ...scan, evidence: evidenceScan, ...checked }, null, 2)}\n`, 'utf8');
 
   if (scan.skip) {

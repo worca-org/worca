@@ -62,6 +62,12 @@ export function checkFor({ fork, outcome, post, verdictField }) {
   if (post?.exit === 3 && post.json?.skipped === 'closed') return res('neutral', 'Closed: the pull request is closed or merged', `The pull request is closed or merged, so this review was not posted.${why}`);
   if (post?.exit !== 0) return res('neutral', 'Review not posted', `The review could not be posted.${why}`);
   const json = post.json;
+  if (json?.alreadyPosted === true) {
+    const stays = 'A review of this head is already on the pull request; the earlier review stays.';
+    if (json.event === 'REQUEST_CHANGES') return res('failure', 'Changes requested', `The review asks for changes. ${stays}`);
+    if (json.event === 'COMMENT') return res('success', 'Reviewed', `The pull request was reviewed. ${stays}`);
+    return res('neutral', 'Reviewed earlier', stays);
+  }
   if (json?.event === 'REQUEST_CHANGES' || verdictField === 'request_changes') return res('failure', 'Changes requested', `The review asks for changes. ${POSTED}`);
   return res('success', 'Reviewed', `The pull request was reviewed. ${POSTED}`);
 }

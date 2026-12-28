@@ -204,6 +204,8 @@ export function isUneditedComment(comment, { via = 'poll' } = {}) {
   return Number.isFinite(gap) ? gap <= EDIT_SLACK_MS : comment.updated_at === comment.created_at;
 }
 
+const POSTED_EVENTS = { CHANGES_REQUESTED: 'REQUEST_CHANGES', COMMENTED: 'COMMENT', DISMISSED: 'COMMENT' };
+
 const isHex = (s) => /^[0-9a-f]{7,40}$/i.test(String(s ?? ''));
 
 export async function reviewGuard({ host, repo, number, head = null, key = null, projectDir = null }) {
@@ -226,10 +228,12 @@ export async function reviewGuard({ host, repo, number, head = null, key = null,
     const body = String(item?.body ?? '');
     if (!body.includes(AUTOMATION_MARKER)) continue;
     const named = logins.has(String(item?.login ?? '').toLowerCase());
-    const trusted = isBotComment({ user: { login: item?.login, type: item?.userType } }) || TRUSTED_ASSOCIATIONS.includes(String(item?.association || '').toUpperCase());
-    if (!named && (sure || !trusted)) continue;
+    const bot = isBotComment({ user: { login: item?.login, type: item?.userType } });
+    const trusted = bot || TRUSTED_ASSOCIATIONS.includes(String(item?.association || '').toUpperCase());
     const stamp = readStamp(body);
-    if (stamp && current.startsWith(stamp.head.toLowerCase()) && (key == null || stamp.key === key)) return { go: false, alreadyPosted: true, head: current };
+    if (!stamp || !current.startsWith(stamp.head.toLowerCase()) || (key != null && stamp.key !== key)) continue;
+    if (!named && (sure || !trusted) && !(key != null && bot)) continue;
+    return { go: false, alreadyPosted: true, head: current, postedEvent: POSTED_EVENTS[item?.state] ?? null };
   }
   return { go: true, head: current };
 }
@@ -252,7 +256,7 @@ export async function postReview({ host, repo, number, commitId = null, projectD
   let review = buildReview(reviews, { files: files?.ok ? files.files : null, verdictFields });
   if (!post || !host) return { ok: true, posted: false, review, changesRequested: review.event === 'REQUEST_CHANGES' };
   const guard = await reviewGuard({ host, repo, number, head: pinned, key, projectDir });
-  const already = { ok: true, posted: false, alreadyPosted: true, review, changesRequested: review.event === 'REQUEST_CHANGES', head: guard.head };
+  const already = { ok: true, posted: false, alreadyPosted: true, review, changesRequested: review.event === 'REQUEST_CHANGES', head: guard.head, postedEvent: guard.postedEvent ?? null };
   if (guard.alreadyPosted && !isAzure(repo)) return already;
   if (guard.skip) return { ok: false, posted: false, skipped: guard.skip, merged: guard.merged, head: guard.head, review };
   if (!guard.go && !guard.alreadyPosted) return { ok: false, posted: false, unread: true, error: guard.error, review };

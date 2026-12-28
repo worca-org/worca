@@ -1,3 +1,5 @@
+import { isNotCompared } from './repeat.mjs'
+
 export const EVIDENCE_VERSION = 1
 export const EVIDENCE_MAX_BYTES = 262144
 export const MAX_CHECKS = 100
@@ -140,15 +142,19 @@ const REASON_LINES = {
 const codeSpan = (name) => `\`${String(name).replace(/[`\r\n]/g, ' ').slice(0, 80)}\``
 
 export function evidenceSummary(evidence, { required = false, available = false, criteriaDir = '' } = {}) {
-  const counts = { pass: 0, fail: 0, warn: 0, notRun: 0 }
+  const counts = { pass: 0, fail: 0, warn: 0, notRun: 0, notCompared: 0 }
   const failed = []
+  const notCompared = []
   const notRun = []
   const checks = evidence?.checks ?? []
   for (const c of checks) {
     if (c.status === 'pass') counts.pass++
     else if (c.status === 'fail') {
       counts.fail++
-      failed.push(c.name)
+      if (isNotCompared(c)) {
+        counts.notCompared++
+        notCompared.push(c.name)
+      } else failed.push(c.name)
     } else if (c.status === 'warn') counts.warn++
     else {
       counts.notRun++
@@ -169,7 +175,10 @@ export function evidenceSummary(evidence, { required = false, available = false,
     } else if (status === 'failed') {
       const shown = failed.slice(0, 3).map(codeSpan).join(', ')
       const more = failed.length > 3 ? `, and ${failed.length - 3} more` : ''
-      line = `Live check: ${counts.fail} of ${checks.length} checks failed in a headless browser: ${shown}${more}. ${ARTIFACT_TAIL}`
+      const names = (list) => `${list.slice(0, 3).map(codeSpan).join(', ')}${list.length > 3 ? `, and ${list.length - 3} more` : ''}`
+      const apart = notCompared.length ? ` Failed, not compared with the base: ${names(notCompared)}.` : ''
+      const head = `Live check: ${counts.fail} of ${checks.length} checks failed in a headless browser`
+      line = failed.length ? `${head}: ${shown}${more}.${apart} ${ARTIFACT_TAIL}` : `${head}.${apart} ${ARTIFACT_TAIL}`
     } else if (!required) {
       line = ''
     } else if (status === 'missing') {
@@ -189,7 +198,7 @@ export function evidenceSummary(evidence, { required = false, available = false,
     const more = notRun.length > 3 ? `, and ${notRun.length - 3} more` : ''
     line = `${line} Not run: ${shown}${more}.`
   }
-  return { status, line, failed, notRun, counts }
+  return { status, line, failed, notCompared, notRun, counts }
 }
 
 export function renderEvidenceMd(evidence, summary) {

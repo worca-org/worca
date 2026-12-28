@@ -148,3 +148,28 @@ test('Azure repo: a stamped review is completed, and added 0 means already poste
   assert.deepEqual(readStamp(sent[0].review.body), { head: HEAD, key: 'k1' });
   assert.match(sent[0].stamp, /worca:review/);
 });
+
+test('another bot account with the same head and key counts as posted; a person does not', async () => {
+  const bot = { ...own(HEAD, 'k1', 'other[bot]'), userType: 'Bot', state: 'CHANGES_REQUESTED' };
+  const a = fake({ items: [bot] });
+  const r = await post(a.host, { commitId: HEAD });
+  assert.equal(r.alreadyPosted, true);
+  assert.equal(r.postedEvent, 'REQUEST_CHANGES');
+  assert.equal(a.sent.length, 0);
+  const person = fake({ items: [{ ...own(HEAD, 'k1', 'someone'), userType: 'User', association: 'NONE' }] });
+  assert.equal((await post(person.host, { commitId: HEAD })).posted, true);
+});
+
+test('another bot account without a key is not trusted over the known logins', async () => {
+  const a = fake({ items: [{ ...own(HEAD, 'k1', 'other[bot]'), userType: 'Bot' }] });
+  a.host.ownLogins = async () => ({ logins: ['worca-bot'], complete: true });
+  const r = await postReview({ host: a.host, repo: 'o/r', number: 1, reviews, commitId: HEAD });
+  assert.equal(r.posted, true);
+});
+
+test('postedEvent comes from the matching review state', async () => {
+  for (const [state, event] of [['COMMENTED', 'COMMENT'], ['DISMISSED', 'COMMENT'], ['APPROVED', null], [undefined, null]]) {
+    const a = fake({ items: [{ ...own(), state }] });
+    assert.equal((await post(a.host, { commitId: HEAD })).postedEvent, event);
+  }
+});

@@ -170,3 +170,17 @@ test('format: the line names the checks that did not run; warn is not listed', (
   assert.doesNotMatch(evidenceSummary(mk(), opts).line, /Not run/)
   assert.equal(evidenceSummary(mk({ checks: [ck('a', 'pass'), ck('b', 'not-run')], screenshots: [] }), { required: false }).line.endsWith('Not run: `Name b`.'), true)
 })
+
+test('format: a failed check that was not compared is named apart and counted', () => {
+  const opts = { required: true, available: true, criteriaDir: 'c' }
+  const check = (name, detail) => ({ id: name.toLowerCase(), kind: 'functional', name, status: 'fail', detail })
+  const cmp = evidenceSummary(mk({ status: 'failed', checks: [check('Aa', 'x; not compared with the base: the base did not run it'), check('Bb', 'plain')] }), opts)
+  assert.equal(cmp.counts.notCompared, 1)
+  assert.equal(cmp.counts.fail, 2)
+  assert.deepEqual([cmp.failed, cmp.notCompared], [['Bb'], ['Aa']])
+  assert.match(cmp.line, /: `Bb`\. Failed, not compared with the base: `Aa`\. Screenshots/)
+  const all = evidenceSummary(mk({ status: 'failed', checks: [check('Aa', 'x; not compared with the base: y')] }), opts)
+  assert.match(all.line, /^Live check: 1 of 1 checks failed in a headless browser\. Failed, not compared with the base: `Aa`\. Screenshots/)
+  const plain = evidenceSummary(mk({ status: 'failed', checks: [{ ...check('Cc', 'slow'), kind: 'performance' }] }), opts)
+  assert.deepEqual([plain.failed, plain.counts.notCompared], [['Cc'], 0])
+})

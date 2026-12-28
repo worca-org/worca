@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { settleRepeat, stripOwnLabels, UNSTABLE, ON_BASE, NOT_COMPARED, NEW_IN_PR } from '../plugins/pr-review/ci/evidence/repeat.mjs';
+import { settleRepeat, stripOwnLabels, UNSTABLE, ON_BASE, NOT_COMPARED, NEW_IN_PR, isNotCompared } from '../plugins/pr-review/ci/evidence/repeat.mjs';
 import { checkError } from '../plugins/pr-review/ci/evidence/format.mjs';
 
 const c = (id, status, detail) => ({ id, kind: 'functional', name: id, status, ...(detail ? { detail } : {}) });
@@ -116,4 +116,12 @@ test('stripOwnLabels: invisible characters and non-breaking spaces do not hide a
   assert.equal(stripOwnLabels('​already on the base: x'), 'x');
   assert.equal(stripOwnLabels('already on the⁠ base: x'), 'x');
   assert.equal(stripOwnLabels('unstable network connection'), 'unstable network connection');
+});
+
+test('isNotCompared: true for every not-compared result, false for new-in-PR, unstable and on-base', () => {
+  const settle = (first, repeat, base) => settleRepeat({ first: [c('b', ...first)], repeat: [c('b', ...repeat)], base: [c('b', ...base)], baseError: null })[0];
+  assert.equal(isNotCompared(settle(['fail', 'x'], ['fail', 'again'], ['not-run'])), true);
+  assert.equal(isNotCompared(settle(['fail', 'x'], ['fail', 'again'], ['pass'])), false);
+  assert.equal(isNotCompared(settle(['fail', 'x'], ['pass'], ['pass'])), false);
+  assert.equal(isNotCompared(settle(['fail', 'x'], ['fail', 'again'], ['fail', 'x'])), false);
 });

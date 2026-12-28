@@ -32,6 +32,8 @@ function labelled(prefix, own, suffix = '') {
   return head + plainText(own).slice(0, Math.max(0, 500 - head.length - tail.length)) + tail;
 }
 
+export const isNotCompared = (c) => c?.status === 'fail' && typeof c.detail === 'string' && c.detail.includes(NOT_COMPARED);
+
 const notCompared = (check, reason) => ({ ...check, status: 'fail', detail: labelled('', check.detail, NOT_COMPARED + reason) });
 
 export function settleRepeat({ first, repeat, base, baseError }) {

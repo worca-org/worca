@@ -161,7 +161,8 @@ host carries its members' scope and has only the tools that start them.
 **What a script step sees.** A script's envelope has `ctx.confineReads: true`
 (`WORCA_CONFINE_READS=1` for a shell script) when the run's set has the switch
 on, and no such key otherwise. A script that prepares untrusted text for
-agents can refuse to go on without it, as the pull request review's gate does.
+agents can refuse to go on without it, as the pull request review's gate does. `ctx.writesOutputs: true`
+(`WORCA_WRITES_OUTPUTS=1`) says the host enforces `"writes": "outputs"`, and the review's gates refuse to run without it.
 
 Most built-in agents declare `Bash`, so the built-in workflows do not start
 under Confined. The set is for workflows whose agents only read and write

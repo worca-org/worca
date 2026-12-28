@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpDir } from './helpers/tmp.mjs';
 import gate from '../plugins/pr-review/scripts/pr-review-gate.mjs';
-import { scanCheckout, liveCheckOf } from '../plugins/pr-review/gate/scan-checkout.mjs';
+import { scanCheckout, liveCheckOf, requireWritesOutputs } from '../plugins/pr-review/gate/scan-checkout.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' }).trim();
 
@@ -42,7 +42,7 @@ test('scan-checkout: the runner and the gate agree', async () => {
       inputs: { task: { path: taskPath } },
       outputs: { diff: { path: paths.diff }, scan: { path: paths.scan }, skipped: { path: paths.skipped } },
       params: { base: 'pr-base', criteriaDir: '.worca/pr-review', maxDiffBytes: 512000 },
-      ctx: { cwd, confineReads: true },
+      ctx: { cwd, confineReads: true, writesOutputs: true },
       log: () => {},
     });
     const gateScan = JSON.parse(readFileSync(paths.scan, 'utf8'));
@@ -83,7 +83,7 @@ test('scan-checkout: the runner and the gate agree with a base map', async () =>
     inputs: { task: { path: taskPath } },
     outputs: { diff: { path: paths.diff }, scan: { path: paths.scan }, skipped: { path: paths.skipped } },
     params: { base: 'pr-base', criteriaDir: '.worca/pr-review', maxDiffBytes: 512000 },
-    ctx: { cwd, confineReads: true },
+    ctx: { cwd, confineReads: true, writesOutputs: true },
     log: () => {},
   });
   const gateScan = JSON.parse(readFileSync(paths.scan, 'utf8'));
@@ -161,4 +161,10 @@ test('scan-checkout: a real copy record (C) adds the copy, not its source a seco
   git(cwd, 'config', 'diff.renames', 'copies');
   const r = scanOf(cwd);
   assert.deepEqual([r.renames, r.paths, r.scan.files], [[], ['src/a.mjs', 'src/copy.mjs'], 2]);
+});
+
+test('requireWritesOutputs: bench and writesOutputs pass; anything else names a newer Worca', () => {
+  requireWritesOutputs({ bench: true }, 'g');
+  requireWritesOutputs({ writesOutputs: true }, 'g');
+  assert.throws(() => requireWritesOutputs({}, 'g'), /^Error: g: .*a newer Worca/s);
 });

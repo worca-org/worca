@@ -198,7 +198,7 @@ function postFixture({ outcome, verdict = true } = {}) {
   return dir;
 }
 
-async function runPost({ dir, worca = { status: 0, stdout: '{"event":"COMMENT"}' }, gh = { status: 0, stdout: '' }, fork = 'false', head = SHA, repo = 'o/r', commentOnly, budget, extra = [] }) {
+async function runPost({ dir, worca = { status: 0, stdout: '{"event":"COMMENT"}' }, gh = { status: 0, stdout: '' }, earlier = { status: 0, stdout: '{"total_count":0,"check_runs":[]}' }, fork = 'false', head = SHA, repo = 'o/r', commentOnly, budget, extra = [] }) {
   const { main } = await import(POST_SCRIPT);
   const calls = [];
   const spawn = (cmd, args) => {
@@ -206,6 +206,7 @@ async function runPost({ dir, worca = { status: 0, stdout: '{"event":"COMMENT"}'
     let posted;
     if (cmd === 'worca' && vi >= 0) { try { posted = readFileSync(args[vi + 1], 'utf8'); } catch { posted = undefined; } }
     calls.push({ cmd, args, posted });
+    if (cmd === 'gh' && /\/commits\//.test(args[1])) return { stderr: '', ...earlier };
     return cmd === 'worca' ? { stderr: '', ...worca } : { stderr: '', ...gh };
   };
   const lines = []; const errs = [];
@@ -216,7 +217,7 @@ async function runPost({ dir, worca = { status: 0, stdout: '{"event":"COMMENT"}'
   try {
     code = await main(['--result', dir, '--pr', 'https://github.com/o/r/pull/7', '--head', head, '--repo', repo, '--fork', fork, ...(commentOnly === undefined ? [] : ['--comment-only', commentOnly]), ...(budget === undefined ? [] : ['--budget', budget]), ...extra], { spawn });
   } finally { process.stdout.write = orig; process.stderr.write = origErr; }
-  const ghCall = calls.find((c) => c.cmd === 'gh');
+  const ghCall = calls.find((c) => c.cmd === 'gh' && !/\/commits\//.test(c.args[1]));
   const field = (k) => { const i = ghCall?.args.findIndex((a, j) => ghCall.args[j - 1] === '-f' && a.startsWith(`${k}=`)); return i >= 0 ? ghCall.args[i].slice(k.length + 1) : undefined; };
   return { code, calls, ghCall, conclusion: field('conclusion'), field, out: lines.join(''), err: errs.join('') };
 }
@@ -253,6 +254,15 @@ test('post-check: a post refused as superseded or closed publishes a neutral che
   assert.equal(sup.field('output[title]'), 'Superseded: the pull request has moved on');
   const closed = await runPost({ dir: postFixture({ outcome: VERDICT_OUTCOME }), worca: { status: 3, stdout: '{"skipped":"closed"}' } });
   assert.equal(closed.field('output[title]'), 'Closed: the pull request is closed or merged');
+});
+
+test('post-check: already posted: the check takes the posted review\'s state', async () => {
+  const dir = () => postFixture({ outcome: VERDICT_OUTCOME, verdict: '{"verdict":"request_changes","summary":"s","issues":[]}' });
+  const posted = await runPost({ dir: dir(), worca: { status: 0, stdout: '{"alreadyPosted":true,"event":"COMMENT"}' } });
+  assert.equal(posted.conclusion, 'success');
+  assert.match(posted.field('output[summary]'), /earlier review stays/);
+  const changes = await runPost({ dir: dir(), worca: { status: 0, stdout: '{"alreadyPosted":true,"event":"REQUEST_CHANGES"}' } });
+  assert.equal(changes.conclusion, 'failure');
 });
 
 test('post-check: a request-changes verdict publishes a failure check', async () => {
@@ -435,7 +445,7 @@ const whenApp = (vars, secrets) => runPostStep(postStepById('app'), { vars, secr
 const postToken = (mode, token) => exprValue(postStep().env.GH_TOKEN.replace(/^\$\{\{\s*|\s*\}\}$/g, ''), {
   vars: {}, secrets: {}, steps: { app: { outputs: { mode } }, 'app-token': { outputs: { token } } },
 });
-const fallback = (appCheck, appToken) => runPostStep(failureStep(), { steps: { app: { outcome: appCheck }, 'app-token': { outcome: appToken } } });
+const fallback = (appCheck, appToken) => runPostStep(failureStep(), { steps: { app: { outcome: appCheck, outputs: {} }, 'app-token': { outcome: appToken, outputs: {} } } });
 const APP_TITLE = 'Review not posted: the reviewer app could not sign in';
 const noValues = (...rs) => rs.forEach((r) => {
   for (const sentinel of [APP_ID, APP_KEY]) assert.ok(!(r.stdout + r.stderr).includes(sentinel));
@@ -472,7 +482,7 @@ for (const [name, vars, secrets, missing] of [
     assert.match(r.stdout, new RegExp(`::error::.*${missing}`));
     const f = fallback('failure', 'skipped');
     assert.equal(f.status, 0);
-    assert.equal(f.ghCalls.length, 1);
+    assert.equal(f.ghCalls.length, 2);
     assert.ok(f.ghArgs.includes('name=PR review') && f.ghArgs.includes('conclusion=neutral'));
     assert.ok(f.ghArgs.includes(`output[title]=${APP_TITLE}`));
     assert.match(f.ghArgs.find((a) => a.startsWith('output[summary]=')), /re-run.*without a new review run/);
@@ -485,7 +495,7 @@ test('app token cannot be made: no post as github-actions, one neutral check, an
   assert.equal(postToken('app', undefined), '');
   const f = fallback('success', 'failure');
   assert.match(f.stdout, /::error::.*token could not be made/);
-  assert.equal(f.ghCalls.length, 1);
+  assert.equal(f.ghCalls.length, 2);
   assert.ok(f.ghArgs.includes(`output[title]=${APP_TITLE}`));
   noValues(f);
 });
@@ -494,7 +504,7 @@ test('any other Post failure keeps today\'s neutral check', () => {
   for (const appCheck of ['success', 'skipped']) {
     for (const appToken of ['success', 'skipped']) {
       const f = fallback(appCheck, appToken);
-      assert.equal(f.ghCalls.length, 1);
+      assert.equal(f.ghCalls.length, 2);
       assert.ok(f.ghArgs.includes('output[title]=Review not available'));
       assert.ok(f.ghArgs.includes('output[summary]=The review could not be posted. It does not block the merge.'));
       assert.ok(!f.stdout.includes('::error::'));
@@ -507,7 +517,7 @@ const REACHED = JSON.stringify({ version: 1, kind: 'reached', spentUsd: 52.1, li
 test('post-check: a held budget publishes one neutral "Monthly review budget reached" check and posts nothing', async () => {
   const r = await runPost({ dir: postFixture({ outcome: VERDICT_OUTCOME }), budget: REACHED });
   assert.equal(r.code, 0);
-  assert.deepEqual(r.calls.map((c) => c.cmd), ['gh']);
+  assert.deepEqual(r.calls.map((c) => c.cmd), ['gh', 'gh']);
   assert.equal(r.conclusion, 'neutral');
   assert.equal(r.field('output[title]'), 'Monthly review budget reached');
   assert.match(r.field('output[summary]'), /\$52\.10 of the \$50\.00 monthly budget/);

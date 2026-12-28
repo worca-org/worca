@@ -1,6 +1,7 @@
 // Usage: --result <dir> --pr <url> --head <sha> --repo <owner/name> --fork <true|false> [--comment-only true] [--budget <json>] [--key <text>] [--login <name>].
-// Exit: 0 once the check is published, 1 when the check-run call fails, 2 on a bad argument, 3 when the check is published and the job is worth a re-run.
-import { readFileSync, statSync, mkdtempSync, writeFileSync } from 'node:fs';
+// Usage: --neutral true --head <sha> --repo <owner/name> --title <text> --summary <text> [--login <name>].
+// Exit: 0 once the check is published or an earlier failed check is kept, 1 when the check-run call fails or the earlier check cannot be read, 2 on a bad argument, 3 when the check is published and the job is worth a re-run.
+import { readFileSync, statSync, mkdtempSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -48,7 +49,42 @@ function commentCopyOf(dir) {
   } catch { return null; }
 }
 
+export function posterSlugs(login) {
+  const own = String(login ?? '').toLowerCase().replace(/\[bot\]$/i, '');
+  return [...new Set([...(own ? [own] : []), 'github-actions'])];
+}
+
+export function earlierDecision(stdout, slugs) {
+  let data;
+  try { data = JSON.parse(String(stdout ?? '')); } catch { return { ok: false, error: 'the earlier PR review checks are not valid JSON' }; }
+  const runs = data?.check_runs;
+  if (!Array.isArray(runs)) return { ok: false, error: 'the earlier PR review checks are not a list' };
+  if (!(data.total_count <= runs.length)) return { ok: false, error: 'the earlier PR review checks are more than one page' };
+  const kept = runs.filter((c) => c?.name === 'PR review' && c.status === 'completed' && c.conclusion && c.conclusion !== 'neutral'
+    && slugs.includes(String(c.app?.slug ?? '').toLowerCase()));
+  kept.sort((a, b) => String(b.completed_at ?? '').localeCompare(String(a.completed_at ?? '')));
+  return { ok: true, conclusion: kept[0]?.conclusion ?? null };
+}
+
+function appendSummary(text) {
+  const file = process.env.GITHUB_STEP_SUMMARY;
+  if (!file) return;
+  try { appendFileSync(file, `${text}\n`); } catch {}
+}
+
 export async function main(argv, { spawn = spawnSync } = {}) {
+  const login = arg(argv, '--login');
+  if (arg(argv, '--neutral') === 'true') {
+    const nHead = arg(argv, '--head');
+    const nRepo = arg(argv, '--repo');
+    const title = arg(argv, '--title');
+    const summary = arg(argv, '--summary');
+    if (!/^[0-9a-f]{40}$/i.test(nHead ?? '') || !/^[\w.-]+\/[\w.-]+$/.test(nRepo ?? '') || !title || !summary) {
+      process.stderr.write('post-check: --neutral needs a 40-hex --head, an owner/name --repo, --title and --summary\n');
+      return 2;
+    }
+    return publish(spawn, nRepo, nHead, { conclusion: 'neutral', title, summary }, { login });
+  }
   const result = arg(argv, '--result');
   const pr = arg(argv, '--pr');
   const head = arg(argv, '--head');
@@ -69,13 +105,12 @@ export async function main(argv, { spawn = spawnSync } = {}) {
   let outcome = null;
   let post;
   let verdictField;
-  if (held && !fork) return publish(spawn, repo, head, { conclusion: 'neutral', ...budgetCheck(held) });
+  if (held && !fork) return publish(spawn, repo, head, { conclusion: 'neutral', ...budgetCheck(held) }, { login });
   if (!fork) {
     outcome = readOutcome(result);
     if (outcome?.outcome === 'verdict') {
       const posted = (commentOnly && commentCopyOf(result)) || join(result, 'verdict.json');
       const key = arg(argv, '--key');
-      const login = arg(argv, '--login');
       const r = spawn('worca', ['pr', 'post', '--pr', pr, '--verdict', posted, '--head', head, '--json',
         ...(key ? ['--key', key] : []), ...(login ? ['--as', login] : [])], { encoding: 'utf8' });
       let json = {};
@@ -91,11 +126,27 @@ export async function main(argv, { spawn = spawnSync } = {}) {
   }
 
   const check = checkFor({ fork, outcome, post, verdictField });
-  const code = publish(spawn, repo, head, check);
+  const code = publish(spawn, repo, head, check, { login });
   return code === 0 && check.retry ? 3 : code;
 }
 
-function publish(spawn, repo, head, check) {
+function publish(spawn, repo, head, check, { login } = {}) {
+  if (check.conclusion === 'neutral') {
+    const read = spawn('gh', ['api', `repos/${repo}/commits/${head}/check-runs?check_name=PR%20review&filter=all&per_page=100`], { encoding: 'utf8' });
+    const earlier = read.status === 0 ? earlierDecision(read.stdout, posterSlugs(login)) : { ok: false, error: `the check-runs read failed (exit ${read.status ?? 'none'})` };
+    if (!earlier.ok) {
+      const reason = cleanReason(earlier.error);
+      process.stderr.write(`post-check: the earlier PR review check could not be read, so no neutral check was published: ${reason}\n`);
+      appendSummary(`PR review: no neutral check was published, because the earlier check could not be read: ${reason}`);
+      return 1;
+    }
+    if (earlier.conclusion === 'failure') {
+      const line = `PR review: not published: ${cleanReason(check.title)}. The earlier result stays: this commit already has a failed PR review check.`;
+      process.stdout.write(`${line}\n`);
+      appendSummary(line);
+      return 0;
+    }
+  }
   const gh = spawn('gh', [
     'api', `repos/${repo}/check-runs`, '-X', 'POST',
     '-f', 'name=PR review',
