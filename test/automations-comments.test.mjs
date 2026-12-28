@@ -783,8 +783,8 @@ async function runReplyRound(h) {
   return rows('thread:')[0];
 }
 
-async function startReplyRound(h) {
-  const r = replyRule(); reviewedRow(r); worcaThread(h);
+async function startReplyRound(h, over = {}) {
+  const r = replyRule(over); reviewedRow(r); worcaThread(h);
   await h.engine.handleReviewComment({ repo: REPO, comment: inline(901, T0 + 5 * MIN) });
   h.clock.t = T0 + 9 * MIN;
   await h.engine.tick({ force: true });
@@ -792,9 +792,10 @@ async function startReplyRound(h) {
 }
 test('a reply run starts without the checkout\'s settings', async () => {
   const h = replyHarness();
-  await startReplyRound(h);
+  await startReplyRound(h, { guardrailsId: 'confined' });
   const { body } = h.calls.start.at(-1);
   assert.equal(body.workflowId, 'wfp_pr-review_reply');
+  assert.equal(body.guardrailsId, 'confined');
   assert.equal(body.noCheckoutSettings, true);
 });
 

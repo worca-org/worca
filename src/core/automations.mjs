@@ -4,9 +4,10 @@ import { hasSqliteTable } from './sqlite.mjs';
 import { parseEnvFlags } from '../shared/flags/resolve.mjs';
 import { LIVE_SET } from '../shared/run-status.mjs';
 import { fmtUsd } from '../shared/format.mjs';
+import { DEFAULT_WORKFLOW_ID } from '../shared/workflow-capabilities.mjs';
 import { WATCH_MARKER } from './pr-watch.mjs';
 import { reviewCommentOf } from './automation-github.mjs';
-import { commentBlocks, createReviewFollowUps, reviewRuleGuardrails, reviewRuleNamesWorkflow } from './automation-reviews.mjs';
+import { commentBlocks, createReviewFollowUps, REVIEW_GUARDRAILS, reviewRuleGuardrails, reviewRuleNamesWorkflow } from './automation-reviews.mjs';
 import { outerBraces } from './protocol.mjs';
 import { parseJsonOr } from './json-file.mjs';
 import { proseHead, redactAskText } from './ask/redact.mjs';
@@ -181,6 +182,14 @@ export function limitsError(raw) {
   return null;
 }
 
+export function reviewRuleWorkflowId(action, workflowId) {
+  return action === 'review' && typeof workflowId === 'string' && workflowId.trim() === DEFAULT_WORKFLOW_ID ? null : workflowId;
+}
+export function replyWorkflowError(options) {
+  const id = options?.replyWorkflowId;
+  return typeof id === 'string' && id.trim() === DEFAULT_WORKFLOW_ID
+    ? 'options.replyWorkflowId needs a reply workflow: Default (wf_default) is the coding workflow, not a reply workflow' : null;
+}
 export function validateRule(body = {}, { scope = 'project' } = {}) {
   const b = body && typeof body === 'object' ? body : {};
   if (!AUTOMATION_EVENTS.includes(b.event)) return { ok: false, error: `event must be one of ${AUTOMATION_EVENTS.join(', ')}` };
@@ -189,7 +198,8 @@ export function validateRule(body = {}, { scope = 'project' } = {}) {
   if (!ACTIONS_FOR_EVENT[b.event].includes(b.action)) {
     return { ok: false, error: `action for ${b.event} must be one of ${ACTIONS_FOR_EVENT[b.event].join(', ')}` };
   }
-  const workflowId = typeof b.workflowId === 'string' && b.workflowId.trim() ? b.workflowId.trim() : null;
+  const named = typeof b.workflowId === 'string' && b.workflowId.trim() ? b.workflowId.trim() : null;
+  const workflowId = reviewRuleWorkflowId(b.action, named);
   if (b.action === 'run' && !workflowId) return { ok: false, error: 'workflowId is required for action "run"' };
   if (workflowId && !/^[A-Za-z0-9_-]{1,120}$/.test(workflowId)) return { ok: false, error: 'workflowId is not valid' };
   if (b.guardrailsId != null && (typeof b.guardrailsId !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(b.guardrailsId))) {
@@ -197,6 +207,8 @@ export function validateRule(body = {}, { scope = 'project' } = {}) {
   }
   const oe = optionsError(b.options, { event: b.event, action: b.action });
   if (oe) return { ok: false, error: oe };
+  const re = replyWorkflowError(b.options);
+  if (re) return { ok: false, error: re };
   const options = normalizeOptions(b.options);
   return { ok: true, rule: {
     event: b.event, action: b.action, workflowId, filter: normalizeFilter(b.filter), limits: normalizeLimits(b.limits, limitsFor(scope)),
@@ -1096,13 +1108,14 @@ export function createAutomationEngine(deps = {}) {
     }
     const pictures = pics ? picturesText(pics.files || [], pics.skipped || []) : '';
     if (!wsRun && !rule.projectDir) return fail(event, rule, 'start-refused', 'the repository is no longer a member of the workspace');
+    const readyMadeReview = action === 'review' && !reply && !rule.workflowId;
     const body = {
       ...(wsRun ? { workspaceId: rule.workspaceId } : { projectDir: rule.projectDir }),
       workflowId,
       title: proseHead(`${titles[action]}${action !== 'run' && ev.title ? `: ${ev.title}` : ''}`, 200),
       source: { type: forge, kind: ev.kind, repo: ev.repo, number: ev.number, url: ev.url, title: ev.title,
         prompt: buildTask(ev, r, { plan, triage: triage?.kind || null, workspace: wsRun ? rule.workspace : null, conversation, pictures, thread }) },
-      guardrailsId: rule.guardrailsId || DEFAULT_GUARDRAILS,
+      guardrailsId: readyMadeReview && rule.guardrailsId === REVIEW_GUARDRAILS ? DEFAULT_GUARDRAILS : rule.guardrailsId || DEFAULT_GUARDRAILS,
       humanInLoop: false,
       ...(sourceBranch ? { sourceBranch, syncBeforeStart: false } : {}),
       ...(reviewRuleNamesWorkflow(rule) && (reply || (action === 'review' && Boolean(rule.workflowId))) ? { noCheckoutSettings: true } : {}),

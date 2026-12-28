@@ -141,3 +141,12 @@ test('docs: CI start, comments-only and the plugin repository are documented', (
   const ends = page.slice(page.indexOf('### How the run ends'), page.indexOf('### Making the check required'));
   assert.ok(ends.split('\n').some((l) => l.startsWith('|') && l.includes('PR_REVIEW_COMMENT_ONLY')));
 });
+
+test("docs: the review rule's Default and its set on the ready-made review", () => {
+  const page = read('docs/pr-review.md');
+  assert.ok(page.includes('replyWorkflowId: "wf_default"'));
+  assert.ok(page.includes('Strict set'));
+  const automations = read('docs/git-automations.md');
+  assert.ok(automations.includes('`wf_default`'));
+  assert.ok(automations.includes('Strict'));
+});

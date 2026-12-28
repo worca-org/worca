@@ -8,6 +8,8 @@ A "review" rule in [Git event automations](git-automations.md) can name a workfl
 
 - The workflow must leave an `impl-review` verdict, the same one the ready-made "PR → review" writes.
 - A rule that names only a reply workflow runs the ready-made review as a comment; its reply runs load none of the checkout's settings.
+- The ready-made review runs with the Strict set when the rule's set is Confined, because its agent uses Bash, which Confined refuses; runs of a named workflow and reply runs keep the rule's set.
+- `workflowId: "wf_default"` on a review rule is saved as none (the ready-made review), and `replyWorkflowId: "wf_default"` is refused: a reply needs a reply workflow.
 - An unknown workflow id is refused when the rule is saved. If it goes unknown later, the event fails at start with "start-refused".
 
 The proof of this behaviour is in [pr-review-proof.md](pr-review-proof.md).

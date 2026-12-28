@@ -1,5 +1,5 @@
 import { listAutomationTemplates } from '../../../src/core/automation-templates.mjs';
-import { AUTO_HANDLE, DEFAULT_GUARDRAILS, DEFAULT_LIMITS as AUTOMATION_DEFAULT_LIMITS, DEFAULT_WORKSPACE_LIMITS as AUTOMATION_WORKSPACE_LIMITS, autoHandleState, createRule as createAutomationRule, deleteRule as deleteAutomationRule, forgeOfRepo, getRule as getAutomationRule, limitsError as automationLimitsError, listEvents as listAutomationEvents, listRules as listAutomationRules, memberForEvent, normalizeFilter as normalizeAutomationFilter, normalizeLimits as normalizeAutomationLimits, setAutoHandle, updateRule as updateAutomationRule, validateRule as validateAutomationRule, workspaceOwnerKey, optionsError as automationOptionsError } from '../../../src/core/automations.mjs';
+import { AUTO_HANDLE, DEFAULT_GUARDRAILS, DEFAULT_LIMITS as AUTOMATION_DEFAULT_LIMITS, DEFAULT_WORKSPACE_LIMITS as AUTOMATION_WORKSPACE_LIMITS, autoHandleState, createRule as createAutomationRule, deleteRule as deleteAutomationRule, forgeOfRepo, getRule as getAutomationRule, limitsError as automationLimitsError, listEvents as listAutomationEvents, listRules as listAutomationRules, memberForEvent, normalizeFilter as normalizeAutomationFilter, normalizeLimits as normalizeAutomationLimits, setAutoHandle, updateRule as updateAutomationRule, validateRule as validateAutomationRule, workspaceOwnerKey, optionsError as automationOptionsError, replyWorkflowError, reviewRuleWorkflowId } from '../../../src/core/automations.mjs';
 import { reviewRuleGuardrails } from '../../../src/core/automation-reviews.mjs';
 import { readGuardrailSet } from '../../../src/core/guardrail-store.mjs';
 import { actorOf } from '../../../src/core/identity.mjs';
@@ -92,13 +92,15 @@ app.patch('/api/automations/rules/:id', async (req, res) => {
   if (b.options !== undefined) {
     const oe = automationOptionsError(b.options && typeof b.options === 'object' ? { ...cur.options, ...b.options } : b.options, { event: cur.event, action: cur.action });
     if (oe) return badRequest(res, oe);
+    const re = replyWorkflowError(b.options);
+    if (re) return badRequest(res, re);
     if (b.options?.replyWorkflowId) { try { await assertRunnableWorkflow(b.options.replyWorkflowId); } catch (err) { return badRequest(res, err.message); } }
     patch.options = b.options || {};
   }
   if (b.workflowId !== undefined) {
     const reviewNames = cur.action === 'review';
     if (cur.action !== 'run' && cur.action !== 'triage' && !reviewNames) return badRequest(res, 'only a "run", "triage" or "review" rule names its workflow');
-    if (reviewNames && !b.workflowId) patch.workflowId = null;
+    if (reviewNames && !reviewRuleWorkflowId(cur.action, b.workflowId)) patch.workflowId = null;
     else {
       try { await assertRunnableWorkflow(b.workflowId); } catch (err) { return badRequest(res, err.message); }
       patch.workflowId = b.workflowId;

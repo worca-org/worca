@@ -9,13 +9,16 @@ import {
   issueEvent, prEvent, subjectFor, buildTask, isApproval, planComment, createRule, updateRule, listRules,
   claimEvent, getEvent, listEvents, recordDelivery, hasTriggerLabel, labelGoAhead, setAutoHandle, autoHandleState, pollTargets, createAutomationEngine, createAutomationRunner,
   setCursor, trustOf, hasUntrustedLabel, skipWords, automationsWasOn, graduateAutomations, getRule, commentActivity,
-  AUTOMATION_MARKER, MISSED_GRACE_MS, getCursor, DEFAULT_GUARDRAILS, MAX_QUEUED_PER_RULE,
+  reviewRuleWorkflowId, replyWorkflowError, AUTOMATION_MARKER, MISSED_GRACE_MS, getCursor, DEFAULT_GUARDRAILS, MAX_QUEUED_PER_RULE,
 } from '../src/core/automations.mjs';
 import {
   buildReview, foldReview, asComment, postReview, reviewRuleGuardrails, reviewRuleNamesWorkflow, REVIEW_GUARDRAILS, automationNotificationKind,
 } from '../src/core/automation-reviews.mjs';
 import { WATCH_MARKER } from '../src/core/pr-watch.mjs';
 import { withoutCheckoutSettings } from '../src/core/checkout-free.mjs';
+import { createOrchestrator } from '../src/core/orchestrator.mjs';
+import { ensureAutomationTemplate, TEMPLATE_FOR_ACTION } from '../src/core/automation-templates.mjs';
+import { gitDir } from './helpers/git-dir.mjs';
 
 useTempHome(after, 'automations-');
 
@@ -729,10 +732,11 @@ test('engine: a host that refuses the request for changes still gets the review,
 
 test('a review rule that names its workflow starts it without the checkout\'s settings', async () => {
   const h = harness();
-  rule({ event: 'pr.opened', action: 'review', workflowId: 'wf_my_review' });
+  rule({ event: 'pr.opened', action: 'review', workflowId: 'wf_my_review', guardrailsId: 'confined' });
   h.gh.prs.set(4, pull(4));
   await h.engine.handleEvent(prEvent(REPO, { ...pull(4), head: undefined }));
   assert.equal(h.calls.start[0].body.workflowId, 'wf_my_review');
+  assert.equal(h.calls.start[0].body.guardrailsId, 'confined');
   assert.equal(h.calls.start[0].body.sourceBranch, 'origin/worca-pr-4');
   assert.equal(h.calls.start[0].body.noCheckoutSettings, true);
   h.finish(1);
@@ -743,15 +747,90 @@ test('a review rule that names its workflow starts it without the checkout\'s se
 
 test('a review rule that names only a reply workflow runs the ready-made review with the checkout\'s settings', async () => {
   const h = harness({ reviews: changesReviews });
-  rule({ event: 'pr.opened', action: 'review', workflowId: null, options: { comments: true, replyWorkflowId: 'wf_reply' } });
+  const stored = rule({ event: 'pr.opened', action: 'review', workflowId: null, guardrailsId: 'confined', options: { comments: true, replyWorkflowId: 'wf_reply' } });
   h.gh.prs.set(4, pull(4));
   await h.engine.handleEvent(prEvent(REPO, { ...pull(4), head: undefined }));
   assert.equal(h.calls.start[0].body.workflowId, 'wf_tpl_review');
+  assert.equal(h.calls.start[0].body.guardrailsId, 'secure');
+  assert.equal(getRule(stored.id).guardrailsId, 'confined');
   assert.equal('noCheckoutSettings' in h.calls.start[0].body, false);
   h.finish(1);
   await h.engine.tick();
   assert.equal(h.gh.reviews[0].review.event, 'COMMENT');
   assert.equal('score' in h.gh.reviews[0].review, false);
+});
+
+test('a review rule changed from a named workflow to none runs the ready-made review with Strict, not Confined', async () => {
+  const h = harness();
+  const r = rule({ event: 'pr.opened', action: 'review', workflowId: 'wf_my_review', guardrailsId: 'confined' });
+  updateRule(r.id, { workflowId: null });
+  h.gh.prs.set(4, pull(4));
+  await h.engine.handleEvent(prEvent(REPO, { ...pull(4), head: undefined }));
+  assert.equal(h.calls.start[0].body.workflowId, 'wf_tpl_review');
+  assert.equal(h.calls.start[0].body.guardrailsId, 'secure');
+});
+
+test('a review rule with a custom set keeps it on the ready-made review', async () => {
+  const h = harness();
+  rule({ event: 'pr.opened', action: 'review', workflowId: null, guardrailsId: 'normal' });
+  h.gh.prs.set(4, pull(4));
+  await h.engine.handleEvent(prEvent(REPO, { ...pull(4), head: undefined }));
+  assert.equal(h.calls.start[0].body.guardrailsId, 'normal');
+});
+
+const GATE_REFUSAL = /keeps file reads inside the run's folders/;
+const gateRun = async (body, projectDir) => ({
+  res: await createOrchestrator({ projectDir, workflowId: body.workflowId, guardrailsId: body.guardrailsId, prompt: body.source.prompt, claude: { mock: true }, auto: true }).run(),
+});
+const startCheckHarness = async (makeRule) => {
+  const h = harness();
+  const dir = gitDir('automations-gate');
+  const seen = [];
+  const orig = h.deps.startRun;
+  h.deps.ensureTemplate = (action) => ensureAutomationTemplate(TEMPLATE_FOR_ACTION[action]);
+  h.deps.startRun = async (body, opts) => { seen.push({ body, ...(await gateRun(body, dir)) }); return orig(body, opts); };
+  makeRule(dir);
+  h.gh.prs.set(4, pull(4));
+  await h.engine.handleEvent(prEvent(REPO, { ...pull(4), head: undefined }));
+  return { seen: seen[0], dir };
+};
+
+test('start check: a reply-only rule with Confined starts its ready-made review past the gate', { timeout: 120000 }, async () => {
+  const { seen, dir } = await startCheckHarness((projectDir) => rule({ projectDir, event: 'pr.opened', action: 'review', workflowId: null, guardrailsId: 'confined', options: { comments: true, replyWorkflowId: 'wf_reply' } }));
+  assert.equal(seen.body.guardrailsId, 'secure');
+  assert.doesNotMatch(String(seen.res.error), GATE_REFUSAL);
+  const refused = await gateRun({ ...seen.body, guardrailsId: 'confined' }, dir);
+  assert.match(refused.res.error, GATE_REFUSAL);
+  assert.match(refused.res.error, /"reviewer"/);
+  assert.match(refused.res.error, /Bash/);
+});
+
+test('start check: a review rule changed from named to none runs again', { timeout: 120000 }, async () => {
+  const { seen } = await startCheckHarness((projectDir) => {
+    const r = rule({ projectDir, event: 'pr.opened', action: 'review', workflowId: 'wf_my_review', guardrailsId: 'confined' });
+    updateRule(r.id, { workflowId: null });
+  });
+  assert.equal(seen.body.guardrailsId, 'secure');
+  assert.doesNotMatch(String(seen.res.error), GATE_REFUSAL);
+});
+
+test('validateRule: Default on a review rule is none; Default as a reply workflow is refused', () => {
+  const base = { event: 'pr.opened', action: 'review' };
+  const named = validateRule({ ...base, workflowId: 'wf_default' });
+  assert.equal(named.rule.workflowId, null);
+  assert.equal(named.rule.guardrailsId, 'secure');
+  const withReply = validateRule({ ...base, workflowId: 'wf_default', options: { comments: true, replyWorkflowId: 'wfp_pr-review_reply' } });
+  assert.equal(withReply.rule.workflowId, null);
+  assert.equal(withReply.rule.guardrailsId, 'confined');
+  const refused = validateRule({ ...base, options: { comments: true, replyWorkflowId: 'wf_default' } });
+  assert.deepEqual(refused, { ok: false, error: 'options.replyWorkflowId needs a reply workflow: Default (wf_default) is the coding workflow, not a reply workflow' });
+  assert.equal(validateRule({ event: 'issue.opened', action: 'run', workflowId: 'wf_default' }).rule.workflowId, 'wf_default');
+  assert.equal(reviewRuleWorkflowId('review', ' wf_default '), null);
+  assert.equal(reviewRuleWorkflowId('run', 'wf_default'), 'wf_default');
+  assert.equal(reviewRuleWorkflowId('review', 'wf_mine'), 'wf_mine');
+  assert.match(replyWorkflowError({ replyWorkflowId: ' wf_default ' }), /needs a reply workflow/);
+  assert.equal(replyWorkflowError({ replyWorkflowId: 'wf_mine' }), null);
+  assert.equal(replyWorkflowError(undefined), null);
 });
 
 test('engine: a run or triage rule never asks for the mode', async () => {

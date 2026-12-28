@@ -5666,7 +5666,7 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
         { id: 'excludeLabels', label: 'Skip issues with these labels', placeholder: 'status: in progress, wontfix', hint: 'Comma separated. Any one of them stops the rule.' },
         { id: 'comments', label: 'Run again on new comments (issues: run a workflow; PRs: review again and answer review threads)', value: 'no', options: [{ value: 'no', text: 'No' }, { value: 'yes', text: 'Yes, a trusted author\'s new comment starts another round' }] },
         { id: 'replyWorkflowId', label: 'Answer review threads with (PR review rules that run again on comments)', value: 'none',
-          options: [{ value: 'none', text: 'None' }, { value: DEFAULT_WORKFLOW_ID, text: DEFAULT_WORKFLOW_NAME }, ...workflows.filter((w) => w.id !== DEFAULT_WORKFLOW_ID).map((w) => ({ value: w.id, text: w.name }))] },
+          options: [{ value: 'none', text: 'None' }, ...workflows.filter((w) => w.id !== DEFAULT_WORKFLOW_ID).map((w) => ({ value: w.id, text: w.name }))] },
         { id: 'debounceMinutes', label: 'Wait for quiet (minutes)', placeholder: '3 with comments, else 0', hint: 'A run starts only after this long without a new issue or trusted comment.' },
         { id: 'labelMap', label: 'Labels for the workflow\'s values (comment and labels rule)', placeholder: 'needs-info = status: needs clarification; S = size: S',
           hint: 'value = label name, separated by ; (size=M = size: M when a value means different things).' },

@@ -9,7 +9,7 @@ const fetchHandler = (url) => {
   const path = url.split('?')[0];
   if (path === '/api/projects') return reply({ projects: [PROJECT] });
   if (path === '/api/automations') return reply({ rules: [], events: [], autoHandle: {}, defaultLimits: { dailyRuns: 10, maxCostUsd: 5, maxConcurrent: 1 }, repo: 'o/r', webhook: {} });
-  if (path === '/api/workflows') return reply({ workflows: [{ id: 'wf_mine', name: 'Mine' }] });
+  if (path === '/api/workflows') return reply({ workflows: [{ id: 'wf_default', name: 'Default' }, { id: 'wf_mine', name: 'Mine' }] });
   if (path === '/api/guardrails') return reply({ guardrails: [{ id: 'secure', name: 'Strict' }, { id: 'confined', name: 'Confined' }] });
   return null;
 };
@@ -32,4 +32,13 @@ test('Add rule offers the guardrail sets with Confined chosen, the reply workflo
   assert.ok(field('Answer review threads with'));
   assert.ok(field('Run again on new comments (issues: run a workflow; PRs: review again and answer review threads)'));
   assert.ok(labels.every((l) => !l.textContent.includes('Labs')));
+});
+
+test('Add rule: the reply picker offers None and the reply-capable workflows, not Default; the workflow picker keeps Default', async () => {
+  const labels = await openAddRule();
+  const select = (start) => labels.find((l) => l.textContent.startsWith(start)).parentElement.querySelector('select');
+  const reply = select('Answer review threads with');
+  assert.deepEqual([...reply.options].map((o) => o.value), ['none', 'wf_mine']);
+  assert.equal(reply.value, 'none');
+  assert.ok([...select('Workflow (for').options].some((o) => o.value === 'wf_default'));
 });
