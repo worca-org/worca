@@ -353,7 +353,7 @@ const OWNER_SCRIPT = `
       if (process.env.OWNER_RELEASE_FILE) (await import('node:fs')).writeFileSync(process.env.OWNER_RELEASE_FILE, JSON.stringify({ releasedAt, statusAtRelease: after?.status }));
       process.exit(0);
     }
-    const cmd = claimPipelineCommand(process.env.OWNER_PIPELINE);
+    const cmd = process.env.OWNER_SET?.startsWith('pause-first') ? null : claimPipelineCommand(process.env.OWNER_PIPELINE);
     if (cmd) {
       // OWNER_SET: 'none' = a no-op consumption (the moment passed), any other value
       // = the status the run settles in instead; default = the command's own effect.

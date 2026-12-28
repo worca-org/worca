@@ -1,4 +1,5 @@
 import { createInterface } from 'node:readline';
+import { pauseNoteOf } from '../shared/cli-finding.mjs';
 import { fstatSync } from 'node:fs';
 import process from 'node:process';
 import { formatExecLine, formatGateHeader, formatRunSummary, formatWorkflowProposal, formatResumeHints, formatSessionHostLine, manifestLabelOf, formatFormErrors, FORM_REPROMPT_MAX } from './render.mjs';
@@ -10,6 +11,7 @@ import { fmtUsd } from '../shared/format.mjs';
 import { compactLogText } from '../shared/log-line.mjs';
 import { pauseExitCode, describePauseReason, promptOptions, REASON } from '../core/failure-policy.mjs';
 import { sigtermGraceMs } from '../core/drain.mjs';
+import { cliChecksApply, startBootCheck, bootWarnings, otherSideProjects } from '../core/cli-check.mjs';
 
 export const argsWith = (fail) => (argv, valueFlags = [], boolFlags = [], repeatFlags = []) =>
   flagArgs(argv, { value: valueFlags, bool: boolFlags, repeat: repeatFlags }, ({ kind, flag }) =>
@@ -151,21 +153,23 @@ async function askRecovery(rl, recovery, { out, c }) {
   const rec = recovery || {};
   const options = Array.isArray(rec.options) && rec.options.length ? rec.options : promptOptions({ outcome: 'pause' });
   out('');
-  out(c('yellow', c('bold', `Recoverable ${String(rec.cls || 'error').replace('_', ' ')} error. The pipeline could not reach the model.`)));
-  if (rec.message) out(c('gray', `  ${rec.message}`));
+  const finding = rec.finding || null;
+  if (finding) out(c('yellow', c('bold', rec.message)));
+  else out(c('yellow', c('bold', `Recoverable ${String(rec.cls || 'error').replace('_', ' ')} error. The pipeline could not reach the model.`)));
+  if (rec.message && !finding) out(c('gray', `  ${rec.message}`));
   if (rec.network) {
     const until = new Date(rec.network.until).toTimeString().slice(0, 5);
     out(c('gray', `  Waiting for network… ${rec.network.host} is unreachable. worca answers Retry by itself when it answers again (until ${until}).`));
   }
-  if (rec.cls === 'auth') out(c('gray', '  Fix: re-authenticate (claude setup-token or /login) in another terminal, then retry.'));
-  else out(c('gray', '  Fix: wait out the limit / restore connectivity / top up credit, then retry.'));
+  if (!finding && rec.cls === 'auth') out(c('gray', '  Fix: re-authenticate (claude setup-token or /login) in another terminal, then retry.'));
+  else if (!finding) out(c('gray', '  Fix: wait out the limit / restore connectivity / top up credit, then retry.'));
   options.forEach((o, i) => out(`  ${i + 1}) ${o.label}`));
   let decision = '';
   while (!decision) {
     const raw = (await question(rl, c('cyan', `Choose [1-${options.length}]: `))).trim();
     const byNumber = options[Number(raw) - 1];
     if (byNumber) decision = byNumber.id;
-    else if (/^retry/i.test(raw)) decision = 'retry';
+    else if (/^retry/i.test(raw) && options.some((o) => o.id === 'retry')) decision = 'retry';
     else if (/^(pause|abort)/i.test(raw)) decision = options.find((o) => o.id !== 'retry')?.id || 'pause';
   }
   return { decision };
@@ -197,7 +201,36 @@ function stdinCanAnswer() {
   }
 }
 
-export async function attachAndDrive(orch, flags, start, { out, c, fail }) {
+let warned = false;
+
+export async function warnCliProblems({ mock = false, write = (s) => process.stderr.write(s), apply = cliChecksApply, check = startBootCheck, side = () => otherSideProjects() } = {}) {
+  try {
+    if (mock || warned || !apply()) return;
+    warned = true;
+    for (const line of bootWarnings({ rows: await check(), side: await side() })) write(`worca: warning: ${line}\n`);
+  } catch {}
+}
+
+const SIGNAL_EXIT = { SIGINT: 130, SIGTERM: 143 };
+
+export const signalExitCode = (signal, code) => SIGNAL_EXIT[signal] ?? code;
+
+export async function awaitBackgroundChecks(orch, { proc = process } = {}) {
+  let received = null;
+  const on = (signal) => () => { received ||= signal; orch.stopBackgroundChecks?.(); };
+  const onInt = on('SIGINT');
+  const onTerm = on('SIGTERM');
+  proc.on('SIGINT', onInt);
+  proc.on('SIGTERM', onTerm);
+  try { await orch.backgroundChecks?.(); } finally {
+    proc.off('SIGINT', onInt);
+    proc.off('SIGTERM', onTerm);
+  }
+  return received;
+}
+
+export async function attachAndDrive(orch, flags, start, { out, c, fail, warnCli = warnCliProblems }) {
+  void warnCli({ mock: !!orch.claude?.mock });
   const { askForm } = createFormAsker({ out, c, question });
   if (!flags.auto && !stdinCanAnswer()) {
     const hint = flags.humanInLoop === false
@@ -362,6 +395,7 @@ export async function attachAndDrive(orch, flags, start, { out, c, fail }) {
       orch.stop();
       return;
     }
+    orch.stopBackgroundChecks?.();
     process.exit(130);
   };
   process.on('SIGINT', onSigint);
@@ -373,6 +407,7 @@ export async function attachAndDrive(orch, flags, start, { out, c, fail }) {
     const graceMs = sigtermGraceMs();
     setTimeout(() => {
       process.stderr.write(`worca: the run did not pause within ${Math.round(graceMs / 1000)} s of SIGTERM; exiting\n`);
+      orch.stopBackgroundChecks?.();
       process.exit(143);
     }, graceMs).unref();
     out(c('yellow', '\nSIGTERM received; pausing the run…'));
@@ -398,7 +433,14 @@ export async function attachAndDrive(orch, flags, start, { out, c, fail }) {
       for (const line of summary.slice(1)) out(line);
     }
   } else if (result?.status === 'paused') {
-    if (result.reason === REASON.ERROR) {
+    const note = (result.reason === REASON.ERROR || result.reason === REASON.RECOVERABLE) ? pauseNoteOf(result.detail) : null;
+    if (note) {
+      const paint = result.reason === REASON.ERROR ? 'red' : 'yellow';
+      const bare = (t) => t.replace(/`/g, '');
+      out(c(paint, c('bold', `Pipeline paused: ${bare(note.before).replace(/\.$/, '')}.`)));
+      for (const line of [note.cause, note.fix]) if (line) out(c(paint, `  ${bare(line)}`));
+      out(c('yellow', 'Nothing was discarded: the worktree and the run position are kept.'));
+    } else if (result.reason === REASON.ERROR) {
       out(c('red', c('bold', 'Pipeline paused after an error.')));
       if (result.detail) out(c('red', `  ${result.detail}`));
       out(c('yellow', 'Nothing was discarded: the worktree and the run position are kept.'));

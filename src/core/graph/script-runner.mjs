@@ -265,6 +265,11 @@ const KILL_GRACE_MS = 2000;
 const live = new Map();
 process.on('exit', () => { for (const [child, platform] of live) killTree(child, platform); });
 
+export function trackChild(child, platform = process.platform) {
+  live.set(child, platform);
+  return () => { live.delete(child); };
+}
+
 export function spawnScript({ file, args, cwd, env, stdin = null, timeoutMs, signal, onLine, stdoutMode, platform = process.platform, execEnv = null }) {
   const remote = execEnv?.remote ? execEnv : null;
   return new Promise((resolve, reject) => {

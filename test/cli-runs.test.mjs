@@ -322,3 +322,10 @@ test('a pause reason reads in the app\'s words, in the list and in show; one wit
   assert.match(list, /eee90002\s+paused \(time limit\)/);
   assert.match((await run(['runs', 'show', 'eee90001'])).stdout, /status +paused \(cost limit\): cost limit reached/);
 });
+
+test('runs show prints a CLI note on the status line as one plain line', async () => {
+  insertPipeline({ id: 'ddd50001', projectKey: 'proj-d', title: 'cli run', status: 'paused', minutesAgo: 1,
+    resumePoint: JSON.stringify({ pauseReason: 'error', pauseDetail: "Claude Code can't run\n`WORCA_CLAUDE_BIN` leads to a file that doesn't exist.\nCorrect the path, then restart Worca." }) });
+  const r = await run(['runs', 'ddd50001']);
+  assert.match(r.stdout, /status   paused \(.*\): Claude Code can't run\. WORCA_CLAUDE_BIN leads to a file that doesn't exist\. Correct the path, then restart Worca\./);
+});

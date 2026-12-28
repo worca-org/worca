@@ -606,3 +606,21 @@ test('a watch stopped on an unfetched base says which ref is missing', async () 
   const [n] = runNeeds({ status: 'done', pr: OPEN, watch: WATCH({ status: 'needs-person', reason: 'base-not-fetched:upstream/dev', fixRuns: 0 }) });
   assert.match(JSON.stringify(n), /Watch stopped\. The pull request's base commit is not in upstream\/dev: fetch dev from its repository\./);
 });
+
+test('an error pause with a note carries cause and fix; without one, no note', async () => {
+  const { runNeeds } = await load();
+  const detail = "Claude Code can't run\n`WORCA_CLAUDE_BIN` leads to a file that doesn't exist.\nCorrect the path, then restart Worca.";
+  const withNote = runNeeds({ status: 'paused', pause: { reason: 'error', line: 'Paused: x', detail } });
+  assert.deepEqual(find(withNote, 'error-pause').note, { cause: "`WORCA_CLAUDE_BIN` leads to a file that doesn't exist.", fix: 'Correct the path, then restart Worca.' });
+  const plain = runNeeds({ status: 'paused', pause: { reason: 'error', line: 'Paused: x', detail: 'claude exited with code 1' } });
+  assert.equal(find(plain, 'error-pause').note, undefined);
+});
+
+test('network need names the variable, not a host', async () => {
+  const { runNeeds } = await load();
+  for (const host of ['ANTHROPIC_BASE_URL', 'ANTHROPIC_BASE_URL in ~/.claude/settings.json']) {
+    const n = find(runNeeds({ status: 'running', network: { host, until: '14:40' } }), 'network');
+    assert.ok(n, host);
+    assert.match(n.text, new RegExp(`${host.replace(/[.~/]/g, '\\$&')} is unreachable`));
+  }
+});

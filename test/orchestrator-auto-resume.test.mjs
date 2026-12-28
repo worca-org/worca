@@ -11,6 +11,7 @@ import { assembleShape, normalizeShape } from '../src/shared/graph/assemble.mjs'
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
 import { ClassifierError } from '../src/core/auto/classify.mjs';
+import { pauseNoteOf, findingNote } from '../src/shared/cli-finding.mjs';
 import { readPipelineForResume, listSubAgents, reconcileStaleRunning } from '../src/core/artifacts.mjs';
 import { setPipelineCostLimitUsd } from '../src/core/settings.mjs';
 import { getDb } from '../src/core/db.mjs';
@@ -494,4 +495,39 @@ test('a workflow chosen only on the resume keeps its shared sessions', { timeout
     assert.equal(second.getState().stepper.auto.workflowId, 'wf_auto_sessions');
     assert.deepEqual(Object.keys(second.getState().sessionHosts ?? {}), [sid]);
   });
+});
+
+const VAR_NO_FILE = { engine: 'claude', state: 'cli', reason: 'var-no-file', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' };
+
+test('the Auto classifier\'s CLI failure pauses at setup with the cause and fix', { timeout: 120000 }, async () => {
+  const dir = gitDir('auto-cli-fail');
+  let calls = 0;
+  const classify = async () => {
+    calls += 1;
+    throw new ClassifierError('CLASSIFIER_FAILED', 'Failed to spawn claude: spawn /secret/x ENOENT', [], { errorClass: 'cli', cliFinding: VAR_NO_FILE });
+  };
+  const r = await orchFor(dir, { classify, auto: true }).run();
+  assert.equal(r.status, 'paused', JSON.stringify(r));
+  assert.equal(r.reason, 'error');
+  assert.equal(r.detail, findingNote(VAR_NO_FILE));
+  assert.equal(pauseNoteOf(r.detail).fix, 'Correct the path, then restart Worca.');
+  assert.doesNotMatch(r.detail, /secret/);
+  assert.equal(calls, 1);
+});
+
+test('an unclassified classifier failure runs the start test once and pauses with its finding', { timeout: 120000 }, async () => {
+  const dir = gitDir('auto-cli-unclassified');
+  let checks = 0;
+  const cliCheck = async () => { checks += 1; return { ...VAR_NO_FILE, reason: 'var-wrong-program' }; };
+  const r = await orchFor(dir, { classify: failing('spawn /secret/x EACCES'), cliCheck }).run();
+  assert.equal(r.status, 'paused', JSON.stringify(r));
+  assert.equal(checks, 1);
+  assert.equal(r.detail, findingNote({ ...VAR_NO_FILE, reason: 'var-wrong-program' }));
+});
+
+test('a classifier failure the start test passes keeps today\'s raw detail', { timeout: 120000 }, async () => {
+  const dir = gitDir('auto-cli-passes');
+  const r = await orchFor(dir, { classify: failing('no reply from the model'), cliCheck: async () => null }).run();
+  assert.equal(r.status, 'paused', JSON.stringify(r));
+  assert.equal(r.detail, 'the workflow classifier failed: no reply from the model');
 });

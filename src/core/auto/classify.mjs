@@ -23,7 +23,7 @@ export const EXTRA_TEXT_CAP = 2_048;
 export const VOCAB_LIMITS = Object.freeze({ maxAgents: 32, purpose: 300, role: 400, hints: 240, tools: 200, maxChars: 24_000 });
 
 export class ClassifierError extends Error {
-  constructor(code, detail, issues = [], { costUsd = 0, usage = null, errorClass = null } = {}) {
+  constructor(code, detail, issues = [], { costUsd = 0, usage = null, errorClass = null, cliFinding = null } = {}) {
     super(`${code === 'CLASSIFIER_TIMEOUT' ? 'the workflow classifier timed out' : 'the workflow classifier failed'}: ${detail}`);
     this.name = 'ClassifierError';
     this.code = code;
@@ -32,6 +32,7 @@ export class ClassifierError extends Error {
     this.costUsd = Number.isFinite(Number(costUsd)) ? Number(costUsd) : 0;
     this.usage = usage;
     this.errorClass = errorClass;
+    if (cliFinding) this.cliFinding = cliFinding;
   }
 }
 
@@ -325,7 +326,7 @@ export async function classifyTask(input, deps = {}) {
         fb = [...fb, `Your previous attempt ran out of turns before replying with a shape.${nudge || ' Reply with the shape now.'}`];
         continue;
       }
-      throw new ClassifierError('CLASSIFIER_FAILED', err?.message || String(err), [], { costUsd, usage, errorClass: classifyError(err) });
+      throw new ClassifierError('CLASSIFIER_FAILED', err?.message || String(err), [], { costUsd, usage, errorClass: classifyError(err), cliFinding: err?.cliFinding ?? null });
     } finally {
       clearTimeout(timer);
       if (signal) signal.removeEventListener?.('abort', onOuterAbort);

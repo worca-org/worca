@@ -1,4 +1,5 @@
 import { KEYED_KINDS } from './graph/constants.mjs';
+import { findingTextFor } from './cli-finding.mjs';
 import { PROGRESS_STAGES } from './graph/agent-meta.mjs';
 import { ENDED_SET } from './run-status.mjs';
 import { ledgerRows, TERMINAL_ROW } from './run-steps.mjs';
@@ -42,7 +43,7 @@ export function askWhat(pq) {
   if (pq.kind === 'workflow') return 'review the workflow';
   if (pq.kind === 'gate') return 'a decision';
   if (pq.kind === 'form') return 'input needed';
-  if (pq.kind === 'recovery') return 'a step failed';
+  if (pq.kind === 'recovery') return pq.recovery?.finding ? findingTextFor(pq.recovery.finding).title : 'a step failed';
   if (pq.kind === 'plan') return 'approve the plan';
   const n = Array.isArray(pq.questions) ? pq.questions.length : 0;
   return n ? `answer ${plural(n, 'question')}` : 'answer a question';

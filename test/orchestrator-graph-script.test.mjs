@@ -286,3 +286,28 @@ test('a python card runs inside a mock graph like any other script', { timeout: 
   assert.deepEqual(rows.map((r) => [r.ordinal, r.status, r.runtime, r.exitCode, r.costUsd]), [[1, 'done', 'python', 0, 0], [2, 'done', 'python', 0, 0]]);
   assert.ok((await listArtifacts(orch.getState().id)).some((a) => a.kind === 'envelope'), 'the envelope audit copy is an artifact for python too');
 });
+
+test('a failed script step keeps its own error and pause; no CLI or shell file check runs', { timeout: 120000 }, async () => {
+  const scriptsDir = scriptLayer();
+  const marker = join(scriptsDir, 'crashed-once');
+  const { id: workflowId } = await gateWorkflow('wf_script_nocheck', { failUntilMarker: marker });
+  const dir = gitDir('gscript-nocheck');
+  let calls = 0;
+  let shells = 0;
+  const cliCheck = async () => { calls++; return { engine: 'claude', state: 'cli', reason: 'var-no-file', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' }; };
+  const shellFileTest = async () => { shells++; return null; };
+  const orch = createOrchestrator({ projectDir: dir, workflowId, prompt: 'demo', claude: { mock: true }, auto: true, scriptsDir, cliCheck, shellFileTest });
+  const res = await orch.run();
+  assert.equal(res.status, 'paused', res.error);
+  assert.equal(orch.pauseReason, 'error');
+  assert.match(String(orch.pauseDetail || ''), /simulated harness crash/);
+  assert.notEqual(orch.pauseClass, 'cli');
+  assert.equal(calls, 0);
+  assert.equal(shells, 0);
+  assert.equal(orch._noteShellFinding({ engine: 'claude', state: 'shell', reason: 'shell-file', command: 'git', file: '~/.zshrc' }), false);
+  assert.match(String(orch.pauseDetail || ''), /simulated harness crash/);
+  assert.ok(!/zshrc/.test(String(orch.pauseDetail || '')));
+  const saved = readPipelineForResume(orch.getState().id);
+  const orch2 = createOrchestrator({ projectDir: dir, workflowId, claude: { mock: true }, auto: true, scriptsDir, cliCheck, shellFileTest, resume: saved });
+  assert.equal((await orch2.resume()).status, 'done');
+});

@@ -211,6 +211,16 @@ test('approvals: gate continue/another, recovery retry/abort, guardrails between
   assert.deepEqual(calls.at(-1), ['answer', 'run-aaaa1111', 'rec-1', { decision: 'pause' }]);
 });
 
+test('/approve on a recovery question without a retry option refuses and answers nothing', async () => {
+  const { send, calls, state } = fixture();
+  state.pending['run-aaaa1111'] = { id: 'rec-2', kind: 'recovery', recovery: { cls: 'cli', options: [{ id: 'pause', label: 'Pause' }], finding: { engine: 'claude', state: 'cli', reason: 'var-no-file', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' } } };
+  const before = calls.length;
+  assert.match(text(await send('/approve')), /Retry can't help here: Correct the path, then restart Worca\./);
+  assert.equal(calls.length, before);
+  await send('/abort');
+  assert.deepEqual(calls.at(-1), ['answer', 'run-aaaa1111', 'rec-2', { decision: 'pause' }]);
+});
+
 test('/status on a paused history row labels the reason: error -> **Error:**, recoverable/usage_limit -> **Cause:**', async () => {
   await checkRows([
     { name: '/status on an error-paused history row prints the error detail', run: async () => {
@@ -611,4 +621,13 @@ test('a refused answer replies that it was not taken, for /approve, /retry, /can
   state.pending['run-aaaa1111'] = { id: 'auto-1', kind: 'workflow', workflow: { name: 'Fix flow', nodes: { a: {} } } };
   notTaken(await send('/answer *1111 use a cheaper reviewer'));
   assert.equal(calls.length, 5, 'every refused answer still reached actions.answer');
+});
+
+test('run status prints a CLI note as one plain line', async () => {
+  const { send, state } = fixture();
+  state.rows.push({ id: 'pipe-cccc8888', title: 'No CLI', status: 'paused', totalCostUsd: 0,
+    pauseReason: 'error', pauseDetail: "Claude Code can't run\n`WORCA_CLAUDE_BIN` leads to a file that doesn't exist.\nCorrect the path, then restart Worca." });
+  const out = text(await send('/status *8888'));
+  assert.match(out, /\*\*Error:\*\* Claude Code can't run\. WORCA_CLAUDE_BIN leads to a file/);
+  assert.doesNotMatch(out.split('\n').find((l) => l.includes('**Error:**')), /`/);
 });

@@ -4,7 +4,7 @@ import { rmSync } from 'node:fs';
 import { foreignRunModel, engineOfModel } from '../src/core/config.mjs';
 import { modelsOfEngine } from '../src/core/ask/workflow-deps.mjs';
 import { classifyError } from '../src/core/recoverable-error.mjs';
-import { isBenignStderrLine } from '../src/core/engines/claude.mjs';
+import { isBenignStderrLine, spawnFailure } from '../src/core/engines/claude.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const dirs = [];
@@ -48,4 +48,12 @@ test("a gateway's 403 (\"Failed to authenticate. API Error: 403 …\") classifie
 test('the claude.ai connectors notice is benign stderr (it fires on every custom-endpoint spawn)', () => {
   assert.equal(isBenignStderrLine("⚠ claude.ai connectors are disabled because ANTHROPIC_API_KEY or another auth source is set and takes precedence over your claude.ai login · Unset it to load your organization's connectors"), true);
   assert.equal(isBenignStderrLine('Error: something real'), false);
+});
+
+test('spawnFailure for a remote start error sets neither cliFinding nor notInstalled', () => {
+  const enoent = () => Object.assign(new Error('spawn claude ENOENT'), { code: 'ENOENT' });
+  const remote = spawnFailure(enoent(), 'x', { remote: true });
+  assert.equal(remote.cliFinding, undefined);
+  assert.equal(remote.notInstalled, undefined);
+  assert.ok(spawnFailure(enoent(), 'x', { env: {} }).notInstalled);
 });

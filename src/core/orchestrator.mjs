@@ -72,6 +72,7 @@ import { forgetMissingArtifacts, indexedNamesUnder, forgetOtherKinds } from './r
 import { readAskFile } from './protocol.mjs';
 import { prepareFormWithRepair, formAnswerValidator, splitSecretAnswers } from './ask-forms.mjs';
 import { classifyError } from './recoverable-error.mjs';
+import { stepFailure, stepPauseDetail } from './run-step-failure.mjs';
 import { withRecoveryRetry, RETRYABLE_CLASSES, HELPER_RETRY_ATTEMPTS } from './recovery-backoff.mjs';
 import { resolveFailure, markTerminal, isTerminal } from './failure-policy.mjs';
 import { byActor, actorLabel } from './identity.mjs';
@@ -348,6 +349,7 @@ export class GraphOrchestrator extends RunHarness {
         if (err instanceof ClassifierError && !pending && RETRYABLE_CLASSES.includes(classifyError(err))) {
           return await this._autoFallbackDefault({ err, registry, round, nodeModel: requireModel ? model : null });
         }
+        if (err instanceof ClassifierError && classifyError(err) == null) await this._cliFindingFor(err, helperEngineFor(this.claude.engine || 'claude'));
         if (err instanceof ClassifierError || err instanceof ShapeError) {
           this._log('orchestrator', 'warn', `auto: classifier failed: ${firstLine(err.detail || err.message)}`);
           if (isClaudeSignedOutError(err.detail || err.message)) err.message = CLAUDE_SIGNED_OUT_MESSAGE;
@@ -1560,13 +1562,11 @@ export class GraphOrchestrator extends RunHarness {
         if (isAbort(err) || isPause(err)) throw err;
         if (this.abort.signal.aborted || this.state.status === 'stopped') throw err;
         if (isExecEnvFatal(err)) throw markTerminal(err);
-        const cls = classifyError(err);
-        const verdict = await this._recover({ node: { key: nc.key || ctx.nodeId }, cls, err, attempt,
-          model: nc.kind === 'agent' ? (ctx.claudeOpts?.model ?? null) : null });
+        const { cls, verdict } = await stepFailure(this, err, nc, ctx, attempt);
         if (this.pauseRequested) throw pauseErr();
         if (this.abort.signal.aborted || this.state.status === 'stopped') throw err;
         if (verdict.outcome === 'retry') { if (verdict.reset) attempt = 0; this._execStep(ctx, 'start'); continue; }
-        if (verdict.outcome === 'pause') { this._pauseFor(verdict.reason, err, { nc, ctx, cls }); throw pauseErr(); }
+        if (verdict.outcome === 'pause') { this._pausedNodeKind = nc.kind; this._pauseFor(verdict.reason, err, { nc, ctx, cls, detail: stepPauseDetail(err, cls) }); throw pauseErr(); }
         throw markTerminal(err);
       }
     }

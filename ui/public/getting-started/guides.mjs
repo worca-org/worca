@@ -1,8 +1,7 @@
-import { h } from '../dom.mjs';
 import { jsonResult, refusalText } from '../http.mjs';
 import { DEFAULT_WORKFLOW_ID, capabilitiesOf } from '../../../src/shared/workflow-capabilities.mjs';
-import { claudeCheckedWhere } from '../../../src/shared/claude-sign-in.mjs';
-import { paintSetupDocsLink, renderEngineSetup, setupCheckedLine, setupStatusLine, setupTitle } from '../engine-setup.mjs';
+import { paintSetupDocsLink, renderEngineSetup, setupDialogModel, withSignInAnswer } from '../engine-setup.mjs';
+import { clearCliNotice, clearSideNotice } from '../cli-notice.mjs';
 import { engineSetup } from '../../../src/shared/engine-setup.mjs';
 import { notify } from '../feedback.mjs';
 import { guardModal } from '../modal-guard.mjs';
@@ -94,7 +93,7 @@ export function createGuides({ host: el, deps }) {
   function openSetup({ entry = 'rerun', step = 'welcome', team = null, teamHash = null, teamLabel = null } = {}) {
     if (setupDialog) { setupDialog.goTo(step); return; }
     setMobileNavOpen(false);
-    const deps = { finishSetup };
+    const deps = { finishSetup, clearCliNotice: (e) => clearCliNotice(e, { storage: localStorage }), clearSideNotice: () => clearSideNotice({ storage: localStorage }) };
     setupDialog = openSetupAssistant({ doc: document, entry, step, team, teamLabel, deps, onClose: (how, { applied = false, next, readyShown = false, finishing = false } = {}) => {
       setupDialog = null;
       if (applied && currentView() === 'settings') void paintSetupSummary(document, document.getElementById('setupSummary'), proxyFetchJson);
@@ -236,72 +235,67 @@ export function createGuides({ host: el, deps }) {
     modal.querySelector('[data-door]')?.focus?.();
   }
 
-  const setupDlg = { engine: null, status: null, checked: '', asking: null };
+  const setupDlg = { engine: null, status: null, checked: null, asking: null };
   function paintClaudeSetupStatus() {
     if (!gs.status) return;
-    const ok = !!gs.status.steps.claude;
-    if (ok) for (const restore of [...deps.claudeSignedOutHints.values()]) restore();
-    if (setupDlg.engine === 'claude') paintEngineSetupStatus();
+    if (gs.status.steps.claude) for (const restore of [...deps.claudeSignedOutHints.values()]) restore();
   }
-  function paintEngineSetupStatus() {
-    const box = document.getElementById('engine-setup-status');
-    if (!box || !setupDlg.engine) return;
-    if (setupDlg.engine === 'claude') {
-      if (!gs.status) return;
-      const c = gs.status.claude || {};
-      const ok = !!gs.status.steps.claude;
-      const bin = c.bin || 'claude';
-      box.className = `ob-setup-status ${ok ? 'ok' : 'err'}`;
-      if (ok) box.textContent = c.auth === 'signed-in' ? `Found ${bin}, installed and signed in. You're set.` : `Found ${bin}. You're set.`;
-      else if (c.auth === 'signed-out') box.textContent = `Found ${bin}, installed but not signed in yet. Run claude in a terminal, type /login, then check again.`;
-      else box.textContent = c.hint || `"${bin}" is not on the PATH of the Worca server. Install it, then check again (restart the UI if PATH changed).`;
-      if (!ok && c.auth === 'signed-out' && c.configDirectory) box.append(h(document, 'span', 'ob-setup-where', claudeCheckedWhere(c.configDirectory)));
-    } else {
-      const line = setupStatusLine(setupDlg.engine, setupDlg.status);
-      box.className = `ob-setup-status${line.ok === null ? '' : line.ok ? ' ok' : ' err'}`;
-      box.textContent = line.text;
-    }
-    if (setupDlg.checked) box.append(h(document, 'span', 'ob-setup-checked', setupDlg.checked));
+  function paintEngineSetup(opts) {
+    if (!setupDlg.engine) return;
+    const byId = (id) => document.getElementById(id);
+    const model = setupDialogModel(setupDlg.engine, setupDlg.status, { checked: setupDlg.checked });
+    renderEngineSetup(document, { mark: byId('engine-setup-mark'), title: byId('engine-setup-title'), state: byId('engine-setup-state'),
+      guide: byId('engine-setup-guide'), status: byId('engine-setup-status'), check: byId('engine-setup-check'), close: byId('engine-setup-close') }, setupDlg.engine, model, opts);
   }
   function openEngineSetup(engine = 'claude') {
     const modal = document.getElementById('engine-setup-modal');
     if (!modal || !engineSetup(engine)) return;
     setupDlg.engine = engine;
     setupDlg.status = null;
-    setupDlg.checked = '';
-    const title = document.getElementById('engine-setup-title');
-    if (title) title.textContent = setupTitle(engine);
-    renderEngineSetup(document, document.getElementById('engine-setup-guide'), engine);
+    setupDlg.checked = null;
     paintSetupDocsLink(document.getElementById('engine-setup-docs'), engine);
-    paintEngineSetupStatus();
+    paintEngineSetup();
     modal.classList.remove('hidden');
     engineSetupGuard?.opened();
     document.getElementById('engine-setup-check')?.focus?.();
     void recheckEngineSetup({ manual: false });
   }
-  async function loadEngineSetup(engine, { recheck = false } = {}) {
-    const { ok, status, data } = await jsonResult('GET', `/api/engines/${encodeURIComponent(engine)}/setup${recheck ? '?recheck=1' : ''}`);
-    if (!ok) return { ok: false, error: refusalText(status, data, 'GET') };
+  async function askEngineSetup(engine, { manual }) {
+    const url = `/api/engines/${encodeURIComponent(engine)}/setup`;
+    const method = manual ? 'POST' : 'GET';
+    const { ok, status, data } = await jsonResult(method, url, manual ? {} : undefined);
+    if (!ok) return { ok: false, error: refusalText(status, data, method) };
     if (setupDlg.engine === engine) setupDlg.status = data;
-    return { ok: true };
+    return { ok: true, status: data };
   }
   async function recheckEngineSetup({ manual = true } = {}) {
     const engine = setupDlg.engine;
     if (!engine || setupDlg.asking === engine) return;
     const btn = document.getElementById('engine-setup-check');
+    const hadFocus = !!btn && document.activeElement === btn;
     setupDlg.asking = engine;
     if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
     let r;
-    try { r = engine === 'claude' ? await loadOnboarding({ recheck: true }) : await loadEngineSetup(engine, { recheck: manual }); } finally {
+    try {
+      const asked = askEngineSetup(engine, { manual });
+      const onboarding = engine === 'claude' && !manual ? loadOnboarding({ recheck: true }) : null;
+      r = await asked;
+      if (r.ok && engine === 'claude') {
+        await (onboarding || loadOnboarding());
+        if (!manual && setupDlg.engine === engine) setupDlg.status = withSignInAnswer(setupDlg.status, gs.status);
+      } else await onboarding;
+    } finally {
       if (setupDlg.asking === engine) setupDlg.asking = null;
       if (btn && setupDlg.engine === engine) { btn.disabled = false; btn.textContent = 'Check again'; }
     }
+    if (manual) {
+      if (r.ok) void deps.engineChecked();
+      const f = r.ok ? r.status?.finding : null;
+      if (r.ok && !(f && (f.state === 'cli' || f.state === 'missing'))) clearCliNotice(engine, { storage: localStorage });
+    }
     if (setupDlg.engine !== engine) return;
-    const c = gs.status?.claude || {};
-    if (!r.ok) setupDlg.checked = `Couldn't check just now: ${r.error}`;
-    else if (manual && engine === 'claude') setupDlg.checked = gs.status?.steps?.claude ? 'Checked just now: signed in.' : c.auth ? 'Checked just now: still not signed in.' : 'Checked just now: still not found.';
-    else if (manual) setupDlg.checked = setupCheckedLine(setupDlg.status);
-    paintEngineSetupStatus();
+    if (manual || !r.ok) setupDlg.checked = r;
+    paintEngineSetup({ checkHadFocus: hadFocus });
   }
   const engineSetupEl = document.getElementById('engine-setup-modal');
   const engineSetupGuard = engineSetupEl ? guardModal(engineSetupEl, { kind: 'viewer', close: () => closeEngineSetup() }) : null;

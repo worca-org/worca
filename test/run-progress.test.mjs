@@ -548,3 +548,9 @@ test('role reviews: a plan role review reads "Plan · role reviews[, round 2]" w
   }
   await checkRows(rows);
 });
+
+test('a recovery question with a finding names the finding title', () => {
+  const finding = { engine: 'claude', state: 'cli', reason: 'var-no-file', variable: 'WORCA_CLAUDE_BIN', fix: 'restart' };
+  assert.equal(askWhat({ kind: 'recovery', recovery: { finding } }), "Claude Code can't run");
+  assert.equal(askWhat({ kind: 'recovery' }), 'a step failed');
+});

@@ -295,8 +295,8 @@ test('spawn failure (ENOENT) stamps errorClass so the run can pause, not hard-fa
   const bin = join(dir, 'no-such-claude');
   await assert.rejects(() => runClaude({ bin, prompt: 'hi', cwd: dir }), (err) => {
     assert.match(err.message, /ENOENT/, 'the spawn cause stays in the message');
-    assert.equal(err.errorClass, 'network', 'unspawnable CLI is stamped recoverable');
-    assert.equal(classifyError(err), 'network', 'the stamp is authoritative for the gate');
+    assert.equal(err.errorClass, 'cli', 'unspawnable CLI is stamped cli');
+    assert.equal(classifyError(err), 'cli', 'the stamp is authoritative for the gate');
     return true;
   });
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   parseAllowedHosts, readRemoteAccessConfig, checkRemoteAccessConfig, isRemoteMode,
   createHostGuard, isInContainer, isPeerThisMachine, isThisBox, createIdentityCheck, hostnameOf,
-  createPeerGuard, isLoopbackPeer, routeGateways, readRouteGateways,
+  createPeerGuard, isLoopbackPeer, routeGateways, readRouteGateways, remoteModeOf,
 } from '../src/core/remote-access.mjs';
 import { TEAM, AUD, makeAccessKey, signAccessJwt, certsFetch } from './helpers/access-jwt.mjs';
 
@@ -200,4 +200,10 @@ test('hostnameOf handles Host values and Origin URLs', () => {
   assert.equal(hostnameOf('https://example.com'), 'example.com');
   assert.equal(hostnameOf('[::1]:4317'), '[::1]');
   assert.equal(hostnameOf(''), null);
+});
+
+test('remoteModeOf: true for a non-local allowed host, false when unset, local or unreadable', () => {
+  assert.equal(remoteModeOf({ WORCA_ALLOWED_HOSTS: 'worca.example.com' }), true);
+  assert.equal(remoteModeOf({}), false);
+  assert.equal(remoteModeOf({ WORCA_ALLOWED_HOSTS: 'localhost' }), false);
 });
