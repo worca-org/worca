@@ -59,6 +59,7 @@ export function renderReportMd(report) {
     `- Valid share on real PRs: ${num(t.validShare)} (${n.valid} of ${n.judged} judged issues; ${n.unjudged} not judged)`,
     `- Cost per review: mean ${usd(t.cost.mean)}, median ${usd(t.cost.median)}, max ${usd(t.cost.max)}, total ${usd(t.cost.total)}`,
     `- Outages: ${t.outages} of ${n.cases} cases`,
+    `- Skipped by the gate: ${n.skipped} of ${n.cases} cases`,
     '',
     '## Bar',
     '',

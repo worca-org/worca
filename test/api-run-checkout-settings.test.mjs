@@ -6,7 +6,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
-import { writeFileSync, readFileSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -54,6 +54,18 @@ const newestRow = () => getDb().prepare('SELECT id, status, stepper FROM pipelin
  * previous test's already-settled row, leave THIS test's run alive, and let the
  * next test (or the after-hook's rm of the home) trip over it.
  */
+/** The text of `file` once it exists and matches `re`, polling ≤ 60 s like waitForRow. */
+async function waitForLog(file, re) {
+  for (let i = 0; i < 600; i += 1) {
+    if (existsSync(file)) {
+      const text = readFileSync(file, 'utf8');
+      if (re.test(text)) return text;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`timed out waiting for ${re} in live-log.ndjson`);
+}
+
 async function waitForRow(pred, notId = null) {
   for (let i = 0; i < 600; i += 1) {
     const row = newestRow();
@@ -98,7 +110,7 @@ test('POST /api/run: with prReview on, a run started with noCheckoutSettings car
     const orch = runs.get(r.body.runId)?.orch;
     assert.equal(orch?.noCheckoutSettings, true);
     await waitForRow((x) => x.status === 'done', prev);
-    const log = readFileSync(join(orch.pipeline.dir, 'live-log.ndjson'), 'utf8');
+    const log = await waitForLog(join(orch.pipeline.dir, 'live-log.ndjson'), /Checkout settings: not loaded/);
     assert.match(log, /Checkout settings: not loaded/);
   });
 });

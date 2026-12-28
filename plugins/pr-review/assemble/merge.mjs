@@ -1,7 +1,7 @@
 // plugins/pr-review/assemble/merge.mjs — the issues that are posted: only what the challenge kept, minus what a
 // code rule refuses (no title, no location, no consequence, duplicates). It never adds an issue. Pure.
 import { createHash } from 'node:crypto';
-import { SEVERITIES, lensOf } from './score.mjs';
+import { SEVERITIES, lensesOf } from './score.mjs';
 import { cleanText } from '../reply/template.mjs';
 
 // One cleaning for all model text the plugin posts (reply/template.mjs).
@@ -20,7 +20,8 @@ export const areaName = (lens) => AREAS[lens] ?? `${lens.charAt(0).toUpperCase()
 const line = (v, max) => cleanText(typeof v === 'string' ? v.replace(/\s+/g, ' ') : '').trim().slice(0, max);
 const norm = (s) => s.toLowerCase().replace(/\s+/g, ' ').trim();
 const CONSEQUENCE = /^Consequence:[ \t]*(\S.*)$/gim;
-const LAST_LINE = /(?:^|\n)Consequence:[^\n]*$/i;
+// A trailing consequence: `Consequence:` at the start of a sentence (start, line break, or after . ! ? ) :) to the end.
+const TRAILING = /(^|\n|(?<=[.!?):])[ \t]+)Consequence:[ \t]*([^\n]*)$/i;
 // A fence line, the way a Markdown renderer reads it: up to three spaces, the marker, the rest of the line.
 const FENCE = /^ {0,3}(`{3,}|~{3,})([^]*)$/;
 const opens = (m) => m[1][0] === '~' || !m[2].includes('`');
@@ -100,13 +101,14 @@ export function mergeIssues(challengeVerdict, { minSeverity, inRepo } = {}) {
   const kept = [];
   for (const raw of list(challengeVerdict?.issues)) {
     const lens = String(raw.lens ?? '').toLowerCase().replace(/[^a-z0-9+_-]/g, '').slice(0, 80) || 'core';
-    const area = areaName(lensOf({ lens }));
+    const area = lensesOf({ lens }).map(areaName).join(' + ');
     const title = line(raw.title, MAX_TITLE - area.length - 3);
     const given = line(raw.location, 300);
     const severity = String(raw.severity ?? '').toLowerCase();
     const detail = typeof raw.detail === 'string' ? raw.detail.replace(/\r\n?/g, '\n').trim() : '';
     const inDetail = [...detail.matchAll(CONSEQUENCE)].pop();
-    const consequence = (line(raw.consequence) || (inDetail ? line(inDetail[1]) : '')).slice(0, 1000);
+    const trailing = TRAILING.exec(detail);
+    const consequence = (line(raw.consequence) || (trailing ? line(trailing[2]) : '') || (inDetail ? line(inDetail[1]) : '')).slice(0, 1000);
     const drop = (reason) => dropped.push({ title, lens, location: given, reason });
     if (!title) drop('no title');
     else if (!SEVERITIES.includes(severity)) drop('unknown severity');
@@ -117,7 +119,7 @@ export function mergeIssues(challengeVerdict, { minSeverity, inRepo } = {}) {
       // A location that is unsafe or names no file never drops the issue: it is kept without one, and is posted in the review body.
       const location = repoLocation(raw.location, inRepo);
       const twin = kept.findIndex((k) => norm(k.location) === norm(location) && norm(k.plain) === norm(title));
-      const mine = { severity, lens, plain: title, location, consequence, evidence: line(raw.evidence, MAX_EVIDENCE), body: cleanDetail(detail.replace(LAST_LINE, '')) };
+      const mine = { severity, lens, area, plain: title, location, consequence, evidence: line(raw.evidence, MAX_EVIDENCE), body: cleanDetail(detail.replace(TRAILING, '')) };
       if (twin < 0) kept.push(mine);
       else if (SEVERITIES.indexOf(severity) < SEVERITIES.indexOf(kept[twin].severity)) {
         dropped.push({ title: kept[twin].plain, lens: kept[twin].lens, location: cleanText(kept[twin].location), reason: `duplicate of ${title}` });
@@ -134,7 +136,7 @@ export function mergeIssues(challengeVerdict, { minSeverity, inRepo } = {}) {
     const body = fitDetail(k.body, MAX_DETAIL - tail.length);
     const last = FENCE.exec(body.slice(body.lastIndexOf('\n') + 1));
     return {
-      id, severity: k.severity, lens: k.lens, title: `${areaName(lensOf(k))} · ${k.plain}`,
+      id, severity: k.severity, lens: k.lens, title: `${k.area} · ${k.plain}`,
       // No blank line after a closing fence (see cleanDetail).
       detail: `${body}${last && /^[ \t]*$/.test(last[2]) ? tail.slice(1) : tail}`.trimStart(),
       location: k.location, consequence: k.consequence, evidence: k.evidence,

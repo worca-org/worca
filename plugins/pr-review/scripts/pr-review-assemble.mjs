@@ -96,7 +96,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const template = baseFile({ ...from, file: params.template, fallback: 'comment.md', check: checkTemplate });
 
   const { issues, dropped } = mergeIssues(challenge, { minSeverity: held.length ? undefined : params.minSeverity, inRepo: inRepoOf(ctx.cwd, scan.base) });
-  const s = scoreReview({ issues, scan, config: config.value });
+  const s = scoreReview({ issues, scan, config: config.value, held: held.length > 0 });
   const counts = { critical: 0, major: 0, minor: 0, suggestion: 0 };
   for (const i of issues) counts[i.severity] += 1;
   const rendered = renderComment(template.value, {

@@ -181,7 +181,7 @@ reads each link's own text. A link leaves the checkout when its target is absolu
   diff and the scan on to the reviewers only when there is no such link. With one, no reviewer and no challenge
   starts, and `prReviewAssemble` writes the normal review from it: one major issue per link, in the Security area,
   with the link's path as its location. So the pull request gets a review that requests changes, and the CI check
-  fails. The issue's text is the plugin's own; of the pull request's text it holds only the link's path, cleaned, and
+  fails. A held review lists no area and has no score: its band reads "Held: not reviewed". The issue's text is the plugin's own; of the pull request's text it holds only the link's path, cleaned, and
   never the link's target. The gate's skip rules do not apply to such a pull request, so a link cannot ride a
   docs-only change past the review. The `minSeverity` param does not drop this issue; `requestChanges` still decides
   whether it requests changes.
@@ -312,8 +312,9 @@ A location that cannot be used never drops an issue. The first `path:line` of th
 and a second location are left out). When it is an absolute path, a home path, has a `..` step, or names no file of
 the head or the base, the issue is kept without a location and is posted in the review body instead of on a line.
 
-Each posted issue's title starts with its area, for example `Security · Token compared with ==`. Its detail ends with
-the consequence. The text the model wrote is posted as plain text: a zero-width space keeps an at-mention, a link, an
+Each posted issue's title starts with its area, for example `Security · Token compared with ==`; an issue whose lens
+names several areas names all of them, for example `Core + Design · …`. Its detail ends with the consequence, posted
+once, even when the model wrote it as the last sentence of a paragraph. The text the model wrote is posted as plain text: a zero-width space keeps an at-mention, a link, an
 image, a bare address, an issue reference and an HTML tag or comment from taking effect, so nobody is notified and
 nothing is embedded. `path:line` references and inline code read as written, and a bare commit id is left alone (it
 can only link to a commit of the same repository). Code inside a fenced code block is posted exactly as written, so a
@@ -332,6 +333,7 @@ has the weight 10.
 - A lens the gate marked as not needed, and that has no issue, does not apply: its weight goes to the others. A
   project's own lens applies only when it has an issue.
 - Suggestions are not scored.
+- An issue counts in every area its lens names (`core+design` counts in both). The critical and major totals count it once.
 
 The band is the line next to the score: "Looks good" from 90, "Nearly there" from 75, "Needs some work" from 50,
 "Worth reworking together" below. Any major issue gives "Needs a change before merge". Any critical issue gives
@@ -700,7 +702,7 @@ agreed:
 | `minCatchRate` | 0.8 | Caught planted defects / expected, over planted cases that gave a review |
 | `maxUnexpectedPerReview` | 1 | Unexpected issues per planted review |
 | `minValidShare` | 0.8 | Valid / judged issues on real pull requests |
-| `maxOutages` | 0 | Cases that gave no review: the run stopped or failed, wrote none, or the case could not be prepared |
+| `maxOutages` | 0 | Cases that gave no review: the run stopped or failed, wrote none, or the case could not be prepared. A case the gate skipped is reported as `skipped` and is not an outage |
 | `maxCostPerReviewUsd` | not decided | Mean cost of one review in US dollars |
 
 `maxCostPerReviewUsd` is left out of the file until the owner names the figure. Until then the report shows the cost and
@@ -744,5 +746,5 @@ Real pull requests take two steps, and only the first one costs money: run the m
 Each case is one full review run, the same as one CI review, and the report takes the cost from the run itself
 (`costUsd` of `worca runs <id> --json`). The cost limit applies as in CI: set it in the Worca home first with
 `worca config set pipeline-cost-limit <usd>`, and a whole measurement then costs at most that limit times the number of
-cases. A run stopped by the limit counts as an outage. Run one case with `--only` first to see a real figure. With
+cases. A run stopped by the limit counts as an outage; a run the gate skipped (for example a docs-only change) is reported as `skipped` and does not. Run one case with `--only` first to see a real figure. With
 `WORCA_MOCK=1` the harness runs at no cost, which checks the setup and nothing else.

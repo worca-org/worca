@@ -105,8 +105,8 @@ export function summarize(rows, bar) {
       max: costs.length ? costs.at(-1) : null,
       total: sum(costs),
     },
-    outages: rows.filter((r) => r.error || r.outcome !== 'verdict').length,
-    counts: { cases: rows.length, caught, expected, unexpected, plantedReviews: planted.length, valid, judged: valid + invalid, unjudged: sum(judged.map((r) => r.judge.unjudged)) },
+    outages: rows.filter((r) => r.error || (r.outcome !== 'verdict' && r.outcome !== 'skipped')).length,
+    counts: { cases: rows.length, skipped: rows.filter((r) => !r.error && r.outcome === 'skipped').length, caught, expected, unexpected, plantedReviews: planted.length, valid, judged: valid + invalid, unjudged: sum(judged.map((r) => r.judge.unjudged)) },
     checks: [],
   };
   if (bar) {

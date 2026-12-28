@@ -9,9 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { gitDir } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { readBaseFile, DEFAULTS_DIR } from '../plugins/pr-review/gate/criteria.mjs';
-import { scoreReview, validateScoreConfig } from '../plugins/pr-review/assemble/score.mjs';
+import { scoreReview, validateScoreConfig, HELD } from '../plugins/pr-review/assemble/score.mjs';
 import { mergeIssues, cleanText } from '../plugins/pr-review/assemble/merge.mjs';
-import { TEMPLATE_PLACEHOLDERS, validateTemplate, renderComment, renderAreas } from '../plugins/pr-review/assemble/template.mjs';
+import { TEMPLATE_PLACEHOLDERS, validateTemplate, renderComment, renderAreas, countPhrase } from '../plugins/pr-review/assemble/template.mjs';
 import assemble from '../plugins/pr-review/scripts/pr-review-assemble.mjs';
 import { buildReview, foldReview } from '../src/core/automations.mjs';
 import { issuesOfVerdict } from '../plugins/pr-review/measure/score.mjs';
@@ -102,12 +102,29 @@ test('score: no lens applies, or every weight is 0: the outcome is Not reviewed,
   assert.deepEqual([score([issue()], ALL, zero).score, score([issue()], ALL, zero).band], [null, 'Needs a change before merge']);
 });
 
-test("score: a project's own lens takes otherWeight; a missing lens counts as core; security+core counts as security", () => {
+test("score: a project's own lens takes otherWeight; a missing lens counts as core; security+core counts in both", () => {
   const s = score([issue({ severity: 'minor', lens: 'legal' }), issue({ severity: 'minor', lens: '' }), issue({ severity: 'minor', lens: undefined }), issue({ severity: 'minor', lens: 'security+core' })]);
   assert.deepEqual([s.lenses.legal.applies, s.lenses.legal.weight, s.lenses.legal.percent], [true, 10, 92]);
-  assert.equal(s.lenses.core.counts.minor, 2);
+  assert.equal(s.lenses.core.counts.minor, 3);
   assert.equal(s.lenses.security.counts.minor, 1);
   assert.equal(score([]).lenses.legal, undefined);
+});
+
+test('score: core+design major counts in both lenses, once in the totals', () => {
+  const s = score([issue({ lens: 'core+design' })]);
+  assert.deepEqual([s.lenses.core.percent, s.lenses.design.percent], [35, 35]);
+  assert.match(renderAreas(s.lenses), /\[fix\] Core/);
+  assert.match(renderAreas(s.lenses), /\[fix\] Design/);
+  assert.deepEqual([s.critical, s.blocking], [0, true]);
+  assert.equal(countPhrase({ critical: 0, major: 1, minor: 0, suggestion: 0 }), '1 before we merge');
+  assert.ok(s.score < score([issue({ lens: 'core' })]).score);
+  assert.equal(score([issue({ lens: 'core+design', severity: 'critical' })]).critical, 1);
+});
+
+test('score: held gives no lenses, no score and the Held band', () => {
+  const s = scoreReview({ issues: [issue()], scan: { reviewers: ALL }, config: defaultScore(), held: true });
+  assert.deepEqual([s.score, s.band, s.closing, s.lenses, s.blocking], [null, HELD.name, HELD.closing, {}, true]);
+  assert.ok(!defaultScore().bands.some((b) => b.name === s.band));
 });
 
 test('score: validateScoreConfig refuses an unknown key, a negative weight, unsorted bands and bands not ending at 0', () => {
@@ -148,6 +165,24 @@ test('merge: drops no title, unknown severity, no location, no consequence and d
   assert.match(m.issues[0].detail, /^Something is off\.\n\nConsequence: the page stays blank\n\n<!-- pr-review:issue [0-9a-f]{12} -->$/);
   assert.equal(m.issues[0].consequence, 'the page stays blank');
   assert.equal(m.issues[1].consequence, 'any caller gets in.');
+});
+
+test('merge: a core+design issue is titled Core + Design · …', () => {
+  const i = mergeIssues({ issues: [issue({ lens: 'core + design' })] }, {}).issues[0];
+  assert.deepEqual([i.lens, i.title], ['core+design', 'Core + Design · Token compared with ==']);
+});
+
+test('merge: a consequence the detail ends with inside a paragraph is posted once; a mid-sentence mention stays', () => {
+  const count = (t) => (t.match(/Consequence:/g) || []).length;
+  for (const consequence of ['any caller gets in.', '']) {
+    const i = mergeIssues({ issues: [issue({ detail: 'The check is skipped. Consequence: any caller gets in.', consequence })] }, {}).issues[0];
+    assert.equal(count(i.detail), 1, i.detail);
+    assert.equal(i.consequence, 'any caller gets in.');
+  }
+  const m = mergeIssues({ issues: [issue({ detail: 'The parser reads the Consequence: line poorly, so it fails.\n\nConsequence: x.' })] }, {}).issues[0];
+  assert.equal(count(m.detail), 2);
+  assert.match(m.detail, /reads the Consequence: line poorly/);
+  assert.equal(m.consequence, 'x.');
 });
 
 test('merge: mock-shaped issues (the four standard fields only) drop as no consequence; lens and evidence are optional', () => {
@@ -586,6 +621,11 @@ test('assemble: a link out of the checkout that the pull request adds is posted 
     assert.match(r.verdict.issues[0].detail, /Consequence: .+\n\n<!-- pr-review:issue [0-9a-f]{12} -->$/);
     assert.doesNotMatch(JSON.stringify(r) + read().review + JSON.stringify(read().issues), /SECRET-TARGET/);
     assert.match(read().review, /Verdict: request_changes/);
+    assert.doesNotMatch(read().review, /\[(ok|fix)\]|\/100 ·(?! Held)/);
+    assert.match(read().review, new RegExp(HELD.name));
+    assert.equal('score' in r.verdict, false);
+    assert.deepEqual([read().issues.lenses, read().issues.score, read().issues.band], [{}, null, HELD.name]);
+    assert.match(read().review, /Lenses: \(none applies\)/);
   }
 });
 

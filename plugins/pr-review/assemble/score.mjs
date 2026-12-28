@@ -48,16 +48,23 @@ export function validateScoreConfig(obj) {
   return e.length ? { ok: false, errors: e.map((m) => `score.json: ${m}`) } : { ok: true, value: structuredClone(obj) };
 }
 
-/** The lens an issue is scored under: the first part before "+"; none counts as core. */
-export function lensOf(issue) {
-  return String(issue?.lens ?? '').split('+')[0].trim().toLowerCase() || 'core';
+/** The lenses an issue counts under: every part of its lens before and after "+", in order; none counts as core. */
+export function lensesOf(issue) {
+  const parts = String(issue?.lens ?? '').split('+').map((p) => p.trim().toLowerCase()).filter(Boolean);
+  return parts.length ? [...new Set(parts)] : ['core'];
 }
 
 // The outcome of a review with no score (no lens applies, or every weight is 0): never one of the bands.
 export const NOT_REVIEWED = { name: 'Not reviewed', closing: 'No area of this change was reviewed, so there is no score.' };
 
+// The outcome of a held review (the pull request adds a link out of the checkout): no reviewer ran, so no area and no score.
+export const HELD = { name: 'Held: not reviewed', closing: 'No reviewer was started because this pull request adds a link out of the checkout, so no area was checked and there is no score.' };
+
 /** `issues` are the kept issues; `scan` is the gate's (its `reviewers[lens].needed` says whether a lens applies). */
-export function scoreReview({ issues, scan, config }) {
+export function scoreReview({ issues, scan, config, held = false }) {
+  const critical = issues.filter((i) => i.severity === 'critical').length;
+  const major = issues.filter((i) => i.severity === 'major').length;
+  if (held) return { score: null, band: HELD.name, closing: HELD.closing, blocking: critical + major > 0, critical, lenses: {} };
   const lenses = {};
   const entry = (lens) => {
     lenses[lens] ??= { applies: false, weight: config.weights[lens] ?? config.otherWeight, percent: null, counts: { critical: 0, major: 0, minor: 0, suggestion: 0 } };
@@ -65,14 +72,14 @@ export function scoreReview({ issues, scan, config }) {
   };
   for (const lens of Object.keys(config.weights)) entry(lens).applies = scan?.reviewers?.[lens]?.needed !== false;
   for (const i of issues) {
-    const l = entry(lensOf(i));
-    l.applies = true;
-    if (i.severity in l.counts) l.counts[i.severity] += 1;
+    for (const name of lensesOf(i)) {
+      const l = entry(name);
+      l.applies = true;
+      if (i.severity in l.counts) l.counts[i.severity] += 1;
+    }
   }
   let points = 0;
   let weight = 0;
-  let critical = 0;
-  let major = 0;
   for (const l of Object.values(lenses)) {
     if (!l.applies) continue;
     const c = l.counts;
@@ -82,8 +89,6 @@ export function scoreReview({ issues, scan, config }) {
     l.percent = Math.round(p * 100);
     points += p * l.weight;
     weight += l.weight;
-    critical += c.critical;
-    major += c.major;
   }
   let score = weight > 0 ? Math.round((points / weight) * 100) : null;
   if (score !== null && critical) score = Math.min(score, config.caps.criticalScore);

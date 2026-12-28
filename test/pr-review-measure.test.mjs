@@ -353,6 +353,35 @@ test('runner: a run with no verdict is outcome none, and a run past its time lim
   assert.equal(calls.length, 1);
 });
 
+test('runner: a gate skip is outcome skipped and not an outage; a none without a scan skip stays an outage', async () => {
+  const scan = (w, obj) => writeFileSync(join(w.dir, 'pr-scan-cycle1.json'), JSON.stringify(obj));
+  const w = await seededWorca({ verdict: null });
+  scan(w, { version: 1, skip: { rule: 'docsOnly', reason: 'Only documentation changed.' } });
+  const row = await run(caseOf(), w);
+  assert.equal(row.outcome, 'skipped');
+  const t = summarize([row]);
+  assert.deepEqual([t.outages, t.counts.skipped], [0, 1]);
+  const w2 = await seededWorca({ verdict: null });
+  scan(w2, { version: 1, skip: null });
+  const w3 = await seededWorca({ verdict: null });
+  for (const x of [w2, w3]) {
+    const r = await run(caseOf(), x);
+    assert.equal(r.outcome, 'none');
+    const u = summarize([r]);
+    assert.deepEqual([u.outages, u.counts.skipped], [1, 0]);
+  }
+  const w4 = await seededWorca();
+  scan(w4, { version: 1, skip: { rule: 'docsOnly', reason: 'x' } });
+  assert.equal((await run(caseOf(), w4)).outcome, 'verdict');
+});
+
+test('report: a skipped row shows skipped and the totals count it', () => {
+  const rows = [rowOf({ id: 's1', kind: 'planted', outcome: 'skipped', costUsd: null, wallMs: 1000, pr: null, warnings: [] })];
+  const md = renderReportMd({ version: 1, workflow: 'w', startedAt: '2026-01-01T00:00:00.000Z', cli: '9', tolerance: 3, bar: null, rows, totals: summarize(rows, null) });
+  assert.ok(md.includes('| skipped |'), md);
+  assert.ok(md.includes('- Skipped by the gate: 1 of 1 cases'), md);
+});
+
 // ---- report ----
 const reportOf = (bar) => {
   const rows = [

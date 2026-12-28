@@ -64,11 +64,21 @@ function lensesOf(pipelineDir) {
   } catch { return {}; }
 }
 
+/** Whether the newest `pr-scan-cycle<n>.json` the gate wrote says it skipped the review (a `skip` with a reason). */
+function gateSkipOf(pipelineDir) {
+  try {
+    const cycle = (n) => Number(/^pr-scan-cycle(\d+)\.json$/.exec(n)[1]);
+    const name = readdirSync(pipelineDir).filter((n) => /^pr-scan-cycle\d+\.json$/.test(n)).sort((a, b) => cycle(a) - cycle(b)).at(-1);
+    const skip = JSON.parse(readFileSync(join(pipelineDir, name), 'utf8')).skip;
+    return skip !== null && typeof skip === 'object' && typeof skip.reason === 'string' && skip.reason.length > 0;
+  } catch { return false; }
+}
+
 /**
  * Run one case. `worcaBin` is the worca command, as a list or as words ("node src/cli/worca-cc.mjs"). `env` must
  * name the same Worca home as this process, because the verdict is read here, in this process. `judgements` are
  * this case's marks (issue id → valid | invalid).
- * Row: { id, kind, pr, outcome, reason, runId, pipelineDir, costUsd, wallMs, verdict, review, issues, warnings,
+ * Row: { id, kind, pr, outcome (verdict, none, stopped, skipped, …), reason, runId, pipelineDir, costUsd, wallMs, verdict, review, issues, warnings,
  * error, match | judge }. `error` means the case gave no result; `warnings` are lines that leave the result standing.
  */
 export async function runCase(c, { worcaBin = 'worca', workflow, scratch, env = process.env, spawn = nodeSpawn, timeoutMs = DEFAULT_TIMEOUT_MS, worcaApp = APP_ROOT, tolerance, judgements } = {}) {
@@ -120,6 +130,7 @@ export async function runCase(c, { worcaBin = 'worca', workflow, scratch, env = 
   row.outcome = outcome.outcome;
   row.reason = outcome.reason;
   row.pipelineDir = pipelineDirOf(ran.stdout);
+  if (row.outcome === 'none' && row.pipelineDir && gateSkipOf(row.pipelineDir)) row.outcome = 'skipped';
 
   // 5. The run's own cost.
   if (row.pipelineDir) {
