@@ -1,13 +1,13 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, mkdir, chmod } from 'node:fs/promises';
-import { existsSync, writeFileSync, readFileSync, appendFileSync } from 'node:fs';
+import { existsSync, writeFileSync, readFileSync, appendFileSync, symlinkSync, chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 import { world, g, GITCONFIG, teammatePush, commitOnFeat } from './helpers/base-world.mjs';
-import { conflictCheck, conflictPrepare, conflictVerify, conflictPush, limitReason, exitOf, RESOLVE_LIMITS } from '../src/core/pr-conflict.mjs';
+import { conflictCheck, conflictPrepare, conflictVerify, conflictPush, limitReason, exitOf, RESOLVE_LIMITS, validateFixConfig, readFixConfig, fixTestEnv } from '../src/core/pr-conflict.mjs';
 
 useTempHome(after, 'pr-conflict-');
 process.env.WORCA_GH_WRITE_TOKEN = 'dummy-write-token';
@@ -184,4 +184,176 @@ test('push: a remote that cannot be read is unknown', async () => {
   const s = scenario();
   const r = await conflictPush({ dir: s.w.b, remote: 'nowhere', branch: 'feat', headSha: s.headSha, baseSha: s.baseSha, commit: s.mergeCommit() });
   assert.equal(r.status, 'unknown'); assert.equal(exitOf(r.status), 1);
+});
+
+test('validateFixConfig: keys, ranges, defaults', () => {
+  const ok = validateFixConfig({ version: 1, test: 'npm test' });
+  assert.deepEqual(ok, { ok: true, value: { version: 1, setup: '', test: 'npm test', timeoutMs: 1_800_000 } });
+  assert.equal(validateFixConfig({ version: 1, test: 'x', setup: '' }).ok, true);
+  for (const bad of [{ version: 2, test: 'x' }, { test: 'x' }, { version: 1, test: '' }, { version: 1 }, { version: 1, test: 'x', extra: 1 },
+    { version: 1, test: 'x', timeoutMs: 999 }, { version: 1, test: 'x', timeoutMs: 7_200_001 }, { version: 1, test: 'x', timeoutMs: 1.5 },
+    { version: 1, test: 'x'.repeat(2001) }, { version: 1, test: 'x', setup: 5 }, [], null, 'x']) {
+    const r = validateFixConfig(bad);
+    assert.equal(r.ok, false, JSON.stringify(bad));
+    assert.match(r.errors[0], /^fix\.json: /);
+  }
+  assert.equal(validateFixConfig({ version: 1, test: 'x', y: 1 }).errors[0], 'fix.json: unknown key "y"');
+});
+
+function custom(files) {
+  const root = tmpDir('pr-conflict-c'); roots.push(root);
+  const w = world(root);
+  const put = (dir, f, text) => {
+    mkdirSync(join(dir, f.path, '..'), { recursive: true });
+    if (f.symlink) { try { rmSyncQuiet(join(dir, f.path)); } catch {} symlinkSync(text, join(dir, f.path)); } else writeFileSync(join(dir, f.path), text);
+  };
+  for (const f of files) put(w.a, f, f.init);
+  g(w.a, 'add', '-A'); g(w.a, 'commit', '-q', '--allow-empty', '-m', 'init2'); g(w.a, 'push', '-q', 'origin', 'dev');
+  g(w.a, 'checkout', '-q', '-B', 'feat', 'dev');
+  for (const f of files) if (f.head !== undefined) put(w.a, f, f.head);
+  g(w.a, 'add', '-A'); g(w.a, 'commit', '-qm', 'feat'); g(w.a, 'push', '-q', 'origin', 'feat');
+  g(w.a, 'checkout', '-q', 'dev');
+  for (const f of files) if (f.base !== undefined) put(w.a, f, f.base);
+  g(w.a, 'add', '-A'); g(w.a, 'commit', '-qm', 'dev'); g(w.a, 'push', '-q', 'origin', 'dev');
+  const headSha = g(w.a, 'rev-parse', 'feat');
+  g(w.a, 'push', '-q', 'origin', `${headSha}:refs/pull/7/head`);
+  g(w.b, 'fetch', '-q', 'origin'); g(w.b, 'merge', '-q', '--ff-only', 'origin/dev');
+  const baseSha = g(w.b, 'rev-parse', 'dev');
+  const merge = (edit) => {
+    g(w.b, 'checkout', '-q', '-B', 'run', headSha);
+    spawnSync('git', ['merge', '--no-ff', '--no-commit', baseSha], { cwd: w.b });
+    edit(w.b);
+    g(w.b, 'add', '-A'); g(w.b, 'commit', '-qm', 'merge');
+    const sha = g(w.b, 'rev-parse', 'HEAD');
+    g(w.b, 'checkout', '-q', 'dev');
+    return sha;
+  };
+  return { w, headSha, baseSha, merge };
+}
+const rmSyncQuiet = (p) => spawnSync('rm', ['-f', p]);
+
+test('verify: a conflicted name with a space and a newline is listed exactly', async () => {
+  const name = 'a b\nc.txt';
+  const s = custom([{ path: name, init: 'one\n', head: 'feat\n', base: 'dev\n' }]);
+  const sha = s.merge((d) => writeFileSync(join(d, name), 'feat\ndev\n'));
+  const r = await verify(s, sha);
+  assert.equal(r.status, 'yes', JSON.stringify(r));
+  assert.deepEqual(r.conflicted, [name]);
+});
+
+test('verify: base-only file, mode-only change and symlink retarget count as unrelated', async () => {
+  const files = [{ path: 'f.txt', init: 'one\n', head: 'feat\n', base: 'dev\n' }, { path: 'base.txt', init: 'a\n', base: 'b\n' },
+    { path: 'm.sh', init: '#!/bin/sh\n' }, { path: 'lnk', init: 'x', symlink: true }];
+  const resolveF = (d) => writeFileSync(join(d, 'f.txt'), 'feat\ndev\n');
+  const s = custom(files);
+  assert.equal((await verify(s, s.merge(resolveF))).status, 'yes');
+  const baseOnly = await verify(s, s.merge((d) => { resolveF(d); writeFileSync(join(d, 'base.txt'), 'c\n'); }));
+  assert.equal(baseOnly.reason, 'unrelated'); assert.match(baseOnly.message, /base\.txt/);
+  const mode = await verify(s, s.merge((d) => { resolveF(d); chmodSync(join(d, 'm.sh'), 0o755); }));
+  assert.equal(mode.reason, 'unrelated'); assert.match(mode.message, /m\.sh/);
+  const link = await verify(s, s.merge((d) => { resolveF(d); rmSyncQuiet(join(d, 'lnk')); symlinkSync('y', join(d, 'lnk')); }));
+  assert.equal(link.reason, 'unrelated'); assert.match(link.message, /lnk/);
+});
+
+test('verify: markers are found by content even when .gitattributes switches the diff off', async () => {
+  const s = custom([{ path: '.gitattributes', init: 'f.txt -diff\n*.bin binary\n' }, { path: 'f.txt', init: 'one\n', head: 'feat\n', base: 'dev\n' }]);
+  const r = await verify(s, s.merge((d) => writeFileSync(join(d, 'f.txt'), '<<<<<<< a\nx\n=======\ny\n>>>>>>> b\n')));
+  assert.equal(r.reason, 'markers'); assert.match(r.message, /f\.txt/);
+});
+
+test('verify: markers sized by conflict-marker-size are found', async () => {
+  const s = custom([{ path: '.gitattributes', init: 'f.txt conflict-marker-size=12\n' }, { path: 'f.txt', init: 'one\n', head: 'feat\n', base: 'dev\n' }]);
+  const r = await verify(s, s.merge((d) => writeFileSync(join(d, 'f.txt'), '<<<<<<<<<<<< a\nx\n============\ny\n>>>>>>>>>>>> b\n')));
+  assert.equal(r.reason, 'markers'); assert.match(r.message, /f\.txt/);
+});
+
+test('prepare: workflow files and binary files are refused and leave nothing', async () => {
+  const wf = custom([{ path: '.github/workflows/x.yml', init: 'a\n', head: 'b\n', base: 'c\n' }]);
+  const a = await conflictPrepare({ dir: wf.w.b, number: 7, base: 'dev', headSha: wf.headSha, id: 'wf' });
+  assert.deepEqual([a.status, a.reason, a.files], ['refused', 'workflow-files', ['.github/workflows/x.yml']]);
+  const bin = custom([{ path: 'img.dat', init: 'a\0\n', head: 'b\0\n', base: 'c\0\n' }]);
+  const b = await conflictPrepare({ dir: bin.w.b, number: 7, base: 'dev', headSha: bin.headSha, id: 'bin' });
+  assert.deepEqual([b.status, b.reason, b.files], ['refused', 'binary', ['img.dat']]);
+  assert.match(b.message, /img\.dat/);
+  for (const s of [wf, bin]) {
+    assert.equal(g(s.w.b, 'for-each-ref', 'refs/worca-resolve'), '');
+    assert.equal(g(s.w.b, 'branch', '--list', 'worca-resolve/*'), '');
+  }
+  const link = custom([{ path: 'lnk', init: 'x', head: 'y', base: 'z', symlink: true }]);
+  const c = await conflictPrepare({ dir: link.w.b, number: 7, base: 'dev', headSha: link.headSha, id: 'lnk' });
+  assert.deepEqual([c.reason, c.files], ['binary', ['lnk']]);
+});
+
+test('readFixConfig: reads the base commit only', async () => {
+  const s = custom([{ path: 'f.txt', init: 'one\n', head: 'feat\n', base: 'dev\n' }]);
+  g(s.w.a, 'checkout', '-q', 'feat'); mkdirSync(join(s.w.a, '.worca'), { recursive: true });
+  writeFileSync(join(s.w.a, '.worca', 'fix.json'), '{"version":1,"test":"true"}');
+  g(s.w.a, 'add', '-A'); g(s.w.a, 'commit', '-qm', 'cfg'); g(s.w.a, 'push', '-q', 'origin', 'feat');
+  g(s.w.b, 'fetch', '-q', 'origin');
+  const args = { dir: s.w.b, baseSha: s.baseSha, path: '.worca/fix.json' };
+  const missing = await readFixConfig(args);
+  assert.deepEqual([missing.status, missing.reason, exitOf(missing.status)], ['refused', 'no-tests', 3]);
+  assert.equal((await readFixConfig({ ...args, path: '' })).reason, 'no-tests');
+  assert.equal((await readFixConfig({ ...args, path: '../x.json' })).reason, 'bad-tests');
+  g(s.w.b, 'checkout', '-q', 'dev'); mkdirSync(join(s.w.b, '.worca'), { recursive: true });
+  writeFileSync(join(s.w.b, '.worca', 'fix.json'), '{"version":1,"test":"npm test","extra":1}');
+  g(s.w.b, 'add', '-A'); g(s.w.b, 'commit', '-qm', 'cfg-bad');
+  const bad = await readFixConfig({ ...args, baseSha: g(s.w.b, 'rev-parse', 'HEAD') });
+  assert.equal(bad.reason, 'bad-tests'); assert.match(bad.message, /unknown key "extra"/);
+  writeFileSync(join(s.w.b, '.worca', 'fix.json'), '{"version":1,"test":"npm test"}');
+  g(s.w.b, 'commit', '-qam', 'cfg-ok');
+  const ok = await readFixConfig({ ...args, baseSha: g(s.w.b, 'rev-parse', 'HEAD') });
+  assert.equal(ok.status, 'yes'); assert.equal(ok.config.test, 'npm test'); assert.equal(ok.config.timeoutMs, 1_800_000);
+});
+
+test('fixTestEnv: exactly five keys', () => {
+  assert.deepEqual(fixTestEnv({ home: '/h', tmp: '/t', base: { PATH: '/bin', SECRET_TOKEN: 'x' } }),
+    { PATH: '/bin', LANG: 'C.UTF-8', CI: 'true', HOME: '/h', TMPDIR: '/t' });
+  assert.equal(fixTestEnv({ home: '/h', tmp: '/t', base: { PATH: '/bin', LANG: 'de_DE.UTF-8' } }).LANG, 'de_DE.UTF-8');
+});
+
+const withTests = (s, n, test, over = {}) => ({ tests: { version: 1, setup: '', test, timeoutMs: 30_000, ...over }, testsInto: join(s.w.dir, `t-${n}`) });
+const noLeft = (s, n) => {
+  assert.equal(existsSync(join(s.w.dir, `t-${n}`)), false);
+  assert.equal(g(s.w.b, 'worktree', 'list').split('\n').length, 1);
+};
+
+test('verify with tests: pass, fail, setup fail, time-out, secrets hidden, tree untouched, cleaned up', async () => {
+  const s = scenario();
+  const sha = s.mergeCommit();
+  const pass = await verify(s, sha, withTests(s, 1, 'test -z "$WORCA_GH_WRITE_TOKEN" && echo x > f.txt'));
+  assert.equal(pass.status, 'yes', JSON.stringify(pass));
+  assert.equal(pass.tests.test, 'test -z "$WORCA_GH_WRITE_TOKEN" && echo x > f.txt'); assert.equal(typeof pass.tests.ms, 'number');
+  assert.equal(g(s.w.b, 'rev-parse', sha), sha);
+  noLeft(s, 1);
+  const none = await verify(s, sha);
+  assert.equal(none.tests, null);
+  const failed = await verify(s, sha, withTests(s, 2, 'exit 3'));
+  assert.deepEqual([failed.status, failed.reason], ['refused', 'tests-failed']); assert.match(failed.message, /exit 3/); assert.match(failed.message, /3/);
+  noLeft(s, 2);
+  const setup = await verify(s, sha, withTests(s, 3, 'true', { setup: 'exit 1' }));
+  assert.equal(setup.reason, 'setup-failed'); assert.match(setup.message, /exit 1/);
+  noLeft(s, 3);
+  const slow = await verify(s, sha, withTests(s, 4, 'sleep 5', { timeoutMs: 1000 }));
+  assert.equal(slow.reason, 'tests-timeout'); assert.match(slow.message, /sleep 5/);
+  noLeft(s, 4);
+  mkdirSync(join(s.w.dir, 't-5'));
+  const taken = await verify(s, sha, withTests(s, 5, 'true'));
+  assert.deepEqual([taken.status, taken.reason], ['unknown', 'git-failed']);
+  const env = await verify(s, sha, withTests(s, 6, 'test "$(env | wc -l | tr -d " ")" -le 8'));
+  assert.equal(env.status, 'yes', JSON.stringify(env));
+});
+
+test('push: after is the branch head read once more', async () => {
+  const s = scenario();
+  const sha = s.mergeCommit();
+  const args = { dir: s.w.b, branch: 'feat', headSha: s.headSha, baseSha: s.baseSha, commit: sha };
+  const ok = await conflictPush(args);
+  assert.equal(ok.status, 'yes'); assert.equal(ok.after, sha);
+  const m = scenario();
+  let calls = 0;
+  const elsewhere = 'e'.repeat(40);
+  const r = await conflictPush({ dir: m.w.b, branch: 'feat', headSha: m.headSha, baseSha: m.baseSha, commit: m.mergeCommit(),
+    remoteBranchSha: async () => (calls++ ? { ok: true, sha: elsewhere } : { ok: true, sha: m.headSha }) });
+  assert.equal(r.status, 'yes'); assert.equal(r.after, elsewhere);
 });

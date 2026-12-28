@@ -128,6 +128,9 @@ test('usage: --run and --verdict together, no --pr without --dry-run, a bad --he
   const verb = await run(['pr', 'bogus']);
   assert.equal(verb.code, 2);
   assert.match(verb.stderr, /unknown pr command "bogus"/);
+  const conflict = await run(['pr', 'conflict', 'check']);
+  assert.equal(conflict.code, 2);
+  assert.match(conflict.stderr, /unknown pr command "conflict"/);
 });
 
 test('posts on GitHub through the existing host', async () => {

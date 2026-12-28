@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
-import { prControl, waitLine, limitsLine, budgetLine, budgetTip, budgetEditField, BUDGET_ADD_FIELD, budgetLimits, BUDGET_WAIT_TIP, renderAutomations, eventStatus, ruleSummary, ruleGuardrailField, ruleGuardrailsId, FIX_CONFLICTS_FIELD, reviewOptions } from '../ui/public/automations-view.mjs';
+import { prControl, waitLine, limitsLine, budgetLine, budgetTip, budgetEditField, BUDGET_ADD_FIELD, budgetLimits, BUDGET_WAIT_TIP, renderAutomations, eventStatus, ruleSummary, ruleGuardrailField, ruleGuardrailsId, FIX_CONFLICTS_FIELD, FIX_TESTS_FIELD, reviewOptions } from '../ui/public/automations-view.mjs';
 
 const trackDom = useDomRelease(afterEach);
 const domOf = () => trackDom(new JSDOM('<!doctype html><body></body>'));
@@ -249,6 +249,13 @@ test('reviewOptions: the switch is stored only when on, and only with comments',
   assert.deepEqual(reviewOptions({ comments: 'yes', replyWorkflowId: 'wf_r', fixConflicts: 'yes' }), { comments: true, replyWorkflowId: 'wf_r', fixConflicts: true });
   assert.equal(FIX_CONFLICTS_FIELD.switch, true);
   assert.match(FIX_CONFLICTS_FIELD.hint, /runs the pull request's tests on this machine/);
+  assert.deepEqual(reviewOptions({ comments: 'yes', fixConflicts: 'yes', fixTestsFile: ' .worca/fix.json ' }), { comments: true, fixConflicts: true, fixTestsFile: '.worca/fix.json' });
+  assert.deepEqual(reviewOptions({ comments: 'yes', fixConflicts: 'yes', fixTestsFile: '  ' }), { comments: true, fixConflicts: true });
+  assert.deepEqual(reviewOptions({ comments: 'yes', fixConflicts: '', fixTestsFile: 'x.json' }), { comments: true });
+  assert.equal(FIX_TESTS_FIELD.id, 'fixTestsFile');
+  assert.match(FIX_TESTS_FIELD.hint, /empty home and without keys.*with network.*the GitHub way/);
+  for (const reason of ['no-tests', 'bad-tests', 'workflow-files', 'binary', 'setup-failed', 'tests-failed', 'tests-timeout'])
+    assert.notEqual(eventStatus({ status: 'refused', reason }).reason, reason, reason);
 });
 
 test('ruleSummary names the fix-conflicts offer once; eventStatus has words for attempts', () => {

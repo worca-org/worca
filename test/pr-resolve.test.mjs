@@ -13,15 +13,16 @@ const REPO = 'o/r';
 const NOW = Date.parse('2026-12-10T12:00:00Z');
 beforeEach(() => { getDb().exec('DELETE FROM automation_rules; DELETE FROM automation_events'); });
 
-const mkRule = (options = { comments: true, fixConflicts: true }, over = {}) => createRule({ projectKey: 'p1', projectDir: '/repo', repo: REPO, event: 'pr.opened',
+const mkRule = (options = { comments: true, fixConflicts: true, fixTestsFile: '.worca/fix.json' }, over = {}) => createRule({ projectKey: 'p1', projectDir: '/repo', repo: REPO, event: 'pr.opened',
   action: 'review', workflowId: 'wf_review', options, now: NOW, ...over });
 const prOf = (over = {}) => ({ number: 7, state: 'open', html_url: `https://github.com/${REPO}/pull/7`, title: 'T', mergeable: false,
   head: { sha: 'a'.repeat(40), ref: 'feat', repo: { full_name: REPO } }, base: { ref: 'main', repo: { full_name: REPO } }, ...over });
 
-test('isFixCommand: the exact command on a line, not quoted, fenced, indented, inline or extended', () => {
-  for (const ok of ['/worca fix conflicts', '  /WORCA  fix   conflicts  ', '\n\n/worca fix conflicts', '/worca fix conflicts\nplease']) assert.equal(isFixCommand(ok), true, ok);
-  for (const no of ['> /worca fix conflicts', '```\n/worca fix conflicts\n```', '~~~\n/worca fix conflicts\n~~~', '    /worca fix conflicts', '\t/worca fix conflicts',
-    '`/worca fix conflicts`', '/worca fix conflicts now', 'please /worca fix conflicts', '/worca approve', '', null, 'thanks\n/worca fix conflicts', '```\nx\n```\n/worca fix conflicts']) assert.equal(isFixCommand(no), false, String(no));
+test('isFixCommand: only the very first line, exactly', () => {
+  for (const ok of ['/worca fix conflicts', '/WORCA  fix   conflicts  ', '/worca fix conflicts\r\n', '/worca fix conflicts\nplease']) assert.equal(isFixCommand(ok), true, ok);
+  for (const no of ['\n/worca fix conflicts', '\n\n/worca fix conflicts', ' /worca fix conflicts', '  /WORCA  fix   conflicts  ', '> /worca fix conflicts', '- /worca fix conflicts',
+    '`/worca fix conflicts`', '<!-- x -->\n/worca fix conflicts', '<!-- /worca fix conflicts -->', '```\n/worca fix conflicts\n```', '    /worca fix conflicts', '\t/worca fix conflicts',
+    '/worca fix conflicts now', 'please /worca fix conflicts', '/worca approve', '', null, 'thanks\n/worca fix conflicts']) assert.equal(isFixCommand(no), false, String(no));
 });
 
 test('isFreshComment: an edited comment is not fresh', () => {
@@ -66,15 +67,14 @@ test('a review post that failed leaves no offer row, so the retry still offers',
   assert.equal(offerPosted({ rule, event: { repo: REPO, number: 7 }, tail: conflictLine('main') }, { now: () => NOW }), false);
 });
 
-test('UNKNOWN reads again three times, then says nothing and keeps the offer memory', async () => {
+test('UNKNOWN reads once with no sleep, then says nothing and keeps the offer memory', async () => {
   const rule = mkRule();
-  const n = noteFor(rule, prOf({ mergeable: null }));
+  let slept = 0;
+  const n = noteFor(rule, prOf({ mergeable: null }), { sleep: async () => { slept++; } });
   assert.equal(await n.run(), null);
-  assert.equal(n.calls.length, 4);
+  assert.equal(n.calls.length, 1);
+  assert.equal(slept, 0);
   assert.equal(listEvents({ limit: 10 }).length, 0);
-  const late = noteFor(rule, [prOf({ mergeable: null }), prOf()]);
-  assert.equal(await late.run(), conflictLine('main', { offer: true }));
-  assert.equal(late.calls.length, 2);
 });
 
 test('fork, Azure and option off give the plain line and no offer row', async () => {
@@ -101,22 +101,12 @@ test('rememberOffer / forgetOffer keep one row', () => {
   assert.equal(listEvents({ limit: 10 }).length, 1);
 });
 
-test('resolveOutcome parses, cleans and refuses doubt', () => {
-  const ok = resolveOutcome([{ cycle: 1, summary: 'x' }, { cycle: 2, summary: `- Resolved \`a.js\`: kept\u0007 both ${AUTOMATION_MARKER}\nResolved b.js: took theirs\nTests passed: npm run t\nTests passed: node --test x` }]);
-  assert.deepEqual(ok.files, [{ path: 'a.js', how: 'kept both' }, { path: 'b.js', how: 'took theirs' }]);
-  assert.deepEqual(ok.tests, { kind: 'passed', commands: ['npm run t', 'node --test x'] });
-  const none = resolveOutcome([{ summary: 'No related tests: docs only' }]);
-  assert.equal(none.ok, false);
-  assert.match(none.why, /found no related tests: docs only/);
-  const could = resolveOutcome([{ summary: 'Tests could not run: npm t: no network' }]);
-  assert.equal(could.ok, false);
-  assert.match(could.why, /could not run: npm t: no network/);
-  assert.equal(resolveOutcome([{ summary: 'No related tests: a\nNo related tests: b' }]).ok, false);
-  assert.equal(resolveOutcome([{ summary: 'Tests passed: x\nNo related tests: y' }]).ok, false);
-  assert.equal(resolveOutcome([{ summary: 'Tests passed: x\nTests failed: y' }]).ok, false);
+test('resolveOutcome parses the files, ignores test lines and refuses doubt', () => {
+  const ok = resolveOutcome([{ cycle: 1, summary: 'x' }, { cycle: 2, summary: `- Resolved \`a.js\`: kept\u0007 both ${AUTOMATION_MARKER}\nResolved b.js: took theirs\nTests failed: npm run t\nNo related tests: y` }]);
+  assert.deepEqual(ok, { ok: true, files: [{ path: 'a.js', how: 'kept both' }, { path: 'b.js', how: 'took theirs' }] });
+  assert.equal(resolveOutcome([{ summary: 'x' }]).ok, true);
   assert.equal(resolveOutcome([{ summary: 'Tests passed: x', verdict: 'request_changes' }]).ok, false);
   assert.equal(resolveOutcome([]).ok, false);
-  assert.equal(resolveOutcome([{ summary: `Tests passed: ${'x'.repeat(500)}` }]).tests.commands[0].length, 286);
 });
 
 test('resolveGuardrailsId keeps Strict and Confined, tightens the rest', () => {
@@ -166,7 +156,7 @@ test('permission lost at start: ignored, no run and no reply', async () => {
       permission: async () => ({ ok: true, role: h.roles.shift() }) }),
     remoteOf: async () => 'origin',
     git: { fetchRefs: async () => ({ ok: true }),
-      run: async (args) => (args[0] === 'merge-tree' ? { ok: false, code: 1, stdout: `${sha('c')}\nf.txt\n` }
+      run: async (args) => (args[0] === 'merge-tree' ? { ok: false, code: 1, stdout: `${sha('c')}\0f.txt\0` }
         : { ok: true, stdout: args.join(' ').includes('/base') ? sha('b') : sha('a') }) },
     startRun: async (b) => { h.runs.push(b); return { status: 200, body: {} }; },
     now: () => NOW, log: () => {},

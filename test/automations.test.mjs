@@ -16,6 +16,7 @@ import {
 } from '../src/core/automation-reviews.mjs';
 import { budgetActionError, monthSpend, budgetStatus, monthStartUtc, nextMonthStartUtc } from '../src/core/automation-budget.mjs';
 import { WATCH_MARKER } from '../src/core/pr-watch.mjs';
+import { normalizeOptions, optionsError } from '../src/core/automations.mjs';
 import { withoutCheckoutSettings } from '../src/core/checkout-free.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { ensureAutomationTemplate, TEMPLATE_FOR_ACTION } from '../src/core/automation-templates.mjs';
@@ -2087,4 +2088,14 @@ test('review: a post after pr-unread clears the reason', async () => {
   await h.engine.tick();
   const ev = listEvents().find((e) => e.number === 4);
   assert.deepEqual([ev.status, ev.reason, ev.posted], ['done', null, true]);
+});
+
+test('fixTestsFile: trimmed when kept, refused when not a safe repo path, and the engine exports scoped', () => {
+  assert.equal(normalizeOptions({ fixTestsFile: '  .worca/pr-review/fix.json ' }).fixTestsFile, '.worca/pr-review/fix.json');
+  assert.equal('fixTestsFile' in normalizeOptions({ fixTestsFile: '   ' }), false);
+  const ctx = { event: 'pr.opened', action: 'review' };
+  assert.equal(optionsError({ fixTestsFile: '.worca/pr-review/fix.json' }, ctx), null);
+  assert.match(optionsError({ fixTestsFile: '../x.json' }, ctx), /^options\.fixTestsFile: /);
+  assert.match(optionsError({ fixTestsFile: 7 }, ctx), /^options\.fixTestsFile: /);
+  assert.equal(typeof createAutomationEngine({ host: {}, ownLogins: async () => [] }).scoped, 'function');
 });

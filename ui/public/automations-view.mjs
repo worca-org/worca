@@ -36,7 +36,8 @@ const REASONS = Object.freeze({
   'not-allowed': 'no write access · no answer posted', 'permission-unread': 'the commenter\'s access could not be read · no answer posted',
   fork: 'a pull request from a fork', merged: 'the pull request is merged', 'no-conflict': 'no conflict any more', 'watch-busy': 'Watch PR is on it',
   attempts: 'this pull request had 2 attempts', busy: 'another fix is at work', moved: 'the branch moved', commits: 'not exactly one merge commit',
-  markers: 'conflict markers left', unrelated: 'files outside the conflict changed', tests: 'the tests failed or were not reported',
+  markers: 'conflict markers left', unrelated: 'files outside the conflict changed', 'no-tests': 'no tests file on the base branch', 'bad-tests': 'the tests file is not valid', 'workflow-files': 'files under .github/ are in conflict', binary: 'files in conflict are not text',
+  'setup-failed': 'the setup of the tests failed', 'tests-failed': 'the tests failed', 'tests-timeout': 'the tests ran out of time',
   'push-refused': 'the push was refused', 'fetch-failed': 'the branches could not be read', 'cost-cap': 'cost cap reached', interrupted: 'interrupted',
   question: 'a question · commented, no run', 'needs-info': 'unclear · asked for details, no run',
   comment: 'a comment asked for another round',
@@ -115,10 +116,13 @@ export const FIX_CONFLICTS_FIELD = Object.freeze({ id: 'fixConflicts', switch: t
   label: 'Offer to fix merge conflicts (GitHub, PR review rules that run again on comments)',
   hint: 'When a reviewed pull request conflicts, the review offers a fix. A collaborator with write access replies /worca fix conflicts. Worca merges the base branch, runs the pull request\'s tests on this machine and pushes one merge commit.' });
 
+export const FIX_TESTS_FIELD = Object.freeze({ id: 'fixTestsFile', label: 'Tests file for fixing conflicts (on the base branch)', placeholder: '.worca/pr-review/fix.json',
+  hint: 'Read from the base branch. Empty: nothing is tested, so nothing is pushed. The tests of the pull request run on this machine with an empty home and without keys, but with the rights of the user who runs Worca and with network. For pull requests from people you do not trust, use the GitHub way.' });
+
 export function reviewOptions(v) {
   if (v.comments !== 'yes') return {};
   return { comments: true, ...(v.replyWorkflowId && v.replyWorkflowId !== 'none' ? { replyWorkflowId: v.replyWorkflowId } : {}),
-    ...(v.fixConflicts === 'yes' ? { fixConflicts: true } : {}) };
+    ...(v.fixConflicts === 'yes' ? { fixConflicts: true } : {}), ...(v.fixConflicts === 'yes' && String(v.fixTestsFile ?? '').trim() ? { fixTestsFile: String(v.fixTestsFile).trim() } : {}) };
 }
 
 export function ruleGuardrailField(sets) {

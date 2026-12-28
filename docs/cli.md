@@ -162,7 +162,6 @@ For scripts and CI wrappers, `worca` exits with:
 
 `worca pr post` exits 0 when the review is posted, already there or a dry run printed, 1 when it was not posted (the pull request or its reviews could not be read, the host refused it, or the run wrote no review), 2 on a usage error or an invalid verdict file, and 3 when the pull request is closed or its head moved on. `--key` tells two reviews of one head apart (default: the `--run` id, else a hash of the `--verdict` file) and `--as` names the login Worca posts as when it cannot be read from the host.
 
-`worca pr conflict check|prepare|verify|push` runs one part of fixing a pull request's conflicts and prints its result with `--json`. Exit 0 is yes, 3 refused (the reason is in the output), 1 could not be found out, 2 a usage error. It never creates the database.
 
 Nothing is thrown away on a pause. The cause is printed with the pause block on stdout, and
 `worca resume <pipelineId>` picks the run up where it stopped, on the model it was started with (`--model`, or the
