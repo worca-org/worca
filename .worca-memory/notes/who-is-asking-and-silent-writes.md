@@ -1,8 +1,8 @@
 ---
 name: who-is-asking-and-silent-writes
-description: Read before code needs "the person of this request" without an argument, writes a one-time record into store_meta, or removes a key or a box from the settings
-paths: src/core/billing.mjs, src/core/settings.mjs, src/core/db.mjs, src/core/migrations/**, ui/server/settings.mjs, ui/public/chat-settings-view.mjs
-updated: 2026-12-27T19:17:58.905Z
+description: Read before code needs "the person of this request" without an argument, writes a one-time record into store_meta, removes a key or a box from the settings, or
+paths: src/core/billing.mjs, src/core/settings.mjs, src/core/db.mjs, src/core/migrations/**, ui/server/settings.mjs, ui/public/chat-settings-view.mjs, src/core/chat/conversation*.mjs, ui/server/run-start*.mjs, ui/server/run-sequences.mjs
+updated: 2026-12-28T06:10:30.122Z
 author: Denislav Prinov
 ---
 
@@ -22,3 +22,11 @@ Found 2026-12-27 while checking plan 1 of the new chat at `6046c9b88`, by readin
 - **A removed box in the settings can switch a value.** `collectRunStartToggle` (`ui/public/chat-settings-view.mjs`) answers
   `auto` when its box is not on the page, and the save sends it. Remove the collector together with the box. On the server a
   POST that names no known key clears `root`: a retired key stays known.
+
+## A yes and a button belong to one screen (review 4 of "Who does what", 2026-12-28, both major)
+- **The stored card does not say what the pressing screen showed.** A 409 for one tab writes new questions on the card, and a second tab that
+  is not redrawn yet then agrees to them with its plain Start, money included. The press has to send the `ok` words it showed; the server
+  counts only those that also stand on the card. Probe: two screens, press on A, then the same old body from B: B must get 409 too.
+- **"Send, then retire every button but mine" kills the newer set when two redraws overlap** (a thread's header is redrawn from the parent
+  channel's queue and from the thread's own). Note what is live before the new buttons are made and retire only that. Probe: hold the answer
+  of the first edit, redraw once more, let it go, press the visible button.
