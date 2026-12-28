@@ -55,7 +55,10 @@ Drop an issue when any of these holds, and give a one-line reason that starts wi
 - `no consequence`: nothing breaks for anyone;
 - `not in this change`: the code is not changed or made worse by the pull request;
 - `style`: it is about style, formatting or naming taste;
+- `too small`: a `minor` or `suggestion` that no user, operator or maintainer would notice if it stayed. Typical: no test for a line of wiring or a message, a parse test that skips one more case, a doc line for a new option, a limit that is off by a detail;
 - `duplicate of <title>`: another kept issue already says it.
+
+Of the `minor` and `suggestion` issues that remain, keep at most two in all, the ones with the largest consequence, and drop the others as `too small`. Missing tests for the risky part of the change are not small: they keep their severity.
 
 ## Merge
 
