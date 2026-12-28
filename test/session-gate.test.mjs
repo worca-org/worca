@@ -277,3 +277,20 @@ test('a locked-down step never joins a session host: it is left out of the specs
   await trio._sessionGate();
   assert.deepEqual(trio._sessionSpecs.map((x) => [x.sid, x.members]), [[SID, before[0].filter((id) => id !== 'n_plan')]]);
 });
+
+test('an outputs-only step never joins a session host: it is left out of the specs, and a group left too small is not formed', async () => {
+  const writes = (o, id) => { o.resolved.nodeCtx[id] = { ...o.resolved.nodeCtx[id], meta: { ...o.resolved.nodeCtx[id].meta, writes: 'outputs' } }; return o; };
+  const pair = writes(gateFor(), 'n_review');
+  assert.deepEqual(await pair._sessionGate(), []);
+  assert.deepEqual(pair._sessionSpecs, []);
+  const t = structuredClone(SEED_TEMPLATES.find((s) => s.id === 'wf_quick-fix'));
+  for (const id of ['n_plan', 'n_impl', 'n_review']) t.nodes.find((n) => n.id === id).config.session = SID;
+  const reg = loadAgentRegistry();
+  const trio = createOrchestrator({ projectDir: join(tmpdir(), 'worca-sess-gate'), claude: { mock: true, engine: 'claude' } });
+  trio._adoptResolvedGraph(resolvedFromManifest(buildGraphManifest(t, reg), reg));
+  await trio._sessionGate();
+  const before = trio._sessionSpecs.map((x) => x.members);
+  writes(trio, 'n_plan');
+  await trio._sessionGate();
+  assert.deepEqual(trio._sessionSpecs.map((x) => [x.sid, x.members]), [[SID, before[0].filter((id) => id !== 'n_plan')]]);
+});

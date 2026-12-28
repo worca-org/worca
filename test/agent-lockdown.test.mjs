@@ -146,3 +146,124 @@ test('lockdownRefusal: the text; a same-key script is not it; a role on another 
   assert.equal(lockdownRefusal(null, 'codex', own), null);
   assert.equal(msg.includes('\u2014'), false, 'no em dash');
 });
+
+test('outputsForeignTool: Monitor, Bash, PowerShell, WebFetch, NotebookEdit, TodoWrite, * and a bare Task are named; MultiEdit, Skill, mcp names and fan-out Task/Agent pass', async () => {
+  const { outputsForeignTool, writesOutputsToolMessage } = await import('../src/core/graph/agent-lockdown.mjs');
+  for (const t of ['Monitor', 'Bash', 'PowerShell', 'WebFetch', 'NotebookEdit', 'TodoWrite', '*', 'Task']) {
+    assert.equal(outputsForeignTool({ tools: ['Read', t] }), t, t);
+  }
+  assert.equal(outputsForeignTool({ tools: ['Bash(git:*)'] }), 'Bash');
+  assert.equal(outputsForeignTool({ tools: ['MultiEdit', 'Skill', 'mcp__x__y', 'Read(src/**)'] }), null);
+  assert.equal(outputsForeignTool({ tools: ['Task', 'Agent'], fanOut: true }), null);
+  assert.equal(outputsForeignTool({ fanOut: true }), null);
+  assert.equal(outputsForeignTool({ tools: ['Monitor'], fanOut: true }), 'Monitor');
+  assert.equal(writesOutputsToolMessage('k', 'Monitor'), 'node "k" may write only its own output files, so it may hold only Read, Write, Edit, MultiEdit, Grep, Glob and Skill, but it keeps the tool Monitor. Remove the tool from the agent.');
+});
+
+test('writesOutputsToolRefusal and lockdownRefusal for an outputs-only node', async () => {
+  const { writesOutputsToolRefusal, lockdownRefusal: refuse, writesOutputsNodeKey } = await import('../src/core/graph/agent-lockdown.mjs');
+  const node = (extra = {}) => ({ key: 'prReviewCore', meta: { writes: 'outputs' }, ...extra });
+  assert.equal(writesOutputsToolRefusal([node()]), null);
+  assert.equal(writesOutputsToolRefusal([node({ fanOut: true })]), null);
+  assert.match(writesOutputsToolRefusal([node({ tools: ['Bash'] })]), /node "prReviewCore" may write only its own output files, so it may hold only .* but it keeps the tool Bash/);
+  assert.match(writesOutputsToolRefusal([node({ tools: ['Monitor'] })]), /keeps the tool Monitor/);
+  assert.equal(writesOutputsToolRefusal([{ key: 'x', tools: ['Bash'] }]), null);
+  assert.equal(writesOutputsNodeKey([{ key: 'x' }, node()]), 'prReviewCore');
+  assert.equal(refuse([node()], 'claude', () => 'claude'), null);
+  assert.match(refuse([node()], 'codex', () => 'codex'), /may write only its own output files, a guard only Claude Code can hold/);
+  assert.match(refuse([node({ roles: { r: {} } })], 'codex', (_n, r) => (r ? 'codex' : 'claude')), /prReviewCore/);
+  assert.equal(refuse([{ key: 'x' }], 'codex', () => 'codex'), null);
+});
+
+test('applyOutputsGuard: exact files, skill shell off, nothing else touched; refusals', async () => {
+  const { applyOutputsGuard, writesOutputsToolMessage } = await import('../src/core/graph/agent-lockdown.mjs');
+  const f = full('prReviewCore', { meta: { key: 'prReviewCore', writes: 'outputs' } });
+  const o = { cwd: '/w', allowedTools: ['Read', 'Write'], tools: ['Read', 'Write'], disallowedTools: ['Agent'], permissionRules: { deny: ['Read(.env*)'] }, mcpServerGrants: ['mcp__x'], mcpConfigPath: '/m.json', extraSettings: { a: 1 } };
+  const out = applyOutputsGuard(o, f);
+  assert.deepEqual([out.mcpConfigPath, out.mcpServerGrants, out.strictMcpConfig], [undefined, undefined, true]);
+  assert.deepEqual(out.writeGuard.allowedFiles, lockdownWriteFiles(f, null));
+  assert.deepEqual(out.extraSettings, { a: 1, disableSkillShellExecution: true });
+  const gone = { writeGuard: undefined, extraSettings: undefined, mcpConfigPath: undefined, mcpServerGrants: undefined, strictMcpConfig: undefined };
+  assert.deepEqual({ ...out, ...gone }, { ...o, ...gone });
+  const same = baseOpts();
+  assert.equal(applyOutputsGuard(same, full('planner')), same);
+  assert.equal(applyOutputsGuard(same, full('promoBrand', { meta: { key: 'promoBrand', writes: 'outputs' } })), same);
+  assert.throws(() => applyOutputsGuard({ ...o, engine: 'codex' }, f), /cannot run on codex/);
+  assert.throws(() => applyOutputsGuard({ ...o, execEnv: { remote: true } }, f), /remote sandbox/);
+  assert.throws(() => applyOutputsGuard(o, { ...f, sessionHost: {} }), /cannot join a session/);
+  assert.throws(() => applyOutputsGuard(o, { ...f, node: { tools: ['Monitor'] } }), (e) => e.code === 'LOCKDOWN' && e.message === writesOutputsToolMessage('prReviewCore', 'Monitor'));
+  assert.throws(() => applyOutputsGuard({ ...o, readGuard: {} }, { ...f, node: { tools: ['Bash'] } }), /keeps the tool Bash/);
+  assert.throws(() => applyOutputsGuard(o, { ...f, outputs: {}, verdict: undefined, questionsFile: undefined, formRepair: undefined }), /no output file/);
+});
+
+test('the guard refuses every file but the step\'s own, through the real evaluateWrite', async () => {
+  const { applyOutputsGuard } = await import('../src/core/graph/agent-lockdown.mjs');
+  const { evaluateWrite } = await import('../src/core/design/write-guard.mjs');
+  const { mkdtempSync, writeFileSync, symlinkSync, realpathSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = realpathSync(mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'outg-')));
+  const mine = join(dir, 'pr-core-review-cycle1.md');
+  const f = { meta: { key: 'prReviewCore', writes: 'outputs' }, pipelineDir: dir, outputs: { r: { path: mine } }, verdict: { path: join(dir, 'pr-core-review-cycle1.json') } };
+  const { allowedFiles } = applyOutputsGuard({ allowedTools: ['Read'] }, f).writeGuard;
+  const scan = join(dir, 'pr-scan.json');
+  writeFileSync(scan, '{}');
+  const ok = (p) => evaluateWrite(p, [], { allowedFiles }) === null;
+  assert.equal(ok({ tool_name: 'Write', tool_input: { file_path: mine } }), true);
+  for (const tool of ['Write', 'Edit', 'MultiEdit']) {
+    for (const file_path of [scan, join(dir, 'pr-security-review-cycle1.md'), join(dir, 'pr-challenged-cycle2.md'), `${dir}/x/../pr-scan.json`, `${dir}/../out.md`]) {
+      assert.equal(ok({ tool_name: tool, tool_input: { file_path } }), false, `${tool} ${file_path}`);
+    }
+  }
+  assert.equal(ok({ tool_name: 'Write', tool_input: { file_path: join(dir, 'pr-core-review-cycle1.json') } }), true);
+  symlinkSync(scan, join(dir, 'pr-core-review-cycle1.json'));
+  assert.equal(ok({ tool_name: 'Write', tool_input: { file_path: join(dir, 'pr-core-review-cycle1.json') } }), false, 'its own path turned into a link');
+  assert.equal(ok({ tool_name: 'NotebookEdit', tool_input: { notebook_path: join(dir, 'pr-design-review-cycle1.md') } }), false);
+  assert.equal(ok({ tool_name: 'Write', agent_id: 'a', agent_type: 'investigator', tool_input: { file_path: join(dir, 'pr-design-review-cycle1.md') } }), false);
+});
+
+test('applyOutputsGuard: the pool is exactly the list; sub-agents lose the shell, and Skill under a read guard', async () => {
+  const { applyOutputsGuard } = await import('../src/core/graph/agent-lockdown.mjs');
+  const f = full('prReviewCore', { meta: { key: 'prReviewCore', writes: 'outputs' }, node: { key: 'prReviewCore', fanOut: true, tools: ['mcp__x__y'] } });
+  const o = {
+    tools: ['Read', 'Write', 'Task', 'Agent', 'WebFetch', 'ToolSearch'],
+    allowedTools: ['Read', 'Write', 'Bash', 'WebFetch', 'mcp__x__y', 'Task', 'Agent'],
+    agents: { 'worca-investigator': { description: 'd', tools: ['Read', 'Bash'] }, bare: {} },
+  };
+  const out = applyOutputsGuard(o, f);
+  assert.deepEqual(out.tools, ['Read', 'Write', 'Task', 'Agent']);
+  assert.deepEqual(out.allowedTools, ['Read', 'Write', 'Task', 'Agent']);
+  assert.deepEqual(out.agents['worca-investigator'].tools, ['Read', 'Grep', 'Glob', 'Skill']);
+  assert.deepEqual(out.agents.bare.tools, ['Read', 'Grep', 'Glob', 'Skill']);
+  assert.equal(out.agents['worca-investigator'].description, 'd');
+  assert.deepEqual(applyOutputsGuard({ ...o, readGuard: {} }, f).agents['worca-investigator'].tools, ['Read', 'Grep', 'Glob']);
+  const plain = applyOutputsGuard({ tools: ['Read', 'Task'], allowedTools: ['Task'] }, full('prReviewCore', { meta: { key: 'prReviewCore', writes: 'outputs' } }));
+  assert.deepEqual([plain.tools, plain.allowedTools, plain.agents], [['Read'], [], undefined]);
+});
+
+test('gate and spawn agree on every tool set and every rule set', async () => {
+  const { applyOutputsGuard, writesOutputsToolRefusal } = await import('../src/core/graph/agent-lockdown.mjs');
+  const toolSets = [[], ['Bash'], ['Monitor'], ['MultiEdit']];
+  const rules = [{}, { deny: ['Bash'] }, { deny: ['Bash(*)'] }, { readGuard: {} }];
+  for (const tools of toolSets) for (const fanOut of [false, true]) for (const r of rules) {
+    const nc = { kind: 'agent', key: 'prReviewCore', meta: { writes: 'outputs' }, tools, fanOut };
+    const f = full('prReviewCore', { meta: { key: 'prReviewCore', writes: 'outputs' }, node: nc });
+    const opts = { allowedTools: ['Read'], tools: ['Read'], permissionRules: r.deny ? { deny: r.deny } : undefined, disallowedTools: r.deny, ...(r.readGuard ? { readGuard: {} } : {}) };
+    const gate = writesOutputsToolRefusal([nc]);
+    let spawn = null;
+    try { applyOutputsGuard(opts, f); } catch (e) { spawn = e.message; }
+    assert.equal(spawn, gate, JSON.stringify({ tools, fanOut, r }));
+  }
+});
+
+test('a literal .. in the path is refused even when it names the step\'s own file', async () => {
+  const { evaluateWrite } = await import('../src/core/design/write-guard.mjs');
+  const { mkdtempSync, realpathSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = realpathSync(mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'outg-')));
+  const mine = `${dir}/pr-core-review-cycle1.md`;
+  const allowedFiles = [mine];
+  assert.equal(evaluateWrite({ tool_name: 'Write', tool_input: { file_path: mine } }, [], { allowedFiles }), null);
+  assert.notEqual(evaluateWrite({ tool_name: 'Write', tool_input: { file_path: `${dir}/sub/../pr-core-review-cycle1.md` } }, [], { allowedFiles }), null);
+});

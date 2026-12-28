@@ -491,3 +491,10 @@ test('a complete v2 PUT that omits icon and iconImage clears both', async () => 
   const onDisk = await sidecarOf('iconGuy');
   assert.ok(!onDisk.icon && !onDisk.iconImage, 'neither survives on disk');
 });
+
+test('a complete v2 PUT without writes clears it', async () => {
+  const on = await updateAgent('docsWriter', { meta: { ...META, writes: 'outputs' } });
+  assert.equal(on.meta.writes, 'outputs');
+  const off = await updateAgent('docsWriter', { meta: { ...META } });
+  assert.equal(off.meta.writes, undefined);
+});

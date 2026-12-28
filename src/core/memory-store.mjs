@@ -393,6 +393,18 @@ export function renderMemoryBlock(sections, { engine = 'claude', teamDir = null,
   return `${lines.join('\n')}\n`;
 }
 
+const WRITABLE_MARKER = 'The directories below hold the WRITABLE copy';
+const READ_ONLY_NOTICE = 'This step writes only its own output files: read these notes, never write one.';
+
+export function readOnlyMemoryBlock(block) {
+  if (typeof block !== 'string' || !block) return '';
+  const lines = block.split('\n');
+  const at = lines.findIndex((l) => l.includes(WRITABLE_MARKER));
+  if (at < 0) return block;
+  lines[at] = `${lines[at].slice(0, lines[at].indexOf(WRITABLE_MARKER))}${READ_ONLY_NOTICE}`;
+  return lines.join('\n');
+}
+
 const DEFAULT_DEFRAG = Object.freeze({ writes: 10, files: 30, bytesPct: 60, alwaysOnBytes: 16384 });
 const names = (list) => `${list.slice(0, 3).map((e) => `${e.name}.md`).join(', ')}${list.length > 3 ? ', …' : ''}`;
 

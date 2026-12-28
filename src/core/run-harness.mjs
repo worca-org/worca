@@ -1186,7 +1186,7 @@ export class RunHarness extends EventEmitter {
 
       const decided = await this._decideTopology();
       if (decided) topology = decided;
-      if (decided) this._noteRunEngines();
+      if (decided) { this._noteRunEngines(); engineGate.decidedNodesGate(this); }
       if (decided) for (const line of await this._sessionGate()) await appendAudit(this.pipeline.dir, line);
       this._checkAbort();
 
@@ -1373,7 +1373,7 @@ export class RunHarness extends EventEmitter {
         this.state.setupStage = 'Checking the setup';
         this._bookend('preflight', 'start');
       }
-      await this._decideTopology({ resume: rp });
+      if (await this._decideTopology({ resume: rp })) engineGate.decidedNodesGate(this);
       this._checkAbort();
 
       let replayedSkills = null;

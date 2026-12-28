@@ -20,7 +20,7 @@ function err(message, code) { return Object.assign(new Error(message), { code })
 
 const V2_CLEARABLE = ['verdict', 'sideEffect', 'mockRole', 'wantsRequest', 'workspaceFanOut',
   'workspaceStrategy', 'workspaceVariantOf', 'placeable', 'scope', 'domain', 'icon', 'iconImage', 'ask',
-  'promptHints', 'requiresSkills', 'humanEffort', 'requiresAssets', 'progressStage', 'writesProject'];
+  'promptHints', 'requiresSkills', 'humanEffort', 'requiresAssets', 'progressStage', 'writesProject', 'writes'];
 
 function askFormIssues(raw) {
   if (!raw || raw.ask === undefined || raw.ask === null) return [];

@@ -201,3 +201,17 @@ test('progressStage: plan|build|review copy through, anything else is an error, 
   assert.ok(errs(base({ progressStage: 'ship' })).includes('progressStage must be one of plan, build, review'));
   assert.equal('progressStage' in normalizeAgentMeta(base()).meta, false);
 });
+
+test('writes: "outputs" round-trips, other values, sideEffect and no output are refused, absent stays absent', () => {
+  assert.equal(normalizeAgentMeta(base({ writes: 'outputs' })).meta.writes, 'outputs');
+  assert.ok(errs(base({ writes: 'all' })).includes('writes must be one of outputs'));
+  assert.ok(errs(base({ writes: 'outputs', sideEffect: 'code' })).includes('writes "outputs" cannot go with sideEffect'));
+  assert.ok(errs(base({ writes: 'outputs', outputs: [] })).includes('writes "outputs" needs an output port or a verdict to write'));
+  assert.equal('writes' in normalizeAgentMeta(base()).meta, false);
+});
+
+test('writes outputs with extraFiles is refused', () => {
+  const raw = base({ writes: 'outputs', outputs: [{ id: 'notes', type: 'md', filename: 'notes.md', extraFiles: [{ kind: 'notes', glob: 'x/*.md' }] }] });
+  assert.ok(errs(raw).includes('writes "outputs" cannot go with extraFiles (outputs.notes)'));
+  assert.deepEqual(errs(base({ writes: 'outputs' })), []);
+});

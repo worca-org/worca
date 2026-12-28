@@ -27,7 +27,7 @@ import { engineLabel, SESSION_SUBAGENTS_VERIFIED } from '../shared/engine-switch
 import { resolveSessions } from '../shared/graph/sessions.mjs';
 import { SESSION_MIN_MEMBERS } from '../shared/graph/constants.mjs';
 import { readScopeHolds } from './file-read-guard.mjs';
-import { lockdownRefusal, lockedAgentNode } from './graph/agent-lockdown.mjs';
+import { lockdownRefusal, lockedAgentNode, writesOutputsNode, writesOutputsToolRefusal } from './graph/agent-lockdown.mjs';
 import { roleReviewOf } from '../shared/graph/role-review-step.mjs';
 import { CLAUDE_AGENTS_FILE_MIN, chooseSessionMode } from './session-mode.mjs';
 import { HOST_TOOLS_MODE, CHILD_INHERITS_PARENT } from './engines/session-dispatch.mjs';
@@ -54,10 +54,23 @@ function hasPermissionRules(rules) {
   return !!rules && Object.values(rules).some((a) => Array.isArray(a) && a.length);
 }
 
+export function decidedNodesGate(host) {
+  const nodes = host._checkNodes();
+  const plan = host._harnessPlan(nodes);
+  const shellWhy = writesOutputsToolRefusal(nodes);
+  if (shellWhy) throw engineRefusal('claude', shellWhy, plan.steps.claude);
+  for (const name of plan.engines) {
+    const lock = lockdownRefusal(nodes, name, (nc, r) => host._stepEngine(nc, r));
+    if (lock) throw engineRefusal(name, lock, plan.steps[name]);
+  }
+}
+
 export function engineGate(host, nodes = host._checkNodes()) {
   const dflt = host.claude.engine || 'claude';
   const plan = host._harnessPlan(nodes);
   refuseUnconfinable(host, nodes, plan);
+  const shellWhy = writesOutputsToolRefusal(nodes);
+  if (shellWhy) throw engineRefusal('claude', shellWhy, plan.steps.claude);
   if (dflt === 'claude') {
     const why = foreignRunModel(host.claude.model, dflt, host.projectDir);
     if (why) throw engineRefusal(dflt, why, plan.steps[dflt]);
@@ -182,9 +195,9 @@ export async function sessionGate(host) {
   host._sessionDecisions = new Map();
   host._sessionsDisabled = false;
   const r = host.resolved;
-  // Why: A locked-down step's guards ride its own spawn, so it never joins a host; a group left too small is not formed.
+  // Why: A locked-down or outputs-only step's guards ride its own spawn, so it never joins a host; a group left too small is not formed.
   const specs = (r?.template ? resolveSessions(r.template, r.ports, { loops: r.loops }) : [])
-    .map((spec) => ({ ...spec, members: spec.members.filter((id) => !lockedAgentNode(r.nodeCtx?.[id])) }))
+    .map((spec) => ({ ...spec, members: spec.members.filter((id) => !lockedAgentNode(r.nodeCtx?.[id]) && !writesOutputsNode(r.nodeCtx?.[id])) }))
     .filter((spec) => spec.members.length >= SESSION_MIN_MEMBERS);
   host._sessionSpecs = specs;
   if (!specs.length) return [];
@@ -340,6 +353,8 @@ export async function engineResumeGate(host, rp) {
   const nodes = await host._engineGateNodes(rp);
   host._gateNodes = nodes;
   const plan = host._harnessPlan(nodes);
+  const shellWhy = writesOutputsToolRefusal(nodes);
+  if (shellWhy) throw engineRefusal('claude', shellWhy, plan.steps.claude);
   const others = plan.engines.filter((e) => e !== 'claude');
   if (!others.length) return nodes;
   const { id, rules, projectRules } = await host._engineSetRules(rp.guardrailsId || 'permissive', { plan });

@@ -30,5 +30,6 @@
   ],
   "verdict": {
     "filename": "pr-tests-review-cycle{cycle}.json"
-  }
+  },
+  "writes": "outputs"
 }
