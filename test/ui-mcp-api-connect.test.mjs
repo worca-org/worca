@@ -1,6 +1,3 @@
-// test/ui-mcp-api-connect.test.mjs — Connectors › MCP servers › Connect an API (ui/public/mcp-api-connect.mjs,
-// plans/api-servers-plan.md PR 3): source → import, the picks and the meter, the re-draft with the picks, Save and test
-// (add, membership with values and secrets, Test, one read-only Try), no secret painted back, and the late-answer guard.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -319,4 +316,57 @@ test('closed while the import is in flight: nothing paints', async () => {
   release(ok({ operations: OPS, picked: [], draft: { def: DEF([]), errors: [], problems: [] } }));
   await settle();
   assert.equal(x.modal.opened, null);
+});
+
+test('the pick list shows each input with its description, as the agent will read it', async () => {
+  const x = harness({ over: { 'POST /api/mcp/api/import': ok({ ok: true, version: '3', title: 'Test lab', warnings: [], picked: [],
+    operations: [{ ...OPS[0], input: { bench: { in: 'query', type: 'integer', description: 'Bench code' }, page: { in: 'query', type: 'integer' } } }],
+    draft: { def: DEF([]), errors: [], problems: [] } }) } });
+  await toPick(x);
+  assert.equal(x.$('.mcp-api-inputs').textContent, 'Inputs: bench (Bench code), page');
+});
+
+test('a URL is fetched once: the draft for the picked tools is made from that copy', async () => {
+  const x = harness({ over: { 'POST /api/mcp/api/import': (b) => ok({ ok: true, version: '3', title: 'Test lab', operations: OPS, warnings: [],
+    picked: ['GET /bookings'], spec: '{"openapi":"3.0.0"}', draft: { def: DEF(b.picked?.includes('POST /bookings') ? [T_FIND, T_CREATE] : [T_FIND]), errors: [], problems: [] } }) } });
+  type(x.$('.mcp-api-name'), 'lab');
+  x.$$('.mcp-api-tab')[1].click();
+  type(x.$('.mcp-api-url'), 'https://lab.example/spec.json');
+  x.action('Next: pick tools')();
+  await settle();
+  x.action('Next: sign in and test')();
+  await settle();
+  const imports = x.calls.filter(([m, p]) => m === 'POST' && p === '/api/mcp/api/import').map((c) => c[2]);
+  assert.equal(imports.length, 2);
+  assert.equal(imports[0].kind, 'url');
+  assert.deepEqual({ kind: imports[1].kind, text: imports[1].text }, { kind: 'file', text: '{"openapi":"3.0.0"}' });
+});
+
+test('the name follows the server rule; Cancel during the first Test removes the server', async () => {
+  const x = harness();
+  x.$$('.mcp-api-tab')[2].click();
+  type(x.$('.mcp-api-curl'), 'curl https://lab.example/api/bookings');
+  type(x.$('.mcp-api-name'), 'lab_api');
+  x.action('Next: pick tools')();
+  await settle();
+  assert.match(x.$('.form-msg').textContent, /a lower-case letter, then letters, digits and -/);
+  type(x.$('.mcp-api-name'), '1lab');
+  x.action('Next: pick tools')();
+  await settle();
+  assert.equal(x.modal.opened.title, 'Connect an API');
+
+  let release;
+  const y = harness({ over: { 'POST /api/mcp/servers': () => new Promise((r) => { release = () => r(ok({ ok: true, id: 'manual:testlab' })); }) } });
+  await toPick(y);
+  y.action('Next: sign in and test')();
+  await settle();
+  type(y.$('input[data-field="token"]'), 'tok-1');
+  y.action('Test')();
+  await settle();
+  y.action('Cancel')();
+  release();
+  await settle();
+  assert.deepEqual(y.calls.filter(([m]) => m === 'DELETE').map((c) => c[1]), ['/api/mcp/servers/manual%3Atestlab']);
+  assert.equal(y.calls.some(([m, p]) => m === 'PUT' && p.includes('/members/')), false);
+  assert.equal(y.calls.some(([, p]) => p.endsWith('/test')), false);
 });

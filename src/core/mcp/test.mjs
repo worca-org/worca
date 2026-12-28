@@ -208,8 +208,7 @@ export async function retestServers(match) {
   catch (err) { console.warn(`[worca] mcp: background re-test skipped: ${err.message}`); }
 }
 
-export const CALL_TEXT_MAX = 4000;   // what a Try shows of the answer
-/** The text of a tools/call result, redacted, then cut to CALL_TEXT_MAX. */
+export const CALL_TEXT_MAX = 4000;
 function callText(result, redact) {
   const parts = Array.isArray(result?.content) ? result.content : [];
   const text = parts.map((c) => (c && c.type === 'text' && typeof c.text === 'string' ? c.text : c ? `[${c.type || 'content'}]` : '')).join('\n');
@@ -217,12 +216,6 @@ function callText(result, redact) {
   return clean.length > CALL_TEXT_MAX ? `${clean.slice(0, CALL_TEXT_MAX - 1)}…` : clean;
 }
 
-/**
- * POST /api/mcp/sets/:id/members/:serverId/call (plans/api-servers-plan.md PR 3): start one API server membership as a
- * Test does and call one of its tools once. Only an `api` server, and only a tool that is on and changes no data: a Try
- * must never write. Nothing is recorded. `probeImpl` is a test seam.
- * @returns {Promise<{ ok: boolean, tool: string, ms?: number, text?: string, rejected?: true, error?: string }>}
- */
 export async function callMembershipTool(setId, serverId, tool, args = {}, { probeImpl = probe } = {}) {
   const ctx = await viewContext();
   const entry = ctx.catalog.find((x) => x.id === serverId);
@@ -239,8 +232,6 @@ export async function callMembershipTool(setId, serverId, tool, args = {}, { pro
       call: { name: tool, arguments: args } });
     const text = callText(r.result, redactor.text);
     const ok = r.result?.isError !== true;
-    // A 401 or 403 from the API, or a refused OAuth client ID or secret: the sign-in was refused, which the wizard
-    // offers to fix and test again.
     const refused = /^HTTP 40[13]\b|^sign-in failed: the token endpoint answered HTTP 40[013]\b/.test(text);
     return { ok, tool, ms: r.ms, text, ...(!ok && refused ? { rejected: true } : {}) };
   } catch (err) {

@@ -1,5 +1,3 @@
-// test/mcp-api-curl.test.mjs — pasted curl calls → candidate tools and a draft `api` definition
-// (src/core/mcp/api-curl.mjs, plans/api-servers-plan.md PR 2). The sign-in's value is never kept.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { shellWords, curlCommands, parseCurl, curlOperations, importCurl, CURL_MAX_CALLS } from '../src/core/mcp/api-curl.mjs';
@@ -41,7 +39,6 @@ test('a bearer sign-in becomes an empty secret field; its value is gone from the
 });
 
 test('a secret query parameter, -u and a secret-named header are sign-ins too, never values', () => {
-  // One call keeps its whole path as the tool's path; the base URL is the origin.
   const q = importCurl('curl "https://lab.example/api/v2/bookings?api_key=abc123secret&bench=3"');
   assert.equal(JSON.stringify(q).includes('abc123secret'), false);
   assert.deepEqual(q.draft.def.url, ['https://lab.example?api_key=', { field: 'key' }]);
@@ -73,7 +70,6 @@ test('several calls: shared base path, JSON body inputs, another host and plain 
   const post = r.operations.find((o) => o.method === 'POST');
   assert.equal(post.changesData, true);
   assert.deepEqual(Object.fromEntries(Object.entries(post.input).map(([k, v]) => [k, [v.in, v.type]])), { name: ['body', 'string'], age: ['body', 'integer'], tags: ['body', 'array'] });
-  // The uuid and the number collapse into one GET /{id} tool.
   assert.equal(r.operations.filter((o) => o.method === 'GET').length, 1);
   assert.deepEqual(r.picked, ['GET /{id}']);
 });
@@ -97,4 +93,22 @@ test('two secret headers (a key plus an app ID) are two secret fields; Bearer an
   assert.equal(both.draft.def.headers, undefined);
   assert.deepEqual(both.draft.def.basic, { user: { field: 'username' }, password: { field: 'password' } });
   assert.deepEqual(both.draft.errors, []);
+});
+
+test('a key in the path becomes a secret field of the base URL, never a literal in the definition', () => {
+  const token = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw';
+  const one = importCurl(`curl https://api.telegram.example/bot${token}/getMe`, { name: 'tg' });
+  assert.equal(one.ok, true);
+  assert.deepEqual(one.base.url, ['https://api.telegram.example/', { field: 'key' }]);
+  assert.deepEqual(one.auth.fields, [{ key: 'key', label: 'Key in the path', secret: true, required: true }]);
+  assert.equal(one.operations[0].path, '/getMe');
+  assert.deepEqual(one.draft.errors, []);
+  assert.equal(JSON.stringify(one.draft.def).includes('AAHdqTcv'), false);
+  const two = importCurl(`curl https://h.example/v1/3f9a8c7d6e5b4a3928171615141312ab/items
+curl https://h.example/v1/3f9a8c7d6e5b4a3928171615141312ab/users/7
+curl https://h.example/v1/other/9f1e2d3c4b5a69788796a5b4c3d2e1f0`, { name: 'h' });
+  assert.deepEqual(two.base.url, ['https://h.example/v1/', { field: 'key' }]);
+  assert.deepEqual(two.operations.map((o) => o.path), ['/items', '/users/{id}']);
+  assert.ok(two.warnings.some((w) => /call 3: a key in its path/.test(w)));
+  assert.equal(JSON.stringify(two).includes('9f1e2d3c'), false);
 });

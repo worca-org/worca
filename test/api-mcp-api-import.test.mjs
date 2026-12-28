@@ -1,5 +1,3 @@
-// test/api-mcp-api-import.test.mjs — POST /api/mcp/api/import over the real express app (plans/api-servers-plan.md
-// PR 2): 404 while the apiServers flag is off; a spec (file or URL) or curl calls → a draft that saves nothing.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -62,6 +60,7 @@ test('on: a URL is fetched; curl calls are drafted with the sign-in value droppe
   const u = await call({ kind: 'url', url: `${specBase}/swagger.json` });
   assert.equal(u.status, 200, u.text);
   assert.equal(u.body.fetchedFrom, `${specBase}/swagger.json`);
+  assert.equal(typeof u.body.spec, 'string');
   const c = await call({ kind: 'curl', text: 'curl -H "Authorization: Bearer sk-live-abc123" https://api.example/v1/me' });
   assert.equal(c.status, 200, c.text);
   assert.equal(c.text.includes('sk-live-abc123'), false);
@@ -83,7 +82,6 @@ test('on: bad requests are 400, an unreadable spec or URL 422', async () => {
   assert.equal((await call({ kind: 'curl', text: 'echo hi' })).status, 422);
 });
 
-// Try (PR 3): POST /api/mcp/sets/:id/members/:serverId/call runs the real bridge against a local API, once.
 test('on: Try calls one read-only tool of an API server through the bridge; write tools and other servers are refused', async () => {
   process.env.WORCA_FLAGS = 'apiServers';
   const seen = [];
@@ -125,8 +123,6 @@ test('on: Try calls one read-only tool of an API server through the bridge; writ
   }
 });
 
-// Review follow-up: Basic from a user and a password, and a refused sign-in reported as `rejected` so the wizard can
-// offer to correct it and test again.
 test('on: a Basic API server signs in with user and password through the bridge; a 401 comes back as rejected', async () => {
   process.env.WORCA_FLAGS = 'apiServers';
   const seen = [];

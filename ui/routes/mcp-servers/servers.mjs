@@ -163,8 +163,6 @@ app.post('/api/mcp/sets/:id/members/:serverId/test', async (req, res) => {
   try { res.json(await testMembership(id, serverId)); } catch (err) { sendMcpError(res, err); }
 });
 
-// API servers' Try (plans/api-servers-plan.md PR 3): call one read-only tool of an API server membership once. A person
-// only: an agent never makes worca call an API through this route.
 app.post('/api/mcp/sets/:id/members/:serverId/call', requireFlag('apiServers'), async (req, res) => {
   const id = mcpSetId(req, res);
   const serverId = id && mcpServerId(req, res);
@@ -351,8 +349,6 @@ app.post('/api/mcp/import', async (req, res) => {
   }
 });
 
-// API servers (plans/api-servers-plan.md, PR 2): a spec or curl calls → a draft `api` definition. Saves nothing;
-// the person reviews the draft and saves it through POST /api/mcp/servers. Only a person makes worca fetch a URL.
 const API_IMPORT_KINDS = new Set(['file', 'url', 'curl']);
 app.post('/api/mcp/api/import', requireFlag('apiServers'), async (req, res) => {
   const b = isObj(req.body) ? req.body : {};
@@ -373,7 +369,7 @@ app.post('/api/mcp/api/import', requireFlag('apiServers'), async (req, res) => {
     const got = await fetchSpec(b.url.trim());
     if (!got.ok) return res.status(422).json({ error: got.error, errors: [got.error] });
     const r = importSpec(got.text, opts);
-    return r.ok ? res.json({ ...r, fetchedFrom: got.url }) : res.status(422).json({ error: scrub(r.errors[0]), errors: r.errors.map(scrub) });
+    return r.ok ? res.json({ ...r, fetchedFrom: got.url, spec: got.text }) : res.status(422).json({ error: scrub(r.errors[0]), errors: r.errors.map(scrub) });
   } catch (err) { sendMcpError(res, err); }
 });
 }

@@ -14,7 +14,6 @@ import { createHash } from 'node:crypto';
 
 export function enginesFor(name, def, io = {}) {
   const engineOf = io.getEngine ?? getEngine;
-  // An API server runs as a local (stdio) copy: the API bridge (registry.mjs materializeCopy).
   const probe = { [name]: def.type === 'stdio' || def.type === 'api' ? { command: 'x' } : { url: 'https://x.invalid/' } };
   const on = []; const off = [];
   for (const e of ENGINE_NAMES) {

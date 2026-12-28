@@ -126,9 +126,6 @@ export function materializeCopy({ entry, values = {}, secrets = {}, copy, name }
     const passwordPlain = !!u && u.password !== '';
     if (!schemeOk || refOutside || refUnsafe || queryPlain || passwordPlain) return { reason: 'invalid-url' };
     if (def.type === 'api') {
-      // An API server (plans/api-servers-plan.md) is a launcher stdio copy whose command is the API bridge: the base URL
-      // and each header reach it as declared env (secrets as ${MCPSECRET_…} refs, never argv), the definition as a file
-      // named by its digest (api-defs.mjs, written by the IO shells: resolveRegistry, viewContext).
       if (!apiDefs) return { reason: 'api-def-missing' };
       const digest = defDigest(def);
       const file = apiDefPath(apiDefs, digest);

@@ -1,10 +1,3 @@
-// src/core/mcp/api-definition.mjs
-// The `tools` of an API server definition (plans/api-servers-plan.md): the REST calls the API bridge
-// (api-bridge.mjs) serves as MCP tools. validateMcpDefinition checks the rest of an `api` definition exactly as
-// it checks an http one: `url` is the base URL (field refs, https or loopback http, secrets only in path or
-// query), `headers` carry the sign-in (`Authorization: Bearer <secret field>`, `X-API-Key: <secret field>`).
-// Pure: no fs, no env. Maps holding user keys are null-prototype.
-
 export const API_TOOL_MAX = 40;
 export const API_TOOL_WARN = 15;
 export const API_PARAM_MAX = 50;
@@ -19,7 +12,6 @@ const PARAM_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
 const KEEP_RE = /^[A-Za-z0-9_$-]{1,64}(?:\.[A-Za-z0-9_$-]{1,64}){0,15}$/;
 const FORMAT_RE = /^[A-Za-z0-9_.-]{1,32}$/;
 const HEADER_NAME_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
-// A tool's own header may not replace what the definition or the HTTP stack sets.
 const REFUSED_PARAM_HEADERS = new Set(['host', 'content-length', 'transfer-encoding', 'connection', 'upgrade',
   'authorization', 'proxy-authorization', 'cookie', 'content-type']);
 const PATH_PARAM_RE = /\{([^{}]*)\}/g;
@@ -30,22 +22,18 @@ const ENUM_MAX = 50;
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const isScalar = (v) => typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v));
-/** Plain text: no `${` (the CLI expands it), no control character. */
 function textProblem(s) {
   if (s.includes('${')) return 'may not contain ${';
   if (/[\u0000-\u001F\u007F]/.test(s)) return 'may not contain control characters';
   return null;
 }
-/** A description: text, tabs and line breaks allowed. */
 function proseProblem(s) {
   if (s.includes('${')) return 'may not contain ${';
   if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(s)) return 'may not contain control characters';
   return null;
 }
 
-/** The place a parameter goes when its definition names none: the query for a call that sends no body, else the body. */
 export const defaultPlace = (method) => (method === 'GET' || method === 'HEAD' || method === 'DELETE' ? 'query' : 'body');
-/** A tool changes data unless it says otherwise or its method only reads. */
 export const defaultChangesData = (method) => !READ_METHODS.has(method);
 
 function validateParam(raw, at, method, err) {
@@ -124,7 +112,6 @@ function validateTool(raw, at, headerNames, err) {
     }
     input[name] = p;
   }
-  // Every {name} in the path is an input "in": "path", and every such input is in the path.
   const inPath = new Set();
   for (const m of t.path.matchAll(PATH_PARAM_RE)) {
     const n = m[1];
@@ -146,12 +133,6 @@ function validateTool(raw, at, headerNames, err) {
   return t;
 }
 
-/**
- * Validate and normalize an api definition's `tools`.
- * @param {unknown} raw  the definition's `tools`
- * @param {{ headers?: object, err: (m: string) => void }} o  headers = the definition's normalized headers
- * @returns {object[]} the normalized tools (each a null-prototype object; `input` too)
- */
 export function validateApiTools(raw, { headers, err }) {
   if (!Array.isArray(raw) || !raw.length) { err('tools: list at least one tool'); return []; }
   if (raw.length > API_TOOL_MAX) { err(`tools: at most ${API_TOOL_MAX} tools (every tool's description rides every model call)`); return []; }
@@ -169,7 +150,6 @@ export function validateApiTools(raw, { headers, err }) {
   return tools;
 }
 
-/** Every literal text of the tools the secret screen reads, with where it sits. */
 export function* apiToolTexts(tools) {
   for (const t of Array.isArray(tools) ? tools : []) {
     yield [`tool ${t.name} description`, t.description];
@@ -182,7 +162,6 @@ export function* apiToolTexts(tools) {
   }
 }
 
-/** One tool as MCP tools/list offers it: its JSON Schema built from `input`, annotations from `changesData`. */
 export function listedApiTool(t) {
   const properties = {};
   const required = [];

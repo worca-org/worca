@@ -1,9 +1,3 @@
-// src/core/mcp/api-curl.mjs
-// Candidate tools from pasted curl calls (plans/api-servers-plan.md, part 2): the same { base, auth, operations } shape
-// as operationsOf in api-import.mjs, for draftDefinition. Each call's literal values become typed inputs, never
-// stored values: a sign-in header, a user:password or a secret-named query parameter becomes the sign-in (an empty
-// secret field), and its value is dropped. Pure; nothing is run.
-
 import { QUERY_SECRET_RE, SECRET_NAME_RE } from '../mcp-secrets.mjs';
 import { cleanText, draftFrom, toolNameFor } from './api-import.mjs';
 import { defaultChangesData, API_PARAM_MAX, API_TOOL_MAX } from './api-definition.mjs';
@@ -13,11 +7,9 @@ const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']);
 const PARAM_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
 const HEADER_NAME_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const DROPPED_HEADERS = new Set(['accept', 'content-type', 'content-length', 'host', 'user-agent', 'connection', 'accept-encoding', 'cookie', 'proxy-authorization']);
-// Options that take a value worca has no use for: their value is skipped with them.
 const VALUE_OPTIONS = new Set(['-o', '--output', '-A', '--user-agent', '-e', '--referer', '-b', '--cookie', '-c', '--cookie-jar',
   '-m', '--max-time', '--connect-timeout', '-x', '--proxy', '--cacert', '--cert', '--key', '-w', '--write-out', '--retry', '-K', '--config']);
 
-/** Shell words of one command line: '…' literal, "…" with \" \\ \$ escapes, \ escapes outside quotes. */
 export function shellWords(line) {
   const words = [];
   let cur = '';
@@ -42,13 +34,11 @@ export function shellWords(line) {
   return words;
 }
 
-/** The curl commands in pasted text: lines joined at a trailing \ (or ^ / ` of Windows shells), one command per `curl`. */
 export function curlCommands(text) {
   const joined = String(text ?? '').replace(/\r\n?/g, '\n').replace(/[\\^`]\n/g, ' ');
   return joined.split('\n').map((l) => l.trim().replace(/^\$\s+/, '')).filter((l) => /^curl(\.exe)?\s/.test(l)).slice(0, CURL_MAX_CALLS);
 }
 
-/** One curl command as { method, url, headers: [[name, value]], data, user } or { error }. */
 export function parseCurl(words) {
   const out = { method: '', url: '', headers: [], data: null, user: null, get: false };
   for (let i = 1; i < words.length; i += 1) {
@@ -75,7 +65,7 @@ export function parseCurl(words) {
   }
   if (!out.url) return { error: 'no URL' };
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(out.url)) { if (!/^https?:\/\//i.test(out.url)) return { error: 'only http(s) URLs can be tools' }; }
-  else out.url = `https://${out.url}`;   // curl's own default for a bare host
+  else out.url = `https://${out.url}`;
   try { out.url = new URL(out.url); } catch { return { error: 'not a valid URL' }; }
   if (!out.method) out.method = out.data !== null && !out.get ? 'POST' : 'GET';
   if (!METHODS.has(out.method)) return { error: `method ${cleanText(out.method, 10)} is not one worca sends` };
@@ -84,13 +74,20 @@ export function parseCurl(words) {
 
 const typeOf = (v) => (typeof v === 'boolean' ? 'boolean' : typeof v === 'number' ? (Number.isInteger(v) ? 'integer' : 'number')
   : Array.isArray(v) ? 'array' : v && typeof v === 'object' ? 'object' : 'string');
-/** A literal query value's type: digits read as an integer, true/false as a boolean, else text. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function keyInPath(seg) {
+  let text;
+  try { text = decodeURIComponent(seg); } catch { text = seg; }
+  if (text.length < 20 || !/^[A-Za-z0-9_\-:.~+=]+$/.test(text) || UUID_RE.test(text)) return false;
+  if ((text.match(/[A-Za-z](?=[0-9])|[0-9](?=[A-Za-z])/g) ?? []).length < 4) return false;
+  const counts = new Map();
+  for (const ch of text) counts.set(ch, (counts.get(ch) ?? 0) + 1);
+  let bits = 0;
+  for (const n of counts.values()) bits -= (n / text.length) * Math.log2(n / text.length);
+  return bits >= 3.5;
+}
 const queryType = (v) => (/^-?\d{1,15}$/.test(v) ? 'integer' : /^(true|false)$/.test(v) ? 'boolean' : 'string');
 
-/**
- * Candidate tools from pasted curl calls, in the shape draftDefinition takes.
- * @returns {{ ok: boolean, errors?: string[], base, auth, operations, warnings }}
- */
 export function curlOperations(text) {
   const commands = curlCommands(text);
   if (!commands.length) return { ok: false, errors: ['no curl command found (each starts with "curl")'] };
@@ -113,11 +110,21 @@ export function curlOperations(text) {
     calls.push({ c, segs, n });
   });
   if (!calls.length) return { ok: false, errors: warnings.length ? warnings : ['no usable curl command'] };
-  // A one-call paste keeps its whole path as the tool's; the shared prefix of several is the base URL's path.
-  if (calls.length === 1) basePath = [];
+  const keyed = (segs) => segs.slice(0, segs.findLastIndex(keyInPath) + 1);
+  if (calls.length === 1) basePath = keyed(calls[0].segs);
+  else if (calls.some(({ segs }) => segs.slice(basePath.length).some(keyInPath))) {
+    const tally = new Map();
+    for (const { segs } of calls) { const k = keyed(segs).join('/'); if (k) tally.set(k, (tally.get(k) ?? 0) + 1); }
+    const [top] = [...tally].sort((a, b) => b[1] - a[1])[0];
+    const prefix = top.split('/');
+    basePath = null;
+    for (const { segs } of calls) {
+      if (prefix.some((s, i) => segs[i] !== s)) continue;
+      const cut = basePath === null ? segs.length : basePath.findIndex((s, i) => segs[i] !== s);
+      basePath = segs.slice(0, cut < 0 ? basePath.length : cut);
+    }
+  }
 
-  // The sign-in, in importSpec's shape: { fields, headers, query: [[param, key]], basic }. One Authorization (Bearer or
-  // Basic) plus any number of secret-named headers and query parameters, each its own secret field.
   const kinds = new Set();
   const keyFor = (base) => {
     let k = base;
@@ -137,7 +144,18 @@ export function curlOperations(text) {
     auth.fields.push({ key: user, label: 'User', required: true }, { key: password, label: 'Password', secret: true, required: true });
     auth.basic = { user: { field: user }, password: { field: password } };
   });
-  const operations = calls.map(({ c, segs, n }) => {
+  const baseUrl = [];
+  basePath.forEach((seg, i) => {
+    if (!keyInPath(seg)) { baseUrl.push(`/${seg}`); return; }
+    signIn(`path:${i}`, () => { const key = keyFor('key'); auth.fields.push({ key, label: 'Key in the path', secret: true, required: true }); baseUrl.push('/', { field: key }); });
+  });
+  const kept = calls.filter(({ segs, n }) => {
+    if (!basePath.some((s, i) => segs[i] !== s) && !segs.slice(basePath.length).some(keyInPath)) return true;
+    warn(`call ${n + 1}: a key in its path that the other calls do not share; left out`);
+    return false;
+  });
+  if (!kept.length) return { ok: false, errors: warnings };
+  const operations = kept.map(({ c, segs, n }) => {
     const path = `/${segs.slice(basePath.length).join('/')}`;
     const input = {};
     for (const [k, v] of c.url.searchParams) {
@@ -180,10 +198,9 @@ export function curlOperations(text) {
       } else if (Array.isArray(body)) input.body = { in: 'body', type: 'array', required: true, description: 'The request body, as JSON.' };
       else warn(`call ${n + 1}: its body is not JSON, which worca does not send; the body was left out`);
     }
-    // A number in the path (an id) becomes an input, so the tool works for any id.
     let idCount = 0;
     const templ = path.split('/').map((seg) => {
-      if (!/^\d+$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(seg)) return seg;
+      if (!/^\d+$/.test(seg) && !UUID_RE.test(seg)) return seg;
       idCount += 1;
       const name = idCount === 1 ? 'id' : `id${idCount}`;
       input[name] = { in: 'path', type: 'string', required: true };
@@ -195,7 +212,6 @@ export function curlOperations(text) {
       description: `${c.method} ${templ}`, tag: '', deprecated: false, changesData: defaultChangesData(c.method), input,
     };
   });
-  // Two calls of the same method and path (different ids) are one tool.
   const seen = new Set();
   const unique = operations.filter((o) => (seen.has(o.id) ? false : (seen.add(o.id), true)));
   const names = new Map();
@@ -206,16 +222,20 @@ export function curlOperations(text) {
     if (i > 1) o.name = `${k.slice(0, 45)}_${i}`;
   }
   if (auth) warn('the sign-in value was not kept: fill it in on each set');
-  const url = `${origin}${basePath.length ? `/${basePath.join('/')}` : ''}`;
+  const joined = [origin];
+  for (const p of baseUrl) {
+    if (typeof p === 'string' && typeof joined.at(-1) === 'string') joined[joined.length - 1] += p;
+    else joined.push(p);
+  }
+  const url = joined.length === 1 ? joined[0] : joined;
   return { ok: true, base: { url, fields: [] }, auth, operations: unique, warnings, kind: auth ? [...kinds][0] : null };
 }
 
-/** A whole curl import, in importSpec's shape: the calls, then a draft with `picked` (default: the default picks). */
 export function importCurl(text, { name = 'api', picked: chosen } = {}) {
   const r = curlOperations(text);
   if (!r.ok) return r;
   const { base, auth, operations, warnings } = r;
-  const host = new URL(base.url).host;
+  const host = new URL(typeof base.url === 'string' ? base.url : base.url[0]).host;
   const { picked, draft } = draftFrom({ name, description: `${host} (from curl calls)`, base, auth, operations }, chosen);
   return { ok: true, version: 'curl', title: host, base, auth, operations, warnings, picked, draft, limit: API_TOOL_MAX };
 }

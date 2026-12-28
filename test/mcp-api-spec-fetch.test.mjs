@@ -1,5 +1,3 @@
-// test/mcp-api-spec-fetch.test.mjs — fetching a spec by URL for the API server import
-// (src/core/mcp/api-spec-fetch.mjs): https only (http only to this machine), redirects checked again, size and time caps.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';

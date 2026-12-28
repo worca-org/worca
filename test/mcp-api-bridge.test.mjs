@@ -1,5 +1,3 @@
-// test/mcp-api-bridge.test.mjs — the API bridge: MCP over stdio in, one HTTP request per call out. The handler with a
-// fake fetch, then the real thing: materializeCopy's entry spawned through the launcher against a local HTTP server.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -8,7 +6,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
-import { createApiHandler, buildRequest, bridgeConfig, readDefinition, parseBridgeArgs, scrubber, answerText, MASK } from '../src/core/mcp/api-bridge.mjs';
+import { createApiHandler, buildRequest, bridgeConfig, readDefinition, parseBridgeArgs, scrubber, answerText, MASK, ERROR_EXCERPT } from '../src/core/mcp/api-bridge.mjs';
+import { AGENT_TEXT_MAX } from '../src/core/mcp/api-trim.mjs';
 import { validateMcpDefinition, canonicalJson } from '../src/core/mcp/definitions.mjs';
 import { materializeCopy } from '../src/core/mcp/registry.mjs';
 import { ensureApiDefs } from '../src/core/mcp/api-defs.mjs';
@@ -35,7 +34,6 @@ const def = (url = 'https://lab.example/api/v2?api-version=3') => {
 const cfgOf = (url = 'https://lab.example/api/v2?api-version=3') => bridgeConfig({ WORCA_API_URL: url, WORCA_API_H0: `Authorization: Bearer ${TOKEN}` });
 const tool = (name) => def().tools.find((t) => t.name === name);
 
-/** A fetch that records each request and answers from `routes` (url → { status, body, headers }). */
 function fakeFetch(answer) {
   const calls = [];
   const f = async (url, init) => {
@@ -144,7 +142,7 @@ test('redirects: followed on the same origin, refused to another host, body drop
 test('a call that never answers ends at the timeout', async () => {
   const hang = (url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
   const handle = createApiHandler({ def: def(), cfg: cfgOf(), fetchImpl: hang, timeoutMs: 50 });
-  const alive = setInterval(() => {}, 1000);   // AbortSignal.timeout's timer does not hold the event loop open
+  const alive = setInterval(() => {}, 1000);
   try {
     const r = (await call(handle, 'get_bench', { id: '1' })).result;
     assert.equal(r.isError, true);
@@ -160,7 +158,6 @@ test('answerText: non-JSON as text; HEAD as a status line; scrubber masks plain 
   assert.equal(scrubber(['a b/c+d'])('x a b/c+d y a%20b%2Fc%2Bd'), `x ${MASK} y ${MASK}`);
 });
 
-/** Read newline-delimited JSON-RPC answers from a child until `n` have come. */
 function answers(child, n) {
   const lines = [];
   return new Promise((resolveP, reject) => {
@@ -193,7 +190,6 @@ test('as a process: the materialized entry, through the launcher, against a loca
     const m = materializeCopy({ entry, values: {}, secrets: { token: { value: TOKEN, updatedAt: 'x' } }, copy: 'lab', name: 'lab' },
       { env: {}, platform: process.platform, execPath: process.execPath, worcaRoot: resolve(import.meta.dirname, '..'), apiDefs: dir });
     assert.equal(m.reason, undefined);
-    // What the CLI does: expand ${MCPSECRET_…} in the entry's env from the spawn env.
     const env = { PATH: process.env.PATH, ...Object.fromEntries(Object.entries(m.server.env).map(([k, v]) => [k, v.replace(/\$\{(\w+)\}/g, (_, n) => m.env[n])])) };
     const child = spawn(m.server.command, m.server.args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
@@ -238,7 +234,6 @@ test('bridgeConfig: WORCA_API_BASIC becomes one Basic header (base64), replacing
   assert.equal(scrub(encoded).includes(encoded), false);
 });
 
-// OAuth client credentials: the bridge fetches, keeps and renews the access token itself.
 const OAUTH_RAW = {
   type: 'api', description: 'Lab', url: 'https://lab.example/api',
   oauth: { tokenUrl: 'https://auth.example/oauth/token', scopes: ['read:items', 'bench.read'], clientId: { field: 'client_id' }, clientSecret: { field: 'client_secret' } },
@@ -251,7 +246,6 @@ const oauthDef = () => {
   return JSON.parse(JSON.stringify(r.def));
 };
 const OAUTH_CFG = () => bridgeConfig({ WORCA_API_URL: 'https://lab.example/api', WORCA_API_OAUTH_ID: 'app-1', WORCA_API_OAUTH_SECRET: 'cs-very-secret-9' });
-/** A token endpoint and an API: tokens tok-1, tok-2…; the API accepts only `live` tokens. */
 function oauthWorld({ life = 3600, tokenStatus = () => 200, live = () => true, needsBody = false } = {}) {
   let n = 0;
   return fakeFetch((url, init) => {
@@ -283,10 +277,10 @@ test('oauth: one token fetched with HTTP Basic client auth and the scopes, share
   assert.equal(first.redirect, 'manual');
   assert.equal(first.headers.authorization, `Basic ${Buffer.from('app-1:cs-very-secret-9').toString('base64')}`);
   assert.deepEqual(Object.fromEntries(new URLSearchParams(first.body)), { grant_type: 'client_credentials', scope: 'read:items bench.read' });
-  t += 500_000;   // 100 s left of 600: still used (renewed at most 60 s before expiry)
+  t += 500_000;
   await call(handle, 'items', {});
   assert.equal(tokenCalls().length, 1);
-  t += 50_000;    // 50 s left: renewed
+  t += 50_000;
   const c = await call(handle, 'items', {});
   assert.match(c.result.content[0].text, /got tok-2"/);
   assert.equal(tokenCalls().length, 2);
@@ -341,4 +335,40 @@ test('oauth: validation (secret client secret, token URL rules, scopes, not besi
   assert.equal(mat.server.env.MCPCHILD_WORCA_API_OAUTH_ID, 'app-1');
   assert.match(mat.server.env.MCPCHILD_WORCA_API_OAUTH_SECRET, /^\$\{MCPSECRET_[0-9A-F]{8}\}$/);
   assert.ok(!JSON.stringify(mat.server).includes('cs-very-secret-9'));
+});
+
+test('masking comes before any cut: no part of a secret at the cut, JSON-escaped forms masked too', async () => {
+  const secret = 'pa"ss\\word-12345';
+  const scrub = scrubber([secret, TOKEN]);
+  assert.equal(scrub(JSON.stringify({ s: secret })), `{"s":"${MASK}"}`);
+  const text = `${'x'.repeat(AGENT_TEXT_MAX - 5)}${TOKEN}tail`;
+  const out = answerText({ method: 'GET' }, { status: 200, contentType: 'text/plain', text, cut: false }, AGENT_TEXT_MAX, scrub);
+  assert.equal(out.includes(TOKEN.slice(0, 5)), false);
+  const f = fakeFetch(() => ({ status: 500, body: `${'e'.repeat(ERROR_EXCERPT - 6)}${TOKEN}` }));
+  const r = (await call(createApiHandler({ def: def(), cfg: cfgOf(), fetchImpl: f }), 'get_bench', { id: '1' })).result;
+  assert.equal(r.content[0].text.includes(TOKEN.slice(0, 6)), false);
+});
+
+test('a required input with a default takes it when left out; an answer over 2 MB from a tool with keep is refused', async () => {
+  const d = def();
+  const t = { ...d.tools[1], input: { id: { in: 'path', type: 'string', required: true }, fmt: { in: 'query', type: 'string', required: true, default: 'full' } } };
+  const req = buildRequest(t, { id: '7' }, cfgOf());
+  assert.equal(req.error, undefined);
+  assert.equal(req.url.searchParams.get('fmt'), 'full');
+  const big = fakeFetch(() => ({ body: `[${'{"id":1,"owner":{"name":"Ana","email":"a@x"}},'.repeat(60000)}{}]` }));
+  const r = (await call(createApiHandler({ def: d, cfg: cfgOf(), fetchImpl: big }), 'find_bookings', { bench: 'B2' })).result;
+  assert.equal(r.isError, true);
+  assert.match(r.content[0].text, /over 2 MB, so its fields could not be trimmed/);
+  assert.equal(r.content[0].text.includes('a@x'), false);
+});
+
+test('oauth: ten calls refused together fetch one new token, not ten', async () => {
+  const f = oauthWorld({ live: (auth) => auth !== 'Bearer tok-1-abcdef' });
+  const handle = createApiHandler({ def: oauthDef(), cfg: OAUTH_CFG(), fetchImpl: f });
+  await call(handle, 'items', {});
+  const f2 = oauthWorld({ live: (auth) => auth !== 'Bearer tok-1-abcdef' });
+  const h2 = createApiHandler({ def: oauthDef(), cfg: OAUTH_CFG(), fetchImpl: f2 });
+  const rs = await Promise.all(Array.from({ length: 10 }, () => call(h2, 'items', {})));
+  assert.ok(rs.every((r) => /got tok-2"/.test(r.result.content[0].text)), JSON.stringify(rs.map((r) => r.result.content[0].text)));
+  assert.equal(f2.calls.filter((c) => c.url.startsWith('https://auth.example/')).length, 2);
 });

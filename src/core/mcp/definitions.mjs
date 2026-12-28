@@ -22,11 +22,9 @@ const HEADER_NAME_RE = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const REFUSED_HEADERS = new Set(['host', 'content-length', 'transfer-encoding', 'connection', 'upgrade']);
 const RESERVED_ENV_RE = /^(MCPSECRET_|MCPCHILD_)/i;
 const OAUTH_SCOPES_MAX = 20;
-const OAUTH_SCOPE_RE = /^[\x21\x23-\x5B\x5D-\x7E]{1,128}$/;   // RFC 6749 scope-token
+const OAUTH_SCOPE_RE = /^[\x21\x23-\x5B\x5D-\x7E]{1,128}$/;
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 const TYPES = new Set(['stdio', 'http', 'sse']);
-// `api` (plans/api-servers-plan.md): a REST API the API bridge serves as MCP tools. Manual servers only, until the
-// plugin manifest and team policy learn it under a plugin API of their own.
 const API_SOURCES = new Set(['manual']);
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -150,8 +148,6 @@ export function validateMcpDefinition(raw, { name, source }) {
       def.headers = keyedSlots(raw.headers, 'headers', 'header', (k) =>
         !HEADER_NAME_RE.test(k) ? 'not a valid header name' : REFUSED_HEADERS.has(k.toLowerCase()) ? 'not allowed' : null);
     }
-    // Basic sign-in from a user and a password (an api server only): the API bridge sends
-    // `Authorization: Basic <base64 of user:password>`, so nobody encodes it by hand.
     if (raw.basic !== undefined) {
       if (!api) err('basic: only an api server signs in with a user and password');
       else if (!isObj(raw.basic) || !isRef(raw.basic.password)) err('basic must be { "user": …, "password": { "field": <a secret field> } }');
@@ -166,8 +162,6 @@ export function validateMcpDefinition(raw, { name, source }) {
         if (user !== undefined && password !== undefined) def.basic = { user, password };
       }
     }
-    // OAuth 2.0 client credentials (an api server only): the API bridge fetches an access token from `tokenUrl` with
-    // the client ID and secret, keeps it in memory, renews it before it expires and once after a 401.
     if (raw.oauth !== undefined) {
       if (!api) err('oauth: only an api server signs in with OAuth client credentials');
       else if (!isObj(raw.oauth) || typeof raw.oauth.tokenUrl !== 'string' || !isRef(raw.oauth.clientSecret)) {
@@ -175,7 +169,7 @@ export function validateMcpDefinition(raw, { name, source }) {
       } else {
         const o = raw.oauth;
         let tu = null;
-        try { tu = new URL(o.tokenUrl); } catch { /* reported below */ }
+        try { tu = new URL(o.tokenUrl); } catch {}
         if (!tu || !(tu.protocol === 'https:' || (tu.protocol === 'http:' && LOOPBACK.has(tu.hostname))) || tu.username || tu.password || tu.hash
           || o.tokenUrl.length > 512 || textProblem(o.tokenUrl)) {
           err('oauth tokenUrl: an https:// URL (http:// only for localhost), no user, password or #');
@@ -206,7 +200,7 @@ export function validateMcpDefinition(raw, { name, source }) {
   def.description = typeof raw.description === 'string' ? raw.description : '';
   if (def.description.length > 200) err('description: at most 200 characters');
   if (textProblem(def.description)) err(`description: ${textProblem(def.description)}`);
-  for (const m of mcpLiteralFindings(def)) errors.push(m); // not push(...): 100k+ findings overflow the stack
+  for (const m of mcpLiteralFindings(def)) errors.push(m);
   if (api && !errors.length && canonicalJson(def).length > API_DEF_MAX_BYTES) errors.push(`the definition is over ${API_DEF_MAX_BYTES / 1024} KB; offer fewer tools or shorter descriptions`);
   return { def: errors.length ? null : def, errors };
 }

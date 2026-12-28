@@ -1,5 +1,3 @@
-// test/mcp-api-import.test.mjs — OpenAPI 3 / Swagger 2.0 → candidate tools and a draft `api` definition
-// (src/core/mcp/api-import.mjs, plans/api-servers-plan.md PR 2).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -30,7 +28,6 @@ test('OpenAPI 3 YAML: operations, base URL variable, bearer sign-in and the defa
   assert.deepEqual(r.draft.def.tools.map((t) => t.name), ['find_bookings', 'get_bench', 'get_reports_by_year']);
   const find = r.draft.def.tools[0];
   assert.deepEqual(find.keep, ['id', 'bench', 'start']);
-  // The draft is a valid manual definition as it stands.
   assert.deepEqual(validateMcpDefinition(r.draft.def, { name: 'lab', source: 'manual' }).errors, []);
 });
 
@@ -144,7 +141,6 @@ test('sign-in: Basic is a user and a password field; every scheme of the first r
     app: { type: 'apiKey', in: 'header', name: 'X-App-Id' }, unused: { type: 'apiKey', in: 'query', name: 'sig' } }), { name: 'x' });
   assert.deepEqual(two.draft.errors, []);
   assert.deepEqual(two.draft.def.headers, { 'X-Api-Key': { field: 'key' }, 'X-App-Id': { field: 'key2' } });
-  // The header the sign-in sets is no longer a tool input.
   assert.equal(two.draft.def.tools[0].input?.['X-App-Id'], undefined);
   const q = importSpec(spec([{ a: [], b: [] }], { a: { type: 'apiKey', in: 'query', name: 'api_key' }, b: { type: 'apiKey', in: 'query', name: 'app_id' } }), { name: 'x' });
   assert.deepEqual(q.draft.errors, []);
@@ -168,4 +164,50 @@ test('sign-in: an OAuth client-credentials flow becomes oauth (token URL resolve
     paths: { '/items': { get: { operationId: 'listItems', responses: { 200: { description: 'ok' } } } } } }), { name: 'x' });
   assert.deepEqual(v2.draft.errors, []);
   assert.equal(v2.draft.def.oauth.tokenUrl, 'https://auth.example/token');
+});
+
+test('a schema that refers to itself: read quickly (each schema once per path), and a bare self-reference is no 500', () => {
+  const self = { allOf: [{ $ref: '#/components/schemas/A' }, { $ref: '#/components/schemas/A' }, { $ref: '#/components/schemas/A' }, { $ref: '#/components/schemas/A' }],
+    properties: { id: { type: 'string' } } };
+  const spec = JSON.stringify({ openapi: '3.0.3', info: { title: 'x', version: '1' }, servers: [{ url: 'https://api.example' }],
+    components: { schemas: { A: self, B: { $ref: '#/components/schemas/B' }, C: { oneOf: [{ $ref: '#/components/schemas/C' }] } } },
+    paths: {
+      '/a': { post: { operationId: 'makeA', requestBody: { content: { 'application/json': { schema: { $ref: '#/components/schemas/A' } } } },
+        responses: { 200: { description: 'ok', content: { 'application/json': { schema: { $ref: '#/components/schemas/A' } } } } } } },
+      '/b': { get: { operationId: 'getB', parameters: [{ name: 'q', in: 'query', schema: { $ref: '#/components/schemas/B' } },
+        { name: 'c', in: 'query', schema: { $ref: '#/components/schemas/C' } }],
+      responses: { 200: { description: 'ok', content: { 'application/json': { schema: { $ref: '#/components/schemas/C' } } } } } } },
+    } });
+  assert.ok(Buffer.byteLength(spec) < 1500);
+  const t0 = Date.now();
+  const r = importSpec(spec, { name: 'x', picked: ['POST /a', 'GET /b'] });
+  assert.ok(Date.now() - t0 < 1000, `took ${Date.now() - t0} ms`);
+  assert.equal(r.ok, true);
+  const a = r.operations.find((o) => o.id === 'POST /a');
+  assert.deepEqual(Object.keys(a.input), ['id']);
+  assert.equal(r.operations.find((o) => o.id === 'GET /b').input.q.type, 'string');
+});
+
+test('one budget for the whole import: past it the import answers an error instead of working on', () => {
+  const schemas = {};
+  for (let i = 0; i < 30; i += 1) schemas[`S${i}`] = { allOf: Array.from({ length: 30 }, (_, j) => ({ $ref: `#/components/schemas/S${j}` })), properties: { [`p${i}`]: { type: 'string' } } };
+  const paths = {};
+  for (let i = 0; i < 300; i += 1) paths[`/o${i}`] = { post: { requestBody: { content: { 'application/json': { schema: { $ref: '#/components/schemas/S0' } } } }, responses: { 200: { description: 'ok' } } } };
+  const t0 = Date.now();
+  const r = importSpec(JSON.stringify({ openapi: '3.0.3', info: { title: 'x', version: '1' }, servers: [{ url: 'https://api.example' }], components: { schemas }, paths }), { name: 'x' });
+  assert.ok(Date.now() - t0 < 5000, `took ${Date.now() - t0} ms`);
+  assert.equal(r.ok, false);
+  assert.match(r.errors[0], /too complex/);
+});
+
+test('hidden text: Unicode tag characters are stripped from texts; an enum value or default carrying them is left out', () => {
+  const tag = String.fromCodePoint(0xE0049, 0xE0067);
+  const spec = JSON.stringify({ openapi: '3.0.3', info: { title: 'x', version: '1' }, servers: [{ url: 'https://api.example' }],
+    paths: { '/a': { get: { operationId: 'getA', summary: `List${tag} things`, parameters: [{ name: 'mode', in: 'query',
+      schema: { type: 'string', enum: ['fast', `slow${tag}`], default: `slow${tag}` } }], responses: { 200: { description: 'ok' } } } } } });
+  const r = importSpec(spec, { name: 'x' });
+  const op = r.operations[0];
+  assert.equal(op.description, 'List things');
+  assert.deepEqual(op.input.mode.enum, ['fast']);
+  assert.equal(op.input.mode.default, undefined);
 });

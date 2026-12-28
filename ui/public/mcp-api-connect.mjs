@@ -1,24 +1,8 @@
-// ui/public/mcp-api-connect.mjs
-// Connectors › MCP servers › Connect an API (plans/api-servers-plan.md PR 3, behind the apiServers flag): three steps in
-// the Connectors page's centred dialog.
-//   1 Source: an OpenAPI 3 / Swagger 2.0 file, a link, or pasted curl calls, and the server's name
-//     (POST /api/mcp/api/import: nothing is saved).
-//   2 Pick tools: every operation found, read-only ones picked; a tool that changes data stays off until ticked, one that
-//     cannot be a tool says why. A meter counts the tools against the limit (40, a warning from 15).
-//   3 Sign in and test: the definition's fields (secrets as password inputs), headers added by hand (each a secret
-//     field), the set to turn it on in, then Test: the server is saved (POST, later PUT /api/mcp/servers), the
-//     membership PUT, POST …/test, and one read-only tool tried once (POST …/call), which also shows whether the API
-//     accepts the sign-in. A failed test leaves the step open to correct it and test again; Cancel then removes the
-//     server, so nothing half set up stays. Save keeps it.
-// openApiTools: Connectors › Servers › Edit tools on an API server: turn its tools on or off (PUT /api/mcp/servers/:id).
-// `modal` is the shared dialog (connectors-layers.mjs). Text goes in with textContent only; a secret typed here is sent
-// once, in the membership PUT, and never painted back.
-
 export const API_TOOL_MAX = 40;
 export const API_TOOL_WARN = 15;
 const IMPORT_PATH = `/api/mcp/api/import`;
 const KINDS = [['file', 'OpenAPI or Swagger file'], ['url', 'Link to a spec'], ['curl', 'Paste curl calls']];
-const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,19}$/;
+const NAME_RE = /^[a-z][a-z0-9-]{0,19}$/;
 const HEADER_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 
 function h(doc, tag, cls, text) {
@@ -29,12 +13,10 @@ function h(doc, tag, cls, text) {
 }
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 
-/** Rough tokens one tool costs an agent's context: its name, description and input schema as JSON, over 4. */
 export function toolTokens(op) {
   return Math.ceil(JSON.stringify({ name: op.name, description: op.description || '', input: op.input || {} }).length / 4);
 }
 
-/** The meter's words for `n` picked tools. */
 export function meterText(n, tokens) {
   const head = `${n} of ${API_TOOL_MAX} tools · about ${tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : tokens} tokens`;
   if (n > API_TOOL_MAX) return { head, hint: `At most ${API_TOOL_MAX} tools: untick some`, tone: 'err' };
@@ -42,23 +24,19 @@ export function meterText(n, tokens) {
   return { head, hint: '', tone: '' };
 }
 
-/** The tool to try once after Save: the first picked tool that changes no data and needs no input without a default. */
 export function tryableTool(def) {
   return (def?.tools || []).find((t) => !t.off && !t.changesData
     && Object.values(t.input || {}).every((p) => !p.required || p.default !== undefined)) || null;
 }
 
-/** The Authorization: Bearer <field> header of a definition, as [name, ref], or null. */
 function bearerHeader(def) {
   return Object.entries(def.headers || {}).find(([k, v]) => k.toLowerCase() === 'authorization' && v && typeof v === 'object' && v.field && /^Bearer $/i.test(v.prefix || '')) || null;
 }
-/** How a draft signs in, where the wizard can switch it: 'token' (a Bearer header), 'oauth' (client credentials) or null. */
 function signShape(def) {
   if (def.oauth) return 'oauth';
   return bearerHeader(def) ? 'token' : null;
 }
 
-/** One operation's method label (neutral), name, path, description and badges, as the pick list and Edit tools show it. */
 function opParts(doc, op) {
   const method = h(doc, 'span', 'mcp-api-method', op.method);
   const main = h(doc, 'span', 'mcp-api-op-main');
@@ -67,6 +45,8 @@ function opParts(doc, op) {
   main.append(line);
   const desc = op.description && op.description !== `${op.method} ${op.path}` ? op.description : '';
   if (desc) main.append(h(doc, 'span', 'hint', desc));
+  const inputs = Object.entries(op.input || {}).map(([n, p]) => (p?.description ? `${n} (${p.description})` : n));
+  if (inputs.length) main.append(h(doc, 'span', 'hint mcp-api-inputs', `Inputs: ${inputs.join(', ')}`));
   if (op.skipped) main.append(h(doc, 'span', 'hint', typeof op.skipped === 'string' ? op.skipped : 'cannot be a tool'));
   const tags = h(doc, 'span', 'mcp-api-tags');
   if (op.changesData) tags.append(h(doc, 'span', 'badge amber', 'Changes data'));
@@ -75,8 +55,6 @@ function opParts(doc, op) {
   return { method, main, tags };
 }
 
-/** Edit tools: an API server's tools, each on or off (`off` in the definition), saved with PUT /api/mcp/servers/:id.
- *  `server` is a Servers row ({ id, base, def }); `onDone()` runs after a save. */
 export function openApiTools({ api, modal, doc = globalThis.document, server, onDone = () => {} }) {
   const def = structuredClone(server.def);
   const on = new Set(def.tools.filter((t) => !t.off).map((t) => t.name));
@@ -136,8 +114,6 @@ export function openApiTools({ api, modal, doc = globalThis.document, server, on
   modal.open(`Edit tools · ${server.base}`, body, [['Cancel', 'btn btn-sm', () => modal.close()], ['Save', 'btn btn-primary btn-sm', save]], { width: 'lg' });
 }
 
-/** Open the wizard. `sets` ([{ id, name }]) are the sets it can turn the server on in; `onDone({ name, set })` runs
- *  after Done, `onChanged()` once a server was saved (also when the dialog closes before Done). */
 export function openApiConnect({ api, modal, doc = globalThis.document, sets = [], initialSet = 'general', onDone = () => {}, onChanged = () => {} }) {
   const st = { kind: 'file', text: '', fileName: '', url: '', curl: '', name: '', imp: null, picks: new Set(), filter: '', tag: '',
     draft: null, values: {}, secrets: {}, set: sets.some((x) => x.id === initialSet) ? initialSet : (sets[0]?.id ?? null), saved: false,
@@ -145,8 +121,7 @@ export function openApiConnect({ api, modal, doc = globalThis.document, sets = [
   let busy = false;
   let closed = false;
   let shownMsg = null;
-  const serverId = () => `manual:${st.name}`;
-  // Closing before Save after a test that saved the server removes it again: nothing half set up stays.
+  const serverId = () => st.savedId ?? `manual:${st.name}`;
   const close = () => {
     if (closed) return;
     closed = true;
@@ -163,7 +138,6 @@ export function openApiConnect({ api, modal, doc = globalThis.document, sets = [
   const msgLine = () => { const m = h(doc, 'p', 'form-msg'); m.setAttribute('aria-live', 'polite'); return m; };
   const tell = (msg, text, kind = 'err') => { msg.textContent = text; msg.className = `form-msg${kind ? ` ${kind}` : ''}`; };
   const errorOf = (r) => (r.data && r.data.error) || `HTTP ${r.status}`;
-  // The dialog step header Add model uses (ol.mdl-steps): plain step names, the current one marked.
   const steps = (at) => {
     const ol = h(doc, 'ol', 'mdl-steps');
     ol.setAttribute('aria-label', 'Steps');
@@ -175,11 +149,12 @@ export function openApiConnect({ api, modal, doc = globalThis.document, sets = [
     return ol;
   };
   const sourceBody = () => {
-    if (st.kind === 'url') return { kind: 'url', url: st.url.trim() };
+    if (st.kind === 'url') {
+      return st.fetched?.url === st.url.trim() ? { kind: 'file', text: st.fetched.text } : { kind: 'url', url: st.url.trim() };
+    }
     return { kind: st.kind, text: st.kind === 'curl' ? st.curl : st.text };
   };
 
-  // ── 1 · Source ──
   function sourceStep(note = '') {
     const body = h(doc, 'div', 'mcp-api');
     body.append(steps(0));
@@ -242,7 +217,7 @@ export function openApiConnect({ api, modal, doc = globalThis.document, sets = [
     }
     const nameField = h(doc, 'label', 'mcp-api-field mcp-api-name-field');
     const nameIn = h(doc, 'input', 'input mono mcp-api-name');
-    Object.assign(nameIn, { type: 'text', value: st.name, maxLength: 20, autocomplete: 'off', spellcheck: false, placeholder: 'testlab' });
+    Object.assign(nameIn, { type: 'text', value: st.name, maxLength: 20, autocomplete: 'off', spellcheck: false, placeholder: 'testlab', disabled: st.saved });
     nameIn.addEventListener('input', () => { st.name = nameIn.value.trim(); });
     nameField.append(h(doc, 'span', '', 'Server name'), nameIn);
     const msg = msgLine();
@@ -253,12 +228,12 @@ export function openApiConnect({ api, modal, doc = globalThis.document, sets = [
     open('Connect an API', body, [['Cancel', 'btn btn-sm', close], ['Next: pick tools', 'btn btn-primary btn-sm', () => readSource(msg)]]);
   }
   function suggestName(s) {
-    const n = String(s || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 20);
+    const n = String(s || '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^[^a-z]+/, '').slice(0, 20).replace(/-+$/, '');
     return NAME_RE.test(n) ? n : '';
   }
   async function readSource(msg) {
     if (busy || !onScreen(msg)) return;
-    if (!NAME_RE.test(st.name)) return tell(msg, 'Give the server a name: lower-case letters, digits, - and _, up to 20');
+    if (!NAME_RE.test(st.name)) return tell(msg, 'Give the server a name: a lower-case letter, then letters, digits and -, up to 20');
     const src = sourceBody();
     if (src.kind === 'url' ? !src.url : !String(src.text || '').trim()) {
       return tell(msg, src.kind === 'file' ? 'Choose a file first' : src.kind === 'url' ? 'Enter the spec\'s URL' : 'Paste at least one curl call');
@@ -269,12 +244,12 @@ export function openApiConnect({ api, modal, doc = globalThis.document, sets = [
     busy = false;
     if (!onScreen(msg)) return;
     if (!r.ok) return tell(msg, errorOf(r));
-    st.imp = r.data;
+    if (src.kind === 'url' && typeof r.data.spec === 'string') st.fetched = { url: src.url, text: r.data.spec };
+    st.imp = { ...r.data, spec: undefined };
     st.picks = new Set(r.data.picked || []);
     pickStep();
   }
 
-  // ── 2 · Pick tools ──
   function pickStep(note = '') {
     const imp = st.imp;
     const body = h(doc, 'div', 'mcp-api');
@@ -327,7 +302,6 @@ export function openApiConnect({ api, modal, doc = globalThis.document, sets = [
     filter.addEventListener('input', () => { st.filter = filter.value; sync(); });
     const head = h(doc, 'div', 'mcp-api-pick-head');
     head.appendChild(filter);
-    // The spec's tags (each operation's first), shown only when it has some: a curl paste has none.
     const tags = [...new Set(imp.operations.map((o) => o.tag).filter(Boolean))].sort();
     if (tags.length) {
       if (!tags.includes(st.tag)) st.tag = '';
@@ -376,9 +350,6 @@ export function openApiConnect({ api, modal, doc = globalThis.document, sets = [
     signStep(problems.length ? `Left out: ${problems.join(' · ')}` : '');
   }
 
-  // ── 3 · Sign in and test ──
-  /** The draft plus the headers added here, each a secret field of its own. */
-  /** The draft signed in the chosen way: an access token (Authorization: Bearer) or OAuth client credentials. */
   function shaped() {
     const def = structuredClone(st.draft.def);
     const orig = signShape(def);
@@ -560,6 +531,12 @@ export function openApiConnect({ api, modal, doc = globalThis.document, sets = [
       : await api('POST', '/api/mcp/servers', { name: st.name, ...def });
     if (!saved.ok) return fail(errorOf(saved));
     st.saved = true;
+    st.savedId ??= serverId();
+    if (closed) {
+      busy = false;
+      if (!st.kept) void api('DELETE', `/api/mcp/servers/${encodeURIComponent(serverId())}`).then(() => onChanged());
+      return;
+    }
     if (!st.set) {
       busy = false;
       st.passed = true;
@@ -572,6 +549,7 @@ export function openApiConnect({ api, modal, doc = globalThis.document, sets = [
     const secrets = Object.fromEntries(Object.entries(st.secrets).filter(([k, v]) => keys.has(k) && String(v).trim() !== ''));
     const member = `/api/mcp/sets/${encodeURIComponent(st.set)}/members/${encodeURIComponent(serverId())}`;
     const put = await api('PUT', member, { enabled: true, values, secrets });
+    if (closed) { busy = false; return; }
     if (!put.ok) return fail(`It could not be turned on in the set: ${errorOf(put)}`);
     for (const k of Object.keys(secrets)) st.sent.add(k);
     st.secrets = {};
@@ -580,6 +558,7 @@ export function openApiConnect({ api, modal, doc = globalThis.document, sets = [
     let passed = false;
     let refused = false;
     const t = await api('POST', `${member}/test`);
+    if (closed) { busy = false; return; }
     if (!t.ok || !t.data?.ok) {
       refused = t.ok && t.data?.error === 'token rejected';
       lines.push(['err', `Test failed: ${t.ok ? t.data?.error || 'no answer' : errorOf(t)}`]);

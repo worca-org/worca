@@ -595,7 +595,6 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
   }
 
   function openDefinition(server) {
-    // An API server's definition holds its tools, which this form does not know: its Edit opens Edit tools instead.
     if (server?.type === 'api') {
       openApiTools({ api, modal, doc, server, onDone: async ({ name }) => { say(`Saved ${name} · re-testing its sets`, 'ok'); st.servers = null; await load(); } });
       return;

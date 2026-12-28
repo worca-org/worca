@@ -327,7 +327,7 @@ export async function viewContext() {
   await primeSettingsVaultIfEnabled();
   const snapshot = await readMcpStore();
   const catalog = await loadCatalog(snapshot);
-  ensureApiDefs(catalog);   // Test starts API servers from this context (api-defs.mjs)
+  ensureApiDefs(catalog);
   const skillCatalog = await loadSkillCatalog();
   const projects = (await listProjects()).map((p) => ({ key: p.key, name: p.name }));
   const projectHomes = {};

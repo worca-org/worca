@@ -1,5 +1,3 @@
-// test/mcp-api-materialize.test.mjs — an api membership becomes a launcher stdio copy whose command is the API bridge:
-// base URL and headers in declared env (secrets as refs), the definition as a file named by its digest.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';

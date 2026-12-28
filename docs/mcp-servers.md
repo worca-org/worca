@@ -123,7 +123,8 @@ On Connectors › Servers, **Connect an API** opens three steps. Nothing is kept
    curl calls. Then name the server. A link must be `https:` (plain `http:` only to this machine). Worca fetches it
    with no sign-in, within 20 s, and follows at most 3 redirects. For a spec behind a sign-in, download it and choose
    the file. In a curl call, a sign-in header, `-u user:password` and a secret-named query parameter become the
-   sign-in. Their values are dropped, never stored.
+   sign-in. So does a key in the path (`/bot<token>/getMe`): it becomes a secret field of the base URL. Their values
+   are dropped, never stored. A description whose schemas refer to themselves too often is refused as too complex.
 2. **Pick tools.** Every operation found is listed. Each picked operation becomes one tool:
    - Read-only operations are picked for you, at most 15.
    - An operation that changes data (POST, PUT, PATCH, DELETE) is labelled **Changes data** and stays off until you
@@ -166,8 +167,11 @@ definition), with the same meter. To add operations it does not have yet, connec
   reaches the bridge in its environment, never in its arguments or in the definition file.
 - Redirects are followed only on the API's own host, at most 3, so the sign-in never leaves it.
 - 30 s per call. An answer is read up to 2 MB, trimmed to the fields the tool keeps (`keep`), and cut to 32 KB for
-  the agent. A non-2xx answer comes back as a tool error with a short excerpt.
-- Header and query secrets are masked in every text the bridge returns. It goes through worca's network proxy
+  the agent. An answer over 2 MB from a tool with `keep` is a tool error that asks for a narrower call. A non-2xx
+  answer comes back as a tool error with a short excerpt.
+- A required input with a `default` takes it when the call leaves it out.
+- Every secret is masked, as written, percent-encoded and JSON-escaped, in every text the bridge returns, before
+  anything is cut. It goes through worca's network proxy
   and egress policy like any other outbound call.
 - The definition is read from `<WORCA_HOME>/mcp-api/<digest>.json`, pinned by its digest. Under agent isolation the
   folder is readable by the agent group only.
@@ -193,7 +197,8 @@ Connect an API or `POST /api/mcp/servers`. The chat can list and remove API serv
 
 - `POST /api/mcp/api/import` takes `{ kind: 'file' | 'url' | 'curl', text | url, name?, picked? }`. It answers the
   operations, the default picks, the warnings and a draft definition, and saves nothing. Only a person can make worca
-  fetch a URL.
+  fetch a URL. A URL import also answers the fetched text as `spec`, so the wizard drafts the picked tools from that
+  copy instead of fetching again.
 - `POST /api/mcp/sets/:id/members/:serverId/call` takes `{ tool, arguments? }` and calls one tool of an API server
   membership once. The tool must be on and change no data. Nothing is recorded, the answer is masked and cut to
   4,000 characters, and an agent caller is refused (`MCP_API_CALL_AGENT_BLOCKED`).

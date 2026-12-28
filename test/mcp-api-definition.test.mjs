@@ -1,5 +1,3 @@
-// test/mcp-api-definition.test.mjs — API server definitions (plans/api-servers-plan.md): type `api` beside stdio,
-// http and sse; the base URL and sign-in under the http rules; the tools, their inputs and their limits.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateMcpDefinition, canonicalJson } from '../src/core/mcp/definitions.mjs';
@@ -73,7 +71,6 @@ test('the base URL and sign-in follow the http rules', () => {
   assert.match(errs({ ...TESTLAB, url: undefined }), /url is required/);
   assert.match(errs({ ...TESTLAB, fields: [TESTLAB.fields[0], { key: 'token', label: 'T', required: true }] }), /must be secret/);
   assert.equal(ok({ ...TESTLAB, url: 'http://127.0.0.1:8080/api' }).url, 'http://127.0.0.1:8080/api');
-  // API key in the query: a secret field in the query is fine, a literal one is not
   const q = ok({ ...TESTLAB, headers: undefined, url: ['https://lab.example/api?api_key=', { field: 'token' }] });
   assert.equal(q.url[1].field, 'token');
   assert.match(errs({ ...TESTLAB, url: 'https://lab.example/api?api_key=abc123' }), /looks like a secret/);

@@ -1,17 +1,4 @@
 #!/usr/bin/env node
-// src/core/mcp/api-bridge.mjs
-// The API bridge (plans/api-servers-plan.md): the stdio MCP server every `api` registry copy runs, through the launcher
-// (launch.mjs) like any stdio copy. It serves an API server definition's tools and turns each call into one HTTP
-// request to the base URL's origin.
-//   node api-bridge.mjs --def <WORCA_HOME>/mcp-api/<digest>.json --digest <digest>
-// Env (declared by materializeCopy, handed over by the launcher): WORCA_API_URL the base URL; WORCA_API_H<n> one
-// "Name: value" header each (the sign-in); WORCA_API_BASIC `user:password` for Basic; WORCA_API_OAUTH_ID and
-// WORCA_API_OAUTH_SECRET for OAuth client credentials (the token URL and scopes are in the definition: the bridge
-// fetches the access token, keeps it in memory only, renews it before it expires and once after a 401). Secrets
-// arrive there and nowhere else: never in argv, never on stdout or stderr (every error text has them replaced by ••••).
-//
-// Newline-delimited JSON-RPC on stdio, no SDK (the pattern of mock-connector.mjs), so it starts in well under Ask's
-// 60 s. Imports nothing from worca that reads WORCA_HOME or settings: the launcher gives it only the keep-list env.
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { createInterface } from 'node:readline';
@@ -27,15 +14,15 @@ export const MAX_REDIRECTS = 3;
 export const ERROR_EXCERPT = 500;
 export const MASK = '••••';
 export const TOKEN_MAX_BYTES = 64 * 1024;
-export const TOKEN_DEFAULT_LIFE_S = 3600;   // a token answer without expires_in
-export const TOKEN_RENEW_MAX_MS = 60_000;   // renewed this long before it expires (at most a tenth of its life)
+export const TOKEN_DEFAULT_LIFE_S = 3600;
+export const TOKEN_RENEW_MAX_MS = 60_000;
 const PROTOCOLS = Object.freeze(['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']);
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const fail = (text) => ({ content: [{ type: 'text', text }], isError: true });
+const longest = (secrets) => secrets.reduce((n, s) => Math.max(n, encodeURIComponent(s).length, JSON.stringify(s).length), 0);
 
-/** argv → { def, digest }. */
 export function parseBridgeArgs(argv) {
   const out = { def: '', digest: '' };
   for (let i = 0; i < argv.length; i += 1) {
@@ -45,7 +32,6 @@ export function parseBridgeArgs(argv) {
   return out;
 }
 
-/** The definition in `text`, when its sha256 is `digest`; else throws. */
 export function readDefinition(text, digest) {
   if (createHash('sha256').update(text).digest('hex') !== digest) throw new Error('the definition file does not match its digest; start it again from worca');
   const def = JSON.parse(text);
@@ -53,12 +39,6 @@ export function readDefinition(text, digest) {
   return def;
 }
 
-/**
- * The base URL and sign-in from the bridge's env: { base: URL, headers: [[name, value]], secrets: string[] }.
- * `secrets` = every value an error text must never show: each header value (and its part after a scheme word such as
- * Bearer), and each query value and password of the base URL. Throws on a base URL that is not https (http only for
- * loopback), as the resolver already checked.
- */
 export function bridgeConfig(env) {
   const raw = String(env.WORCA_API_URL ?? '');
   let base;
@@ -76,7 +56,6 @@ export function bridgeConfig(env) {
     const word = value.indexOf(' ');
     if (word > 0) secrets.add(value.slice(word + 1));
   }
-  // A Basic sign-in arrives as `user:password` and is encoded here, after any header of the same name.
   if (Object.hasOwn(env, 'WORCA_API_BASIC')) {
     const pair = String(env.WORCA_API_BASIC);
     const encoded = Buffer.from(pair, 'utf8').toString('base64');
@@ -98,15 +77,6 @@ export function bridgeConfig(env) {
   return { base, headers, ...(oauth ? { oauth } : {}), secrets: [...secrets].filter((s) => s.length >= 4).sort((a, b) => b.length - a.length) };
 }
 
-/**
- * OAuth 2.0 client credentials (RFC 6749 §4.4): `token()` answers { value } or { error, rejected? }. One token is kept
- * in memory and shared by concurrent calls; it is fetched again once it is within TOKEN_RENEW_MAX_MS (at most a tenth
- * of its life) of expiring, or after `invalidate()` (the API answered 401). The client authenticates with HTTP Basic;
- * a 400 or 401 to that is tried once more with the client ID and secret in the form body (client_secret_post).
- * Redirects are not followed, so the secret never leaves the token URL. `onToken(value)` sees each new token (masking).
- * @param {{ oauth: { tokenUrl: string, scopes?: string[] }, creds: { clientId: string, clientSecret: string },
- *   fetchImpl?: Function, timeoutMs?: number, now?: () => number, onToken?: (t: string) => void }} o
- */
 export function createTokenSource({ oauth, creds, fetchImpl = globalThis.fetch, timeoutMs = CALL_TIMEOUT_MS, now = Date.now, onToken = () => {} }) {
   let cached = null;
   let pending = null;
@@ -123,7 +93,7 @@ export function createTokenSource({ oauth, creds, fetchImpl = globalThis.fetch, 
     try {
       res = await post(false);
       if (res.status === 400 || res.status === 401) {
-        try { await res.body?.cancel(); } catch { /* gone */ }
+        try { await res.body?.cancel(); } catch {}
         res = await post(true);
       }
     } catch (err) {
@@ -132,12 +102,12 @@ export function createTokenSource({ oauth, creds, fetchImpl = globalThis.fetch, 
     }
     if (res.status >= 300 && res.status < 400) return { error: `sign-in failed: the token endpoint redirected (HTTP ${res.status}); not followed` };
     let text = '';
-    try { ({ text } = await readCapped(res, TOKEN_MAX_BYTES)); } catch { /* an empty answer */ }
+    try { ({ text } = await readCapped(res, TOKEN_MAX_BYTES)); } catch {}
     if (res.status < 200 || res.status > 299) {
       return { error: `sign-in failed: the token endpoint answered HTTP ${res.status}`, ...([400, 401, 403].includes(res.status) ? { rejected: true } : {}) };
     }
     let j = null;
-    try { j = JSON.parse(text); } catch { /* below */ }
+    try { j = JSON.parse(text); } catch {}
     if (!isObj(j) || typeof j.access_token !== 'string' || !j.access_token) return { error: 'sign-in failed: the token endpoint sent no access_token' };
     if (j.token_type !== undefined && String(j.token_type).toLowerCase() !== 'bearer') return { error: `sign-in failed: the token type is ${String(j.token_type).slice(0, 20)}, not Bearer` };
     const life = Number(j.expires_in) > 0 ? Number(j.expires_in) * 1000 : TOKEN_DEFAULT_LIFE_S * 1000;
@@ -151,13 +121,12 @@ export function createTokenSource({ oauth, creds, fetchImpl = globalThis.fetch, 
       pending ??= fetchToken().finally(() => { pending = null; });
       return pending;
     },
-    invalidate() { cached = null; },
+    invalidate(value) { if (!cached || value === undefined || cached.value === value) cached = null; },
   };
 }
 
-/** `text` with every secret replaced by ••••, also percent-encoded (a token echoed back in a URL). */
 export function scrubber(secrets) {
-  const forms = [...new Set(secrets.flatMap((s) => [s, encodeURIComponent(s)]))].sort((a, b) => b.length - a.length);
+  const forms = [...new Set(secrets.flatMap((s) => [s, encodeURIComponent(s), JSON.stringify(s).slice(1, -1)]))].sort((a, b) => b.length - a.length);
   return (text) => {
     let out = String(text ?? '');
     for (const s of forms) out = out.split(s).join(MASK);
@@ -165,7 +134,6 @@ export function scrubber(secrets) {
   };
 }
 
-/** Why an argument does not fit its input, or null. */
 function argProblem(name, p, v) {
   const want = p.type;
   const ok = want === 'string' ? typeof v === 'string' || typeof v === 'number'
@@ -180,15 +148,12 @@ function argProblem(name, p, v) {
   return null;
 }
 
-/**
- * The HTTP request for one call: { method, url, headers, body } or { error }.
- * @param {object} tool  a definition tool
- * @param {object} args  the call's arguments
- * @param {{ base: URL, headers: Array<[string, string]> }} cfg
- */
 export function buildRequest(tool, args, cfg) {
   const input = tool.input ?? {};
-  const a = isObj(args) ? args : {};
+  const a = { ...(isObj(args) ? args : {}) };
+  for (const [n, p] of Object.entries(input)) {
+    if (p.required && p.default !== undefined && (a[n] === undefined || a[n] === null || a[n] === '')) a[n] = p.default;
+  }
   const unknown = Object.keys(a).filter((k) => !Object.hasOwn(input, k));
   if (unknown.length) return { error: `unknown input${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')}` };
   const missing = Object.entries(input).filter(([n, p]) => p.required && (a[n] === undefined || a[n] === null || a[n] === '')).map(([n]) => n);
@@ -220,7 +185,6 @@ export function buildRequest(tool, args, cfg) {
     } else if (p.in === 'header') headers[n.toLowerCase()] = String(v);
     else if (p.in === 'body') { body[n] = v; hasBody = true; }
   }
-  // One body input named "body" that is an object or a list is the whole body (an OpenAPI requestBody).
   const keys = Object.keys(body);
   const whole = keys.length === 1 && keys[0] === 'body' && input.body.in === 'body' && (input.body.type === 'object' || input.body.type === 'array');
   const payload = hasBody ? JSON.stringify(whole ? body.body : body) : undefined;
@@ -228,7 +192,6 @@ export function buildRequest(tool, args, cfg) {
   return { method: tool.method, url, headers, body: payload };
 }
 
-/** The body of `res`, at most `max` bytes: { text, cut }. */
 async function readCapped(res, max) {
   if (!res.body) return { text: '', cut: false };
   const reader = res.body.getReader();
@@ -242,7 +205,7 @@ async function readCapped(res, max) {
       chunks.push(value.subarray(0, max - size));
       size = max;
       cut = true;
-      try { await reader.cancel(); } catch { /* gone */ }
+      try { await reader.cancel(); } catch {}
       break;
     }
     chunks.push(value);
@@ -251,8 +214,6 @@ async function readCapped(res, max) {
   return { text: Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))).toString('utf8'), cut };
 }
 
-/** Send `req`, following at most MAX_REDIRECTS redirects on the same origin; a redirect to another origin is an error,
- *  so the sign-in never leaves the API's host. Returns the final Response. */
 async function send(req, { fetchImpl, signal }) {
   let { method, url, body } = req;
   const headers = { ...req.headers };
@@ -261,7 +222,7 @@ async function send(req, { fetchImpl, signal }) {
     if (![301, 302, 303, 307, 308].includes(res.status)) return res;
     const loc = res.headers.get('location');
     if (!loc) return res;
-    try { await res.body?.cancel(); } catch { /* gone */ }
+    try { await res.body?.cancel(); } catch {}
     const next = new URL(loc, url);
     if (next.origin !== url.origin) throw Object.assign(new Error(`the API redirected to another host (${next.host}); not followed, so the sign-in stays with ${url.host}`), { redirect: true });
     if (hop + 1 > MAX_REDIRECTS) throw new Error(`more than ${MAX_REDIRECTS} redirects`);
@@ -272,24 +233,22 @@ async function send(req, { fetchImpl, signal }) {
   }
 }
 
-/** What the model reads from a finished response. */
-export function answerText(tool, { status, statusText, contentType, text, cut }, max = AGENT_TEXT_MAX) {
+export function answerText(tool, { status, statusText, contentType, text, cut }, max = AGENT_TEXT_MAX, scrub = (t) => t) {
   if (tool.method === 'HEAD') return `HTTP ${status}${statusText ? ` ${statusText}` : ''}`;
+  if (cut && Array.isArray(tool.keep) && tool.keep.length) {
+    return `the answer is over ${RAW_MAX_BYTES / 1024 / 1024} MB, so its fields could not be trimmed; narrow the call (a filter or a smaller page)`;
+  }
   const looksJson = /json/i.test(contentType || '') || /^\s*[[{]/.test(text);
   if (looksJson && !cut) {
     try {
       const kept = applyKeep(JSON.parse(text), tool.keep);
-      return capText(JSON.stringify(kept), max);
-    } catch { /* not JSON after all: the text as it came */ }
+      return capText(scrub(JSON.stringify(kept)), max);
+    } catch {}
   }
   const note = cut ? `\n… [the response was over ${RAW_MAX_BYTES / 1024 / 1024} MB; only its start was read]` : '';
-  return capText(text, max) + note;
+  return capText(scrub(text), max) + note;
 }
 
-/**
- * The JSON-RPC handler: one message in, its answer out (a Promise; null for a notification).
- * @param {{ def: object, cfg: object, fetchImpl?: Function, timeoutMs?: number }} o
- */
 export function createApiHandler({ def, cfg, fetchImpl = globalThis.fetch, timeoutMs = CALL_TIMEOUT_MS, now = Date.now }) {
   const tools = def.tools.filter((t) => !t.off);
   const byName = new Map(tools.map((t) => [t.name, t]));
@@ -314,22 +273,24 @@ export function createApiHandler({ def, cfg, fetchImpl = globalThis.fetch, timeo
         if (err?.name === 'TimeoutError' || err?.name === 'AbortError') return fail(`no answer from ${req.url.host} within ${Math.round(timeoutMs / 1000)} s`);
         return fail(scrub(err?.redirect ? err.message : `the request to ${req.url.host} failed: ${err?.cause?.message || err?.message || err}`));
       }
-      // A 401 with an OAuth token: the token may have been revoked or expired early. Fetch a new one and try once more.
       if (!(tokens && res.status === 401 && attempt === 0)) break;
-      try { await res.body?.cancel(); } catch { /* gone */ }
-      tokens.invalidate();
+      try { await res.body?.cancel(); } catch {}
+      tokens.invalidate(req.headers.authorization.slice('Bearer '.length));
     }
     let body;
     try { body = await readCapped(res, RAW_MAX_BYTES); } catch (err) { return fail(scrub(`reading the answer failed: ${err?.message || err}`)); }
+    // Why: the last bytes of a cut answer may hold the start of a secret that the mask cannot recognise.
+    if (body.cut) body = { ...body, text: body.text.slice(0, Math.max(0, body.text.length - longest(secrets))) };
     if (res.status < 200 || res.status > 299) {
-      const excerpt = body.text.replace(/\s+/g, ' ').trim().slice(0, ERROR_EXCERPT);
+      const excerpt = scrub(body.text).replace(/\s+/g, ' ').trim().slice(0, ERROR_EXCERPT);
       return fail(scrub(`HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}${excerpt ? `: ${excerpt}` : ''}`));
     }
-    return { content: [{ type: 'text', text: scrub(answerText(tool, { status: res.status, statusText: res.statusText, contentType: res.headers.get('content-type'), ...body })) }] };
+    const text = answerText(tool, { status: res.status, statusText: res.statusText, contentType: res.headers.get('content-type'), ...body }, AGENT_TEXT_MAX, scrub);
+    return { content: [{ type: 'text', text: scrub(text) }], ...(body.cut && tool.keep?.length ? { isError: true } : {}) };
   };
   return async (m) => {
     if (!isObj(m) || typeof m.method !== 'string') return null;
-    if (m.id === undefined || m.id === null) return null;   // notifications/* are never answered
+    if (m.id === undefined || m.id === null) return null;
     const ok = (result) => ({ jsonrpc: '2.0', id: m.id, result });
     if (m.method === 'initialize') {
       const asked = isObj(m.params) && typeof m.params.protocolVersion === 'string' ? m.params.protocolVersion : '';

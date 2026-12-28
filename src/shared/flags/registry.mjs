@@ -134,7 +134,7 @@ export const FLAGS = Object.freeze([
     stage: 'beta',
     default: true,
     owner: 'Salikutluk',
-    since: '1.23.0',
+    since: '1.24.0',
     added: '2026-12-14',
     reviewBy: '2027-03-13',
     docs: 'docs/mcp-servers.md',

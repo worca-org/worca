@@ -1,4 +1,3 @@
-// test/mcp-api-trim.test.mjs — what the API bridge hands the model: kept fields only, within a size cap.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyKeep, unwrapList, capText } from '../src/core/mcp/api-trim.mjs';

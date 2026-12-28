@@ -1,14 +1,9 @@
-// src/core/mcp/api-spec-fetch.mjs — fetch an OpenAPI / Swagger spec from a URL for the API server import
-// (plans/api-servers-plan.md, PR 2). https only (plain http only to this machine), 20 s, 5 MB, at most 3
-// redirects and each one checked again, through the process fetch (useEnvProxy routes it through the proxy).
-// No credentials are sent: a spec behind a sign-in is uploaded as a file instead.
 import { SPEC_MAX_BYTES } from './api-import.mjs';
 
 export const SPEC_FETCH_TIMEOUT_MS = 20_000;
 export const SPEC_MAX_REDIRECTS = 3;
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
-/** null when `raw` may be fetched, else the reason. */
 export function specUrlProblem(raw) {
   let u;
   try { u = new URL(String(raw)); } catch { return 'not a valid URL'; }
@@ -34,10 +29,6 @@ async function readCapped(res, max) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-/**
- * Fetch the spec text. Never throws.
- * @returns {Promise<{ ok: true, text: string, url: string } | { ok: false, error: string }>}
- */
 export async function fetchSpec(url, { fetchImpl = fetch, timeoutMs = SPEC_FETCH_TIMEOUT_MS, maxBytes = SPEC_MAX_BYTES } = {}) {
   const first = specUrlProblem(url);
   if (first) return { ok: false, error: first };

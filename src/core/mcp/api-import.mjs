@@ -1,10 +1,3 @@
-// src/core/mcp/api-import.mjs
-// An API server definition drafted from an API's description (plans/api-servers-plan.md, part 2): an OpenAPI 3.x or
-// Swagger 2.0 document (JSON or YAML), or curl calls (api-curl.mjs). The draft is raw input for validateMcpDefinition:
-// the base URL and its fields, the sign-in as headers or a query field, one candidate tool per operation, read-only
-// operations picked first. Nothing here fetches, writes or keeps a secret: a credential in the input becomes an
-// empty secret field the user fills in on a set. Pure.
-
 import { loadYaml } from '../workspace-map/detectors/lib/yaml.mjs';
 import { validateMcpDefinition } from './definitions.mjs';
 import { API_TOOL_MAX, API_TOOL_WARN, API_PARAM_MAX, API_KEEP_MAX, defaultChangesData } from './api-definition.mjs';
@@ -13,6 +6,8 @@ export const SPEC_MAX_BYTES = 5 * 1024 * 1024;
 export const SPEC_YAML_MAX_BYTES = 3 * 1024 * 1024;
 export const OPERATIONS_MAX = 2000;
 const REF_DEPTH_MAX = 32;
+export const IMPORT_STEPS_MAX = 200_000;
+export class ImportTooComplexError extends Error {}
 const KEEP_SUGGEST_MAX = 20;
 const METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head'];
 const PARAM_NAME_RE = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
@@ -24,19 +19,15 @@ const SCALARS = new Set(['string', 'number', 'integer', 'boolean']);
 
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v) => (typeof v === 'string' ? v : '');
-// Bidi controls, zero-width characters and the BOM: invisible in the UI, yet the agent reads them in tool texts.
-const INVISIBLE_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
-/** Text safe for a definition: control and invisible characters out (line breaks kept in prose), `${` broken up, cut to `max`. */
+const INVISIBLE_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u{E0000}-\u{E007F}]/gu;
+const plainValue = (v) => (typeof v === 'string' && !v.includes('${') && !/[\u0000-\u001F]/.test(v) && !v.match(INVISIBLE_RE))
+  || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v));
 export function cleanText(s, max, { prose = false } = {}) {
   let t = str(s).replace(prose ? /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g : /[\u0000-\u001F\u007F]/g, prose ? '' : ' ');
   t = t.replace(INVISIBLE_RE, '').replace(/\$\{/g, '$ {').trim();
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
 }
 
-/**
- * Parse a description: JSON when it starts with `{`, else YAML.
- * @returns {{ doc: object|null, version: '2'|'3'|null, errors: string[] }}
- */
 export function parseSpec(text) {
   const src = String(text ?? '').replace(/^﻿/, '');
   if (Buffer.byteLength(src) > SPEC_MAX_BYTES) return { doc: null, version: null, errors: [`the description is over ${SPEC_MAX_BYTES / 1024 / 1024} MB`] };
@@ -56,9 +47,9 @@ export function parseSpec(text) {
   return { doc, version, errors: [] };
 }
 
-/** A resolver for local `$ref`s (`#/components/schemas/X`), depth-limited; a cycle or an external ref reads as {}. */
-function refResolver(doc, warn) {
+function refResolver(doc, warn, { steps = IMPORT_STEPS_MAX } = {}) {
   const seenExternal = new Set();
+  let left = steps;
   const lookup = (ref) => {
     if (!ref.startsWith('#/')) {
       if (!seenExternal.has(ref)) { seenExternal.add(ref); warn(`a reference to another file (${cleanText(ref, 80)}) was left out`); }
@@ -72,8 +63,9 @@ function refResolver(doc, warn) {
     }
     return cur;
   };
-  /** `v` with its own `$ref` followed (not its children's): {} on a cycle, a missing target or too deep. */
   return function deref(v, stack = []) {
+    left -= 1;
+    if (left < 0) throw new ImportTooComplexError('the description is too complex to read: its schemas refer to themselves too often');
     let cur = v;
     const seen = [...stack];
     while (isObj(cur) && typeof cur.$ref === 'string') {
@@ -85,36 +77,46 @@ function refResolver(doc, warn) {
   };
 }
 
-/** A JSON Schema's own type, through allOf/oneOf/anyOf where one branch decides it. */
+function along(s, seen) {
+  if (!isObj(s) || typeof s.$ref !== 'string') return seen;
+  if (seen.has(s.$ref)) return null;
+  return new Set([...seen, s.$ref]);
+}
+
 function schemaType(s, deref) {
+  return typeOf(s, deref, new Set(), 0) ?? 'string';
+}
+function typeOf(s, deref, seen, depth) {
+  const path = along(s, seen);
+  if (!path || depth > REF_DEPTH_MAX) return null;
   const x = deref(s);
   if (!isObj(x)) return 'string';
   if (typeof x.type === 'string') return x.type === 'null' ? 'string' : x.type;
   if (Array.isArray(x.type)) return x.type.find((t) => t !== 'null') ?? 'string';
   for (const k of ['allOf', 'oneOf', 'anyOf']) {
-    if (Array.isArray(x[k])) for (const b of x[k]) { const t = schemaType(b, deref); if (t) return t; }
+    if (Array.isArray(x[k])) for (const b of x[k]) { const t = typeOf(b, deref, path, depth + 1); if (t) return t; }
   }
   if (isObj(x.properties)) return 'object';
   if (x.items) return 'array';
   return 'string';
 }
 
-/** A schema's properties, merged through allOf, with their schemas: { props, required }. */
-function propertiesOf(s, deref, depth = 0) {
-  const x = deref(s);
+function propertiesOf(s, deref, depth = 0, seen = new Set()) {
   const out = { props: {}, required: [] };
-  if (!isObj(x) || depth > 8) return out;
+  const path = along(s, seen);
+  if (!path || depth > 8) return out;
+  const x = deref(s);
+  if (!isObj(x)) return out;
   if (isObj(x.properties)) Object.assign(out.props, x.properties);
   if (Array.isArray(x.required)) out.required.push(...x.required.filter((r) => typeof r === 'string'));
   for (const b of Array.isArray(x.allOf) ? x.allOf : []) {
-    const sub = propertiesOf(b, deref, depth + 1);
+    const sub = propertiesOf(b, deref, depth + 1, path);
     Object.assign(out.props, sub.props);
     out.required.push(...sub.required);
   }
   return out;
 }
 
-/** One input (definition shape) from a schema: type, format, enum, default, items, description. */
 function inputFrom(schema, { place, required, description }, deref) {
   const x = deref(schema);
   let type = schemaType(x, deref);
@@ -127,11 +129,11 @@ function inputFrom(schema, { place, required, description }, deref) {
   if (isObj(x)) {
     if (typeof x.format === 'string' && /^[A-Za-z0-9_.-]{1,32}$/.test(x.format)) p.format = x.format;
     if (Array.isArray(x.enum)) {
-      const e = x.enum.filter((v) => (typeof v === 'string' && !v.includes('${') && !/[\u0000-\u001F]/.test(v)) || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))).slice(0, 50);
+      const e = x.enum.filter(plainValue).slice(0, 50);
       if (e.length) p.enum = e;
     }
     const def = x.default;
-    if ((typeof def === 'string' && !def.includes('${') && !/[\u0000-\u001F]/.test(def)) || typeof def === 'boolean' || (typeof def === 'number' && Number.isFinite(def))) p.default = def;
+    if (plainValue(def)) p.default = def;
     if (type === 'array') {
       const it = schemaType(x.items, deref);
       if (['string', 'number', 'integer', 'boolean', 'object'].includes(it)) p.items = { type: it };
@@ -140,8 +142,6 @@ function inputFrom(schema, { place, required, description }, deref) {
   return p;
 }
 
-/** The kept fields suggested from a 2xx response schema: the scalar properties of the object, of each list item, or of
- *  the items of a wrapped list (`{ data: [...] }`), at most KEEP_SUGGEST_MAX. [] when the schema says nothing. */
 function keepFrom(schema, deref) {
   let x = deref(schema);
   if (schemaType(x, deref) === 'array') x = deref(x.items);
@@ -154,7 +154,6 @@ function keepFrom(schema, deref) {
   return Object.keys(props).filter((k) => KEEP_PART_RE.test(k) && SCALARS.has(schemaType(props[k], deref))).slice(0, KEEP_SUGGEST_MAX);
 }
 
-/** A tool name from an operationId or the method and path: snake_case, a letter first, at most 48. */
 export function toolNameFor({ operationId, method, path }) {
   let base = str(operationId)
     ? str(operationId).replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
@@ -164,7 +163,6 @@ export function toolNameFor({ operationId, method, path }) {
   return base.slice(0, 48).replace(/_+$/, '') || 'op';
 }
 
-/** Names made unique in order: `find`, `find_2`, … each at most 48 characters. */
 function uniqueNames(names) {
   const used = new Set();
   return names.map((n) => {
@@ -175,8 +173,6 @@ function uniqueNames(names) {
   });
 }
 
-/** The base URL as definition url parts, and the fields its variables need. A leading variable carries the text
- *  before it as its prefix (the resolver takes a leading field as written; later ones are percent-encoded). */
 function baseUrlOf(doc, version, warn) {
   const fields = [];
   let raw = '';
@@ -191,7 +187,6 @@ function baseUrlOf(doc, version, warn) {
   }
   raw = raw.replace(/\/+$/, '');
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) {
-    // A relative server URL (`/api/v2`) or none: the host is a field each set fills in.
     if (raw && !raw.startsWith('/')) raw = `/${raw}`;
     fields.push({ key: 'host', label: 'API host (and port)', required: true });
     warn('the description names no host: each set fills in the API host');
@@ -219,8 +214,6 @@ function baseUrlOf(doc, version, warn) {
   return { url: parts, fields };
 }
 
-/** The sign-in: { fields, headers?, query?: [[param, fieldKey]], basic? }, or null when there is none. Every scheme of
- *  the first security requirement the API lists is kept, so a key plus an app ID both reach the API. */
 function authOf(doc, version, warn, baseUrl = null) {
   const schemes = version === '3' ? doc.components?.securitySchemes : doc.securityDefinitions;
   if (!isObj(schemes)) return null;
@@ -235,13 +228,11 @@ function authOf(doc, version, warn, baseUrl = null) {
   };
   const hasAuthorization = () => !!auth.basic || !!auth.oauth || Object.keys(auth.headers).some((h) => h.toLowerCase() === 'authorization');
   const requirement = (Array.isArray(doc.security) ? doc.security : []).find((r) => isObj(r) && names.every((n) => Object.hasOwn(r, n)));
-  // A client-credentials flow (OpenAPI 3 flows.clientCredentials, Swagger 2.0 flow "application"): its token URL,
-  // resolved against a literal base URL, and the scopes the requirement asks for.
   const clientCredentials = (s) => {
     const flow = version === '3' ? (isObj(s.flows) ? s.flows.clientCredentials : null) : (str(s.flow) === 'application' ? s : null);
     if (!isObj(flow) || !str(flow.tokenUrl)) return null;
     let url = null;
-    try { url = new URL(str(flow.tokenUrl), baseUrl ?? undefined); } catch { /* below */ }
+    try { url = new URL(str(flow.tokenUrl), baseUrl ?? undefined); } catch {}
     if (!url) { warn('the OAuth token URL is relative to a server URL worca cannot know yet; paste an access token instead'); return null; }
     const want = Array.isArray(requirement?.[names.find((n) => schemes[n] === s)]) ? requirement[names.find((n) => schemes[n] === s)] : [];
     const scopes = want.filter((x) => typeof x === 'string' && /^[\x21\x23-\x5B\x5D-\x7E]{1,128}$/.test(x)).slice(0, 20);
@@ -289,12 +280,6 @@ function authOf(doc, version, warn, baseUrl = null) {
   return auth.fields.length ? auth : null;
 }
 
-/**
- * Every operation of a parsed description, as candidate tools.
- * @returns {{ base: { url, fields }, auth: object|null, operations: object[], warnings: string[] }}
- *   operation = { id, method, path, name, description, tag, deprecated, changesData, input, keep, skipped? }
- *   `skipped` says why an operation cannot be a tool (it stays listed, never picked).
- */
 export function operationsOf(doc, version) {
   const warnings = [];
   const warn = (m) => { if (!warnings.includes(m) && warnings.length < 50) warnings.push(m); };
@@ -335,7 +320,6 @@ function operationOf({ path, method, op, item, version, deref, warn }) {
   if (path.length > 512 || !path.startsWith('/') || /[?#\s\\]/.test(path) || path.includes('${')
     || path.split('/').some((seg) => seg === '..' || seg === '.')) return skip('its path cannot be called as written');
 
-  // Parameters: the path item's, then the operation's (same name and place: the operation's wins).
   const params = new Map();
   for (const p of [...(Array.isArray(item.parameters) ? item.parameters : []), ...(Array.isArray(op.parameters) ? op.parameters : [])]) {
     const x = deref(p);
@@ -347,13 +331,12 @@ function operationOf({ path, method, op, item, version, deref, warn }) {
     const place = p.in.toLowerCase();
     if (place === 'body') { bodySchema = p.schema ?? {}; continue; }
     if (place === 'formdata') { formOnly = true; continue; }
-    if (!['path', 'query', 'header'].includes(place)) continue;   // cookie: worca sends none
+    if (!['path', 'query', 'header'].includes(place)) continue;
     if (!PARAM_NAME_RE.test(p.name)) { if (place === 'path') return skip(`its path parameter "${cleanText(p.name, 40)}" has a name worca cannot use`); continue; }
     if (place === 'header' && (!HEADER_NAME_RE.test(p.name) || SKIPPED_HEADERS.has(p.name.toLowerCase()))) continue;
     const schema = version === '3' ? p.schema : p;
     out.input[p.name] = inputFrom(schema, { place, required: place === 'path' || p.required === true, description: p.description }, deref);
   }
-  // Every {name} in the path is an input in the path (a description that forgot one still calls).
   for (const m of path.matchAll(/\{([^{}]*)\}/g)) {
     if (!PARAM_NAME_RE.test(m[1])) return skip(`its path parameter "${cleanText(m[1], 40)}" has a name worca cannot use`);
     if (!out.input[m[1]] || out.input[m[1]].in !== 'path') out.input[m[1]] = { in: 'path', type: 'string', required: true };
@@ -395,7 +378,6 @@ function operationOf({ path, method, op, item, version, deref, warn }) {
   return out;
 }
 
-/** The tool an operation becomes in a definition. */
 export const toolOf = (o) => ({
   name: o.name, description: o.description, method: o.method, path: o.path,
   ...(Object.keys(o.input).length ? { input: structuredClone(o.input) } : {}),
@@ -403,11 +385,6 @@ export const toolOf = (o) => ({
   changesData: o.changesData,
 });
 
-/**
- * The raw definition for `picked` operations (ids), checked by validateMcpDefinition. Each picked operation that fails
- * on its own is dropped and named in `problems`, so one odd operation never sinks the rest.
- * @returns {{ def: object, errors: string[], problems: Array<{ id: string, errors: string[] }> }}
- */
 export function draftDefinition({ name, description, base, auth, operations }, picked) {
   const want = new Set(picked);
   const fields = [...base.fields];
@@ -436,7 +413,6 @@ export function draftDefinition({ name, description, base, auth, operations }, p
   for (const o of operations) {
     if (!want.has(o.id) || o.skipped) continue;
     const t = toolOf(o);
-    // A header input the sign-in already sets (an API key the description also lists per operation) is the sign-in's.
     const signed = new Set(Object.keys(headers ?? {}).map((k) => k.toLowerCase()));
     if (auth?.basic || auth?.oauth) signed.add('authorization');
     if (t.input) for (const [n, p] of Object.entries(t.input)) if ((p.in === 'header' && signed.has(n.toLowerCase())) || (p.in === 'query' && queryKeys.has(n))) delete t.input[n];
@@ -450,12 +426,10 @@ export function draftDefinition({ name, description, base, auth, operations }, p
   return { def, errors, problems };
 }
 
-/** The operations to pick first: read-only ones that can be tools, not deprecated, at most API_TOOL_WARN. */
 export function defaultPicks(operations) {
   return operations.filter((o) => !o.skipped && !o.deprecated && !o.changesData).slice(0, API_TOOL_WARN).map((o) => o.id);
 }
 
-/** Draft from listed operations: `chosen` ids (unknown ones ignored), else the default picks. */
 export function draftFrom({ name, description, base, auth, operations }, chosen) {
   const known = new Set(operations.map((o) => o.id));
   const picked = Array.isArray(chosen) ? [...new Set(chosen.filter((id) => typeof id === 'string' && known.has(id)))] : defaultPicks(operations);
@@ -463,11 +437,15 @@ export function draftFrom({ name, description, base, auth, operations }, chosen)
   return { picked: picked.filter((id) => !draft.problems.some((p) => p.id === id)), draft };
 }
 
-/** A whole import: parse, list the operations, draft with `picked` (default: the default picks). */
 export function importSpec(text, { name = 'api', picked: chosen } = {}) {
   const { doc, version, errors } = parseSpec(text);
   if (!doc) return { ok: false, errors };
-  const { base, auth, operations, warnings } = operationsOf(doc, version);
+  let listed;
+  try { listed = operationsOf(doc, version); } catch (err) {
+    if (err instanceof ImportTooComplexError) return { ok: false, errors: [err.message] };
+    throw err;
+  }
+  const { base, auth, operations, warnings } = listed;
   const title = cleanText(doc.info?.title, 120);
   const description = cleanText(doc.info?.title ? `${doc.info.title}${doc.info.version ? ` (${doc.info.version})` : ''}` : '', 200);
   const { picked, draft } = draftFrom({ name, description, base, auth, operations }, chosen);
