@@ -367,7 +367,7 @@ test('workflow: Budget: no secret, no PR checkout, the pinned plugin checkout, i
   assert.doesNotMatch(JSON.stringify(budget), /secrets\./);
   const cos = checkouts(budget);
   assert.equal(cos.length, 1);
-  assert.equal(cos[0].with.path, 'pr-review-plugin');
+  assert.equal(cos[0].with.path, undefined);
   assert.match(cos[0].with.ref, /vars\.PR_REVIEW_PLUGIN_REF/);
   assert.equal(cos[0].with['persist-credentials'], false);
   assert.equal(budget.steps[0].name, 'Check the pin and settings');
@@ -376,12 +376,12 @@ test('workflow: Budget: no secret, no PR checkout, the pinned plugin checkout, i
   const pat = new RegExp(line.match(/'(\^[^']+\$)'/)[1]);
   for (const ok of ['5', '0.5', '100']) assert.ok(pat.test(ok), ok);
   for (const bad of ['', '-1', '1e3', 'abc', '$5', '5.']) assert.ok(!pat.test(bad), bad);
-  assert.ok(check.includes('PR review: PR_REVIEW_MONTHLY_BUDGET_USD must be a number'));
+  assert.ok(check.includes('::error::PR review: PR_REVIEW_MONTHLY_BUDGET_USD must be a number'));
   assert.match(check, /exit \$bad/);
   const count = stepNamed(budget, /^Count/);
   assert.equal(count.id, 'budget');
   assert.equal(count.env.GH_TOKEN, '${{ github.token }}');
-  assert.equal(run(count).trim(), 'node pr-review-plugin/plugins/pr-review/ci/budget.mjs');
+  assert.equal(run(count).trim(), 'node plugins/pr-review/ci/budget.mjs');
   assert.deepEqual(budget.outputs, { allowed: '${{ steps.budget.outputs.allowed }}', held: '${{ steps.budget.outputs.held }}' });
 });
 
