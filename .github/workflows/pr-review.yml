@@ -390,12 +390,14 @@ jobs:
           permission-checks: write
 
       - name: Post the check run
+        id: post
         env:
           GH_TOKEN: ${{ steps.app.outputs.mode == 'app' && steps.app-token.outputs.token || steps.app.outputs.mode == 'actions' && github.token || '' }}
           PR_REVIEW_BUDGET: ${{ needs.budget.outputs.held }}
           PR_REVIEW_LOGIN: ${{ steps.app.outputs.mode == 'app' && format('{0}[bot]', steps.app-token.outputs.app-slug) || steps.app.outputs.mode == 'actions' && 'github-actions[bot]' || '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/result"
+          code=0
           docker run --rm \
             -v "$RUNNER_TEMP/result:/work/result:ro" \
             -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
@@ -403,10 +405,12 @@ jobs:
             -e PR_URL -e HEAD_SHA -e REPO -e FORK -e PR_REVIEW_COMMENT_ONLY -e PR_REVIEW_BUDGET -e PR_REVIEW_LOGIN -e GITHUB_RUN_ID \
             "$PR_REVIEW_IMAGE" sh -c '
               node /plugin/ci/post-check.mjs --result /work/result --pr "$PR_URL" --head "$HEAD_SHA" --repo "$REPO" --fork "$FORK" --comment-only "$PR_REVIEW_COMMENT_ONLY" --budget "$PR_REVIEW_BUDGET" --key "$GITHUB_RUN_ID" --login "$PR_REVIEW_LOGIN"
-            '
+            ' || code=$?
+          if [ "$code" = 3 ]; then echo "published=true" >> "$GITHUB_OUTPUT"; fi
+          exit "$code"
 
       - name: Publish a neutral check when posting broke
-        if: failure()
+        if: failure() && steps.post.outputs.published != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           APP_CHECK: ${{ steps.app.outcome }}

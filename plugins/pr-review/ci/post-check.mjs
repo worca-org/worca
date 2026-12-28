@@ -1,5 +1,5 @@
 // Usage: --result <dir> --pr <url> --head <sha> --repo <owner/name> --fork <true|false> [--comment-only true] [--budget <json>] [--key <text>] [--login <name>].
-// Exit: 0 once the check is published, 1 when the check-run call fails or the pull request could not be read, 2 on a bad argument.
+// Exit: 0 once the check is published, 1 when the check-run call fails, 2 on a bad argument, 3 when the check is published and the job is worth a re-run.
 import { readFileSync, statSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -93,7 +93,7 @@ export async function main(argv, { spawn = spawnSync } = {}) {
 
   const check = checkFor({ fork, outcome, post, verdictField });
   const code = publish(spawn, repo, head, check);
-  return code === 0 && check.retry ? 1 : code;
+  return code === 0 && check.retry ? 3 : code;
 }
 
 function publish(spawn, repo, head, check) {

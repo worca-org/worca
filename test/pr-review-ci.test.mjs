@@ -382,7 +382,7 @@ test('post-check: comment-only is off unless it is exactly true', async () => {
 
 const POST_STEPS = YAML.parse(readFileSync(join(ROOT, '.github/workflows/pr-review.yml'), 'utf8')).jobs.post.steps;
 const postStepById = (id) => POST_STEPS.find((s) => s.id === id);
-const failureStep = () => POST_STEPS.find((s) => s.if === 'failure()');
+const failureStep = () => POST_STEPS.find((s) => /^failure\(\)/.test(s.if ?? ''));
 const postStep = () => POST_STEPS.find((s) => s.name === 'Post the check run');
 const APP_ID = 'Iv1.sentinel-id';
 const APP_KEY = '-----BEGIN sentinel-key-----';
@@ -547,7 +547,18 @@ test('post-check: an unread pull request is neutral and fails the job', async ()
   assert.equal(r.conclusion, 'neutral');
   assert.match(r.field('output[title]'), /could not be read/);
   assert.match(r.field('output[summary]'), /Reason: down/);
-  assert.equal(r.code, 1);
+  assert.equal(r.code, 3);
+});
+
+test('workflow: a job that failed after its check was published keeps that check; any other failure gets the neutral one', () => {
+  const step = postStep();
+  for (const [code, published] of [[0, undefined], [1, undefined], [3, 'true']]) {
+    const r = runPostStep({ run: `docker() { return ${code}; }\nRUNNER_TEMP="$(dirname "$GITHUB_OUTPUT")"\n${step.run}` }, {});
+    assert.equal(r.status, code);
+    assert.equal(r.outputs.published, published);
+  }
+  assert.equal(step.id, 'post');
+  assert.equal(failureStep().if, "failure() && steps.post.outputs.published != 'true'");
 });
 
 test('post-check: an unknown option names PR_REVIEW_IMAGE and PR_REVIEW_PLUGIN_REF', async () => {

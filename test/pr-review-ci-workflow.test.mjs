@@ -172,7 +172,7 @@ test('workflow: the evidence hook exists', () => {
 });
 
 test('workflow: a broken Post publishes a neutral check', () => {
-  const s = post.steps.find((x) => x.if === 'failure()');
+  const s = post.steps.find((x) => /^failure\(\)/.test(x.if ?? ''));
   assert.match(run(s), /conclusion=neutral/);
   assert.match(run(s), /name='PR review'/);
 });
