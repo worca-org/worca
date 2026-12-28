@@ -40,6 +40,8 @@ const REASONS = Object.freeze({
   'push-refused': 'the push was refused', 'fetch-failed': 'the branches could not be read', 'cost-cap': 'cost cap reached', interrupted: 'interrupted',
   question: 'a question · commented, no run', 'needs-info': 'unclear · asked for details, no run',
   comment: 'a comment asked for another round',
+  'already-posted': 'a review of this head was already there · not posted again', 'pr-unread': 'the pull request could not be read',
+  'pr-unread-stopped': 'the pull request could not be read 5 times · no review posted', edited: 'the command was edited · not run',
 });
 
 const isAzure = (repo) => /^dev\.azure\.com\//i.test(String(repo || ''));

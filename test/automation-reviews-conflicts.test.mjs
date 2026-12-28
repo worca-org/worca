@@ -103,3 +103,45 @@ test('postReview: no tail is the built review with only the stamp line added', a
   assert.equal(sent[0].body, built.body.replace('\n', `\n<!-- worca:review head=${'a'.repeat(40)} -->\n`));
   assert.deepEqual(sent[0].comments, built.comments);
 });
+
+test('an edit is what GitHub says, else more than 10 s between created and updated', async () => {
+  const r = prRule({ comments: true, fixConflicts: true });
+  reviewedRow(r);
+  const commands = [];
+  const engine = engineWith(commands);
+  const run = (c, via = 'poll') => engine.handleComment({ repo: REPO, number: PR, comment: c }, { on: 'pr', via });
+  await run(comment('/worca fix conflicts', { updated_at: iso(T0 + 63_000) }));
+  assert.equal(commands.length, 1);
+  await run(comment('/worca fix conflicts', { updated_at: iso(T0 + 71_000) }));
+  assert.equal(commands.length, 1);
+  await run(comment('/worca fix conflicts', { updated_at: iso(T0 + 71_000) }), 'webhook');
+  assert.equal(commands.length, 2);
+  await run(comment('/worca fix conflicts', { last_edited_at: iso(T0 + 61_000), updated_at: iso(T0 + 61_000) }));
+  assert.equal(commands.length, 2);
+  await run(comment('/worca fix conflicts', { last_edited_at: null, updated_at: iso(T0 + 600_000) }));
+  assert.equal(commands.length, 3);
+});
+
+test('an edited command is recorded once as ignored', async () => {
+  const r = prRule({ comments: true, fixConflicts: true });
+  reviewedRow(r);
+  const engine = engineWith([]);
+  const edited = comment('/worca fix conflicts', { id: 4242, updated_at: iso(T0 + 120_000) });
+  await engine.handleComment({ repo: REPO, number: PR, comment: edited }, { on: 'pr' });
+  await engine.handleComment({ repo: REPO, number: PR, comment: edited }, { on: 'pr' });
+  const rows = listEvents({ limit: 100 }).filter((e) => e.subject === `resolve:${REPO}#${PR}:c4242`);
+  assert.equal(rows.length, 1);
+  assert.deepEqual([rows[0].status, rows[0].reason], ['ignored', 'edited']);
+});
+
+test('the login Worca uses may give the command; marker or recorded id may not', async () => {
+  const r = prRule({ comments: true, fixConflicts: true });
+  reviewedRow(r);
+  const commands = [];
+  const engine = engineWith(commands);
+  const own = { user: { login: 'worca-bot', type: 'User' } };
+  await engine.handleComment({ repo: REPO, number: PR, comment: comment('/worca fix conflicts', own) }, { on: 'pr' });
+  assert.equal(commands.length, 1);
+  await engine.handleComment({ repo: REPO, number: PR, comment: comment(`${AUTOMATION_MARKER}\n/worca fix conflicts`, own) }, { on: 'pr' });
+  assert.equal(commands.length, 1);
+});

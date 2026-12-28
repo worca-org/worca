@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { resolve, dirname, join, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, chmodSync } from 'node:fs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb } from '../src/core/db.mjs';
@@ -187,6 +188,27 @@ test('an unreadable pull request exits 1 and says why', async () => {
   assert.equal(r.code, 1);
   assert.match(r.stderr, /the review was not posted: the pull request could not be read/);
   assert.doesNotMatch(gh.calls(), /-X POST/);
+  const j = await run(['pr', 'post', '--pr', PR7, '--verdict', verdict('un.json', GOOD), '--json'], { PATH: gh.path, GH_TOKEN: 'test-token' });
+  assert.equal(j.code, 1);
+  assert.equal(JSON.parse(j.stdout).unread, true);
+});
+
+test('--verdict without --key: the same verdict is posted once, another one again', async () => {
+  const text = JSON.stringify(GOOD);
+  const key = `verdict-${createHash('sha256').update(text).digest('hex').slice(0, 16)}`;
+  const body = `<!-- worca:automation -->\n<!-- worca:review head=${HEAD7} key=${key} -->\nx`;
+  const gh = fakeGh('vkey', { reviews: JSON.stringify([{ user: { login: 'worca-bot' }, body, commit_id: HEAD7 }]) });
+  const same = await run(['pr', 'post', '--pr', PR7, '--verdict', verdict('v1.json', text), '--json'], { PATH: gh.path, GH_TOKEN: 'test-token' });
+  assert.equal(JSON.parse(same.stdout).alreadyPosted, true);
+  const other = await run(['pr', 'post', '--pr', PR7, '--verdict', verdict('v2.json', { ...GOOD, summary: 'Different.' }), '--json'], { PATH: gh.path, GH_TOKEN: 'test-token' });
+  assert.equal(JSON.parse(other.stdout).posted, true);
+});
+
+test('a refused /user without --as still posts', async () => {
+  const gh = fakeGh('nouser', { user: '{}' });
+  const r = await run(['pr', 'post', '--pr', PR7, '--verdict', verdict('nu.json', GOOD)], { PATH: gh.path, GH_TOKEN: 'test-token' });
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(gh.calls(), /-X POST .*repos\/o\/r\/pulls\/7\/reviews/);
 });
 
 test('usage: a bad --key or --as exits 2', async () => {

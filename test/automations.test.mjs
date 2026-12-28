@@ -282,7 +282,8 @@ test('isApproval: a collaborator\'s /worca approve, never Worca\'s own comment',
     assert.ok(performance.now() - t < 1000, `${Math.round(performance.now() - t)} ms`);
   }
   assert.equal(isApproval(c(`${AUTOMATION_MARKER}\n/worca approve`)), false);
-  assert.equal(isApproval(c('/worca approve', 'OWNER', 'worca-bot'), { ownLogins: ['worca-bot'] }), false);
+  assert.equal(isApproval(c('/worca approve', 'OWNER', 'worca-bot')), true);
+  assert.equal(isApproval({ ...c('/worca approve'), id: 7 }, { postedIds: new Set(['7']) }), false);
   assert.match(planComment({ plan: '## Root cause\nx' }), /\/worca approve/);
 });
 
@@ -2057,4 +2058,33 @@ test('engine: a review of a head that moved, a closed PR, an own review and an u
     if (status) assert.equal(ev.status, status, name);
     else assert.notEqual(ev.status, 'done', name);
   }
+});
+
+test('review: five unread posts in a row fail the event and free its slot', async () => {
+  const h = harness();
+  rule({ event: 'pr.opened', action: 'review', workflowId: null });
+  await h.engine.handleEvent(prEvent(REPO, pull(4)));
+  const realGetPr = h.deps.host.getPr;
+  h.deps.host.getPr = async () => ({ ok: false, error: 'down' });
+  h.finish(1);
+  const statuses = [];
+  for (let i = 0; i < 5; i++) { await h.engine.tick(); const ev = listEvents().find((e) => e.number === 4); statuses.push([ev.status, ev.reason]); }
+  assert.deepEqual(statuses.slice(0, 4).map((x) => x[1]), ['pr-unread', 'pr-unread', 'pr-unread', 'pr-unread']);
+  assert.deepEqual(statuses[4], ['failed', 'pr-unread-stopped']);
+  h.deps.host.getPr = realGetPr;
+});
+
+test('review: a post after pr-unread clears the reason', async () => {
+  const h = harness();
+  rule({ event: 'pr.opened', action: 'review', workflowId: null });
+  await h.engine.handleEvent(prEvent(REPO, pull(4)));
+  const realGetPr = h.deps.host.getPr;
+  h.deps.host.getPr = async () => ({ ok: false, error: 'down' });
+  h.finish(1);
+  await h.engine.tick();
+  assert.equal(listEvents().find((e) => e.number === 4).reason, 'pr-unread');
+  h.deps.host.getPr = realGetPr;
+  await h.engine.tick();
+  const ev = listEvents().find((e) => e.number === 4);
+  assert.deepEqual([ev.status, ev.reason, ev.posted], ['done', null, true]);
 });

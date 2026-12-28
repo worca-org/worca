@@ -751,7 +751,7 @@ const SKIP_WORDS = Object.freeze({
   question: 'triage read it as a question. Worca commented and started no run',
   'needs-info': 'triage could not tell a bug from a feature. Worca asked for details and started no run',
   comment: 'a trusted comment asked for another round. It starts once the issue has been quiet for the rule\'s debounce time',
-  'rule-off': 'the rule was turned off', 'already-posted': 'a review of this head was already posted', 'pr-unread': 'the pull request or its reviews could not be read, so nothing was posted. Worca tries again',
+  'rule-off': 'the rule was turned off', 'pr-unread-stopped': 'the pull request or its reviews could not be read 5 times in a row, so nothing was posted',
 });
 export const skipWords = (reason, cap = null) => (reason === 'monthly-budget' ? budgetWords(cap?.budget ?? null) : SKIP_WORDS[reason] || reason || 'skipped');
 
@@ -937,11 +937,10 @@ export function fixComment({ prUrl = null, prs = null, error = null, forge = 'gi
   return [AUTOMATION_MARKER, prUrl ? `Worca created a draft pull request for this ${it}: ${prUrl}` : `Worca could not create a pull request: ${error || 'the run did not finish'}.`].join('\n');
 }
 
-export function isApproval(comment, { ownLogins = [] } = {}) {
+export function isApproval(comment, { postedIds = new Set() } = {}) {
   const body = String(comment?.body || '');
   if (!APPROVE_RE.test(body) || body.includes(AUTOMATION_MARKER)) return false;
-  const login = String(comment?.user?.login || '').toLowerCase();
-  if (ownLogins.some((l) => l && l.toLowerCase() === login)) return false;
+  if (comment?.id != null && postedIds.has(String(comment.id))) return false;
   return TRUSTED_ASSOCIATIONS.includes(String(comment?.author_association || '').toUpperCase());
 }
 
@@ -1638,13 +1637,12 @@ export function createAutomationEngine(deps = {}) {
     const r = await H(target.repo).listComments({ projectDir: target.projectDir, repo: target.repo, since,
       numbers: waiting.map((w) => w.number) });
     if (!r?.ok) return;
-    const own = await ownLogins(target.repo);
     let max = since;
     for (const c of r.items || []) {
       if (c.updated_at > max) max = c.updated_at;
       const number = Number(String(c.issue_url || '').split('/').pop());
       const e = waiting.find((w) => w.number === number && w.status === 'awaiting-approval');
-      if (e && isApproval(c, { ownLogins: own }) && c.created_at >= e.updatedAt) await approve(e.id, { by: byOf(target.repo, c.user?.login) });
+      if (e && isApproval(c, { postedIds: postedCommentIds(target.repo, [c.id]) }) && c.created_at >= e.updatedAt) await approve(e.id, { by: byOf(target.repo, c.user?.login) });
     }
     setCursor(key, 'comments', { since: max });
   }
@@ -1697,8 +1695,7 @@ export function createAutomationEngine(deps = {}) {
       if (item.kind === 'event') n += (await handleEvent(item.ev, { via: 'webhook', headOnly: item.headOnly })).length;
       else if (item.kind === 'review-comment') n += await followUps.handleReviewComment(item, { via: 'webhook' });
       else if (item.kind === 'comment') {
-        const own = await ownLogins(item.repo);
-        if (!isApproval(item.comment, { ownLogins: own })) { n += await handleComment(item, { via: 'webhook', on: item.on }); continue; }
+        if (!isApproval(item.comment, { postedIds: postedCommentIds(item.repo, [item.comment.id]) })) { n += await handleComment(item, { via: 'webhook', on: item.on }); continue; }
         const e = listEvents({ status: 'awaiting-approval', limit: 200 })
           .find((w) => w.repo?.toLowerCase() === item.repo.toLowerCase() && w.number === item.number);
         if (e && (!item.comment.created_at || item.comment.created_at >= e.updatedAt)) {

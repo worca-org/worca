@@ -119,7 +119,7 @@ test('adapter: comments in markdown, approvals read from the waiting work items,
     [['/worca approve', 'ann@acme.com', 'MEMBER', '5']]);
   const rv = await host.review({ repo: REPO, number: 7, review: { body: 'Summary', comments: [
     { path: 'src/a.js', line: 3, body: 'Bad' }, { path: 'gone.js', line: 1, body: 'x' }] } });
-  assert.equal(rv.ok, true, 'an inline thread Azure refuses does not fail the review');
+  assert.deepEqual([rv.ok, rv.added, rv.error], [false, 2, '1 of 2 line comments were not posted']);
   const threads = calls.filter((c) => /threads/.test(c.url));
   assert.deepEqual(threads.map((t) => t.body.status), [4, 1, 1]);
   assert.deepEqual(threads[1].body.threadContext, { filePath: '/src/a.js', rightFileStart: { line: 3, offset: 1 }, rightFileEnd: { line: 3, offset: 1 } });
@@ -148,7 +148,7 @@ test('adapter: Worca\'s own accounts are not all known when the one of a single 
 const requestChanges = { event: 'REQUEST_CHANGES', body: 'Summary', comments: [
   { path: 'src/a.js', line: 3, body: 'Bad' }, { path: 'gone.js', line: 1, body: 'x' }] };
 const voteRoutes = (reviewers) => [
-  [/pullRequests\/7\/threads/, (c) => [c.body.threadContext?.filePath === '/gone.js' ? 400 : 200, {}]],
+  [/pullRequests\/7\/threads/, () => [200, {}]],
   [/connectionData/, () => [200, { authenticatedUser: { id: 'bot-guid', providerDisplayName: 'Worca Bot' } }]],
   [/pullRequests\/7\/reviewers\/bot-guid/, reviewers],
 ];
@@ -157,7 +157,7 @@ test('adapter: a review that requests changes votes \'Waiting for author\' as Wo
   const calls = fakeAzure(voteRoutes(() => [200, {}]));
   const host = createAzureAutomationHost({ env: ENV });
   const rv = await host.review({ repo: REPO, number: 7, review: requestChanges });
-  assert.deepEqual(rv, { ok: true, vote: { ok: true, value: -5 } });
+  assert.deepEqual(rv, { ok: true, added: 3, vote: { ok: true, value: -5 } });
   assert.deepEqual(calls.filter((c) => /threads/.test(c.url)).map((t) => t.body.status), [4, 1, 1]);
   const puts = calls.filter((c) => c.method === 'PUT');
   assert.equal(puts.length, 1);
@@ -290,4 +290,36 @@ test('PR threads: replyInThread posts parentCommentId 1; setThreadState PATCHes 
   assert.equal((await host.setThreadState({ repo: REPO, number: 7, threadId: '11', state: 'fixed' })).ok, true);
   assert.equal((await host.setThreadState({ repo: REPO, number: 7, threadId: '11', state: 'withdrawn' })).ok, true);
   assert.deepEqual(calls.slice(1).map((c) => [c.method, c.body]), [['PATCH', { status: 2 }], ['PATCH', { status: 4 }]]);
+});
+
+test('adapter: a review posted by half: a retry adds only what is missing', async () => {
+  const stamp = '<!-- worca:review head=abc -->';
+  const review = { event: 'REQUEST_CHANGES', body: `Summary\n${stamp}`, comments: [{ path: 'src/a.js', line: 3, body: 'Bad' }, { path: 'src/b.js', line: 1, body: 'Worse' }] };
+  const calls = fakeAzure([
+    [/pullRequests\/7\/threads/, (c) => (c.method === 'GET' ? [200, { value: [
+      { comments: [{ commentType: 1, content: `Summary\n${stamp}` }] },
+      { comments: [{ commentType: 1, content: `Bad\n\n${stamp}` }] }] }] : [200, {}])],
+    [/connectionData/, () => [200, { authenticatedUser: { id: 'bot-guid' } }]],
+    [/reviewers\/bot-guid/, () => [200, {}]],
+  ]);
+  const host = createAzureAutomationHost({ env: ENV });
+  const rv = await host.review({ repo: REPO, number: 7, review, stamp });
+  assert.deepEqual([rv.ok, rv.added], [true, 1]);
+  const posts = calls.filter((c) => c.method === 'POST');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body.comments[0].content, `Worse\n\n${stamp}`);
+  assert.equal(calls.filter((c) => c.method === 'PUT').length, 1);
+});
+
+test('adapter: a retry whose summary gained a tail does not post the summary again', async () => {
+  const stamp = '<!-- worca:review head=abc1234 -->';
+  const review = { event: 'COMMENT', body: `Summary\n${stamp}\n\nThis pull request conflicts.`, comments: [] };
+  const calls = fakeAzure([
+    [/pullRequests\/7\/threads/, (c) => (c.method === 'GET' ? [200, { value: [
+      { comments: [{ commentType: 1, content: `Summary\n${stamp}` }] }] }] : [200, {}])],
+  ]);
+  const host = createAzureAutomationHost({ env: ENV });
+  const rv = await host.review({ repo: REPO, number: 7, review, stamp });
+  assert.deepEqual([rv.ok, rv.added], [true, 0]);
+  assert.equal(calls.filter((c) => c.method === 'POST').length, 0);
 });

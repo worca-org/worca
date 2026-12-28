@@ -20,5 +20,5 @@ test('azure reviewBodies lists the first text comment of each thread with its au
     { isDeleted: true, comments: [{ commentType: 'text', content: 'gone' }] },
   ] }) }));
   const host = createAzureAutomationHost({ env: { WORCA_ADO_TOKEN: 'pat' } });
-  assert.deepEqual(await host.reviewBodies({ repo: 'dev.azure.com/o/p/r', number: 3 }), { ok: true, items: [{ login: 'bot@x', body: 'review' }] });
+  assert.deepEqual(await host.reviewBodies({ repo: 'dev.azure.com/o/p/r', number: 3 }), { ok: true, items: [{ login: 'bot@x', body: 'review', association: 'MEMBER' }] });
 });

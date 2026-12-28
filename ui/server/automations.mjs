@@ -1,6 +1,5 @@
 import path from 'node:path';
 import process from 'node:process';
-import { createHash } from 'node:crypto';
 import { listRunArtifacts, resolveIndexedArtifactForRow } from '../../src/core/runs/artifact-index.mjs';
 import { findPipelineRowById } from '../../src/core/runs/run-rows.mjs';
 import { readPipelineStateById } from '../../src/core/runs/run-lookup.mjs';
@@ -11,9 +10,7 @@ import { auxTextCall } from '../../src/core/title.mjs';
 import { mockEnabled } from '../../src/core/claude-runner.mjs';
 import { budgetStatus, recordUtilityCost } from '../../src/core/cost-budget.mjs';
 import { namingRuns, resolveNamingModel } from '../../src/core/naming.mjs';
-import { asPersonMode, readGithubCredentials } from '../../src/core/github-credentials.mjs';
-import { loadAppConfig, appBotLogin } from '../../src/core/github-app.mjs';
-import { createOwnIdentityResolver } from '../../src/core/automation-identity.mjs';
+import { createGithubOwnIdentity } from '../../src/core/automation-identity.mjs';
 import { createGithubIssuePictures, githubLabelOps, githubPermissionOps, githubReviewOps, githubThreadOps, newestItems } from '../../src/core/automation-github.mjs';
 import { listModels, modelCostConfig } from '../../src/core/config.mjs';
 import { getDb } from '../../src/core/db.mjs';
@@ -37,16 +34,7 @@ import { chainBaseBranchesOf } from '../../src/core/scheduler.mjs';
 import { addNotification } from '../../src/core/notifications.mjs';
 
 export function createServerAutomations(ctx) {
-const automationOwnIdentity = createOwnIdentityResolver({
-  source: () => {
-    const c = readGithubCredentials(process.env);
-    const id = createHash('sha256').update([c.mode, c.read || '', c.write || '', process.env.WORCA_GH_APP_ID || '',
-      process.env.WORCA_GH_APP_INSTALLATION_ID || ''].join('|')).digest('hex').slice(0, 16);
-    return { mode: c.mode, asPerson: !!asPersonMode(process.env), id };
-  },
-  userLogin: async (role, repo) => { const r = await ghApi({ role, repo, path: 'user', asPerson: false }); return r.ok ? r.json?.login || null : null; },
-  appLogin: async () => { const cfg = loadAppConfig(process.env); return cfg ? appBotLogin(cfg) : null; },
-});
+const automationOwnIdentity = createGithubOwnIdentity({ ghApi });
 async function automationRemote(projectDir, repo) {
   const rl = await listRemotes(projectDir);
   const hit = rl.ok ? rl.remotes.find((r) => r.forge && String(r.slug || '').toLowerCase() === String(repo).toLowerCase()) : null;

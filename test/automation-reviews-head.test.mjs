@@ -69,9 +69,9 @@ test('no key: any own review of the head counts', async () => {
   assert.equal(sent.length, 0);
 });
 
-test('getPr fails, reviewBodies fails, logins empty: unread, review never called', async () => {
-  const cases = [fake({ getPr: async () => ({ ok: false, error: 'boom' }) }), fake({ reviewBodies: async () => ({ ok: false, error: 'nope' }) }), fake({ logins: [] })];
-  const wants = [/pull request could not be read: boom/, /reviews on the pull request could not be read: nope/, /could not tell which reviews are its own/];
+test('getPr fails, reviewBodies fails: unread, review never called', async () => {
+  const cases = [fake({ getPr: async () => ({ ok: false, error: 'boom' }) }), fake({ reviewBodies: async () => ({ ok: false, error: 'nope' }) })];
+  const wants = [/pull request could not be read: boom/, /reviews on the pull request could not be read: nope/];
   for (const [i, { host, sent }] of cases.entries()) {
     const r = await post(host, { commitId: HEAD });
     assert.equal(r.ok, false); assert.equal(r.unread, true);
@@ -100,4 +100,51 @@ test('no head given: the current head is stamped; an abbreviated head matches by
 test('readStamp drops a bad key', () => {
   assert.equal(reviewStamp({ head: HEAD, key: 'bad key' }), `<!-- worca:review head=${HEAD} -->`);
   assert.equal(readStamp('x'), null);
+});
+
+test('own login unreadable: the review is posted', async () => {
+  const { host, sent } = fake({ logins: [] });
+  assert.equal((await post(host, { commitId: HEAD })).posted, true);
+  assert.equal(sent.length, 1);
+});
+
+test('own login unknown: a stamped review counts only from a bot or a writer', async () => {
+  const stamped = (extra) => ({ ...own(HEAD, 'k1', 'someone'), ...extra });
+  for (const [item, already] of [[stamped({ userType: 'Bot' }), true], [stamped({ association: 'MEMBER' }), true], [stamped({ association: 'NONE' }), false]]) {
+    const { host, sent } = fake({ logins: [], items: [item] });
+    const r = await post(host, { commitId: HEAD });
+    assert.equal(Boolean(r.alreadyPosted), already);
+    assert.equal(sent.length, already ? 0 : 1);
+  }
+});
+
+test('Azure DevOps without a source commit: unread, not moved on', async () => {
+  const { host, sent } = fake({ pr: { state: 'open', head: { sha: null } } });
+  const r = await post(host, { commitId: HEAD });
+  assert.equal(r.unread, true); assert.equal(r.skipped, undefined);
+  assert.equal(sent.length, 0);
+});
+
+test('the head moves between reading the files and posting: superseded, nothing sent', async () => {
+  const sent = []; let reads = 0;
+  const host = { getPr: async () => ({ ok: true, pr: { state: 'open', head: { sha: ++reads === 1 ? HEAD : 'c'.repeat(40) } } }),
+    prFiles: async () => ({ ok: true, files: [] }), ownLogins: async () => ({ logins: [] }), reviewBodies: async () => ({ ok: true, items: [] }),
+    review: async (a) => { sent.push(a); return { ok: true }; } };
+  const r = await post(host);
+  assert.equal(r.skipped, 'superseded');
+  assert.equal(sent.length, 0);
+});
+
+test('Azure repo: a stamped review is completed, and added 0 means already posted', async () => {
+  const sent = [];
+  const azure = 'dev.azure.com/o/p/r';
+  const mk = (added) => ({ getPr: async () => ({ ok: true, pr: { state: 'open', head: { sha: HEAD } } }), ownLogins: async () => ({ logins: ['worca-bot'], complete: true }),
+    reviewBodies: async () => ({ ok: true, items: [own()] }), review: async (a) => { sent.push(a); return { ok: true, added }; } });
+  const none = await postReview({ host: mk(0), repo: azure, number: 1, reviews, key: 'k1', commitId: HEAD });
+  assert.equal(none.alreadyPosted, true);
+  const some = await postReview({ host: mk(1), repo: azure, number: 1, reviews, key: 'k1', commitId: HEAD });
+  assert.equal(some.posted, true);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(readStamp(sent[0].review.body), { head: HEAD, key: 'k1' });
+  assert.match(sent[0].stamp, /worca:review/);
 });

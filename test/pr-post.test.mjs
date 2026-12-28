@@ -92,6 +92,8 @@ test('reviewHostFor ownLogins: --as, then /user, then the app bot, empty when al
   const ghApi = async (req) => (req.path === 'user' ? { ok: true, json: { login: 'me' } } : { ok: true, json: {} });
   assert.deepEqual(await reviewHostFor('o/r', { ghApi, as: 'x[bot]' }).ownLogins('o/r'), { logins: ['x[bot]'], complete: true });
   assert.deepEqual((await reviewHostFor('o/r', { ghApi }).ownLogins('o/r')).logins, ['me']);
+  const split = async (req) => ({ ok: true, json: { login: req.role === 'write' ? 'writer' : 'reader' } });
+  assert.deepEqual([...(await reviewHostFor('o/r', { ghApi: split }).ownLogins('o/r')).logins].sort(), ['reader', 'writer'], 'reviewHostFor: two identities both count as own');
   const down = async () => ({ ok: false, status: 403 });
   const env = { WORCA_GH_APP_ID: '1', WORCA_GH_APP_KEY_B64: Buffer.from(generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' })).toString('base64') };
   assert.deepEqual((await reviewHostFor('o/r', { ghApi: down, env, appLogin: async () => 'app[bot]' }).ownLogins('o/r')).logins, ['app[bot]']);

@@ -259,3 +259,11 @@ test('ruleSummary names the fix-conflicts offer once; eventStatus has words for 
   assert.equal(eventStatus({ status: 'ignored', reason: 'not-allowed' }).reason, 'no write access · no answer posted');
   assert.equal(eventStatus({ status: 'offered' }).word, 'Offered a fix');
 });
+
+test('eventStatus has words for already-posted, pr-unread, pr-unread-stopped and edited', () => {
+  for (const reason of ['already-posted', 'pr-unread', 'pr-unread-stopped', 'edited']) {
+    const words = eventStatus({ status: 'done', reason }).reason;
+    assert.notEqual(words, reason);
+    assert.ok(!words.includes(': '), reason);
+  }
+});

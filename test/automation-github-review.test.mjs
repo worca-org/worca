@@ -55,9 +55,9 @@ test('githubPermissionOps: role_name wins, permission is the fallback, 404 is no
 test('githubReviewOps.getPr and reviewBodies: paths, roles and mapping', async () => {
   const seen = [];
   const ops = githubReviewOps(async (a) => { seen.push(a); return a.path.endsWith('/pulls/7') ? { ok: true, json: { state: 'open' } }
-    : { ok: true, json: [{ user: { login: 'Bot' }, body: 'B', commit_id: 'abc' }, { user: null, body: null }] }; });
+    : { ok: true, json: [{ user: { login: 'Bot', type: 'Bot' }, body: 'B', commit_id: 'abc', author_association: 'MEMBER' }, { user: null, body: null }] }; });
   assert.deepEqual(await ops.getPr({ repo: 'o/r', number: 7 }), { ok: true, pr: { state: 'open' } });
-  assert.deepEqual(await ops.reviewBodies({ repo: 'o/r', number: 7 }), { ok: true, items: [{ login: 'Bot', body: 'B', commitId: 'abc' }, { login: '', body: '', commitId: null }] });
+  assert.deepEqual(await ops.reviewBodies({ repo: 'o/r', number: 7 }), { ok: true, items: [{ login: 'Bot', body: 'B', commitId: 'abc', userType: 'Bot', association: 'MEMBER' }, { login: '', body: '', commitId: null, userType: null, association: null }] });
   assert.equal(seen[1].path, 'repos/o/r/pulls/7/reviews?per_page=100');
   assert.equal(seen[0].role, undefined);
   const bad = { ok: false, status: 500 };

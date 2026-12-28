@@ -1,4 +1,5 @@
 import { stat, readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { parseArgs } from 'node:util';
 
 import { ghApi } from '../core/git-info.mjs';
@@ -19,7 +20,7 @@ Options:
   --run <id>        Post the implementation review a run wrote (any unique id prefix)
   --verdict <file>  Post a verdict file (JSON, up to 1 MiB) instead
   --head <sha>      The commit the review is about
-  --key <text>      Tells two reviews of one head apart (default: the --run id)
+  --key <text>      Tells two reviews of one head apart (default: the --run id, else a hash of the --verdict file)
   --as <login>      The login Worca posts as, when it cannot be read from the host
   --dry-run         Build and print the review; post nothing
   --json            One JSON object on stdout
@@ -63,6 +64,7 @@ export async function cmdPr(argv, { out, c, fail }) {
 
   let reviews;
   let runId = null;
+  let verdictKey = null;
   if (values.run !== undefined) {
     const id = resolveRunRef(values.run, fail);
     runId = id;
@@ -82,6 +84,7 @@ export async function cmdPr(argv, { out, c, fail }) {
     const parsed = parseVerdictText(text);
     if (!parsed.ok) { process.stderr.write(`worca: the verdict file is not valid: ${parsed.error}\n`); return 2; }
     reviews = parsed.reviews;
+    verdictKey = `verdict-${createHash('sha256').update(text).digest('hex').slice(0, 16)}`;
   }
 
   let target = null;
@@ -98,7 +101,7 @@ export async function cmdPr(argv, { out, c, fail }) {
     reviews,
     verdictFields: true,
     post: !dryRun,
-    key: values.key ?? (runId && /^[A-Za-z0-9._:-]{1,80}$/.test(runId) ? runId : null),
+    key: values.key ?? (runId && /^[A-Za-z0-9._:-]{1,80}$/.test(runId) ? runId : null) ?? verdictKey,
   });
   const url = target?.url ?? null;
 
@@ -111,7 +114,7 @@ export async function cmdPr(argv, { out, c, fail }) {
 
   if (!r.ok) {
     if (values.json) {
-      out(JSON.stringify({ ok: false, posted: false, dryRun, pr: url, error: r.error, review: r.review }, null, 2));
+      out(JSON.stringify({ ok: false, posted: false, dryRun, pr: url, error: r.error, ...(r.unread ? { unread: true } : {}), review: r.review }, null, 2));
     }
     process.stderr.write(`worca: the review was not posted: ${r.error}\n`);
     return 1;

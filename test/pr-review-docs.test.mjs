@@ -227,6 +227,11 @@ test('docs: one review per head, the size note and the conflict parts are docume
   assert.ok(read('docs/pr-review.md').includes('moved on'));
   assert.ok(read('docs/pr-review.md').includes('more points are not shown'));
   assert.ok(read('docs/pr-review.md').includes('On Azure DevOps'));
+  assert.ok(read('docs/pr-review.md').includes('completed or abandoned'));
   assert.ok(read('docs/cli.md').includes('worca pr conflict'));
   assert.ok(read('docs/git-automations.md').includes('worca pr conflict'));
+});
+
+test('docs: the image and the plugin move together', () => {
+  assert.ok(read('docs/pr-review.md').includes('Move `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF` together'));
 });

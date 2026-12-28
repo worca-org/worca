@@ -1,7 +1,7 @@
 import { readPipelineExtras } from './runs/run-record.mjs';
 import { normalizeReview } from './protocol.mjs';
 import { parseGithubPrUrl } from './forge.mjs';
-import { loadAppConfig, appBotLogin } from './github-app.mjs';
+import { createGithubOwnIdentity } from './automation-identity.mjs';
 import { forgeOfRepo } from './automations.mjs';
 import { githubReviewOps } from './automation-github.mjs';
 import { createAzureAutomationHost } from './automation-azure.mjs';
@@ -66,15 +66,7 @@ export function reviewHostFor(repo, { ghApi, azureHost = null, as = null, env = 
     const host = azureHost || createAzureAutomationHost({});
     return as ? { ...host, ownLogins: async () => ({ logins: [as], complete: true }) } : host;
   }
-  const ownLogins = async () => {
-    if (as) return { logins: [as], complete: true };
-    const me = await ghApi({ path: 'user', asPerson: false });
-    if (me?.ok && typeof me.json?.login === 'string' && me.json.login) return { logins: [me.json.login], complete: true };
-    try {
-      const cfg = loadAppConfig(env);
-      if (cfg) return { logins: [await (appLogin || appBotLogin)(cfg)], complete: true };
-    } catch {}
-    return { logins: [], complete: false };
-  };
+  const own = createGithubOwnIdentity({ ghApi, env, appLogin });
+  const ownLogins = async () => (as ? { logins: [as], complete: true } : own(repo));
   return { ...githubReviewOps(ghApi), ownLogins };
 }
