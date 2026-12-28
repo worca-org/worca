@@ -125,7 +125,11 @@ test('generateSuggestion reports one drop reason: none, refusal, too-long, timeo
   assert.deepEqual(await drops(async () => ({ text: RAMBLE })), ['too-long']);
   assert.deepEqual(await drops(async () => ({ text: 'Open a PR' })), []);
   assert.deepEqual(await drops(async () => { throw new Error('down'); }), ['failed']);
-  const hang = (signal) => async () => new Promise((_, rej) => signal.addEventListener('abort', () => rej(signal.reason)));
+  // Why: AbortSignal.timeout does not keep Node running; the interval stands in for the agent process that does.
+  const hang = (signal) => async () => new Promise((_, rej) => {
+    const held = setInterval(() => {}, 60_000);
+    signal.addEventListener('abort', () => { clearInterval(held); rej(signal.reason); });
+  });
   const timeout = AbortSignal.timeout(1);
   assert.deepEqual(await drops(hang(timeout), timeout), ['timeout']);
   const ctl = new AbortController();
