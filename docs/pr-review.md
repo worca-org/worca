@@ -46,10 +46,13 @@ point 8.3.
 
 - CLI and CI: `--guardrails confined`. The CI workflow and the measurement harness pass it.
 - A review rule: `PATCH /api/automations/rules/:id { guardrailsId: "confined" }`, or `guardrailsId` in the
-  `POST` that creates it ([Git event automations](git-automations.md)). A new rule starts on Strict, so set it when
-  you create the rule: a review started on another set stops at its first step.
+  `POST` that creates it ([Git event automations](git-automations.md)). A review rule that names a workflow starts on
+  Confined (the Add rule form preselects it, and the server uses it when none is given). Rules saved before keep
+  their set: change them with the PATCH above. A review started on another set stops at its first step.
 - API: `POST /api/run { guardrailsId: "confined" }`.
 - A set of your own works too: turn "Confine file reading and search to the run's folders" on in it.
+
+A paused review reads Paused on the rule's event, with the run's reason, and no longer blocks other pull requests.
 
 **A review never runs without it.** The first step of both workflows (`prReviewGate`, and `prReviewReplyGate` of the
 reply workflow) checks that the run's guardrail set has the read scope on, and stops the run when it has not: the run

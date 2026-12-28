@@ -434,7 +434,7 @@ import { prNumberFromUrl, forgeOfPrUrl, FORGE_LABEL, REST_PR_FORGES } from '../s
 import { getWatch, setWatch, createPrWatcher, watchActive, FIX_WORKFLOW_ID, stoppedWatchFact } from '../src/core/pr-watch.mjs';
 import { onRunEnded } from '../src/core/pr-status-read.mjs';
 import {
-  createAutomationEngine, replyFromVerdict, listRules as listAutomationRules, getRule as getAutomationRule, createRule as createAutomationRule,
+  createAutomationEngine, automationNotificationKind, replyFromVerdict, listRules as listAutomationRules, getRule as getAutomationRule, createRule as createAutomationRule,
   updateRule as updateAutomationRule, deleteRule as deleteAutomationRule, validateRule as validateAutomationRule, listEvents as listAutomationEvents,
   autoHandleState, setAutoHandle, AUTO_HANDLE, verifyGithubSignature, recordDelivery, normalizeFilter as normalizeAutomationFilter,
   normalizeLimits as normalizeAutomationLimits, forgeOfRepo, DEFAULT_LIMITS as AUTOMATION_DEFAULT_LIMITS, TRIAGE_SYSTEM, triagePrompt, parseTriage, mockTriage,
@@ -6362,7 +6362,7 @@ const automationAzureHost = createAzureAutomationHost({
 const automationHostFor = (repo) => (forgeOfRepo(repo) === 'azure' ? automationAzureHost : automationHost);
 function automationNotify({ kind, event, rule, message }) {
   const quiet = kind === 'started' || kind === 'done' || kind === 'queued' || (kind === 'skipped' && event?.reason !== 'daily-cap');
-  addNotification({ kind: `automation_${kind}`, severity: quiet ? 'info' : 'problem', pipelineId: event?.pipelineId || null,
+  addNotification({ kind: automationNotificationKind(kind), severity: quiet ? 'info' : 'problem', pipelineId: event?.pipelineId || null,
     projectDir: rule?.projectDir || null, title: event ? `${event.repo}#${event.number}` : 'Automation', message });
   emitChanged('notifications-changed');
 }
@@ -6400,6 +6400,16 @@ const automations = createAutomationEngine({
     return findPipelineRowById(id)?.status || null;
   },
   pipelineCost: (id) => Number(findPipelineRowById(id)?.total_cost_usd) || 0,
+  // Why a paused run paused: the live entry (set on `done`), else the saved row's resume point.
+  pipelinePause: (id) => {
+    try {
+      const e = liveRunEntry(id);
+      if (e?.pauseReason) return { reason: e.pauseReason, detail: e.pauseDetail || null };
+      const rp = findPipelineRowById(id)?.resume_point;
+      const o = typeof rp === 'string' ? JSON.parse(rp) : rp;
+      return o?.pauseReason ? { reason: o.pauseReason, detail: o.pauseDetail || null } : null;
+    } catch { return null; }
+  },
   stopRun: async (pipelineId) => {
     const e = liveRunEntry(pipelineId);
     const runId = e ? [...runs.entries()].find(([, v]) => v === e)?.[0] : null;

@@ -1227,7 +1227,7 @@ CREATE TABLE IF NOT EXISTS automation_events (
   action      TEXT,
   phase       TEXT,                                  -- propose: plan, then fix once approved
   via         TEXT NOT NULL,                         -- poll | webhook
-  status      TEXT NOT NULL,                         -- skipped | debouncing | queued | starting | running | awaiting-approval | done | failed
+  status      TEXT NOT NULL,                         -- skipped | debouncing | queued | starting | running | paused | awaiting-approval | done | failed
   reason      TEXT,
   run_id      TEXT,
   pipeline_id TEXT,

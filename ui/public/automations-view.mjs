@@ -1,6 +1,7 @@
 // ui/public/automations-view.mjs — Git event automations (docs/git-automations.md, flag gitAutomations).
 //   renderAutomations          a project's or a workspace's Automations tab: the Auto-handle switches, the rules, what
 //                              they did (a workspace's watches every member's repository)
+//   ruleGuardrailField / ruleGuardrailsId  the Add rule dialog's "Guardrail set" field (prReview) and the value it sends
 //   renderAutomationsOverview  Settings › Automations: which projects automate what, delivery, recent activity
 // app.js owns the fetches and the dialogs; this module only renders and calls back. Every string from GitHub or Azure
 // DevOps (titles, logins) goes through textContent.
@@ -27,7 +28,7 @@ const ACTION_WORDS = Object.freeze({ run: 'Run a workflow', triage: 'Run a workf
 const TRIAGE_WORDS = Object.freeze({ bug: 'bug', feature: 'feature request', question: 'question', unclear: 'unclear' });
 const STATUS = Object.freeze({
   skipped: ['Skipped', 'grey'], debouncing: ['Waiting for quiet', 'grey'], queued: ['Queued', 'grey'], starting: ['Starting', 'blue'], running: ['Running', 'blue'],
-  'awaiting-approval': ['Waiting for approval', 'amber'], done: ['Done', 'green'], failed: ['Failed', 'red'],
+  'awaiting-approval': ['Waiting for approval', 'amber'], paused: ['Paused', 'amber'], done: ['Done', 'green'], failed: ['Failed', 'red'],
 });
 const REASONS = Object.freeze({
   'untrusted-author': 'author is not a collaborator (add the trigger label to start it)', draft: 'a draft',
@@ -90,6 +91,20 @@ export const autoHandleKey = (r) => AUTO_HANDLE_KEY[`${r.event}:${r.action}`] ||
 export function limitsLine(l) {
   if (!l) return '';
   return `Max ${l.dailyRuns} run${l.dailyRuns === 1 ? '' : 's'}/day · $${l.maxCostUsd} per run · ${l.maxConcurrent} at a time`;
+}
+
+/** The Add rule dialog's guardrail set field from the /api/guardrails list, Confined preselected; null without Confined. */
+export function ruleGuardrailField(sets) {
+  if (!Array.isArray(sets) || !sets.some((s) => s.id === 'confined')) return null;
+  return { id: 'guardrailsId', label: 'Guardrail set (for "review it" with a workflow other than Default)', value: 'confined',
+    options: sets.map((s) => ({ value: s.id, text: s.name || s.id })) };
+}
+
+/** The guardrailsId the form sends: only for a review rule (prReview) that names a workflow other than Default. */
+export function ruleGuardrailsId(values, { prReview = false } = {}) {
+  const v = values || {};
+  return prReview && v.when === 'pr.opened:review' && v.workflowId && v.workflowId !== 'wf_default' && v.guardrailsId
+    ? v.guardrailsId : undefined;
 }
 
 /** One status badge word + colour, and the reason in words. */

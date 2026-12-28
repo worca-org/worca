@@ -216,6 +216,30 @@ test('PATCH: a review rule names its workflow only with prReview on', async () =
   } finally { process.env.WORCA_FLAGS = 'gitAutomations'; }
 });
 
+test('POST/PATCH: with prReview on a review rule that names a workflow is saved Confined unless a set is given; with it off it stays Strict', async () => {
+  const post = async (extra) => { const r = await call('POST', '/api/automations/rules', { projectDir: repo, event: 'pr.opened', action: 'review', ...extra }); assert.equal(r.status, 201); return (await r.json()).rule; };
+  const patch = async (rule, body) => { const r = await call('PATCH', `/api/automations/rules/${rule.id}`, body); assert.equal(r.status, 200); return (await r.json()).rule; };
+  process.env.WORCA_FLAGS = 'gitAutomations,prReview';
+  try {
+    assert.equal((await post({ workflowId: 'wf_default' })).guardrailsId, 'confined');
+    assert.equal((await post({ workflowId: 'wf_default', guardrailsId: 'normal' })).guardrailsId, 'normal');
+    const bare = await post({});
+    assert.equal(bare.guardrailsId, 'secure');
+    assert.equal((await patch(bare, { workflowId: 'wf_default' })).guardrailsId, 'confined');
+    const normal = await post({ guardrailsId: 'normal' });
+    assert.equal((await patch(normal, { workflowId: 'wf_default' })).guardrailsId, 'normal');
+    const again = await post({});
+    assert.equal((await patch(again, { workflowId: 'wf_default', guardrailsId: 'secure' })).guardrailsId, 'secure');
+    const conf = await post({ workflowId: 'wf_default' });
+    assert.equal((await patch(conf, { workflowId: null })).guardrailsId, 'confined');
+    process.env.WORCA_FLAGS = 'gitAutomations';
+    const issueRule = await call('POST', '/api/automations/rules', { projectDir: repo, event: 'issue.opened', action: 'run', workflowId: 'wf_default' });
+    assert.equal((await issueRule.json()).rule.guardrailsId, 'secure');
+    const r = await post({ workflowId: 'wf_default' });
+    assert.equal(r.guardrailsId, 'secure');
+  } finally { process.env.WORCA_FLAGS = 'gitAutomations'; }
+});
+
 test('POST/PATCH: a PR review rule takes comments and replyWorkflowId only with prReview on; an unknown reply workflow is refused', async () => {
   const body = { projectDir: repo, event: 'pr.opened', action: 'review', options: { comments: true } };
   const off = await call('POST', '/api/automations/rules', body);
