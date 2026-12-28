@@ -232,6 +232,12 @@ test('POST/PATCH: with prReview on a review rule that names a workflow is saved 
     assert.equal((await patch(again, { workflowId: 'wf_default', guardrailsId: 'secure' })).guardrailsId, 'secure');
     const conf = await post({ workflowId: 'wf_default' });
     assert.equal((await patch(conf, { workflowId: null })).guardrailsId, 'confined');
+    const reply = { comments: true, replyWorkflowId: 'wf_default' };
+    assert.equal((await post({ options: reply })).guardrailsId, 'confined');
+    assert.equal((await post({ options: reply, guardrailsId: 'normal' })).guardrailsId, 'normal');
+    assert.equal((await patch(await post({}), { options: reply })).guardrailsId, 'confined');
+    assert.equal((await patch(await post({ guardrailsId: 'normal' }), { options: reply })).guardrailsId, 'normal');
+    assert.equal((await patch(await post({}), { options: reply, guardrailsId: 'secure' })).guardrailsId, 'secure');
     process.env.WORCA_FLAGS = 'gitAutomations';
     const issueRule = await call('POST', '/api/automations/rules', { projectDir: repo, event: 'issue.opened', action: 'run', workflowId: 'wf_default' });
     assert.equal((await issueRule.json()).rule.guardrailsId, 'secure');
@@ -262,4 +268,10 @@ test('POST/PATCH: a PR review rule takes comments and replyWorkflowId only with 
   const patchOff = await call('POST', '/api/automations/rules', { projectDir: repo, event: 'pr.opened', action: 'review' });
   const ruleOff = (await patchOff.json()).rule;
   assert.equal((await call('PATCH', `/api/automations/rules/${ruleOff.id}`, { options: { comments: true } })).status, 400);
+});
+
+test('server wires pipelineArchived for the automation engine', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../ui/server.mjs', import.meta.url), 'utf8');
+  assert.match(src, /pipelineArchived:[^\n]*archived_at/);
 });

@@ -6400,6 +6400,8 @@ const automations = createAutomationEngine({
     return findPipelineRowById(id)?.status || null;
   },
   pipelineCost: (id) => Number(findPipelineRowById(id)?.total_cost_usd) || 0,
+  // A missing or archived row (a delete archives too): a paused run there never resumes.
+  pipelineArchived: (id) => { try { const r = findPipelineRowById(id); return !r || !!r.archived_at; } catch { return false; } },
   // Why a paused run paused: the live entry (set on `done`), else the saved row's resume point.
   pipelinePause: (id) => {
     try {

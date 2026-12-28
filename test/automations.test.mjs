@@ -57,6 +57,9 @@ test('validateRule: a review rule naming a workflow defaults to confined with pr
     assert.equal(validateRule({ ...rv, guardrailsId: 'normal' }).rule.guardrailsId, 'normal');
     assert.equal(validateRule({ ...rv, guardrailsId: null }).rule.guardrailsId, 'confined');
     assert.equal(validateRule({ event: 'pr.opened', action: 'review' }).rule.guardrailsId, DEFAULT_GUARDRAILS);
+    const reply = { event: 'pr.opened', action: 'review', options: { comments: true, replyWorkflowId: 'wfp_pr-review_reply' } };
+    assert.equal(validateRule(reply).rule.guardrailsId, 'confined');
+    assert.equal(validateRule({ ...reply, guardrailsId: 'normal' }).rule.guardrailsId, 'normal');
     assert.equal(validateRule({ event: 'issue.opened', action: 'run', workflowId: 'wf_default' }).rule.guardrailsId, DEFAULT_GUARDRAILS);
     process.env.WORCA_FLAGS = '';
     assert.equal(validateRule(rv).rule.guardrailsId, DEFAULT_GUARDRAILS);
@@ -68,6 +71,9 @@ test('validateRule: a review rule naming a workflow defaults to confined with pr
   assert.equal(reviewRuleGuardrails(r, { prReview: true }), 'confined');
   assert.equal(reviewRuleGuardrails(r), null);
   assert.equal(reviewRuleGuardrails({ ...r, workflowId: null }, { prReview: true }), null);
+  const ro = { ...r, workflowId: null, options: { replyWorkflowId: 'x' } };
+  assert.equal(reviewRuleGuardrails(ro, { prReview: true }), 'confined');
+  assert.equal(reviewRuleGuardrails(ro, { prReview: false }), null);
   assert.equal(reviewRuleGuardrails({ ...r, action: 'run' }, { prReview: true }), null);
   assert.equal(reviewRuleGuardrails({ ...r, event: 'issue.opened' }, { prReview: true }), null);
 });
@@ -1169,9 +1175,70 @@ test('paused review: the event says paused with the run\'s reason, one notificat
   assert.equal(back.reason, null);
   h.finish(1);
   await h.engine.tick();
-  assert.equal(h.gh.reviews.length >= 1, true);
+  assert.equal(h.gh.reviews.length, 1);
   assert.equal(getEvent(e4.id).status, 'done');
   assert.equal(getEvent(e4.id).posted, true);
+});
+
+test('paused review: the cost cap still stops a resumed run', async () => {
+  const { h } = reviewPaused();
+  await openPrs(h);
+  setStatus(h, 1, 'paused');
+  await h.engine.tick();
+  setStatus(h, 1, 'running');
+  await h.engine.tick();
+  for (const r of h.runs.values()) if (r.pipelineId === 'pipe-1') r.cost = 9;
+  await h.engine.tick();
+  assert.deepEqual(h.calls.stop, ['pipe-1']);
+  const e4 = listEvents().find((e) => e.number === 4);
+  assert.equal(e4.status, 'failed');
+  assert.match(e4.reason, /^cost-cap/);
+});
+
+test('paused review: an archived paused run ends its event like a stopped run, never sent stopRun', async () => {
+  const { h } = reviewPaused();
+  h.deps.reviews = () => [];
+  const archived = new Set();
+  h.deps.pipelineArchived = (id) => archived.has(id);
+  await openPrs(h);
+  setStatus(h, 1, 'paused');
+  await h.engine.tick();
+  assert.equal(listEvents().find((e) => e.number === 4).status, 'paused');
+  archived.add('pipe-1');
+  await h.engine.tick();
+  const e4 = listEvents().find((e) => e.number === 4);
+  assert.equal(e4.status, 'failed');
+  assert.match(e4.reason, /^run-failed/);
+  assert.deepEqual(h.calls.stop, []);
+});
+
+test('paused review: a deleted paused run (no row) ends its event; an archived run that is not paused is untouched', async () => {
+  const { h } = reviewPaused();
+  h.deps.reviews = () => [];
+  await openPrs(h);
+  h.deps.pipelineArchived = (id) => id === 'pipe-1';
+  await h.engine.tick();
+  assert.equal(listEvents().find((e) => e.number === 4).status, 'running');
+  setStatus(h, 1, 'paused');
+  await h.engine.tick();
+  assert.equal(listEvents().find((e) => e.number === 4).status, 'paused');
+  await h.engine.tick();
+  assert.equal(listEvents().find((e) => e.number === 4).status, 'failed');
+});
+
+test('tick: 200 newer paused events do not hide a running one', async () => {
+  const { h } = reviewPaused();
+  await openPrs(h);
+  const e4 = listEvents().find((e) => e.number === 4);
+  const db = getDb();
+  const at = new Date(h.clock.t + 60_000).toISOString();
+  const ins = db.prepare(`INSERT INTO automation_events (id, rule_id, project_key, repo, subject, kind, number, via, status, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, 'pr', ?, 'poll', 'paused', ?, ?)`);
+  for (let i = 0; i < 200; i++) ins.run(`filler-${i}`, e4.ruleId, e4.projectKey, REPO, `pr:${REPO}#${1000 + i}`, 1000 + i, at, at);
+  h.finish(1);
+  await h.engine.tick();
+  assert.equal(getEvent(e4.id).status, 'done');
+  assert.equal(h.gh.reviews.length, 1);
 });
 
 test('paused review: stopped while paused ends like a stopped run', async () => {

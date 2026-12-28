@@ -119,8 +119,9 @@ app.patch('/api/automations/rules/:id', syncRoute(async (req, res) => {
   if (b.guardrailsId !== undefined) {
     if (typeof b.guardrailsId !== 'string' || !(await readGuardrailSet(b.guardrailsId))) return badRequest(res, 'unknown guardrailsId');
     patch.guardrailsId = b.guardrailsId;
-  } else if (typeof patch.workflowId === 'string' && patch.workflowId && cur.guardrailsId === DEFAULT_GUARDRAILS) {
-    const set = reviewRuleGuardrails({ ...cur, workflowId: patch.workflowId }, { prReview: flagEnabled('prReview') });
+  } else if (((typeof patch.workflowId === 'string' && patch.workflowId) || patch.options?.replyWorkflowId) && cur.guardrailsId === DEFAULT_GUARDRAILS) {
+    const set = reviewRuleGuardrails({ ...cur, workflowId: patch.workflowId ?? cur.workflowId, options: { ...cur.options, ...(patch.options || {}) } },
+      { prReview: flagEnabled('prReview') });
     if (set) patch.guardrailsId = set;
   }
   const rule = updateAutomationRule(cur.id, patch);

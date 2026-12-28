@@ -61,12 +61,13 @@ export const workspaceOwnerKey = (workspaceId) => `workspaces/${workspaceId}`;
 const limitsFor = (scope) => (scope === 'workspace' ? DEFAULT_WORKSPACE_LIMITS : DEFAULT_LIMITS);
 /** Event runs default to the Strict guardrail set: issue and PR text is untrusted input. */
 export const DEFAULT_GUARDRAILS = 'secure';
-/** The set a PR review rule that names a workflow starts on: the plugin's gate refuses every other set. */
+/** The set a PR review rule that names a workflow or a reply workflow starts on: the plugin's gate refuses every other set. */
 export const REVIEW_GUARDRAILS = 'confined';
 
-/** The default set for a review rule that names a workflow (prReview on), else null: the caller keeps today's default. */
+/** The default set for a review rule that names a workflow or a reply workflow (prReview on), else null: the caller keeps today's default. */
 export function reviewRuleGuardrails(rule, { prReview = false } = {}) {
-  return prReview && rule?.event === 'pr.opened' && rule.action === 'review' && rule.workflowId ? REVIEW_GUARDRAILS : null;
+  return prReview && rule?.event === 'pr.opened' && rule.action === 'review' && (rule.workflowId || rule.options?.replyWorkflowId)
+    ? REVIEW_GUARDRAILS : null;
 }
 
 /** The notification kind the host writes for an engine notice: a paused review is the run's own run_paused kind. */
@@ -283,10 +284,11 @@ export function validateRule(body = {}, { scope = 'project' } = {}) {
   if (oe) return { ok: false, error: oe };
   const prReview = flagEnabled('prReview');
   const givenSet = typeof b.guardrailsId === 'string' && b.guardrailsId ? b.guardrailsId : null;
+  const options = normalizeOptions(b.options);
   return { ok: true, rule: {
     event: b.event, action: b.action, workflowId, filter: normalizeFilter(b.filter), limits: normalizeLimits(b.limits, limitsFor(scope)),
-    options: normalizeOptions(b.options),
-    guardrailsId: givenSet || reviewRuleGuardrails({ event: b.event, action: b.action, workflowId }, { prReview }) || DEFAULT_GUARDRAILS,
+    options,
+    guardrailsId: givenSet || reviewRuleGuardrails({ event: b.event, action: b.action, workflowId, options }, { prReview }) || DEFAULT_GUARDRAILS,
     enabled: b.enabled !== false,
   } };
 }
@@ -1910,17 +1912,17 @@ export function createAutomationEngine(deps = {}) {
   }
 
   /**
-   * A review run that pauses turns its event `paused` (it stops holding a slot of the rule's runs at a time) with the run's
-   * reason and ONE notification; a resumed run turns it back to `running`. Only a review, only with prReview on.
+   * A review or reply run that pauses turns its event `paused` (it stops holding a slot of the rule's runs at a time) with the run's
+   * reason and ONE notification; a resumed run turns it back to `running`. Only a review or its reply round, only with prReview on.
    */
   function pausedReview(rule, event, pipelineId, status) {
-    if (event.phase || rule.action !== 'review' || !flagOn('prReview')) return event;
+    if ((event.phase && event.phase !== 'reply') || rule.action !== 'review' || !flagOn('prReview')) return event;
     if (status === 'paused' && event.status !== 'paused') {
       let p = null;
       try { p = deps.pipelinePause?.(pipelineId) || null; } catch { /* the reason is best effort */ }
       const reason = p?.detail ? `${p.reason}: ${String(p.detail).slice(0, 300)}` : (p?.reason || 'paused');
       const next = upd(event.id, { status: 'paused', reason });
-      notify('paused', next, rule, `Review of PR #${event.number} paused: ${reason}.`);
+      notify('paused', next, rule, `${event.phase === 'reply' ? 'Reply on' : 'Review of'} PR #${event.number} paused: ${reason}.`);
       changed();
       return next;
     }
@@ -1947,7 +1949,9 @@ export function createAutomationEngine(deps = {}) {
       return event;
     }
     if (event.status === 'starting') event = upd(event.id, { status: 'running' });
-    const status = deps.pipelineStatus?.(pipelineId) || null;
+    let status = deps.pipelineStatus?.(pipelineId) || null;
+    // A paused run that was archived or deleted never resumes: its event ends like a stopped run.
+    if (flagOn('prReview') && event.status === 'paused' && deps.pipelineArchived?.(pipelineId)) status = 'stopped';
     const cost = Number(deps.pipelineCost?.(pipelineId)) || 0;
     if (cost && cost !== event.costUsd) event = upd(event.id, { costUsd: cost });
     if (!['done', 'error', 'stopped', 'failed', 'interrupted'].includes(status)) {
@@ -2232,7 +2236,7 @@ export function createAutomationEngine(deps = {}) {
   let lastPoll = 0;
   /** One pass: follow the event runs, then (at most every pollEveryMs, or when `force`d) read GitHub, then the queue. */
   async function tick({ force = false } = {}) {
-    for (const e of listEvents({ status: ['starting', 'running', 'paused'], limit: 200 })) {
+    for (const e of [...listEvents({ status: ['starting', 'running'], limit: 200 }), ...listEvents({ status: ['paused'], limit: 200 })]) {
       try { await observe(e); } catch (err) { log(`automations: observe ${e.id}: ${err?.message || err}`); }
     }
     try { settleFollowUps(); } catch (err) { log(`automations: follow-ups: ${err?.message || err}`); }

@@ -96,15 +96,16 @@ export function limitsLine(l) {
 /** The Add rule dialog's guardrail set field from the /api/guardrails list, Confined preselected; null without Confined. */
 export function ruleGuardrailField(sets) {
   if (!Array.isArray(sets) || !sets.some((s) => s.id === 'confined')) return null;
-  return { id: 'guardrailsId', label: 'Guardrail set (for "review it" with a workflow other than Default)', value: 'confined',
+  return { id: 'guardrailsId', label: 'Guardrail set (for "review it" with a workflow other than Default or a reply workflow)', value: 'confined',
     options: sets.map((s) => ({ value: s.id, text: s.name || s.id })) };
 }
 
-/** The guardrailsId the form sends: only for a review rule (prReview) that names a workflow other than Default. */
+/** The guardrailsId the form sends: only for a review rule (prReview) that names a workflow other than Default or a reply workflow. */
 export function ruleGuardrailsId(values, { prReview = false } = {}) {
   const v = values || {};
-  return prReview && v.when === 'pr.opened:review' && v.workflowId && v.workflowId !== 'wf_default' && v.guardrailsId
-    ? v.guardrailsId : undefined;
+  const named = (v.workflowId && v.workflowId !== 'wf_default')
+    || (v.comments === 'yes' && v.replyWorkflowId && v.replyWorkflowId !== 'none');
+  return prReview && v.when === 'pr.opened:review' && v.guardrailsId && named ? v.guardrailsId : undefined;
 }
 
 /** One status badge word + colour, and the reason in words. */

@@ -114,6 +114,13 @@ test('rule form: the guardrail set field lists the sets, preselects Confined, an
   assert.equal(ruleGuardrailsId({ ...v, when: 'pr.opened:run' }, { prReview: true }), undefined);
   assert.equal(ruleGuardrailsId(v, { prReview: false }), undefined);
   assert.equal(ruleGuardrailsId({ ...v, guardrailsId: '' }, { prReview: true }), undefined);
+  assert.match(f.label, /reply workflow/);
+  const rv = { when: 'pr.opened:review', workflowId: 'wf_default', guardrailsId: 'confined', comments: 'yes' };
+  assert.equal(ruleGuardrailsId({ ...rv, replyWorkflowId: 'wfp_pr-review_reply' }, { prReview: true }), 'confined');
+  assert.equal(ruleGuardrailsId({ ...rv, replyWorkflowId: 'wf_default' }, { prReview: true }), 'confined');
+  assert.equal(ruleGuardrailsId({ ...rv, replyWorkflowId: 'none' }, { prReview: true }), undefined);
+  assert.equal(ruleGuardrailsId({ ...rv, comments: 'no', replyWorkflowId: 'wfp_pr-review_reply' }, { prReview: true }), undefined);
+  assert.equal(ruleGuardrailsId({ ...rv, replyWorkflowId: 'wfp_pr-review_reply' }, { prReview: false }), undefined);
 });
 
 test('eventStatus: a paused review reads Paused in amber with the run\'s reason', () => {

@@ -424,7 +424,7 @@ The trigger is `pull_request_target`. By default (`PR_REVIEW_START` not set, or 
 
 Opening a pull request starts nothing, so one opened with the label is reviewed once. With `all`, opening a pull
 request and making it ready for review also start a review, as the label does. Any other value acts as `label`. A new
-push is not reviewed until the label is added again or the pull request is reopened as ready.
+push is not reviewed until the label is added again or the pull request is converted to draft and marked ready again while it carries the label (reopening starts nothing).
 
 A newer triggering event cancels the older review of the same pull request. An event that starts no review never does.
 
@@ -483,7 +483,8 @@ An outage never fails the check.
 
 In the repository's branch protection (or ruleset) for the base branch, add `PR review` to the required status checks.
 Do this once the review is measured. The check is published on the head commit of the event, and a push starts no
-run, so after a new push the check stays "Expected" until the label is added again.
+run, so after a new push the check stays "Expected" until the label is added again. With `PR_REVIEW_START` set to
+`label`, a pull request without the label gets no check, so a required check needs `all` or the label on every pull request.
 
 ### Replies
 

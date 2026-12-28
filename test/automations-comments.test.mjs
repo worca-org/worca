@@ -782,6 +782,58 @@ async function runReplyRound(h) {
   return rows('thread:')[0];
 }
 
+/** A started reply round whose run has not finished. */
+async function startReplyRound(h) {
+  const r = replyRule(); reviewedRow(r); worcaThread(h);
+  await h.engine.handleReviewComment({ repo: REPO, comment: inline(901, T0 + 5 * MIN) });
+  h.clock.t = T0 + 9 * MIN;
+  await h.engine.tick({ force: true });
+  return r;
+}
+const setRunStatus = (h, status) => { for (const r of h.runs.values()) r.status = status; };
+
+test('reply round: a paused reply run reads paused with the reason, one notice, no slot held; resume then finish posts once', async () => {
+  const h = replyHarness();
+  h.deps.pipelinePause = () => ({ reason: 'script_failed', detail: 'gate' });
+  h.reply = { body: 'You are right, withdrawn.', disposition: 'withdrawn' };
+  await startReplyRound(h);
+  setRunStatus(h, 'paused');
+  await h.engine.tick();
+  const row = rows('thread:')[0];
+  assert.equal(row.status, 'paused');
+  assert.match(row.reason, /^script_failed: gate/);
+  const notes = h.calls.notify.filter((n) => n.kind === 'paused');
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].message, /^Reply on PR #7 paused/);
+  await h.engine.tick();
+  assert.equal(h.calls.notify.filter((n) => n.kind === 'paused').length, 1);
+  setRunStatus(h, 'running');
+  await h.engine.tick();
+  assert.equal(getEvent(row.id).status, 'running');
+  h.finish(1);
+  await h.engine.tick();
+  assert.equal(h.gh.replies.length, 1);
+  assert.equal(getEvent(row.id).status, 'done');
+  await h.engine.tick();
+  assert.equal(h.gh.replies.length, 1);
+});
+
+test('reply round: an archived paused reply run ends failed (the run ended stopped) and posts nothing', async () => {
+  const h = replyHarness();
+  h.deps.pipelinePause = () => ({ reason: 'script_failed' });
+  let archived = false;
+  h.deps.pipelineArchived = () => archived;
+  await startReplyRound(h);
+  setRunStatus(h, 'paused');
+  await h.engine.tick();
+  archived = true;
+  await h.engine.tick();
+  const row = rows('thread:')[0];
+  assert.equal(row.status, 'failed');
+  assert.match(row.reason, /^run-failed: the run ended stopped/);
+  assert.equal(h.gh.replies.length, 0);
+});
+
 test('engine, flag off: a PR conversation comment and a review comment start nothing, and reviewComments is never read', async () => {
   const h = harness();
   const r = prRule({ options: {} }); reviewedRow(r);
