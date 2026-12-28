@@ -9,6 +9,7 @@ them into the next page and empties this file.
 
 A second install, a switch turned on or off, or a change made from the command line while a plugin is installing is now kept.
 Removing a plugin no longer deletes the shared download of a plugin that is still being installed from the same repository.
+An install or update whose download or setup never ends now stops after a time limit, says so where it was started, and lets the next one run.
 
 Chips: Marketplace · Plugins
 

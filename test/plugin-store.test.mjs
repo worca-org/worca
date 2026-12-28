@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdirSync, writeFileSync, rmSync, existsSync, readdirSync, readlinkSync, lstatSync, readFileSync, symlinkSync } from 'node:fs';
-import { join, dirname, isAbsolute, resolve } from 'node:path';
+import { join, dirname, isAbsolute, resolve, delimiter } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import {
@@ -16,6 +16,7 @@ import {
   setPluginEnabled, listInstalledPlugins, doctorPlugin, linkPlugin,
   listOrphanPluginData, purgePluginData, pluginReferences,
   pythonNoticeFor, pythonProbeOrNull, PYTHON_MISSING_NOTICE,
+  pluginExec, pluginStepName, stepLimitText, PLUGIN_EXEC_LIMITS,
 } from '../src/core/plugin-store.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { repoCacheDir } from '../src/core/plugin-repo.mjs';
@@ -1075,4 +1076,155 @@ test('an update refuses when another process removed the plugin meanwhile', asyn
   held.release();
   await assert.rejects(pending, /is not installed/);
   assert.equal(lockNow()['upd-gone'], undefined);
+});
+
+const HANG_CLI = `const { spawn } = require('node:child_process');
+const kid = spawn(process.execPath, ['-e', 'setInterval(()=>{},1e3)'], { stdio: 'inherit' });
+require('node:fs').writeFileSync(process.env.HANG_PID_FILE, String(kid.pid));
+setInterval(() => {}, 1e3);
+`;
+const SLOW_CLI = `setTimeout(() => {
+  require('node:fs').mkdirSync('node_modules', { recursive: true });
+}, 300);
+`;
+function standIn(dirName, source) {
+  const dir = join(scratch, dirName);
+  mkdirSync(dir, { recursive: true });
+  const cli = join(dir, 'npm-cli.js');
+  writeFileSync(cli, source);
+  return cli;
+}
+const npmAs = (exec, cli, pidFile) => (cmd, args, opts = {}) => {
+  if (!isNpmOnAnyOs(cmd, args)) return exec(cmd, args, opts);
+  const { shell, ...rest } = opts;
+  return exec(process.execPath, [cli, 'ci', '--ignore-scripts', '--omit=dev'], {
+    ...rest, env: { ...(rest.env ?? process.env), HANG_PID_FILE: pidFile },
+  });
+};
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+async function gone(pid, ms = 3000) {
+  const end = Date.now() + ms;
+  while (alive(pid) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+  return !alive(pid);
+}
+
+test('pluginStepName names git, npm, uv and plain steps', () => {
+  assert.equal(pluginStepName('git', ['--git-dir', '/c', '-c', 'core.autocrlf=false', 'archive', 'x']), 'git archive');
+  assert.equal(pluginStepName('git', ['clone', '--quiet', '--bare', 'u', 'd']), 'git clone');
+  assert.equal(pluginStepName('git', []), 'git');
+  assert.equal(pluginStepName('npm', ['ci', '--omit=dev']), 'npm ci');
+  assert.equal(pluginStepName(process.execPath, ['/x/node_modules/npm/bin/npm-cli.js', 'ci']), 'npm ci');
+  assert.equal(pluginStepName('npm ci --ignore-scripts --omit=dev', undefined), 'npm ci');
+  assert.equal(pluginStepName('uv', ['sync']), 'uv sync');
+  assert.equal(pluginStepName('/usr/bin/tar', ['-x']), 'tar');
+  assert.equal(pluginStepName('chmod.exe', ['x']), 'chmod');
+});
+
+test('stepLimitText reads 2 minutes and 10 minutes, and the default limits are 2 and 10 minutes', () => {
+  assert.deepEqual({ ...PLUGIN_EXEC_LIMITS }, { stepMs: 120_000, setupMs: 600_000 });
+  assert.ok(Object.isFrozen(PLUGIN_EXEC_LIMITS));
+  assert.equal(stepLimitText(600_000), '10 minutes');
+  assert.equal(stepLimitText(120_000), '2 minutes');
+  assert.equal(stepLimitText(60_000), '1 minute');
+  assert.equal(stepLimitText(1_000), '1 second');
+  assert.equal(stepLimitText(1_500), '2 seconds');
+});
+
+test('an npm ci that never ends stops the install at the limit, ends its children, and the queued install and uninstall complete', { timeout: 20_000 }, async () => {
+  const old = await makeOriginRepo('origin-tq-old', 'tq-old');
+  const hang = await makeOriginRepo('origin-tq-hang', 'tq-hang');
+  const next = await makeOriginRepo('origin-tq-next', 'tq-next');
+  const { exec } = makeExec();
+  await installPlugin({ repoUrl: old.root, subdir: '', name: 'tq-old', sha: old.sha }, { exec });
+  const pidFile = join(scratch, 'tq-hang.pid');
+  const hung = npmAs(pluginExec({ setupMs: 1_000 }), standIn('hang-t3', HANG_CLI), pidFile);
+  const started = Date.now();
+  const first = installPlugin({ repoUrl: hang.root, subdir: '', name: 'tq-hang', sha: hang.sha }, { exec: hung });
+  const second = installPlugin({ repoUrl: next.root, subdir: '', name: 'tq-next', sha: next.sha }, { exec });
+  const third = uninstallPlugin('tq-old');
+  await assert.rejects(first, (e) => {
+    assert.equal(e.message, 'Installing "tq-hang" stopped: npm ci did not finish within 1 second. Try again.');
+    assert.equal(e.code, 'STEP_TIMED_OUT');
+    return true;
+  });
+  assert.ok(Date.now() - started < 6_000);
+  assert.ok(await gone(Number(readFileSync(pidFile, 'utf8'))));
+  assert.equal(existsSync(pluginDir('tq-hang')), false);
+  assert.equal((await second).ok, true);
+  await assert.rejects(third, (e) => e.code === 'REFERENCED');
+  assert.ok(!lockNow()['tq-hang'] && lockNow()['tq-next'] && lockNow()['tq-old']);
+});
+
+test('a Ctrl+C while a plugin step runs ends the step and its children', {
+  timeout: 20_000,
+  skip: process.platform === 'win32' ? 'POSIX signals' : false,
+}, async () => {
+  const pidFile = join(scratch, 'sigint.pid');
+  const cli = standIn('hang-sigint', HANG_CLI);
+  const driver = join(scratch, 'sigint-driver.mjs');
+  const storeUrl = new URL('../src/core/plugin-store.mjs', import.meta.url).href;
+  writeFileSync(driver, `import { pluginExec } from ${JSON.stringify(storeUrl)};
+pluginExec()(process.execPath, [${JSON.stringify(cli)}], { env: { ...process.env, HANG_PID_FILE: ${JSON.stringify(pidFile)} } }).catch(() => {});
+`);
+  const parent = (await import('node:child_process')).spawn(process.execPath, [driver], { stdio: 'ignore' });
+  const exited = new Promise((r) => parent.on('exit', (code, signal) => r(signal ?? code)));
+  const end = Date.now() + 8000;
+  while (!existsSync(pidFile) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+  const kid = Number(readFileSync(pidFile, 'utf8'));
+  parent.kill('SIGINT');
+  assert.equal(await exited, 'SIGINT');
+  assert.ok(await gone(kid));
+});
+
+test('a git clone that never ends stops the install at the limit and leaves no half clone', {
+  timeout: 20_000,
+  skip: process.platform === 'win32' ? 'a POSIX shell script stands in for git' : false,
+}, async () => {
+  const o = await makeOriginRepo('origin-tq-git', 'tq-git');
+  const fake = join(scratch, 'fake-git');
+  mkdirSync(fake, { recursive: true });
+  const seen = join(scratch, 'git-prompt.txt');
+  writeFileSync(join(fake, 'git'), `#!/bin/sh
+printf '%s' "$GIT_TERMINAL_PROMPT" > "${seen}"
+for last; do :; done
+mkdir -p "$last"
+sleep 600 &
+exec sleep 600
+`, { mode: 0o755 });
+  const timed = pluginExec({ stepMs: 1_000 });
+  const exec = (cmd, args, opts = {}) => (args?.[0] === 'clone'
+    ? timed(cmd, args, { ...opts, env: { ...process.env, PATH: fake + delimiter + process.env.PATH } })
+    : timed(cmd, args, opts));
+  await assert.rejects(
+    installPlugin({ repoUrl: o.root, subdir: '', name: 'tq-git', sha: o.sha }, { exec }),
+    (e) => e.message === 'Installing "tq-git" stopped: git clone did not finish within 1 second. Try again.',
+  );
+  assert.equal(readFileSync(seen, 'utf8'), '0');
+  assert.equal(existsSync(repoCacheDir(o.root)), false);
+  const retry = await installPlugin({ repoUrl: o.root, subdir: '', name: 'tq-git', sha: o.sha }, { exec: makeExec().exec });
+  assert.equal(retry.ok, true);
+});
+
+test('an update whose npm ci never ends keeps the earlier version in use', { timeout: 20_000 }, async () => {
+  const o = await makeOriginRepo('origin-tq-upd', 'tq-upd');
+  await installPlugin({ repoUrl: o.root, subdir: '', name: 'tq-upd', sha: o.sha }, { exec: makeExec().exec });
+  await bumpOrigin(o.root, 2);
+  const hung = npmAs(pluginExec({ setupMs: 1_000 }), standIn('hang-t5', HANG_CLI), join(scratch, 'tq-upd.pid'));
+  await assert.rejects(
+    updatePlugin('tq-upd', { exec: hung }),
+    (e) => e.message === 'Updating "tq-upd" stopped: npm ci did not finish within 1 second. Try again.',
+  );
+  assert.equal(readlinkSync(pluginCurrentDir('tq-upd')), curTarget('tq-upd', o.sha.slice(0, 7)));
+  assert.equal(lockNow()['tq-upd'].pinnedSha, o.sha);
+  assert.deepEqual(readdirSync(join(pluginDir('tq-upd'), 'versions')), [o.sha.slice(0, 7)]);
+  assert.equal(listInstalledPlugins().find((p) => p.name === 'tq-upd').broken, false);
+});
+
+test('a slow npm ci within the limit completes the install', { timeout: 20_000 }, async () => {
+  const o = await makeOriginRepo('origin-tq-slow', 'tq-slow');
+  const slow = npmAs(pluginExec({ setupMs: 5_000 }), standIn('slow-t6', SLOW_CLI), join(scratch, 'unused.pid'));
+  const r = await installPlugin({ repoUrl: o.root, subdir: '', name: 'tq-slow', sha: o.sha }, { exec: slow });
+  assert.equal(r.ok, true);
+  assert.ok(existsSync(join(pluginCurrentDir('tq-slow'), 'node_modules')));
+  assert.ok(lockNow()['tq-slow']);
 });

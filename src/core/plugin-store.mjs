@@ -1,11 +1,10 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   existsSync, readdirSync, readFileSync, readlinkSync,
   mkdirSync, rmSync, symlinkSync, renameSync, unlinkSync,
 } from 'node:fs';
-import { join, resolve, isAbsolute } from 'node:path';
+import { join, resolve, isAbsolute, basename } from 'node:path';
 import { WORCA_PLUGIN_APIS, WORCA_ASK_FORMS_API } from './plugin-api.mjs';
 import { atomicTmpName } from './fs-atomic.mjs';
 import { pathInside } from './fs-scope.mjs';
@@ -39,10 +38,123 @@ import { agentIdentity } from './agent-user.mjs';
 import { gitAvailable } from './git-available.mjs';
 import { withNoGitPath } from './nogit-stub.mjs';
 import { runNpm } from './npm-command.mjs';
+import { killTree, trackChild } from './graph/script-runner.mjs';
 
-const execFileP = promisify(execFile);
-const defaultExec = (cmd, args, opts = {}) =>
-  execFileP(cmd, args, { maxBuffer: 16 * 1024 * 1024, ...opts });
+export const PLUGIN_EXEC_LIMITS = Object.freeze({ stepMs: 120_000, setupMs: 600_000 });
+
+const GIT_VALUE_OPTIONS = new Set(['--git-dir', '-c', '-C']);
+
+export function pluginStepName(cmd, args) {
+  const shellForm = /^npm (\S+)/.exec(String(cmd));
+  if (shellForm && !args) return `npm ${shellForm[1]}`;
+  const base = basename(String(cmd)).replace(/\.(exe|cmd)$/i, '');
+  const list = Array.isArray(args) ? args : [];
+  if (base === 'git') {
+    for (let i = 0; i < list.length; i++) {
+      if (GIT_VALUE_OPTIONS.has(list[i])) { i++; continue; }
+      if (!String(list[i]).startsWith('-')) return `git ${list[i]}`;
+    }
+    return 'git';
+  }
+  if (base === 'npm' || base === 'uv') return list[0] ? `${base} ${list[0]}` : base;
+  if (/npm-cli\.js$/i.test(String(list[0] ?? ''))) return list[1] ? `npm ${list[1]}` : 'npm';
+  return base;
+}
+
+export function stepLimitText(ms) {
+  if (ms >= 60_000 && ms % 60_000 === 0) {
+    const n = ms / 60_000;
+    return `${n} minute${n === 1 ? '' : 's'}`;
+  }
+  const n = Math.max(1, Math.round(ms / 1000));
+  return `${n} second${n === 1 ? '' : 's'}`;
+}
+
+const KILL_WAIT_MS = 2000;
+
+export function pluginExec({ stepMs = PLUGIN_EXEC_LIMITS.stepMs, setupMs = PLUGIN_EXEC_LIMITS.setupMs } = {}) {
+  return (cmd, args, opts = {}) => new Promise((resolvePromise, reject) => {
+    const step = pluginStepName(cmd, args);
+    const ms = step === 'npm ci' || step === 'uv sync' ? setupMs : stepMs;
+    const env = step === 'git' || step.startsWith('git ')
+      ? { ...(opts.env ?? process.env), GIT_TERMINAL_PROMPT: '0' }
+      : opts.env;
+    let settled = false;
+    let timer = null;
+    let release = () => {};
+    let unhook = () => {};
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      release();
+      unhook();
+      fn(value);
+    };
+    const { maxBuffer = 16 * 1024 * 1024, ...spawnOpts } = opts;
+    const child = spawn(cmd, args ?? [], {
+      ...spawnOpts, env, detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    let size = 0;
+    const collect = (which) => (chunk) => {
+      size += chunk.length;
+      if (size > maxBuffer) {
+        killTree(child);
+        finish(reject, Object.assign(new Error('maxBuffer exceeded'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', stdout, stderr }));
+        return;
+      }
+      if (which === 'out') stdout += chunk; else stderr += chunk;
+    };
+    child.stdout.setEncoding('utf8').on('data', collect('out'));
+    child.stderr.setEncoding('utf8').on('data', collect('err'));
+    child.on('error', (err) => finish(reject, err));
+    child.on('close', (code, signal) => {
+      if (code === 0) { finish(resolvePromise, { stdout, stderr }); return; }
+      const line = [cmd, ...(args ?? [])].join(' ');
+      finish(reject, Object.assign(new Error(`Command failed: ${line}\n${stderr}`), {
+        code, killed: signal !== null, signal, cmd: line, stdout, stderr,
+      }));
+    });
+    release = trackChild(child);
+    const hooks = ['SIGINT', 'SIGTERM', 'SIGHUP'].map((sig) => {
+      const onSignal = () => {
+        unhook();
+        killTree(child);
+        // Why: ending the child's own group is not enough; without another handler the signal must still end this process.
+        if (process.listenerCount(sig) === 0) process.kill(process.pid, sig);
+      };
+      process.once(sig, onSignal);
+      return [sig, onSignal];
+    });
+    unhook = () => { for (const [sig, fn] of hooks) process.removeListener(sig, fn); };
+    timer = setTimeout(() => {
+      if (settled) return;
+      const timedOut = () => Object.assign(
+        new Error(`${step} did not finish within ${stepLimitText(ms)}.`),
+        { code: 'STEP_TIMED_OUT', step, limitMs: ms, killed: true },
+      );
+      killTree(child);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      if (child.exitCode !== null || child.signalCode !== null) { finish(reject, timedOut()); return; }
+      const wait = setTimeout(() => finish(reject, timedOut()), KILL_WAIT_MS);
+      child.once('exit', () => { clearTimeout(wait); finish(reject, timedOut()); });
+    }, ms);
+  });
+}
+
+const defaultExec = pluginExec();
+
+function stoppedAs(verb, name) {
+  return (err) => {
+    if (err?.code !== 'STEP_TIMED_OUT') throw err;
+    throw Object.assign(new Error(`${verb} "${name}" stopped: ${err.message} Try again.`), {
+      code: err.code, step: err.step, limitMs: err.limitMs,
+    });
+  };
+}
 
 const IS_WINDOWS = process.platform === 'win32';
 
@@ -336,7 +448,7 @@ function precheck(versionDir, manifest) {
 export const COMMIT_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 export function installPlugin(args = {}, opts = {}) {
-  return oneAtATime(() => installPluginNow(args, opts));
+  return oneAtATime(() => installPluginNow(args, opts).catch(stoppedAs('Installing', args.name)));
 }
 
 async function installPluginNow({ repoUrl, subdir = '', name, sha, marketplace } = {}, { exec = defaultExec } = {}) {
@@ -398,7 +510,7 @@ function stalePreview(name, expectSha, candidateSha) {
 }
 
 export function updatePlugin(name, opts = {}) {
-  return oneAtATime(() => updatePluginNow(name, opts));
+  return oneAtATime(() => updatePluginNow(name, opts).catch(stoppedAs('Updating', name)));
 }
 
 async function updatePluginNow(name, { exec = defaultExec, expectSha = null } = {}) {
