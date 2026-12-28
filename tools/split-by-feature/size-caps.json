@@ -25,7 +25,7 @@
   "ui/public/design/stage-model.mjs": 1167,
   "ui/public/graph/composer.mjs": 1236,
   "ui/public/graph/view.mjs": 1087,
-  "ui/public/mcp-view.mjs": 1069,
+  "ui/public/mcp-view.mjs": 1078,
   "ui/public/requirements-view.mjs": 1836,
   "ui/public/team-policy-view.mjs": 1564,
   "ui/server.mjs": 1499

@@ -138,11 +138,8 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
 
   function headActions() {
     if (st.view === 'sets') return [button(doc, 'New set', { variant: 'primary', data: { act: 'new-set' } })];
-    if (st.view === 'servers') {
-      const connect = button(doc, 'Connect an API', { cls: 'btn', data: { act: 'connect-api', flag: 'apiServers' } });
-      return [connect, button(doc, 'Import from other tools', { cls: 'btn',
-        data: { act: 'import-servers' } }), button(doc, 'Add MCP server', { variant: 'primary', data: { act: 'add-server' } })];
-    }
+    if (st.view === 'servers') return [button(doc, 'Connect an API', { cls: 'btn', data: { act: 'connect-api', flag: 'apiServers' } }), button(doc,
+      'Import from other tools', { cls: 'btn', data: { act: 'import-servers' } }), button(doc, 'Add MCP server', { variant: 'primary', data: { act: 'add-server' } })];
     return [button(doc, 'Import skill', { variant: 'primary', data: { act: 'import-skill' } })];
   }
 
@@ -595,10 +592,7 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
   }
 
   function openDefinition(server) {
-    if (server?.type === 'api') {
-      openApiTools({ api, modal, doc, server, onDone: async ({ name }) => { say(`Saved ${name} · re-testing its sets`, 'ok'); st.servers = null; await load(); } });
-      return;
-    }
+    if (server?.type === 'api') return openApiTools({ api, modal, doc, server, onDone: async ({ name }) => { say(`Saved ${name} · re-testing its sets`, 'ok'); st.servers = null; await load(); } });
     const edit = !!server;
     const form = edit ? formFromDefinition(server.base, server.def) : blankDefinitionForm();
     const body = createDefinitionForm(doc, api, form, { edit });
@@ -631,16 +625,15 @@ export function createMcpView({ host, api, navigate, confirm, modal, sheet = nul
     } });
   }
 
+  const ownSets = () => ({ sets: (st.sets || []).filter((x) => x.group !== 'team').map((x) => ({ id: x.id, name: x.name })), initialSet: st.view === 'sets' ? st.setId : 'general' });
   function connectApi() {
-    const into = (st.sets || []).filter((x) => x.group !== 'team');
     const reload = async () => { st.servers = null; await load(); };
-    openApiConnect({ api, modal, doc, sets: into.map((x) => ({ id: x.id, name: x.name })), initialSet: st.view === 'sets' ? st.setId : 'general',
-      onDone: async ({ name }) => { say(`Connected ${name}`, 'ok'); await reload(); }, onChanged: reload });
+    openApiConnect({ api, modal, doc, ...ownSets(), onDone: async ({ name }) => { say(`Connected ${name}`, 'ok'); await reload(); }, onChanged: reload });
   }
 
   function importServers() {
-    const into = (st.sets || []).filter((x) => x.group !== 'team');
-    openMcpImport({ api, modal, doc, sets: into.map((x) => ({ id: x.id, name: x.name })), initialSet: st.view === 'sets' ? st.setId : 'general',
+    const { sets: into, initialSet } = ownSets();
+    openMcpImport({ api, modal, doc, sets: into, initialSet,
       onDone: async ({ detail, names = [], set = null }) => {
         const put = set ? await Promise.all(names.map((n) => api('PUT', memberPath(set, `manual:${n}`), { enabled: true, values: {}, secrets: {} }))) : [];
         const setName = (into.find((x) => x.id === set) || {}).name;

@@ -176,5 +176,7 @@
   { "file": "ui/public/runs-list.mjs", "from": 1216, "to": 1218, "commit": "9f97decf9",
     "why": "dev's change: a sequence card marks the run it stopped at because nothing changed" },
   { "file": "src/core/orchestrator.mjs", "from": 2311, "to": 2312, "commit": "785f4d8b4",
-    "why": "promo video: each step's context carries the workflow's steps, for the Prerequisites agent's {workflowSteps} hint" }
+    "why": "promo video: each step's context carries the workflow's steps, for the Prerequisites agent's {workflowSteps} hint" },
+  { "file": "ui/public/mcp-view.mjs", "from": 1069, "to": 1078, "commit": "f399ce0b5",
+    "why": "API servers (#1905): the Connect an API button and its wizard, and Edit tools for an api server; the set list the two imports share is one helper" }
 ]

@@ -34,7 +34,7 @@ export function ensureApiDefs(catalog, { dir = apiDefDir(), id = agentIdentity()
       try { current = readFileSync(file, 'utf8'); } catch {}
       if (current === text) continue;
       const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
-      writeFileSync(tmp, text, { mode: id ? 0o640 : 0o600 });
+      writeFileSync(tmp, text, { mode: id ? 0o640 : 0o600, flag: 'wx' });
       shareRead(tmp, id, 0o640);
       renameSync(tmp, file);
       written.push(digest);
