@@ -1,4 +1,3 @@
-// test/ui-runs-view-menu.test.mjs — the Runs list's View menu (runs redesign §3.1): the per-browser record, the chip, the items
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadRunsView, saveRunsView, viewChip, viewMenuItems, DEFAULT_VIEW, VIEW_KEY } from '../ui/public/runs-view-menu.mjs';

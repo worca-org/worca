@@ -1,4 +1,3 @@
-// test/workflow-test-suggest.test.mjs — D102 and D104: criteria from the note, and clearer words after a "Wrong".
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -148,7 +147,7 @@ test('checker.reword: only the Wrong cards, booked as reword; refused with the l
   assert.equal(out.text, 'Gives a number and says how it is counted.');
   assert.ok(seen[0].prompt.includes('Wrong card passage') && !seen[0].prompt.includes('Right card passage'));
   assert.deepEqual(rows.map((r) => [r.purpose, r.amountUsd, r.roundId, r.workflowId]), [['reword', 0.03, round.id, 'wfr']]);
-  const none = await checker.reword(round, { by: 'bob' });   // bob marked nothing Wrong: nothing is sent
+  const none = await checker.reword(round, { by: 'bob' });
   assert.equal(none.text, ex.criteria[0].text);
   assert.equal(seen.length, 1);
   const blocked = createChecker({ mock: () => false, budgetStatus: () => ({ blocked: true }), book: () => assert.fail('no booking'), modelCall: async () => assert.fail('no call') });
@@ -158,7 +157,6 @@ test('checker.reword: only the Wrong cards, booked as reword; refused with the l
 });
 
 async function serve(deps) {
-  // Final review M9: the route books to a workflow that exists, so 'wf1' is a saved (format 2) workflow here.
   getDb();
   const now = new Date().toISOString();
   prepareDb(`INSERT OR IGNORE INTO workflows (id, name, version, steps, feedbacks, graph, created_at, updated_at) VALUES ('wf1', 'W', 2, '[]', '[]', '{}', ?, ?)`).run(now, now);
@@ -230,7 +228,6 @@ test('POST suggest-criteria: a pipelineId that is not a usable past run of the w
   await s.close();
 });
 
-// ---- Fix round 1 ----
 import { suggestPrompt, rewordPrompt } from '../src/core/workflow-tests/suggest.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { tmpDir } from './helpers/tmp.mjs';

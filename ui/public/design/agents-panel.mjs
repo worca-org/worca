@@ -1,45 +1,19 @@
-// The Design stage's Agents popover and the HUD dot's tip (ui/public/design/agents-panel.mjs), per the mock's
-// `popover()` and `tip()` (canvas/build.mjs). Both paint the plain rows `selectAgentRows` gives:
-// `{running, rows:[{agentId, name, crew, status, statusClass, action, cost, costTitle, gone, canStop}]}`; the popover's
-// model also carries `pictures: {made, failed, usd} | null`, the round's pictures, shown as one last row while any was made.
-// Every string reaches the DOM through `textContent`; a dot's colour is only ever `var(<crew token>)`.
-// Pure: DOM only through `doc`, nothing at import time.
+import { failedTitle } from '../action-errors.mjs';
+import { button, h as make, setAttr } from '../dom.mjs';
 import { icon } from '../icons.mjs';
+import { fmtUsd } from '../../../src/shared/format.mjs';
 
 const TOKEN_RE = /^--[a-z0-9-]+$/i;
 const STATUS_CLASS_RE = /^is-[a-z-]+$/;
 
-/** `var(--token)` for a crew token name, or '' for anything else. */
 const tokenVar = (crew) => (typeof crew === 'string' && TOKEN_RE.test(crew) ? `var(${crew})` : '');
 const str = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v));
-
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-
-function setTitle(node, text) {
-  if (text) node.title = text;
-  else node.removeAttribute('title');
-}
 
 function errorText(err) {
   if (typeof err === 'string') return err;
   return typeof err?.message === 'string' ? err.message : '';
 }
 
-/**
- * The Agents popover: a dialog over the stage listing every agent of the round, running ones first as the model
- * orders them. Closed, `paint` only keeps the model; `open` paints it and takes the focus on × (never the unconfirmed
- * Stop), and a repaint keeps the focus inside it; closing gives it back to where it was when the popover opened, when
- * the focus is still inside it.
- * @param {{doc: Document, host?: HTMLElement, onStopAgent?: (agentId: string) => (void|Promise<void>),
- *   onClose?: () => void}} o
- * @returns {{el: HTMLElement, open: (agentId?: string) => void, close: () => void, isOpen: () => boolean,
- *   paint: (model: object) => void, destroy: () => void}}
- */
 export function createAgentsPanel({ doc, host, onStopAgent, onClose }) {
   const el = make(doc, 'div', 'dz-pop');
   el.setAttribute('role', 'dialog');
@@ -62,18 +36,12 @@ export function createAgentsPanel({ doc, host, onStopAgent, onClose }) {
   let picked = null;
   let scrollOwed = false;
   let last = null;
-  // What had the focus when the popover opened (a HUD dot), given it back on close.
   let returnTo = null;
-  /** agentId -> {row, dot, name, stat, act, cost, stop} */
   const entries = new Map();
-  /** agentId -> the row model of the last paint */
   const models = new Map();
-  /** agentIds whose Stop is in flight */
   const pending = new Set();
-  /** agentId -> {message, status}: a refused Stop, shown until the agent's status moves on */
   const refused = new Map();
 
-  // The round's pictures: one row in a finished row's ink, no dot colour, no status, no Stop; its own cells only.
   const pics = {
     row: make(doc, 'div', 'dz-arow is-gone dz-arow-pics'),
     act: make(doc, 'span', 'dz-aact'),
@@ -82,14 +50,12 @@ export function createAgentsPanel({ doc, host, onStopAgent, onClose }) {
   pics.row.append(make(doc, 'i', 'dz-adot'), make(doc, 'span', 'dz-aname', 'Pictures'), make(doc, 'span', 'dz-astat'),
     pics.act, pics.cost);
 
-  /** Last in the list while the round made a picture (moved only when it is not last already), else gone. A round
-   *  whose only asks failed shows no row: those dollars are in the round's total only. */
   function renderPictures() {
     const p = last?.pictures;
     const made = Number.isSafeInteger(p?.made) && p.made > 0 ? p.made : 0;
     if (made === 0) { pics.row.remove(); return; }
     pics.act.textContent = `${made} made`;
-    pics.cost.textContent = typeof p.usd === 'number' && Number.isFinite(p.usd) && p.usd >= 0 ? `$${p.usd.toFixed(2)}` : '';
+    pics.cost.textContent = typeof p.usd === 'number' && Number.isFinite(p.usd) && p.usd >= 0 ? fmtUsd(p.usd, { round: 'fixed' }) : '';
     if (list.lastElementChild !== pics.row) list.append(pics.row);
   }
 
@@ -108,13 +74,8 @@ export function createAgentsPanel({ doc, host, onStopAgent, onClose }) {
     return e;
   }
 
-  function stopButton(e) {
-    const b = make(doc, 'button', 'btn btn-sm btn-quiet btn-icon');
-    b.type = 'button';
-    b.appendChild(icon(doc, 'stop-square', 14));
-    b.addEventListener('click', () => { stopAgent(e.agentId); });
-    return b;
-  }
+  const stopButton = (e) => button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon', icon: icon(doc, 'stop-square', 14),
+    onClick: () => { stopAgent(e.agentId); } });
 
   function fill(e, r) {
     const id = e.agentId;
@@ -129,18 +90,18 @@ export function createAgentsPanel({ doc, host, onStopAgent, onClose }) {
     if (ref && ref.status !== str(r.status)) refused.delete(id);
     if (refused.has(id)) {
       e.stat.className = 'dz-astat is-fail';
-      e.stat.textContent = 'Could not stop';
-      setTitle(e.stat, ref.message);
+      e.stat.textContent = failedTitle(ref.message, 'Could not stop', 'May not have stopped');
+      setAttr(e.stat, 'title', ref.message || null);
     } else {
       e.stat.className = 'dz-astat';
       if (STATUS_CLASS_RE.test(str(r.statusClass))) e.stat.classList.add(r.statusClass);
       e.stat.textContent = str(r.status);
-      setTitle(e.stat, '');
+      setAttr(e.stat, 'title', null);
     }
     e.act.textContent = str(r.action);
-    setTitle(e.act, str(r.action));
+    setAttr(e.act, 'title', str(r.action) || null);
     e.cost.textContent = str(r.cost);
-    setTitle(e.cost, str(r.costTitle));
+    setAttr(e.cost, 'title', str(r.costTitle) || null);
     if (r.canStop === true) {
       if (!e.stop) { e.stop = stopButton(e); e.row.appendChild(e.stop); }
       const label = `Stop ${str(r.name)}`;
@@ -153,9 +114,6 @@ export function createAgentsPanel({ doc, host, onStopAgent, onClose }) {
     }
   }
 
-  // Runs a repaint and keeps the focus in the popover. A repaint that removes the focused Stop (its agent ended, or the
-  // round paused) or the row holding it, moves that row, or disables that Stop (pressed: Chrome blurs it a frame later)
-  // leaves the focus on <body>, where Esc reaches nothing: the same button gets it back when it can hold it, else ×.
   const holds = (node) => el.contains(node) && node.disabled !== true;
   function keepFocus(repaint) {
     const had = el.contains(doc.activeElement) ? doc.activeElement : null;
@@ -232,7 +190,6 @@ export function createAgentsPanel({ doc, host, onStopAgent, onClose }) {
     if (inside && back?.isConnected) back.focus();
   }
 
-  // The person's own ways out (Esc, ×) also tell the stage; a `close()` from the stage does not call back.
   function dismiss() {
     if (!opened) return;
     close();
@@ -259,8 +216,6 @@ export function createAgentsPanel({ doc, host, onStopAgent, onClose }) {
       opened = true;
       el.hidden = false;
       render();
-      // A dialog takes the focus, so Esc reaches it: ×, its safe choice, as the HUD's Stop question focuses Keep
-      // building (a held Enter on the dot would otherwise reach a Stop that acts at once).
       closeBtn.focus();
     },
     close,
@@ -286,12 +241,6 @@ export function createAgentsPanel({ doc, host, onStopAgent, onClose }) {
   };
 }
 
-/**
- * The HUD dot's tip: the agent's dot, name and action, centred above the HUD by the stylesheet. Built hidden.
- * @param {{doc: Document, host?: HTMLElement}} o
- * @returns {{el: HTMLElement, show: (row: {crew?: string, name?: string, action?: string}) => void, hide: () => void,
- *   destroy: () => void}}
- */
 export function createDotTip({ doc, host }) {
   const el = make(doc, 'div', 'dz-tip');
   el.hidden = true;

@@ -1,4 +1,3 @@
-// test/graph-canvas-ops.test.mjs — the composer chat's edit vocabulary, simulated by the tools and replayed by the browser.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyCanvasOps, buildGraph, newRealErrors } from '../src/shared/graph/canvas-ops.mjs';
@@ -6,8 +5,6 @@ import { portsFnFor, portsOf } from '../src/shared/graph/ports.mjs';
 import { nodeSize, LABEL_H } from '../src/shared/graph/geometry.mjs';
 import { validateGraph } from '../src/shared/graph/validate.mjs';
 
-// `required: true` matters: V9 ("required input not wired", incomplete) fires only on a truthy `required`, and
-// portsFnFor passes these raw fixtures through — without it the 'layout resolves…' test would compare two identical reports.
 const AGENTS = {
   planner: { key: 'planner', displayName: 'Plan', inputs: [{ id: 'task', type: 'md', required: true }], outputs: [{ id: 'plan', type: 'md' }] },
   implementer: { key: 'implementer', displayName: 'Implementation', inputs: [{ id: 'plan', type: 'md' }, { id: 'fix', type: 'md', required: false, loop: true }], outputs: [{ id: 'done', type: 'void' }] },
@@ -78,8 +75,6 @@ test('add_node without x/y never stacks cards: four near one card get pairwise c
     { op: 'add_node', ref: '$d', kind: 'agent', key: 'clarify', near: 'n_task' },
   ], { portsFn });
   assert.equal(r.ok, true);
-  // The box a card really takes on the open canvas (an edit host): its label row sits ABOVE n.y, and the body bills
-  // the description footer — a real agent card is ≈150–200 px tall, not the 60 px the first placement guessed.
   const box = (n) => { const s = nodeSize(n, portsOf(portsFn, n), { describe: true }); return { x0: n.x, x1: n.x + s.w, y0: n.y - LABEL_H, y1: n.y + s.h }; };
   const boxes = r.tpl.nodes.map(box);
   for (let i = 0; i < boxes.length; i += 1) {
@@ -91,8 +86,6 @@ test('add_node without x/y never stacks cards: four near one card get pairwise c
   }
   assert.deepEqual(r.applied.map((a) => a.x), [385, 385, 385, 385], 'all four stay in the column right of the Task');
   assert.equal(r.applied[0].y, 198, 'the first takes the Task\'s row');
-  // Near misses: a card ending just above the spot (its GAP reaches the new label row), one whose label row starts
-  // just below the new card — both must push the new card clear.
   for (const y of [35, 363]) {
     const t = base();
     t.nodes.push({ id: 'n_fixed001', kind: 'agent', key: 'planner', x: 385, y, config: {} });
@@ -115,7 +108,6 @@ test('set_node: settings per kind, null removes, locked and absent capabilities 
 });
 
 test('a text setting is one line: a control character or line break is refused, a real value still passes', () => {
-  // The value rides every later [composer canvas] block (the browser applies it and sends it back with each message).
   for (const bad of ['a\nb', 'opus\r', 'x\ty', 'x\u0085y', 'x\u2028y', 'x\u2029y', 'x\u0000', 'x\u007f', '\u001b[31mred']) {
     for (const key of ['model', 'effort', 'subagentModel', 'subagentEffort']) {
       assert.equal(applyCanvasOps(base(), [{ op: 'add_node', ref: '$p', kind: 'agent', key: 'planner' }, { op: 'set_node', node: '$p', config: { [key]: bad } }], { portsFn }).error,
@@ -168,7 +160,6 @@ test('layout resolves to explicit positions; newRealErrors ignores "to wire" ite
 test('newRealErrors: an error the batch only SHRANK is not new (its message names the cycle members or counts the cards)', () => {
   const p = (id, y) => ({ id, kind: 'agent', key: 'planner', x: 400, y, config: {} });
   const w = (id, a, b, port = 'task') => ({ id, from: { node: a, port: 'plan' }, to: { node: b, port } });
-  // One broken cycle over three cards: p1 → p2 → p3 → p2 (await) and p2 → p1 (await), no blocking edge.
   const cyc = { ...base(), nodes: [...base().nodes, p('n_p1', 200), p('n_p2', 400), p('n_p3', 600)],
     wires: [{ id: 'w_t', from: { node: 'n_task', port: 'task' }, to: { node: 'n_p1', port: 'task' } },
       w('w_12', 'n_p1', 'n_p2'), w('w_23', 'n_p2', 'n_p3'), w('w_32', 'n_p3', 'n_p2', 'await'), w('w_21', 'n_p2', 'n_p1', 'await')] };
@@ -180,9 +171,7 @@ test('newRealErrors: an error the batch only SHRANK is not new (its message name
     assert.ok(now.errors.some((e) => e.code === 'V10'), `a smaller cycle is left (${ops[0].op})`);
     assert.deepEqual(newRealErrors(was, now), [], `${JSON.stringify(ops)} shrank the cycle and broke nothing`);
   }
-  // Removing the card the cycle starts from leaves it unable to start: a deadlock the canvas did not have.
   assert.deepEqual(newRealErrors(was, after([{ op: 'remove_node', node: 'n_p1' }])).map((e) => e.code), ['V11'], 'a new deadlock is new');
-  // A cycle the canvas did not have IS new, even next to an old one. Fixed ids: a minted one can start with 'p1'.
   const fresh = applyCanvasOps(cyc, [{ op: 'add_node', ref: '$a', id: 'n_qa', kind: 'agent', key: 'planner', x: 900, y: 900 },
     { op: 'add_node', ref: '$b', id: 'n_qb', kind: 'agent', key: 'planner', x: 1200, y: 900 },
     { op: 'connect', from: { node: '$a', port: 'plan' }, to: { node: '$b', port: 'task' } },
@@ -194,7 +183,6 @@ test('newRealErrors: an error the batch only SHRANK is not new (its message name
     { op: 'connect', from: { node: '$a', port: 'plan' }, to: { node: 'n_p3', port: 'await' } }], { portsFn });
   assert.equal(merged.ok, true);
   assert.ok(newRealErrors(was, validateGraph(merged.tpl, portsFn)).some((e) => e.code === 'V10'), 'growing the broken cycle is new');
-  // Three task cards ("found 3") → remove one ("found 2"): still wrong, not newly wrong; one task → a second one is new.
   const tasks = { ...base(), nodes: [...base().nodes, { id: 'n_t2', kind: 'task', x: 60, y: 600, config: {} }, { id: 'n_t3', kind: 'task', x: 60, y: 900, config: {} }] };
   const fewer = applyCanvasOps(tasks, [{ op: 'remove_node', node: 'n_t3' }], { portsFn });
   assert.deepEqual(newRealErrors(validateGraph(tasks, portsFn), validateGraph(fewer.tpl, portsFn)), [], 'found 3 → found 2 broke nothing');
@@ -222,9 +210,6 @@ test('buildGraph: refs without $, one task + one end, laid out', () => {
   assert.equal(long.ok, true, 'a 44-op build is past MAX_OPS but inside MAX_BUILD_OPS');
 });
 
-// Live composer turn (real CLI, 2026-10-10): build_workflow with the built-in Shell card answered "op 8 (connect): unknown
-// port" — a config-ported script placed with no config.ports has no ports at all, not even `await`. The browser's spawn
-// seeds the sidecar's defaultPorts (graph/composer.mjs); add_node must place the same card.
 test('add_node: a config-ported script starts with the sidecar defaultPorts (as the browser spawn does); config.ports wins', () => {
   const SCRIPTS = { shell: { key: 'shell', runtime: 'shell', ports: 'config', verdict: { filename: 'shell-cycle{cycle}.json' },
     params: [{ id: 'command', type: 'command', required: true }],

@@ -1,15 +1,13 @@
-// test/design-assemble-inline.test.mjs
-// Plan Task 11: standalone export and inline assets (SPEC C-7), and the classifyRef / scanCssUrls helpers.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, realpathSync, writeFileSync, rmSync, symlinkSync, truncateSync } from 'node:fs';
+import { appendFileSync, mkdirSync, realpathSync, renameSync, writeFileSync, rmSync, symlinkSync, truncateSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { assembleDesign, STANDALONE_MAX_FILE_BYTES, STANDALONE_MAX_TOTAL_BYTES } from '../src/core/design/assemble.mjs';
+import { assembleDesign, lintDesign, STANDALONE_MAX_FILE_BYTES, STANDALONE_MAX_TOTAL_BYTES } from '../src/core/design/assemble.mjs';
 import { classifyRef, scanCssUrls } from '../src/core/design/html-scan.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
+import { respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
-// The world, SHELL, BASE and PLAN shapes of test/design-assemble.test.mjs (Task 10).
 const SHELL = '<!doctype html><html><head><meta charset="utf-8"><!--worca:head--></head><body><main><!--worca:sections--></main><!--worca:foot--></body></html>';
 const s = (id, parts) => ({ id, job: id, brief: 'b', parts, estHeight: 100 });
 const PLAN = { v: 1, kind: 'web', title: 'T', canvas: { w: 1440 }, notes: '', sections: [s('hero', ['html', 'css', 'js']), s('pricing', ['html', 'css']), s('footer', ['html'])] };
@@ -39,10 +37,8 @@ test('classifyRef: decoding comes before the escape checks, and a browser drops 
   for (const r of ['assets%2F..%2F..%2Fx', 'a%00b', '%2Fetc/passwd', '%43:/x', 'assets/%2ehidden/x', 'assets%5C..%5C..%5Cx', ' jav\tascript:alert(1)']) assert.equal(classifyRef(r).type, 'escaped', r);
   assert.equal(classifyRef('ht\ntps://x.dev/a.png').type, 'remote');
   assert.deepEqual(classifyRef('  assets/lo\tgo.png '), { type: 'local', rel: 'assets/logo.png' });
-  // A URL parser also strips every leading and trailing C0 control, which String#trim keeps.
   for (const r of ['\x01https://x.dev/a.png', '\x1f//x.dev/a.png', 'https://x.dev/a.png\x08', '\x00\x0e https://x.dev/a.png']) assert.equal(classifyRef(r).type, 'remote', JSON.stringify(r));
   assert.deepEqual(classifyRef('\x02assets/x.png\x1f'), { type: 'local', rel: 'assets/x.png' });
-  // A space is one of them: it can sit between two controls on either edge.
   assert.equal(classifyRef('\x01 \x01https://x.dev/a.png').type, 'remote');
   assert.deepEqual(classifyRef('assets/x.png\x1f \x1f'), { type: 'local', rel: 'assets/x.png' });
 });
@@ -128,7 +124,6 @@ test('a long local reference costs CPU linear in its length, and one past any OS
     assert.ok(ms < 1000, `${chars} chars: ${ms} ms of CPU`);
     assert.deepEqual(r.problems, [{ ref, why: 'missing' }], `${chars} chars`);
   }
-  // Under the bound, each missing reference costs a few realpaths, not one per folder in it.
   const refs = Array.from({ length: 200 }, (_, i) => `${'a/'.repeat(1500)}x${i}.png`);
   const work = withRefs(refs.map((ref) => `<img src="${ref}">`).join(''));
   let r;
@@ -141,7 +136,6 @@ test('a reference whose path no OS opens is missing, even where links would shor
   const work = withRefs('');
   symlinkSync('.', join(work, 'a'));
   symlinkSync('.', join(work, 'é'));
-  // A reference to a real file whose path below the real work folder is exactly `bytes` long (PATH_MAX counts bytes).
   const sized = (bytes) => {
     const n = 20 + ((bytes - Buffer.byteLength(realpathSync(work))) & 1);
     const name = `${'f'.repeat(n - 4)}.png`;
@@ -176,6 +170,18 @@ test('over the size limits: reported, not embedded', () => {
   assert.deepEqual(assembleDesign({ workDir: work, plan: PLAN, mode: 'standalone' }).problems, [{ ref: 'assets/huge.png', why: 'too-large' }]);
 });
 
+test('a file still being written is embedded at the size that was checked against the limits', () => {
+  const work = withRefs('<img src="assets/grows.png">');
+  const file = join(work, 'assets', 'grows.png');
+  writeFileSync(file, 'start');
+  let size = 0;
+  const restore = patchFs('fstatSync', (orig) => (fd, ...rest) => { const st = orig(fd, ...rest); size = st.size; appendFileSync(file, '+more'); return st; });
+  let html;
+  try { ({ html } = assembleDesign({ workDir: work, plan: PLAN, mode: 'standalone' })); } finally { restore(); }
+  const got = Buffer.from(/src="data:image\/png;base64,([^"]*)"/.exec(html)[1], 'base64');
+  assert.deepEqual([got.length, got.toString().startsWith('start')], [size, true]);
+});
+
 test('the total limit counts every embedded copy: a file referenced again and again cannot grow the page past it', () => {
   const work = withRefs('<img src="assets/a.png"><img src="assets/a.png"><img src="assets/a.png"><img src="assets/b.png"><img src="assets/c.png"><img src="assets/a.png">');
   for (const n of ['a', 'b', 'c']) { const f = join(work, 'assets', `${n}.png`); writeFileSync(f, ''); truncateSync(f, STANDALONE_MAX_FILE_BYTES); }
@@ -195,4 +201,31 @@ test('inline:true embeds for build and run too; the bridge is added after, untou
   assert.ok(r.html.includes(B));
   assert.ok(r.html.includes(`src="data:image/png;base64,${B64}"`));
   assert.equal(assembleDesign({ workDir: work, plan: PLAN, mode: 'run' }).html.includes('src="assets/logo.png"'), true, 'off by default');
+});
+
+test('standalone: a work folder typed in another Unicode form than on disk keeps its pictures', { skip: process.platform !== 'darwin' && 'only macOS opens a name in another Unicode form' }, () => {
+  const work = world({ ...BASE, 'sections/hero/index.html': '<section data-section="hero"><img src="assets/logo.png" alt="z"></section>', 'assets/logo.png': PNG });
+  const stored = join(dirname(work), 'E\u0301te\u0301');
+  renameSync(work, stored);
+  assert.match(assembleDesign({ workDir: stored.normalize('NFC'), plan: PLAN, mode: 'standalone' }).html, new RegExp(`src="data:image/png;base64,${B64}"`));
+});
+
+test('standalone: a picture that is an absolute link is embedded, however the link and the work folder are typed; one that leads out is not', { skip: process.platform === 'win32' && 'links' }, () => {
+  const { disk, typed } = respelledTmpDir('dasmi-typed-');
+  for (const { how, path } of [{ how: 'as on the disk', path: disk }, ...typed]) {
+    const work = world({ ...BASE, 'sections/hero/index.html': '<section data-section="hero"><img src="assets/link.png" alt="a"><img src="assets/out.png" alt="b"></section>', 'assets/logo.png': PNG });
+    const stored = join(disk, `work-${how.length}`);
+    renameSync(work, stored);
+    writeFileSync(join(disk, 'out.png'), PNG);
+    const as = (p) => join(path, p.slice(disk.length));
+    symlinkSync(as(join(stored, 'assets', 'logo.png')), join(stored, 'assets', 'link.png'));
+    symlinkSync(as(join(disk, 'out.png')), join(stored, 'assets', 'out.png'));
+    for (const workDir of new Set([stored, as(stored)])) {
+      const { html } = assembleDesign({ workDir, plan: PLAN, mode: 'standalone' });
+      assert.ok(html.includes(`<img src="data:image/png;base64,${B64}" alt="a">`), `${how}: the picture is in the page`);
+      assert.ok(html.includes('<img src="assets/out.png" alt="b">'), `${how}: what is outside work/ is not read`);
+      const absent = lintDesign({ workDir, plan: PLAN }).findings.filter((f) => f.rule === 'missing-file').map((f) => f.message).join('\n');
+      assert.deepEqual(['link.png', 'out.png'].map((name) => absent.includes(name)), [false, true], how);
+    }
+  }
 });

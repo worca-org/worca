@@ -1,6 +1,3 @@
-// test/file-read-guard.test.mjs — the file-read guard (plans/requirements-a8-design.md D3, D15): the pure decision, the hook
-// CLI (any OS), the real hook command through a shell, the decision log, the runner's settings payload, and (POSIX shim)
-// the spawn argv.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync, readFileSync, readdirSync, chmodSync, existsSync } from 'node:fs';
@@ -20,7 +17,6 @@ const dirs = [];
 after(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
 const tmp = () => { const d = realpathSync.native(tmpDir('att-read-guard-')); dirs.push(d); return d; };
 const same = (p) => p;
-/** A realpath that records every path it is handed: the proof that a refused path never reached the file system. */
 const spy = (impl = same) => { const calls = []; const f = (p) => { calls.push(p); return impl(p); }; f.calls = calls; return f; };
 const read = (file_path, extra = {}) => ({ tool_name: 'Read', tool_input: { file_path }, ...extra });
 const ONLY = /^file-read guard: this read may open only the attached file\.$/;
@@ -140,7 +136,6 @@ test('the hook CLI: an uncaught error still exits 2 (the code is 2 until an expl
   const copy = join(dir, 'ratt_0123456789ab.pdf');
   writeFileSync(copy, 'x');
   const boom = join(dir, 'boom.mjs');
-  // Every 'end' listener throws outside the CLI's own try: the error is uncaught.
   writeFileSync(boom, "const on = process.stdin.on.bind(process.stdin);\nprocess.stdin.on = (ev, fn) => on(ev, ev === 'end' ? () => { throw new Error('boom'); } : fn);\n");
   const r = runHook(copy, read(copy), { nodeArgs: ['--import', pathToFileURL(boom).href] });
   assert.equal(r.status, 2, r.stderr);
@@ -184,7 +179,6 @@ test('the hook CLI run through a symlinked path, with NODE_PRESERVE_SYMLINKS=1 o
   assert.equal(readGuardHookEntry(copy).hooks[0].command.includes(realpathSync(CLI)), true, 'the entry names the CLI by its real path');
 });
 
-/** Git Bash on Windows (what Claude Code runs hooks with there), sh elsewhere; null when none is found. */
 function hookShell() {
   if (process.platform !== 'win32') return ['sh', '-c'];
   const found = [process.env.CLAUDE_CODE_GIT_BASH_PATH, 'C:\\Program Files\\Git\\bin\\bash.exe'].find((p) => p && existsSync(p));
@@ -245,7 +239,6 @@ test('the runner carries the guard in the one --settings payload, with the deny 
   for (const bad of ['', 'relative/x.pdf', { path: copy }, 1, true]) {
     assert.throws(() => buildSettingsPayload(null, { readGuard: bad }), /absolute/, `never a silent no-guard: ${JSON.stringify(bad)}`);
   }
-  // M-3: a caller's extraSettings cannot switch the guard off.
   const off = buildSettingsPayload(null, { readGuard: copy, extraSettings: { disableAllHooks: true, hooks: { PreToolUse: [] } } }).settings;
   assert.equal(off.disableAllHooks, false);
   assert.deepEqual(off.hooks.PreToolUse.map((h) => h.matcher), ['*']);
@@ -301,9 +294,8 @@ test('the deny rules: Ask\'s, plus Worca\'s attachments, Ask\'s threads, credent
     `${home}/.aws/credentials`, '/proc/self/environ', `${home}/.worca-cc/tmp/ask/mcp-1.json`]) {
     assert.ok(deny(p), p);
   }
-  // Every tmp folder the code makes, other than requirements/, is denied: a new one fails here until it is listed.
   const src = fileURLToPath(new URL('../src', import.meta.url));
-  const names = new Set(['gemini', 'qwen']);   // gemini-family.mjs: join(worcaHome(), 'tmp', name) for these two engines
+  const names = new Set(['gemini', 'qwen']);
   const walk = (d) => {
     for (const e of readdirSync(d, { withFileTypes: true })) {
       if (e.isDirectory()) walk(join(d, e.name));
@@ -342,8 +334,6 @@ test('runClaude returns the guard\'s decisions; they cover the stream\'s tool ca
   const copy = join(dir, 'ratt_0123456789ab.pdf');
   writeFileSync(copy, 'x');
   const bin = join(dir, 'fake-claude.mjs');
-  // Runs the '*' PreToolUse command as Claude Code would (sh -c, the payload on stdin) for a Read of the copy and a
-  // Glob, then reports both tool calls on the stream.
   writeFileSync(bin, `#!${process.execPath}
 import { spawnSync } from 'node:child_process';
 const argv = process.argv.slice(2);
@@ -369,4 +359,73 @@ console.log(JSON.stringify({ type: 'result', result: codes.join(','), total_cost
     { tool: 'Read', path: copy, decision: 'allow', id: 'tu_1' }, { tool: 'Glob', path: null, decision: 'deny', id: 'tu_2' }]);
   assert.equal(guardDecisionsCover(events, res.readGuardDecisions), true);
   assert.equal(guardDecisionsCover(events, res.readGuardDecisions.slice(0, 1)), false);
+});
+
+const ROOTS_NO = /^file-read guard: reads may go only inside /;
+const glob = (pattern, path_, extra = {}) => ({ tool_name: 'Glob', tool_input: { pattern, ...(path_ === undefined ? {} : { path: path_ }) }, ...extra });
+
+test('read roots: a Read or Glob inside is allowed; outside, a .. step, an absolute or .. pattern and other tools are refused', async () => {
+  const { evaluateReadRoots } = await import('../src/core/file-read-guard.mjs');
+  const o = { platform: 'linux', real: same };
+  const R = '/h/.worca-cc/store/p/pipelines/run-1';
+  assert.equal(evaluateReadRoots(read(`${R}/product.md`), [R], o), null);
+  assert.equal(evaluateReadRoots(read(`${R}/promo/brand/guide.pdf`), [R], o), null);
+  assert.equal(evaluateReadRoots(glob('**/*.md', R), [R], o), null, 'the root itself as a Glob path');
+  assert.equal(evaluateReadRoots(glob('*.json', `${R}/promo`), [R], o), null);
+  assert.equal(evaluateReadRoots(glob('*.md', undefined, { cwd: R }), [R], o), null, 'no path: the cwd decides');
+  for (const p of [`${R}-other/x.md`, '/etc/passwd', `${R}/../run-2/x.md`, 'product.md', '', null]) assert.match(evaluateReadRoots(read(p), [R], o), ROOTS_NO, String(p));
+  assert.match(evaluateReadRoots(glob('*.md', undefined, { cwd: '/work/checkout' }), [R], o), ROOTS_NO, 'a cwd outside the roots');
+  assert.match(evaluateReadRoots(glob('*.md'), [R], o), ROOTS_NO, 'neither a path nor a cwd');
+  for (const pattern of ['/etc/*', '../**/*.env', 'promo/../../x', 'a\\..\\b', 'C:/x/*']) assert.match(evaluateReadRoots(glob(pattern, R), [R], o), ROOTS_NO, pattern);
+  for (const pattern of ['{..,x}/*', '{../..,x}/*', '.{.,}/*', '[.][.]/*', '{a,{.,}}/*', 'x..y/*', '{a,/etc}/*']) assert.match(evaluateReadRoots(glob(pattern, R), [R], o), ROOTS_NO, pattern);
+  for (const pattern of ['\\.\\./**', '\\.\\./\\.\\./**/*.pdf', '.\\./*', 'promo\\*.md']) assert.match(evaluateReadRoots(glob(pattern, R), [R], o), ROOTS_NO, pattern);
+  for (const pattern of ['*.{md,json}', 'promo/**/[a-z]*.md']) assert.equal(evaluateReadRoots(glob(pattern, R), [R], o), null, `${pattern}: a group with no dot or slash`);
+  for (const t of ['Grep', 'Bash', 'Write', '']) assert.match(evaluateReadRoots({ tool_name: t, tool_input: { file_path: `${R}/a.md`, path: R } }, [R], o), ROOTS_NO, t);
+  for (const bad of [null, 'x', {}, { tool_name: 'Read' }]) assert.match(evaluateReadRoots(bad, [R], o), ROOTS_NO);
+  for (const roots of [[], null, ['relative']]) assert.match(evaluateReadRoots(read(`${R}/a.md`), roots, o), /^file-read guard: /);
+  const gone = { platform: 'linux', real: () => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); } };
+  assert.match(evaluateReadRoots(read(`${R}/missing.md`), [R], gone), ROOTS_NO, 'a path it cannot resolve');
+  assert.equal(evaluateReadRoots(read('/etc/hosts'), [R], o), `file-read guard: reads may go only inside ${R}.`);
+});
+
+test('read roots: a link pointing out is refused; the real spelling of a root (macOS /private/var) passes', POSIX, async () => {
+  const { evaluateReadRoots } = await import('../src/core/file-read-guard.mjs');
+  const dir = tmp();
+  const root = join(dir, 'root'); const out = join(dir, 'out');
+  mkdirSync(root); mkdirSync(out);
+  writeFileSync(join(root, 'a.md'), 'a'); writeFileSync(join(out, 'secret.env'), 's');
+  symlinkSync(join(out, 'secret.env'), join(root, 'guide.md'));
+  symlinkSync(out, join(root, 'more'));
+  assert.equal(evaluateReadRoots(read(join(root, 'a.md')), [root]), null);
+  assert.match(evaluateReadRoots(read(join(root, 'guide.md')), [root]), ROOTS_NO);
+  assert.match(evaluateReadRoots(glob('*', join(root, 'more')), [root]), ROOTS_NO);
+  const real = (p) => p.replace(/^\/var\//, '/private/var/');
+  assert.equal(evaluateReadRoots(read('/var/f/run/a.md'), ['/private/var/f/run'], { platform: 'darwin', real }), null);
+  assert.equal(evaluateReadRoots(read('/private/var/f/run/a.md'), ['/var/f/run'], { platform: 'darwin', real }), null);
+});
+
+test('read roots: the hook entry (Read|Glob, --roots, $ quoted, || exit 2) and the CLI', async () => {
+  const { readRootsHookEntry } = await import('../src/core/file-read-guard.mjs');
+  const dir = tmp();
+  const root = join(dir, 'a$HOME`id`');
+  mkdirSync(root); writeFileSync(join(root, 'x.md'), 'x');
+  const e = readRootsHookEntry([root]);
+  assert.equal(e.matcher, 'Read|Glob');
+  const { command } = e.hooks[0];
+  assert.match(command, /file-read-guard-cli\.mjs" "--roots" "/);
+  assert.match(command, / \|\| exit 2$/);
+  assert.ok(command.includes('a\\$HOME\\`id\\`'), command);
+  for (const bad of [[], null, 'x', ['relative'], [root, 'rel'], ['/a/../b']]) assert.throws(() => readRootsHookEntry(bad), /readRootsHookEntry/, JSON.stringify(bad));
+  assert.equal(runHook('--roots', read(join(root, 'x.md')), { args: [root] }).status, 0);
+  const no = runHook('--roots', read(join(dir, 'other.md')), { args: [root] });
+  assert.equal(no.status, 2); assert.match(no.stderr, ROOTS_NO);
+  assert.equal(runHook('--roots', read(join(root, 'x.md'))).status, 2, 'no roots, nothing is allowed');
+  for (const bad of ['not json', '', 'null']) assert.equal(runHook('--roots', bad, { args: [root] }).status, 2, bad);
+  if (SHELL) {
+    const sh = (p) => spawnSync(SHELL[0], [SHELL[1], command], { input: JSON.stringify(p), encoding: 'utf8', timeout: 30_000 });
+    assert.equal(sh(read(join(root, 'x.md'))).status, 0);
+    assert.equal(sh(read(join(dir, 'other.md'))).status, 2);
+    const node = JSON.stringify(process.execPath.replaceAll('\\', '/'));
+    assert.equal(spawnSync(SHELL[0], [SHELL[1], command.replace(node, '"/nonexistent/worca-node"')], { input: JSON.stringify(read(join(root, 'x.md'))), encoding: 'utf8' }).status, 2);
+  }
 });

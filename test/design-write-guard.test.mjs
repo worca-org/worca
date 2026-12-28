@@ -1,6 +1,3 @@
-// test/design-write-guard.test.mjs — the Design write guard (plan Task 3; L1.4-L1.7): the pure decision on every write
-// tool, dot segments below an allowed dir, Windows forms, server-side links, new files and links (POSIX), the hook CLI,
-// the real hook command through the hook shell with awkward folder names, and the hook entry itself.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, symlinkSync, rmSync, realpathSync, existsSync, writeFileSync } from 'node:fs';
@@ -104,7 +101,7 @@ test('new files and links: a new file in new folders passes; a link out and a da
 });
 
 const CLI = fileURLToPath(new URL('../src/core/design/write-guard-cli.mjs', import.meta.url));
-const runHook = (args, payload) => spawnSync(process.execPath, [CLI, ...args], { input: typeof payload === 'string' ? payload : JSON.stringify(payload), encoding: 'utf8', timeout: 30_000 });
+const runHook = (args, payload, cli = CLI) => spawnSync(process.execPath, [cli, ...args], { input: typeof payload === 'string' ? payload : JSON.stringify(payload), encoding: 'utf8', timeout: 30_000 });
 
 test('the hook CLI: exit 0 only for an allowed write; 2 with the reason for anything else', () => {
   const d = realpathSync.native(tmpDir('dwg-'));
@@ -116,10 +113,26 @@ test('the hook CLI: exit 0 only for an allowed write; 2 with the reason for anyt
   rmSync(d, { recursive: true, force: true });
 });
 
+test('the hook CLI started through a link refuses a write outside its folders too', POSIX, () => {
+  const d = realpathSync.native(tmpDir('dwg-'));
+  const link = join(d, 'guard.mjs');
+  symlinkSync(CLI, link);
+  const no = runHook([d], W(join(tmpdir(), 'elsewhere.html')), link);
+  assert.equal(no.status, 2); assert.match(no.stderr, NO);
+  assert.equal(runHook([d], W(join(d, 'a.html')), link).status, 0);
+});
+
+test('the hook CLI still exits 2 when the reason of its refusal cannot be written', () => {
+  const d = realpathSync.native(tmpDir('dwg-'));
+  const closed = join(d, 'closed.mjs');
+  writeFileSync(closed, "process.stderr.write = () => { throw new Error('closed'); };\n");
+  const r = spawnSync(process.execPath, ['--import', pathToFileURL(closed).href, CLI, d], { input: JSON.stringify(W(join(tmpdir(), 'elsewhere.html'))), encoding: 'utf8', timeout: 30_000 });
+  assert.equal(r.status, 2);
+});
+
 test('the hook CLI: an uncaught error, or a request whose end never runs, still exits 2', () => {
   const d = realpathSync.native(tmpDir('dwg-'));
   const boom = join(d, 'boom.mjs'); const mute = join(d, 'mute.mjs');
-  // Preloaded before the CLI: every 'end' listener throws outside the CLI's own try, or is never registered.
   writeFileSync(boom, "const on = process.stdin.on.bind(process.stdin);\nprocess.stdin.on = (ev, fn) => on(ev, ev === 'end' ? () => { throw new Error('boom'); } : fn);\n");
   writeFileSync(mute, "const on = process.stdin.on.bind(process.stdin);\nprocess.stdin.on = (ev, fn) => (ev === 'end' ? process.stdin : on(ev, fn));\n");
   const run = (pre) => spawnSync(process.execPath, ['--import', pathToFileURL(pre).href, CLI, d], { input: JSON.stringify(W(join(d, 'a.html'))), encoding: 'utf8', timeout: 30_000 });
@@ -132,7 +145,6 @@ test('the hook CLI: an uncaught error, or a request whose end never runs, still 
 test('the hook CLI: a request whose stdin never closes is refused by its timer (exit 2, never 0, never a hang)', async () => {
   const d = realpathSync.native(tmpDir('dwg-'));
   const fast = join(d, 'fast.mjs');
-  // Preloaded before the CLI: its 20 s timer fires after 50 ms. stdin stays open, so only the timer can end the run.
   writeFileSync(fast, 'const st = globalThis.setTimeout;\nglobalThis.setTimeout = (fn, ms, ...a) => st(fn, ms === 20000 ? 50 : ms, ...a);\n');
   const child = spawn(process.execPath, ['--import', pathToFileURL(fast).href, CLI, d], { stdio: ['pipe', 'ignore', 'pipe'] });
   child.stdin.write(JSON.stringify(W(join(d, 'a.html'))));
@@ -163,8 +175,6 @@ test('the real hook command, through the hook shell, with awkward folder names',
     assert.equal(sh(W(join(dir, 'a.html'))).status, 0, name);
     assert.equal(sh(W(join(base, 'outside.html'))).status, 2, name);
   }
-  // A hook that cannot launch (node moved by an upgrade) or whose CLI cannot load exits 127 or 1, which Claude Code
-  // reads as "no decision" and runs the tool: the command itself turns any such exit into 2.
   const { command } = writeGuardHookEntry({ allowedDirs: [base] }).hooks[0];
   const node = JSON.stringify(process.execPath.replaceAll('\\', '/'));
   assert.ok(command.startsWith(`${node} `), command);
@@ -204,4 +214,60 @@ test('the lookups: /c/ is looked up as c:/, only ENOENT/ENOTDIR walk up, a missi
   assert.match(evaluateWrite(W(`${WORK}/.asks`), [WORK], o), NO, '.asks is a folder, never a file');
   assert.match(evaluateWrite(W(`${HERO}/sub/`), [HERO], o), NO, 'a folder path, not a file');
   assert.match(evaluateWrite(W('C:\\w\\con .txt'), ['C:\\w'], { platform: 'win32', real: same, lstat: () => ({}) }), NO, 'a device name before a space');
+});
+
+const STORE = '/h/.worca-cc/store/p/pipelines/run-1';
+const F = (o2 = {}) => ({ ...o, allowedFiles: [`${STORE}/promo-brand.md`, `${STORE}/promo/brand.md`], ...o2 });
+
+test('exact files: the named file passes under a .worca-cc folder; a sibling, a .. step, a dot name or another tool is refused', () => {
+  assert.equal(evaluateWrite(W(`${STORE}/promo-brand.md`), [], F()), null);
+  assert.equal(evaluateWrite(W(`${STORE}/promo/brand.md`, 'Edit'), [], F()), null);
+  assert.equal(evaluateWrite(W(`${STORE}/./promo/brand.md`), null, F()), null, 'a . step is the same file');
+  for (const p of [`${STORE}/promo-brand.md.bak`, `${STORE}/other.md`, `${STORE}/promo/brand.md/x`, `${STORE}/promo/../promo-brand.md`,
+    `${STORE}/promo`, 'promo-brand.md', '/etc/passwd']) assert.match(evaluateWrite(W(p), [], F()), NO, p);
+  assert.match(evaluateWrite(W(`${STORE}/.env`), [], F({ allowedFiles: [`${STORE}/.env`] })), NO, 'a dot basename is never allowed');
+  assert.match(evaluateWrite(W(`${STORE}/CLAUDE.md`), [], F({ allowedFiles: [`${STORE}/CLAUDE.md`] })), NO, 'an instruction file is never allowed');
+  assert.match(evaluateWrite(W(`${STORE}/promo-brand.md`, 'Bash'), [], F()), NO);
+  assert.equal(evaluateWrite(W(`${STORE}/promo-brand.md`), [], o), refusalOf([]), 'no files, no dirs: nothing is open');
+});
+const refusalOf = (dirs) => evaluateWrite(W('/nowhere/x'), dirs, o);
+
+test('exact files: the refusal names only the files', () => {
+  const r = evaluateWrite(W(`${STORE}/x.md`), [], F());
+  assert.equal(r, `design write guard: writes may go only to ${STORE}/promo-brand.md, ${STORE}/promo/brand.md.`);
+});
+
+test('exact files: a folder that does not exist yet and the macOS /var spelling pass; a link at the file is refused', POSIX, () => {
+  const d = realpathSync.native(tmpDir('dwg-files-'));
+  const outside = join(d, 'outside'); mkdirSync(outside);
+  const want = join(d, 'promo', 'brand.md');
+  assert.equal(evaluateWrite(W(want), [], { allowedFiles: [want] }), null, 'promo/ is not there yet');
+  mkdirSync(join(d, 'promo'));
+  symlinkSync(join(outside, 'x.md'), want);
+  assert.match(evaluateWrite(W(want), [], { allowedFiles: [want] }), NO, 'a dangling link at the file');
+  rmSync(want); writeFileSync(join(outside, 'x.md'), 'x'); symlinkSync(join(outside, 'x.md'), want);
+  assert.match(evaluateWrite(W(want), [], { allowedFiles: [want] }), NO, 'a live link at the file');
+  rmSync(d, { recursive: true, force: true });
+  const real = (p) => p.replace(/^\/var\//, '/private/var/');
+  const m = { platform: 'darwin', real, lstat: () => ({}) };
+  assert.equal(evaluateWrite(W('/var/f/run/brand.md'), [], { ...m, allowedFiles: ['/private/var/f/run/brand.md'] }), null);
+  assert.equal(evaluateWrite(W('/private/var/f/run/brand.md'), [], { ...m, allowedFiles: ['/var/f/run/brand.md'] }), null);
+});
+
+test('exact files: writeGuardHookEntry carries --file and ends || exit 2; the CLI allows only the file', () => {
+  const d = realpathSync.native(tmpDir('dwg-files-'));
+  const file = join(d, 'out.md');
+  const { command } = writeGuardHookEntry({ allowedFiles: [file] }).hooks[0];
+  assert.match(command, /" "--file" "[^"]*out\.md" \|\| exit 2$/);
+  const both = writeGuardHookEntry({ allowedDirs: [d], allowedFiles: [file] }).hooks[0].command;
+  assert.ok(both.indexOf(JSON.stringify(d)) < both.indexOf('"--file"'), both);
+  for (const bad of [{ allowedFiles: [] }, { allowedDirs: [], allowedFiles: [] }, { allowedFiles: ['rel.md'] }, { allowedFiles: [file, 'rel'] }, { allowedDirs: [d], allowedFiles: ['rel'] }]) {
+    assert.throws(() => writeGuardHookEntry(bad), /allowedDirs or allowedFiles must be a non-empty array of absolute paths/, JSON.stringify(bad));
+  }
+  assert.equal(runHook(['--file', file], W(file)).status, 0);
+  const no = runHook(['--file', file], W(join(d, 'other.md')));
+  assert.equal(no.status, 2); assert.match(no.stderr, NO);
+  for (const bad of ['not json', '', 'null']) assert.equal(runHook(['--file', file], bad).status, 2, bad);
+  assert.equal(runHook(['--file'], W(file)).status, 2, 'a --file with no path allows nothing');
+  rmSync(d, { recursive: true, force: true });
 });

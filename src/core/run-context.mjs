@@ -1,109 +1,41 @@
-// src/core/run-context.mjs
-// Generation of the run root's context: memory (§5.4), skills (§5.6), MCP (§5.5).
-//
-// A detached run's cwd is NOT the user's project (§5.3), so none of the context the
-// CLI would normally discover by walking up from a project dir is reachable. This
-// module assembles all of it from the members' REAL directories — a git worktree
-// materializes only committed blobs (E6), so the real dirs are the only source of
-// truth for uncommitted memory, skills, and `.mcp.json` — and writes:
-//
-//   <runRoot>/CLAUDE.md    neutrality preamble + rosters + inlined memory   (§5.4)
-//   <runRoot>/mcp.json     merged MCP config, passed via --mcp-config       (§5.5)
-//   <runRoot>/.claude/skills/  workspace-mode skill mount                   (§5.6)
-//   <worktree>/.claude/skills/ single-mode skill mount (E4: the skills walk
-//                              stops at a git root, so a run-root mount would
-//                              be invisible from a worktree cwd)
-//
-// It is PURE of CLI behavior: no spawn of `claude`, no DB, no orchestrator state.
-// Everything mode- or environment-dependent (projectsRoot, homeDir, platform) is an
-// explicit input, so the whole module is unit-testable and deterministic. Given the
-// same inputs it produces byte-identical output — which is what makes the resume
-// path's re-assembly idempotent self-healing rather than a second, different run
-// context (§5.2).
-//
-// ENOENT is a DEFINED outcome everywhere (§8.20): a missing file contributes
-// nothing silently (absence is normal); a missing member directory degrades that
-// member to worktree-only context with a named warning; a broken skill entry warns
-// and skips. Assembly never throws on a missing source.
-//
-// ABSENCE AND FAILURE ARE NOT THE SAME THING. Only ENOENT/ENOTDIR are silent. A
-// source that EXISTS but cannot be read (EACCES, EIO, …) is named in `warnings` —
-// §5.5 source 3 spells out a "read error" clause and §8.16 is warn-by-name — and
-// only then degrades like an absent one. Conflating the two would let a single
-// `chmod` remove a member's entire MCP or memory contribution with the run still
-// reporting success. Every reader takes an optional `onError` sink (see fsWarner).
-
-import { readFile, writeFile, readdir, stat, lstat, mkdir, rm, cp, symlink } from 'node:fs/promises';
-import { realpathSync, existsSync } from 'node:fs';
+import { readdir, stat, lstat, mkdir, realpath, rm, cp, symlink } from 'node:fs/promises';
+import { existsSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join, resolve, dirname, basename, isAbsolute, sep } from 'node:path';
+import { join, resolve, dirname, basename, isAbsolute } from 'node:path';
 
 import { contextMaxBytesPerFile, contextMaxBytesTotal, skillMount, defaultRoot } from './settings.mjs';
-import { readRunManifest, updateRunManifest, insideCheckout, RUN_MCP_FILE } from './run-manifest.mjs';
+import { pathInside, realOnDisk, spellingsOf } from './fs-scope.mjs';
+import { readRunManifest, updateRunManifest, removeInjectedPaths, RUN_MCP_FILE } from './run-manifest.mjs';
+import { copyRegularFile, openFolderIn, readRegularBytes, readRegularText } from './regular-file.mjs';
+import { writeFileAtomic } from './fs-atomic.mjs';
+import { openFolder, removeTreeEntry } from './real-folder.mjs';
+import { gitPathOf, injectedRecordsOf, mountFolder, toPosixRel } from './mount-folder.mjs';
 import { isValidSkillName } from './skills.mjs';
 import { mergePermissionRules } from './guardrails.mjs';
 import { screenMcpSecrets, mcpSecretsMode } from './mcp-secrets.mjs';
 import { brokerEnabled } from './broker-client.mjs';
 import { PROBLEM_REASONS, skipMessage } from './mcp/registry.mjs';
 import { managedSettingsFiles } from './skills-registry/host.mjs';
-import { gitAvailable } from './git-available.mjs';
+import { SYNC_GIT_LIMIT, gitAnswered, gitAvailable } from './git-available.mjs';
+import { gitPlace } from './git-pointer.mjs';
 import { guardedGitEnvSync } from './git-guard.mjs';
 import { isNoProjectKey } from '../shared/no-project.mjs';
+import { plural } from '../shared/text.mjs';
 
-/**
- * The `--allowedTools` grant shape this build emits for merged MCP servers.
- *
- * NOT a live probe — the value is burned in from the **Phase-0 V1 outcome**
- * (`docs/run-root-verification.md` § "V1 — MCP grant shape · PASS, branch (a)";
- * argv-attested transcript `phase0/out/v1a-rerun.jsonl` + `phase0/out/cmds.txt`):
- * with `--permission-mode acceptEdits` and `--mcp-config`, the server WILDCARD
- * `--allowedTools 'Read,Bash,mcp__zz-mcp-cfga'` made `mcp__zz-mcp-cfga__echo`
- * callable, while the negative control (no grant) was denied. That is §4.1's
- * outcome-table branch **(a) works** ⇒ one `mcp__<server>` grant per merged server,
- * and R1(b)/R2-MCP hold UNQUALIFIED (no degradation warning, no matrix qualifier).
- *
- * Under `'per-tool'` or `'none'` the orchestrator emits an EMPTY grant array and
- * preflight warns; neither branch is in play on this CLI version.
- * @type {'server'|'per-tool'|'none'}
- */
 export const MCP_GRANT_MODE = 'server';
 
-/** §5.4: `@import` recursion is capped at 4 levels (also what terminates a cycle). */
 export const MAX_IMPORT_DEPTH = 4;
 
 const CLAUDE_MD_FILE = 'CLAUDE.md';
 const MCP_FILE = RUN_MCP_FILE;
 const NO_MEMORY_PLACEHOLDER = '*(no CLAUDE.md found in this project)*';
-/** §8.7: a run-log warning above 40 KB, independent of the (raisable) hard cap. */
 const CONTEXT_SOFT_WARN_BYTES = 40960;
 
-// ── tiny fs / string helpers ────────────────────────────────────────────────
-
 const enc = (s) => Buffer.byteLength(String(s ?? ''), 'utf8');
-/** Thousands separators without ICU (small-icu builds must format identically). */
 const fmtNum = (n) => String(Math.trunc(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
-/**
- * ABSENCE is the only normal failure in this module (§8.20): a missing file
- * contributes nothing, silently. ENOTDIR belongs here too — it is what a path
- * component that is a file (a member dir pointed at a regular file) reports, i.e.
- * "not there" by another name.
- *
- * Everything else — EACCES, EIO, EISDIR, ELOOP, EMFILE — is a REAL read failure, and
- * §5.5 source 3 ("on any shape mismatch, **read error**, or V4 failure") plus §8.16's
- * warn-by-name policy require a signal. Swallowing them would let one `chmod` quietly
- * delete a member's whole MCP or memory contribution with the run still reporting
- * success. The source then degrades EXACTLY as an absent one (contributes nothing,
- * the run proceeds), so §8.20's never-throw posture is untouched.
- */
 const isAbsent = (err) => err?.code === 'ENOENT' || err?.code === 'ENOTDIR';
 
-/**
- * A de-duplicating fs-error sink over a `warnings` array: at most one line per
- * (path, code) per assembly, so a source read twice cannot warn twice.
- * @param {string[]} warnings
- * @returns {(p:string, err:object)=>void}
- */
 function fsWarner(warnings) {
   const seen = new Set();
   return (p, err) => {
@@ -118,11 +50,6 @@ function fsWarner(warnings) {
   };
 }
 
-// Every reader below takes an OPTIONAL `onError(path, err)` sink. Omitting it keeps
-// the old silent-degrade behavior, which is correct for the two SPECULATIVE probes
-// (pathLikeArg's "is this arg a path?" test and auditAncestors' walk to `/`): there,
-// a stat failure is a question we could not answer about a path that may not be a
-// file at all, not the loss of a declared context source.
 async function isDir(p, onError) {
   try { return (await stat(p)).isDirectory(); }
   catch (err) { if (!isAbsent(err)) onError?.(p, err); return false; }
@@ -132,29 +59,31 @@ async function exists(p, onError) {
   catch (err) { if (!isAbsent(err)) onError?.(p, err); return false; }
 }
 async function readTextMaybe(p, onError) {
-  try { return await readFile(p, 'utf8'); }
+  try { return await readRegularText(p, { follow: true }); }
   catch (err) { if (!isAbsent(err)) onError?.(p, err); return null; }
 }
 async function readBytesMaybe(p, onError) {
-  try { return await readFile(p); }
+  try { return await readRegularBytes(p, { follow: true }); }
   catch (err) { if (!isAbsent(err)) onError?.(p, err); return null; }
 }
-/** readdir with the same contract. Absent => []; a real error warns and yields []. */
+async function standsIn(dir, p) {
+  try { return pathInside(await realpath(dir), await realpath(p)); } catch { return false; }
+}
+const topOf = async (dir) => (dir === null ? null : realpath(dir).catch(() => ''));
+const OUTSIDE = 'it is outside the project, and agents run as another user here';
 async function readdirMaybe(p, onError) {
   try { return await readdir(p, { withFileTypes: true }); }
   catch (err) { if (!isAbsent(err)) onError?.(p, err); return []; }
 }
 
-/** Truncate to `cap` BYTES without ever splitting a UTF-8 sequence. */
 function truncateBytes(text, cap) {
   const buf = Buffer.from(String(text ?? ''), 'utf8');
   if (buf.length <= cap) return String(text ?? '');
   let end = Math.max(0, cap);
-  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;   // back off continuation bytes
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;
   return buf.subarray(0, end).toString('utf8');
 }
 
-/** Deterministic slug for rename prefixes (`<memberSlug>-<name>`). */
 function slug(s) {
   const out = String(s ?? '')
     .normalize('NFKD')
@@ -166,7 +95,6 @@ function slug(s) {
   return out || 'member';
 }
 
-/** Key-sorted JSON, so "byte-identical definition" is order-independent. */
 function stableStringify(value) {
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
   if (value && typeof value === 'object') {
@@ -176,41 +104,25 @@ function stableStringify(value) {
 }
 
 const byProjectKey = (a, b) => (a.projectKey < b.projectKey ? -1 : a.projectKey > b.projectKey ? 1 : 0);
-/** A member's checkout as agents see it from the run root: its dir on disk, which can be a shortened
- *  projectKey (worktree.mjs boundCheckoutName, #411); the projectKey only before the checkout exists. */
 const repoRel = (m) => `repos/${m.worktreeDir ? basename(m.worktreeDir) : m.projectKey}`;
 
-/** `git -C dir <args>` stdout, or null. Sync + fail-safe (mirrors store.mjs). */
 function gitOut(dir, args, env = null) {
   if (!gitAvailable()) return null;
+  const guarded = guardedGitEnvSync(dir, env ? { env } : {});
   try {
-    // Security G2 (dev): the guarded env over the caller's (a try's tryGitEnv, workflow tests 3a) or process.env.
-    return execFileSync('git', ['-C', dir, ...args], { stdio: ['ignore', 'pipe', 'ignore'], env: guardedGitEnvSync(dir, env ? { env } : {}) })
+    return execFileSync('git', ['-C', dir, ...args], { ...SYNC_GIT_LIMIT, maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'], env: guarded })
       .toString().trim() || null;
-  } catch {
-    return null;
+  } catch (err) {
+    if (gitAnswered(err)) return null;
+    throw err;
   }
 }
 
-/** True when `child` is `parent` or below it (both resolved, no realpath games). */
-function isUnder(child, parent) {
-  const c = resolve(child);
-  const p = resolve(parent);
-  return c === p || c.startsWith(p.endsWith(sep) ? p : p + sep);
+function repoTop(dir) {
+  try { return gitOut(dir, ['rev-parse', '--show-toplevel']); } catch {}
+  try { return gitPlace(dir)?.top ?? null; } catch { return null; }
 }
 
-// ── §5.4 memory discovery ───────────────────────────────────────────────────
-
-/**
- * The ordered memory sources of ONE directory (§5.4): `CLAUDE.md`,
- * `.claude/CLAUDE.md`, `.claude/rules/*.md` (lexicographic), `CLAUDE.local.md`.
- * ENOENT-tolerant per source AND per directory (§8.20) — a missing dir yields [].
- * A REAL error (EACCES on the dir or on a candidate) is reported through `onError`
- * and that source is skipped; discovery never throws.
- * @param {string} dir
- * @param {(p:string, err:object)=>void} [onError]
- * @returns {Promise<Array<{path:string, rel:string}>>}
- */
 export async function discoverMemorySources(dir, onError) {
   if (!dir || !(await isDir(dir, onError))) return [];
   const out = [];
@@ -230,18 +142,6 @@ export async function discoverMemorySources(dir, onError) {
   return out;
 }
 
-/**
- * §8.21: the COMMITTED project sub-agents of one checkout — the `.md` files in
- * `<dir>/.claude/agents`, sorted. `dir` is a member's WORKTREE, which materializes
- * committed blobs only (E6), so this is exactly the set that WOULD be discoverable
- * if that checkout were the cwd — and worca-cc never injects `.claude/agents` (only
- * skills, which live at the run root in workspace mode), so there are no false
- * positives. ENOENT-tolerant like every other reader here: a project with no agents
- * yields []. Pure read; never throws. Exported for testing.
- * @param {string} dir
- * @param {(p:string, err:object)=>void} [onError]
- * @returns {Promise<string[]>}
- */
 export async function discoverProjectAgents(dir, onError) {
   if (!dir) return [];
   return (await readdirMaybe(join(dir, '.claude', 'agents'), onError))
@@ -250,30 +150,11 @@ export async function discoverProjectAgents(dir, onError) {
     .sort();
 }
 
-/**
- * §8.19: the COMMITTED project settings of one checkout — the top-level keys of
- * `<dir>/.claude/settings.json`. `dir` is a member's WORKTREE (committed blobs only,
- * E6), which is exactly the file the CLI WOULD have loaded back when a workspace
- * node's cwd was the config-source member's checkout; under §5.3 the cwd is the run
- * root, which has no project settings file, so nothing in it applies to any node.
- *
- * Returns `null` when there is no such file — absence is normal and silent (§8.20) —
- * and `{keys:null}` when the file EXISTS but does not parse: we cannot prove an
- * unreadable-shaped file carries nothing, so the caller still warns. Never throws.
- * Exported for testing.
- *
- * `permissions` carries the file's DENY rules (see pickPermissions), which the
- * caller lifts into the run's merged `--settings` payload for members that honor
- * their project settings; null when there are none to lift.
- * @param {string} dir
- * @param {(p:string, err:object)=>void} [onError]
- * @returns {Promise<{file:string, keys:string[]|null, permissions:{deny:string[]}|null}|null>}
- */
 export async function discoverProjectSettings(dir, onError) {
   if (!dir) return null;
   const file = join(dir, '.claude', 'settings.json');
   const body = await readTextMaybe(file, onError);
-  if (body === null) return null;                       // absent, or unreadable + already named
+  if (body === null) return null;
   try {
     const parsed = JSON.parse(body);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { file, keys: null, permissions: null };
@@ -283,47 +164,26 @@ export async function discoverProjectSettings(dir, onError) {
   }
 }
 
-/**
- * The string-filtered DENY rules of a settings `permissions` value, as `{deny}`;
- * null when there are none. allow/ask are NEVER lifted: project-scope `allow`
- * rules are ignored in headless `-p` mode until the workspace-trust dialog, but
- * the CLI `--settings` payload is user-scope and IS applied — lifting them would
- * let a committed repo file widen a read-only role beyond `--allowedTools`
- * (Global Constraint). Deny is pure restriction (deny rules only ever ADD
- * restrictions), so deny alone is safe to lift.
- */
 function pickPermissions(p) {
   if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
   const deny = Array.isArray(p.deny) ? p.deny.filter((r) => typeof r === 'string' && r.trim()) : [];
   return deny.length ? { deny } : null;
 }
 
-// ── §5.4 `@import` resolution ───────────────────────────────────────────────
-
-// `@path` only counts at the start of a line or after whitespace, so `foo@bar`
-// (an email, a scoped npm range) is never mistaken for an import. A FRESH regex per
-// scan is mandatory: resolution recurses (inline -> walk -> resolveSegment), and a
-// shared /g literal's mutable lastIndex would be reset by the nested call and spin
-// the outer loop forever.
 const importRe = () => /(^|\s)@([^\s`]+)/g;
 
-/**
- * Resolve `@path` imports RECURSIVELY and inline their content (§5.4). Relative to
- * the containing file, `~` expanded against `homeDir`, capped at MAX_IMPORT_DEPTH
- * levels (which is also what terminates an import cycle), skipping fenced code
- * blocks and inline code spans. Worca CC resolving imports itself is what sidesteps
- * E7's VERIFIED negative (an import resolving outside the working dir is silently
- * dead headless) with no import rewriting at all.
- *
- * Unresolvable imports are LEFT AS LITERAL TEXT and reported, never dropped.
- * @param {string} text
- * @param {string} containingFile  absolute path the relative specs resolve against
- * @param {number} [depth]         current nesting level (0 for a top-level file)
- * @param {{homeDir?:string}} [opts]
- * @returns {Promise<{text:string, unresolved:string[]}>}
- */
-export async function resolveImports(text, containingFile, depth = 0, { homeDir = '' } = {}) {
+async function readInside(target, top, onError) {
+  try { return { body: await readRegularBytes(target, { follow: true, root: top }) }; }
+  catch (err) {
+    if (err?.code === 'EOUTSIDE') return { body: null, outside: true };
+    if (!isAbsent(err)) onError?.(target, err);
+    return { body: null };
+  }
+}
+
+export async function resolveImports(text, containingFile, depth = 0, { homeDir = '', within = null } = {}) {
   const unresolved = [];
+  const top = await topOf(within);
 
   const inline = async (spec, file, d) => {
     if (d >= MAX_IMPORT_DEPTH) {
@@ -333,16 +193,17 @@ export async function resolveImports(text, containingFile, depth = 0, { homeDir 
     const target = spec.startsWith('~')
       ? join(homeDir || '', spec.slice(1).replace(/^[/\\]/, ''))
       : isAbsolute(spec) ? spec : resolve(dirname(file), spec);
-    // An import that is merely absent and one that exists-but-is-unreadable are
-    // both left literal, but they are DIFFERENT operator problems, so the reported
-    // reason says which (the sink appends the errno for the second case).
     let reason = '';
-    const body = await readTextMaybe(target, (_p, err) => { reason = ` (${err?.code || err?.message})`; });
+    const { body, outside } = await readInside(target, top, (_p, err) => { reason = ` (${err?.code || err?.message})`; });
+    if (outside) {
+      unresolved.push(`@${spec} not inlined: ${OUTSIDE}`);
+      return `@${spec}`;
+    }
     if (body === null) {
       unresolved.push(`@${spec} could not be resolved (looked at ${target})${reason}`);
       return `@${spec}`;
     }
-    return walk(body, target, d + 1);
+    return walk(body.toString('utf8'), target, d + 1);
   };
 
   const resolveSegment = async (seg, file, d) => {
@@ -360,7 +221,6 @@ export async function resolveImports(text, containingFile, depth = 0, { homeDir 
   };
 
   const resolveLine = async (line, file, d) => {
-    // Odd indices are inline code spans — never imports.
     const parts = String(line).split(/(`[^`]*`)/);
     for (let i = 0; i < parts.length; i += 2) parts[i] = await resolveSegment(parts[i], file, d);
     return parts.join('');
@@ -380,13 +240,10 @@ export async function resolveImports(text, containingFile, depth = 0, { homeDir 
   return { text: await walk(text, containingFile, depth), unresolved };
 }
 
-// ── §5.6 skills assembly ────────────────────────────────────────────────────
-
-/** Rewrite a SKILL.md frontmatter `name:` so it matches the mounted directory (V2). */
 function rewriteSkillName(text, name) {
   const s = String(text ?? '');
   const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(s);
-  if (!m) return null;                                   // no frontmatter: leave the file alone
+  if (!m) return null;
   const body = m[1];
   const next = /^name:[ \t]*.*$/m.test(body)
     ? body.replace(/^name:[ \t]*.*$/m, `name: ${name}`)
@@ -394,30 +251,33 @@ function rewriteSkillName(text, name) {
   return s.slice(0, m.index) + `---\n${next}\n---` + s.slice(m.index + m[0].length);
 }
 
-/** The skills folder an engine reads from its cwd: Claude Code's `.claude/skills`, codex's `.agents/skills`. */
 export const skillsRelFor = (engine) => (engine && engine !== 'claude' ? join('.agents', 'skills') : join('.claude', 'skills'));
 
-/** Top-level entry names tracked under the skills folder `rel` in a checkout (§5.6 guard). */
-function trackedSkillNames(worktreeDir, rel = join('.claude', 'skills'), env = null) {
-  if (!worktreeDir) return new Set();
-  const out = gitOut(worktreeDir, ['ls-files', '--', rel], env);
-  if (!out) return new Set();
-  const prefix = `${rel}/`;
-  return new Set(
-    out.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith(prefix))
-      .map((l) => l.slice(prefix.length).split('/')[0]).filter(Boolean),
-  );
+const trackedAt = (worktreeDir, at, env) => (gitOut(worktreeDir, ['ls-files', '-z', '--', `:(literal)${at}`], env) ?? '').split('\0').filter(Boolean);
+
+export function tracksPath(worktreeDir, at, env = null) {
+  try { return trackedAt(worktreeDir, at, env).length > 0; } catch { return true; }
 }
 
-/** P1 (S31): the top-level entry names under the skills folder `rel` that a FOLDER ships, from its copy-time manifest
- *  paths (`/`-separated) — a copy has no index to ask (trackedSkillNames' answer for a non-git member). Exported for testing. */
+function ownSkillNames(m, rel, env = null) {
+  const at = gitPathOf(m.worktreeDir, `${rel}/_`);
+  if (!at) return new Set();
+  const folder = dirname(at);
+  if (!m.workMode || m.workMode === 'git') return shippedSkillNames(trackedAt(m.worktreeDir, folder, env), folder);
+  const files = m.shippedFiles ?? [];
+  const names = shippedSkillNames(files, folder);
+  const own = rel.split('/').map((_, i, all) => all.slice(0, i + 1).join('/'));
+  if (at !== `${rel}/_` && !own.some((p) => files.includes(p))) for (const n of readdirSync(join(m.worktreeDir, folder))) names.add(n);
+  return names;
+}
+
 export function shippedSkillNames(files = [], rel) {
-  const prefix = `${String(rel).split(sep).join('/').split('\\').join('/')}/`;
+  const at = toPosixRel(rel);
+  const prefix = at === '.' ? '' : `${at}/`;
   return new Set((files || []).filter((p) => typeof p === 'string' && p.startsWith(prefix))
     .map((p) => p.slice(prefix.length).split('/')[0]).filter(Boolean));
 }
 
-/** Candidate skill entries of one `<dir>/.claude/skills`, sorted, ENOENT-tolerant. */
 async function skillCandidates(dir, onError) {
   return (await readdirMaybe(join(dir, '.claude', 'skills'), onError))
     .filter((e) => !e.name.startsWith('.'))
@@ -426,7 +286,6 @@ async function skillCandidates(dir, onError) {
     .map((name) => ({ name, source: join(dir, '.claude', 'skills', name) }));
 }
 
-/** The name a skill gets in a mount where `taken` names are in use: its own, else `<prefix><name>`, then `-2`, `-3`… */
 function freeSkillName(taken, name, prefix) {
   if (!taken.has(name)) return name;
   const base = `${prefix}${name}`;
@@ -435,14 +294,6 @@ function freeSkillName(taken, name, prefix) {
   return effective;
 }
 
-/**
- * The names another engine's set skills would get in its `.agents/skills` (assembleSkills' rule), for a preview
- * before the run exists: after the skills of `dirs` (each a member or the root layer, its `.claude/skills`) and the
- * user's own, each set skill in order. Names the checkout tracks and the skills a workflow requires are known only
- * at run start, so a run can still rename one more.
- * @param {{dirs?: string[], homeDir?: string|null, setSkills?: Array<{key:string, name:string, prefix:string}>}} a
- * @returns {Promise<Record<string,string>>} each set skill's key → its name
- */
 export async function previewSetSkillNames({ dirs = [], homeDir = null, setSkills = [] } = {}) {
   const taken = new Set();
   for (const d of [...dirs, homeDir].filter(Boolean)) for (const c of await skillCandidates(d)) taken.add(c.name);
@@ -451,7 +302,6 @@ export async function previewSetSkillNames({ dirs = [], homeDir = null, setSkill
   return out;
 }
 
-/** P3-D19: each existing folder of `rel` under `base` is a real folder — never a link an agent swapped in (a missing one is fine). */
 export async function realDirsBelow(base, rel) {
   let cur = base;
   for (const part of String(rel).split(/[\\/]/).filter(Boolean)) {
@@ -463,81 +313,48 @@ export async function realDirsBelow(base, rel) {
   return true;
 }
 
-/**
- * Mount every skill entry into ONE target `.claude/skills` dir (§5.6).
- *
- * Entry order IS the collision-precedence order: (1) each member's real dir,
- * members sorted by projectKey; (2) `<projectsRoot>/.claude/skills` (skipped in the
- * home special case — E4 puts `~/.claude/skills` on the scan path regardless of
- * cwd); (3) `requiresSkills` resolutions whose source is `bundle` / `plugin:*`;
- * (4) `setSkills`, another engine's set skills (skills registry: Claude loads them
- * through --plugin-dir instead), each `{ key, name, source, prefix, origin }`.
- * First occupant keeps the bare name; later occupants are renamed by SOURCE CLASS
- * (`<memberSlug>-`, `root-`, `worca-cc-`, `<set slug>-`) with a deterministic numeric tiebreak, and
- * their SKILL.md frontmatter `name:` is rewritten to match (gated on V2, PASSED).
- * Dropping is forbidden — R2 requires the skills of ALL members.
- *
- * Delivery is a COPY by default (isolation: an agent edit lands in the disposable
- * tree, not the user's live checkout); `skillMount:'symlink'` is the opt-in
- * write-through variant (E12). A RENAMED entry always falls back to a copy even
- * under symlink mode, because the frontmatter rewrite would otherwise mutate the
- * user's real source file.
- *
- * @returns {Promise<{names:string[], records:Array<object>, renames:Record<string,string>,
- *                    roster:Array<object>, warnings:string[], setNames:Record<string,string>}>}
- *          `setNames`: each mounted set skill's `key` → the name it got
- */
-export async function assembleSkills({
+export async function assembleSkills(o) {
+  const held = { folder: null };
+  try { return await mountSkills(o, held); } finally { await held.folder?.close(); }
+}
+
+async function mountSkills({
   target, members = [], projectsRoot, resolutions, homeDir,
   mount = 'copy', trackedNames = new Set(), skipRoot = false, rel = join('.claude', 'skills'), linkUserSkills = false,
-  setSkills = [],
-}) {
+  setSkills = [], base = null, links = null, previous = [], agentIsolated = false,
+}, held) {
   const warnings = [];
-  const onError = fsWarner(warnings);        // ENOENT stays silent; a real error is named
+  const onError = fsWarner(warnings);
   const names = [];
   const records = [];
   const renames = {};
   const roster = [];
 
-  /** @type {Array<{name:string, source:string, cls:'member'|'root'|'worca-cc', prefix:string, origin:string}>} */
   const candidates = [];
   for (const m of [...members].sort(byProjectKey)) {
-    // P3: a run without a project has no project skills — its projectDir is the run's own work/, where this very mount
-    // lands: reading it back on a resume made every mounted (and every agent-written) skill its own source, removed it.
     if (m.workMode === 'none') continue;
     for (const c of await skillCandidates(m.projectDir, onError)) {
       candidates.push({
         ...c, cls: 'member', prefix: `${slug(m.projectName || m.projectKey)}-`,
         origin: `${m.projectName || m.projectKey} (${repoRel(m)})`,
-        // P1: a non-git member's source is the user's REAL folder — never linked, or an agent edit would land there before Apply.
         noLink: !!m.workMode && m.workMode !== 'git',
+        within: m.projectDir,
       });
     }
   }
-  // Entry class 2 is skipped in the home special case: E4 puts `~/.claude/skills` on
-  // the scan path regardless of cwd, so copying it would only duplicate names.
   const rootIsHome = skipRoot ||
     (!!projectsRoot && !!homeDir && resolve(projectsRoot) === resolve(homeDir));
   if (!rootIsHome && projectsRoot) {
     for (const c of await skillCandidates(projectsRoot, onError)) {
-      candidates.push({ ...c, cls: 'root', prefix: 'root-', origin: `root layer \`${projectsRoot}\`` });
+      candidates.push({ ...c, cls: 'root', prefix: 'root-', origin: `root layer \`${projectsRoot}\``, within: projectsRoot });
     }
   }
-  // An engine that reads another folder (codex: `.agents/skills`) does not see the user's `~/.claude/skills`
-  // on its own, so those join the mount after the root layer (renamed `user-` on a clash).
   if (rel !== join('.claude', 'skills') && homeDir) {
     for (const c of await skillCandidates(homeDir, onError)) {
       candidates.push({ ...c, cls: 'user', prefix: 'user-', origin: `your skills (\`~/.claude/skills\`)` });
     }
   }
   for (const [name, r] of resolutionEntries(resolutions)) {
-    // S2 (the manifest-rehydration half). On a resume these entries come off DISK
-    // (`run.json.skillResolutions`) and `name` becomes a path segment in
-    // `join(target, effective)` below — a corrupt or hand-edited manifest must not
-    // turn the mount into a write-anywhere primitive. §8.20 posture: SKIP the entry
-    // and NAME it; a throw here would make a paused run unresumable. The loud half
-    // lives at the other choke point (validateSkills, skills.mjs), where the name
-    // is still the author's to fix.
     if (!isValidSkillName(name)) {
       warnings.push(
         `skill resolution ${JSON.stringify(name)} was skipped: invalid skill name. A skill name ` +
@@ -547,16 +364,20 @@ export async function assembleSkills({
       continue;
     }
     const src = String(r?.source || '');
-    if (src !== 'bundle' && !src.startsWith('plugin:')) continue;   // already on the scan path
+    if (src !== 'bundle' && !src.startsWith('plugin:')) continue;
     if (!r?.path) continue;
     candidates.push({ name, source: r.path, cls: 'worca-cc', prefix: 'worca-cc-', origin: `worca-cc ${src}` });
   }
   for (const c of setSkills) candidates.push({ ...c, cls: 'set' });
   const setNames = {};
 
-  // Tracked names occupy the namespace: a rename may never land on one either.
   const taken = new Set(trackedNames);
 
+  const openMount = async () => {
+    await mkdir(base || target, { recursive: true });
+    if (base) return mountFolder(base, join(rel, '_'), { links, create: true });
+    return openFolder(target, []);
+  };
   for (const cand of candidates) {
     if (trackedNames.has(cand.name)) {
       warnings.push(
@@ -567,33 +388,41 @@ export async function assembleSkills({
     }
     const effective = freeSkillName(taken, cand.name, cand.prefix);
     const renamed = effective !== cand.name;
-    const dest = join(target, effective);
-    // Symlink mode cannot carry a rename: the frontmatter rewrite would land in the
-    // user's real source file. Renamed entries therefore stay copies.
-    // `linkUserSkills`: the user's own skills (codex only) are linked whatever the mount setting (see assembleRunContext).
     const asLink = (mount === 'symlink' || (linkUserSkills && cand.cls === 'user')) && !renamed && !cand.noLink;
     try {
-      const st = await stat(cand.source);                 // follows symlinks: a dangling one throws
-      if (!st.isDirectory()) continue;                    // not a skill entry; silently ignored
-      await mkdir(target, { recursive: true });
-      await rm(dest, { recursive: true, force: true });    // idempotent re-assembly (§5.2)
-      if (asLink) await symlink(cand.source, dest);
-      else await cp(cand.source, dest, { recursive: true, force: true, dereference: true });
+      const st = await stat(cand.source);
+      if (!st.isDirectory()) continue;
+      const within = agentIsolated && cand.within ? cand.within : null;
+      if (within && !(await standsIn(within, cand.source))) throw new Error(OUTSIDE);
+      let why = null;
+      try { held.folder ??= await openMount(); } catch (err) { if (err?.code !== 'ENOTDIR') why = err; }
+      const { folder } = held;
+      if (!folder) {
+        warnings.push(why ? `no skill mount: \`${rel}\` in the checkout could not be opened (${why.code || why.message}).`
+          : `no skill mount: \`${rel}\` in the checkout is not a real folder, or a link on the way leads to a place worca does not write in (it uses such a link only when the project's own folder has it too and it leads out of that folder).`);
+        break;
+      }
+      const there = await lstat(folder.at(effective)).catch(() => null);
+      const from = there && basename(cand.source) === effective ? await stat(dirname(cand.source)).catch(() => null) : null;
+      if ((there?.isDirectory() && there.dev === st.dev && there.ino === st.ino) || (from && `${from.dev}:${from.ino}` === folder.id)) {
+        if (previous.some((r) => r?.path === `${toPosixRel(rel)}/${cand.name}`)) continue;
+        taken.add(effective);
+        names.push(effective);
+        roster.push({ name: effective, origin: cand.origin, renamedFrom: null });
+        continue;
+      }
+      await removeTreeEntry(folder, effective);
+      if (asLink) await symlink(cand.source, folder.at(effective));
+      else await copySkill(cand.source, folder, effective, { within, name: renamed ? effective : null });
     } catch (err) {
       warnings.push(`skill \`${cand.name}\` could not be mounted from \`${cand.source}\`: ${err?.message || err}`);
       continue;
     }
-    if (renamed) {
-      const file = join(dest, 'SKILL.md');
-      const body = await readTextMaybe(file, onError);
-      const next = body === null ? null : rewriteSkillName(body, effective);
-      if (next !== null) await writeFile(file, next, 'utf8');
-      renames[effective] = cand.name;
-    }
+    if (renamed) renames[effective] = cand.name;
     taken.add(effective);
     names.push(effective);
     records.push({
-      path: join(rel, effective),
+      path: `${toPosixRel(rel)}/${effective}`,
       source: cand.source,
       kind: 'skill',
       ...(asLink ? { mount: 'symlink' } : {}),
@@ -612,7 +441,44 @@ export async function assembleSkills({
   return { names, records, renames, roster, warnings, setNames };
 }
 
-/** Accept the resolutions map as a Map (fresh run) or a plain object (from run.json). */
+const SKILL_MAX_DEPTH = 64;
+const SKILL_MAX_ENTRIES = 20_000;
+
+async function copyInside(from, dest, top, { depth = 0, budget = { left: SKILL_MAX_ENTRIES } } = {}) {
+  try {
+    for (const name of await readdir(from.at)) {
+      if (--budget.left < 0 || depth > SKILL_MAX_DEPTH) throw new Error('it holds too many files, or a folder that links to itself');
+      const at = join(from.at, name);
+      const st = await stat(at).catch(() => null);
+      if (st?.isFile()) await copyRegularFile(at, dest.at(name), { keepMode: true, follow: true, root: top }).catch(leaveOut);
+      if (!st?.isDirectory()) continue;
+      const sub = await openFolderIn(top, at).catch(leaveOut);
+      if (!sub) continue;
+      const into = await dest.child(name, { create: true }).catch(async (err) => { await sub.close(); throw err; });
+      if (!into) { await sub.close(); throw new Error(`${name} in the mount is not a real folder`); }
+      try { await copyInside(sub, into, top, { depth: depth + 1, budget }); } finally { await into.close(); }
+    }
+  } finally { await from.close(); }
+}
+const leaveOut = (err) => { if (!['EOUTSIDE', 'EINVAL', 'ENOENT', 'EACCES', 'ENOTDIR', 'ELOOP'].includes(err?.code)) throw err; return null; };
+
+async function copySkill(source, folder, to, { within, name }) {
+  const dest = await folder.child(to, { create: true });
+  if (!dest) throw new Error('its place in the mount is not a real folder');
+  try {
+    const top = within ? await topOf(within) : null;
+    if (top !== null) await copyInside(await openFolderIn(top, source), dest, top);
+    else await cp(source, dest.at(), { recursive: true, force: true, dereference: true });
+    if (!name) return;
+    const body = await readRegularText(dest.at('SKILL.md')).catch(() => null);
+    const next = body === null ? null : rewriteSkillName(body, name);
+    if (next !== null) await writeFileAtomic(dest.at('SKILL.md'), next);
+  } catch (err) {
+    await removeTreeEntry(folder, to).catch(() => {});
+    throw err;
+  } finally { await dest.close(); }
+}
+
 function resolutionEntries(resolutions) {
   if (resolutions instanceof Map) return [...resolutions.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
   if (resolutions && typeof resolutions === 'object') {
@@ -621,28 +487,17 @@ function resolutionEntries(resolutions) {
   return [];
 }
 
-// ── §5.5 MCP merge ──────────────────────────────────────────────────────────
-
-/** Collapse `__` runs so `mcp__<server>__<tool>` can never mis-split (§5.5, §7.1). */
 export function normalizeServerName(raw) {
   const n = String(raw ?? '').replace(/__+/g, '_').replace(/^_+|_+$/g, '');
   return n || 'mcp-server';
 }
 
-/**
- * Read one `.mcp.json`-shaped file. Absence is SILENT (`{servers:null}` with neither
- * error set — a member with no config is normal). A real read failure surfaces as
- * `readError` and an unparseable body as `parseError`, so the caller can warn by name
- * for both instead of treating "unreadable" as "absent" (§5.5, §8.16).
- * @returns {Promise<{servers:object|null, parseError:string|null, readError:string|null}>}
- */
-export async function readMcpFile(file) {
+export async function readMcpFile(file, { within = null } = {}) {
   let readError = null;
-  const text = await readTextMaybe(file, (_p, err) => { readError = err?.code || err?.message || 'read failed'; });
-  if (text === null) return { servers: null, parseError: null, readError };
+  const { body, outside } = await readInside(file, await topOf(within), (_p, err) => { readError = err?.code || err?.message || 'read failed'; });
+  if (body === null) return { servers: null, parseError: null, readError: outside ? OUTSIDE : readError };
+  const text = body.toString('utf8');
   let data;
-  // Parsed the way the CLI parses `.mcp.json` (a leading BOM stripped): otherwise a committed file
-  // the CLI loads natively could read as unparseable here and slip past the §5.5.6 hold.
   try { data = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text); }
   catch (err) { return { servers: null, parseError: err?.message || 'invalid JSON', readError: null }; }
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
@@ -655,23 +510,14 @@ export async function readMcpFile(file) {
   return { servers, parseError: null, readError: null };
 }
 
-/** Is `s` a path (to absolutize against `dir`) rather than a flag/subcommand/URL? */
 async function pathLikeArg(s, dir) {
   if (typeof s !== 'string' || !s || s.startsWith('-')) return false;
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) return false;      // url
-  if (isAbsolute(s)) return false;                                 // already absolute
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) return false;
+  if (isAbsolute(s)) return false;
   if (s.startsWith('./') || s.startsWith('../') || s.includes('/')) return true;
-  // SPECULATIVE probe, so no error sink: `server.js` next to the config IS a path,
-  // `serve` is a subcommand. A stat failure only means "assume not a path" — warning
-  // about a string that may not be a filename at all would be pure noise.
   return exists(join(dir, s));
 }
 
-/**
- * Apply §5.5's transforms to ONE server definition, against its source dir.
- * Returns `{ def, warnings }`. `env` / `type` / `url` / `headers` pass through —
- * the CLI expands `${VAR}` / `${VAR:-default}` itself (E5).
- */
 async function transformServer(name, raw, dir, platform) {
   const warnings = [];
   const sub = (v) => (typeof v === 'string' ? v.split('${CLAUDE_PROJECT_DIR}').join(dir) : v);
@@ -684,7 +530,6 @@ async function transformServer(name, raw, dir, platform) {
         : sub(v);
   }
 
-  // Detect the "needs a project cwd" shape BEFORE absolutization erases it.
   const rawCommand = typeof raw.command === 'string' ? sub(raw.command) : null;
   const relCommand = !!rawCommand && !isAbsolute(rawCommand) && await pathLikeArg(rawCommand, dir);
   const declaredCwd = typeof def.cwd === 'string' && def.cwd ? resolve(dir, def.cwd) : null;
@@ -700,16 +545,11 @@ async function transformServer(name, raw, dir, platform) {
 
   if (needsCwd && typeof def.command === 'string') {
     if (platform === 'win32') {
-      // /bin/sh does not exist on Windows, so the wrap is unavailable. Include the
-      // server un-wrapped and name the remedy (§5.5 platform scope, §8.16).
       warnings.push(
         `server \`${name}\` declares a project cwd; the POSIX cd-wrap is unavailable on Windows, ` +
         'so it may fail to spawn. Make its command path-independent or run worca under WSL.',
       );
     } else {
-      // ARGV-SAFE: $1 is the dir, "$@" the original command + args. Every element
-      // stays a distinct argv slot, so no path content (spaces, quotes) is ever
-      // re-parsed by a shell.
       const original = [def.command, ...(Array.isArray(def.args) ? def.args : [])];
       def.command = '/bin/sh';
       def.args = ['-c', 'cd "$1" && shift && exec "$@"', 'worca-cc-cd-wrap', declaredCwd || dir, ...original];
@@ -718,48 +558,21 @@ async function transformServer(name, raw, dir, platform) {
   return { def, warnings };
 }
 
-/**
- * Merge every reachable MCP server into ONE config object (§5.5).
- *
- * Pinned global read order — which also fixes who is "first occupant" on a name
- * collision: for each member in sorted-projectKey order, that member's PROJECT
- * scope then its LOCAL scope; after all members, the ROOT layer once, LAST (so a
- * root server never silently claims a name a member also uses).
- *
- * @returns {Promise<{servers:Record<string,object>, renames:{mcpServers:Record<string,string>},
- *                    roster:Array<object>, nativeOnly:string[], warnings:string[],
- *                    userScopeNames:string[], committedNames:string[], committedRefs:string[]}>}
- *   `nativeOnly` are names whose generated definition was SKIPPED because the
- *   committed `.mcp.json` at cwd carries a byte-identical one; they are still
- *   effective in the session, so the caller must still grant them.
- *   `userScopeNames` (the top-level `mcpServers` of `<homeDir>/.claude.json`; none under agent
- *   isolation, where the CLI reads the agent user's own file) and `committedNames` (the committed
- *   `.mcp.json` at a single-mode cwd) also load natively, so registry copies must not take them.
- *   `committedRefs` are the committed names whose definition references `${MCPSECRET_…}`: no drop
- *   reaches a server the CLI loads natively, so the caller withholds the registry layer (§5.5.6).
- *   The committed scan covers `nativeMembers` (default `members`): every member whose worktree is a
- *   spawn cwd, one whose real dir is missing (§8.20, left out of `members`) included.
- *   `committed` lists those committed servers as `{name, rawName, def, dir, projectDir}` (`def` untransformed,
- *   `dir` the worktree), for an engine that does not load them on its own (attachCommittedMcp).
- */
 export async function mergeMcpConfigs({
   members = [], projectsRoot, homeDir, isWorkspace = false, platform = process.platform, agentIsolated = false,
   nativeMembers = null,
 }) {
   const warnings = [];
-  const onError = fsWarner(warnings);        // ENOENT stays silent; a real error is named
+  const onError = fsWarner(warnings);
   const servers = {};
   const renames = {};
   const roster = [];
   const nativeOnly = [];
-  /** base name -> [{ effective, hash }] so a redundant later copy is de-duped, not renamed. */
   const byBase = new Map();
   const taken = new Set();
 
   const sorted = [...members].sort(byProjectKey);
 
-  // ── the pinned source list ────────────────────────────────────────────────
-  /** @type {Array<{cls:'member'|'root', member?:object, dir:string, scope:'project'|'local'}>} */
   const sources = [];
   for (const m of sorted) {
     sources.push({ cls: 'member', member: m, dir: m.projectDir, scope: 'project' });
@@ -767,21 +580,13 @@ export async function mergeMcpConfigs({
   }
   if (projectsRoot) sources.push({ cls: 'root', dir: projectsRoot, scope: 'project' });
 
-  // ── single-mode cross-scope map: what the WORKTREE's committed .mcp.json says ──
-  // In single mode cwd is the worktree, so a committed `.mcp.json` materializes
-  // there and is discovered natively (E6 makes that copy stale by design). V3(d)
-  // recorded that the `--mcp-config` definition WINS (the native server's process
-  // is never even spawned), so the generated entry is always the effective one.
   const committedByMember = new Map();
-  /** Every committed server as the CLI loads it natively, for an engine that reads no `.mcp.json` (attachCommittedMcp). */
   const committed = [];
   if (!isWorkspace) {
-    for (const m of nativeMembers ?? sorted) {   // a worktree whose real dir is gone is still a cwd (§8.20)
+    for (const m of nativeMembers ?? sorted) {
       if (!m.worktreeDir) continue;
       const committedFile = join(m.worktreeDir, '.mcp.json');
-      const { servers: cs, parseError, readError } = await readMcpFile(committedFile);
-      // Without the committed side we cannot run the V3(d) comparison at all, so an
-      // unreadable/unparseable one is named rather than silently treated as absent.
+      const { servers: cs, parseError, readError } = await readMcpFile(committedFile, { within: agentIsolated ? m.worktreeDir : null });
       if (readError) onError(committedFile, { code: readError });
       else if (parseError) warnings.push(`\`${committedFile}\` could not be parsed (${parseError}); the cross-scope duplicate check (V3(d)) was skipped for this member.`);
       if (!cs) continue;
@@ -794,10 +599,6 @@ export async function mergeMcpConfigs({
     }
   }
 
-  // ~/.claude.json, read and parsed ONCE (local scope below; user-scope names). ABSENT means the CLI
-  // was never run here — normal, silent. EXISTS-BUT-UNREADABLE is §5.5's explicit "read error"
-  // clause: it must warn by member (below), because otherwise one `chmod` silently removes every
-  // user's local-scope servers (the DEFAULT scope of `claude mcp add`) with the run still green.
   let localStore = null;
   let localStoreError = null;
   const localText = await readTextMaybe(
@@ -818,11 +619,10 @@ export async function mergeMcpConfigs({
     .flatMap((m) => [...m].filter(([, def]) => /\$\{MCPSECRET_/i.test(def)).map(([name]) => name)))].sort();
 
   for (const src of sources) {
-    /** @type {Record<string, object>|null} */
     let raw = null;
     if (src.scope === 'project') {
       const file = join(src.dir, '.mcp.json');
-      const { servers: s, parseError, readError } = await readMcpFile(file);
+      const { servers: s, parseError, readError } = await readMcpFile(file, { within: agentIsolated ? src.dir : null });
       if (readError) { onError(file, { code: readError }); continue; }
       if (parseError) {
         warnings.push(`\`${file}\` could not be parsed (${parseError}); its MCP servers are not delivered.`);
@@ -830,13 +630,6 @@ export async function mergeMcpConfigs({
       }
       raw = s;
     } else {
-      // §5.5 source 3 (V4): local scope is the DEFAULT scope of `claude mcp add`, so
-      // it is the most common per-project configuration and is never skipped
-      // silently. V4 CORRECTION: `projects[<key>]` is keyed by the GIT ROOT
-      // containing the path, not the path itself — the CLI's "[project: …]" line
-      // reports cwd but the write lands under `git rev-parse --show-toplevel`. A
-      // member pointed at a repo SUBDIRECTORY would otherwise harvest nothing,
-      // silently, which is exactly what §5.5 forbids.
       const m = src.member;
       if (localStore === null) {
         if (localStoreError) warnings.push(localScopeWarning(m, homeDir, localStoreError));
@@ -847,10 +640,10 @@ export async function mergeMcpConfigs({
         warnings.push(localScopeWarning(m, homeDir, 'no `projects` object'));
         continue;
       }
-      const key = m.workMode && m.workMode !== 'git' ? resolve(m.projectDir) : (gitOut(m.projectDir, ['rev-parse', '--show-toplevel']) || resolve(m.projectDir));
-      const entry = projects[key] ?? projects[resolve(m.projectDir)];
-      if (!entry || typeof entry !== 'object') continue;              // no local config: normal
-      if (entry.mcpServers === undefined) continue;                   // normal
+      const key = m.workMode && m.workMode !== 'git' ? resolve(m.projectDir) : (repoTop(m.projectDir) || resolve(m.projectDir));
+      const entry = claudeJsonProject(localStore, key) ?? claudeJsonProject(localStore, m.projectDir);
+      if (!entry) continue;
+      if (entry.mcpServers === undefined) continue;
       if (!entry.mcpServers || typeof entry.mcpServers !== 'object' || Array.isArray(entry.mcpServers)) {
         warnings.push(localScopeWarning(m, homeDir, 'unexpected shape'));
         continue;
@@ -873,7 +666,6 @@ export async function mergeMcpConfigs({
       for (const w of tw) warnings.push(w);
       const hash = stableStringify(def);
 
-      // Cross-scope duplicate (single mode, member sources only) — V3(d).
       const committed = src.cls === 'member' ? committedByMember.get(src.member.projectKey) : null;
       if (committed && committed.has(base)) {
         if (committed.get(base) === stableStringify(raw[rawName])) {
@@ -885,7 +677,7 @@ export async function mergeMcpConfigs({
               renamedFrom: null,
             });
           }
-          continue;                                       // nothing to disambiguate
+          continue;
         }
         warnings.push(
           `server \`${base}\` is defined both in the committed \`.mcp.json\` and in your working ` +
@@ -894,7 +686,6 @@ export async function mergeMcpConfigs({
         );
       }
 
-      // Byte-identical definition already delivered under this base name? de-dup.
       const seen = byBase.get(base) || [];
       if (seen.some((e) => e.hash === hash)) continue;
 
@@ -904,7 +695,7 @@ export async function mergeMcpConfigs({
         effective = renameBase;
         for (let n = 2; taken.has(effective); n++) effective = `${renameBase}-${n}`;
       }
-      if (effective !== rawName) renames[effective] = rawName;        // incl. `__`-normalization
+      if (effective !== rawName) renames[effective] = rawName;
       servers[effective] = def;
       taken.add(effective);
       byBase.set(base, [...seen, { effective, hash }]);
@@ -915,13 +706,11 @@ export async function mergeMcpConfigs({
   return { servers, renames: { mcpServers: renames }, roster, nativeOnly, warnings, userScopeNames, committedNames, committedRefs, committed };
 }
 
-/** One line of catalog text for CLAUDE.md: breaks flattened, clipped to the §4.1 description cap. */
 function oneLine(s, max = 200) {
   const t = String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').replace(/\s+/g, ' ').trim();
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
-/** The registry layer's run warnings (§6.1): problem skips, renames, the cap line, D18 and a newer store. */
 function registryWarnings(layer, catalog, userScopeNames) {
   const out = [];
   if (layer.newer) out.push('MCP registry files need a newer Worca; no registry MCP servers were added to this run');
@@ -947,9 +736,6 @@ function localScopeWarning(member, homeDir, why) {
   );
 }
 
-// ── the committed .mcp.json on Codex ────────────────────────────────────────
-
-/** A settings file's top-level object, or null: absent (silent), unreadable (named through `onError`), not an object. */
 async function readSettingsObject(file, onError) {
   const body = await readTextMaybe(file, onError);
   if (body === null) return null;
@@ -959,46 +745,27 @@ async function readSettingsObject(file, onError) {
   } catch { return null; }
 }
 
-/** Whether `file` is tracked in the git checkout it sits in (a repository ships it). Untracked: git says so (exit 1),
- *  the folder is no repository (128), or git is missing (the decided flip); any other error counts as tracked. */
 function trackedInGit(file) {
   if (!gitAvailable()) return false;
   try {
-    execFileSync('git', ['ls-files', '--error-unmatch', '--', basename(file)], { cwd: dirname(file), stdio: 'ignore', env: guardedGitEnvSync(dirname(file)) });
+    execFileSync('git', ['ls-files', '--error-unmatch', '--', basename(file)], { ...SYNC_GIT_LIMIT, cwd: dirname(file), stdio: 'ignore', env: guardedGitEnvSync(dirname(file)) });
     return true;
   } catch (err) {
     return !(err?.status === 1 || err?.status === 128);
   }
 }
 
-/** P1 (S31): whether `file` sits inside some git work tree, by a stat-only walk from its folder up (the `gitAbove`
- *  shape of engines/cursor.mjs — run-context must not import an engine). Never spawns git. */
 function insideGitTree(file) {
   for (let d = resolve(dirname(file)); ; d = dirname(d)) { if (existsSync(join(d, '.git'))) return true; if (dirname(d) === d) return false; }
 }
 
-/** The entry Claude Code keeps for `projectDir` in its `~/.claude.json` (`projects`, keyed by absolute path), or null. */
 function claudeJsonProject(doc, projectDir) {
   const projects = doc?.projects;
   if (!projects || typeof projects !== 'object') return null;
-  let entry = projects[resolve(projectDir)];
-  if (!entry) { try { entry = projects[realpathSync(projectDir)]; } catch { /* gone: no entry */ } }
+  const entry = spellingsOf(projectDir).map((p) => projects[p]).find(Boolean);
   return entry && typeof entry === 'object' && !Array.isArray(entry) ? entry : null;
 }
 
-/**
- * Whether Claude Code runs a `.mcp.json` server of `projectDir` without asking, by its approval keys
- * (`enabledMcpjsonServers`, `enableAllProjectMcpServers`, `disabledMcpjsonServers`) in the settings it reads.
- * Claude Code does not let a repository approve its own servers in a folder the user has not trusted, and worca cannot
- * know that trust, so an approval counts only where a repository cannot put one: the user's
- * `<homeDir>/.claude/settings.json`, Claude Code's own answers for the project in `<homeDir>/.claude.json`
- * (`projects[<projectDir>]`, where its approval prompt keeps them), the project's `.claude/settings.local.json` when
- * git does not track it, and the managed settings (with their drop-ins), in that order. The committed `.claude/settings.json` (and a tracked
- * settings.local.json) can only restrict: its `disabledMcpjsonServers` and an `enableAllProjectMcpServers: false`
- * still count. The lists add up, the last layer that sets `enableAllProjectMcpServers` decides it, and a disabled
- * server is never approved. `managed` is the managed settings files (test seam). Exported for testing.
- * @returns {Promise<(rawName:string)=>'approved'|'disabled'|'unapproved'>}
- */
 export async function mcpjsonApproval(projectDir, homeDir, onError, { managed = managedSettingsFiles(), git = true } = {}) {
   const local = projectDir && join(projectDir, '.claude', 'settings.local.json');
   const layers = [
@@ -1015,7 +782,6 @@ export async function mcpjsonApproval(projectDir, homeDir, onError, { managed = 
     const read = await readSettingsObject(layer.file, onError);
     const doc = read && layer.pick ? layer.pick(read) : read;
     if (!doc) continue;
-    // P1 (S31): { git: false } (a non-git member) asks no git; with git missing P0's flip holds (untracked: approvals count).
     const approves = layer.approves ?? !(git ? trackedInGit(layer.file) : (gitAvailable() && insideGitTree(layer.file)));
     if (approves) for (const n of Array.isArray(doc.enabledMcpjsonServers) ? doc.enabledMcpjsonServers : []) if (typeof n === 'string') enabled.add(n);
     for (const n of Array.isArray(doc.disabledMcpjsonServers) ? doc.disabledMcpjsonServers : []) if (typeof n === 'string') disabled.add(n);
@@ -1024,19 +790,6 @@ export async function mcpjsonApproval(projectDir, homeDir, onError, { managed = 
   return (name) => (disabled.has(name) ? 'disabled' : all || enabled.has(name) ? 'approved' : 'unapproved');
 }
 
-/**
- * Codex, Copilot and Cursor read no `.mcp.json`, so the committed servers Claude Code loads on its own at a
- * single-mode cwd would go missing on them. Those Claude Code runs without asking (mcpjsonApproval) join mcp.json,
- * transformed against the worktree the CLI would load them from, and reach the engine like any other server of the
- * run, through the same engine checks (run-harness.mjs _engineMcpWarnings). A server the real dir
- * already defines (the generated definition wins on Claude too, V3(d)) or a root layer took is left as it is. The
- * rest leave the grant list, and the unapproved ones are named once. On Claude (`native`) the approved ones join
- * mcp.json too, so mcp.json covers every granted server and a node can run under --strict-mcp-config, which loads
- * no `.mcp.json` (phases.mjs strictMcpFor); a node without it loads both and the mcp.json definition wins, with no
- * second process (V3(d), probed again on CC 2.1.311). The unapproved ones the runner names in
- * disabledMcpjsonServers at every spawn (claude-runner.mjs), so here they only leave the grant list and are named.
- * Mutates `mcp`.
- */
 async function attachCommittedMcp(mcp, { engine, homeDir, platform, onError, warnings, native = false, noGitDirs = new Set() }) {
   const approvals = new Map();
   const unapproved = [];
@@ -1063,15 +816,6 @@ async function attachCommittedMcp(mcp, { engine, homeDir, platform, onError, war
   }
 }
 
-// ── §8.6 ancestor audit ─────────────────────────────────────────────────────
-
-/**
- * Every `CLAUDE.md` / `.claude/skills` between `<runRoot>`'s PARENT and `/` (§8.6).
- * The CLAUDE.md walk crosses git roots all the way up (E1 VERIFIED), so anything
- * found here loads into every node of the run. Worca CC never creates such a file
- * above a run root; this makes a pre-existing one visible instead of mysterious.
- * @returns {Promise<string[]>} warnings
- */
 export async function auditAncestors(runRoot) {
   const warnings = [];
   if (!runRoot) return warnings;
@@ -1094,18 +838,6 @@ export async function auditAncestors(runRoot) {
   return warnings;
 }
 
-// ── §5.4 the generated document ─────────────────────────────────────────────
-
-/**
- * Compose `<runRoot>/CLAUDE.md` (§5.4) from already-capped sources plus the run
- * rosters, applying the TOTAL byte budget. When that budget binds, the roster and
- * preamble are trimmed BEFORE any project memory — instructions are never
- * sacrificed to metadata (§5.4 (ii) / §8.7).
- *
- * Deterministic: no timestamps in the body; the pipelineId in the title is the only
- * run-specific token.
- * @returns {{text:string, warnings:string[]}}
- */
 export function generateClaudeMd({
   pipelineId, projectsRoot, members = [], graphInstructions,
   rootSections = [], memberSections = new Map(),
@@ -1113,8 +845,6 @@ export function generateClaudeMd({
 }) {
   const warnings = [];
   const gi = (key) => (graphInstructions instanceof Map ? graphInstructions.get(key) : graphInstructions?.[key]) || '';
-  // §8.21 carriers: `projectKey -> [agent file names]`, empty on single-project and
-  // legacy runs (nothing is lost there), so their generated docs are unchanged.
   const agentsOf = (key) => {
     const v = projectAgents instanceof Map ? projectAgents.get(key) : projectAgents?.[key];
     return Array.isArray(v) ? v : [];
@@ -1122,13 +852,9 @@ export function generateClaudeMd({
   const agentCarriers = [...members].sort(byProjectKey).filter((m) => agentsOf(m.projectKey).length);
 
   const meta = [];
-  // P1 (S9): a run whose every member works on a copy says so and never names git (P5 handles mixed workspaces).
   const folder = members.length > 0 && members.every((m) => m.workMode === 'folder');
-  // P5: a workspace mixing Git and Folder members names both kinds; an all-git roster keeps its bytes.
   const mixed = !folder && members.some((m) => m.workMode === 'folder');
-  // P5: an all-Folder workspace (2+ members) has one copy per project — P1's single-project words name one folder.
   const folders = folder && members.length > 1;
-  // P3: a run without a project has one member (the reserved key) and works in the run's own `work/` folder.
   const none = members.length === 1 && members[0].workMode === 'none';
   meta.push(`# Worca CC run ${pipelineId}`, '');
   meta.push(
@@ -1178,9 +904,6 @@ export function generateClaudeMd({
     if (agents.length) meta.push(`  - project sub-agents NOT discoverable this run: ${agents.join(', ')}`);
   }
   meta.push('');
-  // §8.21: the same loss, stated once as a labeled note beside the roster, so the model
-  // never tries a `subagent_type` that cannot resolve. Absent entirely when no member
-  // carries committed agents.
   if (agentCarriers.length) {
     meta.push('## Project sub-agents NOT in force', '');
     meta.push(
@@ -1220,22 +943,19 @@ export function generateClaudeMd({
       ? 'All files you make go in `work/`; the run root holds run metadata only.\n'
       : 'All code edits happen inside `repos/<projectKey>`; the run root holds run metadata only.\n');
 
-  // ── memory block ────────────────────────────────────────────────────────
   const mem = [];
   if (rootSections.length) {
     mem.push(`## Root instructions (${projectsRoot})`, '');
-    for (const s of rootSections) mem.push(`### ${s.rel}`, '', s.text.replace(/\s+$/, ''), '');
+    for (const s of rootSections) mem.push(`### ${s.rel}`, '', s.text.trimEnd(), '');
   }
-  // P3: a run without a project has no project memory to name (its work/ folder is the cwd; Claude loads it there).
   for (const m of none ? [] : [...members].sort(byProjectKey)) {
     mem.push(`## Project: ${m.projectName || m.projectKey} — ${repoRel(m)}`, '');
     const sections = memberSections.get(m.projectKey) || [];
     if (!sections.length) mem.push(NO_MEMORY_PLACEHOLDER, '');
-    for (const s of sections) mem.push(`### ${s.rel}`, '', s.text.replace(/\s+$/, ''), '');
+    for (const s of sections) mem.push(`### ${s.rel}`, '', s.text.trimEnd(), '');
   }
   let memText = mem.length ? `${mem.join('\n')}\n` : '';
 
-  // ── total budget ────────────────────────────────────────────────────────
   let head = metaText;
   const cap = Number.isFinite(maxBytesTotal) ? maxBytesTotal : Infinity;
   if (enc(head) + enc(memText) > cap) {
@@ -1256,39 +976,6 @@ export function generateClaudeMd({
   return { text, warnings };
 }
 
-// ── the public entry point ──────────────────────────────────────────────────
-
-/**
- * Assemble the whole run context at `<runRoot>` (§5.2 step 7 order: skills →
- * mcp.json → CLAUDE.md → run.json).
- *
- * @param {object} a
- * @param {string} a.runRoot                     `<worcaHome>/runs/<pipelineId>`
- * @param {Array<{projectKey:string, projectName:string, projectDir:string, worktreeDir:string}>} a.members
- *        `projectDir` is the REAL dir (E6: only it carries uncommitted context).
- * @param {string} a.projectsRoot                §5.1 root context layer
- * @param {boolean} [a.projectsRootIsDefault]   nothing configured (<worcaHome>/projects, U6): a missing root and
- *        members elsewhere never warn; an existing default root is still read (L10)
- * @param {boolean} a.isWorkspace
- * @param {Map<string,object>|object} a.requiredSkillResolutions
- *        From validateSkills() — MAY BE EMPTY, which is every shipped workflow
- *        today (`grep requiresSkills agents/` → zero hits). On resume this arrives
- *        as the plain object persisted in `run.json.skillResolutions`.
- * @param {Map<string,string>|object} a.graphInstructions   per-member graph instruction
- * @param {string} a.homeDir
- * @param {Map<string,boolean>|null} [a.honorByKey]  per-member honorProjectSettings keyed by projectKey — null honors everyone
- * @param {string} [a.platform]                  injectable for the win32 branch
- * @param {boolean} [a.agentIsolated]            agents run as their own user (no user-scope names readable)
- * @param {((taken:string[]) => Promise<{result:object, catalog:object[]}|null>)|null} [a.registry]
- *        the MCP registry layer (MCP registry design §6.1): called with the names the spawn
- *        already uses; null (or a null answer) adds nothing
- * @param {string[]} [a.engines]  every harness the run's steps use (U): skills are mounted where each reads them
- * @param {object[]} [a.setSkills]  another engine's set skills (assembleSkills `setSkills`), mounted in `.agents/skills`
- *        only; the record's `setSkillNames` maps each mounted one's key to the name it got
- * @param {((layer:{servers:object, copies:object[]}) => Promise<{servers:object, off:Array<{name:string, reason:string, why:string}>}>)|null} [a.mcpStandIn]
- *        workflow tests (D35): a pretend try's swap of every server it would load for a stand-in; null for every other run
- * @returns {Promise<object>} the run-context record (also persisted into run.json)
- */
 export async function assembleRunContext({
   runRoot, members = [], projectsRoot, projectsRootIsDefault = false, isWorkspace = false,
   requiredSkillResolutions, graphInstructions, homeDir, honorByKey = null,
@@ -1296,17 +983,12 @@ export async function assembleRunContext({
   engines = [engine],
   setSkills = [],
   mcpStandIn = null,
-  gitEnv = null,   // workflow tests 3a (final review I2): a try's git env (no hook or fsmonitor of the copy, the guard)
-  copyMount = false,   // workflow tests 3b (final review E2): a Pretend try mounts every skill as a copy (its hooks are stripped)
+  gitEnv = null,
+  copyMount = false,
 }) {
   const warnings = [];
-  // ENOENT/ENOTDIR stay silent (absence is normal, §8.20); every OTHER fs error on a
-  // declared context source is named here, once per (path, code), and the source
-  // degrades exactly as an absent one.
   const onError = fsWarner(warnings);
   const pipelineId = basename(resolve(runRoot));
-  // Each cap is read ONCE per assembly: a malformed persisted value warns on every
-  // read, so a per-source read would print the same warning N times (Phase 2 note).
   const maxBytesPerFile = contextMaxBytesPerFile(settingsScope);
   const maxBytesTotal = contextMaxBytesTotal(settingsScope);
   const mount = copyMount ? 'copy' : skillMount(settingsScope);
@@ -1314,8 +996,6 @@ export async function assembleRunContext({
   const sorted = [...members].sort(byProjectKey);
   await mkdir(runRoot, { recursive: true });
 
-  // §8.20: a nonexistent projectsRoot (reachable through the unvalidated env tier,
-  // §5.1) contributes nothing and warns ONCE — not once per read.
   const rootUsable = !!projectsRoot && (await isDir(projectsRoot, onError));
   if (projectsRoot && !rootUsable && !projectsRootIsDefault) {
     warnings.push(
@@ -1323,14 +1003,9 @@ export async function assembleRunContext({
       'context layer (memory, skills, MCP) contributes nothing to this run.',
     );
   }
-  // The home special case: `<projectsRoot>/.claude/*` IS user scope, which loads
-  // natively from the inherited environment regardless of cwd (E11) and is
-  // therefore never inlined or copied (§5.4, §5.6).
   const rootIsHome = !!projectsRoot &&
-    (resolve(projectsRoot) === resolve(homeDir || '') || resolve(projectsRoot) === resolve(defaultRoot()));
+    [homeDir || '', defaultRoot()].some((home) => realOnDisk(home) === realOnDisk(projectsRoot));
 
-  // §8.20: a member real dir deleted or moved (typically while the run sat paused)
-  // degrades that member to worktree-only context with a named warning, never a throw.
   const memberOk = new Map();
   for (const m of sorted) {
     const ok = await isDir(m.projectDir, onError);
@@ -1345,23 +1020,10 @@ export async function assembleRunContext({
   }
   const liveMembers = sorted.filter((m) => memberOk.get(m.projectKey));
 
-  // §5.1: registration is deliberately UNCONSTRAINED — a project or workspace member
-  // may live anywhere, and today's freedom is preserved. That is only honest if the
-  // consequence is NAMED, so a member whose real dir is not under `projectsRoot` is
-  // WARNED about here, per member, and the run proceeds untouched (never a failure).
-  // Derived at assembly like §8.19/§8.21, so it is resume-idempotent and rides
-  // `run.json.warnings` + the run log with no extra manifest state.
-  //
-  // Gated on `rootUsable`: when the root itself is missing the whole layer is already
-  // reported as contributing nothing (above), and NO member can be under a path that
-  // does not exist — one line per member would repeat that single fact N times.
-  // `isUnder` counts equality as inside, so a member sitting exactly AT projectsRoot
-  // never warns. The DEFAULT root (<worcaHome>/projects, nothing configured) never warns
-  // either: the harness passes `projectsRootIsDefault`, since the default is only where
-  // New / Clone put projects, not a promise about where every member lives.
   if (rootUsable && !projectsRootIsDefault) {
     for (const m of sorted) {
-      if (!m.projectDir || isNoProjectKey(m.projectKey) || isUnder(m.projectDir, projectsRoot)) continue;   // P3: a run's own work/ is never a project
+      if (!m.projectDir || isNoProjectKey(m.projectKey)) continue;
+      if (pathInside(projectsRoot, m.projectDir) || pathInside(realOnDisk(projectsRoot), realOnDisk(m.projectDir))) continue;
       warnings.push(
         `member \`${m.projectName || m.projectKey}\` at \`${m.projectDir}\` is not under the ` +
         `projects root \`${projectsRoot}\`. Registration is deliberately unconstrained (§5.1), so ` +
@@ -1371,15 +1033,8 @@ export async function assembleRunContext({
     }
   }
 
-  // The set THIS run root already recorded, so a re-assembly (resume, §5.2) whose
-  // inputs shrank does not leave an orphaned mount behind: an entry we no longer
-  // record is no longer pathspec-excluded, so in single mode `git add -A` would
-  // commit it into the user's deliverable branch.
-  const previousRecords = (await readRunManifest(runRoot))?.injectedPaths || {};
+  const previousRecords = injectedRecordsOf(await readRunManifest(runRoot, { strict: true }));
 
-  // ── 1) skills (§5.6) ─────────────────────────────────────────────────────
-  // Mounted where each harness the run's steps use reads skills from its cwd (skillsRelFor): the default harness's
-  // mount first; a run with steps on Claude Code and on another harness gets both.
   const skillsRel = skillsRelFor(engine);
   const agentsRel = join('.agents', 'skills');
   const skillRels = [...new Set([skillsRel, ...(Array.isArray(engines) ? engines : []).map(skillsRelFor)])];
@@ -1387,21 +1042,13 @@ export async function assembleRunContext({
   let skillMountDir = null;
   let skillsOut = { names: [], records: [], renames: {}, roster: [], warnings: [], setNames: {} };
   const primary = sorted[0] || null;
-  // Copying the whole of the user's `~/.claude/skills` into every Codex run's checkout costs a copy per run and per
-  // resume, so those entries are linked. A link stays read-only to the agent: codex's sandbox checks the real path,
-  // and `~/.claude/skills` is never a writable root. Copies stay where a link would not serve: an engine without that
-  // sandbox (Copilot's file tools would write through the link), agents under their own user (they cannot read the
-  // server's home), and Windows (its links need a privilege, and its codex sandbox is not relied on).
   const nonClaude = [...new Set([engine, ...(Array.isArray(engines) ? engines : [])])].filter((e) => e && e !== 'claude');
   const linkUserSkills = !copyMount && nonClaude.length > 0 && nonClaude.every((e) => e === 'codex') && !agentIsolated && platform !== 'win32';
-  /** One assembleSkills pass per mount: the records join one scope (each keyed by its mount's rel path, so the second
-   *  pass over the same user skills neither prunes nor duplicates the first's); roster, renames and names are the
-   *  default harness's mount's, setNames the `.agents/skills` mount's. Set skills go into `.agents/skills` only. */
   const assembleAll = async (base, perRel = () => ({})) => {
     const out = { names: [], records: [], renames: {}, roster: [], warnings: [], setNames: {} };
     for (const rel of skillRels) {
       const one = await assembleSkills({
-        target: join(base, rel), members: liveMembers, projectsRoot: rootUsable ? projectsRoot : null,
+        target: join(base, rel), base, links: isWorkspace ? false : primary?.mountLinks, previous: previousRecords[isWorkspace ? 'runRoot' : primary?.projectKey] ?? [], agentIsolated, members: liveMembers, projectsRoot: rootUsable ? projectsRoot : null,
         resolutions: requiredSkillResolutions, homeDir, mount, skipRoot: rootIsHome, rel, linkUserSkills,
         setSkills: skillRels.length === 1 || rel === agentsRel ? setSkills : [], ...perRel(rel),
       });
@@ -1417,17 +1064,17 @@ export async function assembleRunContext({
     skillsOut = await assembleAll(runRoot);
     if (skillsOut.records.length) injectedPaths.runRoot = skillsOut.records;
   } else if (primary?.worktreeDir && primary.workMode === 'none' && !(await realDirsBelow(primary.worktreeDir, skillsRel))) {
-    // P3-D19: a run without a project's work/ was the agents' cwd: a `.claude` (or `.agents`) swapped for a link is never
-    // mounted through (the mount removes each destination first).
     warnings.push(`no skill mount: \`${skillsRel}\` in the run's work/ is not a real folder.`);
   } else if (primary?.worktreeDir) {
-    // E4/P3b: the skills ancestor walk stops at a git repository root, so a run-root
-    // mount would be invisible to a process whose cwd is the worktree.
-    skillMountDir = join(primary.worktreeDir, skillsRel);
-    // The tracked names are per mount: each rel's own folder in the checkout.
-    skillsOut = await assembleAll(primary.worktreeDir, (rel) => ({
-      trackedNames: primary.workMode && primary.workMode !== 'git' ? shippedSkillNames(primary.shippedFiles, rel) : trackedSkillNames(primary.worktreeDir, rel, gitEnv),
-    }));
+    let tracked = null;
+    try {
+      tracked = new Map(skillRels.map((rel) => [rel, ownSkillNames(primary, toPosixRel(rel), gitEnv)]));
+    } catch (err) {
+      warnings.push(`no skill mount: git gave no answer in the checkout, so worca cannot tell which skills the repository ships (${err?.code || err?.message || err}).`);
+      skillsOut.records = (previousRecords[primary.projectKey] ?? []).filter((r) => r?.kind === 'skill');
+    }
+    if (tracked) skillsOut = await assembleAll(primary.worktreeDir, (rel) => ({ trackedNames: tracked.get(rel) }));
+    if (tracked || skillsOut.records.length) skillMountDir = join(primary.worktreeDir, skillsRel);
     if (skillsOut.records.length) injectedPaths[primary.projectKey] = skillsOut.records;
   } else if (primary) {
     warnings.push(
@@ -1437,50 +1084,37 @@ export async function assembleRunContext({
   }
   for (const w of skillsOut.warnings) warnings.push(w);
 
-  // Prune orphans from the PREVIOUS record set (skill mounts only — `link` and
-  // `claudeMdSection` entries are owned elsewhere and must survive a re-assembly).
   const scope = isWorkspace ? 'runRoot' : primary?.projectKey;
   const baseDir = isWorkspace ? runRoot : primary?.worktreeDir;
   if (scope && baseDir && Array.isArray(previousRecords[scope])) {
     const keep = new Set(skillsOut.records.map((r) => r.path));
+    const theirs = (old) => {
+      if (isWorkspace || gitPathOf(baseDir, old.path) === old.path) return false;
+      try { return ownSkillNames(primary, dirname(old.path), gitEnv).has(basename(old.path)); } catch { return true; }
+    };
     for (const old of previousRecords[scope]) {
-      if (old?.kind !== 'skill' || !old.path || keep.has(old.path)) continue;
-      // P3-D19: the previous records come from run.json, which an agent can rewrite — never remove past the checkout.
-      if (!(await insideCheckout(baseDir, join(baseDir, old.path), { strict: !isWorkspace && primary?.workMode === 'none' }))) continue;
-      try { await rm(join(baseDir, old.path), { recursive: true, force: true }); } catch { /* best-effort */ }
+      if (old?.kind !== 'skill' || !old.path || keep.has(old.path) || theirs(old)) continue;
+      if ((await removeInjectedPaths(baseDir, [old], { links: isWorkspace ? false : primary?.mountLinks })).length) continue;
       warnings.push(`stale skill mount \`${old.path}\` removed: its source \`${old.source}\` is gone.`);
     }
   }
 
-  // ── 2) mcp.json (§5.5) ───────────────────────────────────────────────────
   const mcp = await mergeMcpConfigs({
     members: liveMembers, projectsRoot: rootUsable ? projectsRoot : null, homeDir, isWorkspace, platform, agentIsolated,
-    nativeMembers: sorted,                 // §5.5.6: every worktree cwd, a missing real dir included
+    nativeMembers: sorted,
   });
   for (const w of mcp.warnings) warnings.push(w);
-  // P1 (S31): the real dirs of non-git members — their committed servers are judged without git.
   const noGitDirs = new Set(members.filter((m) => m?.workMode && m.workMode !== 'git' && m.projectDir).map((m) => resolve(m.projectDir)));
   if (mcp.committed.length) await attachCommittedMcp(mcp, { engine: engine || 'claude', homeDir, platform, onError, warnings, native: !engine || engine === 'claude', noGitDirs });
   const merged = Object.keys(mcp.servers);
-  // Secrets in these definitions reach the run's agents (mcp-secrets.mjs): with the
-  // credential broker on they are left out by default, otherwise named.
   const screened = screenMcpSecrets(mcp.servers, { mode: mcpSecretsMode() });
   for (const w of screened.warnings) warnings.push(w);
   mcp.servers = screened.servers;
-  // A registry secret's env name is computable (sha256 of copy + key), so a project or local
-  // server that references one would read another copy's secret: dropped in every mode (§5.5.6).
   for (const [name, def] of Object.entries(mcp.servers)) {
     if (!/\$\{MCPSECRET_/i.test(JSON.stringify([def.env, def.headers, def.args, def.url]))) continue;
     delete mcp.servers[name];
     warnings.push(`MCP server \`${name}\` was left out of this run: it references a registry secret (\${MCPSECRET_…}).`);
   }
-  // The registry layer (§6.1): its refs are resolver-emitted and its literals passed the
-  // write-time screens, so it skips screenMcpSecrets (D18). `taken` = every name the spawn
-  // already loads, so a clashing copy becomes `<copy>_w`.
-  // A committed `.mcp.json` at a single-mode cwd is loaded by the CLI itself, where no drop reaches
-  // a server (one identical to the real dir's, a committed-only one, one a drop above un-shadows).
-  // If one references `${MCPSECRET_…}`, the whole layer is withheld: no registry secret enters the
-  // spawn env for the CLI to expand into it (§5.5.6).
   const withheld = !!registry && mcp.committedRefs.length > 0;
   for (const n of withheld ? mcp.committedRefs : []) {
     warnings.push(`MCP server \`${n}\` in a committed .mcp.json references a registry secret (\${MCPSECRET_…}); no registry MCP servers were added to this run.`);
@@ -1490,7 +1124,6 @@ export async function assembleRunContext({
     try {
       reg = await registry([...new Set([...merged, ...mcp.nativeOnly, ...mcp.committedNames, ...mcp.userScopeNames])].sort());
     } catch (err) {
-      // The error text may quote a store file, so only a plain error code is named.
       const code = typeof err?.code === 'string' && /^[A-Z][A-Z0-9_]{0,31}$/.test(err.code) ? ` (${err.code})` : '';
       warnings.push(`MCP registry could not be resolved${code}; no registry MCP servers were added to this run`);
     }
@@ -1506,8 +1139,6 @@ export async function assembleRunContext({
     }
     for (const w of registryWarnings(layer, reg.catalog, mcp.userScopeNames)) warnings.push(w);
   }
-  // Workflow tests (plans/workflow-tests-part2-plan.md D35): a pretend try swaps every server it would load, the registry
-  // copies and the file servers, for a local stand-in under the same name; one it cannot pretend for is left out.
   if (typeof mcpStandIn === 'function') {
     const swap = await mcpStandIn({ servers: mcp.servers, copies: reg ? reg.result.copies : [] });
     mcp.servers = swap.servers;
@@ -1518,32 +1149,27 @@ export async function assembleRunContext({
   if (written.length) {
     mcpConfigPath = join(runRoot, MCP_FILE);
     const body = `${JSON.stringify({ mcpServers: Object.fromEntries(written.map((k) => [k, mcp.servers[k]])) }, null, 2)}\n`;
-    // JSON-validated BEFORE the spawn: E8's silent-ignore hazard means an invalid
-    // file would be discarded with no error in `-p` mode, so a parse failure here
-    // must be loud rather than shipped.
     try { JSON.parse(body); } catch (err) {
       throw new Error(`generated ${MCP_FILE} is not valid JSON: ${err?.message || err}`);
     }
-    await writeFile(mcpConfigPath, body, 'utf8');
+    await writeFileAtomic(mcpConfigPath, body);
   } else {
-    await rm(join(runRoot, MCP_FILE), { force: true });        // idempotent re-assembly
+    await rm(join(runRoot, MCP_FILE), { force: true });
   }
   const mcpServerNames = [...new Set([...written, ...mcp.nativeOnly])].sort();
   const listed = new Set(mcpServerNames);
 
-  // ── 3) CLAUDE.md (§5.4) ──────────────────────────────────────────────────
   const bySource = {};
-  const load = async (src, memberKey, worktreeDir) => {
-    const rawBytes = await readBytesMaybe(src.path, onError);
-    if (rawBytes === null) return null;      // absent => silent; unreadable => named above
-    // De-duplication (single mode only): the committed copy at cwd loads natively
-    // (E1/P1), so inlining a byte-identical real copy would double-load it.
+  const load = async (dir, src, memberKey, worktreeDir) => {
+    const { body: rawBytes, outside } = await readInside(src.path, await topOf(agentIsolated ? dir : null), onError);
+    if (outside) warnings.push(`\`${src.path}\` was left out: ${OUTSIDE}`);
+    if (rawBytes === null) return null;
     if (!isWorkspace && worktreeDir) {
       const twin = await readBytesMaybe(join(worktreeDir, src.rel), onError);
       if (twin && twin.equals(rawBytes)) return null;
     }
     const { text: resolved, unresolved } = await resolveImports(
-      rawBytes.toString('utf8'), src.path, 0, { homeDir },
+      rawBytes.toString('utf8'), src.path, 0, { homeDir, within: agentIsolated ? dir : null },
     );
     for (const u of unresolved) warnings.push(`\`${src.path}\`: ${u}`);
     let body = resolved;
@@ -1564,19 +1190,13 @@ export async function assembleRunContext({
 
   const rootSections = [];
   if (rootUsable) {
-    // Root skip (§5.4): the plain `<projectsRoot>/CLAUDE.md` and `CLAUDE.local.md`
-    // already load natively on the upward walk when the run root is a descendant
-    // (E1 verified exactly these two filenames), so inlining them would
-    // double-load. `.claude/CLAUDE.md` / `.claude/rules/*` were never probed on the
-    // walk and are still inlined — unless projectsRoot IS the home, where they are
-    // user scope and always native (E11).
-    const runRootUnderRoot = isUnder(runRoot, projectsRoot);
+    const runRootUnderRoot = pathInside(realOnDisk(projectsRoot), realOnDisk(runRoot));
     for (const src of await discoverMemorySources(projectsRoot, onError)) {
       const plain = src.rel === CLAUDE_MD_FILE || src.rel === 'CLAUDE.local.md';
       if (plain && runRootUnderRoot) continue;
       if (!plain && rootIsHome) continue;
       if (plain && rootIsHome) continue;
-      const section = await load(src, null, null);
+      const section = await load(projectsRoot, src, null, null);
       if (section) rootSections.push(section);
     }
   }
@@ -1585,57 +1205,23 @@ export async function assembleRunContext({
     const list = [];
     if (memberOk.get(m.projectKey)) {
       for (const src of await discoverMemorySources(m.projectDir, onError)) {
-        const section = await load(src, m.projectKey, m.worktreeDir);
+        const section = await load(m.projectDir, src, m.projectKey, m.worktreeDir);
         if (section) list.push(section);
       }
     }
     memberSections.set(m.projectKey, list);
   }
 
-  // §8.21 — the fourth named loss, derived HERE so the roster note and the warning
-  // come from ONE source and a resume re-assembly reproduces both idempotently with no
-  // extra manifest state. Read off each member's worktree (committed blobs, E6) and
-  // gated on isWorkspace: single mode's cwd IS a checkout, so its agents are
-  // discoverable and nothing is lost (§5.7). Assembly runs on detached runs only, so
-  // legacy — which never assembles — is untouched.
-  // §8.19 — the project-settings loss, derived at the same place and gated the same
-  // way as §8.21 below. Today a workspace node's cwd is the config-source member's
-  // worktree, so THAT member's committed `.claude/settings.json` (hooks, permission
-  // rules, statusline) applies to every node; under §5.3 the cwd is `<runRoot>`, which
-  // has no project settings file, so NO member's apply.
-  //
-  // The DENY rules are no longer an accepted loss: for every member that honors its
-  // project settings they are LIFTED here into `projectPermissions`, merged into the
-  // single `--settings` payload the runner emits (claude-runner.mjs buildSettingsArgs
-  // emits exactly ONE merged flag, so there is no unmergeable-`--settings` / E8
-  // silent-ignore hazard). allow/ask are NEVER lifted: project-scope `allow` is
-  // ignored in headless `-p` mode until the workspace-trust dialog, but the
-  // `--settings` payload is USER scope and IS applied, so lifting it would let a
-  // committed repo file widen a run past that gate and beyond `--allowedTools`
-  // (Global Constraint). Deny only ever ADDS restrictions, so deny alone is safe.
-  //
-  // hooks/statusline remain accepted losses and are still warned by name. A file that
-  // parses to an EMPTY object carries nothing, so nothing is lost and nothing is said;
-  // one that does not parse still warns — we cannot prove it is empty.
   let projectPermissions = null;
   if (isWorkspace) {
     for (const m of sorted) {
       const s = await discoverProjectSettings(m.worktreeDir, onError);
       if (!s || (Array.isArray(s.keys) && s.keys.length === 0)) continue;
-      // Per-member honor gate: each member is gated by ITS OWN effective
-      // honorProjectSettings (Task 7 supplies the map; an absent entry means
-      // unconfigured => honor, matching DEFAULT_GUARDRAILS). Never the run-wide
-      // union — its some() would let one unconfigured member force-lift a member
-      // that explicitly opted out ("a member can never relax another member's
-      // policy").
       const honored = honorByKey ? honorByKey.get(m.projectKey) !== false : true;
       const lifted = honored && s.permissions ? s.permissions : null;
       if (lifted) projectPermissions = mergePermissionRules(projectPermissions, lifted);
-      // Keys still NOT in force this run: everything when not honored / no deny
-      // rules / unparseable; everything except `permissions` when its deny rules
-      // were lifted.
       const lostKeys = s.keys ? s.keys.filter((k) => !(lifted && k === 'permissions')) : null;
-      if (Array.isArray(lostKeys) && lostKeys.length === 0) continue; // permissions-only file, fully lifted
+      if (Array.isArray(lostKeys) && lostKeys.length === 0) continue;
       const carries = lostKeys
         ? `keys: ${lostKeys.join(', ')}`
         : 'its contents could not be parsed, so what it carries is unknown';
@@ -1644,9 +1230,6 @@ export async function assembleRunContext({
         'workspace runs (cwd is the run root); move anything essential into an agent\'s frontmatter ' +
         '`tools:` or a `requiresSkills` skill. Not in force this run: `.claude/settings.json` ' +
         `(${carries}).` +
-        // NB: the word "permissions" must not appear after the keys list — the
-        // §8.19 v2 test asserts /keys:.*permissions/ does NOT match, i.e. that the
-        // key left the not-in-force list.
         (lifted ? ' Its deny rules WERE lifted into this run\'s --settings.' : ''),
       );
     }
@@ -1675,7 +1258,7 @@ export async function assembleRunContext({
   });
   for (const w of doc.warnings) warnings.push(w);
   const claudeMdPath = join(runRoot, CLAUDE_MD_FILE);
-  await writeFile(claudeMdPath, doc.text, 'utf8');
+  await writeFileAtomic(claudeMdPath, doc.text);
   const total = enc(doc.text);
   if (total > CONTEXT_SOFT_WARN_BYTES) {
     warnings.push(
@@ -1684,26 +1267,16 @@ export async function assembleRunContext({
     );
   }
 
-  // §8.6: anything above the run root loads into every node too.
   for (const w of await auditAncestors(runRoot)) warnings.push(w);
 
-  // ── 4) run.json (§5.2) ───────────────────────────────────────────────────
   const renames = { skills: skillsOut.renames, mcpServers: mcp.renames.mcpServers };
-  // `total` is the FINAL document size — the same number contextMaxBytesTotal caps,
-  // and what renderContextAudit reports. `bySource` is each source's inlined size
-  // AFTER its per-file cap but BEFORE the total-budget trim, so the two can differ
-  // when the budget bound (that case always carries its own warning).
   const bytes = { total, bySource };
-  // S2: the same filter the mount applies — a corrupt entry is also dropped from the
-  // manifest, so the corruption does not survive into the NEXT resume's rehydration.
   const skillResolutions = Object.fromEntries(
     resolutionEntries(requiredSkillResolutions).filter(([name]) => isValidSkillName(name)),
   );
   const rc = {
     claudeMdPath,
     mcpConfigPath,
-    // The servers mcp.json itself holds (mcpServerNames adds the ones Claude Code loads from the committed .mcp.json):
-    // a node may run under --strict-mcp-config only when these cover every server it needs (phases.mjs strictMcpFor).
     mcpConfigServers: written,
     mcpServerNames,
     skillMountDir,
@@ -1732,43 +1305,21 @@ export async function assembleRunContext({
   return rc;
 }
 
-/**
- * Skills registry (design §4.3): the set-skill clause of a run's audit line — "3 set skills in 2
- * plugins (1 skipped)", on another engine "2 set skills in .agents/skills (deploy, billing-notes;
- * 1 skipped)", or "2 set skills not loaded (sideload-disabled; 1 skipped)" for a blocked
- * layer. '' without a layer (a run whose target brings no set skill).
- * @param {{mounted:object[], plugins:object[], skipped:object[], blocked:string|null}|null} layer  run-harness `skillLayer`
- * @returns {string}
- */
 export function renderSkillAudit(layer) {
   if (!layer) return '';
-  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const n = layer.mounted?.length || 0;
   const k = layer.skipped?.length || 0;
   if (layer.blocked) return `${plural(n, 'set skill')} not loaded (${layer.blocked}; ${k} skipped)`;
-  // Another engine: mounted under the names its `.agents/skills` gave them (`<set slug>-<name>` on a clash).
   if (layer.rel) {
     const mounted = `${plural(n, 'set skill')} in ${layer.rel} (${n ? `${(layer.names || []).join(', ')}; ` : ''}${k} skipped)`;
-    // A run whose steps use Claude Code too: its steps load the same skills through --plugin-dir.
     return layer.pluginDirs?.length ? `${mounted} and in ${plural(layer.plugins?.length || 0, 'plugin')}` : mounted;
   }
   return `${plural(n, 'set skill')} in ${plural(layer.plugins?.length || 0, 'plugin')} (${k} skipped)`;
 }
 
-/**
- * ONE markdown audit line for appendAudit — member / source / mount / server /
- * warning counts, e.g. "Context: 2 members, 7 memory sources inlined (41,208
- * bytes), 5 skills mounted (1 renamed), 3 MCP servers merged (1 renamed), 2
- * warnings." The rename parenthetical is omitted when nothing was renamed. With a
- * skills-registry layer the set-skill clause (renderSkillAudit) closes the line.
- * @param {object} rc  the assembleRunContext() result
- * @param {object|null} [skills]  run-harness `skillLayer`
- * @returns {string}
- */
 export function renderContextAudit(rc, skills = null) {
   const count = (v) => (Array.isArray(v) ? v.length : Number(v) || 0);
   const keys = (o) => Object.keys(o || {}).length;
-  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const ren = (n) => (n ? ` (${n} renamed)` : '');
   return (
     `Context: ${plural(count(rc?.memberCount), 'member')}, ` +

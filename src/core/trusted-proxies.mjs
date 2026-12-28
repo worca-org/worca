@@ -1,10 +1,5 @@
-// src/core/trusted-proxies.mjs — the one rule for a trusted identity header (WORCA_IDENTITY_HEADER), shared by
-// the UI server and the credential broker's key page. A header proves nothing by itself: anything that reaches
-// the port (worca's agents, a compose neighbour, a loop through the published port) can send it. It is believed
-// only from the identity proxy's own address, WORCA_IDENTITY_TRUSTED_PROXIES (IPs or CIDRs).
 import { BlockList, isIP, isIPv4 } from 'node:net';
 
-/** "10.0.0.5, 172.18.0.0/16" → { list, bad }: IP addresses or CIDRs, split on commas or spaces. */
 export function parseAddressList(v) {
   const list = []; const bad = [];
   for (const item of String(v || '').split(/[\s,]+/).filter(Boolean)) {
@@ -17,13 +12,11 @@ export function parseAddressList(v) {
   return { list, bad };
 }
 
-/** The TCP peer of `req`, a v4-mapped address unmapped; '' when unknown. */
 export function peerAddress(req) {
   const peer = String(req?.socket?.remoteAddress || '');
   return /^::ffff:\d+\.\d+\.\d+\.\d+$/i.test(peer) ? peer.slice(7) : peer;
 }
 
-/** `(req) => boolean`: the request's TCP peer is one of `list` (parseAddressList's). An empty list trusts nobody. */
 export function createTrustedPeerCheck(list) {
   const trusted = new BlockList();
   for (const entry of list || []) {
@@ -37,8 +30,6 @@ export function createTrustedPeerCheck(list) {
   };
 }
 
-/** The UI server's identity-header config from `env`: { header (lower case) | null, trusted(req), errors }.
- *  A header with no trusted proxy (or a bad entry) is an error: the server refuses to boot. */
 export function identityHeaderTrust(env = process.env) {
   const header = String(env.WORCA_IDENTITY_HEADER || '').trim().toLowerCase();
   if (!header) return { header: null, trusted: () => false, errors: [] };

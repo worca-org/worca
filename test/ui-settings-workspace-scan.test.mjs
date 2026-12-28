@@ -1,4 +1,3 @@
-// test/ui-settings-workspace-scan.test.mjs — Settings › Runs › Workspaces (the scan models card).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -9,7 +8,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { ENGINE_NAMES, engineChoiceLabel, engineLabel } from '../src/shared/engine-switch.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -56,7 +54,7 @@ async function boot({ configOk = true } = {}) {
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: CATALOG, efforts: ['medium', 'high'] }) });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
@@ -114,11 +112,10 @@ test('a stored scan model that left the catalog is shown as not installed and Sa
   assert.equal(doc.getElementById('wsScanModelsMsg'), null, 'no save line');
 });
 
-// The sidebar lists the Runs cards as links; a card kept on screen below its mode keeps its link.
 test('the Workspaces card link in the Settings sidebar follows the card: kept in Simple while a scan setup is stored', async () => {
   const { window, setSettings, tick } = await boot();
   const link = () => window.document.querySelector('#settings-tabs .settings-sub a[data-card="ws-scan-models-card"]');
-  const openSettings = async () => {   // the Runs tab, re-entered so Settings loads again
+  const openSettings = async () => {
     for (const h of ['settings', 'settings/runs']) { window.location.hash = h; window.dispatchEvent(new window.Event('hashchange')); await tick(); await tick(); await tick(); }
   };
   setSettings({ workspaceScan: { ...DEFAULTS } }); await openSettings();
@@ -129,7 +126,6 @@ test('the Workspaces card link in the Settings sidebar follows the card: kept in
   assert.equal('levelKeep' in link().dataset, false, 'default setup: hidden with the card again');
 });
 
-// The Engine select (issue #1690): the engine the scan runs on, only its models, and the pick saved with its engine.
 const CODEX_PICK = { scanModel: 'dual-max', scanEffort: 'medium', agentModel: null, agentEffort: null, engine: 'codex' };
 const modelIds = (doc) => [...doc.getElementById('wsScanModel').options].map((o) => o.value);
 const agentRowsHidden = (doc) => ['wsAgentModel', 'wsAgentEffort'].map((id) => doc.getElementById(id).closest('.field').hidden);

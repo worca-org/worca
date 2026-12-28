@@ -1,7 +1,3 @@
-// test/artifacts-checkout.test.mjs
-// Issue #529: a finished run's checkout (branch.checkout marker + a live worktreeDir)
-// is protected by the sweep, surfaced in History, refused by archive — and is never
-// mistaken for commit-failed retained work.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';

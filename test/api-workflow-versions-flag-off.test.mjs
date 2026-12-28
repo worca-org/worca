@@ -1,4 +1,3 @@
-// test/api-workflow-versions-flag-off.test.mjs — the Versions routes answer 404 while workflowTests is off.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -38,8 +37,6 @@ after(async () => {
 });
 
 test('flag off: all six versions routes answer the gate 404 on a real workflow with a version and history', async () => {
-  // A real workflow with version 1 in use and one automatic snapshot — so only the gate can answer 404. A save with the
-  // flag off keeps no history (flag-off review); the snapshot comes from a save made while the flag was on.
   const { getDb, tx } = await import('../src/core/db.mjs');
   const { insertVersionTx, setLiveVersionTx, listRevisions } = await import('../src/core/workflow-revisions.mjs');
   assert.equal((await post('/api/workflows', graphBody('Off'))).status, 201);
@@ -62,7 +59,6 @@ test('flag off: all six versions routes answer the gate 404 on a real workflow w
     const r = await call();
     assert.deepEqual([i, r.status, await r.json()], [i, 404, { error: 'not found' }], `route ${i}`);
   }
-  // The same calls with the flag on never answer the gate body: the 404s above came from the gate.
   process.env.WORCA_FLAGS = 'workflowTests';
   try {
     for (const [i, call] of routes.entries()) {

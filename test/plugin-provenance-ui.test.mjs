@@ -1,5 +1,3 @@
-// test/plugin-provenance-ui.test.mjs — provenance helpers (spec §11): workflow-picker
-// labels for plugin-origin workflows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { workflowPickerLabel } from '../ui/public/results-view.mjs';

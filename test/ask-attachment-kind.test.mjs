@@ -1,9 +1,3 @@
-// Attachment typing for Ask Worca binary attachments (#398): the extension
-// allowlists, extension -> {kind, mime} classification, magic-number sniffing
-// and the on-disk extension a stored body gets. Pure module, no home needed.
-// Every fixture byte is spelled as an escape or a byte array: raw control/non-
-// UTF-8 bytes inside a string literal make git treat the file as binary (an
-// unreviewable diff) and are mangled by the ESM loader's UTF-8 decode anyway.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -16,7 +10,6 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]);
 const GIF = Buffer.from('GIF89a\x01\x00', 'latin1');
 const WEBP = Buffer.concat([Buffer.from('RIFF'), Buffer.from([4, 0, 0, 0]), Buffer.from('WEBPVP8 ')]);
-// `%PDF-1.7` then the conventional binary-marker comment line (four bytes > 0x7f)
 const PDF = Buffer.concat([Buffer.from('%PDF-1.7\n%'), Buffer.from([0xe2, 0xe3, 0xcf, 0xd3]), Buffer.from('\n')]);
 
 test('the two allowlists carry the spec extensions and stay disjoint', () => {

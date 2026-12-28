@@ -1,8 +1,3 @@
-// src/shared/task-size.mjs — the size of a task the chat counts before it proposes (chat flow C13, D6). Pure, no
-// imports: the validators, the tool child and any reader share one rule. The chat gives four counts; the rule says
-// small, medium or large; the person's own word (`person`) is read by the gates, never by the rule.
-
-/** The largest counts a size may carry. */
 export const TASK_SIZE_LIMITS = Object.freeze({ parts: 20, areas: 12 });
 
 const UNKNOWNS = ['none', 'some', 'many'];
@@ -15,10 +10,6 @@ const PERSON_ERROR = 'size.person is "plan" or "run", and only when the person s
 
 const count = (v, max) => Number.isInteger(v) && v >= 1 && v <= max;
 
-/**
- * A proposal's `size`, checked. A null `person` is no word and is left out.
- * @returns {{ ok: true, size: { parts: number, areas: number, unknowns: string, risk: string, person?: string } } | { ok: false, error: string }}
- */
 export function parseTaskSize(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: SHAPE_ERROR };
   if (Object.keys(raw).some((k) => !SIZE_KEYS.has(k))) return { ok: false, error: SHAPE_ERROR };
@@ -29,7 +20,6 @@ export function parseTaskSize(raw) {
   return { ok: true, size: { parts, areas, unknowns, risk, ...(PERSONS.includes(person) ? { person } : {}) } };
 }
 
-/** C13's rule, first match: large, then small, else medium. `size` is a parsed one. */
 export function taskSize(size) {
   const { parts, areas, unknowns, risk } = size;
   if (parts >= 3 || (parts >= 2 && areas >= 3) || unknowns === 'many'
@@ -38,7 +28,6 @@ export function taskSize(size) {
   return 'medium';
 }
 
-/** The counts in plain words, for the gates' sentences: '4 parts, 5 areas, some open decisions, high risk'. */
 export function taskSizeWords(size) {
   const n = (v, one, many) => `${v} ${v === 1 ? one : many}`;
   const open = size.unknowns === 'none' ? 'no' : size.unknowns;

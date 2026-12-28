@@ -1,19 +1,4 @@
 #!/usr/bin/env node
-// tools/quarantine.mjs — the quarantine list (test/quarantine.json): a test file, Playwright spec or CDP proof that is
-// distrusted leaves its blocking job and runs in the non-blocking Quarantined tests workflow
-// (.github/workflows/quarantine.yml) instead, with its reason, its exit condition and a pass rate over the last runs.
-// tools/test.mjs leaves quarantined test files out of every tier, e2e/extension/playwright.config.mjs ignores
-// quarantined specs, and ci.yml's cdp loop skips quarantined proofs (`skips-proof`).
-// node: builtins only: the Playwright config imports this file.
-//
-// CLI: node tools/quarantine.mjs COMMAND [--root DIR]
-//   list --kind test|spec|proof            the listed paths of that kind, one per line
-//   skips-proof NAME                       exit 0 when npm script NAME's proof is listed, 1 otherwise
-//   run --kind test|spec|proof --out FILE  run each entry of that kind, write { [path]: { result, seconds } }
-//   report --results FILE... --history-in DIR --history-out FILE --run-id ID --sha SHA --event EVENT
-//                                          union the histories in DIR (and its per-run subfolders) by runId, add
-//                                          this run's results and write the job summary
-// A failing entry never fails the tool: it exits 2 only on bad usage or an invalid list.
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -32,7 +17,6 @@ const KINDS = {
 };
 const RESULTS = new Set(['pass', 'fail', 'not run']);
 
-/** The raw entries of ROOT's test/quarantine.json; a missing file is an empty list. */
 export function readQuarantine(root) {
   let text;
   try { text = readFileSync(join(root, QUARANTINE_FILE), 'utf8'); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
@@ -42,7 +26,6 @@ export function readQuarantine(root) {
   return doc.entries;
 }
 
-/** 'test' | 'spec' | 'proof' by the path alone, or null. */
 export function entryKind(path) {
   if (typeof path !== 'string') return null;
   return Object.keys(KINDS).find((k) => KINDS[k].test(path)) ?? null;
@@ -50,7 +33,6 @@ export function entryKind(path) {
 
 const filled = (v) => typeof v === 'string' && v.trim() !== '';
 
-/** Every problem of the list, one message each, starting with the entry's path (or `entry N`). Empty when clean. */
 export function quarantineProblems(entries, { exists, tiers = {} }) {
   const problems = [];
   const seen = new Set();
@@ -76,12 +58,10 @@ export function quarantineProblems(entries, { exists, tiers = {} }) {
   return problems;
 }
 
-/** The listed paths of one kind, or of every kind when `kind` is omitted. */
 export function quarantinedPaths(entries, kind) {
   return new Set(entries.map((e) => e?.path).filter((p) => (kind ? entryKind(p) === kind : entryKind(p) !== null)));
 }
 
-/** The tools/verify-…-cdp.mjs path that npm script `name` runs, or null. */
 export function proofScriptPath(scripts, name) {
   const m = /(?:^|\s)(tools\/verify-[A-Za-z0-9._-]+-cdp\.mjs)(?=\s|$)/.exec(String(scripts?.[name] ?? ''));
   return m ? m[1] : null;
@@ -89,20 +69,16 @@ export function proofScriptPath(scripts, name) {
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Playwright testIgnore: one anchored RegExp per quarantined spec, none inside the quarantine run itself. */
 export function specIgnores(root, env) {
   if (env.WORCA_QUARANTINE_RUN === '1') return [];
   return [...quarantinedPaths(readQuarantine(root), 'spec')].map((p) => new RegExp(`^${escapeRe(join(root, p))}$`));
 }
 
-/** The history with `record` appended, oldest first, at most `max` runs kept. A wrong-shaped history counts as empty. */
 export function mergeHistory(history, record, max = HISTORY_MAX) {
   const runs = Array.isArray(history?.runs) ? history.runs : [];
   return { version: 1, runs: [...runs, record].slice(-max) };
 }
 
-/** One history from several (the newest dev runs', which can diverge when runs overlap): every run once by runId,
- *  sorted by `at`, oldest first. A wrong-shaped history counts as empty. */
 export function unionHistories(histories) {
   const byId = new Map();
   for (const h of histories)
@@ -110,14 +86,12 @@ export function unionHistories(histories) {
   return { version: 1, runs: [...byId.values()].sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? ''))) };
 }
 
-/** Every quarantine-history.json in DIR itself or in one of its direct subfolders (one per downloaded run). */
 function readHistories(dir) {
   let names = [];
-  try { names = readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => join(dir, d.name)); } catch { /* no dir: none */ }
+  try { names = readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => join(dir, d.name)); } catch {}
   return [dir, ...names].map((d) => readJsonFile(join(d, 'quarantine-history.json'))).filter(Boolean);
 }
 
-/** { [path]: { passed, ran } } over the history's runs; `not run` counts in neither. */
 export function passRates(history, paths) {
   const runs = Array.isArray(history?.runs) ? history.runs : [];
   return Object.fromEntries(paths.map((p) => {
@@ -133,7 +107,6 @@ export function passRates(history, paths) {
 const cell = (s) => String(s ?? '').replace(/\r?\n/g, ' ').replace(/\|/g, '\\|');
 const rateCell = (r) => (r?.ran ? `${r.passed}/${r.ran} (${Math.round((100 * r.passed) / r.ran)}%)` : 'no runs yet');
 
-/** The job summary: one row per entry, in list order. */
 export function renderQuarantineSummary({ entries, results, rates, window }) {
   const out = ['## Quarantined tests', ''];
   if (!entries.length) return [...out, 'No quarantined entries.', ''].join('\n');
@@ -142,8 +115,6 @@ export function renderQuarantineSummary({ entries, results, rates, window }) {
     out.push(`| \`${cell(e.path)}\` | ${cell(results[e.path] ?? 'not run')} | ${rateCell(rates[e.path])} | ${cell(e.reason)} | ${cell(e.exitCondition)} |`);
   return [...out, ''].join('\n');
 }
-
-// ── CLI ──────────────────────────────────────────────────────────────────────────────────────
 
 const USAGE = `usage: node tools/quarantine.mjs COMMAND [--root DIR]
   list --kind test|spec|proof
@@ -188,7 +159,6 @@ function parseCli(argv) {
 
 const readJsonFile = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
 
-/** The validated list of `root`, or exit 2 with each problem on stderr. */
 function validList(root) {
   let entries;
   try { entries = readQuarantine(root); } catch (e) { console.error(e.message); process.exit(2); }

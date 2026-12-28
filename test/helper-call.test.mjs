@@ -1,4 +1,3 @@
-// The helper call (plans/requirements-9c-design.md §4, D12, D13). Fake run and fake gate only: no CLI is spawned.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
@@ -271,7 +270,6 @@ test('broker lock: with the credential broker on, a non-Claude call is NOT_READY
       assert.equal(calls.length, 0, `${engine}: no spawn`);
       assert.equal(gate.calls.length, 0, `${engine}: refused before the readiness check`);
     }
-    // Claude still runs through the broker, unchanged.
     const { run, calls } = runner([result({ costUsd: 0.03 })]);
     const claudeOptions = { cwd: '/w', prompt: 'p', model: 'sonnet', tools: [], spawnKind: 'aux' };
     const r = await helperCall({ ...base, engine: 'claude', profile: 'none', claudeOptions }, { run, gate: ok, retryEnv: RETRY });

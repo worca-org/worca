@@ -1,12 +1,8 @@
-// test/helpers/sidebar-harness.mjs — boots the REAL extension/src/sidebar/sidebar.mjs in jsdom: a fake WebExtension
-// API, a routed fetch, a fake WebSocket and node:test mock timers (the offline retry, the pairing poll). Each
-// bootSidebar() evaluates a fresh copy of the module (a query string) against a fresh document.
 import { mock } from 'node:test';
 import { JSDOM } from 'jsdom';
 
 let seq = 0;
 const live = { h: null };
-// ext-api.mjs binds `api` ONCE per process, so this one object stays; each harness swaps what it delegates to.
 globalThis.chrome = {
   runtime: { id: 'wx-test', getURL: (p = '') => `chrome-extension://wx-test/${p}`, connect: () => live.h.connect() },
   windows: { getCurrent: async () => ({ id: 1 }) },
@@ -18,7 +14,7 @@ globalThis.chrome = {
       set: async (o) => { Object.assign(live.h.store, o); },
       remove: async (k) => { for (const x of [].concat(k)) delete live.h.store[x]; },
     },
-    session: { get: async () => ({}), set: async () => {} },
+    session: { get: async (k) => (k in live.h.session ? { [k]: live.h.session[k] } : {}), set: async (o) => { Object.assign(live.h.session, o); } },
     onChanged: { addListener() {} },
   },
 };
@@ -26,18 +22,13 @@ globalThis.chrome = {
 export const ok = (body, status = 200) => ({ status, body });
 export const OFFLINE = 'offline';
 
-/**
- * @param {{storage?:object, route?:(path:string, opts:object, method:string)=>({status?:number, body:any}|'offline'|null), commands?:object[]}} o
- *   commands: what chrome.commands.getAll() answers (the bound shortcuts).
- *   route: null or 'offline' → the fetch throws (nothing answers).
- */
-export async function bootSidebar({ storage = {}, route = () => null, commands = [] } = {}) {
+export async function bootSidebar({ storage = {}, session = {}, route = () => null, commands = [], onPost = () => {} } = {}) {
   mock.timers.reset();
   mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const dom = new JSDOM('<!doctype html><html lang="en" data-theme="system"><body><div id="app" class="wx-app"></div></body></html>', { url: 'chrome-extension://wx-test/sidebar.html' });
   const w = dom.window;
   const h = {
-    dom, win: w, doc: w.document, store: { ...storage }, posted: [], calls: [], headers: [], tabsCreated: [], sockets: [], route, commands, bgListeners: [],
+    dom, win: w, doc: w.document, store: { ...storage }, session: { ...session }, posted: [], calls: [], headers: [], tabsCreated: [], sockets: [], route, commands, bgListeners: [],
     localGet(keys) {
       const out = {};
       for (const k of keys == null ? Object.keys(h.store) : [].concat(keys)) if (k in h.store) out[k] = h.store[k];
@@ -46,15 +37,16 @@ export async function bootSidebar({ storage = {}, route = () => null, commands =
     connect() {
       const listeners = [];
       h.bgListeners = listeners;
-      return { postMessage: (m) => h.posted.push(m), onMessage: { addListener(fn) { listeners.push(fn); } }, onDisconnect: { addListener() {} } };
+      return { postMessage: (m) => { h.posted.push(m); onPost(m, h); }, onMessage: { addListener(fn) { listeners.push(fn); } }, onDisconnect: { addListener() {} } };
     },
-    /** Deliver a service-worker message to the sidebar (tab / quote / capture / capture-failed / notice). */
     async fromBackground(m) { for (const fn of h.bgListeners) fn(m); await h.flush(); },
     async flush() { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); },
     async tick(ms) { mock.timers.tick(ms); await h.flush(); },
     $: (s) => w.document.querySelector(s),
     $$: (s) => [...w.document.querySelectorAll(s)],
     click(el) { el.dispatchEvent(new w.MouseEvent('click', { bubbles: true })); return h.flush(); },
+    type(value) { const input = h.$('textarea.ask-input'); input.value = value; input.dispatchEvent(new w.Event('input', { bubbles: true })); },
+    frame(f, socket = h.sockets.at(-1)) { socket.onmessage({ data: JSON.stringify(f) }); return h.flush(); },
     change(el, value) { el.value = value; el.dispatchEvent(new w.Event('change', { bubbles: true })); return h.flush(); },
     paths: () => h.calls.map((c) => c.split(' ')[1].replace(/^https?:\/\/[^/]+/, '')),
   };
@@ -75,7 +67,7 @@ export async function bootSidebar({ storage = {}, route = () => null, commands =
     const u = new URL(url);
     h.headers.push(opts.headers || {});
     h.calls.push(`${method} ${u.origin}${u.pathname}${u.search}${opts.body ? ` ${opts.body}` : ''}`);
-    const r = h.route(`${u.pathname}${u.search}`, opts, method, u);
+    const r = await h.route(`${u.pathname}${u.search}`, opts, method, u);
     if (r == null || r === OFFLINE) throw new TypeError('fetch failed');
     const status = r.status || 200;
     return { ok: status < 400, status, json: async () => r.body };
@@ -93,7 +85,6 @@ export const SNAP = (id, context = null) => ({
   attachments: [], runLinks: [], inFlight: null, worktrees: [],
 });
 
-/** Routes for a paired sidebar: hello, status, models, threads, plus `extra` (checked first). */
 export function pairedRoutes(extra = null, { projects = [], workspaces = [], threads = [] } = {}) {
   return (path, opts, method) => {
     const r = extra ? extra(path, opts, method) : null;

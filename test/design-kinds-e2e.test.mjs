@@ -1,7 +1,3 @@
-// test/design-kinds-e2e.test.mjs — decks and video end to end on the mock engine: the real server, the real chat
-// route and the mock engine build a pitch, a presentation and a video, and a change round on a deck. Each row checks
-// the plan frames, the served build and run docs (the board while building, the real deck or film at the end, `.kit/`
-// a 404), `dist` and the HTML export.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -13,14 +9,13 @@ import { updateDesign } from '../src/core/design/store.mjs';
 import { BRIDGE_MARKER } from '../src/core/design/assemble.mjs';
 
 const { base: origin, call, openWs, waitFrame, settled } = await bootDesignChat(after);
-const fetchRaw = (path) => fetch(origin + path);   // the mint answers a path (`preview-gate.mjs:167`); no auth headers, as a frame's own requests
-const stageOf = (html) => new JSDOM(html).window.document.querySelector('body deck-stage');   // no scripts run; the kit's text quotes `no-rail` itself
+const fetchRaw = (path) => fetch(origin + path);
+const stageOf = (html) => new JSDOM(html).window.document.querySelector('body deck-stage');
 const MODEL = { model: 'claude-opus-5-5', effort: 'high' };
 
 async function buildKind(kind) {
   const frames = []; const ws = await openWs((f) => frames.push(f));
   const d = (await call('POST', '/api/design', { kind, title: kind })).body;
-  // A video's first start asks about sound first (Design sound C1); the API cannot set it, so the store answers it.
   if (kind === 'video') updateDesign(d.design.id, { sound: { on: false } });
   await call('POST', `/api/ask/threads/${d.threadId}/messages`, { text: `A ${kind}. MOCK_SECTIONS=3`, ...MODEL, design: { designId: d.design.id, pins: [] } });
   await waitFrame(frames, (f) => f.type === 'design-build' && f.designId === d.design.id && f.status === 'done', 60000);
@@ -67,7 +62,7 @@ test('a video: durations on the plan, the film in the run doc, an export that pl
 
 test('a change round on a deck goes back to the board, and the run doc after', async () => {
   const { d, base } = await buildKind('pitch');
-  await settled(d.threadId);   // else the route answers 409 `turn in flight` (`askTurnRefusal`, `ui/routes/chat/thread-turns.mjs:160`)
+  await settled(d.threadId);
   const frames = []; const ws = await openWs((f) => frames.push(f));
   const mine = (f) => f.type === 'design-build' && f.designId === d.design.id;
   assert.equal((await call('POST', `/api/ask/threads/${d.threadId}/messages`, { text: 'Make it bolder', ...MODEL, design: { designId: d.design.id, pins: [] } })).status, 202);
@@ -81,14 +76,12 @@ test('a change round on a deck goes back to the board, and the run doc after', a
   assert.equal(stageOf(await (await fetchRaw(`${base}/run/`)).text()).hasAttribute('no-rail'), true);
 });
 
-// Only the real route proves the chat hand-off's staging and the preview gate's serving together: the run doc loads
-// worca's fonts from assets/worca/ (same origin), never from `.kit/`.
 test('a document: no board, a TOC in the run doc, worca\'s fonts, a PDF-ready export', async () => {
   const { d, frames, base } = await buildKind('document');
   const plan = frames.filter((f) => f.type === 'design-plan').at(-1);
   assert.deepEqual([plan.canvas.w, plan.sections.length, plan.sections[0].estHeight], [794, 3, 600]);
   const build = await (await fetchRaw(`${base}/build/`)).text();
-  const buildDoc = new JSDOM(build).window.document;   // the bridge script's own text names the board, so the DOM is read
+  const buildDoc = new JSDOM(build).window.document;
   assert.equal(buildDoc.querySelector('deck-stage, [data-worca-board], [data-film], style[data-worca-board-css]'), null);
   const run = await (await fetchRaw(`${base}/run/`)).text();
   assert.ok(run.includes('data-worca-toc') && run.includes('@page{size:A4'));

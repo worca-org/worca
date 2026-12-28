@@ -1,19 +1,6 @@
-// ui/public/chat-settings-view.mjs
-// Pure DOM renderers for the Settings "Chat notifications" card
-// (chat-connectivity-design.md §4.8). Same contract as plugins-view.mjs:
-// detached elements, no fetch, no listeners — app.js owns I/O and mounting;
-// node:test drives these via jsdom. (One exception: the Ask web fields keep their own
-// dirty flag with input/change listeners on their detached wrapper — no I/O.)
-
 import { makeSwitch } from './switch.mjs';
 import { chip } from './flags.mjs';
-
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
+import { h } from './dom.mjs';
 
 const EVENTS = [
   ['question', 'Approval / question needed', 'a pipeline is blocked waiting on you (the one to keep on)'],
@@ -24,12 +11,6 @@ const EVENTS = [
   ['prWatch', 'Watched pull requests', 'fix started, published, or needs a person'],
 ];
 
-/**
- * renderChatSettings({prefs, channels}) -> detached card body.
- * prefs = chatPrefs() shape {notify, channels}; channels = /api/chat/status
- * rows. Inputs carry data-ev / data-channel-key; the Test button carries
- * data-plugin + data-channel-id + .chat-test for app.js's delegated listener.
- */
 export function renderChatSettings({ prefs, channels } = {}, { doc = globalThis.document } = {}) {
   const p = prefs || { notify: {}, channels: {} };
   const root = h(doc, 'div', 'chat-settings');
@@ -87,9 +68,6 @@ export function renderChatSettings({ prefs, channels } = {}, { doc = globalThis.
     ctl.appendChild(test);
     row.appendChild(ctl);
     chBox.appendChild(row);
-    // Command reach (/api/chat/status `commands`): an inbound channel with an empty
-    // allow-list notifies but ignores every reply — the silent failure behind
-    // "my /approve did nothing". Say so, and name the last chat that was refused.
     const cmd = c.capabilities?.inbound !== false && c.commands ? c.commands : null;
     if (cmd && cmd.allowed === 0) {
       const off = h(doc, 'small', 'hint warn chat-commands-off',
@@ -110,7 +88,6 @@ export function renderChatSettings({ prefs, channels } = {}, { doc = globalThis.
   return root;
 }
 
-/** collectChatSettings(root) -> the POST /api/settings {chat} patch. */
 export function collectChatSettings(root) {
   const notify = {};
   for (const cb of root.querySelectorAll('input.chat-ev[data-ev]')) notify[cb.dataset.ev] = cb.checked;
@@ -121,40 +98,28 @@ export function collectChatSettings(root) {
   return { notify, channels };
 }
 
-/**
- * The Settings → Ask Worca "Create and run scripts" row (scripts-workbench W20). Lives here
- * with the other chat-pref controls because the value is one of `chatPrefs()`; it is mounted
- * in the Ask Worca card, not in Chat notifications, and saves with that card's Save button.
- * Default ON: only a stored `false` switches the chat's save_script / test_script off.
- */
 export function renderScriptToolsToggle({ prefs } = {}, { doc = globalThis.document } = {}) {
   const { row, input } = makeSwitch(doc, { label: 'Create and run scripts', checked: prefs?.scriptTools !== false, inputClass: 'ask-script-tools' });
   input.id = 'askScriptTools';
   return row;
 }
 
-/** collectScriptToolsToggle(root) -> the POST /api/settings {chat} patch of the Ask Worca card. */
 export function collectScriptToolsToggle(root) {
   const cb = root && typeof root.querySelector === 'function' ? root.querySelector('input.ask-script-tools') : null;
   return { scriptTools: cb ? cb.checked : true };
 }
 
-/** Settings → Ask Worca "Suggest a next prompt" row: the ghost text after each reply (one cheap model call per reply).
- *  Default ON; saved with the Ask Worca card. */
 export function renderSuggestionsToggle({ prefs } = {}, { doc = globalThis.document } = {}) {
   const { row, input } = makeSwitch(doc, { label: 'Suggest a next prompt after each reply', checked: prefs?.suggestions !== false, inputClass: 'ask-suggestions' });
   input.id = 'askSuggestions';
   return row;
 }
 
-/** collectSuggestionsToggle(root) -> the {chat} patch part for the toggle. */
 export function collectSuggestionsToggle(root) {
   const cb = root && typeof root.querySelector === 'function' ? root.querySelector('input.ask-suggestions') : null;
   return { suggestions: cb ? cb.checked : true };
 }
 
-/** Settings › Chat "Summarise commands" (#911, flag commandSummaries): chat commands as one-line rows.
- *  Default ON; saved with the Ask Worca card. The host carries data-flag, so the row hides with the flag. */
 export function renderSummariesToggle({ prefs } = {}, { doc = globalThis.document } = {}) {
   const wrap = doc.createElement('div');
   const { row, input } = makeSwitch(doc, { label: 'Summarise commands', checked: prefs?.summariseCommands !== false, inputClass: 'ask-summaries' });
@@ -169,14 +134,11 @@ export function renderSummariesToggle({ prefs } = {}, { doc = globalThis.documen
   return wrap;
 }
 
-/** collectSummariesToggle(root) -> the {chat} patch part for the switch. */
 export function collectSummariesToggle(root) {
   const cb = root && typeof root.querySelector === 'function' ? root.querySelector('input.ask-summaries') : null;
   return { summariseCommands: cb ? cb.checked : true };
 }
 
-/** Settings › Chat "Reply when a run asks or ends" (plan 06 C16): the chat replies by itself when a run it started
- *  asks, fails or finishes. Default ON; saved with the Chat card. */
 export function renderReplyToRunsToggle({ prefs } = {}, { doc = globalThis.document } = {}) {
   const wrap = doc.createElement('div');
   const { row, input } = makeSwitch(doc, { label: 'Reply when a run asks or ends', checked: prefs?.replyToRuns !== false, inputClass: 'ask-run-replies' });
@@ -188,15 +150,11 @@ export function renderReplyToRunsToggle({ prefs } = {}, { doc = globalThis.docum
   return wrap;
 }
 
-/** collectReplyToRunsToggle(root) -> the {chat} patch part for the switch: a host with no control means ON. */
 export function collectReplyToRunsToggle(root) {
   const cb = root && typeof root.querySelector === 'function' ? root.querySelector('input.ask-run-replies') : null;
   return { replyToRuns: cb ? cb.checked : true };
 }
 
-/** Settings › Chat "Start runs without asking" (chat flow C1): `chat.runStart` 'auto' (ON, the default) starts the work
- *  the person asks for by itself; 'ask' (OFF) always shows the card first. Only a stored 'ask' turns it off, as
- *  chatPrefs reads it. Saved with the Chat card. */
 export function renderRunStartToggle({ prefs } = {}, { doc = globalThis.document } = {}) {
   const wrap = doc.createElement('div');
   const { row, input } = makeSwitch(doc, { label: 'Start runs without asking', checked: prefs?.runStart !== 'ask', inputClass: 'ask-run-start' });
@@ -208,13 +166,11 @@ export function renderRunStartToggle({ prefs } = {}, { doc = globalThis.document
   return wrap;
 }
 
-/** collectRunStartToggle(root) -> the {chat} patch part for the switch: a host with no control means ON ('auto'). */
 export function collectRunStartToggle(root) {
   const cb = root && typeof root.querySelector === 'function' ? root.querySelector('input.ask-run-start') : null;
   return { runStart: !cb || cb.checked ? 'auto' : 'ask' };
 }
 
-/** Ask Worca → Web access (docs/guardrails.md "Web access"): off by default; the allowlist is enforced by worca's server. */
 export function renderAskWebFields({ askWeb } = {}, { doc = globalThis.document } = {}) {
   const w = askWeb || { enabled: false, anyHost: false, allowedDomains: [], search: null };
   const wrap = h(doc, 'div', 'ask-web drows');
@@ -238,8 +194,6 @@ export function renderAskWebFields({ askWeb } = {}, { doc = globalThis.document 
   const ctlOf = (...kids) => { const c = h(doc, 'div', 'drow-control'); c.append(...kids); return c; };
   const rowOf = (cls, ...kids) => { const r = h(doc, 'div', cls); r.append(...kids); return r; };
   const s = w.search || {};
-  // Dirty flag: the card posts askWeb only after the user touched a web field, so saving the other
-  // Ask limits never rewrites the stored web settings.
   const markDirty = () => { wrap.dataset.dirty = '1'; };
   wrap.addEventListener('input', markDirty);
   wrap.addEventListener('change', markDirty);
@@ -253,7 +207,6 @@ export function renderAskWebFields({ askWeb } = {}, { doc = globalThis.document 
   return wrap;
 }
 
-/** The askWeb POST value, or null when the user did not touch the web fields (nothing to send). */
 export function collectAskWebFields(root) {
   if (root.querySelector('.ask-web')?.dataset.dirty !== '1') return null;
   const q = (id) => root.querySelector(`#${id}`);

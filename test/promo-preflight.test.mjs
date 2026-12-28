@@ -1,6 +1,3 @@
-// Promo video spec §Preflight: a run whose graph carries promoCapture / promoRender checks Chrome and
-// ffmpeg at run start and refuses with one line per missing tool and its install hint for THIS host.
-// The lookups are injected (`mediaTools`), so the suite never depends on what this machine has.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
@@ -17,7 +14,6 @@ const FIND_TOOLS = fileURLToPath(new URL('../assets/promo-kit/tools/find-tools.m
 const kit = await import(new URL('../assets/promo-kit/tools/find-tools.mjs', import.meta.url).href);
 const hints = kit.toolHints(process.platform);
 
-/** Lookups that find nothing, with the kit's REAL hints; `calls` records every lookup. */
 function missingTools() {
   const calls = [];
   return {
@@ -51,26 +47,21 @@ test('mediaToolProblems: one line per missing tool, naming the cards and the hos
   assert.ok(lines[0].endsWith(hints.chrome), lines[0]);
   assert.match(lines[1], /^"Promo Render" needs ffmpeg/);
   assert.ok(lines[1].endsWith(hints.ffmpeg), lines[1]);
-  // Found tools are not reported; capture alone needs no ffmpeg.
   const chromeOnly = { ...missingTools(), findChrome: () => '/x/chrome' };
   assert.deepEqual(await mediaToolProblems(ctx([render]), { tools: chromeOnly }), [lines[1].replace('"Promo Capture", ', '')]);
   const capOnly = missingTools();
   assert.equal((await mediaToolProblems(ctx([capture]), { tools: capOnly })).length, 1);
   assert.deepEqual(capOnly.calls, ['chrome'], 'a capture-only graph never looks for ffmpeg');
-  // The hint is the one for the host the run is on.
   const win = await mediaToolProblems(ctx([render]), { tools: missingTools(), platform: 'win32' });
   assert.ok(win[1].endsWith(kit.toolHints('win32').ffmpeg), win[1]);
 });
 
 test('mediaToolProblems: a mock run and a graph without promo cards never consult the lookups', async () => {
-  // Mock: the agent runs on the mock engine and the script's declared mock spawns nothing.
   assert.deepEqual(await mediaToolProblems(ctx([capture, render]), { mocked: true, tools: throwingTools() }), []);
-  // No promo card: untouched.
   const plain = ctx([{ nodeId: 'n_plan', kind: 'agent', key: 'planner' }, { nodeId: 'n_task', kind: 'task', key: null },
     { nodeId: 'n_tests', kind: 'script', key: 'runTests' }]);
   assert.deepEqual(await mediaToolProblems(plain, { tools: throwingTools() }), []);
   assert.deepEqual(await mediaToolProblems(null, { tools: throwingTools() }), []);
-  // A mock run still checks a script card that declares NO mock: it really runs.
   const real = { ...render, mock: null };
   const lines = await mediaToolProblems(ctx([real]), { mocked: true, tools: missingTools() });
   assert.equal(lines.length, 2);

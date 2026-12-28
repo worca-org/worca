@@ -1,6 +1,3 @@
-// test/git-info-closing.test.mjs
-// The PR body's issue link: which source URLs are GitHub issues, and the Closes line
-// issueClosingLine adds (same repo #N, other repo owner/repo#N, nothing when already closed).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseGithubIssueUrl, issueClosingLine } from '../src/core/git-info.mjs';
@@ -85,14 +82,11 @@ test('promptIssueRefLine: issues of the PR repo the prompt names on purpose', as
   const refs = (prompt, o = {}) => promptIssueRefLine({ prompt, baseRepo: 'Up/Repo', body: '', ...o });
   assert.equal(refs('see https://github.com/up/repo/issues/12 and fixes #7'), 'Refs #12, #7');
   assert.equal(refs('up/repo#3, issue #3 again, Issue: #9'), 'Refs #3, #9');
-  // other repos, pull requests and a bare #N are not issues of this repo
   assert.equal(refs('https://github.com/other/repo/issues/4 other/repo#5 https://github.com/up/repo/pull/6 step #2'), '');
   assert.equal(refs('no issue here'), '');
   assert.equal(refs(null), '');
-  // the description already links one, or no base repo is known
   assert.equal(refs('issue #8', { body: 'Refs #1' }), '');
   assert.equal(refs('issue #8', { body: 'Closes up/repo#1' }), '');
   assert.equal(refs('issue #8', { baseRepo: null }), '');
-  // at most five
   assert.equal(refs('issues #1 issue #2 issue #3 issue #4 issue #5 issue #6'), 'Refs #1, #2, #3, #4, #5');
 });

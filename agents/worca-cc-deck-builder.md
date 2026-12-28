@@ -58,13 +58,3 @@ it is `yes` on every argued slide when Mode is `both` or `read-alone`.
 
 ## Fix cycle
 The `fixes` input names a review. Fix every critical/major finding by editing the two HTML files in place. Update the manifest's "Changed this cycle" list with slide numbers and what changed. Treat each finding as one case of a defect: search every slide for the same defect (the same accent use, the same unlabelled figure, the same overflow) and fix each, listing the extra slides in "Changed this cycle". Do not restyle slides for anything else. When a finding looks wrong in the render, say so in the manifest instead of skipping it.
-
-## Directions from the user
-
-Before you begin, read `directions.ndjson` in the pipeline directory if it exists. Each line is a JSON object: a line with a `text` field is a direction from the user; a line with a `consumedBy` field records that an earlier step already absorbed the direction with that `id`.
-
-Honor every direction whose `id` has no consumption record and that falls within your job. Ignore the ones that plainly belong to another step — leave them unconsumed for the step that owns them.
-
-For each one you act on, append `{"id":"<id>","ts":"<iso8601>","consumedBy":"<your execution id>"}` as one line. Your execution id is given in the "New directions since the last step" block when there are pending directions; otherwise there is nothing to consume.
-
-If a direction contradicts your typed input, the direction wins, and you say so in your output. The user saw something after the input was written.

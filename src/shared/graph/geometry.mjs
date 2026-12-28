@@ -1,35 +1,16 @@
-// src/shared/graph/geometry.mjs
-// THE geometry: card sizing, port anchors and model-driven card/port hit tests.
-// Wire SHAPE lives in curves.mjs. Framework-free and DOM-free so the whole render
-// path derives from the model's x/y — zero getBoundingClientRect on the pointer
-// path, and every claim is unit-testable without jsdom. style.css consumes these
-// numbers ONLY through the --gv-* custom properties injectGeometry writes, so the
-// CSS box model can never drift from nodeSize.
-//
-// Card anatomy (2026-10-09 Workflows redesign, composer-mockup.html): a LABEL ROW
-// sits ABOVE the card box (icon tile + title + meta; LABEL_H includes its 8px gap
-// and is never billed by nodeSize), the frosted body holds the input zone (the
-// await gate is its LAST row) and the output zone, then a caption footer (Task /
-// End / OR) or — `describe` on, agent/script only — the description footer.
 export const NODE_W = 232;
 export const LABEL_H = 26;
 export const ROW_H = 22;
 export const SEP_H = 9;
 export const PAD_T = 6;
 export const PAD_B = 6;
-/** The ring is a box-shadow: anchors sit exactly on the card edge. */
 export const BORDER = 0;
 export const DOT = 12;
-/** Caption footer of Task / End / OR cards. */
 export const CAP_H = 27;
-/** Description footer of agent / script cards (edit hosts only — `describe`). */
 export const DESC_H = 46;
 export const FOOT_H = 26;
 export const EXEC_ROW_H = 22;
-/** The model·effort chip band at the top of an AGENT body (auto-proposal hosts only). */
 export const BAND_H = 24;
-/** Sub-agent fan squares per wrapped line. The squares are 7px + 3px gap, so a
- *  full line is 16·10 − 3 = 157px (--gv-fan-w), leaving the ×N tail its column. */
 export const FAN_PER_ROW = 16;
 export const FAN_ROW_W = FAN_PER_ROW * 10 - 3;
 export const SNAP = 11;
@@ -38,13 +19,10 @@ export const WIRE_HIT_TOL = 6;
 export const ZOOM_MIN = 0.4;
 export const ZOOM_MAX = 1.6;
 export const ZOOM_K = 0.002;
-/** Multiplier per zoom-BUTTON press. */
 export const ZOOM_STEP = 1.2;
-/** First row centre from the top of the card box: 6 + 11. */
 export const ROW0 = PAD_T + ROW_H / 2;
 
 const px3 = (v) => `${Math.round(v * 1000) / 1000}px`;
-/** Every CSS-visible number at `scale`, as the custom properties style.css reads. */
 export function geometryCssVars(scale = 1) {
   const s = Number(scale) > 0 ? Number(scale) : 1;
   return Object.freeze({
@@ -70,20 +48,12 @@ const hasAwaitRow = (ports) => (Array.isArray(ports?.inputs) ? ports.inputs : []
 const outs = (ports) => (Array.isArray(ports?.outputs) ? ports.outputs : []);
 const inRows = (ports) => metaInputs(ports).length + (hasAwaitRow(ports) ? 1 : 0);
 const bandOf = (node, band) => (band && node?.kind === 'agent' ? BAND_H : 0);
-/** The footer under the port rows: the description (describe hosts, agent/script), else the caption. */
 const capOf = (node, describe) => (describe && DESCRIBED.has(node?.kind) ? DESC_H : CAPTION_SET.has(node?.kind) ? CAP_H : 0);
 
 export function fanLines(n) {
   return Math.max(1, Math.ceil((Number(n) || 0) / FAN_PER_ROW));
 }
 
-/**
- * @param {{kind:string}} node
- * @param {{inputs:Array, outputs:Array}} ports  RESOLVED ports (await included for agents/scripts)
- * @param {{footerRows?:number, band?:boolean, scale?:number, describe?:boolean}} [opts]  footer LINES of a
- *   run card (the first is FOOT_H tall, every further one EXEC_ROW_H); `band` bills BAND_H on an agent;
- *   `describe` bills the description footer on agent/script cards; `scale` multiplies the box.
- */
 export function nodeSize(node, ports, { footerRows = 0, band = false, scale = 1, describe = false } = {}) {
   const ins = inRows(ports);
   const o = outs(ports).length;
@@ -93,8 +63,6 @@ export function nodeSize(node, ports, { footerRows = 0, band = false, scale = 1,
   return { w: NODE_W * scale, h: h * scale };
 }
 
-/** Inputs (the await gate last) anchor on the LEFT edge, outputs on the RIGHT edge. No anchor depends on
- *  a footer. Offsets scale; node.x/y do not. */
 export function portAnchor(node, ports, portId, dir, { band = false, scale = 1 } = {}) {
   const at = (dx, dy) => ({ x: node.x + dx * scale, y: node.y + dy * scale });
   const top0 = ROW0 + bandOf(node, band);
@@ -112,7 +80,6 @@ export function portAnchor(node, ports, portId, dir, { band = false, scale = 1 }
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
-/** Snap to the 11px half-grid (the 22px dot grid's half step). DRAG only. */
 export function snap(value, grid = SNAP) {
   return Math.round(value / grid) * grid;
 }
@@ -125,7 +92,6 @@ export function hitPort(anchor, pt, r = PORT_HIT_R) {
   return Math.hypot(pt.x - anchor.x, pt.y - anchor.y) <= r;
 }
 
-/** The union of the card boxes AND their label rows, optionally padded. null when there is nothing. */
 export function graphBounds(tpl, portsFn, { pad = 0, footerRowsOf, band = false, scale = 1, describe = false } = {}) {
   const nodes = (Array.isArray(tpl?.nodes) ? tpl.nodes : [])
     .filter((n) => Boolean(n) && typeof n === 'object' && !Array.isArray(n));
@@ -142,7 +108,6 @@ export function graphBounds(tpl, portsFn, { pad = 0, footerRowsOf, band = false,
   return { x: minX - pad, y: minY - pad, w: maxX - minX + 2 * pad, h: maxY - minY + 2 * pad };
 }
 
-/** Fit `bounds` into a viewport: `screen = world·z + t`. zoomMax defaults to 1 — auto-fit never magnifies past 1×. */
 export function fitBounds(bounds, viewport, { zoomMin = ZOOM_MIN, zoomMax = 1 } = {}) {
   const width = Number(viewport?.width) || 0;
   const height = Number(viewport?.height) || 0;

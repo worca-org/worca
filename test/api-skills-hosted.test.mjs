@@ -1,6 +1,3 @@
-// test/api-skills-hosted.test.mjs — a hosted Worca (remote access on) imports skills only from a git URL or a pasted
-// SKILL.md: the server's folders and its user's ~/.claude/skills are not the viewer's. A separate file because REMOTE_MODE
-// is fixed when ui/server.mjs is imported; remote access is on as in api-actions-remote.test.mjs (a local JWKS).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -18,7 +15,6 @@ const ENV_KEYS = ['WORCA_HOME', 'HOME', 'USERPROFILE', 'WORCA_ALLOWED_HOSTS', 'W
 const prev = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 let homeDir, srv, port;
 
-/** A request through the public Host with a valid Access token (a signed-in person). */
 function remote(method, path, body) {
   const data = body === undefined ? null : JSON.stringify(body);
   return new Promise((res, rej) => {
@@ -79,7 +75,6 @@ test("hosted: a git source is https:// only and inside WORCA_CLONE_ALLOW — fil
     assert.equal(r.status, 400, url);
     assert.equal(r.body.error, 'a hosted Worca imports skills from an https:// git URL only', url);
   }
-  // As typed, as git fetches it: one repository, no port, credentials, query or encoded characters (planClone's rules).
   for (const url of ['https://github.com:8443/acme/r', 'https://127.0.0.1:7777/a/b', 'https://bob@github.com/acme/r',
     'https://github.com/evil/%2e%2e/acme/r', 'https://github.com/acme/x%2F..%2F..%2Fevil%2Fr', 'https://github.com/acme/r?x=1',
     'https://github.com/acme', 'https://github.com/a/b/c', 'https:///github.com/a/b', 'https://github.com\\@evil.example/a/b',
@@ -88,7 +83,6 @@ test("hosted: a git source is https:// only and inside WORCA_CLONE_ALLOW — fil
     assert.equal(r.status, 400, url);
     assert.equal(r.body.error, 'a hosted Worca imports skills from a URL naming one repository, like https://github.com/owner/repo (no port, credentials, query or encoded characters)', url);
   }
-  // The deployment's clone allowlist covers skill imports too (no fetch happens: refused before git runs).
   const prevAllow = process.env.WORCA_CLONE_ALLOW;
   process.env.WORCA_CLONE_ALLOW = 'github.com/acme/*';
   try {
@@ -103,7 +97,6 @@ test("hosted: a git source is https:// only and inside WORCA_CLONE_ALLOW — fil
   } finally {
     if (prevAllow === undefined) delete process.env.WORCA_CLONE_ALLOW; else process.env.WORCA_CLONE_ALLOW = prevAllow;
   }
-  // A library skill from a folder (imported while this Worca was local) is not re-read from the server's disk once hosted.
   const { stageImport } = await import('../src/core/skills-registry/import.mjs');
   const { commitImport, stageDirOf, skillsDir } = await import('../src/core/skills-registry/library.mjs');
   const staged = await stageImport({ kind: 'dir', path: join(homeDir, '.claude', 'skills', 'graphify') });
@@ -111,7 +104,6 @@ test("hosted: a git source is https:// only and inside WORCA_CLONE_ALLOW — fil
   const r = await remote('POST', `/api/skills/${encodeURIComponent('skill:library:graphify')}/update/preview`);
   assert.equal(r.status, 409, JSON.stringify(r.body));
   assert.equal(r.body.error, "this skill's origin cannot be fetched here: a hosted Worca imports skills from an https:// git URL only");
-  // …nor a git origin that is not an https:// one (written while this Worca was local): git never runs for it.
   const libFile = join(skillsDir(), 'library.json');
   const lib = JSON.parse(await readFile(libFile, 'utf8'));
   lib.skills.graphify.origin = { kind: 'git', url: 'file:///etc/skills', ref: null, subdir: null, sha: 'a'.repeat(40) };
@@ -119,7 +111,6 @@ test("hosted: a git source is https:// only and inside WORCA_CLONE_ALLOW — fil
   const g = await remote('POST', `/api/skills/${encodeURIComponent('skill:library:graphify')}/update/preview`);
   assert.equal(g.status, 409, JSON.stringify(g.body));
   assert.equal(g.body.error, r.body.error);
-  // …and an https:// git origin is checked like an import: the deployment's allowlist answers, never git.
   lib.skills.graphify.origin = { kind: 'git', url: 'https://git.internal.example/ops/skills', ref: null, subdir: null, sha: 'a'.repeat(40) };
   await writeFile(libFile, JSON.stringify(lib));
   const prevAllow2 = process.env.WORCA_CLONE_ALLOW;

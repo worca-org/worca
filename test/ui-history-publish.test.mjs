@@ -1,17 +1,10 @@
-// test/ui-history-publish.test.mjs
-// Publish branch (#618) in the History detail header: GET /api/runs/:id/publish paints
-// "Published to origin/<branch>" and the button (Publish branch | Push changes); the
-// dialog picks the push remote from GET /api/pr/remotes (the Ship-it defaults, so the
-// remembered remote) and POSTs /api/runs/:id/publish once per ticked repo. No PR opens.
-//
-// boot()/settle()/go() are a local copy of test/ui-history-shipit.test.mjs — the suites
-// do not import each other. Each test gets a fresh DOM + a fresh, cache-busted module import.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
-import { cardAlertOf } from './helpers/feedback.mjs';
+import { cardAlertOf, lastToast } from './helpers/feedback.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 import { backdropClick, pressEscape, discardPrompt, keepEditing } from './helpers/popups.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
@@ -34,7 +27,7 @@ async function boot({ fetchHandler }) {
     return ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
@@ -66,7 +59,7 @@ const detail = (over = {}) => ({
   results: null, overview: null, clarify: { questions: [], answers: [] }, reviews: [], stepQuestions: [], artifacts: [], auditMarkdown: '',
 });
 const member = (over = {}) => ({ memberKey: null, name: null, branch: FEATURE, remote: null, state: 'unpublished', published: null, ...over });
-const remote = (name, owner) => ({ name, fetchUrl: `https://github.com/${owner}/repo.git`, pushUrl: '', host: 'github.com', owner, repo: 'repo', slug: `${owner}/repo` });
+const remote = (name, owner) => ({ name, host: 'github.com', owner, repo: 'repo', slug: `${owner}/repo` });
 const REMOTES = { ok: true, remotes: [remote('origin', 'me'), remote('upstream', 'up')],
   defaults: { pushRemote: 'upstream', baseRemote: 'upstream' }, remembered: { pushRemote: 'upstream', baseRemote: 'upstream' },
   chain: [], defaultBase: null, branches: {} };
@@ -76,7 +69,7 @@ async function bootPublish({ rows = [row()], det = detail(), status, after = nul
   const box = { status, posted: 0, shipped: 0 };
   const ctx = await boot({ fetchHandler: (url, opts) => {
     if (STATUS_RE.test(url)) return ok({ ok: true, members: box.shipped && shipped ? shipped : box.posted && after ? after : box.status });
-    if (url.endsWith('/api/pr') && opts.method === 'POST') {             // Ship it: pushes the branch, opens the PR
+    if (url.endsWith('/api/pr') && opts.method === 'POST') {
       box.shipped += 1;
       return ok({ ok: true, url: 'https://github.com/up/repo/pull/7', mergeable: 'MERGEABLE', existed: false });
     }
@@ -86,7 +79,7 @@ async function bootPublish({ rows = [row()], det = detail(), status, after = nul
     }
     if (/\/api\/pr\/remotes\?/.test(url)) return ok(REMOTES);
     if (url.endsWith('/api/history/pr')) return ok({ ok: true });
-    if (url.endsWith('/diff') || url.endsWith('/log')) return fail(404, { error: 'none' });
+    if (url.endsWith('/diff') || url.split('?')[0].endsWith('/log')) return fail(404, { error: 'none' });
     if (url.endsWith('/api/history')) return ok({ pipelines: rows, ghAvailable: true });
     if (url.endsWith(`/api/history/${KEY}/${ID}`) || url.endsWith(`/api/workspaces/team-a/runs/${ID}`)) return ok(det);
     return null;
@@ -166,6 +159,12 @@ test('a failed push stays in the dialog with the server error', async () => {
   assert.equal(modal.classList.contains('hidden'), false);
   assert.match(modal.querySelector('.publish-status').textContent, /git push failed: rejected/);
   assert.match(cardAlertOf(modal.querySelector('.card')).detail, /could not be pushed/);
+  assert.equal(lastToast(w.document), null, 'said once, in the dialog');
+  const pick = modal.querySelector('.publish-pick');
+  pick.checked = !pick.checked;
+  pick.dispatchEvent(new w.Event('change', { bubbles: true }));
+  pressEscape(w);
+  assert.ok(discardPrompt(w.document), 'nothing is being pushed any more: a change made now is asked about');
 });
 
 test('workspace: one row per member with a branch; each ticked member is pushed with its memberKey', async () => {
@@ -196,6 +195,34 @@ test('workspace: one row per member with a branch; each ticked member is pushed 
   assert.deepEqual(posts(ctx).map((c) => JSON.parse(c.opts.body).memberKey), ['api-1', 'web-2']);
 });
 
+test('Publish, one push refused: the remote picked for that branch is still a change, that of a pushed branch is not', async () => {
+  for (const [refusedToo, asks] of [[false, false], [true, true]]) {
+    const ctx = await bootPublish({
+      rows: [row({ projectKey: WKS_KEY, target: 'workspace', projectDir: null })],
+      det: detail({ target: 'workspace' }),
+      hash: `history/${WKS_KEY}/${ID}`,
+      status: [member({ memberKey: 'api-1', name: 'api', branch: 'worca-cc/a' }), member({ memberKey: 'web-2', name: 'web', branch: 'worca-cc/w' })],
+      post: ({ memberKey }) => (memberKey === 'web-2' ? fail(500, { error: 'denied' }) : ok({ ok: true, remote: 'origin', branch: 'worca-cc/a', sha: 'a', upToDate: false })),
+    });
+    const w = ctx.window;
+    const modal = q(w, '#publish-modal');
+    click(w, q(w, '#hist-detail .hd-publish'));
+    await settle(w);
+    const pickRemote = (key) => {
+      const sel = modal.querySelector(`.publish-repo[data-member-key="${key}"] select`);
+      sel.value = 'origin';
+      sel.dispatchEvent(new w.Event('change', { bubbles: true }));
+    };
+    pickRemote('api-1');
+    if (refusedToo) pickRemote('web-2');
+    click(w, q(w, '#publish-modal .publish-ok'));
+    await settle(w, 12);
+    assert.match(modal.querySelector('.publish-repo[data-member-key="web-2"] .publish-status').textContent, /denied/);
+    pressEscape(w);
+    assert.deepEqual([!!discardPrompt(w.document), !modal.classList.contains('hidden')], [asks, asks]);
+  }
+});
+
 test('the Publish dialog is a form: a backdrop click keeps it and its picks; Escape asks once a pick changed; Cancel closes at once', async () => {
   const ctx = await bootPublish({
     rows: [row({ projectKey: WKS_KEY, target: 'workspace', projectDir: null })],
@@ -212,9 +239,9 @@ test('the Publish dialog is a form: a backdrop click keeps it and its picks; Esc
   assert.equal(modal.classList.contains('hidden'), true, 'Escape closes an untouched dialog');
   click(w, q(w, '#hist-detail .hd-publish'));
   await settle(w);
+  const tick = (box, on) => { box.checked = on; box.dispatchEvent(new w.Event('change', { bubbles: true })); };
   const pick = modal.querySelectorAll('.publish-pick')[1];
-  pick.checked = false;
-  pick.dispatchEvent(new w.Event('change'));
+  tick(pick, false);
   backdropClick(w, modal);
   assert.equal(modal.classList.contains('hidden'), false, 'never on a backdrop click');
   assert.equal(modal.querySelectorAll('.publish-pick')[1].checked, false, 'the pick is kept');
@@ -223,10 +250,69 @@ test('the Publish dialog is a form: a backdrop click keeps it and its picks; Esc
   keepEditing(w.document);
   await settle(w, 2);
   assert.equal(modal.classList.contains('hidden'), false);
+  tick(pick, true);
+  pressEscape(w);
+  assert.deepEqual([discardPrompt(w.document), modal.classList.contains('hidden')], [null, true], 'ticked again: nothing is changed');
+  click(w, q(w, '#hist-detail .hd-publish'));
+  await settle(w);
+  tick(modal.querySelectorAll('.publish-pick')[1], false);
   click(w, q(w, '#publish-modal .publish-cancel'));
   assert.equal(modal.classList.contains('hidden'), true, 'Cancel closes at once');
   assert.equal(discardPrompt(w.document), null, 'Cancel never asks');
   assert.equal(posts(ctx).length, 0);
+});
+
+test('Publish: Escape while the branches are pushed is Cancel, even with an edited dialog: no question, the next branch stays', async () => {
+  let release;
+  const ctx = await bootPublish({
+    rows: [row({ projectKey: WKS_KEY, target: 'workspace', projectDir: null })],
+    det: detail({ target: 'workspace' }),
+    hash: `history/${WKS_KEY}/${ID}`,
+    status: [member({ memberKey: 'api-1', name: 'api', branch: 'worca-cc/a' }), member({ memberKey: 'web-2', name: 'web', branch: 'worca-cc/w' }),
+      member({ memberKey: 'ops-3', name: 'ops', branch: 'worca-cc/o' })],
+    post: () => new Promise((r) => { release = r; }).then(() => ok({ ok: true, remote: 'upstream', branch: 'worca-cc/a', sha: 'a', upToDate: false })),
+  });
+  const w = ctx.window;
+  const modal = q(w, '#publish-modal');
+  click(w, q(w, '#hist-detail .hd-publish'));
+  await settle(w);
+  const pick = modal.querySelectorAll('.publish-pick')[2];
+  pick.checked = false;
+  pick.dispatchEvent(new w.Event('change', { bubbles: true }));
+  click(w, q(w, '#publish-modal .publish-ok'));
+  await settle(w, 2);
+  assert.equal(posts(ctx).length, 1, 'the first branch is being pushed');
+  pressEscape(w);
+  assert.equal(discardPrompt(w.document), null, 'a question would let the next branch go out behind it');
+  assert.equal(modal.classList.contains('hidden'), true);
+  release();
+  await settle(w, 12);
+  assert.equal(posts(ctx).length, 1, 'the second branch was never pushed');
+  assert.equal(lastToast(w.document), null, 'the page itself shows a branch that was pushed');
+});
+
+test('Publish: a push refused after the dialog was closed says so in a toast, with the branch or repository', async () => {
+  const ws = { rows: [row({ projectKey: WKS_KEY, target: 'workspace', projectDir: null })], det: detail({ target: 'workspace' }), hash: `history/${WKS_KEY}/${ID}`,
+    status: [member({ memberKey: 'api-1', name: 'api', branch: 'worca-cc/a' }), member({ memberKey: 'web-2', name: 'web', branch: 'worca-cc/w' })] };
+  for (const { boots, answer, title, detail: said } of [
+    { boots: { status: [member()] }, answer: () => fail(502, { error: 'remote rejected the push' }), title: `Could not push ${FEATURE}`, detail: 'remote rejected the push. Fix the cause and publish again.' },
+    { boots: ws, answer: () => Promise.reject(new TypeError('Failed to fetch')), title: 'api may not have been pushed', detail: UNREACHABLE_DETAIL },
+  ]) {
+    let release;
+    const ctx = await bootPublish({ ...boots, post: () => new Promise((r) => { release = r; }).then(answer) });
+    const w = ctx.window;
+    click(w, q(w, '#hist-detail .hd-publish'));
+    await settle(w);
+    click(w, q(w, '#publish-modal .publish-ok'));
+    await settle(w, 2);
+    pressEscape(w);
+    assert.equal(q(w, '#publish-modal').classList.contains('hidden'), true);
+    release();
+    await settle(w, 12);
+    const t = lastToast(w.document);
+    assert.deepEqual([t?.tone, t?.title, t?.detail], ['err', title, said]);
+    assert.equal(posts(ctx).length, 1);
+  }
 });
 
 test('a branch with a pull request never offers Publish branch, even when its remote-tracking ref is gone', async () => {
@@ -301,9 +387,6 @@ test('a diverged branch (remote and local both moved) offers no push; a workspac
   assert.deepEqual([...q(w, '#publish-modal').querySelectorAll('.publish-repo')].map((r) => r.dataset.memberKey), ['web-2']);
 });
 
-// The pull request state lands seconds after the page paints (finalizeHistoryPr -> hdSyncPr) and reads the publish
-// state again. The head's button row is laid out around this button: hiding it for the read's round trip shifts
-// the other head buttons under the pointer and back.
 test('a re-read of the publish state keeps the button and the note until the answer lands', async () => {
   const defer = () => { let done; const p = new Promise((r) => { done = r; }); return { p, done }; };
   const prLookup = defer();
@@ -314,7 +397,7 @@ test('a re-read of the publish state keeps the button and the note until the ans
     if (STATUS_RE.test(url)) { reads += 1; return reads === 1 ? ok({ ok: true, members: first }) : reread.p; }
     if (url.endsWith('/api/history/pr')) return prLookup.p;
     if (/\/api\/pr\/remotes\?/.test(url)) return ok(REMOTES);
-    if (url.endsWith('/diff') || url.endsWith('/log')) return fail(404, { error: 'none' });
+    if (url.endsWith('/diff') || url.split('?')[0].endsWith('/log')) return fail(404, { error: 'none' });
     if (url.endsWith('/api/history')) return ok({ pipelines: [row({ pr: undefined })], ghAvailable: true });
     if (url.endsWith(`/api/history/${KEY}/${ID}`)) return ok(detail());
     return null;
@@ -330,7 +413,7 @@ test('a re-read of the publish state keeps the button and the note until the ans
   assert.equal(note.hidden, false);
   assert.equal(reads, 1);
 
-  prLookup.done({ ok: false, status: 500, json: async () => ({}) });   // the lookup ends: every open head is synced
+  prLookup.done({ ok: false, status: 500, json: async () => ({}) });
   await settle(w, 10);
   assert.equal(reads, 2, 'the sync reads the publish state again');
   assert.equal(btn.hidden, false, 'still offered while the read is in flight');
@@ -350,7 +433,7 @@ test('a publish state that can no longer be read takes the button and the note a
     if (STATUS_RE.test(url)) { reads += 1; return reads === 1 ? ok({ ok: true, members: [member({ remote: 'origin', state: 'moved' })] }) : fail(500, { error: 'no' }); }
     if (url.endsWith('/api/history/pr')) return prLookup.p;
     if (/\/api\/pr\/remotes\?/.test(url)) return ok(REMOTES);
-    if (url.endsWith('/diff') || url.endsWith('/log')) return fail(404, { error: 'none' });
+    if (url.endsWith('/diff') || url.split('?')[0].endsWith('/log')) return fail(404, { error: 'none' });
     if (url.endsWith('/api/history')) return ok({ pipelines: [row({ pr: undefined })], ghAvailable: true });
     if (url.endsWith(`/api/history/${KEY}/${ID}`)) return ok(detail());
     return null;

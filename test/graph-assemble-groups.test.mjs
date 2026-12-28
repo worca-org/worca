@@ -4,7 +4,7 @@ import { assembleShape } from '../src/shared/graph/assemble.mjs';
 import { validateGraph } from '../src/shared/graph/validate.mjs';
 import { loadAgentRegistry } from '../src/core/agent-registry.mjs';
 import { registryPortsFn } from '../src/core/graph/registry-ports.mjs';
-import { createScheduler } from '../src/core/graph/scheduler.mjs';
+import { createScheduler } from '../src/core/graph/dataflow.mjs';
 
 const REG = loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
 const PORTS = registryPortsFn(REG);
@@ -60,8 +60,6 @@ test('a group can end the run: the AND feeds End; an unbound md join is never mi
   const and = template.nodes.find((n) => n.kind === 'and');
   assert.ok(wire(template, and.id, 'out', 'n_end', 'result'));
   assert.deepEqual(validateGraph(template, PORTS).errors, []);
-  // Two md producers as the LAST stage: nothing binds the join, so the Combine is
-  // never minted (a dangling gate would be a node with an unwired output).
   const last = assembleShape({ taskKind: 'plan-complete-detailed', stages: [{ agent: 'implementer' }, { parallel: [{ agent: 'manualTestsChecklist' }, { agent: 'refiner', selfLoop: true }] }] }, { registry: REG });
   assert.ok(!last.template.nodes.some((n) => n.kind === 'combine'), 'an unused join is never minted');
   assert.ok(last.template.nodes.some((n) => n.kind === 'and'));
@@ -99,9 +97,6 @@ test('a verifier after a mid-workflow group runs exactly once per fix wave, afte
     if (node.kind !== 'agent') return {};
     const outs = (REG[node.key].outputs).map((o) => o.id);
     const out = Object.fromEntries(outs.map((p) => [p, { value: `${node.id}#${ordinal}` }]));
-    // The reviewer blocks once, the web-UI test three times: four waves in total. The
-    // checklist is fast and the reviewer slow, so without awaitAll the web-UI test
-    // would launch on the fresh checklist BEFORE the AND fired, then again on and.out.
     if (node.key === 'reviewer') { await sleep(20); return { outputs: out, verdict: { issues: ordinal === 1 ? [{ severity: 'major' }] : [] } }; }
     if (node.key === 'manualWebUiTesting') { await sleep(60); return { outputs: out, verdict: { issues: ordinal <= 3 ? [{ severity: 'major' }] : [] } }; }
     await sleep(5);
@@ -114,4 +109,17 @@ test('a verifier after a mid-workflow group runs exactly once per fix wave, afte
   assert.equal(webui.length, 4, `one web-UI run per wave, got ${execs.join(', ')}`);
   assert.equal(ands.length, 4, 'the AND fires on every wave');
   for (let i = 0; i < 4; i += 1) assert.ok(execs.indexOf(ands[i]) < execs.indexOf(webui[i]), `wave ${i + 1}: the AND fires before the web-UI test`);
+});
+
+test('a verifier that sends one member of a group back for a fix runs again and the run reaches End (real scheduler)', async () => {
+  const { template } = assembleShape({ stages: [S('planner'), { parallel: [S('refiner'), S('decomposer')] }, S('reviewer')] }, { registry: REG });
+  const execs = [];
+  const execute = async ({ node, ordinal }) => {
+    execs.push(`${node.id} c${ordinal}`);
+    if (node.kind !== 'agent') return {};
+    const outputs = Object.fromEntries(REG[node.key].outputs.map((o) => [o.id, { value: `${node.id}#${ordinal}` }]));
+    return node.key === 'reviewer' ? { outputs, verdict: { issues: ordinal === 1 ? [{ severity: 'major' }] : [] } } : { outputs };
+  };
+  await createScheduler({ template, portsFn: PORTS, execute, maxParallel: 4, onAsk: async () => 'continue' }).run();
+  assert.deepEqual([execs.filter((e) => e.startsWith('n_and1 ')), execs.slice(-3)], [['n_and1 c1'], ['n_refiner c2', 'n_reviewer c2', 'n_end c1']]);
 });

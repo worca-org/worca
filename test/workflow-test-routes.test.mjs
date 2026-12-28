@@ -1,5 +1,3 @@
-// test/workflow-test-routes.test.mjs — D33, Review Focus 8: the change frame is sent only while the flag is on and names
-// the test as testRunId. registerWorkflowTestRoutes on a fake app, with a run handler that refuses every try (403).
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -19,7 +17,7 @@ function boot(extra = {}) {
   const handlers = new Map();
   const app = Object.fromEntries(['get', 'post', 'put', 'delete'].map((m) => [m, (path, ...fns) => {
     seen.push([m.toUpperCase(), path]);
-    handlers.set(`${m.toUpperCase()} ${path}`, fns.at(-1));   // the handler after the flag gate
+    handlers.set(`${m.toUpperCase()} ${path}`, fns.at(-1));
   }]));
   const frames = [];
   const { runner } = registerWorkflowTestRoutes(app, { broadcast: (f) => frames.push(f), deps: {
@@ -28,7 +26,6 @@ function boot(extra = {}) {
   } });
   return { runner, frames, seen, handlers };
 }
-/** Call one registered handler with a fake request; resolves to { status, body }. */
 function invoke(handler, req) {
   return new Promise((resolve) => {
     const res = { code: 200, status(c) { this.code = c; return this; }, json(b) { resolve({ status: this.code, body: b }); } };
@@ -44,6 +41,14 @@ async function workflowWithExample() {
 
 test('every route is registered, in WORKFLOW_TEST_ROUTES order', () => {
   assert.deepEqual(boot().seen, WORKFLOW_TEST_ROUTES.map((r) => [r.method, r.path]));
+});
+
+test('registering the routes leaves a running test alone: it can be one of another server', () => {
+  const run = store.createTestRun({ workflowId: 'wf_rt', b: 'draft', bFp: 'f', exampleIds: [1], tries: 1 });
+  const t = store.insertTry({ runId: run.id, workflowId: 'wf_rt', exampleId: 1, use: 'draft', fp: 'f', exampleFp: 'e', tryNo: 1 });
+  store.updateTry(t.id, { status: 'running' });
+  boot();
+  assert.deepEqual([store.readTestRun(run.id).status, store.readTry(t.id).status], ['running', 'running']);
 });
 
 test('no frame while the flag is off; with it on, testRunId (never runId) and the toast text when it ends', async () => {
@@ -90,7 +95,6 @@ test('takenMs (boards 27/28): the time its own tries ran, overlaps once, the sto
   const tri = (from, to, runId = 7) => ({ runId, startedAt: from == null ? null : at(from), finishedAt: to == null ? null : at(to) });
   const run = (over = {}) => ({ id: 7, status: 'done', createdAt: at(0), finishedAt: at(90), ...over });
   const min = (ms) => ms / 60000;
-  // Three at a time from 0 to 20, then a stop; Finish the rest from 60 to 75.
   assert.equal(min(service.takenMs(run(), [tri(0, 10), tri(5, 20), tri(2, 12), tri(60, 75)])), 35);
   assert.equal(service.takenMs(run({ status: 'running' }), [tri(0, 10)]), null, 'while it runs: the time left says it');
   assert.equal(min(service.takenMs(run(), [tri(0, 10), tri(null, null), tri(3, null)])), 10, 'a try never started or never ended adds nothing');
@@ -167,6 +171,6 @@ test('review M5: POST …/runs/:run/stop with { only: "criteria" } (Stop checkin
   const r = await invoke(stop, { params: { id: 'wf_rt', run: String(run.id) }, body: { only: 'criteria' } });
   assert.deepEqual([r.status, r.body.run.status, ended], [200, 'running', false]);
   assert.deepEqual(store.triesOfRun(run.id).map((t) => t.status), ['running']);
-  const s = await invoke(stop, { params: { id: 'wf_rt', run: String(run.id) } });   // the test's own Stop still stops it
+  const s = await invoke(stop, { params: { id: 'wf_rt', run: String(run.id) } });
   assert.equal(s.body.run.status, 'stopped');
 });

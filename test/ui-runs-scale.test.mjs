@@ -1,6 +1,3 @@
-// test/ui-runs-scale.test.mjs — spec §5a.8 / Known bug "large lists stay fast": 300 runs in 20 groups build, render
-// and update within budget. Measured 2026-10-19 on the dev machine: build 18–34 ms, render 87–125 ms (320 rows).
-// The budgets are ~8x that, best of 3, so full-suite load does not flake them.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

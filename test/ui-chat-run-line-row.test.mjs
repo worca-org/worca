@@ -1,9 +1,3 @@
-// test/ui-chat-run-line-row.test.mjs — chat flow plan C18: a run's anchor in the conversation. The word that never
-// changes (Started run, Tracking run, Started runs), the whole name, how the run ended or what it waits for, the dot
-// (a check once finished), Stop by the old card's rule (a run this tab has live while it works, asks or is paused; any
-// other run only while paused; never an interrupted one), View run, a sequence's View runs, a run that is gone, the
-// run it stamps for the agents line's jump, and the three data attributes the moment track reads. Also the run source
-// the line reads (run-source.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -22,7 +16,6 @@ const SEQ_ID = 'seq_0123456789ab';
 const settle = async (n = 6) => { for (let i = 0; i < n; i += 1) await new Promise((r) => setTimeout(r, 0)); };
 const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.Event('click', { bubbles: true }));
 
-// ---- the planning run of a growing sequence: Read → Write the plans (fans out over plans) → Check
 const port = (id, extra = {}) => ({ id, type: 'md', required: false, loop: false, expands: false, ...extra });
 const node = (id, label, x, inputs = [port('in')]) => ({ id, kind: 'agent', key: id.slice(2), label, x, y: 0, ports: { inputs, outputs: [], await: false } });
 const wire = (id, from, fromPort, to, toPort) => ({ id, from: { node: from, port: fromPort }, to: { node: to, port: toPort }, loop: false });
@@ -38,7 +31,6 @@ const row = (nodeId, n, over = {}) => ({ executionId: `x:${nodeId}:${n}`, nodeId
 const slice = (t, status) => row('n_write', 1, { executionId: `x:n_write:1:p1t${t}`, kind: 'task', taskId: `t${t}`, title: TITLES[t - 1],
   phaseOrdinal: 1, taskIndex: t, taskTotal: 4, parentExecutionId: 'x:n_write:1', status });
 
-/** A run as app.js's askRunStore hands it out (`source: 'live'`), or as a REST read gives it (`source: 'rest'`). */
 function snap(status, { source = 'live', run = {}, ...extra } = {}) {
   return { source, runId: RUN_ID, pipelineId: PID, title: 'Fix the login bug', status, projectKey: 'acme-0001', workspaceId: null,
     projectDir: '/repos/acme', branch: 'worca-cc/fix-login', terminal: ['done', 'stopped', 'error', 'interrupted'].includes(status),
@@ -71,7 +63,6 @@ async function line(t, { ident = { runId: RUN_ID, pipelineId: PID, projectKey: '
   t.doc.getElementById('m').appendChild(r.el);
   await settle();
   const q = (s) => r.el.querySelector(s);
-  /** The anchor's words: the fixed word, then how the run ended ('' while it works). */
   return { row: r, el: r.el, q, words: () => [q('.rpc-line-word').textContent, q('.rpc-line-end').hidden ? '' : q('.rpc-line-end').textContent],
     dot: () => q('.status-dot').className };
 }
@@ -106,7 +97,6 @@ test('the word is what was asked here and never changes: Started run, Tracking r
   const tracked = await line(makeCtx({ runs: new Map([[RUN_ID, snap('running')]]) }), { asked: 'tracking' });
   assert.deepEqual(tracked.words(), ['Tracking run', '']);
   assert.equal(tracked.el.dataset.text, 'Tracking run');
-  // A step with a manifest, tasks and a clock: the anchor says none of it.
   const planning = { stepper: PLANNER, status: 'running', steps: [row('n_read', 1), slice(1, 'done'), slice(2, 'start')],
     active: [{ nodeId: 'n_write', executionId: 'x:n_write:1' }], elapsedMs: 200_000 };
   const busy = await line(makeCtx({ runs: new Map([[RUN_ID, snap('running', { run: planning })]]) }));
@@ -130,7 +120,6 @@ test('only the dot is live: it breathes while the run works, stands still when i
   const done = await of('done');
   assert.match(done.dot(), /\bis-check\b.*\bhas-ic\b/);
   assert.ok(done.q('.status-dot > svg'), 'the check');
-  // A finished run whose pull request was never read keeps the muted look: never a check.
   const unknown = await of('done', { prUnknown: true });
   assert.doesNotMatch(unknown.dot(), /\bis-check\b/);
 });
@@ -163,7 +152,6 @@ test('it stamps its run for the jump from the agents line: the pipeline, the liv
   const t = makeCtx({ runs: new Map([[RUN_ID, snap('running')]]) });
   const l = await line(t);
   assert.deepEqual([l.el.dataset.run, l.el.dataset.liveRun], [PID, RUN_ID]);
-  // Before its pipeline is known: the live run alone; the link brings the pipeline.
   const u = makeCtx();
   const n = await line(u, { ident: { runId: RUN_ID, pipelineId: null } });
   assert.deepEqual([n.el.dataset.run, n.el.dataset.liveRun], [undefined, RUN_ID]);
@@ -185,12 +173,10 @@ test("Stop shows while a run this tab has live works, asks or is paused, and cal
   assert.equal(t.rec.stops.length, 1);
   assert.deepEqual(t.rec.stops[0].ref, { runId: RUN_ID, pipelineId: PID, projectKey: 'acme-0001', workspaceId: null,
     projectDir: '/repos/acme', title: 'Fix the login bug', branch: 'worca-cc/fix-login', status: 'running' });
-  // Once stopped, the line reads its run again.
   t.ctx.fetch = async (url) => { t.rec.fetches.push(url); return { ok: false, status: 500, json: async () => ({}) }; };
   t.rec.stops[0].onStopped();
   await settle();
   assert.ok(t.rec.fetches.includes(`/api/ask/runs/${PID}`), 'the stop reads the run again');
-  // No controls: no Stop.
   const none = await line(makeCtx({ runs: new Map([[RUN_ID, snap('running')]]) }), { controls: null });
   assert.equal(shown(none.q('.rpc-line-stop')), false);
 });
@@ -205,7 +191,6 @@ test('a working run this tab does not have live has no Stop, a paused one has', 
   assert.equal(shown(l.q('.rpc-line-stop')), true);
   click(l.q('.rpc-line-stop'));
   assert.equal(paused.rec.stops[0].ref.status, 'paused');
-  // A REST read of the run (the tab holds nothing) answers the same way.
   const t = makeCtx({ fetch: () => ({ status: 200, body: { state: { id: PID, status: 'paused' } } }) });
   const r = await line(t);
   assert.deepEqual(t.rec.fetches, [`/api/ask/runs/${PID}`]);
@@ -227,7 +212,6 @@ test('View run calls openRun with the run, its pipeline, its project and its wor
   const l = await line(t);
   click(l.q('.rpc-line-act'));
   assert.deepEqual(t.rec.opened, [{ ref: { runId: RUN_ID, pipelineId: PID, projectKey: 'acme-0001', workspaceId: null }, opts: {} }]);
-  // Before anything is known: the identity's ids.
   const u = makeCtx();
   const n = await line(u, { ident: { runId: RUN_ID, pipelineId: null, projectKey: NO_PROJECT_KEY } });
   click(n.q('.rpc-line-act'));
@@ -259,14 +243,12 @@ test("a sequence's row says View runs and opens `#group/<id>`; its Stop stops th
   click(l.q('.rpc-line-stop'));
   assert.equal(t.rec.stops[0].ref.pipelineId, 'p_m1');
   assert.equal(t.rec.stops[0].ref.branch, 'worca-cc/roles');
-  // A member's frame reads the sequence again; another run's does not.
   t.poke('r-other', 'state');
   await settle();
   assert.equal(t.rec.reads.length, 1);
   t.poke('r-m1', 'state');
   await settle();
   assert.equal(t.rec.reads.length, 2);
-  // A paused member this tab does not hold: Stop, with the paused status the stop dialog reads.
   const paused = { ...view, state: 'needs-you', members: [{ position: 1, title: 'Roles', state: 'paused', run: 'p_m9' }] };
   const p = makeCtx({ readSequence: () => paused });
   const pl = await line(p, { ident: { sequenceId: SEQ_ID } });
@@ -297,7 +279,6 @@ test('a run that is gone reads Not found, with nothing to open', async () => {
   assert.deepEqual(l.words(), ['Started run', 'Not found']);
   assert.equal(shown(l.q('.rpc-line-act')), false);
   assert.equal(shown(l.q('.rpc-line-stop')), false);
-  // A link that has not ended: a run with no row yet, its link's own state.
   const w = await line(makeCtx(), { link: { runId: RUN_ID, pipelineId: PID, status: 'paused' } });
   assert.deepEqual(w.words(), ['Started run', 'Paused']);
   assert.equal(shown(w.q('.rpc-line-act')), true);
@@ -410,8 +391,6 @@ test('buildRunLineCard: a run the app started from here (a fix, a feature, a pro
   assert.equal(word({ title: 'Fix', projectKey: 'acme-0001' }, { runId: RUN_ID }), 'Started run', 'a proposal that started');
 });
 
-// ---- the anchor's look (run-proposal-card.css, beside the line's own rules) ----
-
 const CARD_CSS = readFileSync(new URL('../ui/public/chat/run-proposal-card.css', import.meta.url), 'utf8');
 const CSS_RULES = cssRules(CARD_CSS);
 const cssBody = (sel, media = '') => {
@@ -457,8 +436,6 @@ test('css: Stop shows only while the pointer or the focus is on the anchor, wher
   assert.equal(CSS_RULES.some((x) => x.sel.includes('.rpc-line-stop') && x.media !== '@media (hover: hover)'), false);
 });
 
-// ---- the run source (moved from the large card: its identity, its ref, its resolver) ----
-
 test('progressIdent: a track_run card names its run; a started proposal its live run; No project its reserved key', () => {
   assert.deepEqual(progressIdent({ id: 'c1', card: { type: 'progress', pipelineId: PID, runId: 'r', projectKey: 'k', workspaceId: null, title: 'T', label: 'L' } }),
     { cardId: 'c1', pipelineId: PID, runId: 'r', projectKey: 'k', workspaceId: null, title: 'T', label: 'L' });
@@ -498,12 +475,10 @@ test("resolveRun: the store's live lineage by pipeline id; a finished run's serv
   const merged = resolveRun({ store, ident, rest });
   assert.equal(merged.source, 'live');
   assert.deepEqual([merged.results, merged.pr, merged.branch, merged.labels], [{ filesChanged: 3 }, { url: 'u' }, 'worca-cc/fix-login', ['x']]);
-  // Both finished the same way: the server's state paints, with the live id.
   const done = { ...snap('done'), terminal: true };
   const same = resolveRun({ store: { byPipeline: () => done, get: () => null }, ident: { pipelineId: PID }, rest });
   assert.equal(same.source, 'rest');
   assert.equal(same.runId, RUN_ID);
-  // A read taken before a resume never paints over the new lineage's end.
   const older = resolveRun({ store: { byPipeline: () => done, get: () => null }, ident: { pipelineId: PID }, rest: { ...rest, status: 'interrupted' } });
   assert.equal(older.source, 'live');
   assert.equal(resolveRun({ store: null, ident: { pipelineId: PID }, rest }), rest);
@@ -566,7 +541,6 @@ test('createRunSource: a run going on elsewhere is read every 30 s; a live one n
 test('createRunSource: a frame while a read is out reads once more after it; a finished run with no results is read once more, never polled; an artifact frame re-arms a finished run with no project', async () => {
   const turn = () => new Promise((r) => setTimeout(r, 0));
   const answer = (state) => ({ ok: true, status: 200, json: async () => ({ state }) });
-  // A done frame lands while a read is out: that read may predate the run's end, so one more read follows it.
   const held = [];
   let release = null;
   const heldFetch = (url) => { held.push(url); return new Promise((r) => { release = () => r(answer({ id: PID, status: 'done' })); }); };
@@ -580,7 +554,6 @@ test('createRunSource: a frame while a read is out reads once more after it; a f
   release();
   await turn();
   assert.equal(held.length, 2, 'and only once');
-  // A finished run whose results did not make it (a read that raced results.json): one more read when due, then none.
   let at = 0;
   const late = [];
   const lateSrc = createRunSource({ fetch: async (url) => { late.push(url); return answer({ id: PID, status: 'done' }); },
@@ -595,7 +568,6 @@ test('createRunSource: a frame while a read is out reads once more after it; a f
   lateSrc.tick(true);
   await turn();
   assert.equal(late.length, 2, 'never polled');
-  // A finished run with no project indexes its files at teardown: its artifact frame re-arms the one-shot read.
   const reads = (state) => {
     const urls = [];
     const s = createRunSource({ fetch: async (url) => { urls.push(url); return answer(state); }, ident: { runId: RUN_ID, pipelineId: PID } });

@@ -1,6 +1,3 @@
-// test/mcp-test.test.mjs — Test (spec §7.3): a fixture stdio server through the launcher, a fixture
-// HTTP server (header expansion, 401 ⇒ "token rejected"), redaction, the 2-minute timeout and the tree
-// kill, agent isolation, refusals, background re-tests, the SDK pin.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -11,15 +8,15 @@ import { readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { testMembership, retestInBackground, probe, killProbe, materializeForTest, TEST_TIMEOUT_MS } from '../src/core/mcp/test.mjs';
+import { testMembership, retestInBackground, retestServers, probe, killProbe, materializeForTest, TEST_TIMEOUT_MS } from '../src/core/mcp/test.mjs';
 import { createSet, addManualServer, putMember as storePut, readMcpStore, mcpDir } from '../src/core/mcp/store.mjs';
 import { getSetView } from '../src/core/mcp/views.mjs';
 import { withBillTo } from '../src/core/billing.mjs';
+import { createRedactor } from '../src/core/redact.mjs';
 import { copyName, secretEnvName } from '../src/core/mcp/identity.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// P1 putMember takes the server's definition; these memberships are all of manual servers.
 const putMember = async (setId, serverId, patch) => storePut(setId, serverId, patch, { def: (await readMcpStore()).manual[serverId.slice(7)] });
 
 useTempHome(after);
@@ -111,9 +108,7 @@ test('a hanging server is killed with its whole tree when the timeout fires; the
   const pidFile = join(scratch, 'pids');
   await assert.rejects(probe({ command: process.execPath, args: [FIXTURE, 'hang', pidFile], env: {} }, { timeoutMs: 700 }), /no answer within/);
   const [pid, gc] = readFileSync(pidFile, 'utf8').split(' ').map(Number);
-  try { await until(() => !alive(pid) && !alive(gc), 3000); }
-  // Only a still-live pid: once seen dead it may already belong to an unrelated process.
-  finally { for (const p of [pid, gc]) if (alive(p)) try { process.kill(p, 'SIGKILL'); } catch { /* dead, as it should be */ } }
+  try { await until(() => !alive(pid) && !alive(gc), 3000); } finally { for (const p of [pid, gc]) if (alive(p)) try { process.kill(p, 'SIGKILL'); } catch {} }
 });
 
 test('http: headers carry the expanded secret; a 401 or a 403 reads "token rejected"', async () => {
@@ -183,15 +178,14 @@ test('refusals: plugin disabled, $env outside MCP_*, a missing required field ("
 });
 
 test('a Test finishing after an edit keeps the edit and is stale against it; the Save\'s own Test runs after it', async () => {
-  // The fixture answers initialize after 800 ms: an edit at 200 ms that takes < 600 ms lands while the probe connects.
   await addManualServer('fx-slow', { ...def('slow', ['800']), fields: [...def('slow').fields, { key: 'org', label: 'Org' }], env: { FIXTURE_TOKEN: { field: 'token' }, ORG: { field: 'org' } } });
   await putMember(setId, 'manual:fx-slow', { enabled: true, values: { org: 'a' }, secrets: { token: SECRET } });
   const t = testMembership(setId, 'manual:fx-slow');
-  await new Promise((r) => setTimeout(r, 200));   // the probe is connecting now (initialize is answered after 800 ms)
+  await new Promise((r) => setTimeout(r, 200));
   const t0 = Date.now();
   await putMember(setId, 'manual:fx-slow', { values: { org: 'b' } });
   assert.ok(Date.now() - t0 < 600, 'the edit did not wait for the probe: no lock is held while connecting');
-  retestInBackground([`${setId}|manual:fx-slow`]);   // what the members PUT does after a Save
+  retestInBackground([`${setId}|manual:fx-slow`]);
   const r = await t;
   assert.equal(r.ok, true, r.error);
   const snap = await readMcpStore();
@@ -206,12 +200,20 @@ test('a Test clicked after a Save while a probe runs answers with the Save\'s ru
   const t1 = testMembership(setId, 'manual:fx-slow');
   await new Promise((r) => setTimeout(r, 200));
   await putMember(setId, 'manual:fx-slow', { values: { org: 'c' } });
-  retestInBackground([`${setId}|manual:fx-slow`]);   // the members PUT
-  const t2 = testMembership(setId, 'manual:fx-slow');  // then the Test button
+  retestInBackground([`${setId}|manual:fx-slow`]);
+  const t2 = testMembership(setId, 'manual:fx-slow');
   assert.notEqual(t2, t1);
   const [r1, r2] = await Promise.all([t1, t2]);
   assert.ok(r2.at > r1.at, 'it started after the first ended');
   assert.equal((await getSetView(setId)).members.find((x) => x.serverId === 'manual:fx-slow').test.stale, false);
+});
+
+test('a background re-test that cannot start only warns: its caller does not wait for it', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  await addManualServer('fx-warn', def('ok'));
+  await putMember(setId, 'manual:fx-warn', { enabled: true });
+  await retestServers(() => { throw new Error('no such plugin'); });
+  assert.deepEqual(warn.mock.calls.map((c) => c.arguments[0]), ['[worca] mcp: background re-test skipped: no such plugin']);
 });
 
 test('agent isolation: the probe runs through agentSpawn (sudo) and the group dies through killAgentGroup', async () => {
@@ -254,10 +256,43 @@ test('stderr is redacted before its last 2000 characters are cut: no piece of a 
   assert.equal(r.error.includes(SECRET.slice(-6)), false);
 });
 
+test('a token that two chunks of stderr share is redacted whole, wherever it is split', async () => {
+  const token = `wbt_${'A1b2C3d4E5'.repeat(4)}`;
+  const said = `the broker refused ${token}\n`;
+  for (let at = 1; at < said.length; at++) {
+    const dies = () => {
+      const c = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new EventEmitter() });
+      c.stdin.once('data', () => { c.stderr.emit('data', said.slice(0, at)); c.stderr.emit('data', said.slice(at)); c.emit('close', 1, null); });
+      return c;
+    };
+    await assert.rejects(probe({ command: 'x', args: [], env: {} }, { spawnImpl: dies, redact: createRedactor([]).text, timeoutMs: 5000 }),
+      /: the broker refused wbt_\[redacted\]$/, `split at ${at}`);
+  }
+});
+
+test('a secret is redacted when two chunks of stderr share one of its characters', async () => {
+  const said = Buffer.from('refused pässwort-geheim-QWERTZ\n');
+  const dies = () => {
+    const c = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
+    const at = said.indexOf(Buffer.from('ä')) + 1;
+    c.stdin.once('data', () => { c.stderr.once('end', () => c.emit('close', 1, null)); c.stderr.write(said.subarray(0, at)); c.stderr.end(said.subarray(at)); });
+    return c;
+  };
+  await assert.rejects(probe({ command: 'x', args: [], env: {} }, { spawnImpl: dies, redact: createRedactor(['pässwort-geheim-QWERTZ']).text, timeoutMs: 5000 }),
+    /: refused \[redacted\]$/);
+});
+
+test('a server that crashes below a long stack still says why, not the end of the stack', async () => {
+  const frames = Array.from({ length: 10 }, (_, i) => `    at step${i} (/srv/${'deep/'.repeat(50)}x.mjs:${i}:1)\n`).join('');
+  const crash = `x.mjs:1\nthrow e;\n^\n\nError: the token has expired\n${frames}\nNode.js v24.1.0\n`;
+  await assert.rejects(probe({ command: process.execPath, args: ['-e', `process.stderr.write(${JSON.stringify(crash)}, () => process.exit(1))`] }),
+    /Connection closed: Error: the token has expired$/);
+});
+
 test('a Test runs as the acting person\'s agent user under isolation (agentIdentityFor(currentOwner()))', async () => {
   const seen = [];
   const probeImpl = async (_entry, opts) => { seen.push(opts.agent); return ['t']; };
-  const pool = join(scratch, 'pool');   // agentIdentityFor only joins it
+  const pool = join(scratch, 'pool');
   const vars = { WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: '/home/worca-agent', WORCA_AGENT_GID: '1001',
     WORCA_AGENT_POOL: 'worca-agent-01,worca-agent-02', WORCA_AGENT_HOMES: pool };
   Object.assign(process.env, vars);
@@ -343,7 +378,7 @@ test('http: a 401 on the optional GET stream is not the token\'s; an unreachable
     await assert.rejects(probe({ type: 'http', url: `http://127.0.0.1:${srv.address().port}/mcp`, headers: {} }, { timeoutMs: 5000 }),
       (err) => !err.rejected && /list failed/.test(err.message));
   } finally { await new Promise((r) => srv.close(r)); }
-  const dead = http.createServer();   // a port nothing listens on any more
+  const dead = http.createServer();
   await new Promise((r) => dead.listen(0, '127.0.0.1', r));
   const { port } = dead.address();
   await new Promise((r) => dead.close(r));

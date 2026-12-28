@@ -1,23 +1,11 @@
-// src/shared/review/checklist.mjs — the review checklist of a plan, in one file:
-// - Perspective checklists inside a plan (spec D5/D7): `### Checklist` blocks of `- [ ] R-<prefix>-<n> statement` items.
-//   Read by the shape check, the reviewer header and the PR writer.
-// - Perspective checklists in review (spec D7): the reviewer's `checklist` field, the major issues an incomplete
-//   checklist raises, the tally, and the Markdown the review file and the PR carry. The orchestrator, protocol.mjs,
-//   results.mjs, the server and the UI all import it (slice 3, C1).
-// Pure and browser-safe.
 import { PERSPECTIVES, splitSections } from './perspectives.mjs';
 
 export const CHECKLIST_ID_RE = /^R-([a-z]+)-([1-9]\d*)$/;
-const ITEM_RE = /^[ \t]*[-*+][ \t]+\[[ xX]\][ \t]+(\S+)(?:[ \t]+(.*?))?[ \t]*$/;
+const ITEM_RE = /^[ \t]*[-*+][ \t]+\[[ xX]\][ \t]+(\S+)(?:[ \t]+(?![ \t])(.*[^ \t\r\n\u2028\u2029]|))?[ \t]*$/;
 const CHECKLIST_HEAD_RE = /^###[ \t]+checklist[ \t]*$/i;
 const ANY_HEAD_RE = /^#{1,3}[ \t]/;
 const PERSPECTIVE_BY_PREFIX = new Map(PERSPECTIVES.filter((p) => p.checklist).map((p) => [p.checklist, p.key]));
 
-/**
- * Every item under a `### Checklist` heading (fenced code ignored).
- * @returns {{items:Array<{id:string, perspective:string, text:string, section:string|null}>,
- *            malformed:Array<{text:string, section:string|null, why:string}>}}
- */
 export function scanChecklists(body) {
   const items = [];
   const malformed = [];
@@ -43,13 +31,11 @@ export function scanChecklists(body) {
   return { items, malformed };
 }
 
-/** `[{ id, perspective, text }]`. */
 export function extractChecklist(markdown) {
   return scanChecklists(markdown).items.map(({ id, perspective, text }) => ({ id, perspective, text }));
 }
 
 export const CHECKLIST_STATUSES = Object.freeze(['met', 'unmet', 'na']);
-/** A plan item the review did not report: a stored checklist row, never taken from a reviewer. */
 export const CHECKLIST_MISSING = 'missing';
 export const CHECKLIST_EVIDENCE_MAX = 500;
 export const CHECKLIST_PR_MARKER = '<!-- worca:perspective-checklist -->';
@@ -61,10 +47,9 @@ function normalizeStatus(v) {
   const s = oneLine(v).toLowerCase();
   if (s === 'met' || s === 'unmet') return s;
   if (NA_ALIASES.has(s)) return 'na';
-  return 'unmet';   // an unknown status never passes silently (C2)
+  return 'unmet';
 }
 
-/** The reviewer's raw `checklist` → [{id, status, evidence}], or null when it is not an array (omitted). */
 export function normalizeReviewChecklist(raw) {
   if (!Array.isArray(raw)) return null;
   const out = [];
@@ -77,7 +62,6 @@ export function normalizeReviewChecklist(raw) {
   return out;
 }
 
-/** {met, unmet, na, missing, total} of a merged checklist. */
 export function checklistTally(list) {
   const t = { met: 0, unmet: 0, na: 0, missing: 0, total: 0 };
   for (const c of Array.isArray(list) ? list : []) {
@@ -87,14 +71,12 @@ export function checklistTally(list) {
   return t;
 }
 
-/** "Checklist: 3 met · 1 unmet · 1 n/a" (+ " · 2 not reported"). */
 export function checklistTallyText(t, { prefix = 'Checklist: ' } = {}) {
   const n = (k) => Number(t?.[k]) || 0;
   return `${prefix}${n('met')} met · ${n('unmet')} unmet · ${n('na')} n/a` +
     (n('missing') ? ` · ${n('missing')} not reported` : '');
 }
 
-/** The newest review row (readPipelineExtras shape) that carries a checklist: {kind, cycle, checklist}, or null. */
 export function latestChecklist(reviews) {
   let best = null;
   for (const r of Array.isArray(reviews) ? reviews : []) {
@@ -104,7 +86,6 @@ export function latestChecklist(reviews) {
   return best ? { kind: best.kind, cycle: best.cycle, checklist: best.checklist } : null;
 }
 
-/** The PR description's closing section (C6), or '' for an empty list. */
 export function checklistMarkdown(list) {
   const rows = (Array.isArray(list) ? list : []).map((c) => {
     const id = oneLine(c?.id);

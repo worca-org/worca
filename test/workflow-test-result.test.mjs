@@ -1,13 +1,13 @@
-// test/workflow-test-result.test.mjs — D25: a try's facts, its main result, its result folder, and the script checks.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { rm, mkdir, writeFile } from 'node:fs/promises';
+import { rm, mkdir, readdir, writeFile, symlink } from 'node:fs/promises';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { join, dirname } from 'node:path';
-import { _resetForTests } from '../src/core/db.mjs';
+import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { createPipeline, writeState, recordArtifact } from '../src/core/artifacts.mjs';
 import { projectKey } from '../src/core/store.mjs';
-import { mainResult, readTryOutcome, checkTry, runScriptCheck, SCRIPT_CHECK_MARGIN_MS } from '../src/core/workflow-tests/result.mjs';
+import { mainResult, readTryOutcome, readTryPatch, checkTry, runScriptCheck, SCRIPT_CHECK_MARGIN_MS } from '../src/core/workflow-tests/result.mjs';
 import { normaliseCheck } from '../src/shared/workflow-tests/checks.mjs';
 import { SETTINGS_IGNORED_FILE } from '../src/core/workflow-tests/try-guard-env.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -54,6 +54,15 @@ test('the outcome: status, cost, the loop deliveries as "sent back", the help an
   assert.deepEqual([o.pipelineId, o.name, o.text, o.files], [t.id, 'brief.md', BRIEF, ['work/brief.md']]);
   const none = await readTryOutcome(null);
   assert.deepEqual([none.facts.status, none.facts.failReason, none.files], ['error', 'The try did not start.', []]);
+});
+
+test('a project try that lost its list of changed files says so; it never passes for a try that changed nothing', async () => {
+  const { id, dir } = await seedTry();
+  await writeFile(join(dir, 'results.json'), JSON.stringify({ newFiles: [], changedFiles: [] }));
+  getDb().prepare('UPDATE pipelines SET branch = ? WHERE id = ?').run(JSON.stringify({ baseSha: 'a'.repeat(40) }), id);
+  assert.deepEqual((await readTryOutcome(id)).project.touched, []);
+  await rm(join(dir, 'results.json'));
+  assert.equal((await readTryOutcome(id)).project.touched, null);
 });
 
 test('checkTry: built-in checks on the result, then the script checks; a try that did not finish runs no script', async () => {
@@ -104,13 +113,34 @@ test('a script check runs on a copy of the result folder, waits while the bench 
   assert.equal(threw.worcaProblem, true, 'another bench throw stays a Worca problem');
 });
 
+test('a script check of a try that made no files runs in an empty folder', async () => {
+  const t = await seedTry();
+  let files = null;
+  const r = await runScriptCheck({ kind: 'script', key: 'a' }, { pipelineId: t.id, runBench: async (req) => {
+    files = await readdir(req.cwd.dir);
+    return { status: 'clean', verdict: { issues: [] } };
+  } });
+  assert.deepEqual([r, files], [{ met: true, value: 'Met' }, []]);
+});
+
+test('script checks started together run one after the other', async () => {
+  const log = [];
+  const runBench = async ({ key }) => {
+    log.push(`${key} starts`);
+    await new Promise(setImmediate);
+    log.push(`${key} ends`);
+    return { status: 'clean', verdict: { issues: [] } };
+  };
+  await Promise.all(['a', 'b'].map((key) => runScriptCheck({ kind: 'script', key }, { cwdDir: projectDir, timeoutOf: async () => 1000, runBench })));
+  assert.deepEqual(log, ['a starts', 'a ends', 'b starts', 'b ends']);
+});
+
 test('a stuck script check times out, frees the queue, and still removes its copy once it settles', async () => {
   const t = await seedTry({ work: { 'brief.md': BRIEF } });
   let release; let stuckDir = null;
   const stuck = (req) => { stuckDir = req.cwd.dir; return new Promise((r) => { release = r; }); };
   const first = runScriptCheck({ kind: 'script', key: 'a' }, { pipelineId: t.id, runBench: stuck, deadlineMs: 50 });
-  // The second check keeps its normal backstop: a deadline covers a check's own setup (the try lookup and the copy of
-  // its result folder), and 50 ms of that is too tight on a loaded machine. Only the stuck first check may time out.
+  // Why: No deadlineMs here: on a loaded machine the setup of a check alone can take over 50 ms.
   const second = runScriptCheck({ kind: 'script', key: 'b' }, { pipelineId: t.id, runBench: async () => ({ status: 'clean', summary: '', verdict: { issues: [] } }) });
   assert.deepEqual(await first, { met: false, value: 'Not met', error: 'timed out', worcaProblem: true }, 'U-T2: the backstop is Worca\'s');
   assert.deepEqual(await second, { met: true, value: 'Met' });
@@ -167,12 +197,10 @@ test('the bench gets the script own timeout, the backstop deadline follows it, a
     runBench: async (req) => { reqs.push(req); return { status: 'clean', verdict: { issues: [] } }; } });
   assert.equal(ok.met, true, JSON.stringify(ok));
   assert.equal(reqs[0].timeoutMs, 7200000);
-  // the backstop is the declared timeout plus a margin, so a 2 h script is not cut at 10 minutes
   const real = global.setTimeout; const delays = [];
   global.setTimeout = (fn, ms, ...a) => { delays.push(ms); return real(fn, ms, ...a); };
   try { await runScriptCheck({ kind: 'script', key: 'long' }, { pipelineId: t.id, timeoutOf: async () => 7200000, runBench: async () => ({ status: 'clean' }) }); } finally { global.setTimeout = real; }
   assert.ok(delays.includes(7200000 + SCRIPT_CHECK_MARGIN_MS));
-  // BUSY retries stop once the deadline fired
   let calls = 0;
   const r = await runScriptCheck({ kind: 'script', key: 'busy' }, { pipelineId: t.id, timeoutOf: async () => 1000, deadlineMs: 30, waitMs: 20,
     runBench: async () => { calls += 1; throw Object.assign(new Error('busy'), { code: 'BUSY' }); } });
@@ -186,7 +214,6 @@ test('concern 8: an outcome says when Claude Code ignored Worca\'s settings for 
   assert.equal('settingsIgnored' in await readTryOutcome(t.id), false);
   await writeFile(join(t.dir, SETTINGS_IGNORED_FILE), 'x\n');
   assert.equal((await readTryOutcome(t.id)).settingsIgnored, true);
-  // re-review 3 (m4): the verdict under a fresh name (a link at the usual name was refused) marks it too
   const u = await seedTry();
   await writeFile(join(u.dir, 'settings-ignored-0a1b2c3d4e5f6a7b.ndjson'), 'x\n');
   assert.equal((await readTryOutcome(u.id)).settingsIgnored, true);
@@ -215,4 +242,24 @@ test('fix round 1: a readSources error is Worca\'s own problem for the quotes an
   assert.match(v.checks[0].value, /^Not run: /);
   assert.equal(v.checks[2].worcaProblem, undefined);
   assert.equal(reads, 1, 'the failed read is not retried for the second check');
+});
+
+test('readTryPatch: the try\'s own diff, never a file behind a link swapped in once it was found', { skip: process.platform === 'win32' }, async () => {
+  const t = await seedTry();
+  const file = join(t.dir, 'diff-patch.patch');
+  await writeFile(file, 'diff --git a/x b/x\n');
+  recordArtifact(t.id, 'diff-patch', 'diff-patch.patch');
+  assert.deepEqual(await readTryPatch(t.id, 1000), { patch: 'diff --git a/x b/x\n', cut: false });
+  const secret = join(projectDir, '..', 'credentials.json');
+  await writeFile(secret, 'canary');
+  const fsp = createRequire(import.meta.url)('node:fs/promises');
+  const real = fsp.access;
+  let swapped = false;
+  fsp.access = async (p, ...a) => {
+    await real(p, ...a);
+    if (p === file) { swapped = true; await rm(file); await symlink(secret, file); }
+  };
+  syncBuiltinESMExports();
+  try { assert.equal(await readTryPatch(t.id, 1000), null); } finally { fsp.access = real; syncBuiltinESMExports(); }
+  assert.ok(swapped, 'precondition: the link was put there after the check');
 });

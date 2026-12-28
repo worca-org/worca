@@ -1,6 +1,3 @@
-// plugins/azure-boards-source/connector/ado-api.mjs
-// Minimal Azure DevOps REST wrapper for the Boards connector (its own PAT; connector children get only PATH/HOME and the proxy and CA variables).
-// Errors carry a `kind` the shim child forwards: auth | rate-limit | network | plugin.
 const err = (kind, message, extra = {}) => Object.assign(new Error(message), { kind, ...extra });
 
 export async function adoFetch(ado, url, { method = 'GET', body, contentType = 'application/json' } = {}) {
@@ -22,7 +19,6 @@ export async function adoFetch(ado, url, { method = 'GET', body, contentType = '
   }
   let json = null;
   try { json = await res.json(); } catch { json = null; }
-  // `detail`: Azure's own message alone, for a Ticket updates line (index.mjs azureSaid)
   if (!res.ok) {
     throw err('plugin', `Azure DevOps ${res.status}${json?.message ? `: ${json.message}` : ''} (${method} ${full})`,
       { status: res.status, detail: typeof json?.message === 'string' ? json.message : '' });

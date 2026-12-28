@@ -1,6 +1,3 @@
-// test/run-engine-state.test.mjs — a run's engine is part of its state (cascading-settings-design.md
-// §4.2): written at start, read back from the row, and read as the resume point says (else Claude)
-// for a run from before the field.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -37,8 +34,6 @@ test('a run from before the field reads as its resume point says, else claude (R
 });
 
 test('a completed v1 Codex run keeps its engine (Review Focus 8)', async () => {
-  // A completed v1 row has no resume-point fallback, so outcome.runEngine must be emitted
-  // solely because the run is non-Claude; `engine: 1` is the workflow graph version.
   const cx = await seedPipeline(join(home, 'p-v1-cx'), { engine: 1, runEngine: 'codex', status: 'done' });
   assert.equal(readPipelineStateById(cx.id).runEngine, 'codex');
   assert.equal(runEngineOfRow(lookupPipelineRow(cx.key, cx.id)), 'codex');

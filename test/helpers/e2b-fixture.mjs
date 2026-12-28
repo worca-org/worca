@@ -1,7 +1,3 @@
-// test/helpers/e2b-fixture.mjs
-// A git repo on a worca run branch (dirty + untracked files, the self-ignoring memory mount, a
-// symlinked skill), a pipeline dir, a store plans dir and a run root — the host side of an
-// E2bExecEnv. `makeEnvOpts` builds the env's options against the loopback fake SDK.
 import { execFileSync } from 'node:child_process';
 import { rmSync, writeFileSync, mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,7 +5,6 @@ import { tmpDir } from './tmp.mjs';
 
 export const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8' });
 
-/** `tmp(prefix)` makes a temp dir removed by `cleanup()`. */
 export function scratchDirs() {
   const dirs = [];
   return {
@@ -24,14 +19,14 @@ export function fixture(tmp) {
   writeFileSync(join(repo, 'a.txt'), 'one\n'); writeFileSync(join(repo, 'gone.txt'), 'x\n');
   git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'base');
   git(repo, 'checkout', '-qb', 'worca/feat');
-  writeFileSync(join(repo, 'a.txt'), 'one\ndirty\n');                 // dirty tracked
-  writeFileSync(join(repo, 'new.txt'), 'untracked\n');                // untracked
+  writeFileSync(join(repo, 'a.txt'), 'one\ndirty\n');
+  writeFileSync(join(repo, 'new.txt'), 'untracked\n');
   mkdirSync(join(repo, '.claude', 'rules', 'worca'), { recursive: true });
-  writeFileSync(join(repo, '.claude', 'rules', 'worca', '.gitignore'), '*\n');   // the memory mount ignores itself
-  writeFileSync(join(repo, '.claude', 'rules', 'worca', 'm.md'), 'memory\n');  // injected
+  writeFileSync(join(repo, '.claude', 'rules', 'worca', '.gitignore'), '*\n');
+  writeFileSync(join(repo, '.claude', 'rules', 'worca', 'm.md'), 'memory\n');
   const skillSrc = tmp('worca-e2b-skill-'); writeFileSync(join(skillSrc, 'SKILL.md'), 'skill\n');
   mkdirSync(join(repo, '.claude', 'skills'), { recursive: true });
-  symlinkSync(skillSrc, join(repo, '.claude', 'skills', 's'));                // skillMount 'symlink' (not ignored)
+  symlinkSync(skillSrc, join(repo, '.claude', 'skills', 's'));
   const pipelineDir = tmp('worca-e2b-pipe-'); writeFileSync(join(pipelineDir, 'task.md'), 'task\n');
   const plans = tmp('worca-e2b-plans-');
   const runRoot = tmp('worca-e2b-runroot-'); writeFileSync(join(runRoot, 'CLAUDE.md'), '# run root\n');

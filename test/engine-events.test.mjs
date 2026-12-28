@@ -1,4 +1,3 @@
-// test/engine-events.test.mjs — the normalized vocabulary and the Claude normalizer
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -33,7 +32,6 @@ test('system/init carries the MCP server list as mcpServers, main stream only', 
   const servers = [{ name: 'pg', status: 'failed' }, { name: 'jira', status: 'connected' }];
   assert.deepEqual(norm()(env({ type: 'system', subtype: 'init', session_id: 's1', model: 'm', mcp_servers: servers })),
     [{ type: 'session', sessionId: 's1', model: 'm', init: true, mcpServers: servers }]);
-  // A sub-agent's init, or an init without a list, says nothing about the servers.
   assert.deepEqual(norm()(env({ type: 'system', subtype: 'init', session_id: 's1', mcp_servers: servers, parent_tool_use_id: 'toolu_A' })),
     [{ type: 'session', sessionId: 's1', model: null, init: true }]);
   assert.deepEqual(norm()(env({ type: 'system', subtype: 'init', session_id: 's1', mcp_servers: 'x' })),
@@ -41,12 +39,10 @@ test('system/init carries the MCP server list as mcpServers, main stream only', 
 });
 
 test('system/api_retry -> retry with the CLI\'s numbers, category and sub-agent parent', () => {
-  // CLI 2.1.281: the frame is the CLI's only report of a retried API call.
   const raw = { type: 'system', subtype: 'api_retry', attempt: 1, max_retries: 10, retry_delay_ms: 500,
     error_status: 529, error: 'overloaded', no_response: { waited_ms: 300000, retry_wait_ms: 500 }, session_id: 's', parent_tool_use_id: 'toolu_A' };
   assert.deepEqual(norm()(env(raw)), [{ type: 'retry', parentId: 'toolu_A', attempt: 1, maxRetries: 10, delayMs: 500,
     httpStatus: 529, reason: 'overloaded', waitedMs: 300000 }]);
-  // No status, no category, no numbers: a status-less 'unknown', every optional field absent.
   assert.deepEqual(norm()(env({ type: 'system', subtype: 'api_retry', error_status: null, error: '' })),
     [{ type: 'retry', parentId: null, httpStatus: null, reason: 'unknown' }]);
 });
@@ -140,7 +136,6 @@ test('task_notification -> subagent finish/error with usage, for a known Agent c
     [{ type: 'subagent', event: 'finish', toolUseId: 'a1', durationMs: 9, tokens: 4, via: 'notification' }]);
   assert.deepEqual(spawned()(env({ type: 'system', subtype: 'task_notification', tool_use_id: 'a1', status: 'killed' })),
     [{ type: 'subagent', event: 'error', toolUseId: 'a1', via: 'notification' }]);
-  // A background Bash job sends the same notification: it is a background job, never a sub-agent finish.
   const n = norm();
   n(env({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'b1', name: 'Bash', input: { command: 'npm test', run_in_background: true } }] } }));
   assert.deepEqual(n(env({ type: 'system', subtype: 'task_notification', tool_use_id: 'b1', status: 'completed', usage: { duration_ms: 70 } })),

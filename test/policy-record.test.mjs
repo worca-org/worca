@@ -1,6 +1,3 @@
-// test/policy-record.test.mjs
-// The optional `policy` object on a team-metrics record (team-policy design §10): present only
-// when the run saw a policy, reason dropped under attribution:none, read from pipelines.policy_state.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -36,7 +33,6 @@ test('a policy object is clipped, de-duplicated, sha shortened; reason follows a
   assert.equal(buildRunRecord(snap({ ...p, sha: 'nope', unattended: true })).policy.sha, null);
   assert.equal(buildRunRecord(snap({ ...p, unattended: true })).policy.unattended, true);
   assert.deepEqual(buildRunRecord(snap({ ...p, deviations: ['tag-missing:cc'] })).policy.deviations, ['tag-missing:cc']);
-  // Readers of a v1 record keep working with the extra key.
   const parsed = parseRecordLine(JSON.stringify(rec));
   assert.equal(parsed.record.id, 'r1'); assert.equal(parsed.record.policy.home, 'acme/gateway');
 });

@@ -1,29 +1,18 @@
-// ui/public/setup-assistant/ui.mjs — the setup guide's small DOM builders, shared by the shell and the step painters.
-// Pure DOM: every builder takes the document, and text always goes in as text (never markup).
 import { copyButton, copyFromButton } from '../copy-button.mjs';
+import { button as domButton, h as el } from '../dom.mjs';
 
-/** `<tag class=cls>text</tag>`; `text` null leaves it empty. */
-export function el(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-/** A `type=button` button that runs `onClick`. */
-export function button(doc, text, cls, onClick) {
-  const b = el(doc, 'button', cls, text);
-  b.type = 'button';
-  if (onClick) b.addEventListener('click', onClick);
-  return b;
-}
-/** A `.badge` chip in one of the house tones (green, amber, grey, red, team). */
+export { el };
+export const button = (doc, text, cls, onClick) => domButton(doc, text, { cls, onClick });
 export function badge(doc, tone, text) { return el(doc, 'span', `badge ${tone}`, text); }
 
+export async function checkAgain(ctx, b, lineKey) {
+  if (ctx.S.claudeChecking) return;
+  ctx.set({ [lineKey]: '' }, { repaint: false });
+  b.closest('.sg-body')?.querySelector('.sg-check-line')?.remove();
+  const ok = await ctx.flows.recheck({ button: b });
+  if (!ok) ctx.set({ [lineKey]: ctx.S.claudeChecked });
+}
 
-/**
- * A copyable command: the command as `code`, then an icon-only copy button ("Copy command"). Icon-only on purpose: a
- * labelled copy button would make the command its `.btn` text, and a long install command fails the button audit.
- */
 export function commandBox(doc, command) {
   const box = el(doc, 'div', 'sg-command');
   const text = el(doc, 'code', 'sg-command-text', command);
@@ -33,14 +22,7 @@ export function commandBox(doc, command) {
   return box;
 }
 
-/** The finished states of an apply row and their chips. */
 const STATE_BADGE = Object.freeze({ ok: ['green', 'Done'], failed: ['red', 'Failed'], skipped: ['grey', 'Skipped'], refused: ['amber', 'Refused'] });
-/**
- * One apply step as a row: `li.sg-row[data-step][data-state]`. `row` is the job's `{ id, label, line }`; `state` is
- * its state ('pending' | 'running' | 'ok' | 'failed' | 'skipped' | 'refused'). A running row shows a spinner and
- * "Working…", a waiting one a dot, a finished one its chip; the server's line sits under the label. Drawn by
- * Network's inline save and by Applying.
- */
 export function resultRow(doc, row, state = row.state) {
   const li = el(doc, 'li', 'sg-row'); li.dataset.step = row.id; li.dataset.state = state;
   let mark;

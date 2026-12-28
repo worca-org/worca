@@ -1,12 +1,5 @@
-// src/shared/workspace-map/summary.mjs
-// The small digest the workspace list carries instead of the whole map (spec D16).
-
 import { effectiveEdges } from './overrides.mjs';
 
-/** → null when map is null; else { scannedAt, members, edges, gaps, confirmed, rejected, manual,
- *  missing, stale, byKind: {kind: n} } where edges counts effective edges that are not rejected,
- *  missing or stale and gaps counts members whose coverage.level is 'none' or whose usageStatus is
- *  'failed'. */
 export function mapSummary(map, overrides) {
   if (!map || typeof map !== 'object') return null;
   const members = Array.isArray(map.members) ? map.members : [];

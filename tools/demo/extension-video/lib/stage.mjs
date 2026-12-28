@@ -1,26 +1,18 @@
-// tools/demo/extension-video/lib/stage.mjs — the demo stage: a closed-shadow overlay in the app page (captions, title
-// cards, keycaps, cursor, spotlight) and the docked sidebar iframe. Node side builds the CSS; the page side is a
-// small controller installed with page.evaluate and driven with window.__demoStage.
-// The virtual camera (lib/camera.mjs) crops the recording in post. So that captions and keycaps come out at their
-// normal size and place, they live in a HUD layer the page moves onto the camera's current crop every frame, with the
-// same easing (serialised from camera.mjs). The cursor is scaled by the same factor; cards only show at the full stage.
 import { readFileSync } from 'node:fs';
 import { cutPiece, SHADOW_PIECES, toShadowTokens } from '../../../extension-css.mjs';
 import { easeInOut, hudCapX } from './camera.mjs';
-import { readStyleCss } from '../../../../src/core/read-style-css.mjs';
+import { readStyleParts } from '../../../../src/core/read-style-css.mjs';
 
 const ROOT = new URL('../../../../', import.meta.url);
 const b64 = (rel) => readFileSync(new URL(rel, ROOT)).toString('base64');
 
 export function stageCss() {
-  const style = readStyleCss();
-  const tokens = toShadowTokens(cutPiece(style, SHADOW_PIECES.find((p) => p.name === 'tokens')).text);
+  const tokens = toShadowTokens(cutPiece(readStyleParts(), SHADOW_PIECES.find((p) => p.name === 'tokens')).text);
   const font = (w) => `@font-face{font-family:'Stage Poppins';font-weight:${w};font-display:block;src:url(data:font/woff2;base64,${b64(`ui/public/fonts/poppins-latin-${w}-normal.woff2`)}) format('woff2')}`;
   return `${[400, 500, 600, 700].map(font).join('\n')}\n${tokens}\n${readFileSync(new URL('../stage/stage.css', import.meta.url), 'utf8')}`;
 }
 export const logoDataUri = () => `data:image/svg+xml;base64,${b64('ui/public/assets/worca-logo.svg')}`;
 
-/** Dock sidebar.html (pinned to this tab) on the right; the app keeps the rest of the width. */
 export async function mountSidebar(page, { extensionId, tabId, windowId, width = 440 }) {
   await page.evaluate(({ src, width }) => {
     const f = document.createElement('iframe');
@@ -35,14 +27,12 @@ export async function mountSidebar(page, { extensionId, tabId, windowId, width =
   return page.frameLocator('#worca-demo-sidebar');
 }
 
-/** Slide the sidebar in and give the app the rest of the width. */
 export const slideSidebarIn = (page, width = 440) => page.evaluate((width) => {
   document.documentElement.style.setProperty('transition', 'padding-right .7s cubic-bezier(.2,.8,.2,1)');
   document.documentElement.style.setProperty('padding-right', `${width + 32}px`, 'important');
-  document.getElementById('worca-demo-sidebar').style.transform = 'translateX(0)';   // captions follow it (hudCapX)
+  document.getElementById('worca-demo-sidebar').style.transform = 'translateX(0)';
 }, width);
 
-/** Install the overlay controller; returns helpers that call into it. */
 export async function installStage(page) {
   await page.evaluate(({ css, logo, easeSrc, capXSrc }) => {
     const host = document.createElement('worca-demo-stage');
@@ -75,7 +65,6 @@ export async function installStage(page) {
     };
     requestAnimationFrame(frame);
     window.__demoStage = {
-      /** Start an eased move to `rect` (CSS px) from wherever the camera is; returns its start time (epoch ms). */
       camera(rect, ms) { const t = Date.now(); cam = { from: camAt(t), to: rect, t, ms }; return t; },
       card({ title, sub, chips = [], instant = false }) {
         const c = $('[data-card]');
@@ -87,7 +76,6 @@ export async function installStage(page) {
         else requestAnimationFrame(() => requestAnimationFrame(() => c.classList.add('in')));
       },
       hideCard() { const c = $('[data-card]'); c.classList.remove('in'); setTimeout(() => { c.hidden = true; }, 800); },
-      /** Show a caption and hide it by itself after `holdMs`: the script carries on while it is read. */
       caption({ kicker, title, sub }, holdMs) {
         const c = $('[data-cap]');
         clearTimeout(capTimer);

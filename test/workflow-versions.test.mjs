@@ -1,4 +1,3 @@
-// test/workflow-versions.test.mjs — Save version, Use for new runs, what changed, restore into draft.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
@@ -60,7 +59,6 @@ test('status: the draft differs from the version in use, in plain words, includi
   assert.equal(s.draft.changed, true);
   assert.deepEqual(s.draft.changes, ['Planner: AI model inherit → sonnet', 'Planner: changed in the Library']);
   assert.deepEqual(s.draft.partsChanged, [{ kind: 'agent', key: 'planner' }]);
-  // The latest version is the one in use: Save version's comparison lists the same changes as the status.
   assert.deepEqual(s.sinceLatest.changes, s.draft.changes);
 });
 
@@ -71,16 +69,15 @@ test('status without versions: draft is null, and so is sinceLatest (the next sa
 
 test('status: sinceLatest compares the draft with the LATEST version (what Save version compares), not the one in use', async () => {
   await writeGraphWorkflow(tpl());
-  await createVersion('wf_v', { deps });                       // v1, in use
+  await createVersion('wf_v', { deps });
   const t = tpl(); t.nodes[1] = { ...t.nodes[1], config: { model: 'sonnet' } };
   await writeGraphWorkflow(t);
-  await createVersion('wf_v', { deps });                       // v2, not in use
+  await createVersion('wf_v', { deps });
   const s = await versionStatus('wf_v', { deps });
   assert.equal(s.liveVersionNo, 1);
   assert.deepEqual(s.draft.changes, ['Planner: AI model inherit → sonnet'], 'draft.changes still compares with the version in use');
   assert.deepEqual(s.draft.sinceLatest, { versionNo: 2, changed: false, changes: [] }, 'U-T7: the draft is the latest version');
   assert.deepEqual(s.sinceLatest, s.draft.sinceLatest);
-  // A Library edit after v2 shows since v2 too.
   await writeFile(deps.mdPath, 'Plan it carefully.');
   const s2 = await versionStatus('wf_v', { deps });
   assert.deepEqual(s2.draft.sinceLatest, { versionNo: 2, changed: true, changes: ['Planner: changed in the Library'] });
@@ -134,20 +131,18 @@ test('overview: versions newest first with what changed, in use, runs; history o
 
 test('overview: changesFromInUse is what changes for new runs (the version in use → this one), across versions too', async () => {
   await writeGraphWorkflow(tpl());
-  await createVersion('wf_v', { deps });                       // v1, in use
+  await createVersion('wf_v', { deps });
   const t = tpl(); t.nodes[1] = { ...t.nodes[1], config: { model: 'sonnet' } };
   await writeGraphWorkflow(t);
-  await createVersion('wf_v', { deps });                       // v2
+  await createVersion('wf_v', { deps });
   await writeFile(deps.mdPath, 'Plan it carefully.');
   await writeGraphWorkflow({ ...t, name: 'Versioned 3' });
-  await createVersion('wf_v', { deps });                       // v3: not next to v1
+  await createVersion('wf_v', { deps });
   const o = await versionsOverview('wf_v', { deps });
   const by = Object.fromEntries(o.versions.map((v) => [v.versionNo, v]));
   assert.deepEqual(by[1].changesFromInUse, [], 'the version in use differs from nothing');
   assert.deepEqual(by[2].changesFromInUse, ['Planner: AI model inherit → sonnet']);
-  // I4 / D6: every version runs today's agent text, so a Library edit is not a difference between versions.
   assert.deepEqual(by[3].changesFromInUse, ['Renamed from "Versioned" to "Versioned 3"', 'Planner: AI model inherit → sonnet']);
-  // …but the Use dialog may say once that Library edits apply to every version: v1 and v2 recorded the old text.
   assert.deepEqual(o.versions.map((v) => [v.versionNo, v.libraryEdited]), [[3, false], [2, true], [1, true]]);
   assert.deepEqual(by[3].changes, ['Renamed from "Versioned" to "Versioned 3"'], 'changes still compares with the previous version');
   useVersion('wf_v', 3);
@@ -159,9 +154,9 @@ test('overview: changesFromInUse is what changes for new runs (the version in us
 test('the Versions change lines show the catalog name of a model, not its id (real catalog, no labeler seam)', async () => {
   const withModel = (model) => { const t = tpl(); t.nodes[1] = { ...t.nodes[1], config: { model } }; return t; };
   await writeGraphWorkflow(withModel('claude-opus-4-7'));
-  await createVersion('wf_v', { deps });                       // v1, in use
+  await createVersion('wf_v', { deps });
   await writeGraphWorkflow(withModel('claude-sonnet-5-5'));
-  await createVersion('wf_v', { deps });                       // v2
+  await createVersion('wf_v', { deps });
   const o = await versionsOverview('wf_v', { deps });
   const by = Object.fromEntries(o.versions.map((v) => [v.versionNo, v]));
   assert.deepEqual(by[2].changes, ['Planner: AI model Opus 4.7 → Sonnet 5.5']);
@@ -172,7 +167,6 @@ test('the Versions change lines show the catalog name of a model, not its id (re
   assert.deepEqual(s.sinceLatest.changes, ['Planner: AI model Sonnet 5.5 → Haiku 5.5']);
 });
 
-// C1: the loop budget lives in the stored wire.config (composer.mjs, canvas-ops.mjs), not at the wire's top level.
 const loopTpl = (cycles) => ({
   id: 'wf_loop', name: 'Loop', domain: 'coding',
   nodes: [{ id: 'n_task', kind: 'task', x: 40, y: 200, config: {} },

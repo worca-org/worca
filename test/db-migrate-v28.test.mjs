@@ -14,13 +14,11 @@ test('a DB stamped 27 gains human_in_loop (NOT NULL, default 1) and every projec
       db.prepare("INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra) VALUES ('p1', '{}', '[]', 'wf_default', '{}')").run();
       db.prepare("INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra) VALUES ('p2', '{\"planner\":{\"effort\":\"max\"}}', '[]', 'wf_quick-fix', '{\"webUiTesting\":true}')").run();
       db.prepare("INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra) VALUES ('p3', '{}', '[]', NULL, '{}')").run();
-      // A faithful 27 DB LACKS the column (a fresh test DB is already at 28 with it):
-      // drop it so the ladder really has to add it and backfill the default.
       db.exec('ALTER TABLE project_config DROP COLUMN human_in_loop');
       db.exec('PRAGMA user_version = 27');
       _resetForTests();
 
-      db = getDb();                                   // 27 -> 28 on the ladder
+      db = getDb();
       assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
       const cols = db.prepare('PRAGMA table_info(project_config)').all().map((c) => c.name);
       assert.ok(cols.includes('human_in_loop'));
@@ -29,7 +27,6 @@ test('a DB stamped 27 gains human_in_loop (NOT NULL, default 1) and every projec
       assert.equal(rows[1].steps, '{"planner":{"effort":"max"}}', 'sibling columns are untouched');
       assert.equal(rows[1].extra, '{"webUiTesting":true}');
 
-      // The flip is a ONE-TIME ladder step: a later choice survives a reopen.
       db.prepare("UPDATE project_config SET active_workflow_id = 'wf_quick-fix' WHERE project_key = 'p2'").run();
       _resetForTests();
       db = getDb();

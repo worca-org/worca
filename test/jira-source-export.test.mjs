@@ -1,6 +1,3 @@
-// test/jira-source-export.test.mjs — jira-source's export ops against a fake Jira over real HTTP (plans/requirements-a6-design.md
-// §5, D9–D11, D16): Cloud and Data Center, create metadata as `fields` or `values`, the textarea filter, a required field, a
-// refused token, 404 as gone, the property in the create body and its fallback, add-only labels, the fingerprint.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import createTaskSource, { fingerprintOf, AFTER_KEY_TIMEOUT_MS } from '../plugins/jira-source/connector/index.mjs';
@@ -151,7 +148,7 @@ test('updateTicket: summary, description and fields rewritten, labels only added
   for (const deployment of BOTH) {
     const { jira, src } = await site({ deployment, refuseOnUpdate: null });
     const made = await src.createTicket({ ticket: { ...TICKET, marker: 'rexp_0123456789ab' } });
-    jira.issues.get('SHOP-101').fields.labels.push('sprint-12');   // the team added a label in Jira
+    jira.issues.get('SHOP-101').fields.labels.push('sprint-12');
     const r = await src.updateTicket({ key: 'SHOP-101', ticket: { ...TICKET, title: 'Cancel an order', description: `${DESC}\nMore.\n`, labels: ['web', 'worca-FEAT-7'] } });
     const i = jira.issues.get('SHOP-101');
     assert.deepEqual([r.key, i.fields.summary, i.fields.labels], ['SHOP-101', 'Cancel an order', ['worca', 'worca-FEAT-7', 'sprint-12', 'web']], deployment);
@@ -203,7 +200,7 @@ test('ticketState: the same fingerprint as the create; another after an edit in 
 test('findTicket: by project and label, then the property; another install\'s marker is no match; the last line and labels come back', async () => {
   for (const deployment of BOTH) {
     const { jira, src } = await site({ deployment });
-    await src.createTicket({ ticket: { ...TICKET, marker: 'rexp_aaaaaaaaaaaa' } });   // another install, same label
+    await src.createTicket({ ticket: { ...TICKET, marker: 'rexp_aaaaaaaaaaaa' } });
     await src.createTicket({ ticket: { ...TICKET, marker: 'rexp_bbbbbbbbbbbb' } });
     const hit = await src.findTicket({ project: 'SHOP', label: 'worca-FEAT-7', marker: 'rexp_bbbbbbbbbbbb' });
     assert.deepEqual([hit.key, hit.url, hit.marker, hit.labels, hit.lastLine], ['SHOP-102', `${jira.base}/browse/SHOP-102`, 'rexp_bbbbbbbbbbbb',
@@ -297,7 +294,7 @@ test('a rate limit and an unreachable site keep their kind through the export op
   const { src } = await site({ fail: { method: 'POST', path: '/rest/api/2/issue', status: 429, body: { errorMessages: ['Rate limit exceeded.'] } } });
   await assert.rejects(src.createTicket({ ticket: TICKET }), (e) => e.kind === 'rate-limit');
   const down = await site({ deployment: 'datacenter' });
-  await down.jira.close();   // nothing listens there any more
+  await down.jira.close();
   await assert.rejects(down.src.exportOptions({}), (e) => e.kind === 'network');
   await assert.rejects(down.src.createTicket({ ticket: TICKET }), (e) => e.kind === 'network');
   await assert.rejects(down.src.findTicket({ project: 'SHOP', label: 'worca-FEAT-7', marker: 'rexp_0123456789ab' }), (e) => e.kind === 'network');

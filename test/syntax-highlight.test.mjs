@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 
 import {
-  langForPath, SUPPORTED_LANGUAGE_IDS, rowsFromHtml, canHighlightParsed,
+  langForPath, rowsFromHtml, canHighlightParsed,
   highlightHunk, highlightParsed, MAX_HIGHLIGHT_INPUT_BYTES,
   MAX_HIGHLIGHT_INPUT_ROWS, MAX_HIGHLIGHT_OUTPUT_CHARS,
   MAX_HIGHLIGHT_OUTPUT_ROWS, MAX_HIGHLIGHT_OUTPUT_SPANS, MAX_HIGHLIGHT_NESTING,
 } from '../ui/public/syntax-highlight.mjs';
+import { SUPPORTED_LANGUAGE_IDS } from '../src/shared/hljs-languages.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const escape = (text) => String(text)

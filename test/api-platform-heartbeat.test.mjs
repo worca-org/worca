@@ -1,6 +1,3 @@
-// test/api-platform-heartbeat.test.mjs
-// W3: the server's collect() for the platform heartbeat, against a real (temp) store and the live
-// registries: an idle server is ok and suspendable, and the body keeps the contract's shape.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -27,7 +24,7 @@ test('an idle server: ok, suspendable, fixed pipeline keys, the package version'
 });
 
 test('a live running entry makes it busy and counts as running', async () => {
-  const { runs } = mod;
+  const { _testing: { ctx: { runs } } } = mod;
   runs.set('hb-test-run', { id: 'hb-test-run', kind: 'run', status: 'running', events: [], title: 't', projectDir: '/tmp/x', startedAt: new Date().toISOString() });
   try {
     const b = await mod._testing.collectPlatformHeartbeat();

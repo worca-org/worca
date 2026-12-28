@@ -1,5 +1,3 @@
-// test/ui-workflow-tests-project-list.test.mjs — workflow tests 3a: the Tests list with project examples (board 38), a past
-// project run (board 38), first use and the refused rows (board 39), and the run page's ⋯ for a project run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -35,7 +33,7 @@ function boot(o) {
 test('board 38: project examples in the list, the moved-on line, an example left out, the foot', () => {
   const { root } = boot(overview());
   const rows = [...root.querySelectorAll('.wft-row:not(.wft-row-head)')];
-  assert.equal(rows[0].querySelector('.wft-ex > .hint').textContent, 'Request · worca-cc · from main · 28 Oct');   // U-T14 (F26): no commit id
+  assert.equal(rows[0].querySelector('.wft-ex > .hint').textContent, 'Request · worca-cc · from main · 28 Oct');
   assert.equal(rows[0].querySelector('.wft-ex > .hint .code'), null);
   const moved = rows[0].querySelector('.wft-moved-line');
   assert.deepEqual([moved.querySelector('.badge').textContent, moved.querySelector('.badge').className], ['Moved on', 'badge amber']);
@@ -108,8 +106,6 @@ test('the run page ⋯ offers Use as test example for a single-project git run t
   assert.equal(canUseAsExample({ ...base, noProject: true }), true);
 });
 
-// ── Beyond the brief: the states the boards do not draw, a11y of the refused rows, and Part 2 rows left alone ──
-
 test('P33: an example left out for another reason says why in its row, and its columns read "Can\'t be tried yet"', () => {
   const missing = "Worca can't find worca-cc in /code/worca-cc. Move the folder back, or pick where it is now. The start point is kept.";
   const { root } = boot(overview({ examples: [ex(4, 'Ticket 500: slow export', { project: proj({ state: 'missing', behind: null }), ready: false, reason: 'missing', readyText: missing })] }));
@@ -146,7 +142,7 @@ test('board 39 a11y: a refused run is disabled, aria-disabled and described by i
   assert.equal(root.querySelector(`#${refused.getAttribute('aria-describedby')}`).textContent, "This run worked on a Folder project. Folder projects can't be tested yet.");
   assert.ok(refused.closest('.wft-pick-row').classList.contains('is-refused'));
   assert.equal(fine.hasAttribute('aria-disabled'), false);
-  refused.checked = true;   // a script or an old browser ticks it anyway
+  refused.checked = true;
   refused.dispatchEvent(new window.Event('change'));
   const add = root.querySelector('.wft-first-foot .btn-primary');
   assert.equal(add.textContent, 'Add 1 example');

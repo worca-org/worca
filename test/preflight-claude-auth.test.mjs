@@ -1,6 +1,3 @@
-// test/preflight-claude-auth.test.mjs
-// src/core/preflight.mjs#probeClaudeAuth — is the Claude Code CLI signed in?
-// Every case injects `run`, so nothing here spawns a claude binary.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -11,7 +8,6 @@ import { checkRows } from './helpers/rows.mjs';
 
 beforeEach(() => clearClaudeAuthCache());
 
-/** A fake `claude auth status` that counts its calls. */
 function fakeRun(out, code = 0) {
   const calls = [];
   const run = async (exe, args) => { calls.push([exe, ...args]); return { code, out }; };
@@ -62,7 +58,7 @@ test('probeClaudeAuth: reads `claude auth status` whatever its exit code; a fail
       assert.equal(parseClaudeAuthConfigDir('{broken'), null);
     } },
     { name: 'probeClaudeAuth: a failed spawn / timeout (no result) is unknown, never signed out', run: async () => {
-      clearClaudeAuthCache();   // the file's beforeEach, once per former test
+      clearClaudeAuthCache();
       const r = await probeClaudeAuth({ bin: 'claude', env: {}, run: async () => null });
       assert.equal(r.state, 'unknown');
       clearClaudeAuthCache();
@@ -85,7 +81,6 @@ test('probeClaudeAuth: an auth env var counts as signed in without asking the CL
     assert.equal(r.source, 'env');
     assert.equal(out.calls.length, 0, 'claude is not started');
   }
-  // An explicit off ('0' / 'false') or an empty value is not a sign-in.
   assert.equal(claudeAuthFromEnv({ CLAUDE_CODE_USE_BEDROCK: '0', CLAUDE_CODE_USE_VERTEX: 'false', ANTHROPIC_API_KEY: ' ' }), null);
   assert.equal(claudeAuthFromEnv({ ANTHROPIC_BASE_URL: 'http://127.0.0.1:9' }), null, 'a base URL alone signs nothing in');
 });

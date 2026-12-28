@@ -1,9 +1,3 @@
-// Plan 03 C4-C6 (03-1b): a run given a plan builds it as written. The orchestrator reads the run's copy of the plan
-// (readPlanCopy) on every _engineRun and renders the plan-of-record task document; a plan-only run's agents read
-// PLAN_ONLY_REQUEST as their request; resume restores planRef from the row, so it renders the same bytes; a run whose
-// copy is gone stops with a sentence naming it; Auto's first round gets givenPlan, a round after Revise does not, and
-// the classifier's task text is the plan when the run has no request. Real orchestrator runs (mock agents), the rig of
-// test/orchestrator-auto.test.mjs: _engineRun, _execCtx, readPlanCopy, resume and _autoRound all run.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -21,7 +15,6 @@ import { normalizeShape } from '../src/shared/graph/assemble.mjs';
 import { PLAN_ONLY_REQUEST, planCopyName } from '../src/shared/plan-input.mjs';
 
 useTempHome(after);
-// settings/catalog lookups resolve under HOME (same sandbox as test/orchestrator-auto.test.mjs).
 let sandboxHome;
 const prevEnv = {};
 const dirs = [];
@@ -41,7 +34,6 @@ const SHA = createHash('sha256').update(PLAN).digest('hex');
 const COPY = planCopyName(SHA);
 const PLAN_REF = { from: 'text', name: 'plan.md', bytes: Buffer.byteLength(PLAN), sha256: SHA };
 
-/** The plan's copy and one other file, staged as the doors stage them (C2 stageRunPlan), for the run's `extras`. */
 async function stagedFiles() {
   const scratch = await mkdtemp(join(tmpdir(), 'worca-run-plan-stage-'));
   dirs.push(scratch);
@@ -50,7 +42,6 @@ async function stagedFiles() {
   return [join(scratch, COPY), join(scratch, 'spec.md')];
 }
 
-/** A producer runner that records what each agent saw: the task document its plan port binds and its header. */
 function recording(seen) {
   return async (ctx) => {
     const bound = ctx.bindings?.plan?.path;
@@ -102,7 +93,6 @@ test('a run with a plan: the Task card emits the plan-of-record document; the im
   assert.deepEqual(orch.getState().planRef, PLAN_REF, 'the live state mirrors planRef');
   assert.deepEqual(readPipelineForResume(orch.getState().id).state.planRef, PLAN_REF);
 
-  // With a request beside the plan, the request is the agents' request and the document's ## Request.
   const seen2 = [];
   const withReq = await planRun({ prompt: 'skip the migration', runners: { producer: recording(seen2) } });
   answerAll(withReq);
@@ -111,7 +101,6 @@ test('a run with a plan: the Task card emits the plan-of-record document; the im
   assert.equal(impl2.taskPrompt, 'skip the migration');
   assert.match(impl2.task, /\n## Request\n\nskip the migration\n\n## Plan\n\n# Billing page\n/);
 
-  // A run with no plan renders the request-only document, as before.
   const seen3 = [];
   const plain = await planRun({ prompt: 'Fix the flaky test.', planRef: undefined, extras: [], runners: { producer: recording(seen3) } });
   answerAll(plain);
@@ -121,7 +110,6 @@ test('a run with a plan: the Task card emits the plan-of-record document; the im
   assert.equal(impl3.taskPrompt, 'Fix the flaky test.');
 });
 
-/** A plan run paused as its first agent starts; the saved row to resume from. */
 async function pausedPlanRun(over = {}) {
   const seen = [];
   const first = await planRun({ runners: { producer: recording(seen) }, ...over });
@@ -152,7 +140,6 @@ test('a resumed run with a plan renders the same task document bytes', { timeout
   assert.equal(impl.taskPrompt, PLAN_ONLY_REQUEST);
   assert.ok(impl.header.includes(`## Original request\n\n${PLAN_ONLY_REQUEST}\n`));
 
-  // A paused plan run stopped from the row keeps planRef on the pipeline it rebuilds.
   const { first: f2, saved: s2 } = await pausedPlanRun();
   const stopper = createOrchestrator({ projectDir: f2.projectDir, claude: { mock: true }, resume: s2 });
   await stopper.stopPaused('test');
@@ -167,8 +154,6 @@ test('a run whose copy was deleted stops with The copy of this run\'s plan is mi
   const second = createOrchestrator({ projectDir: first.projectDir, claude: { mock: true }, resume: saved });
   answerAll(second);
   const r2 = await second.resume();
-  // A plain error in _engineRun: the failure policy holds the run with the sentence as its error detail; it never
-  // builds without its plan.
   assert.notEqual(r2.status, 'done');
   assert.equal(r2.reason, 'error', JSON.stringify(r2));
   assert.equal(r2.detail, `The copy of this run's plan is missing: extras/${COPY}.`);
@@ -196,7 +181,6 @@ test('Auto with a plan: classifyTask gets givenPlan true in round 1, false after
   assert.equal(calls[0].taskText, PLAN, 'a plan-only run classifies the plan text');
   assert.deepEqual(calls[0].extras.map((e) => e.name), ['spec.md'], 'the plan is not an extra too');
 
-  // A run with no plan never says givenPlan.
   const calls2 = [];
   const plain = await planRun({ workflowId: 'wf_auto', prompt: 'Build the thing.', planRef: undefined, extras: [], classify: async (input) => {
     calls2.push(input);

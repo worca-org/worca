@@ -1,10 +1,7 @@
-// ui/public/base-check.mjs
-// Base conflicts (#620): pure models for the History detail block, the runs list note and the Ship-it line.
 import { ago } from './branch-sync.mjs';
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** { tone, label, when, files, more, canUpdate, canResolve, status } for one stored check (or null). */
 export function baseCheckModel(c, { now = Date.now() } = {}) {
   if (!c || typeof c !== 'object' || !c.status) {
     return { status: 'none', tone: 'grey', label: 'Not checked against the base yet', when: '', files: [], more: 0, canUpdate: false, canResolve: false };
@@ -24,12 +21,10 @@ export function baseCheckModel(c, { now = Date.now() } = {}) {
   }
 }
 
-/** The later of two stored checks by `at` (when the check started); a tie keeps `a`, the caller's preferred copy. */
 export function newerBaseCheck(a, b) {
   return b && (!a || Date.parse(b.at || '') > Date.parse(a.at || '')) ? b : a || null;
 }
 
-/** The History list's short note: only states that need attention. */
 export function baseRowNote(c) {
   if (!c || !c.status) return '';
   if (c.status === 'conflicts') return `conflicts with ${c.base || 'base'}`;

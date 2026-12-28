@@ -1,10 +1,4 @@
 #!/usr/bin/env node
-// tools/runs-redesign-shots.mjs — the runs redesign's before/after screenshots (spec §5 item 8) for
-// docs/changelog/unreleased.md: the Runs list, a run page, a group page and the chat card, light and dark, at 1440 and
-// 375 px. Shoots one phase against a running sandbox (docs/screenshots.md):
-//   node tools/runs-redesign-shots.mjs --phase after --base http://127.0.0.1:4399 --routes routes.json
-// routes.json: { "runs": "#runs", "run": "#history/KEY/PID", "group": "#feature/ID", "card": "#chat/THREAD" }
-// NOT part of `npm test`: it needs Chrome (test/runs-redesign-shots.test.mjs checks the plan and the committed files).
 import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -26,8 +20,6 @@ export function shotPlan() {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Chrome over CDP as tools/verify-runs-list-cdp.mjs does it. That file exports nothing, so its CHROME_PATHS /
-// CHROME_BIN lookup, the headless spawn and its local cdp() are copied here.
 async function openChrome() {
   const CHROME_PATHS = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium'];
@@ -65,7 +57,7 @@ async function openChrome() {
     });
   }
   async function close() {
-    try { ws.close(); } catch { /* gone */ }
+    try { ws.close(); } catch {}
     chrome.kill('SIGKILL');
     await rm(profile, { recursive: true, force: true }).catch(() => {});
   }
@@ -87,11 +79,10 @@ async function main(argv) {
     for (const s of shotPlan().filter((x) => x.phase === phase)) {
       await cdp('Emulation.setDeviceMetricsOverride', { width: s.width, height: s.height, deviceScaleFactor: 2, mobile: s.mobile });
       await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: s.theme }] });
-      // A distinct URL per shot: a hash-only change is a same-document navigation and would not reload the page.
       await cdp('Page.navigate', { url: `${base}/?shot=${++n}${routes[s.surface]}` });
       await sleep(1500);
       await cdp('Runtime.evaluate', { expression: `document.documentElement.dataset.theme=${JSON.stringify(s.theme)};0` });
-      await sleep(800);   // fonts, the first frame and the bars' transition
+      await sleep(800);
       const { data } = await cdp('Page.captureScreenshot', { format: 'jpeg', quality: 80 });
       mkdirSync(dirname(s.file), { recursive: true });
       writeFileSync(s.file, Buffer.from(data, 'base64'));

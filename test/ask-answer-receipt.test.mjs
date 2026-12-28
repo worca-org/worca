@@ -1,6 +1,3 @@
-// test/ask-answer-receipt.test.mjs — the receipt a question card leaves once answered (ui/public/ask/answer-receipt.mjs,
-// moved out of ui/public/shape/step-receipt.mjs, plan 08 slice 08-2): the plain gate / recovery / agreement words and the
-// one per-tab note store. Cases cut from test/ui-shape-step-receipt.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { receiptText, noteAnswer, forgetAnswer, namedAnswer, AGREEMENT_RECEIPT } from '../ui/public/ask/answer-receipt.mjs';

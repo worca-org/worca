@@ -1,8 +1,3 @@
-// test/models-menu-upgrade.test.mjs — a settings file written before the Models menu (Catalogue, Jobs,
-// Providers) reads the same through the new page's endpoints: the hidden built-ins, the user model and
-// every pick that uses it, the OpenAI-compatible row's key now lent to the OpenRouter row, the run engine.
-// Opening the page writes nothing: the file's bytes after the three reads equal those written. The bridge
-// keeps the model's address, key and routing; only its queue and that queue's cap moved (P2, by design).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -34,13 +29,12 @@ before(async () => {
   worcaHomeDir = tmpDir('worca-cc-mmupgrade-whome-');
   process.env.HOME = homeDir; process.env.USERPROFILE = homeDir;
   process.env.WORCA_HOME = worcaHomeDir;
-  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1'; // the readers return defaults under node:test without it
+  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   _resetForTests();
-  // The old file is on disk BEFORE the server module loads, as on an upgrade.
   mkdirSync(dirname(settingsFile()), { recursive: true });
   written = JSON.stringify(OLD, null, 2);
   writeFileSync(settingsFile(), written);
-  const { app } = await import('../ui/server.mjs'); // imported => does not bind a port
+  const { app } = await import('../ui/server.mjs');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -58,18 +52,15 @@ test('an old settings file reads the same through the new page\'s endpoints, and
   const [models, providers, settings] = await Promise.all([get('/api/models'), get('/api/providers'), get('/api/settings')]);
   assert.deepEqual([models.status, providers.status, settings.status], [200, 200, 200]);
 
-  // Catalogue: the old "hide the built-in models" switch is the Claude engine's, the others stay shown.
   assert.deepEqual(models.body.hiddenBuiltins, { claude: true, codex: false, copilot: false });
   const grok = models.body.models[0];
   assert.deepEqual([models.body.models.length, grok.id, grok.needsSignIn, grok.testable],
     [1, 'openrouter-x-ai-grok-4-7', false, true], 'the user model, signed in through the lent key, testable');
-  // Used by: every old pick of a model, a catalogue entry or not.
   const uses = (id) => models.body.uses[id].map((u) => [u.kind, u.engine, u.key]);
   assert.deepEqual(uses('openrouter-x-ai-grok-4-7'), [['role', 'claude', 'everyday']]);
   assert.deepEqual(uses('gpt-6.1-sol'), [['step', 'codex', 'implementer']]);
   assert.deepEqual(uses('claude-haiku-4-5'), [['helper', 'claude', 'title']]);
 
-  // Providers: no OpenRouter block yet, so the OpenAI-compatible row lends its key (L5) under the default cap.
   const or = providers.body.openrouter;
   assert.deepEqual([or.keySet, or.legacyKey, or.keyMasked, or.maxConcurrent], [true, true, '••••••7777', 8]);
   assert.equal(providers.body.openai.maxConcurrent, 6, 'the OpenAI-compatible row keeps its own cap');

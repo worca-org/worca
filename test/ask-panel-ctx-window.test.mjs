@@ -1,4 +1,3 @@
-// test/ask-panel-ctx-window.test.mjs — the context meter against the model's window: text, level, hover.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePanel } from './helpers/ask-panel-harness.mjs';
@@ -52,7 +51,6 @@ test('ctx formatting: fmtCtx/fmtWindow/ctxTrigger/ctxPercent, ctxLevel threshold
   ]);
 });
 
-// ── rendering ────────────────────────────────────────────────────────────────
 const TID = 'ask_00000001';
 const MID = 'askm_00000001';
 function apiHandler() {

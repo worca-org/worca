@@ -1,17 +1,9 @@
-/* ---------- History detail: diff comments ---------- */
-/* A comment block is a REAL grid row spanning all three tracks — `.hd-dl-row` is
-   display:contents, so a thread can never live inside a row (same rule as
-   `.hd-dl-hunk` and `.hd-dl-more` above). The block is a quiet strip on the
-   canvas tone; every comment on it is one raised surface card. */
 .hd-cmt-block,.hd-cmt-detached{grid-column:1/-1;display:flex;flex-direction:column;gap:14px;
   padding:14px 18px 16px;background:var(--canvas-2);border-top:1px solid var(--line);border-bottom:1px solid var(--line);
   font:400 12px var(--sans);}
 .hd-cmt-detached{border-top:1px solid var(--line-2);}
 .hd-cmt-detached-head{color:var(--ink-2);font-weight:600;font-size:12px;}
 
-/* A thread is a plain stack — the root card, then the indented reply column —
-   and never a card itself. The rail sits at x=20px of the thread box and each
-   reply row draws its own elbow, exactly like `.nav-child` under Running. */
 .hd-cmt-thread{position:relative;display:flex;flex-direction:column;max-width:720px;
   animation:wr-rise .18s cubic-bezier(.2,.7,.3,1) both;}
 .hd-cmt-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);}
@@ -35,8 +27,6 @@
   padding:8px 14px;border-top:1px solid var(--line);}
 .hd-cmt-actions{display:flex;align-items:center;gap:2px;margin-right:-4px;}
 
-/* The Worca mark: inline in the head, left of the name, on every card Worca
-   wrote (root or reply). Tinted var(--ink): black on light, white on dark. */
 .hd-cmt-mark{width:16px;height:16px;flex:0 0 auto;background:var(--ink);
   -webkit-mask:url(/assets/worca-favicon.svg) center/contain no-repeat;
   mask:url(/assets/worca-favicon.svg) center/contain no-repeat;}
@@ -57,11 +47,6 @@
 .hd-cmt-err{padding:0 14px;color:var(--red-ink);font-size:var(--fs-meta);}
 .hd-cmt-err:empty{display:none;}
 
-/* The reply column. Row geometry: the card's head line centre is 21px below the row
-   top (1px border + 12px padding + half of the 15px name line), so the elbow is
-   31px tall counting the 10px column gap it starts in, and the spine picks up
-   again at that same 21px. Every row — the user's, Worca's, the composer — reaches
-   the card edge; nothing sits on the rail. */
 .hd-cmt-replies{display:flex;flex-direction:column;gap:10px;margin-top:10px;}
 .hd-cmt-thread.collapsed .hd-cmt-replies{display:none;}
 .hd-cmt-replies>.hd-cmt-reply-row{position:relative;display:block;padding:0 0 0 52px;}
@@ -71,8 +56,6 @@
 .hd-cmt-replies>.hd-cmt-reply-row:not(:last-child)::after{content:"";position:absolute;left:20px;top:21px;bottom:-10px;
   width:1.5px;background:var(--line-2);pointer-events:none;}
 
-/* The composer is the same surface card with the focus ring moved onto the
-   card, so the borderless textarea inside reads as part of it. */
 .hd-cmt-composer{display:flex;flex-direction:column;transition:border-color .15s,box-shadow .15s;}
 .hd-cmt-composer:focus-within{border-color:var(--ink);box-shadow:0 0 0 3px var(--selection);}
 .hd-cmt-composer-title{display:flex;align-items:center;justify-content:space-between;gap:10px;

@@ -1,19 +1,20 @@
-// test/qwen-adapter.test.mjs — the Qwen Code adapter: argv, the Claude-shaped stream normalized through the Claude
-// normalizer against the captured fixtures (test/fixtures/qwen), the rule plan, the system settings file, error
-// classes, preflight and the spawn path.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync, rmSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  buildQwenArgs, createQwenNormalizer, classifyQwenError, QWEN_SESSION_PREFIX, qwenRulePlan, qwenSystemSettings,
+  buildQwenArgs, createQwenNormalizer, classifyQwenError, qwenRulePlan, qwenSystemSettings,
   qwenCapabilities, qwenPreflight, runQwenProcess, QWEN_ASK_LOCKDOWN, QWEN_RESUME_NOT_FOUND_RE, qwenSignedIn,
-  qwenEnvPrefixes,
+  qwenEnvPrefixes, NO_MCP_SERVER,
 } from '../src/core/engines/qwen.mjs';
-import { NO_MCP_SERVER } from '../src/core/engines/gemini-family.mjs';
 import { EVENT_TYPES, isNormalized } from '../src/core/engines/events.mjs';
 import { CAPABILITY_KEYS } from '../src/core/engines/capabilities.mjs';
+import { worcaHome } from '../src/core/projects.mjs';
+import { fakeCursor } from './helpers/fake-cursor.mjs';
 import { fakeQwen, qwenReplyLines } from './helpers/fake-gemini-family.mjs';
+import { fakeGoose } from './helpers/fake-goose.mjs';
+import { fakeOpencode } from './helpers/fake-opencode.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const FIX = new URL('./fixtures/qwen/', import.meta.url);
@@ -101,7 +102,6 @@ test('rule plan: Qwen reads Claude\'s rule syntax; command rules and file-write 
     'Write(~/.worca-cc/**)', 'NotebookEdit(./n.ipynb)', 'Edit'] });
   assert.deepEqual(p.deny, ['Bash', 'Bash(git push:*)', 'Read(./.env)', 'Edit(./x)', 'WebFetch(domain:x.com)', 'mcp__gh__del', 'Bash(*)',
     'Write(~/.worca-cc/**)', 'NotebookEdit(./n.ipynb)', 'Edit']);
-  // The shell writes what an Edit / Write path rule keeps from the file tools; a Read rule stops the shell too.
   assert.deepEqual(p.partial, ['Bash(git push:*)', 'MultiEdit(./x)', 'Write(~/.worca-cc/**)', 'NotebookEdit(./n.ipynb)']);
   assert.deepEqual(p.unenforced, ['Frobnicate']);
 });
@@ -197,6 +197,13 @@ test('spawn: rules and MCP servers ride a system settings file outside the check
   assert.ok(!existsSync(join(cwd, '.qwen')), 'nothing written into the checkout');
 });
 
+test('spawn: a step that writes to one folder of the project\'s store can read all of that store, and no other project\'s', POSIX, async () => {
+  const fake = fakeQwen(tmp(), 'ok');
+  const store = join(worcaHome(), 'store', 'shop-1a2b');
+  await runQwenProcess({ cwd: tmp(), bin: fake.bin, prompt: 'go', writableDirs: [join(store, 'plans')] });
+  assert.deepEqual(fake.args().filter((_, i, a) => a[i - 1] === '--include-directories'), [join(store, 'plans'), store]);
+});
+
 test('spawn: a system prompt too long for argv is folded into stdin', POSIX, async () => {
   const fake = fakeQwen(tmp(), 'ok');
   await runQwenProcess({ cwd: tmp(), bin: fake.bin, prompt: 'go', systemPrompt: 's'.repeat(200_000) });
@@ -207,6 +214,17 @@ test('spawn: a system prompt too long for argv is folded into stdin', POSIX, asy
 
 test('a read-only spawn refuses (an Ask spawn is test/qwen-ask-adapter.test.mjs)', async () => {
   await assert.rejects(runQwenProcess({ cwd: tmp(), bin: '/nonexistent', prompt: 'x', sandbox: 'read-only' }), /read-only/);
+});
+
+test('resume: a session Qwen no longer knows: its line is flagged as a gone session', POSIX, async () => {
+  const gone = fakeQwen(tmp(), 'fresh', { resumeError: fixture('resume-unknown.stderr.txt').trim(), resumeExit: 1 });
+  const events = [];
+  const r = await runQwenProcess({ cwd: tmp(), bin: gone.bin, prompt: 'x', resumeSessionId: 'qwen:0123456789abcdef', onEvent: (e) => events.push(e) });
+  assert.equal(r.text, 'fresh');
+  const flagged = events.filter((e) => e.sessionGone === true);
+  assert.equal(flagged.length, 1, 'one gone-session line, flagged');
+  assert.equal(flagged[0].type, 'stderr');
+  assert.equal(flagged[0].text, "[worca] qwen: session 0123456789ab… is gone; starting a fresh one");
 });
 
 test('resume: a qwen: session resumes it; one Qwen no longer knows starts fresh and says so', POSIX, async () => {
@@ -223,6 +241,18 @@ test('resume: a qwen: session resumes it; one Qwen no longer knows starts fresh 
 test('an error result rejects with its errorClass', POSIX, async () => {
   const fake = fakeQwen(tmp(), null, { lines: frames('signed-out.jsonl'), exit: 1 });
   await assert.rejects(runQwenProcess({ cwd: tmp(), bin: fake.bin, prompt: 'x' }), (err) => err.errorClass === 'auth');
+});
+
+test('a fake CLI prints the text it was given and runs nothing that stands in it (helper sanity)', POSIX, () => {
+  const text = 'Run `echo ran` or $(echo ran) in "$HOME", it\'s \\n one\nline and another';
+  const says = ({ bin }, ...args) => { const r = spawnSync(bin, args, { encoding: 'utf8', input: '' }); return [r.stdout, r.stderr]; };
+  assert.deepEqual(says(fakeQwen(tmp(), 'x', { resumeError: text }), '--resume'), ['', `${text}\n`]);
+  assert.deepEqual(says(fakeQwen(tmp(), 'x', { resumeStdout: text }), '--resume'), [`${text}\n`, '']);
+  assert.deepEqual(says(fakeQwen(tmp(), 'x', { loginStatus: { exit: 2, stderr: text } }), 'login', '--status'), ['', `${text}\n`]);
+  assert.deepEqual(says(fakeCursor(tmp(), 'x', { statusText: text }), 'status'), [`${text}\n`, '']);
+  assert.deepEqual(says(fakeGoose(tmp(), null, { lines: [], stderr: text })), ['', `${text}\n`]);
+  assert.deepEqual(says(fakeOpencode(tmp(), 'x', { providersText: text }), 'providers'), [`${text}\n`, '']);
+  assert.deepEqual(says(fakeOpencode(tmp(), 'x', { authText: text }), 'auth'), [`${text}\n`, '']);
 });
 
 test('fake reply lines are a valid run (helper sanity)', () => {

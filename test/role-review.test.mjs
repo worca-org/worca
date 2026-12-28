@@ -4,16 +4,13 @@ import { readFileSync } from 'node:fs';
 import { rolesForRound, roleBriefBlock, houseBriefBlock, roleItems, openBlocking,
   currentPass, roleSummaries, reviewedLine, liveRoleRows, worstText, countsText, attachRoleReviews }
   from '../src/shared/review/role-review.mjs';
-// Slice 7: a namespace read, so a missing new export fails only its own test, not the whole file.
 import * as roleReviewModule from '../src/shared/review/role-review.mjs';
 import { findingsMarkdown, refinerVerdict, roleRecord } from '../src/shared/graph/role-review-step.mjs';
 import { applyDispositions } from '../src/shared/review/findings.mjs';
 import { perspectiveByKey } from '../src/shared/review/perspectives.mjs';
 
-/** One reviewer's record by perspective key, through the engine's roleRecord. */
 const rec = (key, round, verdict, ids) => roleRecord({ key, label: perspectiveByKey(key)?.label || key }, round, verdict, ids);
 
-// A recorded Shaper plan (real data): the 18 Oct "Shaper as chat cards" plan v2, copied verbatim.
 const PLAN = readFileSync(new URL('./fixtures/role-review/recorded-plan.md', import.meta.url), 'utf8');
 
 test('roleBriefBlock: the UX brief carries every R-ux item and no other role\'s', () => {
@@ -139,8 +136,6 @@ test('reviewedLine and currentPass: the last pass only; empty without rounds', (
   assert.deepEqual(roleSummaries({ rounds: [] }), []);
 });
 
-// Spec §4a "who is challenging, live" (review A12): ledger rows as the scheduler writes them (status 'start' while in
-// flight), the role node's active shell execution, the round's record once it lands.
 const slice = (round, key, status) => ({ executionId: `roles:${round}:role-${key}`, parentExecutionId: `roles:${round}`, taskId: `role-${key}`, status });
 const liveRun = ({ round = 1, steps = [], active = [{ nodeId: 'roles', executionId: `roles:${round}` }], rounds = [], perspectives = ['architect', 'ux'], status = 'running' } = {}) => ({
   status, steps, active, progressFacts: { roleReview: { nodeId: 'roles', round } }, roleReviews: { rounds }, shaping: { perspectives },
@@ -187,7 +182,6 @@ test('liveRoleRows: the landed record\'s states, the Refine line, and null outsi
   assert.equal(worstText([{ severity: 'minor' }, { severity: 'minor' }]), '2 minor');
 });
 
-// #990 slice 4: plan rounds and Shaper's code rounds (n_review, target diff) share state.roleReviews.rounds.
 const codeRec = (key, label, issues) => ({ ...rec(key, 1, { issues }, []), label });
 const CODE_ROUND = { pass: 1, round: 1, node: 'n_review', target: 'diff', plan: 'p', roles: [
   codeRec('correctness', 'Correctness', [{ severity: 'major', title: 'race', fix: 'lock' }]),
@@ -234,7 +228,6 @@ test('liveRoleRows at the review stage lists the code roles, never a plan role',
     [['Correctness', 'reviewing'], ['Security', 'skipped: nothing open'], ['Project fit', 'skipped: nothing open']]);
   assert.equal(liveRoleRows(landed, { stage: 'build' }), null);
   assert.equal(liveRoleRows({ ...landed, status: 'done' }, { stage: 'review' }), null);
-  // A plan-stage fact still reads only the plan node's rounds.
   const atPlan = { ...landed, progressFacts: { roleReview: { nodeId: 'n_roles', round: 1 } } };
   assert.deepEqual(liveRoleRows(atPlan, { stage: 'plan' }).rows.map((x) => x.key), ['architect', 'ux']);
 });
@@ -252,7 +245,6 @@ test('attachRoleReviews: a plan ask gets the plan pass, a gate its node\'s pass;
   assert.equal('roleReviews' in ev, false);
 });
 
-// Small runs B3: a stored picked list keeps Compliance in every reader; roles() stays as at the checkpoint.
 test('PERSPECTIVE_ROLE_CHECKLIST keeps a stored Compliance; rolesForRound reviews it in round 1; roles() is unchanged', async () => {
   const { PERSPECTIVE_ROLE_CHECKLIST } = await import('../src/shared/review/role-review.mjs');
   const { PERSPECTIVES } = await import('../src/shared/review/perspectives.mjs');
@@ -264,11 +256,9 @@ test('PERSPECTIVE_ROLE_CHECKLIST keeps a stored Compliance; rolesForRound review
   assert.equal(PERSPECTIVE_ROLE_CHECKLIST.pickedRole('nope'), null);
 });
 
-// Shaper small runs slice 7 (R-arch-7): the fix count has one source, read by the Refine line and the run's description.
 test('s7 fixingFacts: the open blocking findings of the last round while a fix runs, and the roles that raised them', () => {
   const { fixingFacts } = roleReviewModule;
   assert.equal(typeof fixingFacts, 'function', 'role-review.mjs exports fixingFacts');
-  // The Plan refine: the plan roles' round landed, n_refine is active; a skipped role is not counted.
   const landed = { pass: 1, round: 1, roles: [
     rec('ux', 1, { issues: [{ severity: 'major', title: 'a', fix: 'f' }, { severity: 'critical', title: 'b', fix: 'f' }] }, []),
     rec('architect', 1, { issues: [{ severity: 'major', title: 'c', fix: 'f' }, { severity: 'minor', title: 'd', fix: 'f' }] }, []),
@@ -280,7 +270,6 @@ test('s7 fixingFacts: the open blocking findings of the last round while a fix r
   assert.equal(plan.count, 3);
   assert.deepEqual([...new Set(plan.by)], ['UX', 'Architect']);
   assert.equal(liveRoleRows(refining, { stage: 'plan' }).refine, 'Fixing 3 findings from UX and Architect', 'the same count');
-  // The Review fix: the code roles' round, n_impl active again.
   const fix = { status: 'running', progressFacts: { roleReview: { nodeId: 'n_review', round: 1 } }, roleReviews: { rounds: [CODE_ROUND] },
     active: [{ nodeId: 'n_impl', executionId: 'n_impl:2' }], steps: [] };
   assert.deepEqual(fixingFacts(fix, { stage: 'review' }), { count: 1, by: ['Correctness'] });
@@ -309,7 +298,6 @@ test('s7 a run paused on the fix step keeps today\'s result: the record\'s rows 
   ], refine: '' });
 });
 
-// Slice 12 (D12): the coverage role (key `requirements`) reads "Story criteria" where it is drawn; the stored label stays.
 const COVER_ROUND = { pass: 1, round: 1, node: 'n_review', target: 'diff', plan: 'p', roles: [
   codeRec('correctness', 'Correctness', []),
   codeRec('requirements', 'Requirements', [{ severity: 'major', title: 'R-po-1 · not covered by the diff', fix: 'cover it' }]),

@@ -1,5 +1,3 @@
-// test/design-tool-input-event.test.mjs — the normalized toolInput event (Design P2, C-4): a main-stream
-// tool_use block's streamed arguments, and the consumers (Ask reducer, run harness) that must ignore it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

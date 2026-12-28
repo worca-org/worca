@@ -1,6 +1,3 @@
-// test/ui-project-actions-feedback.test.mjs — #555: the project page's Actions editor (#projects/<key>/actions)
-// reports its Save on the button (Save starts disabled, busy → Saved), a server error that names a
-// field goes on that input, and a success raises a toast naming the project. No .act-save-msg line.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -26,7 +23,6 @@ async function boot(put) {
   window.WebSocket = class { constructor() { this.readyState = 1; } send() {} close() {} addEventListener() {} };
   window.requestAnimationFrame = (fn) => setTimeout(fn, 0);
   const puts = [];
-  // Route table: the most specific arms first (`/api/projects` would also catch `/api/projects/k/actions`).
   window.fetch = (url, opts = {}) => {
     const u = String(url);
     const method = opts.method || 'GET';
@@ -50,7 +46,6 @@ const settle = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
 const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true }));
 
 test('Actions editor Save: disabled until an edit; a 400 naming actions[0].cmd marks that input; a 200 PUTs the edited actions, reads Saved and toasts the project', async () => {
-  // Two boots (a 400 PUT stub, then a 200 one): one test, one row per former test.
   await checkRows([
     { name: 'Save starts disabled; a 400 naming actions[0].cmd puts the error on that input, with no .act-save-msg line', run: async () => {
       const { window, doc, puts } = await boot(() => json(400, { error: 'a command is required', field: 'actions[0].cmd' }));

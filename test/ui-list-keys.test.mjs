@@ -1,4 +1,3 @@
-// test/ui-list-keys.test.mjs — the one list keyboard (issue #948): key → action, glyphs and hints
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { listKeyAction, keyGlyph, keyHint, isMac, chatPageKeyAction } from '../ui/public/list-keys.mjs';

@@ -1,6 +1,3 @@
-// P1/T11: server-side validation of propose_run (ask-worca-design.md §9.2) —
-// exactly one target, real ids, guardrails default normal / permissive refused,
-// syntactic branch checks, error strings matching POST /api/run where one exists.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -34,8 +31,6 @@ const deps = {
           : null),
   readWorkflow: async (id) => (id === 'wf_default' ? { id, name: 'Default' } : id === 'wf_review' ? { id, name: 'Review only' }
     : id === 'wf_memory_defrag' ? { id: 'wf_memory_defrag', name: 'Memory defragment', version: 2, domain: 'shared', nodes: [], wires: [] } : null),
-  // The runnable gate rides the same seam: derive it from the fake reader so the
-  // two can never disagree about which ids exist.
   assertRunnableWorkflow: async (id) => {
     const wf = await deps.readWorkflow(id);
     if (!wf) throw Object.assign(new Error(`unknown workflowId "${id}"`), { code: 'NOT_FOUND' });
@@ -151,8 +146,6 @@ test('isSyntacticRef: git ref-format rules, no shell-outs', () => {
 
 test('workflow-specific rules: a graph template is accepted, memoryScope only with wf_memory_defrag (never a workspace), Workspace scan refused', async () => {
   await checkRows([
-    // After the v2 break the graph IS the engine: a v2 template is the normal case,
-    // so proposing one must produce NO error (only an unknown/archived id refuses).
     { name: 'propose_run ACCEPTS a graph template', run: async () => {
       const { validateProposal: v } = createProposalValidator({
         ...deps,
@@ -173,8 +166,6 @@ test('workflow-specific rules: a graph template is accepted, memoryScope only wi
       assert.deepEqual(errs(await validateProposal({ projectKey: 'demo-00000001', brief: 'x', workflowId: 'wf_memory_defrag', memoryScope: 'both' })), ['memoryScope must be "global" or "project"']);
       assert.deepEqual(errs(await validateProposal({ projectKey: 'demo-00000001', brief: 'x', workflowId: 'wf_memory_defrag', memoryScope: 42 })), ['memoryScope must be "global" or "project"']);
       assert.deepEqual(errs(await validateProposal({ workspaceId: 'wks-team-0000abcd', brief: 'x', workflowId: 'wf_memory_defrag', memoryScope: 'global' })), ['a memory defragment run targets one project, not a workspace']);
-      // I2-#8: an unknown workflow id is ONE error — the scope check is skipped while `wf` is null,
-      // or a typo of the defragment id would also claim "only valid with the Memory defragment workflow".
       assert.deepEqual(errs(await validateProposal({ projectKey: 'demo-00000001', brief: 'x', workflowId: 'wf_nope', memoryScope: 'global' })), ['unknown workflowId "wf_nope"']);
       const good = ok(await validateProposal({ projectKey: 'demo-00000001', brief: 'x', workflowId: 'wf_memory_defrag', memoryScope: 'project' }));
       assert.equal(good.memoryScope, 'project'); assert.equal(good.workflowId, 'wf_memory_defrag');
@@ -222,7 +213,6 @@ test('card attachments (known ids in model order, unknown/duplicate dropped) and
   ]);
 });
 
-// ── #527: the source branch is resolved against the remote (injected resolveSourceRef) ──
 test('#527 sourceBranch: remote-only/behind/stale annotate, missing names the remote; never resolved for a failing card, a workspace, or without the reader', async () => {
   await checkRows([
     { name: '#527 sourceBranch: remote-only / behind / stale annotate the card; missing is an error naming the remote', run: async () => {
@@ -254,13 +244,11 @@ test('#527 sourceBranch: remote-only/behind/stale annotate, missing names the re
       errs(await v({ projectKey: 'demo-00000001', brief: 'x', sourceBranch: 'feat', guardrailsId: 'permissive' }));
       ok(await v({ workspaceId: 'wks-team-0000abcd', brief: 'x', sourceBranch: 'feat' }));
       assert.equal(n, 0);
-      // The default is null: a fake-dir card is not resolved against git.
       assert.equal('sourceRef' in ok(await validateProposal({ projectKey: 'demo-00000001', brief: 'x', sourceBranch: 'main' })), false);
     } },
   ]);
 });
 
-// Engines: a card names one only when the proposal did; omitted, /api/run starts the user's default.
 test('engine: omitted keeps the card shape, a known engine rides the card, an unknown one is refused', async () => {
   assert.equal('engine' in ok(await validateProposal({ projectKey: 'demo-00000001', brief: 'x' })), false);
   assert.equal(ok(await validateProposal({ projectKey: 'demo-00000001', brief: 'x', engine: 'Codex ' })).engine, 'codex');
@@ -285,7 +273,6 @@ test('sameAsSource: a card carries it only when true; a non-boolean is an error'
   assert.ok(bad.errors.some((e) => /sameAsSource/.test(e)));
 });
 
-// Plan 08, 08-4: the old Shaper left the chat. A model that still sends `shape` or `assess` gets a plain card.
 test('a propose_run input carrying shape and assess gives a card with no shape and no nudge key', async () => {
   let asked = 0;
   const v = createProposalValidator({ ...deps, estimate: async () => { asked += 1; return null; }, hasHouseBrief: async () => { asked += 1; return true; } }).validateProposal;
@@ -348,7 +335,7 @@ test('workspace target: a Folder member is accepted (not a git repo), named fold
 test('workspace target with git missing: a Git member runs on a copy — its sourceBranchByKey entry is ignored, never called "a Folder project"', async (t) => {
   const { withNoGit } = await import('./helpers/git-off.mjs');
   withNoGit(t);
-  const { validateProposal: v } = createProposalValidator({ ...deps, memberWorkMode: () => 'folder' });   // git missing: every member is a copy (U3)
+  const { validateProposal: v } = createProposalValidator({ ...deps, memberWorkMode: () => 'folder' });
   const card = ok(await v({ workspaceId: 'wks-mixed-0000abcd', brief: 'x', sourceBranchByKey: { 'alpha-00000001': 'main' } }));
   assert.equal(card.sourceBranchByKey, null);
 });
@@ -407,10 +394,8 @@ test('cardGuardrails: a pick is trimmed, blank falls back; an unpicked Permissiv
   assert.equal(cardGuardrails({ askLink: {}, guardrailsId: 'permissive', fallback: perm }).guardrailsNote, null);
 });
 
-// Chat runs: source branch — `require` refuses a proposal with no branch, through the injected sourceBranchNeeds dep.
 test('require: a proposal with no source branch is refused and tells the assistant to ask; named branches, Folder and sourceFromPrevious pass', async () => {
   const calls = [];
-  /** members/keys in `require`, the rest `current`; Folder members are never git targets (the real gate's rule). */
   const needsFor = (requireKeys) => async (target, branches) => {
     calls.push({ target: target.target, branches });
     if (branches.sourceBranch) return [];
@@ -456,7 +441,6 @@ test('require: a proposal with no source branch is refused and tells the assista
   ]);
 });
 
-// 05-1 (C2): what the proposal itself set, and the person's one warning sentence about its model picks.
 const NAMED_WF = { id: 'wf_review', name: 'Review only', version: 2, nodes: [
   { id: 'n_task', kind: 'task', config: {} }, { id: 'n_impl', kind: 'agent', key: 'implementer', config: {} },
   { id: 'n_rev', kind: 'agent', key: 'codeReviewer', config: {} }, { id: 'n_end', kind: 'end', config: {} }], wires: [] };
@@ -482,10 +466,8 @@ test('named: in C2\'s order, after the preset\'s fill; absent when nothing is na
     nodes: { n_impl: { model: 'claude-opus-5-5' } }, pr: { open: 'draft' }, attachmentIds: ['att_1'], tags: ['kind:spike'] },
   { attachments: [{ id: 'att_1', name: 'a.txt', bytes: 3, kind: 'text' }] }));
   assert.deepEqual(all.named, ['engine', 'execEnv', 'guardrails', 'models', 'pr', 'attachments', 'tags']);
-  // The preset's fill counts: its engine, guardrails and tags are named, then the preset itself.
   const viaPreset = ok(await v({ projectKey: 'demo-00000001', brief: 'x', presetId: SECURE_PRESET.id }));
   assert.deepEqual(viaPreset.named, ['engine', 'guardrails', 'tags', 'preset']);
-  // A key that is given but drops off the card is not named: an unknown attachment, a pr with no open.
   const dropped = ok(await v({ projectKey: 'demo-00000001', brief: 'x', attachmentIds: ['att_gone'], pr: { slices: 'one' } }));
   assert.equal('named' in dropped, false, JSON.stringify(dropped.named));
 });
@@ -516,8 +498,6 @@ test('warning on a premium pick; none without picks', async () => {
   assert.equal(two.warning, "2 agents use models that are premium or outside your team's model policy.");
 });
 
-// 03-4 (plan 03 C9): `plan` on a proposal. The card carries `plan` only when given; a plan needs a workflow that takes
-// one (Auto, or a Task step that seeds the plan store), and is read once to check it resolves and fits.
 const PLAN_DIR = mkdtempSync(join(tmpdir(), 'worca-ask-prop-plan-'));
 mkdirSync(join(PLAN_DIR, 'plans'));
 writeFileSync(join(PLAN_DIR, 'plans', 'billing-page.md'), '# Billing page\n\nBuild the billing page. Then the invoices.\n');
@@ -552,6 +532,10 @@ test('a card title the chat wrote, or cut from the brief, keeps at most five wor
   assert.equal(fromBrief.title, 'Add a README badge', 'a cut never ends on "for"');
   assert.equal(fromBrief.featureBranch, 'worca-cc/add-a-readme-badge-for-the-3f2a9c01');
   assert.equal(ok(await validateProposal({ ...P, brief: 'b', title: 'Rename everything' }, id)).title, 'Rename everything', 'a short title passes whole');
+  const words = ok(await validateProposal({ ...P, brief: 'Add bearer authentication to the API' }, id));
+  assert.deepEqual([words.title, words.featureBranch], ['Add bearer authentication', 'worca-cc/add-bearer-authentication-to-the-api-3f2a9c01'], 'an ordinary word after "bearer" is no credential');
+  const pasted = ok(await validateProposal({ ...P, brief: 'Call it with Bearer abc123def456 please' }, id));
+  assert.doesNotMatch(JSON.stringify([pasted.title, pasted.featureBranch]), /abc123/);
 });
 
 test('a plan\'s own title on a card is kept whole, however long', async () => {
@@ -606,7 +590,6 @@ test('plan refusals on a proposal', async () => {
   assert.deepEqual(errs(await v({ ...P, plan: { text: '   ' } })), [E.empty]);
   assert.deepEqual(errs(await planValidator({ readPlan: async () => { throw new RunPlanError('archived', E.archived('3f9a1c2e')); } })
     .v({ ...P, plan: { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' } } })), [E.archived('3f9a1c2e')]);
-  // Δ2: a tracker task is its own task, so nothing is read for a proposal that will be refused.
   const SRC = [{ type: 'plugin', plugin: 'gh', sourceId: 'gh', displayName: 'GitHub', inputs: [], multiProfile: false, profiles: [] }];
   const tracker = planValidator({ listTaskSources: () => SRC });
   assert.deepEqual(errs(await tracker.v({ ...P, source: { plugin: 'gh', sourceId: 'gh', taskId: '1' }, plan: { artifact: { run: '3f9a1c2e', path: 'p1t1-plan.md' } } },
@@ -617,7 +600,6 @@ test('plan refusals on a proposal', async () => {
   assert.equal(calls.length, 0, 'nor for one whose workflow writes its own plan');
 });
 
-// Chat runs: source branch — `fixed` refuses a branchless proposal when the stored branch is gone, through fixedSourceProblems.
 test('fixed: a missing stored branch refuses the proposal; named branches, sourceFromPrevious, a clean dep and a throwing dep pass', async () => {
   const calls = [];
   const problem = (key) => async (target, branches) => {
@@ -666,13 +648,9 @@ test('chat flow C3: confirm is one line of at most 120 characters, read and refu
   assert.deepEqual(errs(await validateProposal({ ...base, confirm: 42 })), [BAD]);
   assert.deepEqual(errs(await validateProposal({ ...base, confirm: '   ' })), [BAD], 'blank is no reason');
   for (const absent of [undefined, null, '']) ok(await validateProposal({ ...base, confirm: absent }));
-  // It accumulates with the other refusals, as every check here does.
   assert.deepEqual(errs(await validateProposal({ ...base, confirm: 'x'.repeat(121), guardrailsId: 'ghost' })), [BAD, 'unknown guardrailsId "ghost"']);
 });
 
-// Chat flow C13: the size the chat counts, and the gate that sends a large task to plans first. The `planning` dep says
-// which workflows write plans and whether plans first is possible here; without it (a validator built by a test) the
-// gate is off.
 test('chat flow C13: a proposal\'s size, checked; the large-task gate and every way past it', async () => {
   const LARGE = { parts: 4, areas: 5, unknowns: 'some', risk: 'high' };
   const SENTENCE = 'This counts as a large task (4 parts, 5 areas, some open decisions, high risk). Plan it first: call propose_run_sequence with plansFirst. Pass size.person "run" only if the person said to just run it.';

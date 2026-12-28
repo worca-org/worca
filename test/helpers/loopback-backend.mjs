@@ -1,7 +1,3 @@
-// test/helpers/loopback-backend.mjs
-// A second execution backend for tests (plans/e2b-execution-design.md §17): a "box" is a temp dir exposed as
-// pathPrefix, commands run with real bash there. It shares no code with the e2b fake on purpose: it proves a
-// backend is ONE module the registry takes, with no harness, orchestrator or engine change.
 import { spawn } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -11,7 +7,7 @@ export class LoopbackGoneError extends Error { constructor(m) { super(m); this.n
 class LoopbackExitError extends Error { constructor(m, extra) { super(m); Object.assign(this, extra); } }
 
 export function createLoopbackBackend({ root, name = 'loopback', failBuild = false } = {}) {
-  const live = new Map();   // id -> { id, pathPrefix, tags, environment, timeoutMs, children }
+  const live = new Map();
   const events = [];
   let seq = 0; let base = 'loopback-base@1';
   const alive = (id) => { const b = live.get(id); if (!b) throw new LoopbackGoneError(`${name} box ${id} is gone`); return b; };
@@ -33,7 +29,6 @@ export function createLoopbackBackend({ root, name = 'loopback', failBuild = fal
       return { exitCode, stdout, stderr }; };
     if (!background) return wait();
     const handle = { pid: child.pid, wait, kill: async () => { killed = true; killGroup(child); return true; } };
-    // stdin: true (the model relay): the handle writes to the command's open stdin
     if (stdin) handle.sendStdin = (d) => new Promise((res, rej) => child.stdin.write(d, (e) => (e ? rej(e) : res())));
     return Promise.resolve(handle);
   }
@@ -41,7 +36,7 @@ export function createLoopbackBackend({ root, name = 'loopback', failBuild = fal
   const client = {
     async create({ environment, tags, timeoutMs }) {
       const id = `lb${++seq}`; const pathPrefix = join(root, id);
-      mkdirSync(join(pathPrefix, 'home', 'user'), { recursive: true });   // the e2b fake's HOME layout
+      mkdirSync(join(pathPrefix, 'home', 'user'), { recursive: true });
       const b = { id, pathPrefix, tags: { ...tags }, environment, timeoutMs, children: new Set() };
       live.set(id, b); events.push({ type: 'create', id, environment, tags: { ...tags } });
       return handleOf(b);
@@ -80,9 +75,7 @@ export function createLoopbackBackend({ root, name = 'loopback', failBuild = fal
     open: async () => client,
     resolveEnvironment: ({ config = {}, build = null } = {}) => (config.image ? { name: config.image, source: 'project', from: FROM.project }
       : build?.name ? { name: build.name, source: 'build', from: FROM.build } : { name: 'loopback-base', source: 'default', from: FROM.default }),
-    // The server a build lands on (e2b: E2B_API_URL + key); tests switch servers with LOOPBACK_SERVER.
     serverIdentity: (env = process.env) => ({ id: env.LOOPBACK_SERVER || 'here', label: `loopback ${env.LOOPBACK_SERVER || 'here'}` }),
-    // The live status (GET /api/exec-envs/status): always reachable, its boxes are the running count.
     status: async ({ env = process.env } = {}) => ({ state: 'connected', server: `loopback ${env.LOOPBACK_SERVER || 'here'}`, running: live.size }),
     baseVersion: () => base,
     environmentName: (projectKey) => `loopback-${projectKey}`,

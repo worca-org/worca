@@ -1,6 +1,3 @@
-// test/automations-azure.test.mjs — Git event automations on Azure DevOps (#711): the host adapter (work items as
-// issues, PRs as pulls, comments, the review threads) against a fake REST API, the service hook mapping, and the
-// engine starting an `azure` run whose work item the draft PR links.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -27,7 +24,6 @@ const pull = (id, over = {}) => ({ pullRequestId: id, title: `PR ${id}`, descrip
   targetRefName: 'refs/heads/main', lastMergeSourceCommit: { commitId: 'abc123' }, labels: [{ name: 'needs-review', active: true }],
   repository: { name: 'web', project: { name: 'Shop' } }, ...over });
 
-/** A fake Azure DevOps REST API: records every call, answers by URL. */
 function fakeAzure(routes) {
   const calls = [];
   azureApi.setFetch(async (url, init) => {
@@ -61,7 +57,6 @@ test('shapes: a work item is an issue, a PR is a pull, HTML is text, every autho
   assert.deepEqual(parseAzureRepo(REPO), C);
   assert.equal(forgeOfRepo(REPO), 'azure');
   assert.equal(forgeOfRepo('o/r'), 'github');
-  // The wording follows the host.
   assert.match(buildTask(issueEvent(REPO, i), { action: 'fix' }), /work item #5 in dev\.azure\.com\/acme\/Shop\/web/);
   assert.match(planComment({ plan: 'x', forge: 'azure' }), /a project member/);
 });
@@ -81,6 +76,26 @@ test('adapter: listIssues reads changed work items (Boards token) and the active
   assert.match(wiql.body.query, /\[System\.ChangedDate\] >= '2026-10-22T10:00:00\.000Z'/);
   assert.equal(wiql.auth, basic('boards-pat'));
   assert.equal(calls.find((c) => /pullrequests/.test(c.url)).auth, basic('code-pat'));
+});
+
+test('adapter: a failed read says of which kind it is, and with which status', async () => {
+  for (const [status, kind] of [[429, 'rate-limit'], [401, 'auth'], [500, 'failed']]) {
+    azureApi.reset();
+    fakeAzure([[/\/_apis\/wit\/workitems\/5/, () => [status, { message: 'no' }]]]);
+    const r = await createAzureAutomationHost({ env: ENV }).getIssue({ repo: REPO, number: 5 });
+    assert.deepEqual([r.ok, r.class, r.status], [false, kind, status]);
+  }
+});
+
+test('adapter: adding or removing a label sends every tag the work item keeps, not only the changed one', async () => {
+  const calls = fakeAzure([[/\/_apis\/wit\/workitems\/5/, (c) => [200, c.method === 'PATCH' ? {} : { fields: { 'System.Tags': 'bug; urgent' } }]]]);
+  const host = createAzureAutomationHost({ env: ENV });
+  const sent = async (change) => { calls.length = 0; assert.deepEqual(await change(), { ok: true }); return calls.filter((c) => c.method === 'PATCH').map((c) => c.body); };
+  const tags = (value) => [[{ op: 'add', path: '/fields/System.Tags', value }]];
+  assert.deepEqual(await sent(() => host.addLabels({ repo: REPO, number: 5, labels: ['triaged', 'bug'] })), tags('bug; urgent; triaged'));
+  assert.deepEqual(await sent(() => host.removeLabel({ repo: REPO, number: 5, label: 'Urgent' })), tags('bug'));
+  assert.deepEqual(await sent(() => host.addLabels({ repo: REPO, number: 5, labels: ['bug'] })), [], 'nothing to change, nothing sent');
+  assert.deepEqual(await sent(() => host.removeLabel({ repo: REPO, number: 5, label: 'gone' })), []);
 });
 
 test('adapter: comments in markdown, approvals read from the waiting work items, review threads, files, own login', async () => {
@@ -110,8 +125,7 @@ test('adapter: comments in markdown, approvals read from the waiting work items,
   assert.deepEqual(threads[1].body.threadContext, { filePath: '/src/a.js', rightFileStart: { line: 3, offset: 1 }, rightFileEnd: { line: 3, offset: 1 } });
   assert.ok(threads.every((t) => !('vote' in t.body)));
   assert.deepEqual((await host.prFiles({ repo: REPO, number: 7 })).files, ['src/a.js']);
-  assert.deepEqual(await host.ownLogins(REPO), { logins: ['bot@acme.com', 'Worca Bot'], complete: true });   // the Code and the Boards token's accounts
-  // Cached per organization and credentials: no second lookup within the hour, a fresh one for another token.
+  assert.deepEqual(await host.ownLogins(REPO), { logins: ['bot@acme.com', 'Worca Bot'], complete: true });
   const looked = () => calls.filter((c) => /connectionData/.test(c.url)).length;
   const before = looked();
   await host.ownLogins(REPO);
@@ -119,6 +133,15 @@ test('adapter: comments in markdown, approvals read from the waiting work items,
   const other = createAzureAutomationHost({ env: { ...ENV, WORCA_ADO_BOARDS_TOKEN: 'another-pat' } });
   await other.ownLogins(REPO);
   assert.equal(looked(), before + 2);
+});
+
+test('adapter: Worca\'s own accounts are not all known when the one of a single token cannot be read', async () => {
+  for (const [offline, known] of [['code-pat', ['boards@acme.com']], ['boards-pat', ['code@acme.com']]]) {
+    azureApi.reset();
+    fakeAzure([[/connectionData/, (c) => (c.auth === basic(offline) ? [500, {}]
+      : [200, { authenticatedUser: { properties: { Account: { $value: c.auth === basic('code-pat') ? 'code@acme.com' : 'boards@acme.com' } } } }])]]);
+    assert.deepEqual(await createAzureAutomationHost({ env: ENV }).ownLogins(REPO), { logins: known, complete: false });
+  }
 });
 
 test('adapter: a PR head is fetched from its source branch; a fork\'s PR is refused', async () => {

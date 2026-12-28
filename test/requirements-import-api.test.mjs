@@ -1,6 +1,3 @@
-// test/requirements-import-api.test.mjs — the import routes and the create from a ticket (plans/requirements-a61-design.md §6, D10–D12, D14,
-// D16, D18) on a bare express app with the requirements routes, in mock mode with jira-source linked: the 201 before any download ends,
-// the criteria, the link, the turn, the comments file, the second read, D12's unlinked create, the caps, Try again and Remove.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -12,8 +9,9 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { linkPlugin } from '../src/core/plugin-store.mjs';
 import { createProfile, writePluginConfig } from '../src/core/plugin-config.mjs';
 import { setMockSourceResponses, PluginOpError } from '../src/core/plugin-shim.mjs';
+import { MOCK_DEFAULTS } from '../src/core/plugin-shim-mock.mjs';
 import { createFeature, getFeature, getExportLink, saveExportLink, listAttachments, listFeatures, listTurns } from '../src/core/requirements/store.mjs';
-import { settled } from '../src/core/requirements/interview.mjs';
+import { settled, holdSlot, MAX_JOBS } from '../src/core/requirements/interview.mjs';
 import { attachmentFile, isDownloading } from '../src/core/requirements/attachment-job.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 import { registerRequirementsRoutes, REQUIREMENTS_ROUTES } from '../src/core/requirements/routes.mjs';
@@ -38,7 +36,6 @@ before(async () => {
   _resetExportCaches();
   const app = express();
   app.use(express.json({ limit: '20mb' }));
-  // round 1 waits for the files at most 1.5 s here (6 minutes in the product), so a held download lets the feature be edited again
   registerRequirementsRoutes(app, { broadcast: () => {}, deps: { startRun: async () => ({ status: 200, body: {} }), round1WaitMs: 1500 } });
   srv = app.listen(0, '127.0.0.1');
   await new Promise((r) => srv.once('listening', r));
@@ -68,7 +65,6 @@ const create = (over = {}, ft = FROM()) => call('POST', P, { scopeType: 'project
 const waitFor = async (pred, ms = 8000) => { const end = Date.now() + ms; while (!(await pred())) { if (Date.now() > end) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 20)); } };
 const BODY = { 10041: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]), 10042: Buffer.from('%PDF-1.7\nx\n'), 10043: Buffer.from('Macro text.\n') };
 const getDirs = () => { try { return readdirSync(join(worcaHome(), 'tmp', 'requirements')).filter((x) => x.startsWith('att-get-')); } catch { return []; } };
-/** Downloads answered by hand: `drain()` answers every one, also those that start after a slot freed. */
 function hold() {
   const waiting = [];
   setMockSourceResponses({ downloadAttachment: (args) => new Promise((resolve) => waiting.push(() => {
@@ -155,6 +151,14 @@ test('the ticket cannot be read at Start the interview (D10, D16): gone 404, unr
   assert.equal(listFeatures({ archived: true }).length, before);
 });
 
+test('Start the interview when the job slots fill up while the ticket is read: 409, and no feature is made', async () => {
+  const before = listFeatures({ archived: true }).length;
+  let releases = [];
+  setMockSourceResponses({ importTicket: (args) => { releases = Array.from({ length: MAX_JOBS }, () => holdSlot()); return MOCK_DEFAULTS.importTicket(args); } });
+  try { assert.equal((await create()).status, 409); } finally { setMockSourceResponses(null); for (const free of releases) free(); }
+  assert.deepEqual([releases.length, listFeatures({ archived: true }).length], [MAX_JOBS, before]);
+});
+
 test('one ticket follows one feature (D12): a ticket another feature follows makes an unlinked feature whose turn names it', async () => {
   setMockSourceResponses(null);
   const other = createFeature({ scopeType: 'project', scopeKey: projKey, title: 'Cancel an order before it ships', description: 'x' });
@@ -193,14 +197,13 @@ test('Try again on a failed download fetches it again (A8 read-again); Remove on
   const h = hold();
   const r2 = await create({}, FROM({ comments: [], attachments: ['10043'] }));
   const seq2 = r2.json.feature.seq;
-  await settled(seq2);   // round 1 ran after round1WaitMs with the file still downloading
+  await settled(seq2);
   const txt = listAttachments('feature', seq2).find((a) => a.name === 'support-macro.txt');
   assert.equal(txt.status, 'downloading');
   assert.ok(getFeature(seq2).rounds >= 1);
   assert.equal((await call('DELETE', `${P}/${seq2}/attachments/${txt.id}`)).status, 200);
   assert.equal(listAttachments('feature', seq2).length, 0);
   while (h.waiting.length) h.waiting.shift()();
-  // the released download of the removed file ends now: wait for it, so it never finishes after this test (or after useTempHome's cleanup)
   await waitFor(() => !isDownloading(txt.id));
   assert.deepEqual(getDirs(), [], 'its folder is gone');
 });

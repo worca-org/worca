@@ -1,8 +1,3 @@
-// test/ui-chat-run-card.test.mjs — what the chat's large run card left behind once a run in the chat
-// became one line (chat flow plan C18, test/ui-chat-run-line-row.test.mjs) and its question its own card
-// (chat/run-question-card.mjs): the run question's styles (`.chat-rc-q`, drawn by the chat's question cards and the run
-// question card under the Runs page's ask-card grammar), the run question card's answer path, and runModel's input over a
-// run snapshot (chat/run-model-input.mjs), which the line and the cards beside the chat read.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -47,35 +42,25 @@ test('the run question\'s CSS: the Runs page ask card in one column (the run sid
     '.chat-rc-q .qpanel[data-kind="recovery"] > .issue-detail{overflow-wrap:anywhere;}',
     '.chat-rc-q :is(.qnote,.af-grp,.ask-wfcard-warn){background:var(--panel);}',
     '.chat-rc-q .qpanel-foot{flex-wrap:wrap;row-gap:8px;}',
-    // Chrome, 360 px: under `white-space:nowrap` the gate's "Don't approve another cycle and continue" (330 px wide) sat
-    // at x -26..304 in a 20..340 card and read "n't approve …". flex-wrap already moves WHOLE buttons to the next row.
     '.chat-rc-q .qpanel-foot > button{max-width:100%;white-space:normal;text-wrap:balance;}',
   ]) assert.ok(css.includes(rule), rule);
   assert.doesNotMatch(css, /\.chat-rc-q \.qpanel-foot > button\{[^}]*white-space:nowrap/);
-  // The question's own copies of Runs page rules are gone: the `:is(.rd-questions,.chat-rc-q)` rules draw both mounts.
   for (const gone of ['.chat-rc-q .issue{border-color', '.chat-rc-q .issue-loc{', '.chat-rc-q .qanswered{', '.chat-rc-q .qtune .select-wrap select{', '.chat-rc-q .qpanel :is(.qfree,.af-inp){']) {
     assert.ok(!css.includes(gone), `${gone} is the Runs page rule's now`);
   }
-  // The user's "maybe": the cards' amber line lives in ONE rule, so dropping or swapping it is a one-line change.
   const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
   const chatRules = [...bare.matchAll(/([^{}]*)\{([^{}]*)\}/g)].filter((m) => /\.chat-rc-q\b/.test(m[1]));
   assert.deepEqual(chatRules.filter((m) => /--amber-line/.test(m[2])).map((m) => m[2].trim()), ['border-color:var(--amber-line);']);
   assert.deepEqual(chatRules.filter((m) => /--amber-wash/.test(m[2])).map((m) => m[1].trim()), [], 'no amber wash in the chat question');
-  // Run 4 (D21): the question is a divided section with no tint.
   assert.deepEqual(chatRules.filter((m) => /^background:var\(--amber-bg\);$/.test(m[2].trim())).map((m) => m[1].trim()), []);
-  // P2's ask-card field metrics stand down inside the question, so its fields keep the Runs page's own.
   assert.ok(css.includes('.ask-card :is(select,input[type="text"],textarea):where(:not(.chat-rc-q *)){font-size:12px;padding:8px 11px;border-radius:var(--r-sm);}'));
   assert.ok(css.includes(':is(.rd-questions,.chat-rc-q) .qanswered{font:600 var(--fs-body) var(--sans);color:var(--ink);}'), 'the "K of N answered" lead is the Runs page\'s');
 });
 
-// ---- The question's styles, replayed over style.css. jsdom computes no cascade, so (as test/ui-functional-css.test.mjs
-// does for `display`) the winning declaration is picked by hand: importance, then specificity, then source order. Top-level
-// rules only: the Runs page's narrow @media block is not the chat's.
 const CSS_TEXT = readStyleCss();
 let cssRulesMemo = null;
 const cssRules = () => (cssRulesMemo ??= [...new JSDOM(`<style>${CSS_TEXT}</style>`).window.document.styleSheets[0].cssRules]
   .filter((r) => typeof r.selectorText === 'string'));
-/** Split at top-level separators only (never inside (), [] or quotes). */
 function splitTop(s, seps) {
   const out = []; let depth = 0, quote = null, cur = '';
   for (const ch of s) {
@@ -103,9 +88,6 @@ function specificity(sel) {
   for (const _ of s.matchAll(/(?:^|[\s>+~])[a-zA-Z][\w-]*/g)) c++;
   return [a, b, c];
 }
-/** The value `el` (or its ::before / ::after) gets from the winning declaration of any of `props` (a shorthand and its
- *  longhands compete as one property: list the shorthand first — jsdom expands `border:0` into longhands of the same
- *  rule, so a rule counts with the first of `props` it declares). States (hover, focus) are left out. */
 function cascaded(el, props, pseudo = '') {
   let best = null;
   cssRules().forEach((r, i) => {
@@ -115,7 +97,7 @@ function cascaded(el, props, pseudo = '') {
       const pe = /::(?:before|after)$/.exec(s);
       if ((pe ? pe[0] : '') !== pseudo || /:(?:hover|focus|focus-visible|focus-within|active)\b/.test(s)) continue;
       let hit = false;
-      try { hit = el.matches(pe ? s.slice(0, pe.index) : s); } catch { /* a selector jsdom cannot parse styles nothing here */ }
+      try { hit = el.matches(pe ? s.slice(0, pe.index) : s); } catch {}
       if (!hit) continue;
       const key = [r.style.getPropertyPriority(p) === 'important' ? 1 : 0, ...specificity(s), i];
       if (!best || cmpKey(key, best.key) > 0) best = { key, value: r.style.getPropertyValue(p) };
@@ -123,9 +105,6 @@ function cascaded(el, props, pseudo = '') {
   });
   return best ? best.value : null;
 }
-/** The markup app.js's renderers paint for each kind (renderClarifyBody, askFormHost, the gate and recovery step cards,
- *  the workflow body), as far as the question's styles reach — the form's group box (widgets-layout.mjs groupWidget),
- *  the workflow's "Round N revised" echo and its proposal warnings (renderWorkflowBody, auto-proposal.mjs) included. */
 const ASK_HTML = {
   clarify: '<div class="qpanel-head"><b>Questions</b></div><div class="qblock"><div class="qtext"><span class="qn">1</span>Which port?</div><div class="qopts"><button type="button" class="qopt" data-key="A"><span class="qopt-txt">8080</span></button></div><input class="qfree" type="text"></div><div class="qpanel-foot"><span class="qanswered">0 of 1 answered</span><button type="button" class="btn btn-primary" data-qpanel-submit>Submit</button></div>',
   form: '<div class="qpanel-head"><b>A form</b></div><div class="qbody"><div class="af-form"><div class="af-grp"><h3 class="af-grp-title">Scope</h3><div class="af-fld"><label class="af-label">Name</label><input type="text" class="af-inp"></div></div></div><div class="qpanel-foot"><span class="qanswered">0 of 1 answered</span><button type="button" class="btn btn-primary" data-qpanel-submit>Submit</button></div></div>',
@@ -134,10 +113,6 @@ const ASK_HTML = {
   workflow: '<div class="qpanel-head"><b>Workflow</b></div><div class="qbody"><div class="ask-wfcard-body"><div class="qnote"><b>Round 1 revised: </b>“skip the docs step”</div><div class="ask-wfcard-warnings"><div class="ask-wfcard-warn">This project\'s saved settings for that workflow are not applied to Auto runs.</div></div></div></div><textarea class="qfree qfree-area" hidden></textarea><div class="qpanel-foot"><button type="button" class="btn btn-danger wf-cancel">Cancel run</button><button type="button" class="btn btn-primary wf-accept" data-qpanel-submit>Accept &amp; run</button></div>',
 };
 const ASK_KINDS = Object.keys(ASK_HTML);
-/** Both mounts of one kind in one document: the chat's — the run question card (chat/run-question-card.mjs) with the
- *  kind's body, painted as app.js chatPaintQuestion → renderQpanel does (data-kind stamped) — and the Runs page's
- *  (index.html's `.rd-glance > .rd-questions`). `qbody`: the chat's other question hosts' markup instead (the old run
- *  card's, chat/question.mjs's and design/chat.mjs's: the heading, then a `.chat-rc-qbody` holding the panel). */
 function askMounts(kind, { qbody = false } = {}) {
   const doc = trackDom(new JSDOM('<!doctype html><html><body></body></html>')).window.document;
   let chat;
@@ -179,8 +154,6 @@ test('the \'qbody\' mount above is the markup buildChatQuestion builds (heading,
   assert.ok(el.querySelector(':scope > .chat-rc-qbody > .qpanel[data-kind]'));
 });
 
-// The large run card's "one border level" (its question bare inside the card's divided sections) left with that card: the
-// run question card is a card of its own in the conversation, so its question keeps the Runs page's boxes.
 test('the run question\'s CSS: the pill footer keeps its 1px amber line, the boxes the Runs page washes amber sit on white with their amber line, and no amber wash anywhere in the chat question', async () => {
   const look = (el) => ({ bg: cascaded(el, ['background', 'background-color']), line: cascaded(el, ['border', 'border-color']) });
   await checkRows(ASK_KINDS.map((kind) => ({ name: kind, run: () => {
@@ -194,8 +167,6 @@ test('the run question\'s CSS: the pill footer keeps its 1px amber line, the box
     for (const el of [chat, ...chat.querySelectorAll('*')]) {
       assert.doesNotMatch(cascaded(el, ['background', 'background-color']) || '', /amber-wash/, `no amber wash: ${el.tagName} ${el.className}`);
     }
-    // Boxes inside the question that the Runs page washes amber: a form's group, a workflow's revise echo and its proposal
-    // warnings. In the chat they sit on white with their own amber line (a warning keeps its amber ink).
     for (const [sel, wash] of { form: [['.af-grp', '--amber-wash-2']], workflow: [['.qnote', '--amber-wash-2'], ['.ask-wfcard-warn', '--amber-wash']] }[kind] ?? []) {
       const [x, y] = [chat.querySelector(sel), runs.querySelector(sel)];
       assert.ok(x && y, `precondition: ${kind} paints ${sel}`);
@@ -210,8 +181,6 @@ test('the run question\'s CSS: the pill footer keeps its 1px amber line, the box
 test('the run question\'s CSS: the question heading is the Runs page heading (amber disc and glyph, red for a failed step); one column like the run side panel; the Runs page fields, issue and answered lead', async () => {
   await checkRows([
     { name: 'the heading: the disc and the glyph, red on a recovery; the Runs page heading keeps its own', run: () => {
-      // The red disc needs the panel inside a `.chat-rc-qbody` (run-detail.css): every chat question host has that body,
-      // the run question card too (`false`: the real card).
       for (const [kind, qbody] of [['clarify', false], ['recovery', false], ['clarify', true], ['recovery', true]]) {
         const { chat, runs } = askMounts(kind, { qbody });
         const tone = kind === 'recovery' ? 'red' : 'amber';
@@ -238,7 +207,6 @@ test('the run question\'s CSS: the question heading is the Runs page heading (am
       assert.equal(cascaded(g.querySelector('.issue-title'), ['grid-column']), '1');
       for (const btn of g.querySelectorAll('.gate-actions .btn')) assert.equal(cascaded(btn, ['flex']), '0 1 auto', btn.className);
       assert.equal(cascaded(gr.querySelector('.gate-actions .btn'), ['flex']), '0 0 auto');
-      // The model's own words are mono and pre-wrap: a long JSON or URL token breaks inside the card, never past its edge.
       const { chat: rc, runs: rr } = askMounts('recovery');
       assert.equal(cascaded(rc.querySelector('.qpanel > .issue-detail'), ['overflow-wrap']), 'anywhere');
       assert.equal(cascaded(rr.querySelector('.qpanel > .issue-detail'), ['overflow-wrap']), null, 'the Runs page box is unchanged');
@@ -268,8 +236,6 @@ test('the run question\'s CSS: the question heading is the Runs page heading (am
 
 test('step card CSS: inside a question panel the head title wraps (375 px) and never overflows the card', () => {
   const css = readStyleCss();
-  // The rule whose selector is exactly `sel` (it starts its line): a longer selector ending in it, like the stop
-  // host's `.chat-rc-stop-q .qpanel .step-head`, is another rule.
   const rule = (sel) => { const m = css.match(new RegExp(`(?<![^}\\n])${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\{([^}]*)\\}`)); return m ? m[1] : ''; };
   assert.match(rule('.qpanel .step-head .ask-mcard-title'), /white-space:normal/);
   assert.match(rule('.qpanel .step-head .ask-mcard-title'), /min-width:0/);
@@ -320,7 +286,6 @@ test('the run question card: a question with its own registered renderer paints 
   const snap = { source: 'live', runId: 'r1', pipelineId: 'p1', status: 'running', pendingQuestion: pq, run: { status: 'running', pendingQuestion: pq } };
   const store = { get: (id) => (id === 'r1' ? snap : null), byPipeline: (pid) => (pid === 'p1' ? snap : null), subscribe: () => () => {} };
   const sent = [];
-  // app.js chatPaintQuestion → renderQpanel: askRendererFor(askKindOf(pq)).render(panel, pq).
   const controls = {
     paintQuestion(ref, host) {
       const panel = host.querySelector('.qpanel');

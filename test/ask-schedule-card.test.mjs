@@ -1,6 +1,3 @@
-// test/ask-schedule-card.test.mjs
-// The pure half of a scheduled Ask card at fire time (#1567): which ticket owns it (a one-off by its run id, a
-// series by its schedule id), the refusal a Start by hand gets, and the patch that moves a series card's time on.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -44,8 +41,6 @@ test('cardFailsWithRun: only a card that is still this run\'s fails with it — 
   assert.equal(cardFailsWithRun(series, 'tk-a'), false, 'following the series: one occurrence never fails it');
   assert.equal(cardFailsWithRun({ ...series, scheduledFor: null }, 'tk-a'), false, 'following a paused series');
   assert.equal(cardFailsWithRun({ state: 'proposed', runId: null, scheduleId: null }, 'tk-a'), false, 'the series was deleted while the occurrence ran: the card was handed back');
-  // Review of PR #1575: the series was deleted, the card handed back and started by hand (run B); run A's error must
-  // not write over run B's live card.
   assert.equal(cardFailsWithRun({ state: 'started', runId: 'run-b', scheduleId: null }, 'tk-a'), false, 'another run started the card since');
   assert.equal(cardFailsWithRun(oneOff, 'tk-1'), false, 'a one-off still waiting for its ticket');
   assert.equal(cardFailsWithRun({ state: 'failed', runId: 'tk-1' }, 'tk-1'), false, 'already failed');
@@ -57,7 +52,6 @@ test('cardFailsWithRun: only a card that is still this run\'s fails with it — 
 test('a Start by hand of a card that is not proposed is told its state, and a scheduled card the way on', () => {
   assert.equal(cardStateRefusal({ state: 'started' }), 'card is started');
   assert.equal(cardStateRefusal({ state: 'declined' }), 'card is declined');
-  // A scheduled card is one line that opens Schedules, where Run now is: the refusal points there.
   assert.match(cardStateRefusal(oneOff), /^card is scheduled: .*Schedules to run it now.*cancel it there/);
   assert.match(cardStateRefusal(series), /^card is scheduled: .*repeating schedule.*Schedules to run it now or manage it/);
   for (const r of [cardStateRefusal(oneOff), cardStateRefusal(series)]) assert.doesNotMatch(r, /on the card/, 'the card has no Run now button');

@@ -1,24 +1,16 @@
-// Agent readiness in the UI: the project-row chip (words plus an open-problem count), the level labels of the
-// popover and the settings card, and readinessMenuModel, the pure view model the popover paints. Every string
-// from a report is set with textContent.
 import { projectSubject } from './feedback.mjs';
 
-/** Chip words per project level. 'unknown' has no chip. */
 export const CHIP_WORDS = Object.freeze({ ready: 'Agent-ready', partial: 'Partly ready', 'not-ready': 'Not agent-ready' });
-/** Label words per tool level (popover rows, settings card). */
 export const LEVEL_WORDS = Object.freeze({ ready: 'Ready', partial: 'Partly ready', 'not-ready': 'Not ready', unused: 'Not used' });
 
-/** The shared chip's tone per level (`.badge` green / amber / red; no tone is the grey chip). */
 export const LEVEL_TONES = Object.freeze({ ready: 'green', partial: 'amber', 'not-ready': 'red', unused: '' });
 const chipClass = (base, level) => ['badge', base, LEVEL_TONES[level]].filter(Boolean).join(' ');
 
-/** "1 must fix, 1 should fix. 5 of 9 checks pass." Zero counts are left out. */
 export function chipTooltip(s) {
   const parts = [s.mustFix && `${s.mustFix} must fix`, s.shouldFix && `${s.shouldFix} should fix`].filter(Boolean);
   return `${parts.length ? `${parts.join(', ')}. ` : ''}${s.passed} of ${s.applicable} checks pass.`;
 }
 
-/** The row chip: words, then a count disc of open problems (must fix + should fix) unless ready. null for no summary or unknown. */
 export function renderReadinessChip(summary, { doc = globalThis.document } = {}) {
   if (!summary || !CHIP_WORDS[summary.level]) return null;
   const span = doc.createElement('span');
@@ -32,13 +24,10 @@ export function renderReadinessChip(summary, { doc = globalThis.document } = {})
   return span;
 }
 
-/** A level label: the words on the shared chip. */
 export function renderLevelLabel(level, { doc = globalThis.document } = {}) {
   return Object.assign(doc.createElement('span'), { className: chipClass('rd-lbl', level), textContent: LEVEL_WORDS[level] || '' });
 }
 
-/** Everything the popover paints, from a final report: the used tools (run engine first), the tools not judged,
- *  repository failures by severity, what passed and what is ignored. Pure. */
 export function readinessMenuModel(report, { engineLabel }) {
   const engines = Object.entries(report.engines || {});
   const usedNames = engines.filter(([, e]) => e.used).map(([n]) => n);
@@ -70,9 +59,6 @@ export function readinessMenuModel(report, { engineLabel }) {
   };
 }
 
-// The one-time "missing agent instructions" toast for a freshly added project (a `readiness-added` frame).
-// `storage` keeps the once-per-project guard; returns notify() options, or null when there is nothing to
-// say or it was said already. A storage that throws only costs the guard.
 export function readinessAddedToast(msg, { storage = globalThis.localStorage, run } = {}) {
   const key = msg && msg.projectKey;
   if (!key) return null;
@@ -80,7 +66,7 @@ export function readinessAddedToast(msg, { storage = globalThis.localStorage, ru
   try {
     if (storage && storage.getItem(seenKey)) return null;
     if (storage) storage.setItem(seenKey, '1');
-  } catch { /* no guard without storage */ }
+  } catch {}
   return {
     tone: 'warn',
     title: `${msg.name || key} is missing agent instructions for ${msg.engine}`,

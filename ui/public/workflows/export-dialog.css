@@ -1,12 +1,6 @@
-
-/* Export dialog (JSON file / Claude Code skill / Worca plugin). The row's
-   Export… button is the Workflows Library row's icon button (.wfl-export). */
 .export-field{margin:12px 0;}
 .export-field .hint{display:block;margin-top:6px;}
-/* A checkbox row directly under a text input needs its own breathing room:
-   .confirm-checkbox ships margin:0 (it is built for the confirm dialog's stack). */
 .export-field .confirm-checkbox{margin-top:10px;}
-/* Result view after a successful export (replaces #export-form in the same card). */
 .export-done{margin:12px 0 4px;}
 .export-done.hidden{display:none;}
 .export-done-head{display:flex;align-items:center;gap:10px;font-size:13px;margin-bottom:12px;}

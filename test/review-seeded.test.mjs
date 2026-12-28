@@ -1,7 +1,3 @@
-// test/review-seeded.test.mjs — #990 slice 6: a seeded-defect run through the engine's role-review step. A hand-built
-// (non-Shaper) workflow's `reviewer` node declares `correctness` and `security`; each role slice's verdict is replaced
-// with the fixture's recorded one, so the planted defects are found (or missed) through the run's role records. The
-// finished run's pipelines.review_stats row and reviewQuality then report the same counts. Mock mode, a git dir, no server.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
@@ -64,7 +60,6 @@ const GRAPH = {
 const marker = (p, k) => (new RegExp(`^${k}: (.*)$`, 'm').exec(p) || [])[1] || '';
 const sectionKey = (s) => String(s ?? '').trim().toLowerCase();
 
-/** The planted defects a run's role records name: role key plus section, over the non-skipped records only. */
 function findPlanted(defects, roleReviews) {
   const records = (roleReviews?.rounds || []).flatMap((round) => (round.roles || []).filter((r) => r && !r.skipped));
   const found = [];
@@ -82,7 +77,6 @@ before(async () => {
   const { id: workflowId } = await writeGraphWorkflow({ ...GRAPH });
   _testing.runClaude = async (o) => {
     const out = await runClaude(o);
-    // The recorded verdict replaces the mock reviewer's: the orchestrator reads it only after every slice has returned.
     const role = marker(o.prompt, 'MOCK_PERSPECTIVE');
     const json = marker(o.prompt, 'MOCK_JSON');
     if (role && json && FIXTURE.verdicts[role]) await writeFile(json, JSON.stringify(FIXTURE.verdicts[role]));

@@ -1,11 +1,3 @@
-// test/event-golden-replay.test.mjs
-// Pins what the CONSUMERS do with a stream, before they move to the normalized
-// event vocabulary. Every captured claude
-// stream in test/fixtures/{ask,hooks} plus one mock run per writer role is
-// replayed into (a) orch._onAgentEvent and (b) the Ask Worca turn reducer, and
-// what they emit is compared with test/fixtures/event-golden/<name>.json.
-//   Regenerate (only after a DELIBERATE consumer change, review the diff):
-//   UPDATE_EVENT_GOLDEN=1 WORCA_HOME=$(mktemp -d) node --test test/event-golden-replay.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, chmodSync } from 'node:fs';
@@ -26,7 +18,6 @@ after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true 
 
 const lines = (f) => readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
-/** The envelope the claude runner builds for one stream-json frame. */
 function envelope(raw) {
   const content = raw.message?.content ?? raw.content;
   const text = typeof raw.result === 'string' ? raw.result
@@ -96,13 +87,6 @@ for (const role of [...MOCK_WRITER_ROLES].sort()) {
   });
 }
 
-// The same captures down the REAL spawn path: a fake `claude` replays each capture's
-// stdout frames, stderr lines and exit code, and runClaude's own line handler, session
-// event and (after PR 1b) adapter normalizer shape what the consumers receive. The
-// orchestrator gets them the way phases.mjs forwards them ({...e, role}). The stdout
-// events are replayed before the stderr ones: the two pipes race, and each consumer
-// handles a stderr line on its own, so the order between them carries no signal.
-// The golden files for this block were generated on the base (a517091e).
 const POSIX = process.platform === 'win32' ? { skip: 'POSIX shell fixture' } : {};
 for (const file of fixtureDir('ask')) {
   const name = file.split('/').slice(-2).join('-').replace(/\.jsonl$/, '');
@@ -118,8 +102,8 @@ for (const file of fixtureDir('ask')) {
     const outcome = await runClaude({ cwd: dir, bin, prompt: 'x', onEvent: (e) => events.push(e) }).then(
       (r) => ({ text: r.text, exitCode: r.exitCode }),
       (err) => ({ error: err.message.split(dir).join('<DIR>'), errorClass: err.errorClass ?? null, stream: err.stream ?? null }));
-    const ordered = [...events.filter((e) => e.type !== 'stderr'), ...events.filter((e) => e.type === 'stderr')];
-    check(`spawn-orch-${name}`, { outcome, ...replayOrchestrator(ordered.map((e) => ({ ...e, role: 'planner' }))) });
-    check(`spawn-ask-${name}`, replayAsk(ordered));
+    const stdoutBeforeRacingStderr = [...events.filter((e) => e.type !== 'stderr'), ...events.filter((e) => e.type === 'stderr')];
+    check(`spawn-orch-${name}`, { outcome, ...replayOrchestrator(stdoutBeforeRacingStderr.map((e) => ({ ...e, role: 'planner' }))) });
+    check(`spawn-ask-${name}`, replayAsk(stdoutBeforeRacingStderr));
   });
 }

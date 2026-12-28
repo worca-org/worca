@@ -1,5 +1,3 @@
-// test/ask-panel-contexts.test.mjs — context topics: the context popover's Topics section (links that
-// close the sheet and route) and the History popover rows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePanel, openChat } from './helpers/ask-panel-harness.mjs';
@@ -116,7 +114,7 @@ test('topics: the 202 contexts, ask-done contexts and New chat repaint an open p
       assert.deepEqual(ids(), ['project', 'run']);
       assert.ok(ctx.doc.querySelector('.ask-pop-ctx .ask-ctx-topic.is-mentioned'));
       ctx.panel.pushServerFrame({ type: 'ask-start', threadId: TID, messageId: 'msg_00000003', seq: 3, userMessageId: 'msg_00000001', model: 'm', effort: 'high', startedAt: 't' });
-      ctx.panel.pushServerFrame(done(4, { messageId: 'msg_00000003' }));         // an older server omits contexts
+      ctx.panel.pushServerFrame(done(4, { messageId: 'msg_00000003' }));
       ctx.flush();
       assert.deepEqual(ids(), ['project', 'run']);
       ctx.panel.destroy();

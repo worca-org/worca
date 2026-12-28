@@ -1,8 +1,3 @@
-// src/shared/pr-auto.mjs
-// "Create a PR when a run finishes": the values, labels and source wording shared by the core
-// (resolution, validation) and the browser (the New run form, the run header, the settings pages).
-// Pure: no I/O.
-
 export const PR_OPEN = Object.freeze(['none', 'draft', 'ready']);
 export const PR_OPEN_LABELS = Object.freeze({ none: "Don't create a PR", draft: 'Create a draft PR', ready: 'Create a PR ready for review' });
 export const PR_EXEMPT = Object.freeze(['automation', 'pr-watch', 'round', 'resolve', 'no-work', 'same-as-source', 'no-project', 'workflow-test']);
@@ -11,7 +6,6 @@ const SOURCE_TEXT = Object.freeze({
   run: 'This run', project: 'Project setting', workspace: 'Workspace setting',
   team: 'Team default', default: 'Worca default', sequence: 'From the run sequence',
 });
-/** A run sequence member's PR under "one pull request at the end" (plan 04 C11 step 6): its run-log line and its fact. */
 export const PR_SEQUENCE_WAITING = 'This run opens no PR of its own: the run sequence opens one pull request when every run is done.';
 const EXEMPT_TEXT = Object.freeze({
   automation: "The Git automation opens this run's PR",
@@ -24,7 +18,5 @@ const EXEMPT_TEXT = Object.freeze({
   'workflow-test': "A workflow test's try works in Worca's copy of the project and never creates a PR",
 });
 
-/** 'run' → 'This run', 'team' → 'Team default'; an unknown source is shown as-is. */
 export function prSourceText(source) { return SOURCE_TEXT[source] || (source ? String(source) : ''); }
-/** Why an exempt run opens no PR through this path; an unknown kind reads as no-work. */
 export function prExemptText(exempt) { return EXEMPT_TEXT[exempt] || EXEMPT_TEXT['no-work']; }

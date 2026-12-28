@@ -1,5 +1,3 @@
-// test/mcp-deny.test.mjs — MCP registry §6.4: a run's deny rule reaches every registry copy of the
-// server it names (by base or declared name), follows a copy's `_w` rename, and keeps the original.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expandMcpDenyRules } from '../src/core/mcp/deny.mjs';

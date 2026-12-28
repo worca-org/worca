@@ -1,9 +1,5 @@
-// extension/src/content/capture-overlay.mjs — the area capture's overlay: a Shadow-DOM layer (closed; open in test builds)
-// that dims the page with a crosshair. Drag a rectangle, Esc (or a right click) cancels. Only trusted input counts.
-// The overlay is GONE (and two frames painted) before onDone, so it never appears in the screenshot.
 import { normalizeRect, MIN_SIDE } from '../capture-geometry.mjs';
 
-/** @param {{doc:Document, win:Window, css:string, open:boolean, onDone:(rect:object, skip:(n:Node)=>boolean)=>void, onCancel:()=>void}} o → cancel() */
 export function startCapture({ doc, win, css, open, onDone, onCancel }) {
   const mount = (tag) => { const h = doc.createElement(tag); h.setAttribute('data-worca-capture', ''); return { h, r: h.attachShadow({ mode: open ? 'open' : 'closed' }) }; };
   let made;
@@ -41,9 +37,10 @@ export function startCapture({ doc, win, css, open, onDone, onCancel }) {
     const r = normalizeRect(start, { x: e.clientX, y: e.clientY }, viewport());
     start = null;
     if (r.width < MIN_SIDE || r.height < MIN_SIDE) { cancel(); return; }
-    host.style.setProperty('display', 'none', 'important');   // out of elementsFromPoint and out of the screenshot
+    host.style.setProperty('display', 'none', 'important');
     const isHost = (n) => n === host;
     end();
+    // Why: The browser paints the removal a frame later: captured at once, the screenshot shows the overlay.
     win.requestAnimationFrame(() => win.requestAnimationFrame(() => onDone(r, isHost)));
   });
   layer.addEventListener('contextmenu', (e) => { e.preventDefault(); cancel(); });

@@ -1,5 +1,3 @@
-// test/settings-getters-scope.test.mjs — getters take a project scope (plans/cascading-settings-design.md §4.4,
-// §8 test 2): the same answer as before without one, the project's override with one, none for a workspace run.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';

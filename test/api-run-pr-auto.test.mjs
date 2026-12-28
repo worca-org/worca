@@ -1,5 +1,3 @@
-// test/api-run-pr-auto.test.mjs — "open a PR when a run finishes" over HTTP: the decision a run saves at its start,
-// a refused body, schedules, GET /api/run-defaults, GET /api/pipelines/:id/pr-auto, and the server's afterRunSettled step.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile } from 'node:fs/promises';
@@ -53,7 +51,7 @@ before(async () => {
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_MOCK = '1';
   mod = await import('../ui/server.mjs');
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -80,7 +78,6 @@ test('POST /api/run saves pr_auto with source project, or run when the body chos
   try {
     const a = await startAndStop();
     const pa = prAutoOf(a);
-    // Plan 08 (Δ70): the project's pr.open alone decides; no slices mode is saved.
     assert.deepEqual([pa.open, pa.scope, pa.source, 'slices' in pa], ['draft', 'project', { open: 'project' }, false]);
     const b = await startAndStop({ pr: { open: 'ready' } });
     assert.deepEqual([prAutoOf(b).open, prAutoOf(b).source], ['ready', { open: 'run' }]);
@@ -151,7 +148,7 @@ test('a schedule stores an explicit pr in its request, and a ticket without one 
   assert.equal('prAuto' in t.request, false, 'nothing is resolved before it fires');
   K.writeProjectSettings({ projectDir }, { 'pr.open': 'ready' });
   try {
-    await mod.schedulerTick({ now: Date.parse(t.runAt) + 2000 });
+    await mod._testing.ctx.schedulerTick({ now: Date.parse(t.runAt) + 2000 });
     const e = runs.get(t.id);
     assert.ok(e, 'the ticket fired as a run');
     while (!e.orch.getState().id) await new Promise((x) => setTimeout(x, 20));
@@ -197,7 +194,6 @@ test('workspace settings: GET shows own, team and effective; PATCH sets, clears 
   assert.deepEqual(cleared.body.own, {});
 });
 
-// ── afterRunSettled: the server's PR step ────────────────────────────────────────────────────────────────────
 test('afterRunSettled: a done project run with commits opens a draft PR attributed to its starter; an error run logs why', () => withEnv(NO_ADO, async () => {
   const { _testing: gitInfo } = await import('../src/core/git-info.mjs');
   const { writeState, createPipeline } = K;

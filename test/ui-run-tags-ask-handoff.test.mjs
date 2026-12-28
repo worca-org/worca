@@ -1,6 +1,3 @@
-// test/ui-run-tags-ask-handoff.test.mjs — the New run test of test/ui-run-tags.test.mjs where an Ask handoff's tags
-// survive the project defaults that load after it. Those tags hold the field (it counts as edited until a run starts),
-// so the test has an app of its own, booted as test/ui-run-tags-new-run.test.mjs boots it.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyFlags } from '../ui/public/flags.mjs';
@@ -11,7 +8,6 @@ const ok = (body, status = 200) => ({ ok: status < 400, status, json: async () =
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const flagsOn = (window) => applyFlags({ runLabels: true }, window.document);
 
-// The answers New run reads, per test (bootForm sets them); the file's fetch reads them at the boot and after.
 let form = { tagsFor: () => [], dims: null, runResponse: null, posted: [], puts: [] };
 function answer(url, opts = {}) {
   const u = String(url);
@@ -39,8 +35,6 @@ const app = useSharedApp({ before, beforeEach, after }, {
   fetchHandler: answer,
 });
 
-// New run on project web with the test's answers: the target and the project picked again, so the form reads the
-// project's defaults and dimensions from them.
 async function bootForm({ tagsFor = () => [], dims = null, runResponse = null } = {}) {
   form = { tagsFor, dims, runResponse, posted: [], puts: [] };
   await app.fresh();

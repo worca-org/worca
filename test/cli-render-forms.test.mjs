@@ -1,7 +1,3 @@
-// test/cli-render-forms.test.mjs
-// The CLI's FORMATTING of a kind:'form' prompt (spec §8, ruling X7). Coercion is
-// P1's coerceInput and is NOT re-implemented here — this file pins only what a
-// line looks like. No readline, no spawn, no WORCA_HOME.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -10,7 +6,6 @@ import {
 } from '../src/cli/render.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-/** A promptFields() entry (P1). `options` is ALWAYS [{ value, label }]. */
 const F = (over) => ({
   field: 'verdict', label: 'Verdict', widget: 'select', type: 'string',
   schema: { type: 'string' }, options: [], items: null, itemFields: null, verdicts: [],
@@ -18,7 +13,6 @@ const F = (over) => ({
   ...over,
 });
 
-// Rows: [original title, field overrides, expected lines (null = not pinned), expected prompt].
 test('formatFormField: select variants (default + required, no default, suggest)', async () => {
   await checkRows([
     ['formatFormField: a select numbers its option LABELS and names the default by its label', {

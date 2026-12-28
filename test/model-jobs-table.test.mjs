@@ -1,5 +1,3 @@
-// test/model-jobs-table.test.mjs — the one job → role table (src/shared/model-jobs.mjs MODEL_JOBS): SLOT_ROLES, the
-// helper and Design job rows and Models › Jobs' "Covers: …" line are all derived from it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MODEL_JOBS, HELPER_JOBS, DESIGN_JOBS, HELPER_ENGINE_NOTE, jobRow, jobRole, coversOf } from '../src/shared/model-jobs.mjs';

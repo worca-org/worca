@@ -1,6 +1,3 @@
-// test/requirements-module-graph.test.mjs — the Requirements modules' import graph (review of #1041): no new import cycle, and each
-// module loads alone in a fresh process, so no module relies on another having been loaded first. The one cycle left is A8's
-// attachment-job.mjs ↔ interview.mjs (neither uses the other's bindings at module top level); any other cycle fails here.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -11,16 +8,13 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const DIR = fileURLToPath(new URL('../src/core/requirements/', import.meta.url));
 const modules = readdirSync(DIR).filter((f) => f.endsWith('.mjs')).sort();
-/** Cycles known before A6.1, each as its sorted module names. */
 const ALLOWED = new Set([['attachment-job.mjs', 'interview.mjs'].join(' ')]);
 
-/** Each module's sibling imports (static `import … from './x.mjs'`, multi-line import lists included). */
 function siblingImports(file) {
   const src = readFileSync(join(DIR, file), 'utf8');
   return [...src.matchAll(/^(?:import|export)\s[^;]*?from\s+'\.\/([\w-]+\.mjs)'/gms)].map((m) => m[1]);
 }
 
-/** Tarjan's strongly connected components; returns those with more than one module. */
 function cycles(graph) {
   let index = 0;
   const idx = new Map(); const low = new Map(); const stack = []; const on = new Set(); const out = [];
@@ -50,7 +44,6 @@ test('no import cycle among the Requirements modules but the A8 one (attachment-
 test('each Requirements module loads alone in a fresh process', () => {
   const home = tmpDir('worca-req-graph-');
   after(() => rmSync(home, { recursive: true, force: true }));
-  // one child loads each module in its own fresh child, so a failure names the module
   const failed = [];
   for (const m of modules) {
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(pathToFileURL(join(DIR, m)).href)});`],

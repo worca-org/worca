@@ -1,7 +1,3 @@
-// test/workspace-remove-impact.test.mjs
-// memberRemoveImpact: the re-scan worca recommends when a member leaves (none | partial | full) and
-// its reason — pure, over plain map / overrides objects (no DB, no git, no model). `now` is pinned on
-// every call: the stale-map rule (R4) must not depend on the day the suite runs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { memberRemoveImpact, mapCoverage, resynthBlocker, REMOVE_IMPACT_LIMITS, RESCAN_CHOICES } from '../src/core/workspaces.mjs';

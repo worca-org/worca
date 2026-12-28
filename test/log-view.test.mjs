@@ -45,7 +45,6 @@ test('paintLogMsg + applyLogView swap the same node in place; title only in summ
   assert.equal(m.hasAttribute('title'), false);
   applyLogView(document, 'summary');
   assert.equal(m.textContent, '→ Run the naming tests');
-  // a desc-less line is never stamped, so applyLogView leaves it alone
   const plain = document.createElement('span');
   plain.className = 'log-msg';
   paintLogMsg(plain, { text: '→ Read a.js' }, 'summary');

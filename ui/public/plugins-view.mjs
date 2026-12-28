@@ -1,28 +1,14 @@
-// ui/public/plugins-view.mjs
-// Pure DOM renderers for the Plugins view. Every function takes the target
-// `document` via opts (defaults to the browser global) and returns DETACHED
-// elements — no fetch, no listeners outside the returned tree. app.js owns
-// endpoint calls, the modal shell, and mounting; node:test drives these via jsdom.
-
 import { engineLabel } from '../../src/shared/engine-switch.mjs';
+import { relTime as ageOf } from '../../src/shared/format.mjs';
 import { addVaultNote } from './settings/secret-vault-note.mjs';
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
+import { h } from './dom.mjs';
 
 const sha7 = (sha) => (typeof sha === 'string' ? sha.slice(0, 7) : '');
 
-/** The `Needs git` chip (U17: a chip inside the action's own dialog, never a wash): a source off GitHub, no git here. */
 export function renderNeedsGit(doc = globalThis.document) {
   return h(doc, 'span', 'badge waiting pl-needs-git', 'Needs git');
 }
 
-// The live channel chip (board 3.1; also the install sheet's Done chip): onChannelStatus replaces it by
-// key and recovers the name from the text before ' · '. The classes are P3's chip (SM19), written out so
-// plugins-view.mjs does not import the marketplace modules.
 const CHANNEL_TONE = { connected: 'ok', degraded: 'warn', failed: 'bad' };
 export function channelBadge(doc, c) {
   const b = h(doc, 'span', `badge mk-chip mk-chip-${CHANNEL_TONE[c.state] || 'off'} pl-channel`);
@@ -34,9 +20,6 @@ export function channelBadge(doc, c) {
   return b;
 }
 
-// renderInstallConsent(entry, inventory) — spec §6.1 "Will install" ceremony.
-// entry: { name, repoUrl, sha } (a marketplace snapshot plugin + the marketplace's url/lastSync.sha);
-// inventory: buildInstallInventory shape. Secrets render red; setup commands verbatim.
 export function renderInstallConsent(entry, inventory, { doc = globalThis.document, needsGit = false } = {}) {
   const inv = inventory || {};
   const root = h(doc, 'div', 'pl-consent');
@@ -52,9 +35,6 @@ export function renderInstallConsent(entry, inventory, { doc = globalThis.docume
   for (const a of inv.agents || []) {
     agents.appendChild(h(doc, 'div', 'pl-consent-row mono',
       `${a.key} (tools: ${(a.tools || []).join(', ') || 'none declared'})`));
-    // Ask forms (spec §10): how many question forms this agent can put on
-    // screen, and which file types they may display from the run folder. An
-    // older snapshot has neither key, so both are read defensively.
     const forms = Array.isArray(a.forms) ? a.forms : [];
     if (forms.length) {
       const types = Array.isArray(a.fileTypes) ? a.fileTypes : [];
@@ -89,8 +69,6 @@ export function renderInstallConsent(entry, inventory, { doc = globalThis.docume
     channels.appendChild(h(doc, 'div', 'pl-consent-row pl-channel-warn',
       'Inbound chat can pause/stop/approve runs: anyone holding the bot token or in an allowed chat controls worca-cc.'));
   }
-  // Models (design §9.4): the base URL renders VERBATIM — a model's env can
-  // redirect all API traffic for that model, so the reviewer must see where.
   if ((inv.models || []).length) {
     const models = section(`Models (${inv.models.length})`);
     for (const m of inv.models) {
@@ -106,8 +84,6 @@ export function renderInstallConsent(entry, inventory, { doc = globalThis.docume
         h(doc, 'span', 'pl-secret', `requests model secret: ${s.key}${s.label && s.label !== s.key ? ` (${s.label})` : ''}`));
     }
   }
-  // MCP servers (MCP registry §4.1): a snapshot persisted before API 5 has no
-  // key at all — that is "unknown", never "none".
   if (!Array.isArray(inv.mcpServers)) section('MCP servers: unknown. Refresh the marketplace');
   else if (inv.mcpServers.length) {
     const mcp = section(`MCP servers (${inv.mcpServers.length})`);
@@ -128,11 +104,6 @@ export function renderInstallConsent(entry, inventory, { doc = globalThis.docume
   return root;
 }
 
-// renderUpdatePreview(preview) — fetchCandidate result: pinned→candidate shas,
-// commit log, diffstat, confirm button (.pl-confirm-update; app.js wires it).
-// No new commits -> a plain up-to-date state: badge + hint, no shas/diffstat/button.
-// Also takes the route's body as app.js passes it: POST /api/plugins/:name/update
-// answers `{ preview }`.
 export function renderUpdatePreview(preview, { doc = globalThis.document } = {}) {
   const p = (preview && preview.preview) || preview || {};
   const root = h(doc, 'div', 'pl-update');
@@ -149,7 +120,6 @@ export function renderUpdatePreview(preview, { doc = globalThis.document } = {})
   for (const c of p.commits) list.appendChild(h(doc, 'div', 'pl-commit mono', `${sha7(c.sha)} ${c.subject}`));
   root.appendChild(list);
   if (p.diffstat) root.appendChild(h(doc, 'pre', 'pl-diffstat mono', p.diffstat));
-  // Manifest delta — the §6.2 red-flag review lines: new secrets/agents/sources.
   const d = p.manifestDelta || {};
   const flags = [
     ...(d.newSecrets || []).map((k) => ['pl-delta-secret', `NEW SECRET requested: ${k}`]),
@@ -158,13 +128,10 @@ export function renderUpdatePreview(preview, { doc = globalThis.document } = {})
     ...(d.newChatChannels || []).map((s) => ['pl-delta', `new chat channel: ${s}`]),
     ...(d.newAgents || []).map((a) => ['pl-delta', `new agent: ${a}`]),
     ...(d.setupChanged ? [['pl-delta', 'setup commands changed']] : []),
-    // Model delta (design §9.4): an env change can silently reroute API traffic
-    // — red-flag it like a new secret.
     ...(d.envChangedModels || []).map((m) => ['pl-delta-secret', `MODEL ENV CHANGED (check its base URL): ${m}`]),
     ...(d.newModelSecrets || []).map((k) => ['pl-delta-secret', `NEW MODEL SECRET requested: ${k}`]),
     ...(d.newModels || []).map((m) => ['pl-delta', `new model: ${m}`]),
     ...(d.removedModels || []).map((m) => ['pl-delta', `removed model: ${m}`]),
-    // MCP servers (registry §4.6) and skills (skills registry §5): lines built server-side, where the sets are known.
     ...(d.mcpLines || []).map((l) => [l.red ? 'pl-delta-secret' : 'pl-delta', l.text]),
     ...(d.skillLines || []).map((l) => [l.red ? 'pl-delta-secret' : 'pl-delta', l.text]),
   ];
@@ -179,9 +146,6 @@ export function renderUpdatePreview(preview, { doc = globalThis.document } = {})
   return root;
 }
 
-// The roster row for a multiProfile source: which configuration is being
-// edited, plus add/remove. app.js owns the actions (each is a server round trip
-// that re-opens the pane), so this only renders the controls and marks them.
 function profileBar(doc, src) {
   const bar = h(doc, 'div', 'pl-profile-bar');
   bar.dataset.sourceId = src.id || '';
@@ -210,13 +174,6 @@ function profileBar(doc, src) {
   return bar;
 }
 
-// renderConfigForm(sections) — one <form.pl-config-form>
-// per task source. secret:true fields (text-only per normalizeManifest) render
-// type=password, NEVER prefilled; a stored value arrives redacted as {set:true}
-// -> placeholder '(set)' + data-set="1" so collect can skip it untouched.
-// Accepts the legacy array of sources OR the full { sources, channels } config
-// payload. Channel forms carry data-channel-id (collectConfigForm routes the
-// PUT accordingly) and a small platform heading so mixed plugins stay legible.
 export function renderConfigForm(sections, { doc = globalThis.document } = {}) {
   const root = h(doc, 'div', 'pl-config');
   const sources = Array.isArray(sections) ? sections : (sections?.sources || []);
@@ -226,13 +183,8 @@ export function renderConfigForm(sections, { doc = globalThis.document } = {}) {
     ...channels.map((x) => ({ ...x, _kind: 'channel' })),
   ];
   for (const src of rows) {
-    // A multiProfile source is a ROSTER of configurations, not one form: the
-    // bar picks which profile the form below edits. Rendered before the form so
-    // "which instance am I editing" is answered above the fields, not after.
     if (src._kind === 'source' && src.multiProfile) {
       root.appendChild(profileBar(doc, src));
-      // Nothing to write into: creating the profile is a separate call, and the
-      // server rejects a save without one. Offer the add button, not a form.
       if (!src.profile) {
         root.appendChild(h(doc, 'p', 'hint', 'No profiles yet. Add one to configure this source.'));
         continue;
@@ -281,11 +233,6 @@ export function renderConfigForm(sections, { doc = globalThis.document } = {}) {
   return root;
 }
 
-// collectConfigForm(formEl) -> { sourceId | channelId, values } (+ profile for
-// a multiProfile source; the key is ABSENT otherwise, so a single-profile save
-// stays byte-identical to what it sent before profiles existed). An untouched
-// {set:true} secret (data-set="1", still empty) is OMITTED — saving never
-// wipes a secret. Channel forms carry data-channel-id instead of data-source-id.
 export function collectConfigForm(formEl) {
   const values = {};
   for (const input of formEl.querySelectorAll('[data-key]')) {
@@ -298,20 +245,12 @@ export function collectConfigForm(formEl) {
   return out;
 }
 
-// renderConnectResult(result) — outcome of a source's validateConfig, rendered
-// under the settings form. Three states, because setup can legitimately be
-// mid-flight: connected (ok), waiting (ok:false + pending — the caller keeps
-// polling), or failed (ok:false + errors[], each pinned to its config field).
-// A connector may return no envelope at all on a transport error; `result`
-// then carries { error: { kind, message } } from the /api/sources/call frame.
 export function renderConnectResult(result, { doc = globalThis.document } = {}) {
   const r = result || {};
   const root = h(doc, 'div', 'pl-connect-result');
   if (r.ok) {
     root.appendChild(h(doc, 'div', 'badge green', 'connected'));
     if (r.identity) root.appendChild(h(doc, 'span', 'hint', `signed in as ${r.identity}`));
-    // Which server/project the connector actually resolved — a mistyped sample
-    // URL otherwise connects successfully to the wrong instance.
     if (r.instance && r.instance.baseUrl) {
       const where = r.instance.project ? `${r.instance.baseUrl} · ${r.instance.project}` : r.instance.baseUrl;
       root.appendChild(h(doc, 'div', 'hint mono', where));
@@ -326,7 +265,7 @@ export function renderConnectResult(result, { doc = globalThis.document } = {}) 
   root.appendChild(h(doc, 'div', 'badge red', 'not connected'));
   const errors = Array.isArray(r.errors) && r.errors.length
     ? r.errors
-    : [{ message: (r.error && r.error.message) || r.message || 'connection failed' }];
+    : [{ message: (typeof r.error === 'string' ? r.error : r.error?.message) || r.message || 'connection failed' }];
   for (const e of errors) {
     const row = h(doc, 'div', 'pl-connect-err');
     if (e.field) row.appendChild(h(doc, 'span', 'mono', e.field));
@@ -336,7 +275,6 @@ export function renderConnectResult(result, { doc = globalThis.document } = {}) 
   return root;
 }
 
-// renderDoctorReport(report: {ok, checks:[{id,ok,detail}]}) — row per check.
 export function renderDoctorReport(report, { doc = globalThis.document } = {}) {
   const r = report || {};
   const root = h(doc, 'div', 'pl-doctor-report');
@@ -351,7 +289,6 @@ export function renderDoctorReport(report, { doc = globalThis.document } = {}) {
   return root;
 }
 
-// renderReferences409(refs) — uninstall guard: who still references the plugin.
 export function renderReferences409(refs, { doc = globalThis.document } = {}) {
   const root = h(doc, 'div', 'pl-refs');
   root.appendChild(h(doc, 'p', 'hint err', 'Cannot uninstall: still referenced by'));
@@ -361,7 +298,6 @@ export function renderReferences409(refs, { doc = globalThis.document } = {}) {
     if (typeof ref === 'string') {
       text = ref;
     } else if (Array.isArray(ref.nodes) || Array.isArray(ref.steps)) {
-      // A model-guard reference (design §9.4): { id, steps, nodes }.
       const count = (ref.nodes || []).length + (ref.steps || []).length;
       text = `model: ${ref.id} (${count} pipeline selection${count === 1 ? '' : 's'})`;
     } else {
@@ -373,15 +309,4 @@ export function renderReferences409(refs, { doc = globalThis.document } = {}) {
   return root;
 }
 
-// relTime(iso) -> "just now"/"5m ago"/"3h ago"/"2d ago"/ISO date fallback. Pure,
-// jsdom-safe (tests pass a fixed `now`). Exported for reuse + unit tests (C4).
-export function relTime(iso, now = Date.now()) {
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return String(iso || 'unknown');
-  const s = Math.max(0, Math.round((now - t) / 1000));
-  if (s < 45) return 'just now';
-  const m = Math.round(s / 60); if (m < 60) return `${m}m ago`;
-  const h = Math.round(m / 60); if (h < 24) return `${h}h ago`;
-  const d = Math.round(h / 24); if (d < 30) return `${d}d ago`;
-  return String(iso).slice(0, 10);
-}
+export const relTime = (iso, now = Date.now()) => ageOf(iso, { now });

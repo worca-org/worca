@@ -1,4 +1,3 @@
-// test/graph-script-infer.test.mjs — the interface a program declares by reading it (script-wizard plan S3–S7).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -57,7 +56,7 @@ test('upperSnake and lowerCamel round-trip the runner`s env naming', () => {
   assert.equal(upperSnake('planMd'), 'PLAN_MD');
   assert.equal(lowerCamel('PLAN_MD'), 'planMd');
   assert.equal(lowerCamel(upperSnake('log')), 'log');
-  assert.equal(lowerCamel('OUT_2'), 'out2');       // digits join without an underscore (PORT_ID_RE has none)
+  assert.equal(lowerCamel('OUT_2'), 'out2');
 });
 
 test('stripComments: node line + block comments, python/shell hashes, never a URL or a quote', () => {
@@ -129,19 +128,15 @@ test('mergeInterface: code ids first in code order, saved-only rows after with i
   assert.deepEqual(first.inputs.map((r) => [r.id, r.type, r.inCode]), [['plan', 'md', true], ['diff', 'md', true], ['done', 'void', false]]);
   assert.equal(first.outputs[0].filename, 'r-{cycle}.md', 'a saved filename rides along');
   assert.equal(first.params[0].default, 10, 'a saved default wins over the inferred 40');
-  // an override on a code row sticks across the next merge
   const over = { ...first, outputs: first.outputs.map((r) => (r.id === 'report' ? { ...r, type: 'json' } : r)) };
   const second = mergeInterface({ inferred, saved, rows: over });
   assert.equal(second.outputs[0].type, 'json');
-  // an untouched inferred default follows the code
   const inf2 = inferInterface(NODE.replace('?? 40', '?? 50'), 'node');
   const fresh = mergeInterface({ inferred: inferInterface(NODE, 'node') });
   assert.equal(fresh.params[0].default, 40);
   assert.equal(mergeInterface({ inferred: inf2, rows: fresh }).params[0].default, 50);
-  // a typed default does not follow the code
   const typed = { ...fresh, params: fresh.params.map((r) => ({ ...r, default: 7 })) };
   assert.equal(mergeInterface({ inferred: inf2, rows: typed }).params[0].default, 7);
-  // removed
   assert.deepEqual(mergeInterface({ inferred, saved, removed: new Set(['inputs:done']) }).inputs.map((r) => r.id), ['plan', 'diff']);
 });
 

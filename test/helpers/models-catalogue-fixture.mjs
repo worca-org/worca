@@ -1,10 +1,3 @@
-// test/helpers/models-catalogue-fixture.mjs — the Catalogue's input (models-menu P4): the GET /api/models body with
-// `uses`, `hiddenBuiltins` and `testable`, its `providers` replaced by the GET /api/providers payload, plus the page's
-// own facts (legacy project models, engines, the run engine, locks, the ids just imported). Fresh objects per call,
-// so a test can change what it got. Through the real helpers: 11 distinct ids, 3 need setup; Claude Code holds
-// sign-in [old-project-model], Custom endpoint [gw-claude, acme-stable, team-glm], GitHub Copilot [my-copilot-gpt],
-// OpenRouter [or-ernie] and 2 built-ins; Codex and Copilot hold their built-ins only.
-
 const defaults = () => ({
   predefined: [
     { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['medium', 'high', 'xhigh', 'max'], testable: true },
@@ -52,7 +45,6 @@ const defaults = () => ({
   justImported: null,
 });
 
-/** The Catalogue's data: the defaults above shallow-merged with `overrides`. */
 export function data(overrides = {}) {
   return { ...defaults(), ...overrides };
 }

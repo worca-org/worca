@@ -1,5 +1,3 @@
-/* ── marketplace P4 ── */
-/* Plugin sheet, install mode (Review → Install → Set up → Done) and the shared Set up fields. Tokens and scale sizes only. */
 .mk-stack{display:flex;flex-direction:column;gap:24px;}
 .mk-sheet-id{display:flex;align-items:flex-start;gap:12px;}
 .mk-sheet-id-main{flex:1;min-width:0;padding-top:4px;}

@@ -1,7 +1,3 @@
-// test/broker-badges-stats.test.mjs
-// Credential-broker UI pieces (plans/credential-broker-design.html §7.2) and the pure
-// logic behind them: "your key / no key" badges, the start-of-run key check, and the
-// per-person usage fold the Stats "By person" card renders.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { credentialBadge, credentialSuffix, setCredentialData, keyPageUrl } from '../ui/public/credential-badges.mjs';

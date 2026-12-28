@@ -1,7 +1,3 @@
-// test/pr-api-workspace.test.mjs
-// The PR routes' workspace arm: a `workspaces/<wks-…>` store key plus a `memberKey`
-// selects ONE member repo; the member's PR is recorded per member (the row keeps the
-// rollup); POST /api/pr/crosslink lists each sibling in every open member PR's body.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -52,7 +48,6 @@ beforeEach(() => gitInfo.reset());
 const json = (path, body) => fetch(`${base}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 const REMOTES_V = 'origin\thttps://github.com/o/REPO.git (fetch)\norigin\thttps://github.com/o/REPO.git (push)\n';
 
-// Every call lands in `seen` WITH its cwd, so tests prove which repo each step ran in.
 function stubWs(seen, { failPushIn = null, bodies = {} } = {}) {
   gitInfo.setRunner((cmd, args, opts = {}) => {
     seen.push({ argv: [cmd, ...args], cwd: opts.cwd });
@@ -62,7 +57,7 @@ function stubWs(seen, { failPushIn = null, bodies = {} } = {}) {
     if (cmd === 'git' && args[0] === 'remote') return ok(REMOTES_V.replaceAll('REPO', repo));
     if (cmd === 'git' && args[0] === 'for-each-ref') return ok(`refs/remotes/origin/main\nrefs/remotes/origin/dev\n`);
     if (cmd === 'git' && args[0] === 'push') {
-      return opts.cwd === failPushIn ? Promise.resolve({ ok: false, stdout: '', stderr: 'denied', code: 1 }) : ok();
+      return opts.cwd === failPushIn ? Promise.resolve({ ok: false, stdout: '', stderr: `${'remote: Checking what was pushed.\n'.repeat(80)}denied`, code: 1 }) : ok();
     }
     if (cmd === 'gh' && args[1] === 'create') return ok(`https://github.com/o/${repo}/pull/${repo === 'web' ? 2 : 1}\n`);
     if (cmd === 'gh' && args[1] === 'view' && args.includes('body')) return ok(`${bodies[args[2]] ?? 'Cross repo'}\n`);
@@ -82,9 +77,6 @@ test('POST /api/pr on a workspace run without memberKey -> 400 (never the primar
 
 test('the primary member project key cannot reach a workspace run without memberKey either', async () => {
   const seen = []; stubWs(seen);
-  // seedWorkspacePipeline stamps project_key = projectKey(apiDir) (db-seed.mjs:69,81), so
-  // lookupPipelineRow('<that key>', runId) DOES resolve the workspace row (the trap) —
-  // and the arm must refuse it for want of a memberKey, not 404 before reaching it.
   const r = await json('/api/pr', { projectKey: projectKey(apiDir), id: runId });
   assert.equal(r.status, 400);
   assert.match((await r.json()).error, /memberKey is required/);
@@ -113,8 +105,6 @@ test('POST /api/pr with memberKey pushes + opens in THAT member repo, records it
   assert.equal(readPrState(runId).url, 'https://github.com/o/web/pull/2', 'the row carries the rollup');
   assert.deepEqual(readPrRemotePrefs(webDir), { pushRemote: 'origin', baseRemote: 'origin' }, 'prefs per member repo');
   const lines = getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ?').all(runId).map((x) => x.text);
-  // `( by <name>)?`: byActor(actorOf(req)) is '' for 'local', but a developer env with
-  // WORCA_IDENTITY_NAME set (identity.mjs:33) yields " by <name>".
   assert.ok(lines.some((t) => /^PR created in `web`( by [^:]+)?: https:\/\/github\.com\/o\/web\/pull\/2$/.test(t)));
 });
 
@@ -122,7 +112,7 @@ test('partial failure: one member fails, the other succeeds, the failed one is r
   const seen = []; stubWs(seen, { failPushIn: apiDir });
   const bad = await json('/api/pr', { projectKey: KEY, id: runId, memberKey: 'api-00000001' });
   assert.equal(bad.status, 500);
-  assert.match((await bad.json()).error, /git push failed: denied/);
+  assert.match((await bad.json()).error, /^git push failed: remote: Checking[\s\S]*\ndenied$/);
   assert.equal(readMemberPrStates(runId)['api-00000001'], undefined, 'nothing recorded for the failed member');
   assert.ok(readMemberPrStates(runId)['web-00000002'], 'the earlier PR is untouched (no rollback)');
   const seen2 = []; stubWs(seen2);
@@ -164,7 +154,6 @@ test('POST /api/pr/crosslink edits every OPEN member PR to list its siblings, id
   assert.match(apiBody, /^Cross repo\n\n<!-- worca:related-prs -->/);
   assert.match(apiBody, /- web: https:\/\/github\.com\/o\/web\/pull\/2/);
   assert.doesNotMatch(apiBody, /o\/api\/pull\/1/, 'never lists itself');
-  // Rerun with the bodies GitHub now holds -> no edit (idempotent).
   const bodies = Object.fromEntries(edits.map((c) => [c.argv[3], c.argv.at(-1)]));
   const seen2 = []; stubWs(seen2, { bodies });
   const again = await (await json('/api/pr/crosslink', { projectKey: KEY, id: runId })).json();

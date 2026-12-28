@@ -1,5 +1,3 @@
-// test/workflow-test-shell-step.test.mjs — workflow tests 3a (D55, D57): one command through the OS shell, with a time
-// limit and the end of its output.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -38,6 +36,11 @@ test('the tail keeps the last 40 lines', async () => {
   const lines = r.tail.split('\n');
   assert.equal(lines.length, TAIL_LINES);
   assert.equal(lines.at(-1), 'line 100');
+});
+
+test('a reader of the output that throws changes nothing about the command', async () => {
+  const r = await runShellStep({ command: node("console.log('3 passed')"), cwd, env: tryShellEnv(), timeoutMs: 30000, onLine: () => { throw new Error('the page is gone'); } });
+  assert.deepEqual([r.ok, r.exitCode, r.tail], [true, 0, '3 passed']);
 });
 
 test('the env knows it is a test and holds no Worca home', () => {

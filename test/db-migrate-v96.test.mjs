@@ -1,12 +1,9 @@
-// test/db-migrate-v96.test.mjs — Requirements run note: req_starts.note + req_starts.note_overrides.
-// A comment-only rung: both columns come from INCREMENTAL_COLUMNS, added by the hoisted repairSchemaGaps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { cols, version } from './helpers/db-shape.mjs';
 
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-const version = (db) => db.prepare('PRAGMA user_version').get().user_version;
 const dropBoth = (db) => db.exec('ALTER TABLE req_starts DROP COLUMN note; ALTER TABLE req_starts DROP COLUMN note_overrides');
 
 test('a v95 DB gains req_starts.note (null) and note_overrides (0) for old rows, stamped current', () => {

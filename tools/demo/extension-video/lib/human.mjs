@@ -1,14 +1,10 @@
-// tools/demo/extension-video/lib/human.mjs — readable, human-paced input for the recording. Every pointer move goes
-// through `move` so the stage's fake cursor follows (headless video has no cursor).
 export const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Deterministic jitter (mulberry32) so two recordings pace identically. */
 export function rng(seed = 7) {
   let a = seed >>> 0;
   return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
-/** Per-key delays in [min,max] ms (brisk, still readable); a short beat after spaces and punctuation. */
 export function keyDelays(text, { min = 35, max = 45, seed = 7 } = {}) {
   const r = rng(seed);
   return [...text].map((ch) => Math.round(min + r() * (max - min)) + (/[ ,.?!]/.test(ch) ? 20 : 0));
@@ -19,7 +15,7 @@ export function createHuman(page, stage) {
   async function move(x, y, { steps = 24 } = {}) {
     const from = pos;
     for (let i = 1; i <= steps; i++) {
-      const t = i / steps; const e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;   // ease-in-out
+      const t = i / steps; const e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
       const p = { x: from.x + (x - from.x) * e, y: from.y + (y - from.y) * e };
       await page.mouse.move(p.x, p.y); await stage.cursor(p.x, p.y, false); await pause(12);
     }

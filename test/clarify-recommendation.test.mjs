@@ -1,4 +1,3 @@
-// test/clarify-recommendation.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -16,7 +15,6 @@ const one = (q) => normalizeClarify({ questions: [{ id: 'q', question: 'Pick?', 
 test('confidence stays aligned when blank options are dropped', () => {
   const q = one({ options: ['A', '  ', 'B', 'C'], confidence: [10, 50, 30, 10] });
   assert.deepEqual(q.options, ['A', 'B', 'C']);
-  // zipped BEFORE the drop: A=10, B=30, C=10 → scaled to 100 → 20/60/20
   assert.deepEqual(q.confidence, [20, 60, 20]);
   assert.equal(q.recommended, 'B');
 });

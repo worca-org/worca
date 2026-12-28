@@ -1,8 +1,3 @@
-// test/graph-script-gate.test.mjs
-// The worked example (spec §13) end to end, offline: implement -> run tests
-// (a REAL node script) -> fix loop -> review, with the hold at cycle 3. The agents
-// are custom mock keys (no builtin name appears); the script fails until the cycle
-// its `passAt` param names, so both the loop and the gate are exercised.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
@@ -19,7 +14,6 @@ const scratch = [];
 const tmp = (p) => { const d = tmpDir(p); scratch.push(d); return d; };
 after(() => { for (const d of scratch) rmSync(d, { recursive: true, force: true }); });
 
-/** Custom mock agents: a worker with the fix loop, a finisher that seals the run. */
 const AGENTS = {
   worker: { key: 'worker', metaVersion: 2, displayName: 'Worker', runnerType: 'producer', sideEffect: 'code',
     inputs: [{ id: 'fix', type: 'md', required: false, loop: true, as: 'fix-review' }, { id: 'task', type: 'md', required: true, as: 'file' }],
@@ -51,7 +45,6 @@ export default async function ({ outputs, params, execution }) {
   return loadScriptRegistry({ scriptsDir: dir, userScriptsDir: null, includePlugins: false, agentKeys: null });
 }
 
-/** task -> worker -> runTests -> finisher -> end; runTests.fail -> worker.fix (maxCycles 3). */
 const GATE = (params) => ({
   id: 'wf_gate', name: 'Gate', version: 2, domain: 'coding',
   nodes: [{ id: 'n_task', kind: 'task', x: 0, y: 0, config: {} },
@@ -112,7 +105,7 @@ test('wired params end to end: an upstream script picks passAt over a json wire,
       inputs: [], outputs: [{ id: 'out', type: 'json', when: 'always', filename: 'pick-cycle{cycle}.json' }] }));
   });
   const portsFn = registryPortsFn(AGENTS, scripts);
-  const tpl = GATE({});                                            // the card sets no passAt: alone it fails every cycle (the hold test above)
+  const tpl = GATE({});
   tpl.nodes.find((n) => n.id === 'n_tests').config.paramsPort = true;
   tpl.nodes.push({ id: 'n_pick', kind: 'script', key: 'pick', x: 300, y: 200, config: {} });
   tpl.wires.push({ id: 'w6', from: { node: 'n_task', port: 'task' }, to: { node: 'n_pick', port: 'await' } },

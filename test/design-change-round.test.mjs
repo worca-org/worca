@@ -1,14 +1,9 @@
-// test/design-change-round.test.mjs
-// Change rounds on the same engine (P2 Task 16, SPEC §4, C-3): `applyRound` (plan, shell slots, removals), a
-// lead-less round over named sections, a lead round (round.json, one fix resume, apply, touch and add builders,
-// integrate), the `todo` that ties a section to one round (L2.35, L2.37), M8 and Continue inside a change round, and
-// the bases every selected section lands before the first spawn (Contract issue 22). One home per file.
-
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { framesOf, newBuild, newDesign, useDesignEnv, waitUntil } from './helpers/design-fixture.mjs';
+import { failRenameSyncOnce } from './helpers/fs-gate.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
 import { applyRound, DesignBuild } from '../src/core/design/build.mjs';
 import { countLayers } from '../src/core/design/draft.mjs';
@@ -24,7 +19,6 @@ const mockRun = (o) => runClaude({ ...o, mock: true });
 const isBuilder = (o) => o.cwd.includes(`${sep}sections${sep}`);
 const inSection = (o, id) => o.cwd.endsWith(`${sep}sections${sep}${id}`);
 const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
-/** A process that runs until its signal aborts; the ref'd bound keeps Node 22 from draining the loop. */
 function hangUntilAbort(o) {
   return new Promise((resolve, reject) => {
     const bound = setTimeout(() => reject(new Error('hung')), 10_000);
@@ -33,7 +27,6 @@ function hangUntilAbort(o) {
     else o.signal.addEventListener('abort', onAbort, { once: true });
   });
 }
-/** The build `buildId` rehydrated, every spawn recorded and run on the mock unless `deps.runClaude` says otherwise. */
 const again = (buildId, deps = {}) => {
   const calls = [];
   const frames = [];
@@ -77,6 +70,15 @@ test('applyRound: order, brief-free touch, remove, and M5 add beside its slot in
   assert.equal(swap.shellHtml, '<main><div data-worca-slot="faq"></div></main>', 'adds before removes: the only slot still anchors the add');
   const band = applyRound({ plan, shellHtml: '<!--worca:sections-->', round: { v: 1, summary: 's', touch: [], add: [{ id: 'faq', job: 'FAQ', brief: 'b', parts: ['html'], estHeight: 1, band: 'Help', after: 'team' }], remove: [] } });
   assert.equal(band.plan.sections.at(-1).band, 'Help', 'band is kept from the add');
+});
+
+test('applyRound: a removed section that stands twice in the shell loses both places and nothing else', () => {
+  const s = (id) => ({ id, job: id, brief: 'b', parts: ['html'], estHeight: 600 });
+  const plan = { v: 1, kind: 'web', title: 'T', canvas: { w: 1440 }, notes: '', sections: [s('hero'), s('team')] };
+  const slot = (id) => `<div data-worca-slot="${id}"></div>`;
+  const shellHtml = `<header>${slot('team')}</header>${slot('hero')}<footer>${slot('team')}<p>end</p></footer><!--worca:sections-->`;
+  const r = applyRound({ plan, shellHtml, round: { v: 1, summary: 's', touch: [], add: [], remove: ['team'] } });
+  assert.equal(r.shellHtml, `<header></header>${slot('hero')}<footer><p>end</p></footer><!--worca:sections-->`);
 });
 
 test('named sections, no lead: one builder, Read then Edit, the rest stay done, a new version', async () => {
@@ -279,7 +281,6 @@ test('L2.38: an integrate pass that wrote no integration.json still ran: Continu
   assert.deepEqual(await first.build.run(), { status: 'paused', reason: 'failed' });
   await first.build.stop('user');
   const d = getDesign(d0.id);
-  // L2.10: an integrate pass may write no file.
   const noFile = (o) => (o.maxTurns === 120 ? Promise.resolve({ text: '', exitCode: 0 }) : mockRun(o));
   let snapshots = 0;
   const snapshotVersion = async () => { snapshots += 1; };
@@ -333,7 +334,6 @@ test('M5: a re-added section never takes the files a removed one of the same id 
     assert.deepEqual(await removal.build.run(), { status: 'done', reason: null });
     assert.ok(existsSync(join(features, 'script.js')), 'the locked folder keeps the removed section\'s files');
 
-    // The same id comes back while the folder is still locked: that section fails, the others build.
     let silent = true;
     const { build, frames, calls } = newBuild(getDesign(d.id), { kind: 'change', brief: 'MOCK_ROUND_ADD=features:hero', sections: [], needsLead: true, deps: {
       runClaude: (o) => (inSection(o, 'features') && silent ? Promise.resolve({ text: '', exitCode: 0 }) : mockRun(o)),
@@ -348,8 +348,6 @@ test('M5: a re-added section never takes the files a removed one of the same id 
     assert.equal(framesOf(frames, 'design-file').some((f) => f.path.startsWith('sections/features/')), false, 'no stale base lands');
     assert.ok(framesOf(frames, 'design-file').some((f) => f.path.startsWith('sections/hero/')), 'the touched section\'s base still lands');
 
-    // Still locked, a Continue after a restart (whose rehydrate counts the old index.html's layers) fails it again,
-    // and the old layers stop counting though the folder stays.
     assert.ok(countLayers(readFileSync(join(features, 'index.html'), 'utf8')) > 0);
     const heroLayers = countLayers(readFileSync(join(sectionDir(d.id, 'hero'), 'index.html'), 'utf8'));
     const locked = again(build.id);
@@ -357,8 +355,6 @@ test('M5: a re-added section never takes the files a removed one of the same id 
     assert.deepEqual(locked.calls, [], 'nothing spawns');
     assert.equal(getBuild(build.id).layers, heroLayers, 'a folder that could not be cleared counts no layers');
 
-    // Unlocked, a Continue after a restart clears the folder first: a builder that writes nothing is not judged by
-    // the old index.html, and the old layers stop counting.
     chmodSync(features, 0o755);
     const r = again(build.id, { runClaude: (o) => {
       if (!inSection(o, 'features') || !silent) return mockRun(o);
@@ -383,8 +379,6 @@ test('M5: a re-added section never takes the files a removed one of the same id 
 });
 
 test('an add\'s folder cleared before its first build stops counting what the lead landed there', async () => {
-  /** The adding round's layers, its faq builder silent; with `leadWrites` the lead breaks its prompt and Writes
-   *  sections/faq/index.html during the change stage, and that file lands. */
   const layersAfter = async (leadWrites) => {
     const d = await firstBuild('MOCK_SECTIONS=2');
     const faq = join(sectionDir(d.id, 'faq'), 'index.html');
@@ -413,9 +407,6 @@ test('an add\'s folder cleared before its first build stops counting what the le
 
 const LOCKED_SKIP = { skip: process.platform === 'win32' || process.getuid?.() === 0 ? 'POSIX, not root: a read-only folder stands in for EBUSY' : false };
 
-/** A removal round that could not remove `features` (its folder locked then, unlocked since), then a round that adds a
- *  section of the same id and pauses right after its change stage, then the Stop the 409 asks for: the add never built,
- *  and its folder still holds the removed section's files. */
 async function readdedNeverBuilt() {
   const d = await firstBuild('MOCK_SECTIONS=2 MOCK_SHELL_SLOTS');
   const features = sectionDir(d.id, 'features');
@@ -507,8 +498,6 @@ test('M5: a first build after a never-built add clears its folder before its row
 
 test('M5: an add whose builder row exists builds in its folder, and its build is never cleared later', LOCKED_SKIP, async () => {
   const { d, features, addId } = await readdedNeverBuilt();
-  // A crash between the builder row and the record write: the folder was cleared and made again, the row exists, and
-  // the record still carries unbuiltAdd.
   rmSync(features, { recursive: true });
   mkdirSync(features);
   const { model, effort } = listAgents(addId).find((a) => a.role === 'lead');
@@ -545,6 +534,16 @@ test('a pause during the change stage re-runs it on Continue', async () => {
   assert.match(c.calls[0].prompt, /^Change round: MOCK_ROUND_ADD=faq:hero/);
   assert.deepEqual(planIds(d.id), ['hero', 'faq', 'features']);
   assert.equal(listAgents(build.id).filter((a) => a.role === 'lead').length, 1, 'the lead once (L2.1)');
+});
+
+test('a change whose plan could not be written is not lost: Continue applies it', async () => {
+  const d = await firstBuild('MOCK_SECTIONS=2');
+  const { build } = newBuild(d, { kind: 'change', brief: 'MOCK_ROUND_ADD=faq:hero', sections: [], needsLead: true });
+  const restore = failRenameSyncOnce((to) => to === join(designWorkDir(d.id), 'plan.json'));
+  try { assert.deepEqual(await build.run(), { status: 'error', reason: 'engine-error' }); } finally { restore(); }
+  assert.deepEqual(planIds(d.id), ['hero', 'features']);
+  assert.deepEqual(await again(build.id).b.continue(), { status: 'done', reason: null });
+  assert.deepEqual(planIds(d.id), ['hero', 'faq', 'features']);
 });
 
 test('a lead that wrote integration.json in an unapplied change stage still continues', async () => {

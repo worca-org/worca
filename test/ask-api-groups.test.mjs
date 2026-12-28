@@ -1,5 +1,3 @@
-// test/ask-api-groups.test.mjs — /api/ask/groups (issue #948 slice 3): create, rename, move, remove, ungroup, delete,
-// archive (409 while a member is busy) and suggest-name (404 while smartRunNaming is off).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -97,7 +95,6 @@ test('Archive group: 409 CHAT_BUSY while a member replies (nothing archived); 20
     const t = await (await call('GET', `/api/ask/threads/${b.id}`)).json();
     assert.equal(t.thread.archivedAt, null, 'no member archived');
   } finally { mod._testing.askJobs.delete(a.id); }
-  // b archived on its own first: the group archive changes (and answers) only a.
   assert.equal((await call('PATCH', `/api/ask/threads/${b.id}`, { archived: true })).status, 200);
   const ok = await call('POST', `/api/ask/groups/${group.id}/archive`, { archived: true });
   assert.equal(ok.status, 200);
@@ -135,7 +132,7 @@ test('deleting a group with its chats broadcasts ask-thread-deleted with the del
   process.env.WORCA_FLAGS = '';
   const msgs = [];
   const ws = new WebSocket(`${base.replace('http', 'ws')}/ws`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   const deleted = () => msgs.filter((x) => x.type === 'ask-thread-deleted');
   const settle = () => new Promise((r) => setTimeout(r, 60));
@@ -151,4 +148,43 @@ test('deleting a group with its chats broadcasts ask-thread-deleted with the del
   assert.deepEqual(Object.keys(deleted()[0]).sort(), ['threadIds', 'type']);
   assert.deepEqual([...deleted()[0].threadIds].sort(), [a.id, b.id].sort());
   ws.close();
+});
+
+test('on a shared sign-in another person\'s chat and group answer 404 on every group route, and stay as they were', async (t) => {
+  const store = await import('../src/core/ask/store.mjs');
+  const [ADA, BOB] = ['ada@example.com', 'bob@example.com'];
+  const made = (who) => { const { id } = store.createThread({ title: who, createdBy: who }); return { id, group: store.createChatGroup({ name: who, threadIds: [id], createdBy: who }).id }; };
+  const [ada, bob] = [made(ADA), made(BOB)];
+  Object.assign(process.env, { WORCA_FLAGS: 'smartRunNaming', WORCA_IDENTITY_HEADER: 'x-test-user', WORCA_IDENTITY_TRUSTED_PROXIES: '127.0.0.1,::1' });
+  t.after(() => { delete process.env.WORCA_IDENTITY_HEADER; delete process.env.WORCA_IDENTITY_TRUSTED_PROXIES; });
+  const asBob = (method, path, body) => fetch(`${base}/api/ask/groups${path}`, { method, headers: { ...JSONH, 'x-test-user': BOB }, body: body && JSON.stringify(body) });
+  for (const [method, path, body] of [
+    ['POST', '', { name: 'Mine now', threadIds: [ada.id] }],
+    ['POST', `/${bob.group}/threads`, { threadIds: [ada.id] }],
+    ['POST', '/suggest-name', { threadIds: [ada.id] }],
+    ['PATCH', `/${ada.group}`, { name: 'Mine now' }],
+    ['POST', `/${ada.group}/threads`, { threadIds: [bob.id] }],
+    ['DELETE', `/${ada.group}/threads/${ada.id}`],
+    ['POST', `/${ada.group}/archive`, { archived: true }],
+    ['DELETE', `/${ada.group}?deleteChats=true`],
+  ]) assert.equal((await asBob(method, path, body)).status, 404, `${method} ${path}`);
+  assert.deepEqual((await (await asBob('GET', '')).json()).groups.map((g) => g.id), [bob.group]);
+  assert.deepEqual([store.getThread(ada.id).groupId, store.getThread(ada.id).archivedAt, store.getChatGroup(ada.group).name], [ada.group, null, ADA]);
+});
+
+test('Archive group: every chat is archived before anything else can run after the busy check, so no chat starts a reply in between', async (t) => {
+  process.env.WORCA_FLAGS = '';
+  const store = await import('../src/core/ask/store.mjs');
+  const ids = [(await chat('a')).id, (await chat('b')).id];
+  const { group } = await (await call('POST', '/api/ask/groups', { name: 'G', threadIds: ids })).json();
+  const { ctx } = mod._testing;
+  const busyReason = ctx.askBusyReason;
+  const stillOpen = [];
+  t.mock.method(ctx, 'askBusyReason', (id) => {
+    queueMicrotask(() => stillOpen.push(...ids.filter((x) => !store.getThread(x).archivedAt)));
+    return busyReason(id);
+  });
+  assert.equal((await call('POST', `/api/ask/groups/${group.id}/archive`, { archived: true })).status, 200);
+  assert.equal(ctx.askBusyReason.mock.callCount(), 2);
+  assert.deepEqual(stillOpen, []);
 });

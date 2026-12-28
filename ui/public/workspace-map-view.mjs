@@ -1,16 +1,10 @@
-// ui/public/workspace-map-view.mjs
-// Pure DOM renderer for the workspace page's Map tab (spec D17): coverage strip, graph (layered
-// SVG), edge table with evidence and override actions, filters, add-edge form, Regenerate
-// description. Like team-metrics-surfaces.mjs: no fetch, no listeners — app.js delegates events
-// through the class hooks .wm-confirm .wm-reject .wm-clear .wm-del .wm-add .wm-regen .wm-rescan
-// .wm-filter .wm-pair. Every repo- or agent-authored string reaches the DOM through textContent
-// or setAttribute, never markup.
 import { layoutMap, pairsOf } from '../../src/shared/workspace-map/layout.mjs';
 import { KINDS, KIND_LABELS, CONFIDENCE, EDGE_STATES } from '../../src/shared/workspace-map/schema.mjs';
 import { mapSummary } from '../../src/shared/workspace-map/summary.mjs';
+import { button, h, svg } from './dom.mjs';
 import { setRunButton } from './icons.mjs';
+import { plural } from '../../src/shared/text.mjs';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const CONF_TONE = { exact: 'green', verified: 'blue', heuristic: 'amber', inferred: 'grey' };
 const STATE_TONE = { auto: 'grey', confirmed: 'green', rejected: 'red', manual: 'slate', missing: 'amber', stale: 'amber' };
 const ACTIONS = {
@@ -22,29 +16,12 @@ const ACTIONS = {
   manual: [['wm-del', 'Delete']],
 };
 const NAME_MAX = 20;
-const ROW_MAX = 500;   // table rows painted per repaint (thousands of edges are realistic); the badge still counts all
+const ROW_MAX = 500;
 
 const str = (v) => (typeof v === 'string' ? v : '');
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const kindOf = (k) => (KINDS.includes(k) ? k : 'other');
 const kindLabel = (k) => KIND_LABELS[kindOf(k)] || kindOf(k);
 
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = String(text);
-  return n;
-}
-function btn(doc, cls, text) {
-  const b = h(doc, 'button', `btn btn-sm ${cls}`, text);
-  b.type = 'button';
-  return b;
-}
-function svg(doc, tag, attrs = {}) {
-  const n = doc.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-  return n;
-}
 function select(doc, { cls, name, filter, label, options, value }) {
   const wrap = h(doc, 'div', 'select-wrap');
   const s = h(doc, 'select', cls ? `select ${cls}` : 'select');
@@ -61,13 +38,10 @@ function select(doc, { cls, name, filter, label, options, value }) {
   return wrap;
 }
 
-/** A fresh filter set: '' = no filter; pair = {from, to} | null. */
 export function emptyMapFilters() {
   return { member: '', kind: '', confidence: '', state: '', pair: null };
 }
 
-/** Effective edges narrowed by the filters (member matches either end; a manual edge has no
- *  confidence, so a confidence filter never matches it). Never throws. */
 export function filterEdges(edges, filters) {
   const f = { ...emptyMapFilters(), ...(filters && typeof filters === 'object' ? filters : {}) };
   return (Array.isArray(edges) ? edges : []).filter((e) => e && typeof e === 'object'
@@ -78,10 +52,6 @@ export function filterEdges(edges, filters) {
     && (!f.pair || (e.from === f.pair.from && e.to === f.pair.to)));
 }
 
-/** The Map tab body. data = GET /api/workspaces/:id/map ({ map, synthesis, overrides, edges,
- *  descriptionOrigin }) + { workspace } (+ { error } when the last load failed: above the last
- *  good map, or alone when there is none).
- *  filters = emptyMapFilters() shape. → a detached <div class="wm">. */
 export function renderMapTab(data, { doc = globalThis.document, filters = emptyMapFilters() } = {}) {
   const d = data && typeof data === 'object' ? data : {};
   const f = { ...emptyMapFilters(), ...(filters && typeof filters === 'object' ? filters : {}) };
@@ -89,9 +59,9 @@ export function renderMapTab(data, { doc = globalThis.document, filters = emptyM
   if (str(d.error)) root.appendChild(h(doc, 'small', 'hint err wm-error', d.error));
   const map = d.map && typeof d.map === 'object' ? d.map : null;
   if (!map) {
-    if (str(d.error)) return root;                     // unknown, not empty: no Re-scan offer
+    if (str(d.error)) return root;
     const card = h(doc, 'section', 'card wm-empty');
-    card.append(h(doc, 'b', null, 'No map yet'), setRunButton(btn(doc, 'wm-rescan'), 'Re-scan'));
+    card.append(h(doc, 'b', null, 'No map yet'), setRunButton(button(doc, null, { size: 'sm', cls: 'wm-rescan' }), 'Re-scan'));
     root.appendChild(card);
     return root;
   }
@@ -99,8 +69,6 @@ export function renderMapTab(data, { doc = globalThis.document, filters = emptyM
   const names = new Map(members.map((m) => [m.key, str(m.name) || m.key]));
   const nameOf = (k) => names.get(k) || str(k);
   const edges = (Array.isArray(d.edges) ? d.edges : []).filter((e) => e && typeof e === 'object');
-  // A filter can outlive what it names (a re-scan dropped the member): ignore it rather than show
-  // an empty table under a select that reads "All".
   if (!names.has(f.member)) f.member = '';
   if (!f.pair || !names.has(f.pair.from) || !names.has(f.pair.to)) f.pair = null;
   if (!KINDS.includes(f.kind)) f.kind = '';
@@ -122,7 +90,7 @@ function renderTop(doc, map, overrides, origin) {
   const at = str(map.scannedAt);
   if (/^\d{4}-\d{2}-\d{2}/.test(at)) parts.push(`scanned ${at.slice(0, 10)}`);
   top.appendChild(h(doc, 'small', 'wm-meta', parts.join(' · ')));
-  if (origin === 'edited') top.appendChild(btn(doc, 'wm-regen', 'Regenerate description'));
+  if (origin === 'edited') top.appendChild(button(doc, 'Regenerate description', { size: 'sm', cls: 'wm-regen' }));
   return top;
 }
 
@@ -137,8 +105,6 @@ function renderCoverage(doc, members, f) {
     const cov = m.coverage && typeof m.coverage === 'object' ? m.coverage : {};
     const level = ['rich', 'partial', 'none'].includes(cov.level) ? cov.level : 'none';
     const failed = cov.usageStatus === 'failed';
-    // coverage.graph: null (no graphify graph), P1 { nodes, fresh }, or P7 { nodes, bytes, fresh, used }
-    // (used = at least one edge end of this member resolved to a graph symbol).
     const g = cov.graph && typeof cov.graph === 'object' ? cov.graph : null;
     const graph = !g ? ['wm-tag is-off', 'no graph']
       : g.fresh !== true ? ['wm-tag is-off', 'stale graph']
@@ -186,7 +152,7 @@ function renderGraph(doc, { map, members, edges, nameOf, f }) {
   const hit = (from, to) => (f.pair ? f.pair.from === from && f.pair.to === to : Boolean(f.member) && (from === f.member || to === f.member));
   const root = svg(doc, 'svg', {
     class: focus ? 'wm-graph has-focus' : 'wm-graph',
-    role: 'group',                       // not 'img': an ARIA img would hide its focusable pairs
+    role: 'group',
     'aria-label': `Workspace map: ${plural(lay.nodes.length, 'project')}, ${plural(lay.edges.length, 'connection')}`,
     viewBox: `0 0 ${lay.width} ${lay.height}`,
     width: lay.width,
@@ -281,7 +247,6 @@ function renderRow(doc, e, nameOf) {
   if (str(e.label)) disp.appendChild(h(doc, 'small', 'wm-sub', e.label));
   if (str(e.detail)) disp.appendChild(h(doc, 'small', 'wm-sub', e.detail));
   const conf = h(doc, 'td');
-  // A manual edge has no confidence, whatever P1 stamped on it (v1: 'verified'; v2: null).
   if (state !== 'manual' && CONFIDENCE.includes(e.confidence)) conf.appendChild(h(doc, 'span', `badge wm-conf ${CONF_TONE[e.confidence]}`, e.confidence));
   else conf.textContent = '—';
   const st = h(doc, 'td');
@@ -289,7 +254,7 @@ function renderRow(doc, e, nameOf) {
   const acts = h(doc, 'td', 'wm-actions');
   const what = `${nameOf(e.from)} → ${nameOf(e.to)} ${str(e.display)}`.trim();
   for (const [cls, text] of ACTIONS[state]) {
-    const b = btn(doc, cls, text);
+    const b = button(doc, text, { size: 'sm', cls });
     b.dataset.edge = str(e.id);
     b.setAttribute('aria-label', `${text} ${what}`);
     acts.appendChild(b);
@@ -311,14 +276,14 @@ function renderEdges(doc, { members, edges, nameOf, f }) {
     select(doc, { cls: 'wm-filter', filter: 'state', label: 'State', value: f.state, options: [['', 'All states'], ...EDGE_STATES.map((s) => [s, s])] }),
   );
   if (f.pair) {
-    const chip = btn(doc, 'wm-filter wm-pair-chip', `${nameOf(f.pair.from)} → ${nameOf(f.pair.to)} ×`);
+    const chip = button(doc, `${nameOf(f.pair.from)} → ${nameOf(f.pair.to)} ×`, { size: 'sm', cls: 'wm-filter wm-pair-chip' });
     chip.dataset.filter = 'pair';
     chip.dataset.value = '';
     chip.setAttribute('aria-label', `Clear the ${nameOf(f.pair.from)} → ${nameOf(f.pair.to)} filter`);
     bar.appendChild(chip);
   }
   if (f.member || f.kind || f.confidence || f.state || f.pair) {
-    const clear = btn(doc, 'wm-filter', 'Clear filters');
+    const clear = button(doc, 'Clear filters', { size: 'sm', cls: 'wm-filter' });
     clear.dataset.filter = 'all';
     clear.dataset.value = '';
     bar.appendChild(clear);
@@ -371,7 +336,7 @@ function renderAddForm(doc, members) {
     const input = h(doc, 'input', 'input');
     input.type = 'text';
     input.name = name;
-    input.maxLength = 200;               // P5 refuses a longer display (MANUAL_DISPLAY_MAX) or detail (LIMITS.DETAIL_MAX)
+    input.maxLength = 200;
     input.placeholder = label;
     input.setAttribute('aria-label', label);
     form.appendChild(input);

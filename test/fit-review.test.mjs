@@ -1,5 +1,3 @@
-// test/fit-review.test.mjs — slice 3: the Project fit reviewer (mock) on the recorded 17 Oct plan that adds a second
-// check-row renderer. Pure prompt pieces + runMock; no orchestrator, no server.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, rmSync } from 'node:fs';
@@ -19,7 +17,6 @@ const dir = tmpDir('worca-fit-review-');
 after(() => rmSync(dir, { recursive: true, force: true }));
 const ids = roleItems('fit', PLAN).map((i) => i.id);
 
-/** The fit reviewer's prompt as buildAgentPrompt assembles its role parts, plus the markers runMock reads. */
 async function review(brief, tag) {
   const json = join(dir, `${tag}.json`);
   const prompt = roleBriefBlock('fit', PLAN) + houseBriefBlock('fit', brief) + [
@@ -30,7 +27,6 @@ async function review(brief, tag) {
   return roleRecord({ key: 'fit', label: perspectiveByKey('fit').label }, 1, JSON.parse(readFileSync(json, 'utf8')), ids);
 }
 
-// The old Shaper's shape check of this fixture left in plan 08 (08-12a).
 test('the 17 Oct fixture carries R-fit-1..5', () => {
   assert.deepEqual(ids, ['R-fit-1', 'R-fit-2', 'R-fit-3', 'R-fit-4', 'R-fit-5']);
 });

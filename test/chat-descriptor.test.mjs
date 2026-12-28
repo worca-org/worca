@@ -1,20 +1,16 @@
-// test/chat-descriptor.test.mjs — the chat descriptors (engines/chat.mjs): the engines with one are the Ask engines, each
-// agrees with engine-switch.mjs on attachments, and Codex and Copilot keep the words and checks they had before the
-// descriptors existed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CHAT_ENGINES, chatDescriptor, chatDescriptors, chatCostCapRefusal, chatEngineGate } from '../src/core/engines/chat.mjs';
-import { makeChatDescriptor } from '../src/core/engines/chat-descriptor.mjs';
+import { chatSignInEnv, makeChatDescriptor } from '../src/core/engines/chat-descriptor.mjs';
 import { listEngines } from '../src/core/engines/index.mjs';
 import { ASK_ENGINES, lockedChatEngine } from '../src/core/model-env.mjs';
-import { ENGINES, CHAT_ENGINE_NAMES, chatAttachRefusal } from '../src/shared/engine-switch.mjs';
+import { ENGINES, CHAT_ENGINE_NAMES, chatAttachRefusal, modelImageNotice } from '../src/shared/engine-switch.mjs';
 
 test('the engines with a chat descriptor are the Ask engines, in engine order', () => {
   assert.deepEqual(CHAT_ENGINES, ASK_ENGINES);
   assert.deepEqual([...CHAT_ENGINE_NAMES], ASK_ENGINES);
   assert.deepEqual(listEngines().filter((a) => a.chat && a.chat.lockdown()).map((a) => a.name), ASK_ENGINES.filter((e) => e !== 'claude'));
   assert.deepEqual(ASK_ENGINES, ['claude', 'codex', 'copilot', 'goose', 'opencode', 'qwen']);
-  // Cursor: wired, off — a descriptor without a lockdown, its flag unverified, not an Ask engine.
   assert.ok(chatDescriptor('cursor'));
   assert.equal(chatDescriptor('cursor').lockdown(), null);
   assert.equal(ENGINES.cursor.chat.verified, false);
@@ -97,4 +93,17 @@ test('chatEngineGate: the turn gate\'s checks, in its order, without a turn (#94
   assert.deepEqual(await chatEngineGate(old, { model: 'gpt-5.5' }), { message: 'codex is too old', code: 'codex-not-ready', notReady: true });
   const seam = await chatEngineGate(d, { model: 'gpt-5.5', seams: { preflight: async () => ({}) } });
   assert.equal(seam, null, 'a seam replaces the adapter call, as the turn\'s deps do');
+});
+
+test('no WORCA_ variable signs a chat in, not even for a provider named worca', () => {
+  const env = { WORCA_API_KEY: 'x', WORCA_BROKER_SECRET: 'x', GOOSE_MODE: 'x', FARM_API_KEY: 'x' };
+  assert.deepEqual(chatSignInEnv(chatDescriptor('goose'), 'worca/m', env), ['GOOSE_MODE']);
+  assert.deepEqual(chatSignInEnv(chatDescriptor('goose'), 'farm/m', env), ['FARM_API_KEY', 'GOOSE_MODE']);
+});
+
+test('modelImageNotice names the model and the images, singular and plural; no images gives null', () => {
+  assert.equal(modelImageNotice({ label: 'M', names: ['a.png'] }), 'M cannot view a.png: it gets only the name.');
+  assert.equal(modelImageNotice({ label: 'M', names: ['a.png', 'b.png'] }), 'M cannot view a.png, b.png: it gets only the names.');
+  assert.equal(modelImageNotice({ label: 'M', names: [] }), null);
+  assert.equal(modelImageNotice({ label: 'M', names: null }), null);
 });

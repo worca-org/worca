@@ -1,14 +1,16 @@
-// test/automations-api.test.mjs — Git event automations over HTTP (#711): the flag gate, the rule and Auto-handle
-// routes, the signed GitHub webhook (404 for anything unsigned), and an issue event starting a real mock run whose
-// row carries the issue as its source.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createHmac } from 'node:crypto';
 import { rm } from 'node:fs/promises';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
+import { seedPipeline } from './helpers/db-seed.mjs';
+import { claimEvent, createRule, updateEvent } from '../src/core/automations.mjs';
+import { recordArtifact } from '../src/core/runs/artifact-index.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'automations-api-');
@@ -39,7 +41,6 @@ before(async () => {
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: adoRepo, stdio: 'ignore' });
   execFileSync('git', ['remote', 'add', 'origin', 'https://acme@dev.azure.com/acme/Shop/_git/web'], { cwd: adoRepo, stdio: 'ignore' });
   await addProject({ name: 'aut-ado', path: adoRepo });
-  // The remote is not reachable here: the run starts without its sync-before-run fetch (the project's own setting).
   const { writeSyncPrefs } = await import('../src/core/config.mjs');
   const { projectKey } = await import('../src/core/store.mjs');
   writeSyncPrefs(projectKey(repo), { beforeRun: false });
@@ -52,7 +53,7 @@ before(async () => {
 });
 
 after(async () => {
-  await stopAndSettle(server.runs, () => true).catch(() => {});
+  await stopAndSettle(server._testing.ctx.runs, () => true).catch(() => {});
   if (srv) await new Promise((r) => srv.close(r));
   gitInfo.reset();
   delete process.env.WORCA_GH_WEBHOOK_SECRET;
@@ -65,7 +66,6 @@ beforeEach(() => {
   process.env.WORCA_GH_WEBHOOK_SECRET = SECRET;
   process.env.WORCA_ADO_WEBHOOK_SECRET = 'ado-secret';
   db.getDb().exec('DELETE FROM automation_rules; DELETE FROM automation_events; DELETE FROM automation_cursors; DELETE FROM automation_deliveries');
-  // No real GitHub: every gh call fails (the /user lookup included), every git call runs for real.
   gitInfo.setRunner((cmd, args, o) => (cmd === 'gh' ? Promise.resolve({ ok: false, stdout: '', stderr: 'offline', code: 1 }) : gitInfo.defaultRun(cmd, args, o)));
 });
 
@@ -131,7 +131,7 @@ test('an opened issue from a collaborator starts one run whose source is the iss
   const issue = (n, assoc) => ({ number: n, html_url: `https://github.com/o/r/issues/${n}`, title: `Crash ${n}`, body: 'Steps…', state: 'open',
     user: { login: 'alice' }, author_association: assoc, labels: [], created_at: at, updated_at: at });
   const { automations } = server._testing;
-  const { runs } = server;
+  const { _testing: { ctx: { runs } } } = server;
   await automations.handleWebhook('issues', { action: 'opened', repository: { full_name: 'o/r' }, issue: issue(9, 'NONE') });
   await automations.handleWebhook('issues', { action: 'opened', repository: { full_name: 'o/r' }, issue: issue(7, 'COLLABORATOR') });
   const events = (await (await call('GET', '/api/automations')).json()).events;
@@ -144,7 +144,6 @@ test('an opened issue from a collaborator starts one run whose source is the iss
   const entry = runs.get(started.runId);
   assert.ok(entry, 'the run is live');
   assert.equal(entry.startedBy, 'github:alice');
-  // The run row carries the issue as its source once the pipeline exists.
   const t0 = Date.now();
   while (!entry.pipelineId && Date.now() - t0 < 20_000) await new Promise((r) => setTimeout(r, 50));
   let row = null;
@@ -157,6 +156,41 @@ test('an opened issue from a collaborator starts one run whose source is the iss
   assert.equal(JSON.parse(row.source_ref).url, 'https://github.com/o/r/issues/7');
   assert.equal(row.guardrails_id, 'secure');
   await stopAndSettle(runs, (e) => e === entry);
+});
+
+async function finishedRunFor(action) {
+  const run = await seedPipeline(repo, { status: 'done', title: 'Crash' });
+  const rule = createRule({ projectKey: run.key, projectDir: repo, repo: 'o/r', event: 'issue.opened', action });
+  const subject = { subject: 'issue:7', repo: 'o/r', kind: 'issue', number: 7, url: 'https://github.com/o/r/issues/7', title: 'Crash' };
+  return { run, event: updateEvent(claimEvent(rule, subject, { via: 'poll', status: 'running' }).event.id, { pipelineId: run.id }) };
+}
+
+test('the plan posted on the issue for approval is the refined one, not the first draft', async () => {
+  const { run, event } = await finishedRunFor('propose');
+  mkdirSync(join(run.dir, 'plans'), { recursive: true });
+  for (const [file, text] of [['plans/1-draft.md', 'First draft.'], ['plans/2-refined.md', 'Refined plan.']]) {
+    writeFileSync(join(run.dir, file), text);
+    recordArtifact(run.id, 'plan', file);
+  }
+  const posted = [];
+  gitInfo.setRunner((cmd, args) => {
+    posted.push(JSON.parse(readFileSync(args[args.indexOf('--input') + 1], 'utf8')).body);
+    return Promise.resolve({ ok: true, stdout: 'HTTP/2.0 201 Created\n\n{}', stderr: '', code: 0 });
+  });
+  assert.equal((await server._testing.automations.observe(event)).status, 'awaiting-approval');
+  assert.deepEqual(posted.map((body) => [body.includes('Refined plan.'), body.includes('First draft.')]), [[true, false]]);
+});
+
+test('a run that says done while its work is still being saved does not end its automation yet', async () => {
+  const { run, event } = await finishedRunFor('run');
+  const { _testing: { automations, ctx: { runs } } } = server;
+  const entry = { id: 'uuid-saving', kind: 'run', orch: {}, pipelineId: run.id, status: 'done', settled: false };
+  runs.set(entry.id, entry);
+  try {
+    assert.equal((await automations.observe(event)).status, 'running');
+    entry.settled = true;
+    assert.equal((await automations.observe(event)).status, 'done');
+  } finally { runs.delete(entry.id); }
 });
 
 test('Azure DevOps: a rule on an Azure remote keys on dev.azure.com/org/project/repo; the service hook needs its Basic password', async () => {

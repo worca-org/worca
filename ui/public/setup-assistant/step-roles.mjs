@@ -1,9 +1,3 @@
-// ui/public/setup-assistant/step-roles.mjs — the setup guide's fifth step, Roles, for the harness runs start on.
-// Three choices: Worca's picks (or the harness decides, where Worca has none), one model for everything, or a model and
-// an effort for each job. The chosen one is outlined and holds its own rows. Models are picked in the shared menu
-// (models/model-picker.mjs), the effort on a track with a stop per level. Other harnesses keep what they have: Models ›
-// Jobs changes them, Chat's own model and the rest. The answers change through ctx.edit, which also keeps the Copilot
-// imports in step (syncImports). Pure DOM over the guide's context (guide.mjs GuideCtx).
 import { openModelPicker, pickLabel, splitForPicker } from '../models/model-picker.mjs';
 import { markTile, modelMark } from '../models/brand-marks.mjs';
 import { roleEmptyLabel, ENGINE_EFFORTS } from '../engine-settings-view.mjs';
@@ -15,16 +9,13 @@ import { el as make, button as makeButton, badge } from './ui.mjs';
 import { picturesRow } from './pictures.mjs';
 
 const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-/** Whether the guide is still on screen (a request answered after a close paints nothing). */
 const live = (doc) => !!doc.getElementById('setup-modal');
 
-/** Paint Roles' body: the team line, the three choices, the team models no source offers, the other harnesses. */
 export function paintRoles(ctx) {
   const { doc, S } = ctx;
   const el = (tag, cls, text) => make(doc, tag, cls, text);
   const btn = (text, cls, on) => makeButton(doc, text, cls, on);
   const a = S.answers.access;
-  // Copilot connected: its models still to import are in the menus. Roles asks for the list when Models never did.
   if (a.copilot && a.copilotConnected && !S.copilotModels.length && !S.copilotModelsAsked) {
     void Promise.resolve(ctx.flows.copilot.loadModels()).then(() => {
       if (S.step === 'roles' && S.copilotModels.length && live(doc)) ctx.repaint();
@@ -34,7 +25,6 @@ export function paintRoles(ctx) {
   const catalog = pickerCatalog(S);
   const view = { ctx, doc, S, el, btn, h, catalog, mode: modeOf(S, h), short: harnessShort(h), picks: hasWorcaPicks(h, S.saved),
     offered: splitForPicker(catalog, h).primary };
-  // Ready's "Pick another" (S.openRole, "<harness>.<role>"): that role's menu open.
   if (S.openRole) queueMicrotask(() => openRequested(view));
 
   const out = doc.createDocumentFragment();
@@ -46,9 +36,7 @@ export function paintRoles(ctx) {
   const list = el('div', 'sg-opts'); list.setAttribute('role', 'radiogroup'); list.setAttribute('aria-label', 'Models for each job');
   list.append(worcaChoice(view), oneChoice(view), eachChoice(view));
   out.append(list);
-  // Pictures: the one more job, optional and off until set up. It saves at once (Save), not with Apply.
   out.append(picturesRow(ctx));
-  // A team role no source here serves; "Your pick is kept." only when there is a pick to keep (ux-2-1).
   for (const u of (S.answers.found?.unmapped || []).filter((x) => (x?.harness || 'claude') === h)) {
     const p = el('p', 'hint sg-role-team');
     p.append(el('strong', 'sg-role-team-name', `Your team named ${u.upstream} for ${ROLE_LABELS[u.role] || u.role}.`),
@@ -58,10 +46,6 @@ export function paintRoles(ctx) {
   return out;
 }
 
-/**
- * The menus' catalog: /api/config's models, the Copilot models still to import and the OpenAI-compatible picks. What was
- * ticked on Models is the person's own (custom 'global', as it is once Apply imported it), so the menu's first list has it.
- */
 function pickerCatalog(S) {
   const a = S.answers.access;
   const rows = [...(Array.isArray(S.saved?.catalog) ? S.saved.catalog : [])];
@@ -78,23 +62,15 @@ function pickerCatalog(S) {
   return rows;
 }
 
-// ── the choice on screen ──
-
 const rolesKey = (S, h) => JSON.stringify(S.answers.models.modelRoles?.[h] || {});
-/**
- * The choice on screen: what the answers stand for (rolesMode), or the one the person pressed while the answers are
- * still the ones it was pressed with ("Choose for each job" starts on Worca's picks, which read as the first choice).
- */
 function modeOf(S, h) {
   const asked = S.rolesPick;
   return asked && asked.h === h && asked.key === rolesKey(S, h) ? asked.mode : rolesMode(S.answers, S.saved, h);
 }
-/** Change this harness's roles and keep `mode` on screen. */
 function change(view, mode, mutate) {
   const { ctx, S, h } = view;
   ctx.edit((x) => { mutate((x.models.modelRoles[h] ||= {}), x); S.rolesPick = { h, mode, key: rolesKey(S, h) }; });
 }
-/** Press a choice. What the one before it held is kept, so going back to it brings it back. */
 function choose(view, mode) {
   const { S, h } = view;
   if (mode === view.mode) return;
@@ -104,14 +80,12 @@ function choose(view, mode) {
     x.models.modelRoles[h] = mode === 'worca' ? worcaRoles(h, S.saved) : structuredClone(kept[mode] || (mode === 'one' ? oneRoles(view) : kept[view.mode]));
   });
 }
-/** One model for everything starts on the everyday model, else any role's, else the first one the menu offers. */
 function oneRoles({ S, h, offered }) {
   const now = S.answers.models.modelRoles?.[h] || {};
   const from = [now.everyday, now.deep, now.quick].find((v) => v?.model) || { model: S.saved?.settings?.roleDefaults?.[h]?.everyday?.model || offered[0]?.id };
   return Object.fromEntries(MODEL_ROLES.map((r) => [r, { ...from }]));
 }
 
-/** A choice: a radio with its words, outlined while chosen, with its own rows under them. */
 function choice(view, mode, title, line, { recommended = false, off = '', body = null } = {}) {
   const { doc, el } = view;
   const on = view.mode === mode;
@@ -140,11 +114,9 @@ function worcaChoice(view) {
     const pick = S.saved.settings.roleDefaults[h][r]; const id = pick.model;
     const m = catalog.find((x) => x?.id === id);
     const cell = el('div', 'sg-picks-item'); cell.dataset.role = r;
-    // A tile as Settings' summary: the model in bold on top, the job in grey under it, the effort in a foot band.
     const text = el('span', 'sg-picks-text');
     text.append(el('span', 'sg-picks-model sg-tile-name', m?.label || id), el('span', 'sg-picks-role sg-tile-line', ROLE_LABELS[r]));
     const top = el('div', 'sg-picks-top'); top.append(modelMark(doc, markOf(m || { id }), 'md'), text);
-    // The effort, as the job rows below name it: a pick that sets none runs at the harness's own default.
     const word = pick.effort ? EFFORT_LABELS[pick.effort] || pick.effort : 'Default';
     const eff = el('span', 'sg-picks-effort');
     const g = icon(doc, 'gauge', 14); g.setAttribute('aria-hidden', 'true');
@@ -191,8 +163,6 @@ function eachChoice(view) {
   return choice(view, 'each', 'Choose for each job', 'Set the model and effort for planning, everyday work and small jobs.', { off, body });
 }
 
-// ── the job rows: the job, its model, its effort ──
-
 function jobRows(view, jobs) {
   const { doc, el } = view;
   const box = el('div', 'sg-jobs');
@@ -212,7 +182,6 @@ function jobRows(view, jobs) {
   return box;
 }
 
-/** The model button: the model's mark, its name over where it comes from. It opens the shared menu. */
 function modelButton(view, j) {
   const { ctx, doc, S, btn, el, h, catalog } = view;
   const own = j.value;
@@ -227,14 +196,13 @@ function modelButton(view, j) {
   } else if (isCliDecides(own) || !(empty.dflt || empty.refuses)) {
     label = decide; source = 'The harness picks'; mark = markTile(doc, { kind: 'harness', key: h });
   } else { label = 'No model'; source = empty.dflt ? empty.label : 'Pick one, or its jobs stop'; }
-  // One model for everything is never empty. Elsewhere an empty role means "the harness decides", or Worca's default.
   const clearLabel = j.key === 'one' ? '' : empty.decide ? 'No model set' : decide;
   const b = btn(null, 'sg-role-pick', () => {
     openModelPicker({ doc, win: ctx.win, anchor: b, catalog, engine: h, value: own ?? null, clearLabel,
       decideLabel: j.key !== 'one' && empty.decide ? decide : '', modelOnly: true, effortRow: false, onPick: j.onPick });
   });
   b.dataset.value = `${h}.${j.key}`;
-  b.dataset.saField = `models.modelRoles.${h}.${j.key}`;   // an apply 400 marks it (the shell's markField)
+  b.dataset.saField = `models.modelRoles.${h}.${j.key}`;
   b.setAttribute('aria-haspopup', 'menu'); b.setAttribute('aria-expanded', 'false'); b.setAttribute('aria-label', `${j.name} model: ${label}`);
   const words = el('span', 'sg-role-words');
   words.append(el('span', 'sg-role-model', label));
@@ -244,31 +212,23 @@ function modelButton(view, j) {
   return b;
 }
 
-/** Where a picked model comes from, as the button's second line. */
 function sourceOf(entry, defaulted) {
   const c = connectionOf(entry);
   if (c.kind === 'provider') return PROVIDER_LABELS[c.provider] || c.provider;
   if (c.kind === 'env') return 'Custom endpoint';
   return defaulted ? 'Built in · Worca’s default' : 'Built in';
 }
-/** A catalog row as the mark helper reads it (/api/config rows carry `upstreamModel`, not `upstream`). */
 const markOf = (m) => ({ ...m, upstream: m.upstream || (m.upstreamModel ? { model: m.upstreamModel } : undefined) });
 
-/** The efforts a pick of `modelId` offers on `h`: the model's own (effortsOn), else the harness's. */
 function effortsFor(modelId, h, catalog) {
   const entry = modelId ? catalog.find((m) => m?.id === modelId) : null;
   const own = entry ? effortsOn(entry, h) : [];
   return own.length ? own : [...(ENGINE_EFFORTS[h] || [])];
 }
-/** A model pick, keeping the effort it had when the new model offers it. */
 function withModel(model, cur, h, catalog) {
   return { model, ...(cur?.effort && effortsFor(model, h, catalog).includes(cur.effort) ? { effort: cur.effort } : {}) };
 }
 
-/**
- * The effort: a track with a stop per level, filled up to the one picked, and Default beside it (not on it: Worca does
- * not know which level a model's own default is). Radios, so the arrow keys move along it.
- */
 function effortTrack(view, j) {
   const { doc, el, h, catalog } = view;
   const v = j.value?.model ? j.value : null;
@@ -285,8 +245,6 @@ function effortTrack(view, j) {
     label.append(r, el('span', 'sg-effort-word', e ? EFFORT_LABELS[e] || e : 'Default'));
     return label;
   };
-  // Default is the track's first stop. Its link to the lowest effort is dashed: the model's own default is not
-  // necessarily less effort. The solid line, and its fill up to the pick, start at the lowest effort.
   const track = el('div', 'sg-track');
   track.style.setProperty('--n', String(list.length + 1));
   track.style.setProperty('--f', String(at > 0 ? at / (list.length - 1) : 0));
@@ -299,7 +257,6 @@ function effortTrack(view, j) {
   return box;
 }
 
-/** Ready's "Pick another": that role's menu open (the one button there is while one model does everything). */
 function openRequested(view) {
   const { ctx, doc, S, h } = view;
   const want = S.openRole;

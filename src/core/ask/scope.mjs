@@ -1,5 +1,5 @@
-// src/core/ask/scope.mjs — P4 chat scope (CONTRACT §4): the pure rules. No imports besides ./tools.mjs.
-// A chat's scope is No project (null), a project ({projectKey}) or a workspace ({workspaceId}).
+import { quotable } from './card-event-text.mjs';
+
 export { scopeRefusalText, targetInScope } from './tools.mjs';
 
 export const SCOPE_REASON_MAX = 200;
@@ -7,7 +7,6 @@ const TARGET_KEYS = ['projectDir', 'projectKey', 'workspaceId', 'projectSource']
 const nonEmpty = (v) => typeof v === 'string' && v !== '';
 const isObj = (v) => !!v && typeof v === 'object';
 
-/** The scope a context names: pinned:false → null (No project); else its projectKey, else its workspaceId, else null. */
 export function chatScopeOf(context) {
   if (!isObj(context) || context.pinned === false) return null;
   if (nonEmpty(context.projectKey)) return { projectKey: context.projectKey };
@@ -15,7 +14,6 @@ export function chatScopeOf(context) {
   return null;
 }
 
-/** The context a chat stores: page fields kept, the 4 target keys dropped, then `pinned` plus the scope's one key. */
 export function withChatScope(context, scope) {
   const out = isObj(context) ? { ...context } : {};
   for (const k of TARGET_KEYS) delete out[k];
@@ -36,7 +34,6 @@ export function scopeBody(scope) {
   return { pinned: false };
 }
 
-/** Every projectKey on any scope-switch card of the thread, any state, each key once. */
 export function scopeCardKeys(messages) {
   const keys = [];
   for (const m of Array.isArray(messages) ? messages : []) {
@@ -79,11 +76,10 @@ export function validateScopeSwitch(input, { scope = null, projects = [], asked 
 }
 
 function quote(t, n = 160) {
-  const s = String(t ?? '').replace(/\s+/g, ' ').replace(/"/g, "'").trim();
+  const s = quotable(String(t ?? '').replace(/\s+/g, ' ')).trim();
   return s.length > n ? `${s.slice(0, n)}…` : s;
 }
 
-/** The [worca event] line that continues the user's message after a scope card is answered. */
 export function scopeEventPrompt({ cardId, state, projectKey, name, keys = [], userText } = {}) {
   const q = quote(userText);
   const begins = q ? ` — it begins "${q}" —` : '';
@@ -93,13 +89,6 @@ export function scopeEventPrompt({ cardId, state, projectKey, name, keys = [], u
   return `[worca event] scope card ${cardId} declined: the chat stays in No project. Continue the user's message that led to the card${begins} now, without a project, and never ask about ${(Array.isArray(keys) ? keys : []).join(', ')} again in this chat.`;
 }
 
-/**
- * Who started the reply that posted a scope card: 'person' when that reply answers a message the person typed, else
- * 'event' (it answers an event row, or nothing readable says). The reply that continues the message after the pick
- * carries this on: a pick on the card of the person's own message is still their turn, so a run it proposes starts as
- * in any reply to them (chat flow C2), and a card a woken turn posted never turns into one.
- * `cardMessage` is the stored row that holds the card; the row it answers is the newest user row before it.
- */
 export function scopeCardTurnOrigin(messages, cardMessage) {
   const seq = isObj(cardMessage) && Number.isFinite(cardMessage.seq) ? cardMessage.seq : null;
   if (seq === null) return 'event';
@@ -117,5 +106,4 @@ export function scopeNoticeText({ state, name } = {}) {
   return state === 'switched' ? `Switched to ${name}` : 'Continued without project';
 }
 
-/** SEAMS S35: open_worktree / run_command on a No-project run — it has no folder and no branch, only run artifacts. */
 export const noProjectRunText = (runId) => `run ${runId} has no project and no branch — its files are its run artifacts: read them with list_run_artifacts and read_run_artifact`;

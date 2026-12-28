@@ -1,7 +1,3 @@
-// test/api-sound.test.mjs
-// Design sound's routes (src/core/sound.mjs) in mock mode: the state with no key, the PATCH and
-// its own refusals, the order before PATCH /api/providers/:name and POST /api/providers/:name/test,
-// the voice sample's bytes and headers, and the broker's refusal.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -11,7 +7,6 @@ import { resetBrokerClient } from '../src/core/broker-client.mjs';
 import { soundState } from '../src/core/sound.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-/** ElevenLabs' older 32-hex key shape (A3's KEY): only the key argument of redactKey masks it. */
 const KEY = '5f1c9e2ab7d04c3e8a6b1d9f0e2acdef';
 
 let srv, base, homeDir, worcaHomeDir;
@@ -20,7 +15,6 @@ const prevEnv = {
   WORCA_MOCK: process.env.WORCA_MOCK, ORCH_MOCK: process.env.ORCH_MOCK, WORCA_BROKER_URL: process.env.WORCA_BROKER_URL,
 };
 const realFetch = globalThis.fetch;
-/** Every URL the server tried to fetch outside itself: mock mode makes no call to ElevenLabs. */
 const outside = [];
 const stub = async (url, init = {}) => {
   if (String(url).startsWith(base)) return realFetch(url, init);
@@ -32,7 +26,6 @@ const post = (path, body) => jfetch(path, { method: 'POST', headers: { 'Content-
 const patch = (path, body) => jfetch(path, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 before(async () => {
-  // Mock mode (D18): listVoices answers six built-in voices and voiceSample a silent WAV, no fetch.
   process.env.WORCA_MOCK = '1';
   homeDir = tmpDir('worca-cc-apisound-home-');
   worcaHomeDir = tmpDir('worca-cc-apisound-whome-');

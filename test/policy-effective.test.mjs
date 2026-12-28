@@ -1,6 +1,3 @@
-// test/policy-effective.test.mjs
-// What applies where (src/core/policy/effective.mjs, team-policy design §6): the fold of a
-// document with the developer's settings, per run kind; the deviation codes a run records.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fieldsForRun, effectiveCap, effectiveDefault, effectiveRows, deviationsFor, capSummary, fieldCount, effectiveWebEnabled, fmtValue } from '../src/core/policy/effective.mjs';
@@ -64,7 +61,7 @@ test('effectiveRows: display, source and the notes the table shows', () => {
   assert.equal(by['cost.pipelineLimitUsd'].effective.display, '$10.00');
   assert.equal(by['cost.pipelineLimitUsd'].effective.source, 'team');
   assert.match(by['cost.pipelineLimitUsd'].note, /looser/);
-  assert.equal(by['cost.totalLimitUsd'].effective.source, 'local'); // default kind, local set
+  assert.equal(by['cost.totalLimitUsd'].effective.source, 'local');
   assert.equal(by['cost.resetPeriod'].effective.display, 'weekly'); assert.equal(by['cost.resetPeriod'].effective.source, 'team-default');
   assert.equal(by['cost.pooledBudgetUsd'].effective.source, 'advisory'); assert.equal(by['cost.pooledBudgetUsd'].effective.display, '$1200.00 / monthly');
   assert.equal(by['models.allowed'].effective.source, 'team');
@@ -90,7 +87,6 @@ test('deviationsFor: codes and copy for every rule', () => {
   ]);
   assert.match(dev[1].text, /planner's model claude-opus-4-8 is not in the allowed list/);
   assert.equal(dev[6].level, 'info');
-  // A compliant selection has nothing to say.
   const ok = deviationsFor(f, { guardrailsId: 'normal', stepModels: [{ role: 'planner', model: 'claude-sonnet-5' }], installed: { 'github-source': { version: '1.0.0', enabled: true }, 'acme-jira': { version: '1.2.0', enabled: true } }, worcaVersion: '1.4.0', metricsRecord: true });
   assert.deepEqual(ok, []);
   assert.deepEqual(deviationsFor({}, {}), []);

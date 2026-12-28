@@ -1,14 +1,6 @@
-// test/bridge-openrouter.test.mjs
-// OpenRouter through the openai-chat bridge (docs/models.md › OpenRouter): the
-// error body's metadata.raw reaches the message, reasoning streams become
-// thinking blocks, the request carries OpenRouter's own params (usage
-// accounting, unified reasoning, provider routing, fallback models) and
-// attribution headers, and the reported USD cost is booked under the run's tag.
-// A plain OpenAI-compatible endpoint is untouched by all of it.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { upstreamMessage, upstreamCode, mapUpstreamError } from '../src/core/bridge/errors.mjs';
 import { classifyError } from '../src/core/recoverable-error.mjs';
 import { isOpenRouter, adaptOpenRouterChatBody } from '../src/core/bridge/openrouter.mjs';
@@ -32,8 +24,6 @@ const RATE_LIMITED = JSON.stringify({
   },
 });
 
-// ── errors (item 3) ─────────────────────────────────────────────────────────
-
 test('upstreamMessage/upstreamCode: OpenRouter\'s metadata.raw rides along; a numeric code is not a machine code', async () => {
   await checkRows([
     { name: 'upstreamMessage: OpenRouter\'s metadata.raw rides along with the generic message; plain bodies are unchanged', run: async () => {
@@ -41,10 +31,8 @@ test('upstreamMessage/upstreamCode: OpenRouter\'s metadata.raw rides along; a nu
       assert.match(m, /^Provider returned error: qwen\/qwen3\.8-27b:free is temporarily rate-limited upstream/);
       assert.equal(upstreamMessage(JSON.stringify({ error: { message: 'bad key' } })), 'bad key');
       assert.equal(upstreamMessage('plain text'), 'plain text');
-      // metadata.raw may itself be a JSON string from the provider: its message is used.
       assert.equal(upstreamMessage(JSON.stringify({ error: { message: 'Provider returned error', metadata: { raw: '{"error":{"message":"model overloaded"}}' } } })),
         'Provider returned error: model overloaded');
-      // Capped: a provider can put a whole HTML page in raw.
       assert.ok(upstreamMessage(JSON.stringify({ error: { message: 'x', metadata: { raw: 'y'.repeat(5000) } } })).length <= 600);
     } },
     { name: 'upstreamCode: a numeric code (OpenRouter\'s HTTP status) is not a machine code', run: async () => {
@@ -56,9 +44,6 @@ test('upstreamMessage/upstreamCode: OpenRouter\'s metadata.raw rides along; a nu
 
 const HARNESS_ONLY = JSON.stringify({ error: { message: 'thinkingmachines/inkling:free is only available on agentic harnesses. Try plugging it into a coding agent or productivity app listed on https://openrouter.ai/apps', code: 403 } });
 
-// The CLI reads ANY 403 from its endpoint as a sign-in failure ("Failed to authenticate",
-// or on worca-01 "Not logged in · Please run /login") and buries the reason, so the bridge
-// answers a policy refusal as a plain 400 carrying it.
 test('mapUpstreamError on a 403: a policy refusal becomes a 400 leading with the body; a key-naming or empty body stays an auth failure', async () => {
   await checkRows([
     { name: 'mapUpstreamError: a 403 policy refusal reaches the CLI as a 400 that leads with the body, not an auth failure', run: async () => {
@@ -90,8 +75,6 @@ test('mapUpstreamError: a shared-pool 429 names the provider behind OpenRouter a
   assert.deepEqual(e.headers, { 'retry-after': '7' });
 });
 
-// ── detection + validation (item 8) ─────────────────────────────────────────
-
 test('isOpenRouter: openrouter.ai and its subdomains only', () => {
   assert.equal(isOpenRouter('https://openrouter.ai/api/v1'), true);
   assert.equal(isOpenRouter('https://eu.openrouter.ai/api/v1/'), true);
@@ -115,8 +98,6 @@ test('assertModelUpstream: an openai entry may carry OpenRouter routing — norm
   assert.throws(() => assertModelUpstream({ provider: 'anthropic', api: 'anthropic', model: 'c', openrouter: { models: ['x'] } }), /only for the openai provider/);
 });
 
-// ── request body (items 6, 7, 8) ────────────────────────────────────────────
-
 test('adaptOpenRouterChatBody: usage accounting on, unified reasoning, max_tokens, routing + fallbacks passed through', () => {
   const chat = { model: 'm', messages: [], max_completion_tokens: 4000, reasoning_effort: 'high', stream: true, stream_options: { include_usage: true } };
   const out = adaptOpenRouterChatBody(chat, { openrouter: { models: ['m2'], provider: { order: ['A'], allow_fallbacks: true, sort: 'price' } } });
@@ -131,8 +112,6 @@ test('adaptOpenRouterChatBody: usage accounting on, unified reasoning, max_token
   const plain = adaptOpenRouterChatBody({ model: 'm', messages: [], max_tokens: 10 }, {});
   assert.deepEqual(plain, { model: 'm', messages: [], max_tokens: 10, usage: { include: true } });
 });
-
-// ── reasoning → thinking (item 7) ───────────────────────────────────────────
 
 const kinds = (events) => events.map((e) => (e.event === 'content_block_start' ? `start:${e.data.content_block.type}`
   : e.event === 'content_block_delta' ? `delta:${e.data.delta.type}` : e.event));
@@ -202,8 +181,6 @@ test('request: our own chat thinking blocks are dropped silently on replay; a fo
   assert.deepEqual(foreign.warnings, ['thinking']);
 });
 
-// ── end to end through handleMessages (items 6, 8, 9) ───────────────────────
-
 let home;
 const prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
 before(async () => {
@@ -263,7 +240,6 @@ test('handleMessages → OpenRouter: attribution headers, OpenRouter body params
   assert.match(out, /thinking…/);
   assert.deepEqual(bridgeCostFor('exec-or'), { costUsd: 0.0015, calls: 1 });
 
-  // A second (buffered) call on the same tag accumulates.
   const fetch2 = async () => new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'x' }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1, cost: 0.0005 } }), { status: 200, headers: { 'content-type': 'application/json' } });
   await handleMessages({ entry, body: { ...body, stream: false }, tag: 'exec-or', fetch: fetch2, log: () => {} }, fakeReply());
   assert.deepEqual(bridgeCostFor('exec-or'), { costUsd: 0.002, calls: 2 });
@@ -297,4 +273,34 @@ test('handleMessages → OpenRouter 429: the mapped error carries the explanatio
   assert.equal(reply.statusCode, 429);
   assert.match(reply.body.error.message, /rate-limited upstream/);
   assert.deepEqual(reply.headers, { 'retry-after': '3' });
+});
+
+const NO_IMAGE_BODY = '{"error":{"message":"No endpoints found that support image input","code":404}}';
+const NO_IMAGE_LINE = 'openai: this model takes no images; import the model again (Models › Providers › Import models) or save it with Vision off in the model editor';
+
+test('mapUpstreamError: OpenRouter\'s "No endpoints found that support image input" becomes one plain line about images', () => {
+  const e = mapUpstreamError(404, NO_IMAGE_BODY, { provider: 'openai' });
+  assert.equal(e.status, 400);
+  assert.equal(e.body.error.type, 'invalid_request_error');
+  assert.equal(e.body.error.message, NO_IMAGE_LINE);
+  assert.doesNotMatch(e.body.error.message, /No endpoints found/);
+  assert.equal(classifyError(e.body.error.message), null);
+});
+
+test('mapUpstreamError: an unrelated 404 keeps its text, and the image message on another status keeps its line', () => {
+  const e = mapUpstreamError(404, '{"error":{"message":"No endpoints found for qwen/x"}}', { provider: 'openai' });
+  assert.equal(e.body.error.message, 'openai: model or endpoint not found (404): No endpoints found for qwen/x');
+  const o = mapUpstreamError(400, NO_IMAGE_BODY, { provider: 'openai' });
+  assert.match(o.body.error.message, /^openai: request rejected \(400\): /);
+});
+
+test('handleMessages → OpenRouter 404 for an image: the caller gets the plain line, not the provider\'s text', async () => {
+  _resetBridgeTelemetry(); _resetBridgeWarnings();
+  const fetch = async () => new Response(NO_IMAGE_BODY, { status: 404, headers: { 'content-type': 'application/json' } });
+  const reply = fakeReply();
+  const content = [{ type: 'text', text: 'look' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }];
+  await handleMessages({ entry: entryFor('https://openrouter.ai/api/v1'), body: { model: 'or-qwen', max_tokens: 5, messages: [{ role: 'user', content }] }, tag: 'exec-noimg', fetch, log: () => {} }, reply);
+  assert.equal(reply.statusCode, 400);
+  assert.equal(reply.body.error.type, 'invalid_request_error');
+  assert.equal(reply.body.error.message, NO_IMAGE_LINE);
 });

@@ -1,5 +1,3 @@
-// test/guardrails-view.test.mjs — pure jsdom tests for the Guardrails-view renderers.
-// No app.js boot: every renderer takes `doc` explicitly and returns detached DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -75,7 +73,6 @@ test('the editor\'s action row: an editable set has Cancel before Discard; a rea
 test('collectGuardrailEditor round-trips the rendered editor', () => {
   const el = renderGuardrailEditor(USER_SET, { doc });
   assert.deepEqual(collectGuardrailEditor(el), { name: 'Org Policy', settings: USER_SET.settings });
-  // and reads live DOM state: flip a switch class + type a name
   el.querySelector('.gr-scrub').classList.remove('on');
   el.querySelector('.grv-name-input').value = 'Renamed';
   const got = collectGuardrailEditor(el);

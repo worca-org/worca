@@ -1,13 +1,3 @@
-// test/helpers/run-settled.mjs — wait for a run started through the server to settle (entry.settled), answering every
-// question it parks on as auto mode would (the api-run-no-project pattern). wf_default parks at its clarify gate whatever
-// humanInLoop says (run-harness.mjs: the switch only changes an Auto run), so a test that only waits never ends.
-// Used by test/workflow-test-project-key.test.mjs and test/api-workflow-test-project-try.test.mjs.
-
-/**
- * @param {{runs: Map<string, object>, answerRun: (runId: string, id: string, payload: object) => unknown}} server
- *   the server's `runs` map and `_testing.answerRun`
- * @returns {(runId: string, ms?: number) => Promise<object>} resolves the settled run entry; throws after `ms`
- */
 export function runSettled({ runs, answerRun }) {
   const answered = new Set();
   return async function settled(runId, ms = 200000) {

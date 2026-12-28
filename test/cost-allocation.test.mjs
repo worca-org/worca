@@ -1,4 +1,3 @@
-// test/cost-allocation.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { allocate, formatShare, costPerHour, savedUsd, reportCsv, dimensionOptions, filterDimensionOptions,
@@ -13,9 +12,9 @@ const RUNS = [
     run(`${c}-1`, 10 - i + 0.3333, { client: c, project: 'web-app' }),
     run(`${c}-2`, 2.1111, { client: c, project: i % 2 ? 'api' : 'web-app' }),
   ]),
-  run('loose-1', 1.5, {}),                        // no client → Unallocated
+  run('loose-1', 1.5, {}),
   run('loose-2', 0.25, { project: 'api' }),
-  run('spender', 0.4, { client: 'acme' }, { inCohort: false, hours: 0 }),   // spent here, started earlier
+  run('spender', 0.4, { client: 'acme' }, { inCohort: false, hours: 0 }),
 ];
 const sum = (rows) => rows.reduce((a, r) => a + r.units, 0);
 
@@ -32,6 +31,11 @@ test('by client then project: top 5 + Other + Unallocated; spend sums equal the 
   const other = m.rows[5];
   assert.equal(sum(other.members), other.units);
   assert.equal(m.rows[0].runs, 2, 'the spender counts money, not a run');
+});
+
+test('spend of a run with a plain tag, one without a value, is in the row of that tag and not Unallocated', () => {
+  const m = allocate([run('a', 5, { spike: '' }), run('b', 2, {})], { by: 'tag:spike' });
+  assert.deepEqual(m.rows.map((r) => [r.kind, r.label, r.spentUsd]), [['value', 'spike', 5], ['none', 'Unallocated', 2]]);
 });
 
 test('Ask Worca is a last row and is part of the total; allocated share leaves it and Unallocated out', () => {
@@ -52,7 +56,7 @@ test('a single leftover value is shown as itself, not as Other (1)', () => {
 test('a 0.3% share formats as <1%; 0 spend never shows 0% for a non-empty row', () => {
   assert.equal(formatShare(0.3, 100), '<1%');
   assert.equal(formatShare(0, 100), '—');
-  assert.equal(formatShare(0.6, 100), '<1%');                 // still under one percent: never rounded up to 1%
+  assert.equal(formatShare(0.6, 100), '<1%');
   assert.equal(formatShare(1.4, 100), '1%');
   assert.equal(formatShare(99.6, 100), '>99%');
   assert.equal(formatShare(100, 100), '100%');

@@ -1,6 +1,3 @@
-// src/core/ask/web-deps.mjs
-// The web bundle of the Ask MCP child. Config comes ONLY from WORCA_ASK_WEB, which the parent
-// sets per turn from askWebAccess() (settings ⊕ team policy) — absent ⇒ no bundle ⇒ no web tools.
 import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { worcaHome } from '../projects.mjs';
@@ -15,7 +12,6 @@ export function parseWebEnv(raw) {
   if (typeof raw !== 'string' || !raw) return null;
   let v; try { v = JSON.parse(raw); } catch { return null; }
   if (!v || typeof v !== 'object' || !Array.isArray(v.allowedDomains)) return null;
-  // An empty list is web access ON with every host behind an approval card; ['*'] is the any-host switch.
   const allowedDomains = v.allowedDomains.includes(ANY_HOST) ? [ANY_HOST] : normalizeDomainList(v.allowedDomains).domains;
   const s = v.search;
   const search = s && typeof s.url === 'string' && s.url.startsWith('https://') && s.url.includes('{query}')
@@ -24,13 +20,12 @@ export function parseWebEnv(raw) {
   return { allowedDomains, search };
 }
 
-/** One JSON line per web call (refusals too) in <worcaHome>/logs/ask-web.jsonl — redacted, clipped URLs only. */
 export function webRequestLogger({ threadId = null, file = null } = {}) {
   return (entry) => {
     const path = file || join(worcaHome(), 'logs', 'ask-web.jsonl');
     try {
       mkdirSync(join(path, '..'), { recursive: true });
-      try { if (statSync(path).size > LOG_MAX_BYTES) renameSync(path, `${path}.1`); } catch { /* first write */ }
+      try { if (statSync(path).size > LOG_MAX_BYTES) renameSync(path, `${path}.1`); } catch {}
       const line = { ts: new Date().toISOString(), threadId, ...entry, url: entry.url ? redactAskText(entry.url).slice(0, 512) : null,
         finalUrl: entry.finalUrl ? redactAskText(entry.finalUrl).slice(0, 512) : null };
       appendFileSync(path, `${JSON.stringify(line)}\n`, { encoding: 'utf8', mode: 0o600 });

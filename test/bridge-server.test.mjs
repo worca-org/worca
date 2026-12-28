@@ -1,9 +1,3 @@
-// test/bridge-server.test.mjs
-// The in-process bridge end to end (model-bridge-design.md §4, §5, §7.4):
-// a fake chat/completions upstream and a fake Anthropic-compatible upstream
-// on loopback, real catalog entries with `upstream`, the real bridge server,
-// and a plain HTTP client standing in for the claude CLI. Sandboxes HOME
-// (settings.json) and opts into the catalog guard.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -24,7 +18,7 @@ const prevEnv = {
   WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK, MY_KEY: process.env.MY_KEY,
 };
 const seen = { chat: [], ant: [] };
-let chatMode = 'text';   // what the fake upstream answers next
+let chatMode = 'text';
 
 async function serve(handler) {
   const srv = http.createServer(handler);
@@ -130,12 +124,11 @@ test('resolveModelEnv: a bridged entry always turns the cloud transports off —
   assert.equal(env.CLAUDE_CODE_USE_VERTEX, '0');
   assert.equal(env.CLAUDE_CODE_USE_BEDROCK, '0');
   assert.equal(env.CLAUDE_CODE_USE_FOUNDRY, '0');
-  // the entry's own '1' loses: the bridge owns the CLI's transport
   assert.equal(resolveModelEnv('gw-claude').CLAUDE_CODE_USE_VERTEX, '0');
 });
 
 test('resolveModelEnv: an entry-level ${VAR} key falls back to the provider key; with neither it fails fast with an auth-class error naming the fix', async () => {
-  assert.equal(bridgedModelInfo('no-key').ready, true);   // provider key covers it
+  assert.equal(bridgedModelInfo('no-key').ready, true);
   await updateProvider('openai', { apiKey: null, baseUrl: 'https://gateway.example.com/v1' });
   try {
     assert.throws(() => resolveModelEnv('no-key'), (err) => err.errorClass === 'auth' && err.bridgeReason === 'no_key' && /\$\{VAR\}/.test(err.message));
@@ -152,10 +145,10 @@ test('a local OpenAI-compatible endpoint (llama.cpp, Ollama) needs no key: ready
   await updateProvider('openai', { apiKey: null });
   try {
     assert.equal(bridgedModelInfo('gw-gpt').ready, true);
-    assert.equal(bridgedModelInfo('no-key').reason, 'no_key');   // its own ${UNSET} key is meant to be sent
+    assert.equal(bridgedModelInfo('no-key').reason, 'no_key');
     seen.chat.length = 0;
     const r = await callMessages('gw-gpt', { model: 'gw-gpt', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] });
-    assert.equal(r.status, 401);   // the fake upstream demands a key — what matters is what the bridge sent
+    assert.equal(r.status, 401);
     assert.equal('authorization' in seen.chat[0].headers, false);
     const t = await testProviderConnection('openai', { fetch: async (url, init) => { assert.equal('authorization' in init.headers, false); return new Response('{"data":[{"id":"m"}]}', { status: 200 }); } });
     assert.deepEqual(t, { ok: true, models: 1 });
@@ -166,34 +159,25 @@ test('a local OpenAI-compatible endpoint (llama.cpp, Ollama) needs no key: ready
   }
 });
 
-// The Providers card tests what is ON SCREEN: testing the stored values instead made the button
-// answer for api.openai.com while the user was looking at their llama.cpp URL — "no API key
-// configured" for an endpoint that needs none.
 test('the connection test takes the base URL and key the user typed, and a masked echo keeps the stored one', async () => {
   const calls = [];
   const okFetch = async (url, init) => { calls.push([String(url), init.headers.authorization ?? null]); return new Response('{"data":[{"id":"m"}]}', { status: 200 }); };
-  // A local URL that is not stored anywhere: keyless, and tested where it was typed.
-  const restore = providerConfig('openai');        // this suite's live chat stub — put it back exactly
+  const restore = providerConfig('openai');
   await updateProvider('openai', { apiKey: null, baseUrl: 'https://api.openai.com/v1' });
   try {
     const typed = await testProviderConnection('openai', { fetch: okFetch, baseUrl: 'http://127.0.0.1:8080/v1' });
     assert.deepEqual(typed, { ok: true, models: 1 });
     assert.deepEqual(calls.at(-1), ['http://127.0.0.1:8080/v1/models', null], 'the typed endpoint, no Authorization');
-    // …while the stored one still decides when nothing is typed: a remote URL with no key is refused,
-    // and the message names the endpoint it judged.
     const stored = await testProviderConnection('openai', { fetch: okFetch });
     assert.equal(stored.ok, false);
     assert.match(stored.message, /no API key configured for https:\/\/api\.openai\.com\/v1/);
-    // A key typed into the field is used as typed…
     const withKey = await testProviderConnection('openai', { fetch: okFetch, apiKey: 'sk-typed' });
     assert.equal(withKey.ok, true);
     assert.equal(calls.at(-1)[1], 'Bearer sk-typed');
-    // …a masked echo means "keep", so the stored key is what travels.
     await updateProvider('openai', { apiKey: 'sk-stored' });
     const echoed = await testProviderConnection('openai', { fetch: okFetch, apiKey: '••••••ored' });
     assert.equal(echoed.ok, true);
     assert.equal(calls.at(-1)[1], 'Bearer sk-stored');
-    // An unusable base URL is ignored rather than tested as a relative path.
     await testProviderConnection('openai', { fetch: okFetch, baseUrl: 'not a url' });
     assert.equal(calls.at(-1)[0], 'https://api.openai.com/v1/models');
   } finally {
@@ -246,6 +230,9 @@ test('bridge: bad bearer → 401 envelope; unknown id → 404; unknown route →
   const r = await fetch(`${bridgeBaseUrl('gw-gpt')}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer nope' }, body: '{}' });
   assert.equal(r.status, 401);
   assert.equal((await r.json()).error.type, 'authentication_error');
+  const token = ['wbt', 'A'.repeat(43)].join('_');
+  const b = await callMessages('gw-gpt', { messages: [{ role: 'user', content: 'x' }] }, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(b.status, 401, 'a broker token opens nothing while there is no broker');
   const u = await callMessages('does-not-exist', { messages: [] });
   assert.equal(u.status, 404);
   const x = await fetch(`${bridgeBaseUrl('gw-gpt')}/v1/other`, { method: 'POST', headers: headersFor(), body: '{}' });
@@ -266,7 +253,7 @@ test('bridge: openai-chat streaming → Anthropic SSE with the catalog id as mod
   const up = seen.chat.at(-1);
   assert.equal(up.url, '/v1/chat/completions');
   assert.equal(up.body.model, 'gpt-x');
-  assert.equal(up.body.max_completion_tokens, 10);   // reasoning capability pinned on the entry
+  assert.equal(up.body.max_completion_tokens, 10);
   assert.deepEqual(bridgeCallsFor('exec-7'), { initiated: 1, continued: 0, errors: 0, free: 0 });
 });
 
@@ -347,7 +334,7 @@ test('bridge: anthropic passthrough re-auths, rewrites model, forwards anthropic
   assert.equal(up.headers.authorization, undefined);
   assert.equal(up.body.model, 'claude-y');
   assert.deepEqual(up.body.thinking, { type: 'enabled', budget_tokens: 1024 });
-  assert.match(text, /"model":"claude-y"/);   // bytes untouched
+  assert.match(text, /"model":"claude-y"/);
 });
 
 test('bridge: the per-provider concurrency cap queues the third request instead of failing it', async () => {
@@ -359,6 +346,13 @@ test('bridge: the per-provider concurrency cap queues the third request instead 
   chatMode = 'text';
   assert.deepEqual(rs.map((r) => r.status), [200, 200, 200]);
   assert.ok(Date.now() - t0 >= 550, 'third request waited for a slot');
+});
+
+test('a bridge URL made before the server listens names a real port, not 0', async () => {
+  await stopBridge();
+  const url = bridgeBaseUrl('gw-gpt');
+  await startBridge({ log: () => {} });
+  assert.notEqual(new URL(url).port, '0');
 });
 
 test('catalog: removing the entry stops the bridge from serving it', async () => {

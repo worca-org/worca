@@ -1,8 +1,3 @@
-// test/plugin-inventory-ask-forms.test.mjs
-// Consent (spec §10): before anything is installed, the inventory says which
-// agents ask through FORMS and which file types those forms may display from
-// the run folder. Derived from the sidecar's data schemas alone — no plugin
-// code runs, and no instance data exists at this point.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -55,8 +50,6 @@ test('an agent with forms carries the ids and the file types it may display', ()
   const dir = mkDir({
     'worca-cc-plugin.json': JSON.stringify({ name: 'p', engines: { 'worca-cc-api': '>=4 <5' } }),
     'agents/asker.meta.json': sidecar('asker', { forms: { 'review-mockups': REVIEW_MOCKUPS, 'pick-one': PICK_ONE } }),
-    // `tools: Read` — the frontmatter reader takes `a, b`; a YAML flow list `[Read]`
-    // reads back as the literal string "[Read]" (test/plugin-store.test.mjs uses the same form).
     'agents/asker.md': '---\ntools: Read\n---\n# asker\n',
   });
   const [agent] = buildInstallInventory(dir).agents;

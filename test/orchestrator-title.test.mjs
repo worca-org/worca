@@ -1,7 +1,3 @@
-// test/orchestrator-title.test.mjs
-// The orchestrator fires a non-blocking LLM title generation right after
-// createPipeline and, when it settles, emits a 'title' event carrying the
-// pipeline id (the client run model has no pipeline id of its own).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
@@ -31,9 +27,6 @@ after(async () => {
 });
 
 test('a mock run emits the stepper before the first exec, keeps its started title, and books its $0 title call', async () => {
-  // One run serves several former tests. WORCA_MOCK stays UNSET and the bin cannot spawn, so claude.mock alone must
-  // carry the title kickoff. Zero title events is the expected result (D35: a mock marker is never a title); the $0
-  // booking row (calls: 1) is what catches a missed mock.
   const prevMock = process.env.WORCA_MOCK;
   delete process.env.WORCA_MOCK;
   const projectDir = await makeTmpDir();
@@ -45,7 +38,7 @@ test('a mock run emits the stepper before the first exec, keeps its started titl
     const seen = [];
     orch.on('title', (p) => seen.push(p));
 
-    const events = []; // ordered { event, hasStepper?, nodeId? }
+    const events = [];
     let firstStepperAt = -1;
     let firstExecAt = -1;
     let firstClarifyExecAt = -1;
@@ -60,11 +53,10 @@ test('a mock run emits the stepper before the first exec, keeps its started titl
       if (firstClarifyExecAt < 0 && p && String(p.nodeId).includes('clarify')) firstClarifyExecAt = i;
     });
 
-    // In case clarify emits a question (non-auto path), answer it immediately.
     orch.on('question', (q) => orch.answer(q.id, { answers: [] }));
 
     await orch.run();
-    await orch._titlePromise;                 // ensure the detached kickoff has settled
+    await orch._titlePromise;
     await checkRows([
       { name: 'stepper manifest is emitted before the first exec event (i.e. before preflight/clarify)', run: () => {
         assert.ok(firstStepperAt >= 0, 'a state event with a stepper was emitted');
@@ -73,7 +65,6 @@ test('a mock run emits the stepper before the first exec, keeps its started titl
           firstStepperAt < firstExecAt,
           `stepper (idx ${firstStepperAt}) must precede the first exec event (idx ${firstExecAt})`,
         );
-        // Secondary, for readability: the blocking clarify execution comes strictly later.
         if (firstClarifyExecAt >= 0) {
           assert.ok(firstStepperAt < firstClarifyExecAt, 'stepper precedes the clarify execution');
         }
@@ -93,11 +84,6 @@ test('a mock run emits the stepper before the first exec, keeps its started titl
   }
 });
 
-// ── §2.1 row 3: generateTitle is the LAST worca-cc process that used to start ──
-// inside the user's LIVE checkout. Phase 1 gives it cwd = this.runCwd, which also
-// PINS the kickoff ordering: it must fire AFTER _setupRunRoot() (runCwd is null
-// before that, so a kickoff at the old site would silently fall back to projectDir).
-
 test('generateTitle is called with the RUN CWD, never the live projectDir (detached)', async () => {
   const prevMode = process.env.WORCA_RUN_ROOT;
   process.env.WORCA_RUN_ROOT = 'detached';
@@ -112,32 +98,26 @@ test('generateTitle is called with the RUN CWD, never the live projectDir (detac
       projectDir, prompt: 'Add a settings page', auto: true, claude: { mock: true },
       branch: { source: 'main' },
     });
-    // Spy on the kickoff so we can read runCwd at the exact moment it fires — the
-    // ordering assertion. (The run root is torn down by the time run() resolves.)
     const key = projectKey(projectDir);
     let cwdAtKickoff = 'NEVER CALLED';
     let runRootAtKickoff = null;
     let workDirAtKickoff = null;
     const orig = orch._kickoffTitleGeneration.bind(orch);
-    orch._kickoffTitleGeneration = () => {
-      cwdAtKickoff = orch.runCwd ?? orch.projectDir;
+    orch._kickoffTitleGeneration = async () => {
       runRootAtKickoff = orch.runRoot;
       workDirAtKickoff = orch.workDirs.get(key) || null;
-      return orig();
+      orig();
+      cwdAtKickoff = (await orch._titleGenOpts()).cwd;
     };
     const res = await orch.run();
     assert.equal(res.status, 'done', JSON.stringify(res));
     await orch._titlePromise;
     assert.notEqual(cwdAtKickoff, 'NEVER CALLED', 'the kickoff fired');
-    // Ordering: runRoot AND the member worktree are already registered, which is only
-    // true after _setupRunRoot() — a kickoff at the old site would see both null.
     assert.ok(runRootAtKickoff, 'the kickoff fires AFTER _setupRunRoot (runRoot is set)');
     assert.ok(workDirAtKickoff, 'the member worktree is registered at kickoff time');
     assert.notEqual(cwdAtKickoff, projectDir,
       'the title process must NOT start in the user\'s live checkout');
     assert.equal(cwdAtKickoff, workDirAtKickoff, 'cwd is the run-root worktree');
-    // The realpath'd run root differs from the deterministic one only by macOS's
-    // /var -> /private/var symlink, so match on the stable tail.
     assert.match(posix(cwdAtKickoff), new RegExp(`/runs/${orch.getState().id}/repos/${checkoutNameIn(key, projectDir)}$`),
       `cwd sits under the run root: ${cwdAtKickoff}`);
   } finally {
@@ -153,15 +133,10 @@ test('the title kickoff is still SKIPPED on a resumed run (the gate is preserved
   try {
     const orch = createOrchestrator({
       projectDir, prompt: 'x', auto: true, claude: { mock: true },
-      // A truthy resume opt is the resume signal the gate reads.
       resume: { row: { id: 'x' }, resumePoint: { version: 1 } },
     });
     let fired = false;
     orch._kickoffTitleGeneration = () => { fired = true; };
-    // run() is never the resume entry point in production, but the gate must hold
-    // here too (belt-and-suspenders, exactly as the comment at the site says). The gate is a
-    // synchronous call in run()'s setup, before the Preflight bookend closes, so the Task
-    // card's start is past it: stop there (stopAt throws if the run never got that far).
     assert.equal((await stopAt(orch, afterStarts(1, { agentsOnly: false }))).status, 'stopped');
     assert.equal(fired, false, 'a resumed run never re-generates its title');
   } finally {
@@ -182,7 +157,27 @@ test('_titleGenOpts mirrors the run\'s claude policy: bin + mock travel with the
   assert.equal(o.cwd, orch.projectDir, 'before _setupRunRoot the cwd falls back to projectDir');
 });
 
-// ── 08-11: the old Shaper's slice title rule is gone: a request that still names `shape.slice` is titled like any run ──
+test('the title agent starts without the secrets that the run\'s guardrails take out of the environment', async () => {
+  const orch = createOrchestrator({ projectDir: await makeTmpDir(), claude: { mock: true } });
+  const scrub = async (guardrails) => {
+    orch.guardrails = guardrails;
+    const { envScrub, envAllowlist } = await orch._titleGenOpts();
+    return { envScrub, envAllowlist };
+  };
+  assert.deepEqual(await scrub({ envScrub: true, envAllowlist: ['NPM_TOKEN'] }), { envScrub: true, envAllowlist: ['NPM_TOKEN'] });
+  assert.deepEqual(await scrub({ envScrub: false, envAllowlist: ['NPM_TOKEN'] }), { envScrub: undefined, envAllowlist: undefined });
+});
+
+test('an error in the title options keeps the started title and does not end the process', async () => {
+  const orch = createOrchestrator({ projectDir: await makeTmpDir(), prompt: 'Add a settings page', claude: { mock: true } });
+  orch.pipeline = { id: 'p-title-options', promptText: 'Add a settings page' };
+  orch.state.title = 'Settings';
+  orch._titleGenOpts = async () => { throw new Error('the settings cannot be read'); };
+  orch._kickoffTitleGeneration();
+  await assert.doesNotReject(orch._titlePromise);
+  assert.equal(orch.state.title, 'Settings');
+});
+
 test('a run given an old shape.slice is titled like any run: the title call runs', async () => {
   const projectDir = await makeTmpDir();
   let calls = 0;
@@ -232,7 +227,7 @@ test('no title from the model: a started title that is only the prompt\'s openin
     await orch._titlePromise;
     return { orch, seen };
   };
-  const cut = await start(prompt.slice(0, 80));   // ui/server.mjs fallbackRunTitle: the run started with no title
+  const cut = await start(prompt.slice(0, 80));
   assert.equal(cut.orch.state.title, 'Add a settings page', 'five words, and the cut never ends on "with"');
   assert.deepEqual(cut.seen, [{ title: 'Add a settings page', provisional: true, pipelineId: 'p-fallback' }]);
   assert.equal(cut.orch.state.titleProvisional, true, 'still provisional: a resumed run asks the model again');
@@ -241,7 +236,6 @@ test('no title from the model: a started title that is only the prompt\'s openin
   assert.equal(given.seen.length, 0);
 });
 
-// ── Away mode cost visibility (T4): the run-title call is worca's own AI spend during the run ──
 const titleResult = (o) => o.onEvent({ type: 'result', costUsd: 0.0021, raw: { type: 'result', usage: { input_tokens: 90, output_tokens: 8 } } });
 
 test('the run-title call is booked (row, aux title, total) whether it settles before or after run() returns, and persists to the DB', async () => {
@@ -265,14 +259,12 @@ test('the run-title call is booked (row, aux title, total) whether it settles be
     } },
     { name: 'a title that settles after run() returned is still booked and persisted (History reads the DB)', run: async () => {
       const projectDir = await makeTmpDir();
-      // Hold the title until run() has returned: every state write of the run (the done persist, the
-      // run-root teardown in its finally) is behind it, so only _recordCost's own persist can land it.
       let release;
       const released = new Promise((r) => { release = r; });
       const titleRunClaude = async (o) => { await released; titleResult(o); return { text: 'Add a settings page' }; };
       const orch = createOrchestrator({ projectDir, prompt: 'Add a settings page with dark mode', auto: true,
         claude: { mock: true, bin: '/nonexistent/claude-must-not-spawn' }, titleRunClaude });
-      orch._recordRunMetrics = async () => {};   // its 5 s title grace would otherwise wait for the held title
+      orch._recordRunMetrics = async () => {};
       const res = await orch.run();
       assert.equal(res.status, 'done');
       const id = orch.getState().id;
@@ -291,23 +283,18 @@ test('the run-title call is booked (row, aux title, total) whether it settles be
   ]);
 });
 
-// ── A paused harness's title can land after a NEW harness resumed the run ────────────────────
-// pause() aborts only the node children: the fire-and-forget title call outlives it. A resume builds
-// a new harness on the same pipeline row. The old harness's late booking must never write its stale
-// paused snapshot over the row the new harness owns (writeState replaces the row and every step row).
 async function pausedRunWithHeldTitle({ pauseAt = [1], titleGapMs = 0, beforeRun = null } = {}) {
   const projectDir = await makeTmpDir();
   const g = (a) => spawnSync('git', a, { cwd: projectDir });
   g(['init', '-q', '-b', 'main']); g(['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
   let release;
   const released = new Promise((r) => { release = r; });
-  // titleGapMs: time between the title's `result` (booked) and its return (the title written to the row).
   const titleRunClaude = async (o) => {
     await released; titleResult(o);
     if (titleGapMs) await new Promise((r) => setTimeout(r, titleGapMs));
     return { text: 'Add a settings page' };
   };
-  let calls = 0; let orchRef = null;            // pauseAt: the producer calls (1-based, across harnesses) that pause
+  let calls = 0; let orchRef = null;
   const mkRunners = () => ({
     producer: async (ctx) => {
       if (pauseAt.includes(++calls)) {
@@ -332,7 +319,6 @@ async function pausedRunWithHeldTitle({ pauseAt = [1], titleGapMs = 0, beforeRun
     orchRef = orch2;
     return orch2;
   };
-  // Frames the old harness emits once the title is released: it no longer speaks for the run.
   const stale = [];
   const land = async () => {
     orch1.on('state', (s) => stale.push(`state:${s.status}`));
@@ -351,21 +337,19 @@ test('a paused harness\'s late title never rewrites the row of the run a new har
   const done = readPipelineForResume(id);
   assert.equal(done.row.status, 'done');
   await land();
-  await orch1._persist();                                   // any other late write from the paused harness
+  await orch1._persist();
   const after = readPipelineForResume(id);
   assert.equal(after.row.status, 'done', 'the finished run never reads paused again');
   assert.deepEqual(stepSig(after.steps), stepSig(done.steps), 'every step row of the finished run is kept');
   assert.equal(after.row.resume_point, done.row.resume_point);
   assert.equal(after.row.total_cost_usd, done.row.total_cost_usd);
   assert.deepEqual(stale, [], 'no stale state or sub-agent frame is broadcast for the run');
-  // The title was billed: its row and its ledger line are kept (ledger > total by one title, the
-  // drift the plan accepts for a title the resumed run never saw).
   assert.deepEqual(titleRows(id), [0.0021]);
   assert.ok(Math.abs(ledgerSum(id) - (done.row.total_cost_usd + 0.0021)) < 1e-9, `ledger ${ledgerSum(id)} includes the title`);
 });
 
 test('a paused harness\'s late title never rewrites a resumed run that paused again', async () => {
-  const { orch1, id, resumeWith, land, stale } = await pausedRunWithHeldTitle({ pauseAt: [1, 3] });   // the resumed run pauses at a LATER node
+  const { orch1, id, resumeWith, land, stale } = await pausedRunWithHeldTitle({ pauseAt: [1, 3] });
   assert.equal((await resumeWith().resume()).status, 'paused');
   const again = readPipelineForResume(id);
   await land();
@@ -392,11 +376,6 @@ test('a paused run nobody resumed still books its late title into its own row', 
   assert.ok(stale.includes('subagent:run-title'), 'the run is still this harness\'s to report');
 });
 
-// ── The paused harness keeps its row after its own late title (impl review cycle 2, M1) ──────────
-// The title books its cost (one write), then updatePipelineTitle writes the title and bumps the row's
-// updated_at. Neither is another harness taking the row over: every later write of the paused harness
-// that still owns its row must land. The gap between the title's result and its return keeps the two
-// millisecond stamps apart.
 const tick = (ms = 15) => new Promise((r) => setTimeout(r, ms));
 const lateReview = (orch, executionId, n) => orch._nightBookAnalysis(`night-decider-1a7e000${n}`, { kind: 'questions', executionId },
   new Date().toISOString(), { costUsd: 0.05, usage: { input_tokens: 10, output_tokens: 5 } }, 'finished', { model: null, effort: null });
@@ -416,7 +395,6 @@ test('after its own late title, a paused run nobody resumed still saves its Away
     } },
     { name: 'after its own late title, a paused run nobody resumed books a late review into its total (ledger = total)', run: async () => {
       const execKey = orch1.state.steps.at(-1).key;
-      // Two bookings in the same tick: the first one's write must not make the harness doubt its own row.
       lateReview(orch1, execKey, 1);
       lateStopped(orch1, execKey, 1);
       await tick();
@@ -466,7 +444,6 @@ test('a pause whose own write failed never hands its row away (a late title stil
   let failed = false;
   const failPauseWrite = (orch) => {
     const real = orch._persist.bind(orch);
-    // The write of the pause itself fails (best-effort persistence swallows it): the row is left as it was.
     orch._persist = () => (orch.state.status === 'paused' && !failed ? (failed = true, Promise.resolve(false)) : real());
   };
   const { id, land } = await pausedRunWithHeldTitle({ beforeRun: failPauseWrite });

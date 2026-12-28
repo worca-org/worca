@@ -1,4 +1,3 @@
-// test/requirements-attach-scope-guard.test.mjs — guard person-initiated scope changes while features are attached.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { guardScopeChange } from '../ui/public/requirements-attach/scope-guard.mjs';

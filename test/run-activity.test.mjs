@@ -1,5 +1,3 @@
-// test/run-activity.test.mjs — what a step does now (chat flow plan C7): the newest tool line per execution, kept on
-// the server's live entry and read back as plain data.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ACTIVITY_MAX, SUB_ACTIVITY_MAX, noteActivity, activityOf, subLabelOf } from '../src/core/run-activity.mjs';
@@ -22,7 +20,6 @@ test('a 65th execution drops the oldest', () => {
   assert.equal(ACTIVITY_MAX, 64);
   const e = {};
   for (let i = 0; i < ACTIVITY_MAX; i += 1) noteActivity(e, { executionId: `x:n:${i}`, text: `→ Read f${i}`, ts: T(0) });
-  // A new line of the first execution makes it the newest: the second one is now the oldest.
   noteActivity(e, { executionId: 'x:n:0', text: '→ Read again', ts: T(1) });
   noteActivity(e, { executionId: 'x:n:64', text: '→ Read f64', ts: T(2) });
   const ids = Object.keys(activityOf(e));
@@ -50,14 +47,11 @@ test("a helper's line does not replace the agent's own: it is kept beside it, un
   noteActivity(e, { executionId: 'x:n_plan:1', text: '→ Grep helper', ts: T(2), sub: true, source: 'planner ▸ Explore the tests' });
   assert.deepEqual(activityOf(e), { 'x:n_plan:1': { text: 'Read src/a.mjs', desc: '', at: T(1),
     subs: { 'Explore the tests': { text: 'Grep helper', desc: '', at: T(2) } } } });
-  // The agent's next call keeps its helpers' lines.
   noteActivity(e, { executionId: 'x:n_plan:1', text: '→ Edit src/a.mjs', ts: T(3) });
   assert.equal(activityOf(e)['x:n_plan:1'].text, 'Edit src/a.mjs');
   assert.deepEqual(Object.keys(activityOf(e)['x:n_plan:1'].subs), ['Explore the tests']);
-  // A helper that speaks before its agent's first call: the agent's own line stays empty.
   noteActivity(e, { executionId: 'x:n_impl:1', text: '→ Read helper.mjs', desc: '', ts: T(4), sub: true, source: 'implementer ▸ sub-agent-1' });
   assert.deepEqual(activityOf(e)['x:n_impl:1'], { text: '', desc: '', at: null, subs: { 'sub-agent-1': { text: 'Read helper.mjs', desc: '', at: T(4) } } });
-  // A helper's line that names no helper is dropped.
   noteActivity(e, { executionId: 'x:n_test:1', text: '→ Read x', ts: T(5), sub: true, source: 'tester' });
   noteActivity(e, { executionId: 'x:n_test:1', text: '→ Read x', ts: T(5), sub: true });
   assert.ok(!Object.hasOwn(activityOf(e), 'x:n_test:1'));

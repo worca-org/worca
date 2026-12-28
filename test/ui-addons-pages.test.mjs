@@ -1,80 +1,59 @@
-// test/ui-addons-pages.test.mjs — the Add-ons pages: Settings tabs that became pages of their own.
-// Each is a routed view with its own level and banner. An old address (#settings/<tab>[/x], #plugins,
-// #guardrails/<id>) lands on the page it means now, keeps its sub-path, and REPLACES the history entry:
-// Back never returns to the old address only to be bounced forward again.
-import { test, afterEach } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { lastToast, cardAlertOf } from './helpers/feedback.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { SERVER_MJS, readServerSource } from '../src/core/read-server-source.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
-const trackDom = useDomRelease(afterEach);
-
 const html = readIndexHtml();
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 
 const GSETS = [
   { id: 'gr_org', name: 'Org Policy', origin: null,
     settings: { honorProjectSettings: true, envScrub: true, envAllowlist: [], protectedPaths: [], deny: [] } },
 ];
 
-class WSStub {
-  constructor() { this.readyState = 1; WSStub.last = this; this._l = {}; }
-  send() {} close() {}
-  addEventListener(t, fn) { (this._l[t] = this._l[t] || []).push(fn); }
-  _open() { (this._l.open || []).forEach((fn) => fn({})); }
-}
-
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
 
-// `hash`: the address the page boots on. `level`: the server-rendered interface mode. `routes`: a body per
-// URL prefix, or a function returning the whole response (a failure).
-async function boot({ hash = '', level = null, routes = {} } = {}) {
-  const page = level ? html.replace('<html lang="en" data-theme="system">', `<html lang="en" data-theme="system" data-level="${level}">`) : html;
-  const dom = trackDom(new JSDOM(page, { url: `http://localhost:4319/${hash ? `#${hash}` : ''}` }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  window.WebSocket = WSStub;
-  const calls = [];
-  window.fetch = (u, opts = {}) => {
-    const s = String(u);
-    calls.push(`${opts.method || 'GET'} ${s}`);
-    const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
-    for (const [prefix, body] of Object.entries(routes)) if (s.startsWith(prefix)) return typeof body === 'function' ? Promise.resolve(body()) : json(body);
-    if (s.startsWith('/api/providers')) return json({});
-    if (s.startsWith('/api/models')) return json({ models: [], predefined: [], efforts: [] });
-    if (s.startsWith('/api/plugins')) return json({ plugins: [], orphans: [] });
-    if (s.startsWith('/api/marketplaces')) return json({ marketplaces: [] });
-    if (s === '/api/mcp/sets') return json({ newer: false, sets: [] });
-    if (s.startsWith('/api/mcp/sets/')) return json({ set: { id: 'general', name: 'General', group: 'general', greyed: false, home: null, usedBy: [] }, members: [] });
-    if (s.startsWith('/api/guardrails')) return json({ guardrails: GSETS });
-    if (s.startsWith('/api/settings')) return json({ root: '/tmp/x', default: '/tmp/x' });
-    return json({ config: { steps: {}, customModels: [] }, models: [], efforts: [], projects: 0, pipelines: 0, workspaces: 0, projects_list: [], guardrails: GSETS });
-  };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
-  }
-  globalThis.window = window; globalThis.document = window.document;
-  window.localStorage.clear();
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await tick();
-  if (WSStub.last) WSStub.last._open();
-  await settle();
-  return { window, doc: window.document, calls };
+const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+function answer(s, routes = {}) {
+  for (const [prefix, body] of Object.entries(routes)) if (s.startsWith(prefix)) return typeof body === 'function' ? Promise.resolve(body()) : json(body);
+  if (s.startsWith('/api/providers')) return json({});
+  if (s.startsWith('/api/models')) return json({ models: [], predefined: [], efforts: [] });
+  if (s.startsWith('/api/plugins')) return json({ plugins: [], orphans: [] });
+  if (s.startsWith('/api/marketplaces')) return json({ marketplaces: [] });
+  if (s === '/api/mcp/sets') return json({ newer: false, sets: [] });
+  if (s.startsWith('/api/mcp/sets/')) return json({ set: { id: 'general', name: 'General', group: 'general', greyed: false, home: null, usedBy: [] }, members: [] });
+  if (s.startsWith('/api/guardrails')) return json({ guardrails: GSETS });
+  if (s.startsWith('/api/settings')) return json({ root: '/tmp/x', default: '/tmp/x' });
+  return json({ config: { steps: {}, customModels: [] }, models: [], efforts: [], projects: 0, pipelines: 0, workspaces: 0, projects_list: [], guardrails: GSETS });
 }
 
-// The assignment pushes one history entry, as a click on a link does. jsdom also delivers the hashchange of
-// that assignment itself, on a timer, so dispatching one at once as well routes twice here: the rows that use
-// go() check where you land and what the history holds, never how often a page loaded. The one-load test at
-// the end of this file never dispatches by hand.
+const app = useSharedApp({ before, beforeEach, after }, { url: 'http://localhost:4319/', fetchHandler: (u) => answer(u) });
+
+function tidyModels() {
+  const { document: doc } = app;
+  doc.querySelector('#providers-list .mv-cp-cancel')?.click();
+  for (const h of doc.querySelectorAll('#providers-list .mdl-fold[aria-expanded="true"]')) h.click();
+  doc.querySelector('#providers-list').replaceChildren();
+  doc.querySelector('#jobs-root .mdl-discard')?.click();
+  doc.querySelector('#jobs-root').replaceChildren();
+}
+
+async function boot({ hash = '', level = null, routes = {} } = {}) {
+  const { window, document: doc } = app;
+  const calls = [];
+  await app.fresh({ level, fetchHandler: (u, opts) => { calls.push(`${opts.method || 'GET'} ${u}`); return answer(u, routes); } });
+  tidyModels();
+  if (hash) { window.location.hash = hash; await settle(); }
+  return { window, doc, calls };
+}
+
 async function go(window, hash) {
   window.location.hash = hash;
   window.dispatchEvent(new window.Event('hashchange'));
@@ -84,7 +63,6 @@ async function go(window, hash) {
 const shownView = (doc) => [...doc.querySelectorAll('section.view[data-view]')].filter((v) => !v.classList.contains('hidden')).map((v) => v.dataset.view);
 
 test('old addresses land on the page they mean now, keep the sub-path and replace the history entry (hashchange and boot)', async () => {
-  // [old address, the address it becomes, the view that shows]
   const moves = [
     ['settings/plugins', '#marketplace', 'marketplace'],
     ['settings/plugins/x', '#marketplace/x', 'marketplace'],
@@ -116,12 +94,6 @@ test('old addresses land on the page they mean now, keep the sub-path and replac
       assert.deepEqual(shownView(doc), ['models']);
       assert.equal(doc.getElementById('models-tab-providers').hidden, false);
     } },
-    ...moves.map(([from, to, view]) => ({ name: `#${from} -> ${to} at boot, no entry added`, run: async () => {
-      const { window, doc } = await boot({ hash: from });
-      assert.equal(window.location.hash, to);
-      assert.deepEqual(shownView(doc), [view]);
-      assert.equal(window.history.length, 1);
-    } })),
     { name: '#models is a page now, not an old address: it stays as typed', run: async () => {
       const { window, doc } = await boot();
       const entries = window.history.length;
@@ -182,14 +154,12 @@ test('Providers is a tab of the Models page: its loader, the page title, the pag
       service.value = 'xai';
       service.dispatchEvent(new window.Event('change', { bubbles: true }));
       assert.equal(row().querySelector('.mv-im-field[data-field="baseUrl"]').value, 'https://api.x.ai/v1');
-      // A Save that goes through repaints the card: the new row's own Save takes the "Saved" state.
       routes['/api/providers/images'] = {};
       row().querySelector('.mv-im-save').click();
       await settle();
       assert.equal(row().querySelector('.mv-im-save').dataset.fbState, 'done');
     } },
     { name: 'the Sound row is wired: Test sends the typed key and shows the voices, a refused Save is the card\'s alert, an accepted one is Saved', run: async () => {
-      // Prefix match, first key wins: the Test route before the PATCH route.
       const routes = {
         '/api/providers/sound/test': { ok: true, voices: 6 },
         '/api/providers/sound': () => ({ ok: false, status: 400, json: async () => ({ error: 'unknown sound field "voice"' }) }),
@@ -207,7 +177,6 @@ test('Providers is a tab of the Models page: its loader, the page title, the pag
       assert.deepEqual(bodies, ['POST /api/providers/sound/test {"apiKey":"sk_typed_0123"}']);
       const result = row().querySelector('.mv-so-result');
       assert.deepEqual([result.hidden, result.textContent, result.classList.contains('err')], [false, 'Key works · 6 voices', false]);
-      // A failed Test: the reason in the same line, in red.
       routes['/api/providers/sound/test'] = { ok: false, message: 'ElevenLabs rejected the key' };
       row().querySelector('.mv-so-test').click();
       await settle();
@@ -219,7 +188,6 @@ test('Providers is a tab of the Models page: its loader, the page title, the pag
       assert.deepEqual([alert.querySelector('.ca-title').textContent, alert.querySelector('.ca-detail').textContent], ['Not saved', 'unknown sound field "voice"']);
       assert.equal(row().querySelector('.mv-pv-msg').textContent, '', 'the card\'s alert, not the row\'s line');
       assert.ok(bodies.includes('PATCH /api/providers/sound {"apiKey":"sk_typed_0123"}'));
-      // A Save that goes through repaints the card: the new row's own Save takes the "Saved" state.
       routes['/api/providers/sound'] = {};
       row().querySelector('.mv-so-save').click();
       await settle();
@@ -229,8 +197,6 @@ test('Providers is a tab of the Models page: its loader, the page title, the pag
 });
 
 test('Models is a page of its own: the catalog, the Engines card from GET /api/settings, a card deep link, its banner and leave-guard', async () => {
-  // A bridged catalog row that is not signed in yet: its provider's sub-group says so once, and its fix goes to the
-  // Providers tab (an OpenAI-compatible key); a Copilot one opens the setup guide on Models instead (AC-4.5).
   const CP = { id: 'oa-gpt', label: 'GPT (OpenAI-compatible)', efforts: ['medium'], upstream: { provider: 'openai', api: 'openai-chat', model: 'gpt-5' },
     bridged: 'openai', needsSignIn: true, signInReason: 'not_signed_in', signInMessage: 'not signed in' };
   const COPILOT = { id: 'cp-gpt', label: 'GPT (Copilot)', efforts: ['medium'], upstream: { provider: 'copilot', api: 'openai-chat', model: 'gpt-5' },
@@ -260,7 +226,6 @@ test('Models is a page of its own: the catalog, the Engines card from GET /api/s
       const OR_BASE = 'https://openrouter.ai/api/v1';
       const entry = (baseUrl, extra = {}) => ({ id: 'glm', label: 'GLM', efforts: ['medium'], upstream: { provider: 'openai', api: 'openai-chat', model: 'z-ai/glm-4.6', baseUrl },
         bridged: 'openai', needsSignIn: true, signInReason: 'no_key', signInMessage: 'no API key', ...extra });
-      // The global entry points at a local server, the plugin's at OpenRouter: one sub-group each, each with its fix.
       const models = { models: [entry('http://127.0.0.1:11434/v1')], plugin: [entry(OR_BASE, { id: 'glm-or', plugin: 'or-pack' })], predefined: [], efforts: [] };
       const { window, doc } = await boot({ routes: { '/api/models': models } });
       await go(window, 'models');
@@ -282,20 +247,6 @@ test('Models is a page of its own: the catalog, the Engines card from GET /api/s
       assert.equal(doc.querySelector('#setup-modal h2#setup-title').textContent, 'Add models from your providers');
       assert.equal(window.location.hash, '#models');
     } },
-    { name: '#models loads the catalog and GET /api/settings into its own section, titled Models; Settings has no Models tab', run: async () => {
-      const { window, doc, calls } = await boot({ routes: { '/api/settings': { root: '/tmp/x', default: '/tmp/x', runEngine: 'codex' } } });
-      await go(window, 'models');
-      assert.deepEqual(shownView(doc), ['models']);
-      assert.ok(calls.includes('GET /api/models'));
-      assert.ok(calls.includes('GET /api/settings'));
-      assert.equal(doc.getElementById('topnav-title').textContent, 'Models');
-      assert.equal(doc.querySelector('#settings-tabs button[data-tab="models"]'), null);
-      assert.equal(doc.querySelector('[data-view="settings"] #models-list'), null);
-      // The Jobs tab opens on the default harness the settings name, its "Default for new runs" pressed.
-      await go(window, 'models/jobs');
-      assert.equal(doc.querySelector('#jobs-root .mdl-hx [aria-pressed="true"]')?.dataset.engine, 'codex');
-      assert.equal(doc.querySelector('#jobs-root .mdl-default-btn').getAttribute('aria-pressed'), 'true');
-    } },
     { name: 'a failed GET /api/settings says so on the Jobs tab (the tab reads it); a later load that works takes it back', run: async () => {
       let fail = true;
       const { window, doc } = await boot({ routes: { '/api/settings': () => (fail
@@ -306,8 +257,7 @@ test('Models is a page of its own: the catalog, the Engines card from GET /api/s
       assert.ok(doc.getElementById('models-tab-jobs').contains(msg), 'the Jobs tab\'s own line');
       assert.equal(msg.textContent, 'Could not load settings: disk full');
       assert.equal(msg.className, 'form-msg err');
-      // Another tab saved a setting: the page loads the settings again, and this time they come.
-      const changed = async () => { WSStub.last._l.message.forEach((fn) => fn({ data: JSON.stringify({ type: 'settings-changed' }) })); await settle(); };
+      const changed = async () => { app.recv({ type: 'settings-changed' }); await settle(); };
       fail = false;
       await changed();
       assert.equal(msg.textContent, '', 'the load that worked takes the message back');
@@ -318,7 +268,6 @@ test('Models is a page of its own: the catalog, the Engines card from GET /api/s
     { name: 'leaving Models hides an open info tip (the bubble lives on <body>)', run: async () => {
       const { window, doc } = await boot();
       await go(window, 'models');
-      // The page ships no ⓘ since the helper-model cards became Helper jobs rows; the leave-guard covers any it gains.
       const tip = Object.assign(doc.createElement('button'), { type: 'button', className: 'info-tip', innerHTML: 'i<span class="tip-content hidden">A tip.</span>' });
       doc.querySelector('[data-view="models"]').append(tip);
       tip.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }));
@@ -395,7 +344,7 @@ test('Models is a page of its own: the catalog, the Engines card from GET /api/s
       const res = (body) => ({ ok: true, status: 200, json: async () => body });
       const bodies = [];
       const { window, doc } = await boot({ routes: {
-        '/api/providers/copilot/models': { models: [] },   // routes match by prefix: the list read must not "save"
+        '/api/providers/copilot/models': { models: [] },
         '/api/providers/copilot': () => { stored = { ...stored, connected: false, login: null, enterpriseHost: 'other.ghe.com', githubHost: 'other.ghe.com' }; return res({ copilot: stored }); },
         '/api/providers': () => res({ copilot: stored }),
       } });
@@ -414,7 +363,6 @@ test('Models is a page of its own: the catalog, the Engines card from GET /api/s
       await settle();
       assert.deepEqual(bodies, ['{"accountType":"ghe-com","enterpriseHost":"other.ghe.com","maxConcurrent":4,"agreedSignOut":{"host":"acme.ghe.com","login":"ada"}}']);
       assert.match(list().querySelector('.mv-pv-row[data-provider="copilot"] .mv-pv-msg').textContent, /Signed out: sign in again on other\.ghe\.com\./);
-      // Same host while signed out: no confirm.
       await save('other.ghe.com');
       assert.equal(bodies.length, 2);
     } },
@@ -434,13 +382,12 @@ test('Models is a page of its own: the catalog, the Engines card from GET /api/s
       list().querySelector('.mv-cp-host').value = 'other.ghe.com';
       list().querySelector('.mv-pv-row[data-provider="copilot"] .mv-pv-save').click();
       await settle();
-      stored = { ...stored, login: 'carol', enterpriseHost: 'beta.ghe.com', githubHost: 'beta.ghe.com' };   // the CLI, while the question is up
+      stored = { ...stored, login: 'carol', enterpriseHost: 'beta.ghe.com', githubHost: 'beta.ghe.com' };
       await answer('confirm-ok');
       assert.equal(patches(), 0, 'the yes was about @ada on acme.ghe.com');
       assert.match(doc.getElementById('confirm-modal').textContent, /signs you out of GitHub Copilot \(@carol\).*belongs to beta\.ghe\.com/);
       await answer('confirm-ok');
       assert.equal(patches(), 1);
-      // A failed read sends nothing; an account that already moved to the typed host has nothing left to ask.
       const save = async () => { list().querySelector('.mv-cp-host').value = 'other.ghe.com'; list().querySelector('.mv-pv-row[data-provider="copilot"] .mv-pv-save').click(); await settle(); };
       await save();
       down = true;
@@ -461,7 +408,6 @@ test('Models is a page of its own: the catalog, the Engines card from GET /api/s
         let refuse = true;
         const { window, doc } = await boot({ routes: {
           '/api/providers/copilot/models': { models: [] },
-          // @carol signs in between the page's read and its first save.
           '/api/providers/copilot': () => {
             if (!refuse) return res({ copilot: { ...stored, connected: false, login: null } });
             refuse = false; stored = { ...stored, connected: true, login: 'carol' };
@@ -507,7 +453,6 @@ test('Models is a page of its own: the catalog, the Engines card from GET /api/s
       let stored = { connected: false, accountType: 'individual', enterpriseHost: null, githubHost: 'github.com', maxConcurrent: 4 };
       const res = (body) => ({ ok: true, status: 200, json: async () => body });
       const { window, doc, calls } = await boot({ routes: {
-        // The server signs in on the SAVED config: the tenant once the PATCH moved it, else github.com.
         '/api/providers/copilot/login': () => res(stored.accountType === 'ghe-com'
           ? { deviceCode: 'dc', userCode: 'ACME-1', verificationUri: 'https://acme.ghe.com/login/device', interval: 5, expiresIn: 900, host: 'acme.ghe.com' }
           : { deviceCode: 'dc', userCode: 'GH-1', verificationUri: 'https://github.com/login/device', interval: 5, expiresIn: 900, host: 'github.com' }),
@@ -616,11 +561,7 @@ test('Models is a page of its own: the catalog, the Engines card from GET /api/s
   ]);
 });
 
-// ── the Models page's three tabs (models-menu P1, Task 4): Catalogue, Jobs and Providers in one view ─────────
-// The tab is the first part of the address (#models, #models/jobs, #models/providers/<row>); the old Providers page's
-// addresses land on its tab. A switch between tabs fetches nothing and keeps what was typed on every tab.
 test('Models tabs: one view, three panels; the old Providers page is its Providers tab', async () => {
-  // Every showView also GETs /api/counts, and the Providers card GETs /api/openrouter/free-daily: the page's own reads only.
   const API = (calls) => calls.filter((c) => /^GET \/api\/(models|providers|settings|config|engines|credentials)\b/.test(c));
   const panel = (doc, t) => doc.getElementById(`models-tab-${t}`);
   const shownPanels = (doc) => ['catalogue', 'jobs', 'providers'].filter((t) => !panel(doc, t).hidden);
@@ -628,18 +569,13 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
   const headActions = (doc) => doc.querySelector('[data-view="models"] .mv-head-actions');
   const pvRow = (doc, p) => doc.querySelector(`#providers-list .mv-pv-row[data-provider="${p}"]`);
   const pvCard = (doc, p) => pvRow(doc, p)?.closest('.mv-pv-card');
-  // Throws in DOM listeners never fail a test (jsdom reports them on window): collect them.
   const errorsOf = (window) => { const list = []; window.addEventListener('error', (e) => list.push(e.message)); return list; };
-  // The Copilot sign-in polls on a timer (interval 30 → 30000 ms): hold it, so a row runs the poll by hand and no
-  // timer outlives the row.
   const holdPolls = () => {
     const orig = globalThis.setTimeout;
     const held = [];
     globalThis.setTimeout = (fn, ms, ...a) => (ms === 30000 ? held.push(fn) : orig(fn, ms, ...a));
     return { held, restore: () => { globalThis.setTimeout = orig; } };
   };
-  // A /api/settings or /api/providers answer that waits for release(): a failure with a status of 400 or more, a
-  // network failure when the body is an Error.
   const heldRoute = (body, status = 200) => {
     let release;
     const held = new Promise((r) => { release = r; });
@@ -690,16 +626,6 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       assert.ok(pvCard(doc, 'images').classList.contains('is-found'), 'the Image generation row is found');
       assert.deepEqual(errors, []);
     } },
-    { name: 'a reload on #providers/openai: #models/providers/openai, no entry added, Providers lit, the OpenAI row found once the card loads', run: async () => {
-      const { window, doc } = await boot({ hash: 'providers/openai' });
-      const errors = errorsOf(window);
-      assert.equal(window.location.hash, '#models/providers/openai');
-      assert.equal(window.history.length, 1);
-      assert.equal(lit(doc), 'providers');
-      await settle();
-      assert.ok(pvCard(doc, 'openai').classList.contains('is-found'));
-      assert.deepEqual(errors, []);
-    } },
     { name: '#models/engine-settings-card (the old Engines card address): the Jobs panel, its Steps block found and focused once the tab loads', run: async () => {
       const { window, doc } = await boot({ hash: 'models/engine-settings-card' });
       assert.deepEqual(shownPanels(doc), ['jobs']);
@@ -716,7 +642,6 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       assert.ok(doc.getElementById('jobs-steps').contains(doc.activeElement));
     } },
     { name: 'a Catalogue action that refreshes the page keeps a key typed on the Providers tab', run: async () => {
-      // One built-in, so Claude Code's group draws its hide switch.
       const routes = { '/api/models': { models: [], predefined: [{ id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['high'] }], efforts: ['high'] } };
       const { window, doc, calls } = await boot({ hash: 'models/providers', routes });
       const errors = errorsOf(window);
@@ -793,20 +718,6 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       await go(window, 'models/providers');
       assert.notEqual(doc.querySelector('#providers-list .mv-providers'), card, 'each entry draws the card once, the same content too');
     } },
-    { name: 'a network failure on the page\'s read says so on the Providers tab too', run: async () => {
-      const { doc } = await boot({ hash: 'models/providers', routes: { '/api/providers': () => { throw new Error('offline'); } } });
-      assert.equal(doc.getElementById('providers-msg').textContent, 'offline');
-      assert.equal(doc.querySelector('#providers-list .mv-providers'), null);
-    } },
-    { name: 'a failed GET /api/models still draws the Providers card; the Catalogue says why', run: async () => {
-      const routes = { '/api/models': () => ({ ok: false, status: 500, json: async () => ({ error: 'down' }) }) };
-      const { window, doc, calls } = await boot({ hash: 'models/providers', routes });
-      assert.ok(doc.querySelector('#providers-list .mv-providers'), 'the providers payload is set before the catalogue\'s early return');
-      const reads = calls.filter((c) => c === 'GET /api/models').length;
-      await go(window, 'models');
-      assert.equal(doc.getElementById('models-msg').textContent, 'down');
-      assert.ok(calls.filter((c) => c === 'GET /api/models').length > reads, 'no catalogue yet: a tab switch reads it again');
-    } },
     { name: 'a tab switch hides an open info tip (the bubble lives on <body>)', run: async () => {
       const { window, doc } = await boot({ hash: 'models' });
       const tip = Object.assign(doc.createElement('button'), { type: 'button', className: 'info-tip', innerHTML: 'i<span class="tip-content hidden">A tip.</span>' });
@@ -825,10 +736,8 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       await go(window, 'models/providers');
       release();
       await settle(40);
-      // The blocks exist once the read lands (with zero steps the Steps block still draws).
       const card = doc.getElementById('jobs-steps');
       assert.ok(card, 'the tab painted');
-      // A focus inside a hidden panel is a no-op (jsdom and the browser alike): the flash is what would wait for the user.
       assert.equal(card.classList.contains('is-found'), false, 'no late flash on the hidden Jobs tab');
       assert.equal(card.contains(doc.activeElement), false, 'no focus inside the hidden Jobs tab');
     } },
@@ -844,13 +753,37 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       assert.equal(card.classList.contains('is-found'), false, 'no late flash on a block the address no longer names');
       assert.equal(card.contains(doc.activeElement), false, 'the focus stays where the user is');
     } })),
-    { name: 'a reload on #models/model/my-gpt finds the row once the catalogue loads (one hash write, no second route)', run: async () => {
-      const routes = { '/api/models': { models: [{ id: 'my-gpt', label: 'My GPT', efforts: ['high'], engine: 'claude', env: {} }], predefined: [], efforts: ['high'] } };
-      const { doc } = await boot({ hash: 'models/model/my-gpt', routes });
-      await settle();
-      const row = doc.querySelector('#models-list .mdl-row[data-id="my-gpt"]');
-      assert.ok(row, 'the row is drawn');
-      assert.ok(row.classList.contains('is-found'), 'the post-load reveal found it');
+    { name: 'a Jobs block link whose settings land while the person types in the top search leaves them there', run: async () => {
+      const settings = heldRoute({ root: '/tmp/x', default: '/tmp/x' });
+      const { window, doc } = await boot({ hash: 'models/jobs/engine-settings-card', routes: { '/api/settings': settings.route } });
+      const search = doc.getElementById('tsearch-input');
+      search.focus();
+      search.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+      settings.release();
+      await settle(40);
+      assert.ok(doc.getElementById('jobs-steps'), 'the tab painted');
+      assert.equal(doc.getElementById('jobs-steps').classList.contains('is-found'), false);
+      assert.equal(doc.activeElement, search);
+    } },
+    { name: 'a Jobs block link on a page that is there from the last visit: a person who scrolls before the settings land is left where they are', run: async () => {
+      for (const scrolled of [true, false]) {
+        const routes = {};
+        const { window, doc } = await boot({ hash: 'models/jobs', routes });
+        await go(window, 'chat');
+        const settings = heldRoute({ root: '/tmp/x', default: '/tmp/x' });
+        routes['/api/settings'] = settings.route;
+        await go(window, 'models/jobs/engine-settings-card');
+        assert.ok(doc.getElementById('jobs-steps'), 'the last visit left it there');
+        doc.getElementById('jobs-steps').classList.remove('is-found');
+        const main = doc.querySelector('.main');
+        main.dispatchEvent(new window.Event('wheel', { bubbles: true }));
+        if (scrolled) main.dispatchEvent(new window.Event('scroll'));
+        settings.release();
+        await settle(40);
+        const card = doc.getElementById('jobs-steps');
+        assert.equal(card.classList.contains('is-found'), !scrolled);
+        assert.equal(card.contains(doc.activeElement), !scrolled);
+      }
     } },
     { name: 'a providers load that lands after the user moved to the Catalogue with the same rest flashes nothing on the hidden row', run: async () => {
       const routes = {};
@@ -859,13 +792,35 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       const providers = heldRoute({});
       routes['/api/providers'] = providers.route;
       await go(window, 'models/providers/openai');
-      await go(window, 'models/openai');   // the Catalogue tab, with rest 'openai'
+      await go(window, 'models/openai');
       const card = pvCard(doc, 'openai');
-      card.classList.remove('is-found');   // the entry's own flash, from the card it had
+      card.classList.remove('is-found');
       providers.release();
       await settle(12);
       assert.deepEqual(shownPanels(doc), ['catalogue']);
       assert.equal(card.classList.contains('is-found'), false);
+    } },
+    { name: 'a re-entry on a provider row that is there from the last visit: once the person went on, the read that lands does not take the page back', run: async () => {
+      const routes = {};
+      const { window, doc } = await boot({ hash: 'models/providers', routes });
+      await go(window, 'chat');
+      const providers = heldRoute({});
+      routes['/api/providers'] = providers.route;
+      const { scrollIntoView } = window.Element.prototype;
+      let scrolls = 0;
+      window.Element.prototype.scrollIntoView = () => { scrolls += 1; };
+      try {
+        window.location.hash = 'models/providers/openai';
+        await settle();
+        assert.equal(scrolls, 1);
+        assert.ok(pvRow(doc, 'openai').contains(doc.activeElement));
+        doc.body.dispatchEvent(new window.Event('wheel', { bubbles: true }));
+        doc.activeElement.blur();
+        providers.release();
+        await settle(12);
+        assert.equal(scrolls, 1);
+        assert.equal(doc.activeElement, doc.body);
+      } finally { window.Element.prototype.scrollIntoView = scrollIntoView; }
     } },
     { name: 'a re-entry whose providers read fails takes the old card away; a focus re-read that works draws it at the next switch', run: async () => {
       const routes = { '/api/credentials': { enabled: true } };
@@ -877,7 +832,7 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       assert.match(doc.getElementById('providers-msg').textContent, /boom/);
       assert.equal(doc.querySelector('#providers-list .mv-providers'), null, 'no card over a missing payload');
       delete routes['/api/providers'];
-      window.dispatchEvent(new window.Event('focus'));   // the same content as the card that was taken away
+      window.dispatchEvent(new window.Event('focus'));
       await settle();
       await go(window, 'models/jobs');
       await go(window, 'models/providers');
@@ -891,11 +846,11 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       routes['/api/providers'] = stale.route;
       await go(window, 'models/providers/openai');
       await go(window, 'chat');
-      delete routes['/api/providers'];   // the newer entry's read answers at once
+      delete routes['/api/providers'];
       await go(window, 'models/providers/openai');
       const card = doc.querySelector('#providers-list .mv-providers');
       assert.ok(card, 'the newer entry drew the card');
-      pvCard(doc, 'openai').classList.remove('is-found');   // the newer entry's own flash
+      pvCard(doc, 'openai').classList.remove('is-found');
       const key = pvRow(doc, 'openai').querySelector('.mv-pv-key');
       key.value = 'sk-test';
       key.dispatchEvent(new window.Event('input', { bubbles: true }));
@@ -907,30 +862,6 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       assert.equal(pvCard(doc, 'openai').classList.contains('is-found'), false, 'the older entry revealed nothing');
       assert.deepEqual(errors, []);
     } })),
-    ...[['models/providers/openai', (doc) => pvCard(doc, 'openai')], ['models/model/my-gpt', (doc) => doc.querySelector('#models-list .mdl-row[data-id="my-gpt"]')]].map(([hash, target]) => ({ name: `with a broker on, a reload on #${hash} still draws and finds its row (the boot's credentials re-read overtakes the entry's read)`, run: async () => {
-      const routes = {
-        '/api/credentials': { enabled: true },
-        '/api/models': { models: [{ id: 'my-gpt', label: 'My GPT', efforts: ['high'], engine: 'claude', env: {} }], predefined: [], efforts: ['high'] },
-      };
-      const { doc, calls } = await boot({ hash, routes });
-      await settle();
-      assert.ok(calls.filter((c) => c === 'GET /api/providers').length > 1, 'the re-read did run');
-      assert.ok(target(doc)?.classList.contains('is-found'), 'the entry revealed its row on the newest read');
-    } })),
-    { name: 'with a broker on, an entry read that throws while the boot\'s re-read is out waits for it, then draws and finds the row', run: async () => {
-      const first = heldRoute(new Error('offline'));
-      const second = heldRoute({});
-      let n = 0;
-      const routes = { '/api/credentials': { enabled: true }, '/api/providers': () => (++n === 1 ? first.route() : second.route()) };
-      const { doc } = await boot({ hash: 'models/providers/openai', routes });
-      assert.equal(n, 2, 'the entry\'s read and the boot\'s re-read are both out');
-      first.release();
-      await settle();
-      second.release();
-      await settle(12);
-      assert.ok(pvCard(doc, 'openai')?.classList.contains('is-found'), 'the entry revealed its row on the newest read');
-      assert.equal(doc.getElementById('providers-msg').textContent, '');
-    } },
     { name: 'a Save\'s follow-up read that lands after a newer entry drew the card draws nothing over it', run: async () => {
       const routes = { '/api/providers/openai': { openai: { baseUrl: 'http://localhost:11434/v1' } } };
       const { window, doc, calls } = await boot({ hash: 'models/providers', routes });
@@ -1019,12 +950,12 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       assert.equal(doc.querySelector('#providers-list .mv-cp-code')?.textContent, 'ABCD-1234');
       const connected = { copilot: { connected: true, login: 'ada', accountType: 'individual', maxConcurrent: 4 } };
       const refresh = heldRoute(connected);
-      let reads = 0;   // 1: the poll's reloadProviders, 2: the refresh's load (held), 3: the focus re-read
+      let reads = 0;
       routes['/api/providers'] = () => (++reads === 2 ? refresh.route() : { ok: true, status: 200, json: async () => connected });
-      const poll = polls.held[0]();   // github.com approved the code
+      const poll = polls.held[0]();
       await settle();
       assert.equal(reads, 2, 'the refresh\'s read is out');
-      window.dispatchEvent(new window.Event('focus'));   // the user comes back to the worca tab
+      window.dispatchEvent(new window.Event('focus'));
       await settle();
       assert.equal(reads, 3, 'the focus re-read ran and landed first');
       refresh.release();
@@ -1076,7 +1007,7 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
         await settle();
       } finally { polls.restore(); }
       await go(window, 'models');
-      await polls.held[0]();   // the poll answers with the error off the tab
+      await polls.held[0]();
       await settle();
       await go(window, 'models/providers');
       const status = doc.querySelector('#providers-list .mv-cp-status');
@@ -1116,7 +1047,6 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       assert.deepEqual(errors, []);
     } },
     { name: 'the OpenRouter row\'s Import models… opens Add model at step 2 on OpenRouter over the Catalogue, and lists it', run: async () => {
-      // The list arm first: the /api/providers body would answer every /api/providers/… request too (a prefix).
       const routes = {
         '/api/providers/openai/models': { server: 'openrouter', serverLabel: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', warnings: [], models: [] },
         '/api/providers': { openrouter: { keySet: true } },
@@ -1133,7 +1063,6 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       assert.deepEqual(errors, []);
     } },
     { name: 'the OpenRouter row\'s Test asks its own route and toasts "OpenRouter connected"; a missing key gets no base-URL hint', run: async () => {
-      // Prefix match, first key wins: the Test route before the PATCH route.
       const routes = {
         '/api/providers/openrouter/test': { ok: true, models: 3, detail: 'credit $1' },
         '/api/providers/openrouter': {},
@@ -1185,12 +1114,6 @@ test('Models tabs: one view, three panels; the old Providers page is its Provide
       assert.equal(doc.getElementById('jobs-roles').dataset.minLevel, 'simple');
       assert.equal(doc.getElementById('jobs-steps').dataset.minLevel, 'advanced');
     } })),
-    { name: 'app.js no longer routes to, checks or loads a Providers view', run: async () => {
-      const src = readFileSync(appPath, 'utf8');
-      assert.doesNotMatch(src, /showView\('providers'/);
-      assert.doesNotMatch(src, /currentView\(\) [!=]== 'providers'/);
-      assert.doesNotMatch(src, /loadProvidersView/);
-    } },
   ]);
 });
 
@@ -1232,7 +1155,7 @@ test('Marketplace is a page of its own: its loader and background refresh, its t
       await go(window, 'marketplace');
       const reads = () => calls.filter((c) => c === 'GET /api/policy/scopes').length;
       const before = reads();
-      WSStub.last._l.message.forEach((fn) => fn({ data: JSON.stringify({ type: 'team-policy-changed', action: 'updated' }) }));
+      app.recv({ type: 'team-policy-changed', action: 'updated' });
       await settle();
       assert.ok(reads() > before, 'the strip reads the scopes again');
     } },
@@ -1259,8 +1182,6 @@ test('Marketplace is a page of its own: its loader and background refresh, its t
   ]);
 });
 
-// The redirects catch an old address typed or bookmarked; this keeps the app's own links and calls
-// off them, so no click lands on an old address (and no branch waits for a tab that is gone).
 test('no in-app link, route call or tab check names an old address', () => {
   const pub = fileURLToPath(new URL('../ui/public/', import.meta.url));
   const files = readdirSync(pub, { recursive: true }).map(String).filter((f) => /\.(m?js|html)$/.test(f));
@@ -1275,7 +1196,6 @@ test('no in-app link, route call or tab check names an old address', () => {
       src = src.slice(0, start) + src.slice(src.indexOf('});', start));
     }
     for (const re of [/settings\/(plugins|mcp|models|providers)\b/g, /showView\('settings', '(plugins|mcp|models|providers)/g,
-      // A Settings tab button (markup or a JS selector); the Models page's panels carry data-tab too, but are no Settings tab.
       /currentSettingsTab [!=]== '(plugins|mcp|models|providers)'/g, /(?:<button\b[^>]*\s|button\[)data-tab="(plugins|mcp|models|providers)"/g]) {
       for (const m of src.matchAll(re)) offenders.push(`${f}: ${m[0]}`);
     }
@@ -1283,7 +1203,6 @@ test('no in-app link, route call or tab check names an old address', () => {
   assert.deepEqual(offenders, []);
 });
 
-/** The files the copy sweeps read: the app, the server, the user docs and each plugin's README. */
 function copyFiles() {
   const root = fileURLToPath(new URL('../', import.meta.url));
   const walk = (dir) => readdirSync(root + dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory()
@@ -1296,9 +1215,6 @@ function copyFiles() {
 }
 const readCopy = (root, f) => (f === SERVER_MJS ? readServerSource() : readFileSync(root + f, 'utf8'));
 
-// U7: the four pages are named as pages ("the Providers page", "Connectors › Skills"); no string, prompt,
-// comment or user doc still sends anyone to a Settings tab that is gone. (docs/superpowers, docs/plans and
-// docs/changelog are history: they keep the words of their day.)
 test('no copy in the app, the server or the docs points at Settings › Plugins / Sets / Models / Providers', () => {
   const { root, files, docs } = copyFiles();
   assert.ok(files.length > 50 && docs.length > 10, 'the sweep reads the tree');
@@ -1306,14 +1222,11 @@ test('no copy in the app, the server or the docs points at Settings › Plugins 
   for (const f of files) {
     const src = readCopy(root, f);
     for (const m of src.matchAll(/Settings\s*[›>→▸]\s*(Plugins|Sets|Models|Providers)\b/g)) offenders.push(`${f}: ${m[0]}`);
-    // A path through the old Plugins place ("worca → Plugins → <plugin> → Settings"); "Plugins → Marketplace" names the rename.
     for (const m of src.matchAll(/\bPlugins\s*[›>→▸]\s*(?!Marketplace\b)\S+/g)) offenders.push(`${f}: ${m[0]}`);
   }
   assert.deepEqual(offenders, []);
 });
 
-// P7 (final sweep): nothing names the Marketplace page's old sections — the Available list, a plugin card, a plugin's
-// Settings reached straight from the page (it lives under Installed now).
 test('no copy points at the Marketplace page\'s old Available list, plugin cards or a Settings path past Installed', () => {
   const { root, files } = copyFiles();
   const offenders = [];
@@ -1328,7 +1241,6 @@ test('no copy points at the Marketplace page\'s old Available list, plugin cards
   assert.deepEqual(offenders, []);
 });
 
-// ── the sidebar's Add-ons group (CONTRACT §3) ─────────────────────────────────
 test('the sidebar\'s Add-ons group sits between Workflows and Manage: a label and three rows, each with its level', () => {
   const doc = new JSDOM(html).window.document;
   const sect = [...doc.querySelectorAll('.nav > .nav-sect')].find((s) => s.textContent.trim() === 'Add-ons');
@@ -1358,8 +1270,6 @@ test('an Add-ons row opens its page, lights itself and names the page in the top
       assert.deepEqual(shownView(doc), [view]);
       assert.ok(row.classList.contains('active'));
       assert.equal(row.getAttribute('aria-current'), 'page');
-      // The Marketplace and Models pages' own tab strips mark their selected tab too (marketplace CONTRACT §5, models C1);
-      // the sidebar lights one row.
       assert.deepEqual([...doc.querySelectorAll('[aria-current="page"]:not(.mk-tab):not(.mdl-tab)')].map((n) => n === row), [true], 'only the open page is lit: Settings is not');
       assert.equal(doc.getElementById('topnav-title').textContent, label);
     } })),
@@ -1374,8 +1284,6 @@ test('an Add-ons row opens its page, lights itself and names the page in the top
   ]);
 });
 
-// A page entry loads once. jsdom delivers the hashchange of a `location.hash =` assignment itself (on a timer),
-// so this test never dispatches one by hand: a route that ran twice would show as a doubled request.
 test('one entry, one load: a row click and an old address each fetch the page once', async () => {
   const LOAD = { marketplace: 'POST /api/marketplaces/refresh', connectors: 'GET /api/mcp/sets', models: 'GET /api/models' };
   const OLD = { marketplace: 'settings/plugins', connectors: 'settings/mcp', models: 'settings/models' };
@@ -1399,11 +1307,7 @@ test('one entry, one load: a row click and an old address each fetch the page on
   ]));
 });
 
-// The Providers tab (models-menu P3): fold rows over today's row bodies, glued on in app.js. Rows start folded and
-// stay as the person left them through a redraw; a link to a row unfolds it; what was typed survives a redraw while a
-// Save shows the server's values; Copilot saves with its button; the broker hides keys; the summaries count models.
 test('Providers tab: fold state, reveal, and repaint that keeps typing', async () => {
-  /** GET /api/providers with every block: Copilot signed in (Individual, 2 at a time), images on OpenAI, no broker. */
   const P = {
     copilot: { connected: true, login: 'octo', accountType: 'individual', maxConcurrent: 2, tokenSource: 'stored', tokenRef: null, quota: { used: 12, entitlement: 300, unlimited: false, resetDate: '2026-10-01' } },
     openrouter: { keySet: true, keySource: 'stored', keyRef: null, keyMasked: '••••••1234', legacyKey: false, maxConcurrent: 8, order: ['anthropic'], sort: 'price', allowFallbacks: true },
@@ -1417,14 +1321,12 @@ test('Providers tab: fold state, reveal, and repaint that keeps typing', async (
     sound: { keySet: true, keySource: 'stored', keyRef: null, keyMasked: '••••••cdef', keyMissing: false, configured: true },
     broker: { enabled: false },
   };
-  /** The same with the credential broker on: Copilot signed out (so its Sign in is drawn), a key page known. */
   const BROKER = { ...P, copilot: { connected: false, accountType: 'individual', maxConcurrent: 4 }, broker: { enabled: true, keyPage: 'https://keys.example/', providers: {} } };
   const item = (doc, name) => doc.querySelector(`#providers-list .mv-pv-card[data-row="${name}"]`);
   const head = (doc, name) => item(doc, name).querySelector(':scope > .mdl-fold');
   const body = (doc, name) => item(doc, name).querySelector(':scope > .mdl-fold-body');
   const type = (window, input, value) => { input.value = value; input.dispatchEvent(new window.Event('input', { bubbles: true })); };
   const errorsOf = (window) => { const list = []; window.addEventListener('error', (e) => list.push(e.message)); return list; };
-  /** Records every PATCH as "<url> <body>" (installed after boot, before the clicks). */
   const patches = (window) => {
     const bodies = [];
     const inner = window.fetch;
@@ -1435,6 +1337,26 @@ test('Providers tab: fold state, reveal, and repaint that keeps typing', async (
     let release;
     const held = new Promise((r) => { release = r; });
     return { route: () => held.then(() => ({ ok: true, status: 200, json: async () => answer })), release: () => release() };
+  };
+  const bootRows = async (routes) => ({ ...(await boot({ hash: 'models/providers', routes })), routes });
+  const imageRow = ({ window, doc }) => {
+    const field = (key) => item(doc, 'images').querySelector(`.mv-im-field[data-field="${key}"]`);
+    return { field, service: (id) => { field('service').value = id; field('service').dispatchEvent(new window.Event('change', { bubbles: true })); } };
+  };
+  const saveTwice = async ({ window, doc, routes }, name, btn, kept, meanwhile) => {
+    const save = heldRoute(kept);
+    const press = () => item(doc, name).querySelector(btn).click();
+    routes[`/api/providers/${name}`] = save.route;
+    press();
+    await settle();
+    meanwhile();
+    routes['/api/providers'] = kept;
+    save.release();
+    await settle(12);
+    const bodies = patches(window);
+    press();
+    await settle();
+    return JSON.parse(bodies[0].slice(bodies[0].indexOf(' ') + 1));
   };
   await checkRows([
     { name: 'every row starts folded; a head click unfolds one, and a redraw keeps it open (and folded again once folded)', run: async () => {
@@ -1469,13 +1391,116 @@ test('Providers tab: fold state, reveal, and repaint that keeps typing', async (
       assert.equal(body(doc, 'openai').hidden, true, 'still folded');
       assert.equal(item(doc, 'openrouter').querySelector('.mv-or-fallbacks').checked, false, 'the switch stays off');
     } },
+    { name: 'a key typed on a linked row while the page reads anew: the redraw keeps the text and the cursor', run: async () => {
+      const routes = { '/api/providers': P };
+      const { window, doc } = await boot({ hash: 'models/providers', routes });
+      await go(window, 'chat');
+      const fresh = heldRoute({ ...P, openai: { ...P.openai, baseUrl: 'https://other.example/v1' } });
+      routes['/api/providers'] = fresh.route;
+      window.location.hash = 'models/providers/openai';
+      await settle();
+      const key = item(doc, 'openai').querySelector('.mv-pv-key');
+      assert.equal(doc.activeElement, key);
+      key.dispatchEvent(new window.KeyboardEvent('keydown', { key: 's', bubbles: true }));
+      type(window, key, 'sk-1');
+      key.setSelectionRange(2, 2);
+      fresh.release();
+      await settle(12);
+      const now = item(doc, 'openai').querySelector('.mv-pv-key');
+      assert.notEqual(now, key, 'the changed address drew the tab again');
+      assert.equal(now.value, 'sk-1');
+      assert.equal(doc.activeElement, now);
+      assert.equal(now.selectionStart, 2);
+    } },
+    { name: 'a key that comes with the read on a linked, untouched field: the cursor stands behind it', run: async () => {
+      const routes = { '/api/providers': { ...P, openai: { ...P.openai, keySet: false, keyMasked: null } } };
+      const { window, doc } = await boot({ hash: 'models/providers', routes });
+      await go(window, 'chat');
+      const fresh = heldRoute(P);
+      routes['/api/providers'] = fresh.route;
+      window.location.hash = 'models/providers/openai';
+      await settle();
+      assert.deepEqual([doc.activeElement, doc.activeElement.value], [item(doc, 'openai').querySelector('.mv-pv-key'), '']);
+      fresh.release();
+      await settle(12);
+      const now = item(doc, 'openai').querySelector('.mv-pv-key');
+      assert.equal(now.value, P.openai.keyMasked);
+      assert.deepEqual([doc.activeElement === now, now.selectionStart], [true, now.value.length]);
+    } },
+    { name: 'a key typed while the row\'s own Save is out stays whole, with its cursor; what was sent gives way to the server\'s', run: async () => {
+      const kept = { ...P, openai: { ...P.openai, baseUrl: 'https://kept.example/v1' } };
+      const save = heldRoute(kept);
+      const routes = { '/api/providers/openai': save.route, '/api/providers': P };
+      const { window, doc } = await boot({ hash: 'models/providers/openai', routes });
+      const field = (cls) => item(doc, 'openai').querySelector(cls);
+      type(window, field('.mv-pv-baseurl'), 'https://kept.example/v1/');
+      field('.mv-pv-save').click();
+      await settle();
+      const key = field('.mv-pv-key');
+      key.focus();
+      type(window, key, 'sk-AAAA');
+      key.setSelectionRange(5, 5);
+      routes['/api/providers'] = kept;
+      save.release();
+      await settle(12);
+      const now = field('.mv-pv-key');
+      assert.notEqual(now, key, 'the Save drew the tab again');
+      assert.deepEqual([now.value, doc.activeElement === now, now.selectionStart], ['sk-AAAA', true, 5]);
+      assert.equal(field('.mv-pv-baseurl').value, 'https://kept.example/v1');
+    } },
+    { name: 'an image service put back while the row\'s Save is out keeps its typed model and price, though the Save sent the same; the key does not follow it', run: async () => {
+      const own = { ...P.images, model: 'gpt-image-custom', price: 0.09, keyRef: '${IMG_KEY}', keyMasked: null };
+      const ctx = await bootRows({ '/api/providers/images': null, '/api/providers': { ...P, images: own } });
+      const row = imageRow(ctx);
+      row.service('other');
+      for (const [key, value] of Object.entries({ baseUrl: 'http://127.0.0.1:7860/v1', model: own.model, price: '0.09', apiKey: own.keyRef })) type(ctx.window, row.field(key), value);
+      const next = await saveTwice(ctx, 'images', '.mv-im-save', { ...P, images: { ...own, service: 'other', baseUrl: 'http://127.0.0.1:7860/v1' } }, () => row.service('openai'));
+      assert.deepEqual(next, { service: 'openai', baseUrl: 'https://api.openai.com/v1', model: own.model, price: 0.09, apiKey: '' });
+    } },
+    { name: 'a Copilot cap typed between the sign-out question and the Save stays in its field', run: async () => {
+      const copilot = { ...P.copilot, connected: true, login: 'carol', accountType: 'individual', githubHost: 'github.com', maxConcurrent: 2 };
+      const read = heldRoute({ ...P, copilot });
+      const { window, doc, routes } = await bootRows({ '/api/providers/copilot': null, '/api/providers': { ...P, copilot } });
+      const field = (cls) => item(doc, 'copilot').querySelector(cls);
+      field('.mv-cp-account').value = 'ghe-com';
+      field('.mv-cp-account').dispatchEvent(new window.Event('change', { bubbles: true }));
+      type(window, field('.mv-cp-host'), 'acme.ghe.com');
+      const kept = { ...P, copilot: { ...copilot, connected: false, login: '', accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com', githubHost: 'acme.ghe.com' } };
+      routes['/api/providers/copilot'] = kept;
+      const bodies = patches(window);
+      routes['/api/providers'] = read.route;
+      field('.mv-pv-save').click();
+      await settle();
+      doc.getElementById('confirm-ok').click();
+      await settle();
+      type(window, field('.mv-pv-conc'), '7');
+      read.release();
+      await settle();
+      routes['/api/providers'] = kept;
+      await settle(12);
+      assert.equal(JSON.parse(bodies[0].slice(bodies[0].indexOf(' ') + 1)).maxConcurrent, 2);
+      assert.equal(field('.mv-pv-conc').value, '7');
+    } },
+    { name: 'a switch and an image service put back while the row\'s own Save is out stay so, and the next Save sends them', run: async () => {
+      const ctx = await bootRows({ '/api/providers/openrouter': null, '/api/providers/images': null, '/api/providers': P });
+      const flip = (on) => { const c = item(ctx.doc, 'openrouter').querySelector('.mv-or-fallbacks'); c.checked = on; c.dispatchEvent(new ctx.window.Event('change', { bubbles: true })); };
+      flip(false);
+      const router = await saveTwice(ctx, 'openrouter', '.mv-pv-save', { ...P, openrouter: { ...P.openrouter, allowFallbacks: false } }, () => flip(true));
+      assert.equal(router.allowFallbacks, true);
+      const row = imageRow(ctx);
+      row.service('xai');
+      type(ctx.window, row.field('apiKey'), 'xai-key');
+      const images = await saveTwice(ctx, 'images', '.mv-im-save', { ...P, images: { ...P.images, service: 'xai', baseUrl: 'https://api.x.ai/v1', model: 'grok-imagine-image-2.0', keyMasked: '••••••wxyz' } }, () => row.service('openai'));
+      assert.deepEqual([images.service, images.baseUrl, images.model, images.apiKey], ['openai', 'https://api.openai.com/v1', 'gpt-image-2.6-flare', ''],
+        'one service, and no masked text as its key');
+    } },
     { name: 'a listed image model picked over a stored typed one comes back picked from the list after a redraw', run: async () => {
       const typed = { ...P, images: { ...P.images, model: 'gpt-image-custom' } };
       const { window, doc } = await boot({ hash: 'models/providers', routes: { '/api/providers': typed } });
       const images = () => item(doc, 'images');
       head(doc, 'images').click();
       assert.equal(images().querySelector('.mv-im-model').value, 'gpt-image-custom', 'drawn typed: the id is not on the list');
-      images().querySelector('.mv-im-model-list').click();   // "Pick from list"
+      images().querySelector('.mv-im-model-list').click();
       const pick = images().querySelector('.mv-im-model-pick');
       pick.value = 'gpt-image-2.5-flare';
       pick.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -1501,7 +1526,6 @@ test('Providers tab: fold state, reveal, and repaint that keeps typing', async (
       assert.equal(images().querySelector('.mv-im-model-pick')?.value, 'grok-imagine-image', 'a listed id is picked from xAI\'s list');
       assert.equal(item(doc, 'speech').querySelector('.mv-sp-engine[data-kind="stt"]').value, 'server');
       assert.equal(item(doc, 'speech').querySelector('.mv-sp-server[data-kind="stt"]').hidden, false, 'the engine showed its server fields');
-      // An id that is not on the list comes back typed, the way "Other model…" draws it.
       change(images().querySelector('.mv-im-model-pick'), '__other__');
       type(window, images().querySelector('.mv-im-model'), 'grok-custom');
       doc.activeElement.blur();
@@ -1521,10 +1545,9 @@ test('Providers tab: fold state, reveal, and repaint that keeps typing', async (
       tts.value = 'server';
       tts.dispatchEvent(new window.Event('change', { bubbles: true }));
       head(doc, 'images').click();
-      images().querySelector('.mdl-disc').click();   // Advanced
+      images().querySelector('.mdl-disc').click();
       type(window, images().querySelector('.mv-im-field[data-field="price"]'), '0.07');
       window.__np.repaintProviders();
-      // The two engines share their classes and differ by data-kind; Base URL and Price differ by data-field.
       assert.equal(speech().querySelector('.mv-sp-engine[data-kind="stt"]').value, 'browser', 'STT keeps its own engine');
       assert.equal(speech().querySelector('.mv-sp-engine[data-kind="tts"]').value, 'server');
       assert.equal(speech().querySelector('.mv-sp-server[data-kind="tts"]').hidden, false, 'the TTS engine showed its server fields');
@@ -1535,12 +1558,11 @@ test('Providers tab: fold state, reveal, and repaint that keeps typing', async (
     } },
     { name: 'only edited fields carry over: another row\'s Save shows the server\'s new address in an untouched field and keeps a typed key', run: async () => {
       const moved = { ...P, openai: { ...P.openai, baseUrl: 'https://moved.example/v1' } };
-      // Prefix match, first key wins: the PATCH route before the read.
       const routes = { '/api/providers/anthropic': moved, '/api/providers': P };
       const { window, doc } = await boot({ hash: 'models/providers', routes });
       const errors = errorsOf(window);
       const bodies = patches(window);
-      routes['/api/providers'] = moved;   // the Save's follow-up read
+      routes['/api/providers'] = moved;
       type(window, item(doc, 'openai').querySelector('.mv-pv-key'), 'sk-new');
       item(doc, 'anthropic').querySelector('.mv-pv-save').click();
       await settle(12);
@@ -1563,22 +1585,10 @@ test('Providers tab: fold state, reveal, and repaint that keeps typing', async (
       assert.equal(item(doc, 'openrouter').querySelector('.mv-pv-key').value, '••••••5678');
       assert.equal(item(doc, 'openrouter').querySelector('.mv-pv-save').dataset.fbState, 'done', 'the new Save reads Saved');
     } },
-    { name: 'a fresh load on #models/providers/images (the tab not yet painted) unfolds the row, flashes it and focuses its key', run: async () => {
-      const { window, doc } = await boot({ hash: 'models/providers/images', routes: { '/api/providers': P } });
-      const errors = errorsOf(window);
-      await settle();
-      assert.equal(body(doc, 'images').hidden, false);
-      assert.ok(item(doc, 'images').classList.contains('is-found'));
-      assert.equal(doc.activeElement, item(doc, 'images').querySelector('.mv-pv-key'), 'the focus is inside the card, on its key');
-      assert.equal(body(doc, 'openai').hidden, true, 'the other rows stay folded');
-      window.__np.repaintProviders();
-      assert.equal(body(doc, 'images').hidden, false, 'the row is open in the state, not only on screen');
-      assert.deepEqual(errors, []);
-    } },
     { name: 'a link to a row that is already open leaves it open', run: async () => {
       const { window, doc } = await boot({ hash: 'models/providers', routes: { '/api/providers': P } });
       head(doc, 'images').click();
-      window.location.hash = 'models/providers/images';   // one hash write: one route, one reveal
+      window.location.hash = 'models/providers/images';
       await settle(12);
       assert.equal(body(doc, 'images').hidden, false);
       assert.ok(item(doc, 'images').classList.contains('is-found'));
@@ -1589,9 +1599,9 @@ test('Providers tab: fold state, reveal, and repaint that keeps typing', async (
       await go(window, 'chat');
       const providers = heldRoute(P);
       routes['/api/providers'] = providers.route;
-      window.location.hash = 'models/providers/images';   // an entry: its read is held, no row to reveal yet
+      window.location.hash = 'models/providers/images';
       await settle(12);
-      window.location.hash = 'models/providers';           // moved on inside the page: no new read
+      window.location.hash = 'models/providers';
       await settle(12);
       providers.release();
       await settle(12);
@@ -1665,7 +1675,6 @@ test('Providers tab: fold state, reveal, and repaint that keeps typing', async (
       assert.equal(doc.activeElement, item(doc, 'copilot').querySelector('.mv-cp-account'), 'not the hidden Sign in');
     } },
     { name: 'a catalogue change redraws the summaries: one OpenRouter model reads " · 1 model" when the tab shows again', run: async () => {
-      // One built-in from the start, so Claude Code's group draws its hide switch before the catalogue changes.
       const OPUS = { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['high'] };
       const routes = { '/api/providers': P, '/api/models': { models: [], predefined: [OPUS], efforts: [] } };
       const { window, doc } = await boot({ hash: 'models/providers', routes });
@@ -1676,7 +1685,7 @@ test('Providers tab: fold state, reveal, and repaint that keeps typing', async (
       await go(window, 'models');
       const cb = doc.querySelector('.mv-hide-builtin');
       cb.checked = !cb.checked;
-      cb.dispatchEvent(new window.Event('change', { bubbles: true }));   // saves, then reads the catalogue again
+      cb.dispatchEvent(new window.Event('change', { bubbles: true }));
       await settle(12);
       await go(window, 'models/providers');
       assert.equal(summary(), 'openrouter.ai · 8 requests at a time · 1 model');

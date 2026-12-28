@@ -1,8 +1,3 @@
-// test/ui-chat-live-strip.test.mjs — the live strip (chat flow plan C19, D22): where the widget column has no room, one row
-// per followed run that has not ended sits where the chip is (three at most, then "+N more"); a row says the run's title,
-// its word and step, who works on what, its cells or its round, and its time; a press opens the sheet at that run's group.
-// With no run at work the chip shows as before; with loose widgets beside working runs, the chip follows the strip.
-// jsdom: the painter alone, then the widget column (chat/widgets-column.mjs) with a fake fetch, run store and panel ctx.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -17,7 +12,6 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
 const doc0 = (widgets) => ({ rev: 1, widgets, folded: [], hidden: [], holds: {}, groupFold: {}, writers: {} });
 
-/** A RunCard (src/shared/run-card.mjs) as the strip reads it. */
 const card = (over = {}) => ({
   state: 'working', word: 'Building', sub: 'plan 2 of 4', clock: { ms: 200_000, since: null },
   line: { steps: [{ id: 'a', state: 'done', tasks: null },
@@ -45,7 +39,6 @@ test('a row\'s text is `Building plan 2 of 4 · Review: Reading the diff`', () =
   assert.equal(row.querySelector('.chat-run-ava').getAttribute('aria-hidden'), 'true');
   assert.deepEqual([...row.querySelectorAll('.chat-cell')].map((c) => c.dataset.state), ['done', 'work', 'todo', 'todo'], 'the step\'s tasks');
   assert.equal(row.querySelector('.chat-cells').getAttribute('aria-label'), '1 of 4 tasks done');
-  // No agent, no step: the word alone; a round of 2 or more is a round chip in the cells' place.
   paintLiveStrip(doc, el, [{ key: 'k1', title: 'Team invites',
     card: card({ sub: '', agents: [], line: { steps: [{ id: 'a', state: 'running', round: 2 }], cur: 0, chip: { n: 2, last: false } } }) }], { now: NOW });
   assert.equal(el.querySelector('.chat-live-row'), row, 'a repaint keeps the row');
@@ -53,7 +46,6 @@ test('a row\'s text is `Building plan 2 of 4 · Review: Reading the diff`', () =
   assert.equal(row.getAttribute('aria-label'), 'Team invites, Building, open its card');
   assert.equal(row.querySelector('.chat-cells'), null);
   assert.equal(row.querySelector('.chat-live-round').textContent, 'round 2');
-  // A row's cells are its working step's tasks, a sequence's run like any other; a step with none has no cells.
   paintLiveStrip(doc, el, [{ key: 's1', title: 'Roles and invites', card: card({ line: { cur: 1, chip: null,
     steps: [{ id: 'm1', state: 'done' }, { id: 'm2', state: 'running' }, { id: 'm3', state: 'asking' }, { id: 'm4', state: 'todo' }] } }) },
   { key: 'k2', title: 'Fix the login', card: card({ line: { cur: 0, chip: null,
@@ -77,7 +69,6 @@ test('the strip keeps its row buttons across repaints, so the focus stays on the
   assert.equal(el.querySelectorAll('.chat-live-row')[0], second);
 });
 
-/** The panel's page with the strip, the chip and the head slots; the column mounted with a fake ctx. */
 function rig({ widgets = [], follows = [], snaps = [], pageW = 1056, chatsW = 340, now = () => NOW } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div class="chat-page" data-chat-page data-widgets="none">'
     + '<aside class="chat-history"></aside><div class="chat-convo"><header class="chat-head"><span class="chat-head-live" hidden></span>'
@@ -149,7 +140,6 @@ test('one row per working run, three at most, then +N more', async () => {
   assert.equal(rows[1].querySelector('.chat-live-round').textContent, 'round 2', 'a round of 2: the chip, no cells');
   assert.equal(rows[1].querySelector('.chat-cells'), null);
   assert.equal(r.chip.hidden, true, 'no loose widget: no chip row');
-  // Room again: the column, no strip.
   r.width.page = 1216;
   r.handle.relayout();
   assert.equal(r.page.dataset.widgets, 'column');
@@ -192,14 +182,12 @@ test('a press opens the sheet at that group', async () => {
   r.click(second);
   assert.equal(r.page.dataset.widgetsSheet, 'open', 'the sheet, as the chip opens it');
   const g = r.group(`run:${P(2)}`);
-  // The group has no head of its own now: its fold is the run card's top row, the run's name.
   const fold = g.querySelector(':scope > .chat-run-card .chat-run-fold');
   assert.ok(fold, 'the run card of that group carries the fold');
   assert.equal(g.querySelector('.chat-run-group-fold, .chat-run-group-head'), null, 'no head, no fold button of the group');
   assert.equal(r.doc.activeElement, fold, 'the focus on that group, not the first');
   assert.equal(fold.getAttribute('aria-label'), 'Fold Run 2');
   assert.deepEqual(r.scrolled, [g], 'scrolled to that group');
-  // Escape closes the sheet and the focus goes back to the row.
   r.column.dispatchEvent(new r.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   assert.equal(r.page.dataset.widgetsSheet, undefined);
   assert.equal(r.doc.activeElement, second);
@@ -207,7 +195,6 @@ test('a press opens the sheet at that group', async () => {
 });
 
 test('with no working run the chip shows as before; loose widgets beside working runs follow the strip in the chip', async () => {
-  // Every follow ended: the chip alone, counting groups and widgets.
   const r = rig({ widgets: [NOTES], follows: [follow(6, { ended: true })], snaps: [held(6, moment(7))] });
   r.handle.relayout();
   await settle();
@@ -217,7 +204,6 @@ test('with no working run the chip shows as before; loose widgets beside working
   const open = r.chip.querySelector('.chat-widgets-chip-open');
   assert.equal(open.getAttribute('aria-label'), 'Show widgets: Run 6 and 1 more', 'the group first, then the widget');
   r.handle.destroy();
-  // A run at work and a loose widget: the strip, then the chip with the loose widget alone.
   const r2 = rig({ widgets: [NOTES], follows: [follow(1)], snaps: [held(1, moment(3))] });
   r2.handle.relayout();
   await settle();
@@ -226,7 +212,6 @@ test('with no working run the chip shows as before; loose widgets beside working
   assert.equal(r2.chip.hidden, false, 'the chip row follows the runs');
   assert.equal(r2.chip.querySelector('.chat-widgets-chip-open').getAttribute('aria-label'), 'Show widgets: Notes');
   r2.handle.destroy();
-  // A run at work and no loose widget: no chip row.
   const r3 = rig({ follows: [follow(1)], snaps: [held(1, moment(3))] });
   r3.handle.relayout();
   await settle();

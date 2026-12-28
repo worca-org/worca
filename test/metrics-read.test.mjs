@@ -1,30 +1,29 @@
-// test/metrics-read.test.mjs
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { rmSync, mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { makeOrigin, cloneAs, useGitSandbox } from './helpers/metrics-git.mjs';   // `git` is unused here
+import { git, makeOrigin, cloneAs, useGitSandbox } from './helpers/metrics-git.mjs';
 import { addProject, listProjects } from '../src/core/projects.mjs';
 import { createWorkspace, updateWorkspace } from '../src/core/workspaces.mjs';
 import {
   enableTeamMetrics, writeOutbox, flushSlug, worktreePath, metricsEvents, findLocalProjectBySlug, findLocalRepoBySlug, _testing as syncTesting,
 } from '../src/core/metrics/sync.mjs';
-import { readScope, readRecordsFromDir, fetchDecision, noteFetch, parseScopeParam, viewerIdentityDir, _testing as readTesting } from '../src/core/metrics/read.mjs';
+import { _testing as teamGit } from '../src/core/team-branch.mjs';
+import { listScopes, readScope, readRecordsFromDir, fetchDecision, noteFetch, parseScopeParam, viewerIdentityDir, _testing as readTesting } from '../src/core/metrics/read.mjs';
 import { writeTeamMetricsPrefs } from '../src/core/config.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { makeRecord } from './fixtures/team-metrics/records.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const skip = process.platform === 'win32';
 const root = tmpDir('worca-metrics-read-');
 useTempHome(after);
 
-// This suite drives REAL git (clone, commit, push, fetch, reset --hard, worktree add) through
-// flushSlug/readScope. Registered FIRST — see useGitSandbox in §5.12.
 useGitSandbox(before, after);
 after(() => rmSync(root, { recursive: true, force: true }));
-afterEach(() => { readTesting.reset(); syncTesting.reset(); });
+afterEach(() => { readTesting.reset(); syncTesting.reset(); teamGit.reset(); });
 
 test('malformed lines and unknown v are counted and skipped', async () => {
   const dir = join(root, 'wt');
@@ -40,23 +39,40 @@ test('fetchDecision: implicit ≤ 1/60 s, refresh forces once per 60 s', () => {
   assert.equal(parseScopeParam('project:nope'), null);
   assert.deepEqual(parseScopeParam('workspace:wks-iot-0123abcd'), { kind: 'workspace', id: 'wks-iot-0123abcd' });
   assert.equal(fetchDecision('s', { now: 0 }).fetch, true);
-  // Offline: a forced fetch at t=0 failed. A second Refresh within 60 s is limited AND fetches nothing
-  // (the failed-fetch TTL applies to throttled refreshes too).
   noteFetch('off', { forced: true, ok: false, now: 0 });
   const again = fetchDecision('off', { refresh: true, now: 1_000 });
   assert.deepEqual([again.limited, again.fetch], [true, false]);
   assert.equal(fetchDecision('off', { now: 16_000 }).fetch, true, 'implicit retry after the 15 s failure TTL');
 });
 
-test('a symlinked .worca-metrics/runs root is never followed', { skip }, async () => {
-  const outside = join(root, 'outside', '2026', '09');
-  mkdirSync(outside, { recursive: true });
-  writeFileSync(join(outside, 'leak.jsonl'), `${JSON.stringify(makeRecord({ id: 'leak' }))}\n`);
+function outsideRecords(name) {
+  const outside = join(root, name);
+  mkdirSync(join(outside, 'runs', '2026', '09'), { recursive: true });
+  writeFileSync(join(outside, 'runs', '2026', '09', 'leak.jsonl'), `${JSON.stringify(makeRecord({ id: 'leak' }))}\n`);
+  return outside;
+}
+
+test('a symlinked .worca-metrics or .worca-metrics/runs is never followed', { skip }, async () => {
+  const outside = outsideRecords('outside');
   const wt = join(root, 'wt-link');
   mkdirSync(join(wt, '.worca-metrics'), { recursive: true });
-  symlinkSync(join(root, 'outside'), join(wt, '.worca-metrics', 'runs'));
-  const r = await readRecordsFromDir(wt);
-  assert.deepEqual([r.records.length, r.files], [0, 0]);
+  symlinkSync(join(outside, 'runs'), join(wt, '.worca-metrics', 'runs'));
+  const whole = join(root, 'wt-link-whole');
+  mkdirSync(whole);
+  symlinkSync(outside, join(whole, '.worca-metrics'));
+  const read = [await readRecordsFromDir(wt), await readRecordsFromDir(whole)];
+  assert.deepEqual(read.map((r) => [r.records.length, r.files]), [[0, 0], [0, 0]]);
+});
+
+test('records behind a linked file or a linked folder inside runs/ are not read', { skip }, async () => {
+  const outside = outsideRecords('outside-inner');
+  const wt = join(root, 'wt-inner');
+  const runs = join(wt, '.worca-metrics', 'runs');
+  mkdirSync(runs, { recursive: true });
+  writeFileSync(join(runs, 'own.jsonl'), `${JSON.stringify(makeRecord({ id: 'own' }))}\n`);
+  symlinkSync(join(outside, 'runs', '2026', '09', 'leak.jsonl'), join(runs, 'file.jsonl'));
+  symlinkSync(join(outside, 'runs', '2026'), join(runs, '2026'));
+  assert.deepEqual((await readRecordsFromDir(wt)).records.map((r) => r.id), ['own']);
 });
 
 test('workspace scope groups by name across two homes (split choice tolerated)', { skip }, async () => {
@@ -66,7 +82,6 @@ test('workspace scope groups by name across two homes (split choice tolerated)',
   await enableTeamMetrics(gw, { mode: 'here' }); await enableTeamMetrics(dr, { mode: 'here' });
   const ws = await createWorkspace({ name: 'IoT Platform', projectPaths: [gw, dr] });
   await updateWorkspace(ws.id, { metricsProject: gw });
-  // Teammate 1 recorded into gateway, teammate 2 chose device-registry as home; one is another workspace's run.
   await writeOutbox('gateway', makeRecord({ id: 'w1', kind: 'workspace', workspace: 'IoT Platform', touched: ['gateway'] }));
   await writeOutbox('device-registry', makeRecord({ id: 'w2', kind: 'workspace', workspace: 'iot platform', touched: ['device-registry'] }));
   await writeOutbox('device-registry', makeRecord({ id: 'w3', kind: 'workspace', workspace: 'Other WS' }));
@@ -75,8 +90,7 @@ test('workspace scope groups by name across two homes (split choice tolerated)',
   const r = await readScope({ kind: 'workspace', id: ws.id });
   assert.deepEqual(r.records.map((x) => x.id).sort(), ['w1', 'w2']);
   assert.deepEqual(r.sinks.sort(), ['device-registry', 'gateway']);
-  // The viewer's git identity is read where a run records it (the first Git member), not from the metrics home.
-  const first = projectKey(gw) < projectKey(dr) ? gw : dr;   // a run's members are in project-key order
+  const first = projectKey(gw) < projectKey(dr) ? gw : dr;
   const other = first === gw ? dr : gw;
   assert.equal(r.identityProjectDir, first);
   await updateWorkspace(ws.id, { metricsProject: other });
@@ -110,19 +124,37 @@ test('workspace scope matches by workspaceId first: a rename keeps its history, 
     'the renamed record (id match) and the pre-id record (name match) are in; the same-named other workspace is out');
 });
 
+test('a member that cannot be read does not take the records of the others off the workspace page', { skip }, async () => {
+  const dirs = ['readable', 'gone'].map((name) => join(root, 'half', name));
+  for (const [i, slug] of ['readable', 'gone'].entries()) {
+    mkdirSync(dirs[i], { recursive: true });
+    git(dirs[i], 'init', '-q');
+    await addProject({ name: slug, path: dirs[i] });
+    writeTeamMetricsPrefs(projectKey(dirs[i]), { enabled: true, hasOrigin: true, configKnown: true, slug, checkedAt: new Date().toISOString() });
+  }
+  const ws = await createWorkspace({ name: 'Half', projectPaths: dirs });
+  const runs = join(worktreePath('readable'), '.worca-metrics', 'runs');
+  mkdirSync(runs, { recursive: true });
+  git(worktreePath('readable'), 'init', '-q');
+  writeFileSync(join(runs, 'a.jsonl'), `${JSON.stringify(makeRecord({ id: 'seen', kind: 'workspace', workspaceId: ws.id }))}\n`);
+  const r = await readScope({ kind: 'workspace', id: ws.id });
+  assert.deepEqual(r.records.map((x) => x.id), ['seen']);
+  assert.deepEqual(r.sync.filter((s) => s.error).map((s) => s.slug), ['gone']);
+});
+
 test('refresh=1 is rate limited to one forced fetch per 60 s', { skip }, async () => {
   let t = 1_000_000;
   readTesting.setNow(() => t);
   let fetches = 0;
-  syncTesting.setGit(async (cwd, args, opts) => {
+  teamGit.setGit(async (cwd, args, opts) => {
     if (args[0] === 'fetch') fetches++;
-    return syncTesting.defaultGit(cwd, args, opts);
+    return teamGit.defaultGit(cwd, args, opts);
   });
   const p = (await listProjects()).find((x) => x.name === 'gateway');
-  await readScope({ kind: 'project', id: p.key });                       // implicit fetch #1
+  await readScope({ kind: 'project', id: p.key });
   const before = fetches;
-  const a = await readScope({ kind: 'project', id: p.key }, { refresh: true }); // forced fetch
-  const b = await readScope({ kind: 'project', id: p.key }, { refresh: true }); // limited
+  const a = await readScope({ kind: 'project', id: p.key }, { refresh: true });
+  const b = await readScope({ kind: 'project', id: p.key }, { refresh: true });
   assert.equal(a.refresh.limited, false); assert.equal(b.refresh.limited, true);
   assert.ok(b.refresh.retryInMs > 0);
   t += 60_001;
@@ -139,7 +171,7 @@ test('defer: no worktree → "pending" now and the clone afterwards; a due fetch
   await enableTeamMetrics(dir, { mode: 'here' });
   await writeOutbox('deferred', makeRecord({ id: 'd1', kind: 'project', project: 'deferred' }));
   await flushSlug('deferred');
-  rmSync(worktreePath('deferred'), { recursive: true, force: true });   // as on a machine that only ever pushed
+  rmSync(worktreePath('deferred'), { recursive: true, force: true });
   const events = [];
   const onChanged = (e) => { if (e.slug === 'deferred') events.push(e); };
   metricsEvents.on('changed', onChanged);
@@ -161,8 +193,7 @@ test('defer: no worktree → "pending" now and the clone afterwards; a due fetch
     await readTesting.settleDeferred();
     assert.deepEqual(events.slice(1).map((e) => [e.action, e.updated]), [['fetched', false]], 'nothing new on origin: still one event, not updated');
 
-    // Offline: the deferred fetch fails; the event says so and the next deferred read carries the stderr.
-    syncTesting.setGit(async (cwd, args, opts) => (args[0] === 'fetch' ? { ok: false, stdout: '', stderr: 'fatal: unable to access origin: offline' } : syncTesting.defaultGit(cwd, args, opts)));
+    teamGit.setGit(async (cwd, args, opts) => (args[0] === 'fetch' ? { ok: false, stdout: '', stderr: 'fatal: unable to access origin: offline' } : teamGit.defaultGit(cwd, args, opts)));
     t += 60_001;
     const fourth = await readScope(scope, { defer: true });
     assert.deepEqual([fourth.records.map((r) => r.id), fourth.refresh.pending], [['d1'], true]);
@@ -181,11 +212,24 @@ test('a project whose cached slug is the old Azure short form is found by the ca
   const bare = makeOrigin(root, 'az-short');
   const dir = cloneAs(root, 'm3', bare, 'az-short');
   await addProject({ name: 'az-short', path: dir });
-  writeTeamMetricsPrefs(projectKey(dir), { slug: 'dev.azure.com/acme/shop' });      // what older code cached for …/acme/_git/Shop
+  writeTeamMetricsPrefs(projectKey(dir), { slug: 'dev.azure.com/acme/shop' });
   assert.equal((await findLocalProjectBySlug('dev.azure.com/acme/shop/shop'))?.name, 'az-short');
   assert.equal((await findLocalRepoBySlug('dev.azure.com/acme/shop/shop'))?.name, 'az-short');
   assert.equal((await findLocalProjectBySlug('dev.azure.com/acme/shop'))?.name, 'az-short', 'and by the old slug (leftover outbox)');
   assert.equal(await findLocalProjectBySlug('dev.azure.com/acme/other/shop'), null);
+});
+
+test('a project is named as the metrics home of the workspaces that have it, also by a path in another spelling', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-metrics-typed-');
+  for (const name of ['Home', 'Other', ...typed.keys()].map(String)) assert.equal(spawnSync('git', ['init', '-q', join(disk, name)]).status, 0);
+  await addProject({ name: 'typed-home', path: join(disk, 'Home') }); await addProject({ name: 'typed-other', path: join(disk, 'Other') });
+  for (const [i, { how, path }] of typed.entries()) {
+    const home = join(path, 'Home');
+    await createWorkspace({ name: how, projectPaths: [home, join(path, 'Other'), join(disk, `${i}`)], metricsProject: home });
+  }
+  const { projects } = await listScopes();
+  const homeFor = (name) => projects.find((s) => s.name === name).homeFor.sort();
+  assert.deepEqual([homeFor('typed-home'), homeFor('typed-other')], [typed.map((t) => t.how).sort(), []]);
 });
 
 test('viewerIdentityDir: the first member that is a Git checkout, as run recording picks it; a Folder member is never it', () => {

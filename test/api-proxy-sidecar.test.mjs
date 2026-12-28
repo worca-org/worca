@@ -1,7 +1,3 @@
-// test/api-proxy-sidecar.test.mjs — Settings › Network proxy over HTTP in a container with the egress sidecar (#1619):
-// /api/proxy/status|login|logout|test|settings|detect forward to the sidecar, the password passes through the server
-// in memory only, nothing is written in the box, and agent callers are still refused. Real server, real sidecar,
-// the fake NTLM proxy; no Docker.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -13,18 +9,19 @@ import { startSidecar, echoOrigin, SECRET } from './helpers/egress-sidecar.mjs';
 import { proxyLoginFile } from '../src/core/proxy-credentials.mjs';
 import { readSettings } from '../src/core/settings.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 useTempHome(after);
 
 const HASH = 'a4f49c406510bdcab6824ee7c30fd852';
 const KEYS = ['HOME', 'USERPROFILE', 'WORCA_MOCK', 'WORCA_EGRESS_API_URL', 'WORCA_EGRESS_SECRET', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'];
 const prev = {};
-let home, srv, base, origin, fake, side;
+let home, srv, base, origin, fake, side, testing;
 const call = async (method, p, b) => {
   const r = await fetch(`${base}${p}`, { method, headers: { 'Content-Type': 'application/json' }, body: b === undefined ? undefined : JSON.stringify(b) });
   const text = await r.text();
   let body = {};
-  try { body = JSON.parse(text); } catch { /* not JSON */ }
+  try { body = JSON.parse(text); } catch {}
   return { status: r.status, body, text };
 };
 
@@ -35,12 +32,12 @@ before(async () => {
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
   srv = mod.server;
+  testing = mod._testing;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
   origin = await echoOrigin();
   fake = await startFakeUpstream({ originPort: origin.port });
   side = await startSidecar({ HTTPS_PROXY: fake.url() });
-  // The box's environment from compose.proxy.yml.
   process.env.WORCA_EGRESS_API_URL = `http://127.0.0.1:${side.apiPort}`;
   process.env.WORCA_EGRESS_SECRET = SECRET;
 });
@@ -82,13 +79,33 @@ test('the routes forward to the sidecar: status, login, test, settings, detect, 
   assert.equal(out.body.login, null);
 });
 
+test('Setup puts the proxy login in the sidecar and leaves none in the box', async () => {
+  const started = await call('POST', '/api/setup/apply', { network: { login: { domain: 'Domain', user: 'User', password: 'Password' } } });
+  assert.equal(started.status, 202, started.text);
+  const job = await waitFor(async () => { const { body } = await call('GET', `/api/setup/apply/${started.body.id}`); return body.done && body; });
+  assert.equal(job.ok, true, JSON.stringify(job.results));
+  assert.equal((await side.api('GET', '/v1/status')).body.login.label, 'Domain\\User');
+  assert.equal(existsSync(proxyLoginFile()), false);
+  assert.equal((await call('POST', '/api/proxy/logout', {})).status, 200);
+});
+
+test('the chat is told the status the sidecar gives, not an empty one', async () => {
+  const bridge = testing.askProxyBridge({ threadId: 'ask_00000001' });
+  try {
+    const r = await fetch(`${base}/api/ask/proxy`, { method: 'POST', body: '{"op":"status"}',
+      headers: { 'Content-Type': 'application/json', 'x-worca-ask-proxy': bridge.token } });
+    const { result } = await r.json();
+    assert.deepEqual([r.status, result.sidecar, result.settings?.upstream], [200, true, `http://127.0.0.1:${fake.port}`]);
+  } finally { bridge.dispose(); }
+});
+
 test('an agent caller is still refused before anything reaches the sidecar', async () => {
   process.env.WORCA_AGENT_USER = 'worca-agent';
   process.env.WORCA_AGENT_HOME = join(home, 'agent');
   try {
     const r = await call('POST', '/api/proxy/login', { domain: 'Domain', user: 'User', password: 'Password' });
     assert.equal(r.status, 403);
-    assert.match(r.body.code, /AGENT/);   // refused by the server's agent guard
+    assert.match(r.body.code, /AGENT/);
   } finally { delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME; }
   assert.equal((await side.api('GET', '/v1/status')).body.login, null, 'the sidecar never saw it');
 });

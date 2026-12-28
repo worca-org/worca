@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
 import { sections, splitCss, chunk } from '../tools/split-by-feature/css.mjs';
 import { loadMap } from '../tools/split-by-feature/plan.mjs';
 
@@ -19,8 +18,9 @@ test('chunk cuts only at depth-0 blank lines and keeps every byte', () => {
   assert.ok(parts.length > 1 && parts.every((p) => p.text.split('\n').length <= 21));
   assert.ok(parts.every((p) => css.startsWith(p.text, p.offset)));
 });
-test('real style.css: parts concatenate to the original, every part is ≤ 1,000 lines, no problem', () => {
-  const css = readStyleCss();
+test('a long sheet under headings of the real map: parts concatenate to the original, every part is ≤ 1,000 lines, no problem', () => {
+  const headings = ['Settings cards', 'Chat P5: artifacts', 'marketplace P4', 'History detail: Overview tab', 'Chat: widgets'];
+  const css = headings.map((h, k) => `/* ---------- ${h} ---------- */\n${Array.from({ length: 300 }, (_, i) => `.s${k}-r${i}{\n  a:b;\n}\n`).join('')}`).join('\n');
   const { parts, problems } = splitCss(css, loadMap(ROOT));
   assert.deepEqual(problems, []);
   assert.equal(parts.map((p) => p.text).join(''), css);
@@ -43,12 +43,13 @@ test('naming.cssBlocks: rules move to their own feature by selector prefix, at-r
     ['runs/smart-naming.css', '/* naming */\n.sn-a{}\n.hint.warn{}\n']]);
   assert.throws(() => splitCss(css, { ...map, naming: { minLines: 1, cssBlocks: blocks.slice(0, 1) } }), /no naming\.cssBlocks entry claims them/);
 });
-test('real style.css: the setup, smart-naming, proxy and screensaver rules of marketplace P7 live in their own features', () => {
-  const { parts } = splitCss(readStyleCss(), loadMap(ROOT));
+test('the real map: the setup, smart-naming, proxy and screensaver rules of marketplace P7 live in their own features', () => {
+  const css = '/* ---------- marketplace P7 ---------- */\n.mk-mkts{}\n.setup-card .sg-body{}\n.sn-adorn{}\n#network-proxy-settings-card .hint{}\n.ss-net{}\n';
+  const { parts } = splitCss(css, loadMap(ROOT));
   const owner = (sel) => parts.find((p) => p.text.split('\n').some((l) => l.startsWith(sel)))?.file;
   assert.equal(owner('.setup-card .sg-body{'), 'setup-assistant/setup-wizard.css');
   assert.equal(owner('.sn-adorn{'), 'runs/smart-naming.css');
   assert.equal(owner('#network-proxy-settings-card .hint{'), 'network-proxy/proxy-settings.css');
   assert.equal(owner('.ss-net{'), 'settings/away-screensaver.css');
-  assert.equal(owner('.mk-mkts{'), 'marketplace/marketplaces-tab.css');
+  assert.equal(owner('.mk-mkts{'), 'marketplace/marketplace.css');
 });

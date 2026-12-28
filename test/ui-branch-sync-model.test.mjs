@@ -1,16 +1,12 @@
-// test/ui-branch-sync-model.test.mjs
-// Sync before run (#527): the pure models behind the Source-branch pill, the Projects /
-// Workspaces chips, the Ask proposal note, the run header's Sync label and the refusal copy.
-// The models are plain functions; the DOM helpers at the end run under jsdom.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ago, syncPillModel, chipState, projectChipModel, worstChip, sourceRefNote,
+  ago, syncPillModel, worstChip, sourceRefNote,
   fetchFailureCopy, ffRefusalCopy, syncStageLabel, syncStageTitle, cssEscape,
-  mountSyncRow, paintSyncRow, isSyncableBranchName, fetchedAgo, syncPrefsModel, syncPrefsPatch,
+  fetchedAgo, syncPrefsModel, syncPrefsPatch,
   runOutcomeModel, listRowModel, projectBarModel, wsRollupModel, NO_COMMITS_HINT,
 } from '../ui/public/branch-sync.mjs';
-import { isSafeBranchName } from '../src/core/git-sync.mjs';
+import { chipState } from '../src/shared/branch-chip.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { backdropClick } from './helpers/popups.mjs';
 
@@ -41,11 +37,19 @@ test('runOutcomeModel: what the run gets, per state and per choice (Origin · la
   assert.equal(o(block({ stale: true }), false).text, 'Uses your local dev');
   assert.equal(o(block({ state: 'no-upstream' })).text, 'Not on origin yet · uses your local copy');
   assert.equal(o(block({ state: 'unknown' })).text, 'Status unknown');
-  // Dirty no longer hides behind: two facts, joined.
   const both = o(block({ state: 'behind', behind: 2, dirty: true }));
   assert.deepEqual([both.text, both.note], ['Gets 2 new commits from origin first', 'Uncommitted changes not included']);
   assert.equal(o(block({ dirty: true })).text, 'Uncommitted changes not included');
   assert.equal(o(block({ dirty: true, checkedOutHere: false })).text, 'Up to date', 'dirt elsewhere is not this checkout');
+});
+
+test('runOutcomeModel: a base the branch list does not hold is said to be missing, unless the status read knows it', () => {
+  const o = (b, over = {}) => runOutcomeModel(b, { base: 'gone/x', notFound: true, ...over });
+  for (const b of [null, block({ state: 'missing' }), block({ state: 'unknown' })]) assert.deepEqual([o(b).text, o(b).tone, o(b).blocked], ['There is no branch gone/x here', 'amber', false]);
+  assert.match(o(null, { member: true }).note, /this project starts from its default branch/);
+  assert.doesNotMatch(o(null).note, /default branch/);
+  assert.equal(o(undefined).text, 'Checking…');
+  assert.equal(o(block({ state: 'behind', behind: 1 })).text, 'Gets 1 new commit from origin first');
 });
 
 test('listRowModel: one action at most, and only one Worca can take', () => {
@@ -74,15 +78,12 @@ test('projectBarModel: the Projects list bar — tone, the ref it is compared wi
   assert.deepEqual(pick(m({ state: 'diverged', ahead: 3, behind: 8 })), ['amber', 'Diverged', '3 ahead, 8 behind · next run will ask', 'Review…', 'origin/dev', 'diverged']);
   assert.deepEqual(pick(m({ dirty: true })), ['peach', 'Uncommitted changes', 'Runs use committed code only', '', 'origin/dev', 'dirty']);
   assert.deepEqual(pick(m({ stale: true, fetchedAt: null })), ['grey', 'Can’t reach origin', 'Last fetched unknown (the last fetch failed)', 'Retry', 'origin/dev', 'offline']);
-  // Not on the remote: nothing to compare with, so no "vs" line.
   assert.deepEqual(pick(m({ base: 'feature/x', state: 'no-upstream' })), ['grey', 'Not on origin yet', 'Runs use your local copy', '', '', 'local']);
   assert.deepEqual(pick(m({ base: null, state: 'unknown' })), ['grey', 'Status unknown', '', '', '', null]);
   assert.equal(projectBarModel(block({ remote: 'upstream', base: 'main' })).vs, 'upstream/main', 'the compared ref follows the payload\'s remote');
-  // No remote: the bar says so instead of leaving a blank line.
   for (const b of [null, block({ remote: null, state: 'unknown' })]) {
     assert.deepEqual(pick(projectBarModel(b)), ['none', 'No git remote', 'Local folder · nothing to sync', '', '', 'local']);
   }
-  // No answer yet.
   assert.deepEqual(pick(projectBarModel(undefined)), ['grey', 'Checking…', '', '', '', null]);
   assert.equal(projectBarModel(undefined).icon, 'spin');
 });
@@ -112,16 +113,16 @@ test('syncPillModel: the four required colours, hidden without a remote, diverge
   assert.deepEqual(syncPillModel(block({ state: 'diverged' })), { tone: 'amber', label: 'Diverged', state: 'diverged' });
   assert.equal(syncPillModel(block({ state: 'remote-only' })).label, 'Remote only');
   assert.equal(syncPillModel(block({ state: 'no-upstream' })).label, 'Not on origin');
-  assert.equal(syncPillModel(block({ state: 'missing' })).label, 'Unknown');
+  assert.deepEqual(syncPillModel(block({ state: 'missing' })), { tone: 'grey', label: 'Unknown', state: 'unknown' });
   assert.equal(syncPillModel(block({ state: 'behind', behind: 5, shallow: true })).label, 'at least 5 behind');
 });
 
-// One table shared in spirit with §3.4's server chipState test: the two copies must agree.
 const CHIP_TABLE = [
   [block(), 'ok'],
   [block({ state: 'behind', behind: 1 }), 'behind'],
   [block({ state: 'diverged' }), 'diverged'],
   [block({ dirty: true }), 'dirty'],
+  [block({ dirty: true, checkedOutHere: false }), 'ok'],
   [block({ stale: true }), 'offline'],
   [block({ state: 'no-upstream', base: 'feat/x' }), 'local'],
   [block({ state: 'missing' }), 'local'],
@@ -129,31 +130,16 @@ const CHIP_TABLE = [
   [block({ state: 'unknown' }), null],
   [block({ remote: null }), null],
 ];
-test('projectChipModel + chipState table: texts/actions, no-upstream is a grey local chip, never green', async () => {
-  await checkRows([
-    { name: 'projectChipModel: texts and actions', run: () => {
-      assert.deepEqual(projectChipModel(block()), { state: 'ok', tone: 'green', text: 'dev · up to date', action: 'Sync' });
-      assert.deepEqual(projectChipModel(block({ state: 'behind', behind: 3 })),
-        { state: 'behind', tone: 'blue', text: 'dev · 3 behind', action: 'Sync' });
-      assert.deepEqual(projectChipModel(block({ base: 'main', state: 'diverged' })),
-        { state: 'diverged', tone: 'amber', text: 'main · diverged', action: 'Review…' });
-      assert.deepEqual(projectChipModel(block({ base: 'main', dirty: true })),
-        { state: 'dirty', tone: 'amber', text: 'main · dirty', action: 'Sync' });
-      assert.equal(projectChipModel(block({ remote: null })), null);
-      assert.equal(projectChipModel(block({ state: 'unknown' })), null);
-      assert.equal(projectChipModel(block({ state: 'remote-only' })), null, 'on the remote: no chip');
-      assert.equal(projectChipModel(block({ stale: true })).text, 'dev · offline');
-      assert.equal(projectChipModel(block({ dirty: true, checkedOutHere: false })).state, 'ok', 'a dirty tree elsewhere is not this base');
-    } },
-    { name: 'chipState table; no-upstream is a grey "not on the remote" chip, never green', run: () => {
-      for (const [b, want] of CHIP_TABLE) assert.equal(chipState(b), want, JSON.stringify(b));
-      assert.deepEqual(projectChipModel(block({ state: 'no-upstream', base: 'feat/x' })),
-        { state: 'local', tone: 'grey', text: 'feat/x · not on the remote', action: 'Sync' });
-    } },
-  ]);
+test('chipState table: no-upstream is a local chip, never "up to date"', () => {
+  for (const [b, want] of CHIP_TABLE) assert.equal(chipState(b), want, JSON.stringify(b));
 });
 
 test('worstChip: the worst member wins, independent of order', () => {
+  const alone = (over) => { const { tone, text } = worstChip([block(over)]); return [tone, text]; };
+  assert.deepEqual(alone({}), ['green', 'up to date']);
+  assert.deepEqual(alone({ dirty: true }), ['amber', 'dirty']);
+  assert.deepEqual(alone({ stale: true }), ['grey', 'offline']);
+  assert.deepEqual(alone({ state: 'no-upstream' }), ['grey', 'not on the remote']);
   const a = block(); const b = block({ state: 'behind', behind: 2 }); const c = block({ state: 'diverged' });
   const d = block({ stale: true }); const e = block({ state: 'no-upstream' });
   assert.deepEqual(worstChip([a, b, c]), { state: 'diverged', tone: 'amber', text: 'diverged' });
@@ -245,7 +231,6 @@ test('cssEscape works without window.CSS (jsdom) and escapes quotes', () => {
   assert.equal(cssEscape(null), '');
 });
 
-// ── DOM helpers (jsdom) ────────────────────────────────────────────────────
 const tick = (n = 1) => new Promise((r) => setTimeout(r, n));
 async function dom(body = '') {
   const { JSDOM } = await import('jsdom');
@@ -255,54 +240,7 @@ async function dom(body = '') {
   }
   return d.window;
 }
-const ROW = `<div class="sync-row" id="sync-row" hidden>
-  <button type="button" class="sync-pill grey" id="sync-pill"><span class="sdot"></span><span class="sync-pill-txt">Checking…</span></button>
-  <button type="button" class="btn btn-sm sync-btn" id="sync-btn"><span>Sync</span></button>
-  <label class="switch-row sync-auto"><input id="syncAuto" class="sw-input" type="checkbox" checked></label>
-</div><button id="opener">open</button>`;
-
-test('paintSyncRow/mountSyncRow: hidden without a remote, tone/label/busy/switch, Unknown disables Sync, wiring fires pill/sync/toggle', async () => {
-  await checkRows([
-    { name: 'paintSyncRow: hidden without a remote; tone, label, aria-label, busy and switch otherwise', run: async () => {
-      const w = await dom(ROW);
-      const host = w.document.getElementById('sync-row');
-      assert.deepEqual(paintSyncRow(host, block({ remote: null })), { hidden: true });
-      assert.equal(host.hidden, true);
-      paintSyncRow(host, block({ state: 'behind', behind: 3 }), { autoSync: false, busy: true });
-      assert.equal(host.hidden, false);
-      const pill = w.document.getElementById('sync-pill');
-      assert.equal(pill.className, 'sync-pill amber');
-      assert.equal(pill.querySelector('.sync-pill-txt').textContent, '3 behind');
-      assert.equal(pill.getAttribute('aria-label'), 'Sync status: 3 behind. Show details');
-      const btn = w.document.getElementById('sync-btn');
-      assert.ok(btn.classList.contains('busy')); assert.equal(btn.disabled, true);
-      assert.equal(w.document.getElementById('syncAuto').checked, false);
-      paintSyncRow(host, block({ state: 'behind', behind: 3 }), { autoSync: true });
-      assert.equal(pill.className, 'sync-pill blue');
-      assert.equal(btn.disabled, false);
-    } },
-    { name: 'mountSyncRow wires pill, Sync and the switch', run: async () => {
-      const w = await dom(ROW);
-      const host = w.document.getElementById('sync-row');
-      const seen = [];
-      mountSyncRow(host, { onPill: () => seen.push('pill'), onSync: () => seen.push('sync'), onToggle: (on) => seen.push(`toggle:${on}`) });
-      w.document.getElementById('sync-pill').click();
-      w.document.getElementById('sync-btn').click();
-      const sw = w.document.getElementById('syncAuto');
-      sw.checked = false; sw.dispatchEvent(new w.Event('change'));
-      assert.deepEqual(seen, ['pill', 'sync', 'toggle:false']);
-    } },
-    { name: 'paintSyncRow: an Unknown pill disables Sync (the server would refuse it)', run: async () => {
-      const { JSDOM } = await import('jsdom');
-      const { window } = new JSDOM('<div id="r"><button class="sync-pill"><span class="sync-pill-txt"></span></button><button class="sync-btn"></button><input type="checkbox"></div>');
-      const host = window.document.getElementById('r');
-      paintSyncRow(host, block({ state: 'unknown' }));
-      assert.equal(host.querySelector('.sync-btn').disabled, true);
-      paintSyncRow(host, block({ state: 'behind', behind: 1 }));
-      assert.equal(host.querySelector('.sync-btn').disabled, false);
-    } },
-  ]);
-});
+const ROW = `<div id="sync-row" hidden><button type="button" id="sync-pill">Details</button></div><button id="opener">open</button>`;
 
 test('openSyncDialog: rows, commits as text, Escape/scrim close with focus return, onSync repaint and refusal note; offline auth copy + Retry, gone opener falls back', async () => {
   await checkRows([
@@ -331,12 +269,11 @@ test('openSyncDialog: rows, commits as text, Escape/scrim close with focus retur
 
       done = openSyncDialog({ sync: b, opener });
       const m2 = w.document.querySelector('.sync-modal');
-      m2.dispatchEvent(new w.Event('click', { bubbles: true }));            // a release with no press: not an outside click
+      m2.dispatchEvent(new w.Event('click', { bubbles: true }));
       assert.ok(m2.isConnected, 'a selection dragged out of the card does not close it');
-      backdropClick(w, m2);                                                   // press + release on the scrim
+      backdropClick(w, m2);
       assert.equal(await done, null);
 
-      // onSync returns nothing → the current block stays; returns a refused ff → the note explains.
       let answer;
       done = openSyncDialog({ sync: b, opener, onSync: async () => answer });
       const d3 = w.document.querySelector('.sync-modal');
@@ -354,7 +291,7 @@ test('openSyncDialog: rows, commits as text, Escape/scrim close with focus retur
       const { openSyncDialog } = await import('../ui/public/branch-sync.mjs');
       const opener = w.document.getElementById('opener');
       const fb = w.document.getElementById('sync-pill');
-      w.document.getElementById('sync-row').hidden = false;   // a painted row: jsdom 30 never focuses inside a hidden one
+      w.document.getElementById('sync-row').hidden = false;
       const done = openSyncDialog({ sync: block({ stale: true, fetchError: { kind: 'auth' } }), opener, fallbackFocus: () => fb });
       const d = w.document.querySelector('.sync-modal');
       assert.match(d.querySelector('.sync-note').textContent, /^Sign-in to origin failed/);
@@ -405,11 +342,22 @@ test('chooseSyncRefusal: diverged → origin; forbidden → Cancel only; fetch-f
   assert.equal(w.document.querySelector('.sync-modal'), null);
 });
 
-test('isSyncableBranchName is the twin of git-sync isSafeBranchName (the UI skips the 400)', () => {
-  const names = ['dev', 'main', 'feat/x', 'release/1.0', 'a.b-c_d', 'plus+branch', 'with space', '', '-x', '/x', 'x/', 'x.',
-    'x.lock', 'a/b.lock/c', 'a..b', 'a//b', '.hidden', 'a/.b', 'a'.repeat(256), 'a'.repeat(255), '0123456789abcdef0123456789abcdef01234567',
-    'ümlaut', 'x~1', 'x^', 'x:y', 'x?', 'x*', 'x[', 'x\\y', null, undefined, 7];
-  for (const n of names) assert.equal(isSyncableBranchName(n), isSafeBranchName(n), JSON.stringify(n));
+test('markup in a branch name is shown as text in both sync dialogs', async () => {
+  const w = await dom(ROW);
+  const { chooseSyncRefusal, openSyncDialog } = await import('../ui/public/branch-sync.mjs');
+  const base = '<img/src=x>';
+  const members = [{ projectKey: 'k', base, remote: 'origin', ahead: 1, behind: 2 }];
+  for (const [open, shown] of [
+    [() => chooseSyncRefusal({ code: 'sync-diverged', options: ['origin', 'cancel'], members }), 5],
+    [() => openSyncDialog({ subtitle: `web · ${base}`, sync: block({ base }) }), 2],
+  ]) {
+    const done = open();
+    const dlg = w.document.querySelector('.sync-modal');
+    assert.equal(dlg.textContent.split(base).length - 1, shown);
+    assert.equal(dlg.querySelector('img'), null);
+    w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await done;
+  }
 });
 
 test('syncPrefsModel / syncPrefsPatch: "" follows the instance default (named in the option); a value overrides it', () => {
@@ -476,7 +424,6 @@ test('openSyncDialog prefs: "This project" loads, saves each select on change, r
   dlg.querySelector('.sync-x').click();
   assert.equal(await done, null);
 
-  // No prefs option → no section.
   const d2 = openSyncDialog({ sync: block(), opener });
   assert.equal(w.document.querySelector('.sync-modal .sync-prefs'), null);
   w.document.querySelector('.sync-modal .sync-x').click();

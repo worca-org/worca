@@ -1,6 +1,3 @@
-// test/ui-workflow-test-project-compare.test.mjs — workflow tests 3a: one example side by side for a project example (canvas
-// boards 36, 37): what changed in the project, the picked file's diff, the command check, what the guard stopped, and the
-// "For developers" facts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -47,7 +44,7 @@ function boot(s = side(), { patches = new Map([[12, PATCH]]) } = {}) {
 
 test('board 36: the start in the header, what changed per version, the picked file\'s diff', () => {
   const { root, calls } = boot();
-  assert.equal(root.querySelector('.wft-pg-head .hint').textContent, 'v2 passed 3 of 3 tries · v3 draft passed 1 of 3 · both started from main · 28 Oct');   // U-T14 (F26): the commit id is under "For developers" only
+  assert.equal(root.querySelector('.wft-pg-head .hint').textContent, 'v2 passed 3 of 3 tries · v3 draft passed 1 of 3 · both started from main · 28 Oct');
   assert.deepEqual(texts(root, '.wft-chgcard h2'), ['What changed in the project · v2', 'What changed in the project · v3 draft']);
   assert.deepEqual(texts(root, '.wft-chg-head .hint'), ['3 changed', '1 added, 2 changed, 1 removed']);
   const b = root.querySelectorAll('.wft-chgcard')[1];
@@ -80,7 +77,6 @@ test('board 36: the command check not met, and its output; the For developers fa
   assert.equal(dev.querySelector('.hint').textContent, "Each try worked in Worca's own copy of the project, which was deleted after the checks. The list of changes and the full diff of each try are kept here.");
   assert.deepEqual(texts(dev, '.wft-dev-facts > span'), ['Start point: main at abc1234 · 28 Oct', 'Setup: npm ci · 1 min 50 s',
     'v2: 3 files, 14 lines added, 3 removed', 'v3 draft: 4 files, 22 lines added, 31 removed']);
-  // UI nits #2: one fact a line (at 1440 px they ran together on one line), and a list to a screen reader.
   const facts = dev.querySelector('.wft-dev-facts');
   assert.equal(facts.getAttribute('role'), 'list');
   assert.deepEqual([...facts.children].map((n) => n.getAttribute('role')), ['listitem', 'listitem', 'listitem', 'listitem']);
@@ -109,7 +105,6 @@ test('board 37 with Real: the lock note says pushes stay blocked; a real try sti
   assert.equal(lock.textContent, "The changes stayed in Worca's own copy of the project: nothing was pushed. Pushes, pull requests and issues stay blocked in every test, also with Real connectors.");
   assert.equal(root.querySelectorAll('.wft-sent').length, 1, 'only the column whose try the guard stopped');
   assert.ok(root.querySelector('.wft-sent-real'), 'the other keeps Part 2\'s real note');
-  // Fix 1 (P32): the column the guard stopped still says it used real connectors, before the rows; only the stopped ones answered.
   const sent = root.querySelector('.wft-sent');
   assert.equal(sent.querySelector('.wft-mode').textContent, 'Connectors: real. This try used your real connectors.');
   assert.ok(sent.querySelector('.wft-mode').compareDocumentPosition(sent.querySelector('.wft-call')) & 4, 'the note comes before the rows');
@@ -152,7 +147,6 @@ test('board 36: the picked file follows `picked`; the buttons control the diff; 
   assert.equal(b.querySelector('img'), null, 'a diff line is text');
   assert.ok(texts(b, '.wft-dl').includes('+   return "<img src=x onerror=alert(1)>";'));
   assert.equal(b.querySelector('.wft-diff').tabIndex, 0, 'it scrolls sideways: the keys reach it');
-  // v2's try has no diff kept (''): its card says so; a file the diff does not hold says that.
   assert.equal(root.querySelectorAll('.wft-chgcard')[0].querySelector('.wft-diff-note').textContent, 'Worca kept no record of what this try changed.');
   const { root: r2 } = paint(side(), { patches: new Map([[11, PATCH], [12, PATCH]]), picked: { b: 'src/core/billing/money.mjs' } });
   assert.equal(r2.querySelectorAll('.wft-chgcard')[1].querySelector('.wft-diff-note').textContent, 'No changes to show for this file.');

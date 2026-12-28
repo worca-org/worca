@@ -1,7 +1,3 @@
-// test/ui-newpipeline-engine-models.test.mjs — New pipeline's agent rows: each row's picker opens on the run's default
-// harness and offers the others (cascading-settings-design.md §6, D10), a pinned pick keeps its harness through a
-// default-harness switch, the sub-agent model hides off Claude, a hidden pick survives a save (Review Focus 4), and
-// Add model under an empty Model column opens the Models page on that harness.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -72,7 +68,7 @@ async function boot(fetchHandler) {
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'HTMLInputElement', 'HTMLSelectElement']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
@@ -169,7 +165,6 @@ test('Add model under an empty Model column opens the Models page with that harn
   assert.ok(doc.querySelector('#mv-editor-host .mdl-add[data-step="1"] .mdl-hx-t[data-engine="cursor"][aria-pressed="true"]'), 'the Cursor tile pressed');
 });
 
-// #1450: what "default" resolves to on the run card, and the tool-decides warning in the engine hint.
 const EFFECTIVE = {
   claude: { deep: { model: 'claude-opus-4-8', source: 'worca-default' }, everyday: { model: 'claude-haiku-4-5', source: 'worca-default' }, quick: { model: 'claude-haiku-4-5', source: 'worca-default' } },
   codex: { deep: { source: 'cli-decides' }, everyday: { model: 'gpt-5.5', source: 'worca-default' }, quick: { model: 'gpt-5.5', source: 'worca-default' } },

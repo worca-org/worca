@@ -1,10 +1,3 @@
-// test/ui-newpipeline-harness-pin.test.mjs — New run's agent row for a step pinned to another harness (spec
-// 2026-11-26 "The surfaces"): the REAL app.js against a fetch stub. The row's model is the columns picker's trigger: a
-// project pick or the workflow's own pick that names `engine` stays editable and names its harness, a pick in the
-// picker saves the model with its harness (inherit clears both), a model the catalog lost shows as such, a disabled
-// trigger (Settings › Memory, no project) opens nothing, and a save of another tunable sends a pinned pick back with
-// its harness. One boot of the app for the file (test/helpers/shared-app-boot.mjs); each test opens New run on its own
-// server (openNew). The server is test/ui-newpipeline-defrag-pin.test.mjs's.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -20,14 +13,13 @@ const MODELS = [
   { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'claude-fable-5-1', label: 'Fable 5.1', efforts: ['medium', 'high', 'xhigh', 'max'] },
   { id: 'gpt-5.5', label: 'GPT-5.5', engine: 'codex', efforts: ['minimal', 'low', 'medium', 'high'] },
+  { id: 'gw-gpt', label: 'Gateway GPT', efforts: ['medium', 'high', 'max'], upstream: { provider: 'openai', api: 'openai-responses', model: 'gpt-x', baseUrl: 'https://gw.example/v1' } },
 ];
 const DEFRAG_META = JSON.parse(readFileSync(fileURLToPath(new URL('../agents/memoryDefragmenter.meta.json', import.meta.url)), 'utf8'));
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 16) => { for (let i = 0; i < n; i++) await tick(); };
 const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 
-/** config.mjs's catalog rule for a node write naming a model MODELS does not hold: `unknown model "<id>"`, unless it is
- *  the stored model sent back with its stored effort or none and its stored harness or none (kept unchecked). */
 function catalogRefusal(stored, sel) {
   if (!sel.model || MODELS.some((m) => m.id === sel.model)) return null;
   const kept = sel.model === stored.model && (!sel.effort || sel.effort === stored.effort)
@@ -35,10 +27,6 @@ function catalogRefusal(stored, sel) {
   return kept ? null : `unknown model "${sel.model}"`;
 }
 
-/** A tiny server: the stored Settings › Memory pair, the project's run-config (PATCH applied with
- *  the setters' replace semantics for model/effort, and plan 1's absent rule for engine; a write the
- *  catalog rule refuses is a 400 that writes nothing, kept in `refused`), and the
- *  workflow view with `template`'s keys laid into n_defrag's config. */
 function makeServer({ stored, pick = null, template = null }) {
   const srv = { stored, writes: [], refused: [], nodes: pick ? { n_defrag: { ...pick } } : {} };
   srv.handle = (url, opts) => {
@@ -66,7 +54,7 @@ function makeServer({ stored, pick = null, template = null }) {
           const before = next.model;
           if (typeof sel.engine === 'string' && sel.engine) next.engine = sel.engine;
           else if (sel.engine === '' || sel.engine === null || (sel.engine === undefined && sel.model !== before)) delete next.engine;
-          if (sel.model) next.model = sel.model; else delete next.model;         // model/effort are REPLACED
+          if (sel.model) next.model = sel.model; else delete next.model;
           if (sel.effort) next.effort = sel.effort; else delete next.effort;
           if (typeof sel.fanOut === 'boolean') next.fanOut = sel.fanOut; else if (sel.fanOut === null) delete next.fanOut;
           if (Object.keys(next).length) srv.nodes[id] = next; else delete srv.nodes[id];
@@ -80,24 +68,18 @@ function makeServer({ stored, pick = null, template = null }) {
   return srv;
 }
 
-// What app.js asks for as it loads (the project list, the catalog, the agents) is answered by a server with nothing
-// stored; after that each test's own server answers first.
 const app = useSharedApp({ before, beforeEach, after }, {
   level: 'expert',
   fetchHandler: makeServer({ stored: null }).handle,
   setup: (window) => {
     window.requestAnimationFrame = globalThis.requestAnimationFrame = (fn) => setTimeout(fn, 0);
     window.cancelAnimationFrame = globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
-    // app.js's agent-row listeners read HTMLInputElement and HTMLSelectElement by their bare names.
     for (const k of ['HTMLInputElement', 'HTMLSelectElement']) {
       Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true });
     }
   },
 });
 
-/** New run on `srv`. The reset leaves the form, and entering it again drops the app's memo of the workflow view (each
- *  server lays its own picks into it); then the project and the workflow are picked. The row starts collapsed: the
- *  open rows are the app's own state and would outlive the reset. */
 async function openNew(srv) {
   const { window } = await app.fresh({ fetchHandler: (url, opts) => srv.handle(url, opts) });
   const doc = window.document;
@@ -138,7 +120,7 @@ test('the workflow\'s own pin is editable, and the origin line names its harness
 test('a pick in the picker saves the model with its harness and resets the effort, and the focus stays on the row; inherit clears both', async () => {
   const srv = makeServer({ stored: null });
   const { doc, row } = await openNew(srv);
-  doc.querySelector('.agent-row-head[data-node-id="n_defrag"]').click();   // open the row: a collapsed body holds no focus
+  doc.querySelector('.agent-row-head[data-node-id="n_defrag"]').click();
   row().model.click();
   assert.equal(doc.querySelector('.mdl-cols-pop .mdl-cols-hint').textContent, 'workflow default');
   opt(doc, 'harness', 'codex').click();
@@ -177,8 +159,6 @@ test('Review Focus 1: a stored model the catalog lost keeps its stored effort, s
   assert.deepEqual([srv.refused, srv.nodes.n_defrag, row().fan.checked], [[], { model: 'gone-9', effort: 'high', fanOut: true }, true]);
   assert.deepEqual(effort(), [['high'], 'high', true], 'the save\'s re-render shows it still');
 });
-// A dispatched click, not .click(): .click() on a disabled button never reaches a listener, so only a dispatched one
-// shows the trigger's own guard.
 test('Review Focus 5: a disabled trigger opens nothing: a model Settings › Memory owns, and a row with no project selected', async () => {
   const press = (window, b) => b.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
   const locked = await openNew(makeServer({ stored: { model: 'claude-haiku-4-5', effort: 'high' } }));
@@ -208,6 +188,15 @@ test('a save of another tunable sends the pinned pick back untouched, with its h
     const sent = srv.writes.at(-1).nodes.n_defrag;
     assert.deepEqual([sent.model, sent.effort, sent.engine, sent.fanOut], [pick.model, pick.effort, 'codex', true], pick.model);
   }
+});
+test('a stored effort that only the pinned model has, not its harness, is shown and sent back on a save of another tunable', async () => {
+  const srv = makeServer({ stored: null, pick: { model: 'gw-gpt', effort: 'max', engine: 'codex' } });
+  const { window, row } = await openNew(srv);
+  assert.equal(row().effort.value, 'max');
+  row().fan.checked = true;
+  row().fan.dispatchEvent(new window.Event('change', { bubbles: true }));
+  await settle(24);
+  assert.equal(srv.writes.at(-1).nodes.n_defrag.effort, 'max');
 });
 test('Save as workflow defaults sends a row\'s harness beside its model', async () => {
   const { window } = await openNew(makeServer({ stored: null }));

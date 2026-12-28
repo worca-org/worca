@@ -1,4 +1,3 @@
-// test/tag-dimensions-core.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { dimensionsForTarget, allTagDimensions, teamTagPolicy, applyTagRules } from '../src/core/tag-dimensions.mjs';
@@ -29,6 +28,15 @@ test('allTagDimensions: union of every project policy, then Settings; policy win
     projects: async () => [{ path: '/a', exists: true }, { path: '/b', exists: true }, { path: '/gone', exists: false }],
     resolveProject: async (p) => (p === '/a' ? withCc : { ok: false }),
     user: () => [{ ...CC, label: 'Mine' }, LOCAL],
+  });
+  assert.deepEqual(r.dims.map((d) => d.label), ['Cost centre', 'Client']);
+});
+
+test('allTagDimensions: a project whose policy cannot be read costs its own dimensions only', async () => {
+  const r = await allTagDimensions({
+    projects: async () => [{ path: '/broken', exists: true }, { path: '/a', exists: true }],
+    resolveProject: async (p) => { if (p === '/broken') throw new Error('boom'); return withCc; },
+    user: () => [LOCAL],
   });
   assert.deepEqual(r.dims.map((d) => d.label), ['Cost centre', 'Client']);
 });

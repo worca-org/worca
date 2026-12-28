@@ -1,39 +1,29 @@
-// src/shared/graph/role-review-step.mjs — the engine's role-review step: a node whose config.roleReview declares roles
-// fans out one independent reviewer slice per running role, merges their findings and hands them to its sink. Any
-// workflow may declare it; Shaper declares its perspectives as roles. Pure and browser-safe.
 import { PERSPECTIVE_ROLE_CHECKLIST, REQUIREMENTS_ROLE_CHECKLIST } from '../review/role-review.mjs';
 import { REQUIREMENTS_COVERAGE_CHECKLIST, COVERAGE_ROLE } from '../review/requirements-coverage.mjs';
 import { dispositionsBlock } from '../review/findings.mjs';
 import { MODEL_ENGINE_NAMES } from '../engine-switch.mjs';
+import { isObj } from '../is.mjs';
 
 const BLOCKING = new Set(['critical', 'major']);
 const SEVERITIES = new Set(['critical', 'major', 'minor', 'suggestion']);
 const STATUSES = new Set(['met', 'unmet', 'na']);
 const oneLine = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
-/** A finding that names an agreed requirement (Shaper requirements s3): a concern for the person, never blocking. */
 export const isRequirementConcern = (f) => !!f?.requirement;
 const blocks = (f) => BLOCKING.has(f.severity) && !isRequirementConcern(f);
 
-export const ROLE_KEY_RE = /^[a-z]{1,24}$/;   // finding ids are `key-round-n`: letters only keep them parseable
+export const ROLE_KEY_RE = /^[a-z]{1,24}$/;
 const MAX_ROLES = 12;
 const LABEL_MAX = 60;
 const SPEC_KEYS = new Set(['roles', 'source', 'target', 'checklist', 'sink', 'secondOpinion']);
 const ROLE_KEYS = new Set(['key', 'label', 'model', 'effort', 'engine']);
 const SOURCES = ['declared', 'picked'];
 
-/** The slice task id for one role; the executor prefixes that role's files with it. */
 export const roleTaskId = (key) => `role-${key}`;
 
-/** The sink that hands the plan and the merged findings to a refiner (the one sink whose verdict routes the loop). */
 export const REFINER_SINK = 'refiner';
 
-/** The sinks a role review may hand its findings to. Each answers them in the findings file's dispositions file. */
 export const ROLE_REVIEW_SINKS = Object.freeze([REFINER_SINK, 'implementer']);
 
-/** What each target reviews, as data: the port the findings leave on, the input whose fresh token continues the pass,
- *  the mock role of its slices, its prompt words, the input it reviews (`reviewedPort`, also the output that passes
- *  the reviewed file on), the findings file's head line, and whether it is a run's plan review (`reviewsPlan`: a run that
- *  names its plan reviewers narrows this one). The engine reads this table; it never compares a target. */
 export const ROLE_REVIEW_TARGETS = Object.freeze({
   plan: Object.freeze({ findingsPort: 'findings', continuePort: 'revise', mockRole: 'plan-review', noun: 'plan', sectionHint: 'the plan section',
     reviewedPort: 'plan', reviewedHead: 'Plan reviewed', requirementConcerns: true, reviewsPlan: true }),
@@ -43,13 +33,10 @@ export const ROLE_REVIEW_TARGETS = Object.freeze({
     sectionHint: 'the criterion id', reviewedPort: 'requirements', reviewedHead: 'Requirements reviewed' }),
 });
 
-/** A spec's target entry; a spec without a known target (a legacy round, an older manifest) reads as the plan. */
 export const roleTargetOf = (spec) => (Object.hasOwn(ROLE_REVIEW_TARGETS, String(spec?.target)) ? ROLE_REVIEW_TARGETS[spec.target] : ROLE_REVIEW_TARGETS.plan);
 
-/** What a saved `roleReview: true` means, forever: Shaper's perspectives, picked per run, reviewing the plan for Refine. */
 export const LEGACY_ROLE_REVIEW = Object.freeze({ source: 'picked', target: 'plan', checklist: 'perspectives', sink: REFINER_SINK });
 
-/** Checklist providers by the key a spec's `checklist` names. A getter: the provider's module imports this one. */
 export const ROLE_CHECKLISTS = Object.freeze({
   get perspectives() { return PERSPECTIVE_ROLE_CHECKLIST; },
   get requirements() { return REQUIREMENTS_ROLE_CHECKLIST; },
@@ -57,10 +44,8 @@ export const ROLE_CHECKLISTS = Object.freeze({
 });
 
 const specOf = (config) => (config === true ? true : (config && typeof config === 'object' ? config.roleReview : undefined));
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const quote = (v) => JSON.stringify(typeof v === 'string' ? v.slice(0, 64) : v);
 
-/** Every problem with a node config's roleReview, one message each. [] for none, `true` or a valid spec. */
 export function roleReviewIssues(config) {
   const rr = specOf(config);
   if (rr === undefined || rr === true) return [];
@@ -79,7 +64,6 @@ export function roleReviewIssues(config) {
   if (rr.checklist !== undefined && !Object.hasOwn(ROLE_CHECKLISTS, rr.checklist)) {
     out.push(`roleReview.checklist ${quote(rr.checklist)} is unknown (known: ${Object.keys(ROLE_CHECKLISTS).join(', ')})`);
   }
-  // The one role that judges on another model than its step's (a role key of this review: declared, else the provider's).
   const secondOpinion = (keys) => {
     if (rr.secondOpinion !== undefined && !(typeof rr.secondOpinion === 'string' && keys.includes(rr.secondOpinion))) {
       out.push(`roleReview.secondOpinion ${quote(rr.secondOpinion)} names no role of this review (roles: ${keys.join(', ')})`);
@@ -116,8 +100,6 @@ export function roleReviewIssues(config) {
   return out;
 }
 
-/** THE predicate: the node's normalized role-review spec (defaults filled, roles materialised), or null for a node
- *  without one or with an invalid one. `true` (saved manifests, paused runs) reads as LEGACY_ROLE_REVIEW. */
 export function roleReviewOf(config) {
   const rr = specOf(config);
   if (rr === true) return { ...LEGACY_ROLE_REVIEW, roles: ROLE_CHECKLISTS[LEGACY_ROLE_REVIEW.checklist].roles() };
@@ -129,12 +111,8 @@ export function roleReviewOf(config) {
   return { roles, source: rr.source || 'declared', target: rr.target, ...(rr.checklist ? { checklist: rr.checklist } : {}), sink: rr.sink, ...(rr.secondOpinion ? { secondOpinion: rr.secondOpinion } : {}) };
 }
 
-/** The spec's checklist provider, or null. */
 export const roleChecklistOf = (spec) => (spec?.checklist ? ROLE_CHECKLISTS[spec.checklist] || null : null);
 
-/** The roles that run: every declared role, or (source `picked`) the declared roles the run picked, in DECLARED order.
- *  A picked role the provider keeps but the node does not declare follows, in picked order, as the provider's optional
- *  `pickedRole(key)` names it. An empty result falls back to the first declared role. */
 export function runningRoles(spec, picked) {
   const roles = Array.isArray(spec?.roles) ? spec.roles : [];
   if (spec?.source !== 'picked') return roles;
@@ -152,8 +130,6 @@ export function runningRoles(spec, picked) {
   return out.length ? out : roles.slice(0, 1);
 }
 
-/** The roles one round reviews. Round 1: every running role. Round 2+: drop a role whose last review in the same pass
- *  was clean (no critical/major) and whose checklist, and its report on the plan's items, is fully met/na. */
 export function rolesForRound(roles, round, lastRound = null) {
   const list = (Array.isArray(roles) ? roles : []).map((r) => ({ key: r.key, label: r.label || r.key }));
   if (round <= 1 || !lastRound) return list.map((r) => ({ ...r, skip: false }));
@@ -167,12 +143,8 @@ export function rolesForRound(roles, round, lastRound = null) {
   });
 }
 
-/** A finding's proposed requirement text: one line (whitespace runs collapsed), at most 300 characters, '' when absent. */
 const proposedOf = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 300).trim() : '');
 
-/** One reviewer's raw verdict JSON → the stored role record. Ids are `key-round-n` (`ux-1-2`). Every expected
- *  checklist id gets an entry; one the reviewer left out is `unmet`, so it can never earn a round-2 skip. A finding
- *  keeps its `requirement` only when that id is one of `requirementIds` (the run's agreed ids). */
 export function roleRecord(role, round, verdict, expectedIds = [], { requirementIds = [] } = {}) {
   const { key, label } = role;
   const issues = Array.isArray(verdict?.issues) ? verdict.issues : [];
@@ -184,7 +156,6 @@ export function roleRecord(role, round, verdict, expectedIds = [], { requirement
     fix: oneLine(i.fix || i.detail),
     status: 'open',
     ...(typeof i.requirement === 'string' && requirementIds.includes(i.requirement) ? { requirement: i.requirement,
-      // Small runs C4 (D9): the requirement's new text the reviewer proposes, kept only with the requirement.
       ...(proposedOf(i.proposed) ? { proposed: proposedOf(i.proposed) } : {}) } : {}),
   }));
   const given = new Map((Array.isArray(verdict?.checklist) ? verdict.checklist : [])
@@ -194,8 +165,6 @@ export function roleRecord(role, round, verdict, expectedIds = [], { requirement
   return { key, label: label || key, skipped: false, findings, checklist };
 }
 
-/** The findings file the sink reads: one section per role, in running order, then (given its path) the
- *  `## Dispositions` contract the sink answers in. */
 export function findingsMarkdown(round, planPath, roles, { dispositionsPath, target = 'plan' } = {}) {
   const lines = [`# Role reviews — round ${round}`, '', `${roleTargetOf({ target }).reviewedHead}: ${planPath}`, ''];
   for (const r of roles) {
@@ -213,7 +182,6 @@ export function findingsMarkdown(round, planPath, roles, { dispositionsPath, tar
   return lines.join('\n');
 }
 
-/** The dispositions block, told to leave the requirement concerns out: it names the ids to answer, never a concern's. */
 function withoutConcerns(block, roles) {
   const all = roles.flatMap((r) => r.findings);
   if (!all.some(isRequirementConcern)) return block;
@@ -223,15 +191,12 @@ function withoutConcerns(block, roles) {
     `${ids.length ? `Answer only ${ids.join(', ')}.` : 'There is no finding to answer.'}\n\n${block.slice(at)}`;
 }
 
-/** The non-skipped roles' critical/major findings as verdict issues (`id: title`, the fix as detail, the section as
- *  location): the ONE mapping of findings to issues. */
 export function roleBlockingIssues(roles) {
   return (Array.isArray(roles) ? roles : []).filter((r) => !r.skipped).flatMap((r) => r.findings || [])
     .filter(blocks)
     .map((f) => ({ severity: f.severity, title: `${f.id}: ${f.title}`, detail: f.fix, location: f.section }));
 }
 
-/** The verdict a role review routes on itself (a port set with blocking/clean outputs): its blocking findings. */
 export function roleRoutingVerdict(roles) {
   const issues = roleBlockingIssues(roles);
   const by = (Array.isArray(roles) ? roles : []).filter((r) => !r.skipped && (r.findings || []).some(blocks))
@@ -242,8 +207,6 @@ export function roleRoutingVerdict(roles) {
   };
 }
 
-/** The refiner's ROUTED verdict — this round's critical/major reviewer findings plus the refiner's own
- *  minor/suggestion issues. The refiner's own critical/major issues are returned apart (stored, never routed). */
 export function refinerVerdict(round, refinerOwn) {
   const own = Array.isArray(refinerOwn?.issues) ? refinerOwn.issues : [];
   const reviewers = roleBlockingIssues(round?.roles);
@@ -253,7 +216,6 @@ export function refinerVerdict(round, refinerOwn) {
   };
 }
 
-/** The brief of a role with no checklist provider (any workflow's own roles; never Shaper's). */
 export function genericRoleBrief(role, target = 'plan') {
   const t = roleTargetOf({ target });
   const verb = t === ROLE_REVIEW_TARGETS.plan ? 'rewrite' : 'fix';

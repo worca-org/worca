@@ -1,7 +1,3 @@
-// test/secrets-settings-resolver.test.mjs — the sync resolver for vault references in settings.json: locked before a
-// key, one getKey for many reads, a re-read only on a file change, another process's write seen on the next read,
-// owner binding, a tampered file never cached, the three-argument guard and the import closure.
-// In process over the file-backed OS-store fake (the vault on), plus settings-child.mjs for the other process.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -20,7 +16,7 @@ const prev = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 const STATE = join(ROOT, 'fake', 'state.json');
 writeFakeState(STATE, { state: 'available' });
 Object.assign(process.env, {
-  HOME: join(ROOT, 'home'), USERPROFILE: join(ROOT, 'home'), WORCA_HOME: join(ROOT, 'home'),   // the home that owns settings.json
+  HOME: join(ROOT, 'home'), USERPROFILE: join(ROOT, 'home'), WORCA_HOME: join(ROOT, 'home'),
   WORCA_TEST_ALLOW_HOME_FALLBACK: '1', WORCA_TEST_OS_STORE: STATE,
 });
 mkdirSync(process.env.HOME, { recursive: true });
@@ -59,6 +55,18 @@ test('before a key is installed a reference resolves to \'\' and reports locked'
   assert.equal(resolver.resolveSettingsSecretSync('sk-plain', OPENAI), 'sk-plain');
   assert.deepEqual(resolver.resolveSettingsRef('sk-plain', OPENAI), { code: 'bad-ref' });
   assert.equal(resolver.settingsVaultState().loaded, false);
+});
+
+test('a vault that is there when the watch starts is reported by the first read, and only once while its file stays the same', async () => {
+  const { vault, file } = await memoryVault();
+  const ref = await vault.put({ store: 'settings', field: OPENAI, value: 'sk-watched' });
+  let told = 0;
+  resolver.watchSettingsVaultFile(file, () => { told += 1; });
+  assert.deepEqual(resolver.resolveSettingsRef(ref, OPENAI), { code: 'locked' });
+  assert.equal(told, 1);
+  for (let i = 0; i < 10; i++) resolver.resolveSettingsRef(ref, OPENAI);
+  assert.equal(told, 1, 'each report asks the OS key store');
+  resolver.onSettingsVaultStale(null);
 });
 
 test('settingsSecretField names the D6 fields and throws on anything else', () => {
@@ -167,7 +175,7 @@ test('100 reads make one getKey, and another process\'s write is read on the nex
 
 test('a process primed with no key reads a vault another process created', async () => {
   const base = join(ROOT, 'second');
-  const home = base;   // the home that owns its settings.json
+  const home = base;
   mkdirSync(home, { recursive: true });
   const worcaDir = join(base, '.worca-cc');
   assert.deepEqual(await primeSettingsVault({ home: worcaDir }), { state: 'no-key' });
@@ -179,7 +187,6 @@ test('a process primed with no key reads a vault another process created', async
   assert.equal(resolver.resolveSettingsSecretSync(ref, OPENAI), 'sk-1');
 });
 
-/** Every `resolveProviderSecret(` call in `text` with fewer than 3 top-level arguments, as `name:line`. */
 function shortCalls(name, text) {
   const out = [];
   const re = /\bresolveProviderSecret\(/g;

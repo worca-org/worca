@@ -1,5 +1,3 @@
-// test/ask-mcp-off.test.mjs — MCP registry §9.4/§12: the `mcpOff` body field (PATCH and the
-// first message) — null clears; sets are set ids, members `<setId>|<serverId>`; ≤100 each.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { validateMcpOff, MCP_OFF_MAX } from '../src/core/ask/mcp.mjs';

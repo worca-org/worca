@@ -1,4 +1,3 @@
-// test/cost-budget-design.test.mjs — Design spend is booked in its ledger and counted toward worca's limits (M13).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

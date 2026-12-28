@@ -1,5 +1,3 @@
-// test/flags-resolve.test.mjs — resolution (D3): env > settings > default, `-key` forces off, an env
-// value locks, retiring is forced, unknown keys are ignored with ONE warning each, requires gates.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -42,6 +40,11 @@ test('resolveFlags and parseEnvFlags', async () => {
       assert.deepEqual(seen, ['WORCA_FLAGS:ghostOne', 'settings.json:ghostTwo']);
       assert.equal('ghostOne' in r, false);
       assert.deepEqual(pick(r).alphaOne, [false, 'default', false], 'a non-boolean stored value is ignored');
+    } },
+    { name: 'a stored key that was a flag once is ignored without a word; in WORCA_FLAGS, where only a person can take it out, it warns', run: () => {
+      const seen = [];
+      resolveFlags({ registry: REG, env: 'flagsDemo', stored: { flagsDemo: true, keepAwake: false, flagsDemmo: true }, warn: (k, w) => seen.push(`${w}:${k}`) });
+      assert.deepEqual(seen, ['WORCA_FLAGS:flagsDemo', 'settings.json:flagsDemmo']);
     } },
     { name: 'parseEnvFlags: blanks skipped, malformed warned, last mention wins', run: () => {
       const bad = [];

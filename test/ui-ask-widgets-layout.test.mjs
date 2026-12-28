@@ -1,5 +1,3 @@
-// test/ui-ask-widgets-layout.test.mjs — the layout containers (ask-forms §6.1)
-// and the versioning path (§10): requires -> fallback -> nothing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

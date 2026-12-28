@@ -1,4 +1,3 @@
-// test/ui-guardrails-view.test.mjs — full-app-boot jsdom tests for the Guardrails view.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -9,7 +8,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { backdropClick, pressEscape, discardPrompt, keepEditing, discardChanges } from './helpers/popups.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -39,7 +37,6 @@ async function boot({ fetchHandler } = {}) {
   window.WebSocket = WSStub;
   window.fetch = (url, opts) => {
     const u = String(url);
-    // fetchHandler is the ONLY per-test variation point (fetch is copied by VALUE at boot).
     if (fetchHandler) { const r = fetchHandler(u, opts || {}); if (r) return r; }
     if (u.includes('/api/guardrails')) {
       return Promise.resolve({ ok: true, status: 200, json: async () => ({ guardrails: SETS }) });
@@ -61,9 +58,6 @@ async function boot({ fetchHandler } = {}) {
 const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true }));
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-// Guardrails is a Settings tab now; the legacy bare hash still redirects here
-// (ui-settings-tabs covers that), but the suite drives the canonical route so it
-// tests the tab, not the redirect.
 async function openGuardrails(window, param = '') {
   window.location.hash = param ? `settings/guardrails/${param}` : 'settings/guardrails';
   window.dispatchEvent(new window.Event('hashchange'));
@@ -113,10 +107,10 @@ test('create wizard: Create requires a name, then POSTs {name, settings}, closes
         ['Bash(curl:*)'], 'prefilled from Strict');
       const nameInput = editor.querySelector('.grv-name-input');
       nameInput.value = 'New Set';
-      nameInput.dispatchEvent(new window.Event('input', { bubbles: true })); // fire the enable path a real user triggers
+      nameInput.dispatchEvent(new window.Event('input', { bubbles: true }));
       await tick();
       assert.equal(modal.querySelector('.grv-save').disabled, false, 'typing a name enables Create');
-      click(window, modal.querySelector('.grv-save')); // "Create set"
+      click(window, modal.querySelector('.grv-save'));
       await tick(); await tick();
       assert.equal(posts.length, 1);
       assert.equal(posts[0].name, 'New Set');
@@ -133,7 +127,7 @@ test('create wizard: Create requires a name, then POSTs {name, settings}, closes
       click(window, window.document.querySelector('#guardrail-create-btn'));
       await tick();
       const modal = window.document.querySelector('#plugin-modal');
-      click(window, modal.querySelector('.grv-next')); // Blank
+      click(window, modal.querySelector('.grv-next'));
       await tick();
       let editor = modal.querySelector('.grv-editor');
       editor.querySelector('.gr-add[data-list="gr-deny"] input').value = 'Bash(curl:*)';
@@ -141,7 +135,7 @@ test('create wizard: Create requires a name, then POSTs {name, settings}, closes
       await tick();
       editor = modal.querySelector('.grv-editor');
       assert.equal(editor.querySelector('.grv-save').disabled, false, 'a rule makes it dirty');
-      click(window, editor.querySelector('.grv-save')); // no name yet
+      click(window, editor.querySelector('.grv-save'));
       await tick();
       editor = modal.querySelector('.grv-editor');
       assert.match(editor.querySelector('.grv-msg').textContent, /name is required/);
@@ -167,11 +161,9 @@ test('delete flow: confirm -> DELETE; a 409 is an error toast whose Details rend
   await openGuardrails(window);
   click(window, window.document.querySelector('.grv-delete[data-id="gr_org"]'));
   await tick();
-  // reusable confirm modal is up — confirm it
   click(window, window.document.querySelector('#confirm-ok'));
   await tick(); await tick();
   assert.equal(deletes.length, 1);
-  // #555: the refusal is an error toast named for the set; Details opens the pinning-run list.
   const toast = lastToast(window.document);
   assert.equal(toast.tone, 'err');
   assert.match(toast.title, /^Cannot delete /);
@@ -219,7 +211,6 @@ test('editor add/remove rows mutate and repaint; Discard reverts to the saved sn
   const { window } = await boot();
   await openGuardrails(window, 'gr_org');
   let editor = window.document.querySelector('#plugin-modal .grv-editor');
-  // add a deny rule
   editor.querySelector('.gr-add[data-list="gr-deny"] input').value = 'Bash(wget:*)';
   click(window, editor.querySelector('.gr-add[data-list="gr-deny"] .gr-add-btn'));
   await tick();
@@ -227,13 +218,11 @@ test('editor add/remove rows mutate and repaint; Discard reverts to the saved sn
   assert.deepEqual([...editor.querySelectorAll('.gr-list.gr-deny .gr-row .mono')].map((n) => n.textContent),
     ['Bash(curl:*)', 'Bash(wget:*)']);
   assert.equal(editor.querySelector('.grv-save').disabled, false);
-  // remove the original rule
   click(window, editor.querySelector('.gr-rm[data-value="Bash(curl:*)"]'));
   await tick();
   editor = window.document.querySelector('#plugin-modal .grv-editor');
   assert.deepEqual([...editor.querySelectorAll('.gr-list.gr-deny .gr-row .mono')].map((n) => n.textContent),
     ['Bash(wget:*)']);
-  // discard -> saved snapshot restored
   click(window, editor.querySelector('.grv-discard'));
   await tick();
   editor = window.document.querySelector('#plugin-modal .grv-editor');
@@ -262,7 +251,7 @@ test('built-in sets are read-only (disabled switches are no-ops); Save as new se
       assert.equal(editor.dataset.mode, 'view');
       assert.equal(editor.querySelector('.grv-name-input'), null, 'read-only: static name');
       assert.equal(editor.querySelector('.grv-save').textContent, 'Save as new set');
-      click(window, editor.querySelector('.grv-save')); // flip to create
+      click(window, editor.querySelector('.grv-save'));
       await tick();
       editor = modal.querySelector('.grv-editor');
       assert.equal(editor.dataset.mode, 'create', 'flipped to create');
@@ -317,6 +306,126 @@ test('edit 400 (errors array) surfaces in .grv-msg and stays dirty for retry', a
   assert.ok(!modal.classList.contains('hidden'), 'stays open on error');
 });
 
+test('while a save is out the wizard waits: Escape, Close, Cancel and Discard do nothing and Save sends nothing more; an answer after the wizard was left closes no other one', async () => {
+  const puts = [];
+  const releases = [];
+  const { window } = await boot({ fetchHandler: (u, opts) => {
+    if (opts.method !== 'PUT') return undefined;
+    puts.push(JSON.parse(opts.body).settings.envScrub);
+    return new Promise((r) => { releases.push(r); }).then((refusal) => ({ ok: !refusal, status: refusal ? 500 : 200, json: async () => refusal || {} }));
+  } });
+  const doc = window.document;
+  const modal = doc.querySelector('#plugin-modal');
+  const open = () => !modal.classList.contains('hidden');
+  const save = async () => {
+    await openGuardrails(window, 'gr_org');
+    click(window, modal.querySelector('.gr-scrub'));
+    await tick();
+    click(window, modal.querySelector('.grv-save'));
+    await tick();
+  };
+  await save();
+  assert.deepEqual(puts, [false]);
+  for (const leave of [() => pressEscape(window), () => click(window, doc.getElementById('plugin-modal-close')), () => click(window, modal.querySelector('.grv-cancel'))]) {
+    leave();
+    await tick();
+    assert.deepEqual([discardPrompt(doc), open()], [null, true]);
+  }
+  click(window, modal.querySelector('.grv-discard'));
+  click(window, modal.querySelector('.grv-save'));
+  await tick();
+  assert.equal(puts.length, 1);
+  assert.equal(modal.querySelector('.gr-scrub').getAttribute('aria-checked'), 'false', 'what is being saved stays as it was sent');
+  releases.shift()();
+  await tick(); await tick();
+  assert.equal(open(), false);
+
+  await save();
+  await openGuardrails(window);
+  assert.equal(open(), false);
+  click(window, doc.querySelector('#guardrail-create-btn'));
+  await tick();
+  assert.equal(open(), true);
+  releases.shift()();
+  await tick(); await tick();
+  assert.equal(open(), true, 'the old answer is not this wizard\'s');
+  assert.equal(lastToast(doc).title, 'Guardrail set saved');
+  click(window, modal.querySelector('.grv-cancel'));
+  await tick();
+
+  await save();
+  releases.shift()({ error: 'the disk is full' });
+  await tick(); await tick();
+  assert.match(modal.textContent, /the disk is full/);
+  pressEscape(window);
+  assert.ok(discardPrompt(doc), 'the change is not saved: it is asked about');
+  keepEditing(doc);
+  await tick();
+  const before = puts.length;
+  click(window, modal.querySelector('.grv-save'));
+  await tick();
+  assert.equal(puts.length, before + 1);
+  releases.shift()();
+  await tick(); await tick();
+  assert.equal(open(), false);
+});
+
+test('a guardrail set opened again while its own save is out opens as it was saved; a refusal is said, and it opens as it was', async () => {
+  let sets = SETS;
+  let land;
+  const { window } = await boot({ fetchHandler: (u, opts) => {
+    if (opts.method === 'PUT') {
+      return new Promise((r) => { land = (refusal) => {
+        if (!refusal) sets = SETS.map((s) => (s.id === 'gr_org' ? { ...s, ...JSON.parse(opts.body) } : s));
+        r({ ok: !refusal, status: refusal ? 500 : 200, json: async () => refusal || {} });
+      }; });
+    }
+    return u.endsWith('/api/guardrails') ? Promise.resolve({ ok: true, status: 200, json: async () => ({ guardrails: structuredClone(sets) }) }) : undefined;
+  } });
+  const doc = window.document;
+  const modal = doc.getElementById('plugin-modal');
+  const name = () => modal.querySelector('.grv-name-input')?.value;
+  const saveThenReopen = async (value, refusal) => {
+    await openGuardrails(window, 'gr_org');
+    const input = modal.querySelector('.grv-name-input');
+    input.value = value;
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    click(window, modal.querySelector('.grv-save'));
+    await tick();
+    assert.equal(modal.querySelector('.grv-editor').inert, true, 'what is typed now would go with the wizard');
+    await openGuardrails(window);
+    await openGuardrails(window, 'gr_org');
+    land(refusal);
+    await tick(); await tick(); await tick();
+    return [modal.classList.contains('hidden'), name(), lastToast(doc).title, lastToast(doc).detail || ''];
+  };
+  assert.deepEqual(await saveThenReopen('Org Policy 2'), [false, 'Org Policy 2', 'Guardrail set saved', '']);
+  await openGuardrails(window);
+  assert.deepEqual(await saveThenReopen('Org Policy 3', { error: 'the disk is full' }), [false, 'Org Policy 2', 'Guardrail set not saved', 'the disk is full']);
+});
+
+test('a guardrail set list read late leaves the wizard opened meanwhile, with its text', async () => {
+  let release = null;
+  let slow = false;
+  const { window } = await boot({ fetchHandler: (u, opts) => (slow && u.endsWith('/api/guardrails') && !opts.method
+    ? new Promise((r) => { release = () => r({ ok: true, status: 200, json: async () => ({ guardrails: SETS }) }); }) : undefined) });
+  const doc = window.document;
+  await openGuardrails(window);
+  slow = true;
+  await openGuardrails(window, 'gr_org');
+  click(window, doc.querySelector('#guardrail-create-btn'));
+  await tick();
+  click(window, doc.querySelector('#plugin-modal .grv-next'));
+  await tick();
+  const name = doc.querySelector('#plugin-modal .grv-name-input');
+  name.value = 'Typed by hand';
+  name.dispatchEvent(new window.Event('input', { bubbles: true }));
+  release();
+  await tick(); await tick();
+  assert.equal(doc.getElementById('plugin-modal').classList.contains('hidden'), false);
+  assert.equal(doc.querySelector('#plugin-modal .grv-name-input')?.value, 'Typed by hand');
+});
+
 test('create wizard Back: same source keeps edits, a different source re-seeds', async () => {
   await checkRows([
     { name: 'create wizard: Back after editing, then Next on the SAME source, keeps the edits', run: async () => {
@@ -358,7 +467,7 @@ test('create wizard Back: same source keeps edits, a different source re-seeds',
       await tick();
       click(window, modal.querySelector('.grv-back'));
       await tick();
-      modal.querySelector('.grv-source[value=""]').checked = true; // switch to Blank
+      modal.querySelector('.grv-source[value=""]').checked = true;
       click(window, modal.querySelector('.grv-next'));
       await tick();
       editor = modal.querySelector('.grv-editor');
@@ -397,7 +506,7 @@ test('the guardrails wizard: never on a backdrop click; Escape on a dirty editor
     const { window } = await boot();
     await openGuardrails(window, 'gr_org');
     const modal = window.document.querySelector('#plugin-modal');
-    click(window, modal.querySelector('.grv-editor .gr-scrub'));       // make it dirty
+    click(window, modal.querySelector('.grv-editor .gr-scrub'));
     await tick();
     return { window, doc: window.document, modal };
   };

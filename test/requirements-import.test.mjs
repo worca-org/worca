@@ -1,5 +1,3 @@
-// test/requirements-import.test.mjs — the import service (plans/requirements-a61-design.md D2–D9, D12, D16) in mock mode: the real callSource
-// with the shim's canned answers, jira-source linked with two connections. No tracker, no model, nothing written by a preview.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +8,7 @@ import { callSource, setMockSourceResponses, PluginOpError } from '../src/core/p
 import { createFeature, saveExportLink, listFeatures } from '../src/core/requirements/store.mjs';
 import { LIMITS } from '../src/core/requirements/spec.mjs';
 import { saveSetup, _resetExportCaches } from '../src/core/requirements/export.mjs';
-import { IMPORT_TIMEOUT_MS, importView, importOptions, searchTickets, previewImport, prepareImport } from '../src/core/requirements/import.mjs';
+import { IMPORT_TIMEOUT_MS, importView, importOptions, searchTickets, previewImport, prepareImport, createImported } from '../src/core/requirements/import.mjs';
 
 useTempHome(after, 'worca-req-import-');
 const prevMock = process.env.WORCA_MOCK;
@@ -155,7 +153,7 @@ test('final review M3: the search cursor is capped both ways: one longer than th
 test('final review M4: at Start a criterion is redacted before it is clipped, so a secret cut at the item limit is still hidden', async () => {
   reset();
   const secret = `sk-ant-${'Q'.repeat(40)}`;
-  const straddle = `${'a'.repeat(LIMITS.item - 15)} ${secret}`;   // clipped first, only 14 of its characters would stay: too few to look like a key
+  const straddle = `${'a'.repeat(LIMITS.item - 15)} ${secret}`;
   const plan = await prepareImport(SCOPE, { ...ACME, key: 'SHOP-124', criteria: [straddle, `Keep ${secret} out`] }, {}, d);
   assert.equal(plan.criteria.length, 2);
   for (const c of plan.criteria) {
@@ -165,7 +163,26 @@ test('final review M4: at Start a criterion is redacted before it is clipped, so
   assert.ok(plan.criteria[0].text.startsWith('a'.repeat(LIMITS.item - 15)));
 });
 
-// ---- the connection's project list is kept for 10 minutes (importOptions pages through every project of the tracker) ----
+test('prepareImport: a NUL in a ticket comment does not reach the comments file', async () => {
+  reset();
+  const callWithNul = async (o) => {
+    const r = await callSource(o);
+    return o.op === 'importTicket' ? { ...r, comments: r.comments.map((c) => ({ ...c, body: 'before\u0000after' })) } : r;
+  };
+  const plan = await prepareImport(SCOPE, { ...ACME, key: 'SHOP-124', comments: ['10231'] }, {}, { callSource: callWithNul });
+  assert.match(plan.generated[0].text, /beforeafter/);
+  assert.equal(plan.generated[0].data.includes(0), false);
+});
+
+test('createImported: a comments file that cannot be stored is named, and the feature is made all the same', async (t) => {
+  reset();
+  t.mock.method(console, 'error', () => {});
+  const plan = await prepareImport(SCOPE, { ...ACME, key: 'SHOP-124', comments: ['10231'] }, {}, d);
+  const out = createImported(SCOPE, { title: 'Full disk', description: 'd' }, plan, {}, { ...d, writeBody: () => { throw new Error('ENOSPC: disk full'); } });
+  assert.deepEqual(out.filesNotStored, ['SHOP-124 comments.md']);
+  assert.deepEqual(listFeatures({}).filter((f) => f.title === 'Full disk').map((f) => f.seq), [out.seq]);
+});
+
 const optionCalls = () => seen.filter((c) => c.op === 'importOptions').length;
 const clocked = (t) => ({ callSource: (o) => { seen.push(o); return callSource(o); }, now: () => t.at });
 

@@ -1,4 +1,3 @@
-// test/split-go-no-go.test.mjs — the #919 go/no-go: every gate from its inputs; a missing input fails its gate; GO only when all pass.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gates, renderGoNoGo, parseVerifyMd, parseWaivers, applyWaivers, FROZEN_DEV, T3_COVERS } from '../tools/split-go-no-go.mjs';
@@ -40,7 +39,6 @@ test('stub: a real launch, no stubbed launch, an EMFILE line or a failing stub t
   assert.equal(g({ stubSmoke: { externalApps: { stubbed: 0, canary: [] } } }).ok, false);
   assert.equal(g({ crawlLog: 'Error: spawn EMFILE\n' }).ok, false);
   assert.equal(g({ tests: { stub: 1, firefoxWorkflow: 0, visualMasksDoc: 0 } }).ok, false);
-  // a crawl report without externalApps (crawled without the stub) is a failing row, never a TypeError
   assert.match(g({ crawl: { ...crawl, externalApps: undefined } }).number, /^missing: externalApps/);
   const noMasks = gates(inputs({ crawl: { ...crawl, masks: undefined } }));
   assert.equal(noMasks.find((r) => r.gate === 'masks').ok, false);
@@ -100,10 +98,10 @@ test('a partial verify table (T1): its rows are carried under the reuse rule, T3
   const rows = gates(inputs({ verify: null, verifyEarlier: partial, reuse: { valid: true, dev: FROZEN_DEV, reasons: [], trees: [{ label: 'unsplit' }] } }));
   const g = (id) => rows.find((r) => r.gate === id);
   assert.equal(g('verify-a').ok, true); assert.match(g('verify-a').number, /carried from T1 under the reuse rule\)$/);
-  assert.match(g('verify-d').number, /covered by readiness-suite-migrated/);     // T3 stands in for b, c, d
+  assert.match(g('verify-d').number, /covered by readiness-suite-migrated/);
   for (const id of 'efghijkl') assert.match(g(`verify-${id}`).number, new RegExp(`^missing: row ${id}$`));
   assert.match(g('verify-rows').number, /^4 of 12 rows accounted: this round —; T3 b, c, d; replaced —; T1 a/);
-  assert.equal(g('size-cap').ok, true); assert.match(g('size-cap').number, /^10119 lines, ceiling 10119/);   // row b from T1
+  assert.equal(g('size-cap').ok, true); assert.match(g('size-cap').number, /^10119 lines, ceiling 10119/);
   assert.equal(g('reuse-rule').ok, true);
   assert.ok(!rows.some((r) => r.gate === 'verify-dev'));
   assert.deepEqual(parseVerifyMd('no table'), { dev: null, rows: [] });
@@ -112,7 +110,6 @@ test('a partial verify table (T1): its rows are carried under the reuse rule, T3
 const W = { owner: 'Emil Angelov', reason: 'byte-identical CSS/HTML, JS untouched, identical ordered route table, rows e/f 0/0/0, row g pass, T2 6/6 0 console errors, ~45 h cost' };
 const t1md = '# split:verify · origin/dev ' + FROZEN_DEV + ' · HEAD x\n\n| Check | Result | Number | Evidence |\n|---|---|---|---|\n'
   + 'abcdefghi'.split('').map((id) => `| ${id}. ${id} | ${'dfh'.includes(id) ? 'FAIL' : 'pass'} | ${id === 'b' ? '100% moved, 10119 lines' : 'n'} | evidence/${id}.log |`).join('\n') + '\n';
-// this round's fresh partial split-verify.json (Step 3): a, h (waived), i, j, k, l ran; b–g not run
 const fresh = (o = {}) => ({ fresh: true, pass: true, dev: FROZEN_DEV, notLocal: [{ row: 'i', name: 'e2e:firefox-smoke', ci: 'firefox-e2e' }],
   rows: 'abcdefghijkl'.split('').map((id) => ('bcdefg'.includes(id) ? { id, check: id, ok: false, notRun: true, number: 'not run (--only a,i,j,k,l)', evidence: '—' }
     : id === 'h' ? { id, check: 'crawl', ok: true, waived: W, number: `WAIVED by ${W.owner}: ${W.reason} (no crawl spawned)`, evidence: 'evidence/h-crawl-waived.txt' }
@@ -130,7 +127,7 @@ test('a waived failing gate is WAIVED, not a fail; the verdict says GO with a "W
   assert.equal(cov.status, 'waived'); assert.equal(cov.ok, true);
   assert.match(cov.number, /^WAIVED by Emil Angelov: byte-identical .* \(was: not produced: crawl report \(coverage\)\)$/);
   assert.equal(rows.find((x) => x.gate === 'verify-a').status, 'pass');
-  const stub = rows.find((x) => x.gate === 'stub');   // no crawl and no h waiver: the stub gate still fails
+  const stub = rows.find((x) => x.gate === 'stub');
   const { verdict, md, json } = renderGoNoGo(rows.filter((x) => x !== stub));
   assert.match(verdict, /^GO — \d+ of \d+ gates pass, 2 waived$/);
   assert.match(md, /^Waived gates: crawl-coverage \(Emil Angelov: byte-identical/m);
@@ -197,7 +194,7 @@ test('main: a bad --waive, --row or unknown waived gate is exit 2; --row and --m
   const { main } = await import('../tools/split-go-no-go.mjs');
   const { EXPECTED_SHOTS, FLOW_NAMES } = await import('../tools/parity/compare.mjs');
   const P = tmpDir('gng-'); const put = (f, s) => { mkdirSync(join(f, '..'), { recursive: true }); writeFileSync(f, typeof s === 'string' ? s : JSON.stringify(s)); };
-  put(join(P, 'verify/split-verify.json'), { ...fresh(), crawl: 'waived' }); put(join(P, 'verify/crawl/report.json'), inputs().crawl);   // a stale crawl: never read
+  put(join(P, 'verify/split-verify.json'), { ...fresh(), crawl: 'waived' }); put(join(P, 'verify/crawl/report.json'), inputs().crawl);
   put(join(P, 'verify/readiness/report.json'), inputs().readiness); put(join(P, 't2/report.json'), inputs().t2);
   put(join(P, 'smoke.json'), inputs().stubSmoke); put(join(P, 'chat/report.json'), inputs().crawl); put(join(P, 'chat/report.md'), '# chat\n');
   put(join(P, 'quick/report.json'), { pass: true, routeDiffs: [], visualDiffs: [], failedFlows: [], visual: Array.from({ length: EXPECTED_SHOTS }, () => ({})),

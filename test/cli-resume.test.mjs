@@ -1,11 +1,3 @@
-// test/cli-resume.test.mjs
-// Guard-level tests for `worca resume <id>` (no orchestrator spawn): usage,
-// unknown id, non-paused id — plus the cwd-fallback projectDir resolution (which
-// reaches orch.resume() but stops deterministically at the missing-worktree
-// check). The happy path is covered by test/orchestrator-resume.test.mjs.
-// Harness mirrors test/cli-subcommands.test.mjs: spawn the CLI as a child
-// process; seed the shared sqlite file from THIS process (same WORCA_HOME via
-// useTempHome), then let the child read it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -15,7 +7,7 @@ import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { useTempHome } from './helpers/temp-home.mjs';
-import { seedPipeline, seedPipelineRow } from './helpers/db-seed.mjs';
+import { seedPipeline, seedPipelineRow, seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 import { graphResumePoint } from './helpers/graph-templates.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -30,8 +22,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
 
-// useTempHome sets process.env.WORCA_HOME (inherited by run()'s env spread)
-// and resets the db singleton so seedPipelineRow writes into THIS home.
 const home = useTempHome(after);
 
 function run(args, { cwd } = {}) {
@@ -77,13 +67,6 @@ test('resume refusals: no id (usage), unknown id (not found), non-paused id (not
   ]);
 });
 
-// ── §5.2 / §10: cross-mode resume is pinned to the mode the run STARTED in ────
-// This is the correctness property that makes the mid-rollout flip safe. The tests
-// below drive real orchestrators in-process (the child-process harness above cannot
-// observe runCwd/runRoot) and deliberately resume with the LIVE FLAG SET TO THE
-// OPPOSITE VALUE in both directions.
-
-/** A real repo with one commit on `main`. */
 function freshRepo(prefix = 'worca-cc-cliresume-repo-') {
   const dir = realpathSync(templateRepo('cliresume-repo', { branch: 'main', user: true, files: { 'seed.txt': 'seed\n' }, prefix }));
   repos.push(dir);
@@ -92,11 +75,6 @@ function freshRepo(prefix = 'worca-cc-cliresume-repo-') {
 const repos = [];
 after(() => Promise.all(repos.map((d) => rm(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }))));
 
-/**
- * Runners for the pause/resume pin tests. With `pause:true` the first producer node
- * pauses the run (once) and every later node succeeds; with `pause:false` nothing
- * pauses — the shape a resume needs to reach `done`.
- */
 function pausingRunners(getOrch, { pause = true } = {}) {
   let hangOnce = pause;
   const seen = [];
@@ -124,11 +102,6 @@ function pausingRunners(getOrch, { pause = true } = {}) {
   };
 }
 
-/**
- * Pin WORCA_RUN_ROOT for the WHOLE of `fn` (await included). The flag is consulted
- * inside run()/_setupRunRoot, not in the constructor, so a pin that covers only
- * construction would be restored before it is ever read.
- */
 async function withEnvMode(mode, fn) {
   const prev = process.env.WORCA_RUN_ROOT;
   process.env.WORCA_RUN_ROOT = mode;
@@ -154,7 +127,6 @@ test('a LEGACY-recorded run resumed while the live flag says `detached` stays le
   assert.match(posix(legacyWorktree), /\.worca-cc\/worktrees\//, 'precondition: a legacy checkout');
   assert.equal(orch1.getState().branch.runRootMode, 'legacy', 'the pin was recorded on the row');
 
-  // Resume with the live flag flipped to `detached` — the record must win.
   const saved = readPipelineForResume(id);
   const b = pausingRunners(() => orchRef, { pause: false });
   const orch2 = createOrchestrator({
@@ -190,7 +162,6 @@ test('a DETACHED-recorded run resumed while the live flag says `legacy` keeps it
   const detachedWorktree = orch1.getState().branch.worktreeDir;
   assert.match(posix(detachedWorktree), new RegExp(`/runs/${id}/repos/`), 'precondition: a run-root checkout');
 
-  // Resume with the live flag rolled BACK to `legacy` — the record must still win.
   const saved = readPipelineForResume(id);
   const b = pausingRunners(() => orchRef, { pause: false });
   const orch2 = createOrchestrator({
@@ -203,7 +174,6 @@ test('a DETACHED-recorded run resumed while the live flag says `legacy` keeps it
   assert.equal(orch2.runRoot, runRoot, 'the deterministic run root was derived');
   assert.equal(orch2.runCwd, detachedWorktree, 'cwd is the recorded run-root checkout');
   for (const s of b.seen) assert.equal(s.runRoot, runRoot, 'every resumed node saw the run root');
-  // Completing after a resume tears the run root down (the resume-finally wiring).
   assert.ok(!existsSync(runRoot), 'and teardown reclaimed it on completion');
 });
 
@@ -231,12 +201,8 @@ test('the persisted WORKSPACE row itself carries the pin, and still does after p
   orchRef = orch1;
   assert.equal((await withEnvMode('detached', () => orch1.run())).status, 'paused');
   const id = orch1.state.id;
-  // The RAW JSON column must contain the pin — without the artifacts.mjs whitelist
-  // fold, workspace_meta is a fixed set and every paused detached workspace run
-  // would silently resume as legacy with all tests green.
   assert.match(rawPin(id), /"runRootMode":\s*"detached"/, `raw workspace_meta: ${rawPin(id)}`);
 
-  // Resume, pause again: the re-stamp must keep the pin on the row.
   const saved = readPipelineForResume(id);
   const p2 = pausingRunners(() => orchRef);
   const orch2 = createOrchestrator({
@@ -266,19 +232,10 @@ test('the persisted SINGLE-project row carries the pin inside its `branch` colum
   }
 });
 
-// The CLI's default run flow needs no registration, so the `worca resume <id>`
-// hint it prints must resolve the project from the CHILD's cwd when the registry
-// has no match. The no-resume-point guard fires BEFORE resolution, so the seed
-// must carry a resumePoint; the deliberately missing worktreeDir then makes
-// orch.resume() fail at its worktree re-attach check — a deterministic error that
-// can only be reached AFTER projectDir resolution succeeded.
 test('resume an unregistered cwd project -> resolves past "not onboarded"', async () => {
-  // realpath: macOS mkdtemp returns a /var -> /private/var symlinked path while
-  // the child's process.cwd() is physical; keep the test focused on the cwd
-  // fallback itself rather than projectKey's symlink canonicalization.
   const projDir = await realpath(tmpDir('worca-cc-cliresume-proj-'));
   const goneWt = tmpDir('worca-cc-cliresume-wt-');
-  await rm(goneWt, { recursive: true, force: true }); // worktree no longer exists
+  await rm(goneWt, { recursive: true, force: true });
   try {
     const { id } = await seedPipeline(projDir, {
       title: 'paused cwd run', status: 'paused',
@@ -286,9 +243,6 @@ test('resume an unregistered cwd project -> resolves past "not onboarded"', asyn
       resumePoint: graphResumePoint({ pipelineDir: projDir }),
     });
     const r = await run(['resume', id, '--mock', '--yes'], { cwd: projDir });
-    // A re-attach failure is the RESUME site of failure-policy.mjs: the run cannot
-    // be rehydrated, so it ENDS (exit 1, the cause on stderr) — re-parking it would
-    // re-persist the same dead point and re-notify the task source on every attempt.
     assert.equal(r.code, 1, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
     assert.doesNotMatch(r.stderr, /not onboarded/i, `stderr: ${r.stderr}`);
     assert.match(r.stderr, /worktree missing/i, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
@@ -297,11 +251,9 @@ test('resume an unregistered cwd project -> resolves past "not onboarded"', asyn
   }
 });
 
-// A resume that loses the claim (another resumer or a stop took the row) is a refusal, not a crash:
-// one plain line, exit 1. A trigger makes the claim's UPDATE change no row, deterministically.
 test('resume that loses the claim prints one line without a stack and exits 1', async () => {
   const projDir = await realpath(tmpDir('worca-cc-cliresume-lost-'));
-  const wtDir = tmpDir('worca-cc-cliresume-lostwt-');   // present: the worktree check passes and the claim is reached
+  const wtDir = tmpDir('worca-cc-cliresume-lostwt-');
   let trigger = false;
   try {
     const { id } = await seedPipeline(projDir, {
@@ -322,10 +274,6 @@ test('resume that loses the claim prints one line without a stack and exits 1', 
   }
 });
 
-// P8a: `worca resume` refuses a v1 point with exit 2 and the honest message.
-// The guard sits ABOVE the sweep on purpose — sweeping first would NULL the
-// point under test and the caller would read "has no resume point" (exit 1).
-// (Without this test the CLI refusal is dead code — it was, measured.)
 test('resume refuses a v1 resume point: exit 2 and the retirement message', async () => {
   const projDir = await realpath(tmpDir('worca-cc-cliresume-v1-'));
   try {
@@ -342,8 +290,6 @@ test('resume refuses a v1 resume point: exit 2 and the retirement message', asyn
   }
 });
 
-// P3: a paused run without a project resolves to its own work/ folder — never the registry, never the cwd, never
-// "not onboarded". Its work/ is gone here, so the resume stops at the re-attach (after resolution succeeded).
 test('resume a run without a project -> its own work folder, never "not onboarded"', async () => {
   const { id, dir } = await seedPipeline(noProjectWorkDir('abcd1234'), {
     title: 'paused no-project run', status: 'paused',
@@ -358,8 +304,6 @@ test('resume a run without a project -> its own work folder, never "not onboarde
   void dir;
 });
 
-// P3-D11: a run's work folder is never a CLI project — named by --project or as the cwd, it is refused before a
-// pipelines row or a git call (it would take the reserved key and `git init` inside another run's work/).
 test('a run work folder is never a CLI project: --project and the cwd are refused before anything starts', async () => {
   const work = noProjectWorkDir('abcd1234');
   mkdirSync(work, { recursive: true });
@@ -373,8 +317,6 @@ test('a run work folder is never a CLI project: --project and the cwd are refuse
   assert.equal(existsSync(join(work, '.git')), false, 'no git init in the work folder');
 });
 
-// #1450: `--confirm-model` is "Continue on <model>" from the CLI; it is refused, before anything starts, when the run
-// is not waiting on that model (the same checks as POST /api/resume confirmModel).
 test('resume --confirm-model: refused when nothing is pending, on a mismatch, and together with --model', async () => {
   const seed = (rp) => seedPipeline(noProjectWorkDir('abcd1234'), { title: 'confirm run', status: 'paused',
     branch: { workMode: 'none', runRootMode: 'detached' }, resumePoint: graphResumePoint({ pipelineDir: worcaHome(), ...rp }) });
@@ -393,8 +335,57 @@ test('resume --confirm-model: refused when nothing is pending, on a mismatch, an
   assert.doesNotMatch(ok.stderr, /confirm/i, 'a matching confirmation passes the check (it stops later, at the missing work folder)');
 });
 
-// Workflow tests 3a (final review round 2): `worca resume` refuses a test try, as the server does; it would otherwise resolve
-// the try's project key to the person's folder.
+test('resume flags: --flag=value is read, a missing model id is refused, an unknown flag is ignored; no run starts', async () => {
+  const seed = async (point) => (await seedPipeline(noProjectWorkDir('abcd1234'), { title: 'flags run', status: 'paused',
+    branch: { workMode: 'none', runRootMode: 'detached' }, resumePoint: graphResumePoint({ pipelineDir: worcaHome(), ...point }) })).id;
+  const statusOf = (id) => getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(id).status;
+  const unknownX = /^worca resume: unknown model "x"; add it to the catalog first$/m;
+  const reached = /work folder missing/;
+  const rows = [
+    [['--model=x'], unknownX],
+    [['--model', 'x'], unknownX],
+    [['--nope', '--nah=1', '--model=x'], unknownX],
+    [['--engine=codex', '--model=claude-opus-5-5'], /^worca resume: model "claude-opus-5-5" runs on claude\b.*, not on codex$/m],
+    [['--confirm-model=claude-opus-5-5'], /not waiting for a model confirmation/],
+    [['--model'], /^worca resume: --model needs a model id$/m],
+    [['--model='], /^worca resume: --model needs a model id$/m],
+    [['--confirm-model'], /^worca resume: --confirm-model needs a model id$/m],
+    [['--engine=codex'], /permission rules this engine cannot enforce/, { guardrailsId: 'normal' }],
+    [['--engine=codex', '--allow-unguarded-engine'], reached, { guardrailsId: 'normal' }],
+    [['--engine=codex', '--allow-unguarded-engine=false'], /permission rules this engine cannot enforce/, { guardrailsId: 'normal' }],
+    [['--engine'], reached],
+    [['--effort'], reached],
+    [['--reason'], reached],
+  ];
+  const ids = [];
+  for (const [, , point] of rows) ids.push(await seed(point));
+  await checkRows(await Promise.all(rows.map(async ([flags, re], i) => {
+    const r = await run(['resume', ids[i], '--mock', '--yes', ...flags]);
+    return { name: flags.join(' '), run: () => {
+      assert.equal(r.code, 1, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
+      assert.match(r.stderr, re);
+      if (re !== reached) assert.equal(statusOf(ids[i]), 'paused', 'refused before anything started');
+    } };
+  })));
+  const last = await seed();
+  const r = await run(['resume', '--effort', 'high', '--reason', 'why', last, '--model=x']);
+  assert.match(r.stderr, unknownX, 'the id is found after flags that take a value');
+  assert.equal(statusOf(last), 'paused');
+});
+
+test('resume refuses a workspace run whose workspace is gone: exit 1 with the app\'s reason, and the run stays paused', async () => {
+  const a = await realpath(tmpDir('worca-cc-cliresume-ws-'));
+  const members = [{ projectKey: projectKey(a), projectDir: a, projectName: 'a' }];
+  const { id } = await seedWorkspacePipeline(a, 'wks-gone-0000abcd', {
+    title: 'Pair run', status: 'paused', resumePoint: graphResumePoint({ pipelineDir: a }),
+    workspaceId: 'wks-gone-0000abcd', workspaceName: 'Pair', projects: members,
+  }, members);
+  const r = await run(['resume', id, '--mock', '--yes'], { cwd: a });
+  assert.equal(r.code, 1, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
+  assert.equal(r.stderr.trim(), 'worca resume: workspace for this pipeline (or one of its members) is not onboarded on this machine');
+  assert.equal(getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(id).status, 'paused');
+});
+
 test('resume refuses a workflow-test try: exit 1, before any project is resolved', async () => {
   const projDir = await realpath(tmpDir('worca-cc-cliresume-try-'));
   try {

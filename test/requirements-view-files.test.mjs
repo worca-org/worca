@@ -1,9 +1,10 @@
-// test/requirements-view-files.test.mjs — the Requirements page's files in jsdom with a fake API (plans/requirements-a8-design.md §6;
-// design round 3, boards 15–21).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { stylePart } from './helpers/style-part.mjs';
+import { backdropClick, discardChanges, discardPrompt, pressEscape } from './helpers/popups.mjs';
+import { calendarDaysAgo } from './helpers/calendar-days-ago.mjs';
 
 const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost:4317/#requirements' });
 for (const k of ['document', 'location', 'Event', 'HTMLElement', 'window', 'File']) {
@@ -14,10 +15,9 @@ let answer = true;
 window.confirm = (q) => { asked.push(q); return answer; };
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 8; i += 1) await tick(); };
-/** n calendar days before today, at local noon: age() counts calendar days, so DST cannot shift it. */
-const daysAgo = (n) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - n); return d.toISOString(); };
 after(() => window.close());
 const { createRequirementsView, sizeText, uploadBatches } = await import('../ui/public/requirements-view.mjs');
+const { UNREACHABLE_DETAIL } = await import('../ui/public/action-errors.mjs');
 
 function fakeApi(routes) {
   const calls = [];
@@ -34,7 +34,7 @@ function fakeApi(routes) {
 }
 const make = () => {
   const host = document.createElement('div'); const msgEl = document.createElement('p'); const subEl = document.createElement('div');
-  document.body.replaceChildren(host);   // one page in the document: jsdom's '#id' lookups go through the document
+  document.body.replaceChildren(host);
   const routed = [];
   const view = createRequirementsView({ host, subEl, msgEl, deps: { route: (p) => routed.push(p) } });
   return { host, msgEl, view, routed };
@@ -42,7 +42,7 @@ const make = () => {
 const text = (el) => (el ? el.textContent.replace(/\s+/g, ' ').trim() : null);
 const mkFile = (name, content, type = 'text/plain') => new window.File([content], name, { type });
 const drop = (el, files) => { const ev = new window.Event('drop', { bubbles: true, cancelable: true }); ev.dataTransfer = { types: ['Files'], files }; el.dispatchEvent(ev); };
-const overCap = (name) => mkFile(name, 'x'.repeat(25 * 1024 * 1024 + 1));   // the one refusal left: over 25 MB
+const overCap = (name) => mkFile(name, 'x'.repeat(25 * 1024 * 1024 + 1));
 const pick = (input, files) => { Object.defineProperty(input, 'files', { value: files, configurable: true }); input.dispatchEvent(new window.Event('change')); };
 
 const INTERVIEW = { model: 'claude-opus-5-5', label: 'Opus 5.5', effort: 'medium', source: 'default' };
@@ -73,12 +73,8 @@ const openNew = async (list = LIST, extra = {}) => {
   await m.view.show('new');
   return { ...m, calls, zone: m.host.querySelector('.req-new-files .req-drop') };
 };
-/** Every selector's first rule sits inside the Requirements block (before marketplace P3); those rules use tokens only. */
 function assertInRequirementsBlock(selectors) {
-  const css = readStyleCss();
-  const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
-  const end = css.indexOf('/* ── marketplace P3 ── */');
-  assert.ok(start > 0 && end > start, 'the block markers');
+  const { css, start, end } = stylePart('requirements/requirements.css');
   for (const sel of selectors) {
     const at = css.indexOf(sel);
     assert.ok(at > start && at < end, `${sel} inside the Requirements block`);
@@ -87,11 +83,8 @@ function assertInRequirementsBlock(selectors) {
   assert.ok(lines.every((l) => !/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(l)), 'tokens only');
 }
 
-// ── board 15: New feature with files ─────────────────
-
 test('board 15: a Files field after Describe it: the drop zone, its limits, the privacy note naming the model; no chips yet', async () => {
   const { host, zone } = await openNew();
-  // A6.1: Describe it's label shares a row with From a ticket… (.req-import-labrow)
   const ids = [...host.querySelectorAll('.req-new .field > label, .req-new .field > .req-import-labrow > label')].map((l) => l.getAttribute('for'));
   assert.deepEqual(ids, ['req-new-title', 'req-new-desc', 'req-new-files-input', 'req-new-target']);
   assert.equal(text(host.querySelector('.req-new-files > label')), 'Files optional: emails, a spec, screenshots, a mockup');
@@ -273,8 +266,6 @@ test('style.css: board 15 rules inside the Requirements block, tokens only', () 
   assertInRequirementsBlock(['.req-new-files', '.req-drop', '.req-new-chip', '.req-file-refused', '.req-reading', '.req-files-privacy', '.req-msg-warn']);
 });
 
-// ── board 16: the Files card ─────────────────
-
 test('board 16: the Files card follows Ready to start? in the right column; head, hint, Add files, the privacy note; the header chip "N files"', async () => {
   const { host } = await openFeature(feature());
   const right = host.querySelector('.req-right');
@@ -357,7 +348,6 @@ test('board 16: reading (with and without an estimate), failed with each reason 
   const week = await openFeature(feature({ resetPeriod: 'weekly', attachments: [states[6]] }));
   assert.match(week.host.querySelector('.req-file-state').textContent, /used up for this week\./);
   for (const id of ['ratt_000000000001', 'ratt_000000000003', 'ratt_000000000007']) assert.equal(row(id).querySelector('.req-file-pencil'), null, id);
-  // D1: every file has its switch, except while it is being read (a file Worca could not read may still go to the run)
   assert.equal(row('ratt_000000000001').querySelector('[data-ui="file-send-ratt_000000000001"]'), null, 'not while reading');
   for (const id of ['ratt_000000000003', 'ratt_000000000007']) assert.ok(row(id).querySelector(`[data-ui="file-send-${id}"]`), id);
 });
@@ -392,8 +382,6 @@ test('a question that came from a file says "From <name>:" before its why; What 
     'Worca works from the shop brief and the files below. Orders is described in the brief. It has not done a code look for this feature.');
 });
 
-// Upstream's design-language test bans a 44px height on a control (OFF_SCALE), so the 44 px targets at 390 px are
-// hit areas past the visible control.
 test('style.css: the Files card rules (and the phone rules) inside the Requirements block, tokens only', () => {
   assertInRequirementsBlock(['.req-files{', '.req-file{', '.req-file-top', '.req-file-took', '.req-clamp', '.req-file-failed', '.req-file-history', '.req-file-send']);
   const css = readStyleCss();
@@ -402,8 +390,6 @@ test('style.css: the Files card rules (and the phone rules) inside the Requireme
   assert.match(css, /\.req-files \.switch-row::after\{content:"";position:absolute;inset:-8px 0\}/, 'the 28px switch row');
   assert.match(css, /\.req-files \.req-ico::after\{content:"";position:absolute;inset:-8px\}/, 'a 28px icon button: 44 x 44');
 });
-
-// ── boards 16 / 20: the ⋯ menu, focus, live regions, uploads, XSS, flag off ─────────────────
 
 test("board 16/20: a file's ⋯ is named for it and opens a menu with Open and Edit what Worca took from it (the pencil at phone width)", async () => {
   const { host } = await openFeature(feature());
@@ -527,8 +513,6 @@ test('style.css: board 20 hides the pencil below 600 px (it is in the ⋯ menu);
   assert.match(rule('.req-menu .hd-menu'), /position:absolute/, 'a menu floats under its trigger');
 });
 
-// ── the reading line's AA ink, the editor's Escape and caret, a dropped draft, focus at 10 files ─────────
-
 test('style.css: the "Reading N files…" badge takes --blue-ink-strong on --blue-bg (AA), inside the Requirements block', () => {
   const css = readStyleCss();
   assertInRequirementsBlock(['.req-reading .badge.blue']);
@@ -604,7 +588,6 @@ test('an upload that fills the card (10 files) disables Add files; the focus goe
   assert.deepEqual([document.activeElement === head, head.getAttribute('tabindex'), head.textContent], [true, '-1', 'Files · 10']);
 });
 
-// ── board 21: the menu, Replace, Ask, sources ─────────────────
 const HREF = '/api/requirements/4/attachments/ratt_00000000000a';
 const OK = { feature: feature(), turns: [] };
 const openMenu = (host) => { host.querySelector('[data-ui="file-more-ratt_00000000000a"]').click(); return host.querySelector('[data-menu="file-ratt_00000000000a"] [role="menu"]'); };
@@ -794,6 +777,27 @@ test('board 21: Replace without an edited summary has no choice; Escape and Canc
   assert.equal(host.querySelector('.req-files .req-file-refused').textContent, 'huge.pdf was not added: it is over 25 MB.');
 });
 
+test('board 21: Replace: a changed choice is asked about before Escape drops it; without a choice a click outside closes too', async () => {
+  const m = await openFeature(feature({ attachments: [att({ summaryEdited: true })] }));
+  const choose = (host) => pick(host.querySelector('[data-menu="file-ratt_00000000000a"] input[type="file"]'), [mkFile('b.md', '# b')]);
+  const wrap = () => document.querySelector('.req-dlg-wrap');
+  choose(m.host);
+  backdropClick(window, wrap());
+  document.querySelector('[data-ui="replace-keep"]').click();
+  backdropClick(window, wrap());
+  assert.ok(wrap() && !discardPrompt(document), 'with a choice a click outside does nothing');
+  pressEscape(window);
+  assert.ok(discardPrompt(document) && wrap(), 'Keep my text was picked: Escape asks');
+  discardChanges(document);
+  await tick();
+  assert.equal(wrap(), null);
+  const plain = await openFeature(feature());
+  choose(plain.host);
+  assert.ok(wrap());
+  backdropClick(window, wrap());
+  assert.equal(wrap(), null, 'buttons only: a click outside is the safe No');
+});
+
 test('board 21: Read again asks first on an edited summary; Remove asks before deleting', async () => {
   const { host, calls } = await openFeature(feature({ attachments: [att({ summaryEdited: true })] }), { [`POST ${HREF}/read-again`]: OK, [`DELETE ${HREF}`]: OK });
   asked.length = 0;
@@ -883,8 +887,6 @@ test('style.css: board 20 puts the pencil in the menu below 600 px; board 21 rul
   assert.match(rule('.req-spec a.req-src-tag::after'), /inset:-13px -4px/, 'a source link has a 44 px target at phone width');
 });
 
-// ── an ask in progress, a repaint mid-request, renamed sources, error copy, a cancelled picker ─────────
-
 test('an ask in progress: the blue Asking… badge (one role=status node) and "Worca is looking for: …"; the menu waits; cleared by the answer', async () => {
   let f = feature({ attachments: [att({ asking: 'What about refunds?' })] });
   const { host, view } = await openFeature(null, { 'GET /api/requirements/4': () => ({ feature: f, turns: [] }) });
@@ -966,7 +968,7 @@ test('error copy: the Replace dialog, the ask panel and the start dialog never s
   globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
   host.querySelector('[data-ui="file-ask-go-ratt_00000000000a"]').click();
   await settle();
-  assert.equal(host.querySelector('.req-file-askmsg').textContent, 'Worca could not finish that. Try again.', 'a network failure too');
+  assert.equal(host.querySelector('.req-file-askmsg').textContent, UNREACHABLE_DETAIL, 'a lost question may have been asked');
   host.querySelector('[data-ui="start-anyway"]').click();
   const reason = document.getElementById('req-dlg-reason');
   reason.value = 'Now.';
@@ -975,7 +977,10 @@ test('error copy: the Replace dialog, the ask panel and the start dialog never s
   [...document.querySelectorAll('.req-dialog button')].at(-1).click();
   await settle();
   assert.equal(document.querySelector('.req-dialog .req-dlg-msg').textContent, 'Worca could not finish that. Try again.');
-  document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));   // close it: its key handler is on the document
+  pressEscape(window);
+  assert.ok(document.querySelector('.req-dialog'), 'the reason was not saved: Escape asks first');
+  discardChanges(document);
+  await tick();
   assert.equal(document.querySelector('.req-dialog'), null);
 });
 
@@ -991,7 +996,7 @@ test('Replace with a newer version… hands the focus to the ⋯ before the pick
   assert.equal(document.activeElement.getAttribute('data-ui'), 'file-more-ratt_00000000000a');
   assert.equal(document.querySelector('.req-dialog'), null, 'nothing picked: no dialog');
 });
-// ── board 18: Ready to build, Files for the run ─────────────────
+
 const DOC_HREF = '/api/requirements/brief/project/shop-1/documents/ratt_0000000000d1';
 const doc = (over = {}) => { const { sendWithRun, ...rest } = att(); return { ...rest, id: 'ratt_0000000000d1', name: 'glossary.pdf', sendWithEveryRun: true, href: DOC_HREF, ...over }; };
 const ready = (over = {}) => feature({ status: 'done', state: 'ready', readiness: readiness(true), ...over });
@@ -1077,7 +1082,6 @@ test('board 18: a second press while the first is on its way sends nothing more'
 test('board 18: a file the server says cannot go (sendable: false) cannot be switched on, chip or switch; switched on, it can be left out', async () => {
   const stuck = att({ status: 'failed', summary: '', sendable: false, error: { code: 'STORE_FAILED', message: 'Worca could not store the new version. Replace it again.' } });
   const gone = att({ id: 'ratt_00000000000b', name: 'notes.md', sendable: false, sendWithRun: true, href: '/api/requirements/4/attachments/ratt_00000000000b' });
-  // a read that failed on a temporary copy, its body fine: the server says it can go, whatever the error's words
   const copy = att({ id: 'ratt_00000000000c', name: 'slow.png', status: 'failed', summary: '', sendable: true,
     error: { code: 'FAILED', message: 'Worca could not open the stored file. Remove it and attach it again.' }, href: '/api/requirements/4/attachments/ratt_00000000000c' });
   const { host, calls } = await openFeature(ready({ attachments: [stuck, gone, copy] }), { 'PATCH /api/requirements/4/attachments/ratt_00000000000b': OK });
@@ -1091,7 +1095,6 @@ test('board 18: a file the server says cannot go (sendable: false) cannot be swi
   assert.deepEqual(lines.map((l) => l.textContent), [why('support-tickets.pdf'), why('notes.md')]);
   assert.equal(document.getElementById(a.getAttribute('aria-describedby')), lines[0]);
   assert.equal(document.getElementById(b.getAttribute('aria-describedby')), lines[1]);
-  // the Files card's switch is the same setting: disabled while off, with the same words
   const sw = (id) => host.querySelector(`[data-ui="file-send-${id}"]`);
   assert.deepEqual([sw('ratt_00000000000a').disabled, sw('ratt_00000000000b').disabled, sw('ratt_00000000000c').disabled], [true, false, false]);
   for (const id of ['ratt_00000000000a', 'ratt_00000000000b']) {
@@ -1179,7 +1182,6 @@ test('Decide: three to ask about read "Ask about <first> and 2 more"; a file sti
   const reading = await openFeature(feature({ status: 'done', state: 'decide', unaskedFiles: ['ratt_00000000000c'],
     attachments: [mk('ratt_00000000000c', 'b.pdf', { status: 'reading', summary: '' })] }));
   assert.equal(reading.host.querySelector('[data-ui="follow-up"]'), null, 'the follow-up waits for the read (D8)');
-  // one read, one still being read: no file button at all, the follow-up takes both after the read
   const mixed = await openFeature(feature({ status: 'done', state: 'decide', unaskedFiles: ['ratt_00000000000b', 'ratt_00000000000c'],
     attachments: [mk('ratt_00000000000b', 'a.pdf'), mk('ratt_00000000000c', 'b.pdf', { status: 'reading', summary: '' })] }));
   assert.equal(mixed.host.querySelector('[data-ui="follow-up"]'), null);
@@ -1205,34 +1207,31 @@ test('style.css: board 18 rules inside the Requirements block, tokens only', () 
 });
 
 test('style.css: board 18 on the type scale and the 6px corner; AA inks; 44px hit areas at phone width', () => {
-  const css = readStyleCss();
-  const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
-  const block = css.slice(start, css.indexOf('/* ── marketplace P3 ── */'));
+  const { text: block } = stylePart('requirements/requirements.css');
   const rule = (sel) => { const at = block.indexOf(`\n${sel}{`); return at < 0 ? '' : block.slice(at + sel.length + 2, block.indexOf('}', at)); };
   const chip = rule('.req-fpick');
   assert.match(chip, /border:1px dashed /);
   assert.match(chip, /border-radius:var\(--r-sm\)/);
   assert.match(chip, /font-size:var\(--fs-meta\)/);
   assert.match(chip, /color:var\(--ink-2\)/, 'the name and the + on --panel: 6.6:1');
-  // attached: a green outline and a green check, no fill (A2's .req-confirm[aria-pressed="true"] pattern);
-  // on .on, so ui-shared-controls' "no on control is filled green" watches it
   assert.equal(rule('.req-fpick.on'), 'border:1px solid var(--green-ink-strong);background:var(--panel);color:var(--green-ink-strong)', 'the check and outline 5.7:1 on --panel');
   assert.equal(rule('.req-fpick.on .req-fpick-name'), 'color:var(--ink)', 'one weight on and off: no shift when pressed');
   assert.doesNotMatch(block, /(?:^|\n)\.req-fpick(?![\w-])[^{]*\{[^}]*(?:--green-bg|font-weight)/, 'no green fill and no weight change on any chip rule');
   assert.doesNotMatch(block, /\.req-fpick\[aria-pressed/, 'no aria-pressed selector beside .on');
   assert.match(rule('.req-fpick-group'), /color:var\(--ink-2\)/);
-  const phone = block.slice(block.indexOf('/* Board 18 at phone width'));
+  const phoneAt = block.lastIndexOf('@media (max-width:600px){', block.indexOf('.req-fpick::after'));
+  assert.ok(phoneAt >= 0, 'the phone rules');
+  const phone = block.slice(phoneAt, block.indexOf('\n}', phoneAt));
   assert.match(phone, /\.req-fpick::after\{content:"";position:absolute;inset:-8px 0\}/);
   assert.match(phone, /\.req-fpicks\{row-gap:14px\}/);
 });
 
-// ── board 19: the brief's Documents ─────────────────
 const BRIEF_URL = '/api/requirements/brief/project/shop-1';
 const madeBrief = (over = {}) => ({
   brief: { id: 3, scopeType: 'project', scopeKey: 'shop-1', status: 'ready', sections: { product: 'A shop.', users: [{ name: 'Buyer', can: 'buys', source: 'glossary.pdf' }],
     terms: [{ term: 'Order', meaning: 'a purchase', source: 'glossary.pdf' }], areas: [{ name: 'Orders', text: 'checkout', status: 'exists', files: [], source: 'glossary.pdf' }] },
   edited: {}, sources: [{ project: 'shop-1', branch: 'main', ref: 'refs/heads/main', sha: '3f9c2a1deadbeef00' }], files: [], seed: null, model: 'claude-opus-5-5',
-  costUsd: 1.42, error: null, madeBy: 'po', madeAt: daysAgo(2), updatedAt: '2026-10-21T10:00:00Z' },
+  costUsd: 1.42, error: null, madeBy: 'po', madeAt: calendarDaysAgo(2), updatedAt: '2026-10-21T10:00:00Z' },
   target: { name: 'shop', branch: 'main', repositories: 1, leftOut: [], slow: [] }, notes: { scopeType: 'project', scopeKey: 'shop-1', body: '', lookAtCode: true },
   estimate: { costUsd: 1.5, model: { id: 'claude-opus-5-5', label: 'Opus 5.5' } }, usedBy: [], staleness: null,
   documents: [doc({ sendWithEveryRun: false })], interview: INTERVIEW, resetPeriod: 'monthly', ...over });
@@ -1289,7 +1288,6 @@ test('style.css: board 19 rules inside the Requirements block, tokens only', () 
   assertInRequirementsBlock(['.req-docs-foot', '.req-brief-src']);
 });
 
-// ── board 19: the documents behave as the Files card's files ─────────────────
 const DOC2 = `${BRIEF_URL}/documents/ratt_0000000000d2`;
 const docN = (i, over = {}) => doc({ id: `ratt_00000000${String(i).padStart(2, '0')}dd`, name: `d${i}.md`, kind: 'text', href: `${BRIEF_URL}/documents/ratt_00000000${String(i).padStart(2, '0')}dd`, ...over });
 
@@ -1464,16 +1462,12 @@ test("board 19: without documents the page is A7's: How Worca uses it reads the 
 });
 
 test('style.css: board 19 at phone width: the Documents card shares the Files card rules (44px hit areas), the source hint is on the type scale', () => {
-  const css = readStyleCss();
-  const start = css.indexOf('/* Requirements page (plans/requirements-design.md section 6). Tokens only. */');
-  const block = css.slice(start, css.indexOf('/* ── marketplace P3 ── */'));
+  const { text: block } = stylePart('requirements/requirements.css');
   const rule = (sel) => { const at = block.indexOf(`\n${sel}{`); return at < 0 ? '' : block.slice(at + sel.length + 2, block.indexOf('}', at)); };
   assert.match(rule('.req-docs .req-docs-foot'), /border-top:1px solid var\(--line\)/);
   assert.match(rule('.req-brief-src'), /font-size:var\(--fs-meta\)/);
   assert.match(block, /\.req-files \.switch-row::after\{content:"";position:absolute;inset:-8px 0\}/, 'the Documents card is a .req-files card');
 });
-
-// ── documents speak for every run; a dialog closes with its brief ─────────────────
 
 test('board 19: a Replace dialog closes when the brief page is left (to the list, or to another brief); the page is not inert', async () => {
   const OTHER = '/api/requirements/brief/project/cafe-1';
@@ -1522,8 +1516,6 @@ test("board 16: a feature file keeps its own lines (the run, the next round, the
   assert.equal(host.querySelector('.req-files .req-file-unsendable').textContent,
     'b.pdf cannot go with the run: Worca could not open the stored file. Replace it, or leave it out of the run.');
 });
-
-// ── the Replace dialog's description, a failure without a reason, the history's phone target, the chips' focus ring ──
 
 test('Replace: the dialog is described by its lead (the new file, its kind, size, cost and the switch line); the id is the only one', async () => {
   const { host } = await openFeature(feature());

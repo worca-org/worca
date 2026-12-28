@@ -1,18 +1,13 @@
-// test/ui-tab-fold.test.mjs — which tabs of a detail screen's tab line go under "More" at a given width (jsdom does no
-// layout, so the decision is a pure function: widths in, folded keys out). The wiring is test/ui-detail-tabs.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { foldTabs } from '../ui/public/tab-fold.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const tabs = (...pairs) => pairs.map(([key, width]) => ({ key, width }));
-// A run page's ten tabs in table order. Gap 10, More 50.
 const TABS = tabs(['overview', 100], ['task', 60], ['diff', 60], ['artifacts', 90], ['actions', 80], ['workflow', 90],
   ['qa', 60], ['logs', 60], ['sessions', 80], ['agents', 70]);
 const fold = (over = {}) => foldTabs({ tabs: TABS, active: 'overview', avail: 1000, gap: 10, more: 50, ...over });
-// All ten drawn: 750 of tabs and 9 gaps.
 const ALL = 840;
-// The foldable tabs, in the order they give way.
 const RIGHT_TO_LEFT = ['agents', 'sessions', 'logs', 'qa', 'workflow', 'actions', 'artifacts', 'diff', 'task'];
 
 test('all tabs that fit: nothing folds, no More', async () => {
@@ -26,7 +21,6 @@ test('all tabs that fit: nothing folds, no More', async () => {
 
 test('a narrow bar folds from the right end: Agents, Sessions, Logs, Q&A before Workflow and Actions', async () => {
   await checkRows([
-    // 680 of tabs, More and 9 gaps: 820.
     { name: 'one tab', run: () => assert.deepEqual(fold({ avail: ALL - 1 }), ['agents']) },
     { name: 'it fits with that one gone', run: () => assert.deepEqual(fold({ avail: 820 }), ['agents']) },
     { name: 'two tabs', run: () => assert.deepEqual(fold({ avail: 819 }), ['agents', 'sessions']) },
@@ -42,7 +36,6 @@ test('the gaps and More count once something folds; More is not counted while no
   await checkRows([
     { name: 'no More: two tabs and one gap', run: () => assert.deepEqual(run(210), []) },
     { name: 'the gap tips it', run: () => assert.deepEqual(run(209), ['task']) },
-    // 680 of tabs and 8 gaps would fit in 800; More and its gap do not.
     { name: 'More and its gap tip it', run: () => assert.deepEqual(fold({ avail: 800 }), ['agents', 'sessions']) },
   ]);
 });
@@ -52,7 +45,6 @@ test('Overview and the open tab are never folded', async () => {
     { name: 'the open tab is skipped', run: () => assert.deepEqual(fold({ active: 'agents', avail: ALL - 1 }), ['sessions']) },
     { name: 'a tiny bar keeps Overview, the open tab and More', run: () => assert.deepEqual(
       fold({ active: 'actions', avail: 1 }), RIGHT_TO_LEFT.filter((k) => k !== 'actions')) },
-    // Overview, Task, the open Agents and More: 280 and 3 gaps.
     { name: 'the open tab past the fold point takes room', run: () => assert.deepEqual(
       fold({ active: 'agents', avail: 310 }), RIGHT_TO_LEFT.slice(1, 8)) },
     { name: 'no open tab', run: () => assert.deepEqual(fold({ active: null, avail: 1 }), RIGHT_TO_LEFT) },

@@ -1,8 +1,3 @@
-// test/server-health-shutdown.test.mjs
-// GET /api/health and POST /api/shutdown (the server side of `worca ui
-// status|stop`). App imported (no port bind) on an ephemeral http server, temp
-// WORCA_HOME — the api-guardrails pattern. uiControl is reached through _testing
-// so the shutdown branch can be exercised without exiting the test runner.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -20,7 +15,7 @@ let srv, base, uiControl, bearerMatches;
 
 before(async () => {
   process.env.WORCA_MOCK = '1';
-  const mod = await import('../ui/server.mjs'); // imported => no port bind, uiControl empty
+  const mod = await import('../ui/server.mjs');
   ({ uiControl, bearerMatches } = mod._testing);
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -44,7 +39,6 @@ test('GET /api/health identifies the process: name, version, pid, port', async (
 });
 
 test('GET /api/health honours the localhost-only guard like every other route', async () => {
-  // fetch() drops a caller-set Host header (forbidden header name) — go raw.
   const status = await new Promise((res, rej) => {
     const req = http.request({ host: '127.0.0.1', port: srv.address().port, path: '/api/health', headers: { host: 'evil.example:80' } }, (r) => { r.resume(); res(r.statusCode); });
     req.on('error', rej);

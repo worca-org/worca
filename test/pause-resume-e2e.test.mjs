@@ -1,8 +1,3 @@
-// test/pause-resume-e2e.test.mjs
-// Full default workflow in MOCK mode (real phase runners, mock claude): pause at a
-// step boundary (mock nodes finish fast), resume with a fresh instance, finish, and
-// verify history invariants: same id, done status, resume_point cleared, step rows
-// carry mock session ids end-to-end.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';
@@ -20,13 +15,6 @@ test('mock pipeline pauses at a boundary and resumes to done', async () => {
   execSync('git init -q && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m init', { cwd: dir });
 
   const orch1 = createOrchestrator({ projectDir: dir, prompt: 'demo task', auto: true, claude: { mock: true } });
-  // Boundary pause: request pause right after the FIRST node completes; the dispatch
-  // loop's _checkPause fires before the next step spawns. (Mock nodes are fast, so
-  // by the time pause() lands the in-flight step has usually finished -> 'boundary';
-  // if the abort catches the next node's start it is a 'node' pause — both valid.)
-  // The bookend guard is required: the preflight/done BOOKENDS are executions
-  // too (executionId x:preflight:1 / x:done:1) and they also mark 'done'; only a
-  // real graph node's execution must trigger the pause.
   let pausedOnce = false;
   orch1.on('exec', ({ status, nodeId, executionId }) => {
     if (!pausedOnce && status === 'done' && nodeId && !BOOKEND_EXECUTION_IDS.includes(executionId)

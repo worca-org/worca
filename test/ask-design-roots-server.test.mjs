@@ -1,7 +1,3 @@
-// test/ask-design-roots-server.test.mjs — the server half of Design P8 Task 3's chat side (L8.10): startAskTurn hands a
-// locked-down Design chat's turn its design roots (work/, then the design's project), and a Claude one none; in relay mode
-// (agents under their own users) askAgentRelay hands them to the tools it runs in the server. Apart from
-// test/ask-design-roots.test.mjs so the server boot (and its WORCA_HOME) stays away from those unit rows' temp home.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,7 +15,6 @@ after(() => rmSync(projDir, { recursive: true, force: true }));
 const projKey = (await addProject({ name: 'roots-shop', path: projDir })).find((p) => p.name === 'roots-shop').key;
 const projPath = (await listProjects()).find((p) => p.key === projKey).path;
 
-/** A fresh design (the first reply fixes a chat's engine), one message, its finished turn. */
 async function turnOf(model, extra = {}) {
   const d = (await call('POST', '/api/design', { kind: 'web', title: 'Roots', ...extra })).body;
   const r = await call('POST', `/api/ask/threads/${d.threadId}/messages`, { text: 'MOCK_DESIGN_CHAT hi', ...model, design: { designId: d.design.id, pins: [] } });

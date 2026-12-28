@@ -1,12 +1,11 @@
-// The plan index (plan 03 C10, README S14): `plans.json` at the top of a run's folder, found by its exact path in the
-// run's file index, read safely, and checked: the plans in build order, the run's members as a sequence takes them
-// (positions from 1), and the plans the run left open (WF23). It never asks which workflow wrote the file (WF27).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { link, mkdir, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 import { createPipeline, recordArtifact } from '../src/core/artifacts.mjs';
 import { getDb } from '../src/core/db.mjs';
 import { PLAN_INDEX_FILE, PLAN_INDEX_MAX_BYTES, readPlanIndex, membersFromIndex, openPlansOf } from '../src/core/plan-index.mjs';
@@ -18,7 +17,6 @@ after(async () => { for (const d of dirs) await rm(d, { recursive: true, force: 
 
 const setRow = (id, sql, ...args) => getDb().prepare(`UPDATE pipelines SET ${sql} WHERE id = ?`).run(...args, id);
 
-/** design-spec.md WF25's index, verbatim, with `attachments` on p3t1. */
 const WF25 = () => ({
   task: 'Team accounts: roles, invites, billing.',
   plans: [
@@ -34,10 +32,6 @@ const WF25 = () => ({
   },
 });
 
-/**
- * An ended planning run with the four plan files indexed and `index` written at `rel` (JSON unless a string), indexed
- * as Sweep indexes it (kinds `index` and `result`). `index: null` writes no index.
- */
 async function planningRun({ index = WF25(), rel = PLAN_INDEX_FILE } = {}) {
   const dir = gitDir('plan-index');
   dirs.push(dir);
@@ -64,7 +58,7 @@ test('the page\'s index reads: 4 plans in order, positions [], [1], [1], [3]', a
   assert.equal(PLAN_INDEX_MAX_BYTES, 262144);
   const shuffled = WF25();
   shuffled.plans.reverse();
-  delete shuffled.plans[1].status;          // p2t2: missing status is ready
+  delete shuffled.plans[1].status;
   const run = await planningRun({ index: shuffled });
   const index = await readPlanIndex(run.id);
   assert.equal(index.ok, true, JSON.stringify(index));
@@ -82,7 +76,6 @@ test('the page\'s index reads: 4 plans in order, positions [], [1], [1], [3]', a
   assert.deepEqual(members[0].plan, { artifact: { run: run.id, path: 'p1t1-plan.md' }, files: [] });
   assert.deepEqual(members[3], { title: 'Billing page', plan: { artifact: { run: run.id, path: 'p3t1-plan.md' },
     files: ['team-accounts.fig'] }, dependsOn: [3] });
-  // A sweep note between plans carries plan: null.
   const between = WF25();
   between.sweep.open = [{ plan: null, what: 'Who pays for a seat added mid-month?' }];
   const read = await readPlanIndex((await planningRun({ index: between })).id);
@@ -177,4 +170,33 @@ test('an index the run\'s agent swapped for a link or a hard link is not read', 
   await unlink(join(hard.dir, PLAN_INDEX_FILE));
   await link(secret, join(hard.dir, PLAN_INDEX_FILE));
   assert.deepEqual(await readPlanIndex(hard.id), { ok: false, error: `Run ${hard.id} left no plan index (plans.json).` });
+});
+
+async function whenOpened(run, onOpen) {
+  const restore = patchFs('open', (real) => async (p, ...a) => (String(p) === join(run.dir, PLAN_INDEX_FILE) ? onOpen(() => real(p, ...a)) : real(p, ...a)));
+  try { return await readPlanIndex(run.id); } finally { restore(); }
+}
+
+test('an index that is swapped for a link right before it is opened is not read', async () => {
+  const run = await planningRun();
+  const file = join(run.dir, PLAN_INDEX_FILE);
+  const secret = join(tmpDir('plan-index-swap-'), 'secret.json');
+  await writeFile(secret, JSON.stringify(WF25()));
+  let swapped = 0;
+  const got = await whenOpened(run, async (open) => { swapped += 1; await unlink(file); await symlink(secret, file); return open(); });
+  assert.equal(swapped, 1, 'precondition: it was swapped');
+  assert.deepEqual(got, { ok: false, error: `Run ${run.id} left no plan index (plans.json).` });
+});
+
+test('of an index over the limit no more than the limit and one byte is read', async () => {
+  const run = await planningRun({ index: ' '.repeat(PLAN_INDEX_MAX_BYTES * 3) });
+  let bytes = 0;
+  const got = await whenOpened(run, async (open) => {
+    const fh = await open();
+    const read = fh.read.bind(fh);
+    fh.read = async (...a) => { const r = await read(...a); bytes += r.bytesRead; return r; };
+    return fh;
+  });
+  assert.deepEqual(got, cannot(run.id, 'it is larger than 256 KB'));
+  assert.equal(bytes, PLAN_INDEX_MAX_BYTES + 1);
 });

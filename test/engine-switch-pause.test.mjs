@@ -1,10 +1,5 @@
-// test/engine-switch-pause.test.mjs — a session/usage limit an engine hit records that
-// engine (`limitEngine`) on the pause: the done payload, the live state, the resume point and
-// the saved row's state all carry it, so every pause surface can offer the other engine.
-// Any other pause, and a spent OpenRouter free allowance, records none; a resume clears it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 import { execSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -101,6 +96,10 @@ test('helper jobs run on the run engine when it runs them, else on Claude', () =
   assert.deepEqual(effortsForEngine('opencode'), ['minimal', 'low', 'medium', 'high', 'max']);
 });
 
+test('helper jobs read untrusted text: they run only on the engines whose shell Worca can switch off', () => {
+  assert.deepEqual(RUN_ENGINES.filter((e) => helperEngineFor(e) === e), ['claude', 'codex', 'copilot']);
+});
+
 test('a usage limit an agent hit records its engine on every copy of the pause', async () => {
   const dir = gitDir();
   const orch = createOrchestrator({
@@ -124,7 +123,6 @@ test('a usage limit an agent hit records its engine on every copy of the pause',
   const audit = getDb().prepare('SELECT text FROM pipeline_events WHERE pipeline_id = ?').all(orch.state.id).map((e) => e.text).join('\n');
   assert.match(audit, /Resume after the reset, or continue now on OpenAI Codex, GitHub Copilot, Cursor, Antigravity \(AGY\), Goose, OpenCode or Qwen Code, or resume with another model\./);
 
-  // A resume clears it, like the reason.
   const orch2 = createOrchestrator({ projectDir: dir, auto: true, claude: { mock: true }, runners: { producer: async () => ({ status: 'ok', summary: 'done' }), verifier: okVerifier }, resume: saved });
   const r2 = await orch2.resume();
   assert.equal(r2.status, 'done', JSON.stringify(r2));
@@ -167,10 +165,8 @@ test('a spent free-model allowance and an error pause record no engine', async (
   }
 });
 
-// Harness ⟂ provider: whose limit it is follows from the step's connection (src/shared/connections.mjs).
 test('a usage limit on a provider model names the provider and offers no other engine; any usage limit offers another model', async (t) => {
   const { addGlobalModel } = await import('../src/core/settings.mjs');
-  // settings.json follows HOME, not WORCA_HOME (useTempHome): sandbox it for the catalog write, put it back after.
   const prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
   const home = tmpDir('worca-cc-engswitch-home-');
   process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';

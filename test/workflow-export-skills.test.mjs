@@ -17,8 +17,6 @@ after(async () => { await Promise.all(dirs.map((d) => rm(d, { recursive: true, f
 
 const MOCK_SKILL_MD = '---\nname: mock-skill\ndescription: a mock dependency skill\n---\n\nBody of the mock skill.\n';
 
-// Register a fixture agent that declares requiresSkills (no built-in does) and a
-// workflow that references it, then return the workflow id.
 async function fixtureWorkflow(name) {
   await createV2Agent({
     key: 'depNode', displayName: 'Dep Node', description: 'needs a skill',
@@ -52,7 +50,6 @@ test('dep already at destination scope is left untouched (fill:false, not rewrit
   const id = await fixtureWorkflow('Skill Present');
   const dest = await tmp();
   const repoRoot = await makeBundle(true);
-  // Pre-place a DIFFERENT mock-skill at the destination; resolve-and-fill must not overwrite it.
   const existing = MOCK_SKILL_MD + '\nlocally customized\n';
   await mkdir(join(dest, '.claude/skills/mock-skill'), { recursive: true });
   await writeFile(join(dest, '.claude/skills/mock-skill/SKILL.md'), existing, 'utf8');
@@ -61,17 +58,13 @@ test('dep already at destination scope is left untouched (fill:false, not rewrit
   assert.equal(result.written.some((p) => p.includes(join('skills', 'mock-skill') + sep)), false, 'present dep is not rewritten');
 });
 
-// REGRESSION GUARD: filling a dep skill copies its dir but must NEVER clobber a same-named file
-// the user already had there (the dir is filled only because its SKILL.md was absent).
 test('filling a dep skill never clobbers a same-named user file in that skill dir', async () => {
   const id = await fixtureWorkflow('Skill NoClobber');
   const dest = await tmp();
   const repoRoot = await tmp();
-  // Bundle mock-skill carries SKILL.md + helper.txt.
   await mkdir(join(repoRoot, 'skills', 'mock-skill'), { recursive: true });
   await writeFile(join(repoRoot, 'skills', 'mock-skill', 'SKILL.md'), MOCK_SKILL_MD, 'utf8');
   await writeFile(join(repoRoot, 'skills', 'mock-skill', 'helper.txt'), 'BUNDLE VERSION', 'utf8');
-  // Dest skill dir already holds a user-edited helper.txt but NO SKILL.md → resolve-and-fill fills it.
   await mkdir(join(dest, '.claude/skills/mock-skill'), { recursive: true });
   await writeFile(join(dest, '.claude/skills/mock-skill/helper.txt'), 'USER VERSION', 'utf8');
   await applyExport({ workflowId: id, destination: 'project', projectDir: dest, onConflict: 'overwrite', repoRoot });
@@ -79,10 +72,6 @@ test('filling a dep skill never clobbers a same-named user file in that skill di
   assert.match(await readFile(join(dest, '.claude/skills/mock-skill/SKILL.md'), 'utf8'), /mock dependency skill/, 'SKILL.md still filled');
 });
 
-// REGRESSION GUARD (#1): a PLUGIN-bundled dep skill (required by a plugin-origin agent) must
-// resolve at export — resolveDepSkills has to pass pluginDirs + the agent's plugin origin into
-// resolveSkill, exactly as the orchestrator does at run time. Without them, this threw
-// MISSING_SKILL even though the same workflow RUNS fine.
 function installPluginWithSkill(name) {
   const versionDir = join(pluginDir(name), 'versions', 'abc1234');
   mkdirSync(join(versionDir, 'agents'), { recursive: true });
@@ -115,7 +104,7 @@ test('a plugin-bundled dep skill resolves and is filled at export', async () => 
 test('unresolvable dep throws MISSING_SKILL listing searched paths', async () => {
   const id = await fixtureWorkflow('Skill Missing');
   const dest = await tmp();
-  const repoRoot = await makeBundle(false); // bundle without the skill; not at dest either
+  const repoRoot = await makeBundle(false);
   await assert.rejects(
     applyExport({ workflowId: id, destination: 'project', projectDir: dest, onConflict: 'overwrite', repoRoot }),
     (e) => e.code === 'MISSING_SKILL' && /mock-skill/.test(e.message) && /Searched:/.test(e.message),

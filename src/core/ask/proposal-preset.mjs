@@ -1,9 +1,4 @@
-// src/core/ask/proposal-preset.mjs — propose_run's presetId (docs/run-presets.md "Chat", #712 slice 3).
-// The preset's picks fill what the model did not pass; the validator then checks the merged input like any proposal,
-// so a gone guardrail set, workflow or model is named by the usual errors. "As is" (D9): a preset that runs on
-// Permissive — or names no guardrails, which a start reads as the install default (Permissive on an install from
-// before v71, defaultGuardrailSetId), so it is refused too — never
-// becomes a card unless the model names guardrailsId itself.
+import { DEFAULT_WORKFLOW_ID } from '../../shared/workflow-capabilities.mjs';
 
 export const PRESET_PROPOSAL_ERRORS = Object.freeze({
   off: 'presetId cannot be read here — presets are not available to this validator',
@@ -17,14 +12,12 @@ const FILL_KEYS = ['workflowId', 'engine', 'guardrailsId', 'tags', 'sameAsSource
 const CARD_SETUP_KEYS = ['humanInLoop', 'nightMode', 'mcpOptOut', 'syncBeforeStart', 'mock'];
 const given = (v) => v !== undefined && v !== null && v !== '';
 
-/** @returns {{ input: object, errors: string[], cardPreset: object }} */
 export function presetProposalInput(preset, inp) {
   const s = preset.setup || {};
   const errors = [];
   const input = { ...inp };
   delete input.presetId;
   const scope = preset.scope || { kind: 'global', ref: null };
-  // Trimmed, as the validator's str() reads them: ' demo-00000001 ' is that project.
   const pk = String(inp.projectKey ?? '').trim();
   const ws = String(inp.workspaceId ?? '').trim();
   if (scope.kind !== 'global' && !pk && !ws) {
@@ -34,16 +27,13 @@ export function presetProposalInput(preset, inp) {
   }
   if (!given(inp.guardrailsId) && (s.guardrailsId || 'permissive') === 'permissive') errors.push(PRESET_PROPOSAL_ERRORS.permissive(preset.name));
   for (const k of FILL_KEYS) if (!given(inp[k]) && s[k] !== undefined) input[k] = structuredClone(s[k]);
-  const presetWf = s.workflowId || 'wf_default';
-  const sameWf = (input.workflowId || 'wf_default') === presetWf;
+  const presetWf = s.workflowId || DEFAULT_WORKFLOW_ID;
+  const sameWf = (input.workflowId || DEFAULT_WORKFLOW_ID) === presetWf;
   if (sameWf && !given(inp.nodes) && s.overlay?.nodes) {
     input.nodes = {};
     for (const [id, pick] of Object.entries(s.overlay.nodes)) {
       const n = {};
       for (const k of ['model', 'effort', 'subagentModel']) if (typeof pick?.[k] === 'string' && pick[k]) n[k] = pick[k];
-      // A preset snapshot names a model for every node that has one (completeSnapshot). A pick without a model
-      // (effort or subagentModel only) is left off the card: signed out, requireModel would refuse it. Its
-      // fanOut/askQuestions still reach the run through card.preset.setup.overlay.
       if (n.model) input.nodes[id] = n;
     }
   }

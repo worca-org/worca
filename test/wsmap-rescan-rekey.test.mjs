@@ -1,8 +1,3 @@
-// test/wsmap-rescan-rekey.test.mjs — reviews survive an agent's rewording (D7, M14). The join marks
-// every edge whose key an agent chose (`agentKeyed`); an `other` edge is keyed by its label; finalize
-// moves an override whose edge id is gone onto the new edge ONLY on a unique match both ways of
-// (from, to, kind, soft key) among agent-keyed edges (reviewed ones count), onto the one match that has no
-// review of its own. Anything else stays where it was: never dropped, never applied to another edge.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { basename } from 'node:path';
@@ -19,7 +14,6 @@ import * as overrides from '../src/shared/workspace-map/overrides.mjs';
 import { createWorkspace, readWorkspace, readWorkspaceMap, saveWorkspaceScanResult, setWorkspaceEdgeState } from '../src/core/workspaces.mjs';
 
 const { emptyOverrides, setEdgeState, effectiveEdges } = overrides;
-// Read through the namespace: before rekeyOverrides exists the file still loads and each case fails on its own.
 const rekeyOverrides = (ov, map) => overrides.rekeyOverrides(ov, map);
 
 useTempHome(after);
@@ -31,7 +25,6 @@ async function reposOf(spec) {
   return r;
 }
 
-// ── join: the agentKeyed mark on every rule, and `other` edges keyed by their label ──
 const ws = await reposOf({
   api: { 'src/routes.ts': "router.get('/invoices/:id', h)\n" },
   lib: { 'src/reports.ex': 'get "/reports/:id", ReportController, :show\n' },
@@ -88,19 +81,19 @@ const marks = (m) => Object.fromEntries(m.edges.map((e) => [`${e.from}>${e.to} $
 test('join marks every edge whose key an agent chose, on every rule; a code-found key on either side of a merge wins (killer: agentKeyed)', async () => {
   const m = await joinMap({ catalog: catalog(), usage: usage() });
   assert.deepEqual(marks(m), {
-    'ra>api http:GET /invoices/{}': false,        // (a) static consume, static entry
-    'ra>lib http:GET /reports/{}': true,          // (a) static consume, survey-provided entry
-    'rb>lib http:GET /reports/{}': true,          // (b) static fuzzy match into a survey-provided entry
-    'rc>lib http:GET /reports/{}': true,          // (c) a verified use of a survey-provided entry
-    'rc>api http:GET /invoices/{}': false,        // (c) a verified use of a static entry
-    'rd>lib topic:reports.ready': true,           // (d) a failed member's candidate of a survey-provided entry
-    'rd>api topic:orders.created': false,         // (d) a failed member's candidate of a static entry
-    're>api other:export job': true,              // (e) a relation
-    're>api http:GET /invoices/{}': false,        // (e) merged with a static (a) edge of the same id: code keys it
-    're>lib other:callback': true,                // (e) a relation its kind cannot key: other, by its label
-    'rs>lib service:lib': true,                   // a survey consume naming its target
-    'rs>api service:api': false,                  // a static alias resolution
-    'rs>lib other:s3 bucket': true,               // a survey consume of kind other, keyed by its label
+    'ra>api http:GET /invoices/{}': false,
+    'ra>lib http:GET /reports/{}': true,
+    'rb>lib http:GET /reports/{}': true,
+    'rc>lib http:GET /reports/{}': true,
+    'rc>api http:GET /invoices/{}': false,
+    'rd>lib topic:reports.ready': true,
+    'rd>api topic:orders.created': false,
+    're>api other:export job': true,
+    're>api http:GET /invoices/{}': false,
+    're>lib other:callback': true,
+    'rs>lib service:lib': true,
+    'rs>api service:api': false,
+    'rs>lib other:s3 bucket': true,
   });
   for (const e of m.edges) assert.equal(e.id, edgeId(e.from, e.to, e.kind, e.norm));
 });
@@ -116,7 +109,6 @@ test('an other edge is keyed by its folded label: an agent rewording the relatio
   assert.ok(noLabel.edges.some((e) => e.id === edgeId('re', 'api', 'other', 'other:nightly export of invoices')), 'no label: the folded key');
 });
 
-// ── rekeyOverrides: unique, bijective matches only ──
 const X = (from, to, kind, norm, display, agentKeyed = true) => ({ id: edgeId(from, to, kind, norm), from, to, kind, norm, display, label: null,
   detail: null, confidence: 'inferred', sources: ['usage'], agentKeyed, evidence: { from: [], to: [] } });
 const T1 = '2026-09-26T08:00:00.000Z';
@@ -151,14 +143,12 @@ test('no unique match both ways: the orphan stays where it was and no other edge
   assert.equal(rekeyOverrides('garbage', { edges: [ANY_USER] }), 'garbage');
   const blank = setEdgeState(emptyOverrides(), { ...GET_USER, display: '' }, 'rejected', T1);
   assert.equal(rekeyOverrides(blank, { edges: [{ ...ANY_USER, display: ' ' }] }), blank, 'an empty display matches nothing');
-  // An edge effectiveEdges would not show (a corrupt map_json row) is not the override's edge: the override is an orphan.
   const corrupt = { ...GET_USER, from: null };
   assert.deepEqual(Object.keys(rekeyOverrides(ov, { edges: [corrupt, ANY_USER] }).edges), [ANY_USER.id]);
   const taken = setEdgeState(ov, ANY_USER, 'confirmed', T1);
   assert.equal(rekeyOverrides(taken, { edges: [ANY_USER] }), taken, 'a candidate that carries its own override is never a target');
   const twoOrphans = setEdgeState(ov, X('web', 'users', 'http', 'http:PUT /users/{}', 'PUT /users/{id}'), 'confirmed', T1);
   assert.equal(rekeyOverrides(twoOrphans, { edges: [ANY_USER] }), twoOrphans, 'two orphans for one candidate: neither moves');
-  // A method-less rejection whose edge is gone, beside a reviewed GET and a new POST of the same path: two candidates.
   const sibling = setEdgeState(setEdgeState(emptyOverrides(), ANY_USER, 'rejected', T1), GET_USER, 'confirmed', T1);
   const POST_USER = X('web', 'users', 'http', 'http:POST /users/{}', 'POST /users/{id}');
   assert.equal(rekeyOverrides(sibling, { edges: [GET_USER, POST_USER] }), sibling, 'a reviewed edge of the same soft key counts: the rejection never lands on its unreviewed sibling');
@@ -185,7 +175,6 @@ test('the rematch trap: a lost bucket rejection never suppresses the unrelated a
   assert.equal(effectiveEdges(m3, out).find((e) => e.display === 'admin CLI').state, 'auto', 'admin CLI is never suppressed');
 });
 
-// ── finalize: the move happens in saveWorkspaceScanResult, inside its transaction, before the re-render ──
 test('finalize: a rejected edge into a survey-found route stays rejected after the survey rewords the route; an ambiguous re-scan moves nothing (killer: finalize re-key)', async () => {
   const json = (o) => JSON.stringify(o, null, 2) + '\n';
   const r = await reposOf({
@@ -230,7 +219,6 @@ test('finalize: a rejected edge into a survey-found route stays rejected after t
   assert.ok(!text.includes('/reports/:id') && !text.includes('/reports/{id}'), 'the description applies the moved rejection');
   assert.ok(text.includes('(confirmed)'));
 
-  // Two routes of that path now: which one the rejection meant is unknowable, so it moves nowhere.
   const m3 = await scan([['PATCH /reports/{id}', 2, 'patch "/reports/:id"'], ['PUT /reports/{id}', 3, 'put "/reports/:id"']]);
   assert.equal(httpOf(m3).length, 2);
   await saveWorkspaceScanResult(w.id, { map: m3 });

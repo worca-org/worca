@@ -1,7 +1,3 @@
-// test/git-spawn-caches.test.mjs — the caches that keep git process spawns off the UI server's request paths
-// (Windows: each git call blocks the event loop for ~100 ms). isGitRepo's marker memo and its async priming,
-// canonicalProjectRoot with no repository above, the git-guard listing shared by concurrent calls, the History
-// ref snapshot reused across requests, and cliReady's memo. Each cache is shown to re-ask when what it read changes.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
@@ -13,6 +9,8 @@ import { canonicalProjectRoot, _resetCanonicalRootCache, gitMarker, noRepoFrom }
 import { guardedGitEnv, _testing as guardTesting } from '../src/core/git-guard.mjs';
 import { withRefSnapshot, branchExists, _testing as gitInfoTesting } from '../src/core/git-info.mjs';
 import { cliReady, _testing as cliTesting } from '../src/core/cli-resolve.mjs';
+import { gitCalls } from './helpers/git-calls.mjs';
+import { forgetGoneWorktrees } from '../src/core/worktree-registry.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const made = [];
@@ -21,26 +19,8 @@ const tmp = () => { const d = realpathSync(tmpDir('worca-cc-spawncache-')); made
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 const commit = (cwd) => git(cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'c');
 
-// Every git process this module's code starts, sync or async, while `fn` runs (node:child_process patched in place).
 const cp = createRequire(import.meta.url)('node:child_process');
-async function gitCalls(fn) {
-  const calls = [];
-  const names = ['execFileSync', 'spawnSync', 'execFile', 'spawn'];
-  const orig = Object.fromEntries(names.map((n) => [n, cp[n]]));
-  for (const n of names) {
-    cp[n] = function (cmd, args, ...rest) {
-      if (cmd === 'git') calls.push(`${n.endsWith('Sync') ? 'sync' : 'async'} ${(args || []).join(' ')}`);
-      return orig[n].call(this, cmd, args, ...rest);
-    };
-  }
-  syncBuiltinESMExports();
-  try { await fn(); } finally { Object.assign(cp, orig); syncBuiltinESMExports(); }
-  return calls;
-}
-
 beforeEach(() => { _isGitRepoTesting.reset(); _resetCanonicalRootCache(); });
-
-// ── isGitRepo ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 test('isGitRepo: a repeat call is answered from the memo; a folder with no repository above asks git not at all', async () => {
   const repo = tmp(); git(repo, 'init', '-q');
@@ -83,12 +63,16 @@ test('isGitRepo: a bare repository is still found (git discovers it from inside,
   assert.equal(isGitRepo(bare), true, 'as before: rev-parse succeeds there');
 });
 
-test('isGitRepo: a no from git with a marker present (an unusable .git file) is asked again after a short while', () => {
-  const dir = tmp(); writeFileSync(join(dir, '.git'), 'gitdir: /nowhere/at/all\n');
+test('isGitRepo: a no from git with a marker present (an unusable .git file) is asked again after a short while', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const [dir, main] = [tmp(), tmp()]; writeFileSync(join(dir, '.git'), `gitdir: ${join(main, '.git')}\n`);
   assert.equal(isGitRepo(dir), false);
   const n = _isGitRepoTesting.spawns();
   assert.equal(isGitRepo(dir), false);
   assert.equal(_isGitRepoTesting.spawns(), n, 'within the window: from the memo');
+  git(main, 'init', '-q');
+  t.mock.timers.tick(5_000);
+  assert.equal(isGitRepo(dir), true, 'cured with its .git file as it was');
 });
 
 test('primeGitRepoFacts: one async git call per cold path fills isGitRepo and canonicalProjectRoot; warm paths ask nothing', async () => {
@@ -117,14 +101,10 @@ test('canonicalProjectRoot: no repository above answers its fallback without a g
   assert.equal(canonicalProjectRoot(pkg), parent);
 });
 
-// ── git-guard: one listing for concurrent calls ──────────────────────────────────────────────────────────────────
-
-// The memo refuses a listing when a file it read changed in the millisecond the listing started (racy stamps), so a
-// `git init` just before the first call could make it list again. Each guard test gets its own empty global config
-// (the runner's real one is not this test's to watch) and starts only once the setup's writes are in the past.
 async function quietRepo() {
   const repo = tmp(); git(repo, 'init', '-q');
   const globalConfig = join(tmp(), 'gitconfig'); writeFileSync(globalConfig, '');
+  // Why: A config file written in the listing's own millisecond is listed again: without this wait it flakes.
   await new Promise((r) => setTimeout(r, 5));
   return { repo, env: { ...process.env, GIT_CONFIG_GLOBAL: globalConfig } };
 }
@@ -160,7 +140,7 @@ test('guardedGitEnv: a config change after the shared listing is listed again (t
 
 test('guardedGitEnv: a listing the memo refuses (racy) is not shared: each waiting call lists on its own', async () => {
   guardTesting.clearMemo();
-  const prev = guardTesting.setRacyMs(60 * 60 * 1000);   // every file "just changed": nothing is memoized
+  const prev = guardTesting.setRacyMs(60 * 60 * 1000);
   try {
     const repo = tmp(); git(repo, 'init', '-q');
     const before = guardTesting.listings();
@@ -168,8 +148,6 @@ test('guardedGitEnv: a listing the memo refuses (racy) is not shared: each waiti
     assert.equal(guardTesting.listings() - before, 3);
   } finally { guardTesting.setRacyMs(prev); guardTesting.clearMemo(); }
 });
-
-// ── History: the ref snapshot across requests ────────────────────────────────────────────────────────────────────
 
 test('refSnapshot: two History requests read a repository\'s refs once; a new branch is seen by the next one', async () => {
   gitInfoTesting.reset();
@@ -183,12 +161,12 @@ test('refSnapshot: two History requests read a repository\'s refs once; a new br
     git(repo, 'branch', 'feat');
     assert.equal(await withRefSnapshot(() => branchExists(repo, 'feat')), true, 'refs/heads changed: read again');
     assert.equal(gitInfoTesting.refReads() - r0, 2);
-    git(repo, 'branch', 'team/x');   // a new sub-folder of refs/heads
+    git(repo, 'branch', 'team/x');
     assert.equal(await withRefSnapshot(() => branchExists(repo, 'team/x')), true);
-    git(repo, 'branch', 'team/y');   // a new ref in an existing sub-folder
+    git(repo, 'branch', 'team/y');
     assert.equal(await withRefSnapshot(() => branchExists(repo, 'team/y')), true);
     git(repo, 'pack-refs', '--all');
-    git(repo, 'branch', '-D', 'feat');   // deleted from packed-refs only
+    git(repo, 'branch', '-D', 'feat');
     assert.equal(await withRefSnapshot(() => branchExists(repo, 'feat')), false, 'packed-refs changed: read again');
     assert.equal(gitInfoTesting.refReads() - r0, 5);
   } finally { gitInfoTesting.setRefRacyMs(prev); gitInfoTesting.reset(); }
@@ -211,7 +189,7 @@ test('refSnapshot: concurrent History requests share one read; the same repo spe
 });
 
 test('refSnapshot: a ref changed within the racy window is never reused', async () => {
-  gitInfoTesting.reset();   // the default 2 s window: the repository was just made
+  gitInfoTesting.reset();
   const repo = tmp(); git(repo, 'init', '-q', '-b', 'main'); commit(repo);
   const r0 = gitInfoTesting.refReads();
   await withRefSnapshot(() => branchExists(repo, 'main'));
@@ -219,8 +197,6 @@ test('refSnapshot: a ref changed within the racy window is never reused', async 
   assert.equal(gitInfoTesting.refReads() - r0, 2);
   gitInfoTesting.reset();
 });
-
-// ── cliReady ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 test('cliReady memo: a repeat check walks PATH × PATHEXT once; a removed binary and a PATH change are checked again', () => {
   cliTesting.reset();
@@ -252,8 +228,6 @@ test('cliReady memo: off by default with injected seams and off Windows (as befo
   cliReady('claude', undefined, { platform: 'win32', pathEnv: 'C:\\a', exists });
   assert.equal(stats, 2 * n, 'injected seams are never memoized unless the test asks');
 });
-
-// ── Review follow-ups ────────────────────────────────────────────────────────────────────────────────────────────
 
 test('isGitRepo: a linked worktree whose main repository is gone stops saying yes (the .git file did not change)', async () => {
   const main = tmp(); git(main, 'init', '-q', '-b', 'main'); commit(main);
@@ -300,8 +274,6 @@ test('a folder reached through a symlink into a repository subfolder is in that 
   assert.notEqual(gitMarker(link), '');
   assert.equal(noRepoFrom(link), false);
   assert.equal(isGitRepo(link), true);
-  // The root itself is what dev answers too (git's relative --git-common-dir read against the spelled path); this
-  // test pins only that the primed answer is the sync one and needs no git call.
   const root = canonicalProjectRoot(link);
   _isGitRepoTesting.reset(); _resetCanonicalRootCache();
   await primeGitRepoFacts([link]);
@@ -329,4 +301,16 @@ test('isGitRepo: git that could not start is not remembered as "no"', async () =
   syncBuiltinESMExports();
   try { assert.equal(isGitRepo(repo), false); } finally { cp.execFileSync = orig; syncBuiltinESMExports(); }
   assert.equal(isGitRepo(repo), true, 'asked again');
+});
+
+test('forgetGoneWorktrees by a branch: no git call while its worktree is there, in the project and in a worktree of it', async () => {
+  const repo = tmp(); git(repo, 'init', '-q'); commit(repo);
+  const [held, other, gone] = ['held', 'other', 'gone'].map((b) => { const dir = join(tmp(), b); git(repo, 'worktree', 'add', '-q', '-b', b, dir); return dir; });
+  rmSync(gone, { recursive: true });
+  const forget = (cwd) => gitCalls(() => forgetGoneWorktrees(cwd, { branch: 'held', among: [] }));
+  for (const cwd of [repo, other]) assert.deepEqual(await forget(cwd), []);
+  mkdirSync(join(held, '..', 'beside'));
+  rmSync(held, { recursive: true });
+  assert.notDeepEqual(await forget(repo), [], 'it is gone: git says so too before the entry goes');
+  assert.equal(git(repo, 'worktree', 'list').includes('[held]'), false);
 });

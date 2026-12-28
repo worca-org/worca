@@ -1,8 +1,3 @@
-// test/ui-ask-proxy-card.test.mjs
-// The corporate proxy card in the Ask panel (propose_network_proxy_change / propose_corporate_proxy_on): the title,
-// one line per change "Label: before → after", "New connections use it now.", Keep as is / Apply; the applied state
-// reads the result's detail and links to the setting; a declined card is a one-line stub. A card stored before the
-// proxy left Labs (kind 'flag') renders as the enable card: no Labs, no restart.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -19,7 +14,6 @@ const PROXY_CARD = { type: 'proxy', kind: 'settings', patch: { upstream: 'proxy2
   summary: 'Proxy: proxy2.acme.test:3128', upstreamChanged: true, restartNote: 'New connections use it now.', note: 'new office' };
 const ENABLE_CARD = { type: 'proxy', kind: 'enable', patch: { enabled: true }, restartNote: 'New connections use it now.',
   changes: [{ field: 'enabled', label: 'Network proxy', before: 'Off', after: 'On' }], summary: 'Network proxy: On', note: '' };
-/** As stored by an older Worca. */
 const FLAG_CARD = { type: 'proxy', kind: 'flag', set: { corporateProxy: true }, changes: [{ field: 'corporateProxy', label: 'Corporate proxy (Labs)', before: 'Off', after: 'On' }],
   summary: 'Corporate proxy (Labs): On', restartNote: 'Restart Worca to apply.', note: '' };
 

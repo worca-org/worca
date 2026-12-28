@@ -1,7 +1,3 @@
-// test/shared-app-boot.test.mjs — the contract of test/helpers/shared-app-boot.mjs, against the real app: one boot of
-// ui/public/app.js per test file, a reset before each test that leaves nothing of the previous one, and the refusals.
-// Each test passes alone; the "leaves state behind" / "starts clean" pair also pins the beforeEach reset when the
-// file runs whole.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -13,10 +9,11 @@ import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { releaseDom } from './helpers/jsdom-release.mjs';
 import { applyFlags, currentFlags } from '../ui/public/flags.mjs';
 import { applyLevel } from '../ui/public/ui-level.mjs';
+import { guardModal } from '../ui/public/modal-guard.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { sleep, waitFor } from './helpers/wait.mjs';
+import { FLAGS } from '../src/shared/flags/registry.mjs';
 
-// Records every interval of this process, wrapped before the helper wraps the same global, so a test can tell the
-// app's import-time 1 s tick from one a test started.
 const timers = { phase: 'boot', made: [] };
 const nativeSetInterval = globalThis.setInterval;
 globalThis.setInterval = function (fn, ms, ...rest) {
@@ -24,7 +21,6 @@ globalThis.setInterval = function (fn, ms, ...rest) {
   timers.made.push(record);
   return nativeSetInterval.call(this, function (...args) { record.fired++; return fn.apply(this, args); }, ms, ...rest);
 };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const reply = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 const DEFAULT_BODY = { projects: [], config: { steps: {}, customModels: [] }, models: [], efforts: [] };
@@ -32,12 +28,13 @@ const PROJECTS = { projects: [{ name: 'shared', path: '/tmp/shared', exists: tru
 const MEDIA = { matches: false, media: 'stub', addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} };
 let setupWindow = null;
 
+const KEY = FLAGS.find((f) => f.stage === 'experimental' && !f.default).key;
 const app = useSharedApp({ before, beforeEach, after }, {
   url: 'http://localhost:4399/',
   local: { 'shared-boot.local': 'file' },
   session: { 'shared-boot.session': 'file' },
   hooks: { fileHook: 1 },
-  flags: { flagsDemo: true },
+  flags: { [KEY]: true },
   level: 'advanced',
   innerWidth: 1234,
   matchMedia: () => MEDIA,
@@ -50,7 +47,6 @@ const app = useSharedApp({ before, beforeEach, after }, {
   },
 });
 
-// Registered after the helper's before(), so it sees the app as the boot left it.
 let booted = null;
 before(() => {
   timers.phase = 'booted';
@@ -69,7 +65,6 @@ const add = (tag, attrs = {}, parent = app.document.body) => {
 };
 const urls = () => app.calls.map((c) => c.url);
 
-// ── one boot per file ───────────────────────────────────────────────────────
 test('the app is booted once: one window, one calls array and one app.js import for the whole file', async () => {
   assert.equal(app.window, booted.window);
   assert.equal(app.document, booted.window.document);
@@ -101,7 +96,6 @@ test('calls records url and opts; the default fetch answers 200 with an empty ap
   assert.equal(app.calls.find((c) => c.url === '/api/with-opts').opts.method, 'POST');
 });
 
-// ── the reset between tests ─────────────────────────────────────────────────
 const leftover = { ticks: 0, interval: false };
 
 test('reset between tests: this test leaves state behind', async () => {
@@ -114,7 +108,7 @@ test('reset between tests: this test leaves state behind', async () => {
   add('div', { class: 'toast ok' }, app.document.querySelector('#toasts'));
   add('div', { class: 'card-alert' });
   app.go('projects');
-  applyFlags({ flagsDemo: false, commandSummaries: true }, app.document);
+  applyFlags({ [KEY]: false, commandSummaries: true }, app.document);
   applyLevel('simple', app.document);
   app.window.__worcaTestHooks = { leftHook: true };
   await app.window.fetch('/api/left-over');
@@ -142,7 +136,7 @@ test('reset between tests: the next test starts clean', async () => {
   assert.ok(app.document.querySelector('#run-detail'), 'the run page host stays');
   assert.equal(app.window.location.hash, '#runs', 'lands on resetHash');
   assert.deepEqual(currentFlags(app.document), booted.flags, 'the boot flags');
-  assert.equal(currentFlags(app.document).flagsDemo, true);
+  assert.equal(currentFlags(app.document)[KEY], true);
   assert.equal(app.document.documentElement.dataset.level, 'advanced');
   assert.deepEqual({ ...app.window.__worcaTestHooks }, { fileHook: 1 });
   await globalThis.fetch('/api/after-hijack-global');
@@ -166,9 +160,8 @@ test('a reset clears intervals started after the boot and keeps the app\'s own 1
   const seen = ticks;
   await app.fresh();
   const appTicks = fired();
-  await sleep(1200);
+  await waitFor(() => fired() > appTicks);
   assert.equal(ticks, seen, 'the test interval is cleared');
-  assert.ok(fired() > appTicks, 'the import-time tick still fires after resets');
 });
 
 test('a reset puts the boot globals back', async (t) => {
@@ -186,19 +179,43 @@ test('a reset puts the boot globals back', async (t) => {
   assert.equal(globalThis.navigator, app.window.navigator);
 });
 
-test('the reset flushes queued work before it clears overlays and empties calls', async () => {
+test('the reset flushes queued work before it clears intervals and overlays and empties calls', async () => {
   let ran = false;
+  let ticks = 0;
   setTimeout(() => {
     ran = true;
+    setInterval(() => { ticks++; }, 1);
     add('dialog', { open: '' });
     add('div', { class: 'wfv-menu' });
     app.window.fetch('/api/queued-late');
   }, 0);
   await app.fresh();
   assert.equal(ran, true, 'the queued work ran inside fresh()');
+  const seen = ticks;
+  await sleep(5);
+  assert.equal(ticks, seen, 'an interval that the queued work started is cleared too');
   assert.equal(app.document.querySelectorAll('dialog[open]').length, 0);
   assert.equal(app.document.querySelectorAll('body > .wfv-menu').length, 0);
   assert.deepEqual(app.calls, []);
+});
+
+test('a reset closes the open pop-ups through their own close, a changed form too, and fails on one that stays', async () => {
+  const closed = [];
+  const open = (id, kind) => {
+    const modal = add('div', { class: 'viewer-modal', id });
+    add('input', {}, modal);
+    guardModal(modal, { kind, close: () => { closed.push(id); modal.remove(); } }).opened();
+    return modal;
+  };
+  open('left-viewer', 'viewer');
+  const typed = open('left-form', 'form').querySelector('input');
+  typed.value = 'typed';
+  typed.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  await app.fresh();
+  assert.deepEqual(closed, ['left-form', 'left-viewer']);
+  const stays = add('div', { class: 'viewer-modal', id: 'left-stuck' });
+  await assert.rejects(app.fresh(), { message: 'useSharedApp: Escape does not close the open pop-up left-stuck; close it at the end of its test' });
+  stays.remove();
 });
 
 test('fresh() applies per-test storage, hooks, flags, level and hash; the next reset drops them', async () => {
@@ -216,7 +233,7 @@ test('fresh() applies per-test storage, hooks, flags, level and hash; the next r
   assert.equal(app.window.sessionStorage.getItem('shared-boot.session'), 'file');
   assert.deepEqual({ ...app.window.__worcaTestHooks }, { fileHook: 1, testHook: 2 });
   assert.equal(currentFlags(app.document).commandSummaries, true);
-  assert.equal(currentFlags(app.document).flagsDemo, true, 'the boot flags stay under the test\'s own');
+  assert.equal(currentFlags(app.document)[KEY], true, 'the boot flags stay under the test\'s own');
   assert.equal(app.document.documentElement.dataset.level, 'simple');
   assert.equal(app.window.location.hash, '#projects');
   assert.deepEqual(app.calls, [], 'the reset\'s own requests are not the test\'s');
@@ -253,7 +270,6 @@ test('a per-test fetch handler is gone in the next test', async () => {
   assert.equal(testHandler.urls.length, seen);
 });
 
-// ── server frames ───────────────────────────────────────────────────────────
 test('a frame sent after a reset reaches the app, by recv() and by dispatch()', async () => {
   await app.fresh();
   const first = app.uid();
@@ -278,6 +294,16 @@ test('a reset takes the previous test\'s live runs off screen', async () => {
   assert.equal(row(id), null, 'and gone after it');
 });
 
+test('a reset takes a paused run out of the app\'s run list', async () => {
+  const id = app.uid();
+  app.go('runs');
+  app.recv({ type: 'hello', runs: [{ ...live(id), status: 'paused' }] });
+  await app.settle();
+  assert.ok(row(id), 'on screen first');
+  await app.fresh({ hash: 'runs' });
+  assert.equal(row(id), null);
+});
+
 test('go() sets the hash and dispatches hashchange', async () => {
   let changes = 0;
   const count = () => { changes++; };
@@ -299,7 +325,6 @@ test('uid() is unique within the file', () => {
   assert.notEqual(app.uid('p'), p);
 });
 
-// ── refusals ────────────────────────────────────────────────────────────────
 test('fresh() refuses a load-time key, naming it', async () => {
   for (const key of ['url', 'html', 'setup', 'matchMedia', 'innerWidth', 'resetHash']) {
     await assert.rejects(app.fresh({ [key]: 'x' }),
@@ -317,7 +342,6 @@ test('a second useSharedApp in one file throws', () => {
     { message: 'useSharedApp: one shared app per test file' });
 });
 
-// ── child runs: what only a whole file can show ─────────────────────────────
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const url = (rel) => JSON.stringify(pathToFileURL(join(ROOT, rel)).href);
 

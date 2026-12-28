@@ -4,9 +4,6 @@ import { readFileSync } from 'node:fs';
 import { bootBridge, SLOT_HERO } from './helpers/design-bridge.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-// C-6 additions (P7 Task 8): board in the build doc, play/pause/seek and the film's time in the run doc, and the
-// real deck-stage told it is presenting so its own overlay and rail stay off.
-
 const BOARD = { cols: 3, s: 0.178703, gap: 12, pad: 16, padB: 76, r: 8, bg: '#101217' };
 const SRC = readFileSync(new URL('../assets/deck-kit/deck-stage.js', import.meta.url), 'utf8');
 const DECK = '<!doctype html><html><head></head><body><deck-stage width="1920" height="1080" no-rail><section data-section="s1" data-label="A"></section><section data-section="s2" data-label="B"></section></deck-stage></body></html>';
@@ -33,7 +30,7 @@ test('play, pause and seek reach the film in the run doc only; garbage is an err
   const F = { play: () => calls.push('play'), pause: () => calls.push('pause'), seek: (t) => calls.push(t) };
   const r = bootBridge({ mode: 'run', html: SLOT_HERO }); r.win.F = F;
   r.send('play', {}); r.send('pause', {}); r.send('seek', { at: 1.5 }); r.send('seek', { at: -1 }); r.send('seek', { at: 'x' });
-  r.send('seek', { at: 0 }); r.send('seek', { at: -0.001 });   // review M6: Home and a press left of the lane send 0
+  r.send('seek', { at: 0 }); r.send('seek', { at: -0.001 });
   assert.deepEqual(calls, ['play', 'pause', 1.5, 0]);
   assert.deepEqual(r.of('err').map((e) => e.code), ['bad-message', 'bad-message', 'bad-message']);
   const none = bootBridge({ mode: 'run', html: SLOT_HERO }); none.send('play', {}); none.send('seek', { at: 1 }); assert.deepEqual(none.of('err'), [], 'a page with no film just ignores it');

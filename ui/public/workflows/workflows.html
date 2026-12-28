@@ -1,8 +1,3 @@
-        <!-- ===== VIEW: WORKFLOWS (full screen: canvas + Library + composer chat) ===== -->
-        <!-- The editor of record for workflows, agents and scripts (replaced #composer, #agents,
-             #scripts, #agent-create; app.js MOVED_ROUTES keeps their addresses). Visible at every
-             interface level. Everything that is not the canvas carries data-canvas-keys="off", so
-             the composer's document keydown never edits the graph from there. -->
         <section class="view hidden" data-view="workflows">
           <div class="wfv" id="wfv">
             <div class="wfv-stage" id="wfv-stage">
@@ -126,7 +121,6 @@
                     </template>
                   </div>
                   <div class="wfv-pane" data-pane="agent-new" hidden>
-                    <!-- Step 1: brief -->
                     <div class="wiz-step" id="agw-step-1">
                       <div class="field"><label for="agw-name">Agent name</label>
                         <input id="agw-name" class="input" type="text" placeholder="e.g. Docs Writer" spellcheck="false" /></div>
@@ -157,7 +151,6 @@
                       </div>
                     </div>
 
-                    <!-- Step 2: live generation -->
                     <div class="wiz-step hidden" id="agw-step-2">
                       <div class="ws-loader" role="status" aria-live="polite">
                         <div class="spinner" aria-hidden="true"></div>
@@ -168,7 +161,6 @@
                       </div>
                     </div>
 
-                    <!-- Step 3: review/edit draft (shared agent-f-* form classes) -->
                     <div class="wiz-step hidden" id="agw-step-3">
                       <div class="agent-form"></div>
                       <p id="agw-msg" class="form-msg" aria-live="polite"></p>
@@ -191,5 +183,3 @@
             <div id="wfv-dialog-host"></div>
           </div>
         </section>
-        <!-- /view workflows -->
-

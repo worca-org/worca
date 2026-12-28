@@ -1,5 +1,3 @@
-// test/ask-web-access.test.mjs
-// One Ask turn's web access (docs/guardrails.md "Web access"): local settings ⊕ the pinned project's team policy.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';

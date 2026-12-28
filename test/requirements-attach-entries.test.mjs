@@ -1,4 +1,3 @@
-// test/requirements-attach-entries.test.mjs — the two attach mount points (New run, Chat), in jsdom with fake deps.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

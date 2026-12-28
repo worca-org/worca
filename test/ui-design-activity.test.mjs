@@ -1,6 +1,3 @@
-// test/ui-design-activity.test.mjs — the Design builds the top bar's Activity lists (ui/public/design/activity.mjs):
-// hello's list replaces them, a design-build frame moves one, a terminal status removes it, and a build started
-// elsewhere shows "Design" until its title loads.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDesignActivity } from '../ui/public/design/activity.mjs';

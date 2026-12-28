@@ -24,7 +24,6 @@ test('contextEntries: resolved chips (pin marked, page named, untitled run by id
       for (const [view, label] of [['marketplace', 'Marketplace'], ['connectors', 'Connectors'], ['models', 'Models']]) {
         assert.deepEqual(contextEntries({ view }, { view }), [{ kind: 'page', id: view, label }]);
       }
-      // L23: every Models tab reports the view `models`, so the chip reads "Models"; the old page has no label.
       assert.equal('providers' in PAGE_LABELS, false);
       assert.equal(PAGE_LABELS.models, 'Models');
       assert.deepEqual(contextEntries({ view: 'providers' }, { view: 'providers' }), []);
@@ -37,7 +36,6 @@ test('contextEntries: resolved chips (pin marked, page named, untitled run by id
           assert.deepEqual(contextEntries(undefined, undefined), []);
         } },
         { name: 'contextEntries: a run with no home (a live run before its pipeline id) earns no chip', run: () => {
-          // its header id is a run-id prefix, not the pipeline id a later turn resolves: a chip would duplicate
           assert.deepEqual(contextEntries({}, { run: { id: 'deadbeef', title: 'Live', home: null } }), []);
           assert.deepEqual(contextEntries({}, { run: { id: 'deadbeef', title: 'Live' } }), []);
         } },
@@ -59,7 +57,7 @@ test('mergeContexts rules: origin first, dedupe, label refresh (never to an id-o
       const b = { kind: 'page', id: 'settings', label: 'Settings' };
       let m = mergeContexts(null, [a]);
       m = mergeContexts(m, [b, { ...a, label: 'New', pinned: true }]);
-      m = mergeContexts(m, [{ kind: 'project', id: 'p-00000001', label: 'New' }]);   // later unpinned sighting
+      m = mergeContexts(m, [{ kind: 'project', id: 'p-00000001', label: 'New' }]);
       assert.deepEqual(m, [
         { kind: 'project', id: 'p-00000001', label: 'New', pinned: true },
         { kind: 'page', id: 'settings', label: 'Settings' },
@@ -69,9 +67,9 @@ test('mergeContexts rules: origin first, dedupe, label refresh (never to an id-o
     { name: 'mergeContexts: an id-only fallback label never replaces a real one', run: async () => {
       const named = { kind: 'run', id: '1a2b3c4d', label: 'Fix login', home: 'p-00000001' };
       let m = mergeContexts([], [named]);
-      m = mergeContexts(m, [{ ...named, label: '1a2b3c4d' }]);           // a later turn saw no title
+      m = mergeContexts(m, [{ ...named, label: '1a2b3c4d' }]);
       assert.equal(m[0].label, 'Fix login');
-      m = mergeContexts(m, [{ ...named, label: 'Fix login v2' }]);        // a real rename still lands
+      m = mergeContexts(m, [{ ...named, label: 'Fix login v2' }]);
       assert.equal(m[0].label, 'Fix login v2');
     } },
     { name: 'mergeContexts: a page sighting wins over a chat one, both ways', run: async () => {
@@ -112,8 +110,6 @@ test('mergeContexts over the cap: origin + newest kept; chat chips evicted first
     } },
   ]);
 });
-
-// ── conversation chips: what the answer linked to and what the main conversation's worca tools touched ──
 
 const tool = (name, input, over = {}) => ({ kind: 'tool', id: `toolu_${name}`, name: `mcp__worca__${name}`, input, status: 'done', ...over });
 
@@ -188,7 +184,6 @@ test('mentionedRefs: other hashes and half links ignored, repeats collapse, at m
   ]);
 });
 
-// Ask worca beside the page (Task 2): list pages earn a page chip; the project / workspace page on screen is a topic.
 test('list pages earn a page chip; Chat, Workflows and the bare History list never do', () => {
   for (const [v, l] of [['runs', 'Runs'], ['schedules', 'Schedules'], ['stats', 'Statistics'], ['projects', 'Projects'], ['workspaces', 'Workspaces']]) {
     assert.deepEqual(contextEntries({ view: v }, { view: v }), [{ kind: 'page', id: v, label: l }]);

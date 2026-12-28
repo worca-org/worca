@@ -1,10 +1,3 @@
-// ui/public/away-screensaver.mjs — an easter egg: the Worca wordmark drifts across the window like an old
-// screensaver, over a faint network, with one line that says how your runs and chats are doing.
-//
-// It shows when the Settings › Appearance Screensaver switch is on and there has been no mouse or key input in the
-// window for the chosen Start after time. Nothing else turns it on.
-// Any input hides it again, and that input does not reach the page. app.js owns the state and hands it over through
-// getState (like activity-menu.mjs).
 import { RUN_STATES } from '../../src/shared/run-model.mjs';
 import { CHAT_STATES } from './chats-list.mjs';
 import { renderStatusDot } from './status-dot.mjs';
@@ -12,22 +5,17 @@ import { askCardsIn } from './alerts.mjs';
 import { cardAwaitsPerson } from '../../src/shared/chat-run-start.mjs';
 
 const INPUTS = ['pointermove', 'pointerdown', 'mousedown', 'click', 'keydown', 'wheel', 'touchstart'];
-const SPEED = 60;          // px per second, each axis
-const TYPE_MS = 28;        // per character of the headline
+const SPEED = 60;
+const TYPE_MS = 28;
 const NODES = 28;
 const LINK_PX = 130;
 
-/** True when the screensaver should be on screen. */
 export function shouldShow({ enabled, idleMinutes, idleMs }) {
   return !!enabled && idleMs >= idleMinutes * 60000;
 }
 
 const plural = (n, one, many) => (n === 1 ? one : many);
 
-/** What the screensaver says, from plain counts. The most pressing state wins: a question (a run's or a chat
- *  proposal), then a failed run, then a new chat reply, then work in progress, then finished work.
- *  Input: { running, questions, askTitle, paused, failed, done, chatsReplying, chatProposals, chatUnread }.
- *  Returns { scene, headline, bubble, items: [{ model, text }] }. */
 export function pickScene(s = {}) {
   const n = (k) => (Number.isFinite(s[k]) && s[k] > 0 ? s[k] : 0);
   const running = n('running'), questions = n('questions'), paused = n('paused'), failed = n('failed'), done = n('done');
@@ -56,7 +44,6 @@ export function pickScene(s = {}) {
   return { scene: 'quiet', headline: 'All quiet. Enjoy the break.', bubble: '', items };
 }
 
-/** Chat turns and proposals, from the Ask frames app.js already receives (alerts.mjs reads the same cards). */
 export function createChatTracker() {
   const replying = new Set();
   const proposals = new Set();
@@ -67,7 +54,6 @@ export function createChatTracker() {
       if (msg.type === 'ask-done' || msg.type === 'ask-error') replying.delete(msg.threadId);
       for (const { threadId, block } of askCardsIn(msg)) {
         const key = `${threadId}:${block.id}`;
-        // A card being built, or one Worca is starting by itself (chat flow C4), waits on nobody yet.
         if (cardAwaitsPerson(block)) proposals.add(key);
         else if (block.state !== 'building' && block.state !== 'proposed') proposals.delete(key);
       }
@@ -76,29 +62,24 @@ export function createChatTracker() {
   };
 }
 
-/** getState() → { enabled, idleMinutes, runs: { running, questions, askTitle, paused, failed, done }, chatUnread }.
- *  app.js calls tick() from its 1 s timer and onAskFrame() for every Ask frame. */
 export function createAwayScreensaver({ doc, win, getState, now = () => Date.now() }) {
   const chats = createChatTracker();
   const reduced = () => !!win.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   let lastInput = now();
   let root = null, raf = 0, typer = 0, shown = '';
   let pos = null, net = [], lastFrame = 0, lastSpark = 0;
-  let eatUntil = 0;   // the rest of the click that woke the window (mousedown, click) after the overlay is gone
+  let eatUntil = 0;
 
-  let lastPt = null;  // where the pointer last was, in screen pixels
+  let lastPt = null;
 
   const onInput = (ev) => {
     if (ev.type === 'pointermove') {
-      // Safari (WebKit) sends a pointermove without any movement whenever the page under a still cursor changes:
-      // Worca repaints every second and the screensaver itself moves. Only a real move counts.
       const moved = !lastPt || Math.abs(ev.screenX - lastPt.x) + Math.abs(ev.screenY - lastPt.y) > 2;
       lastPt = { x: ev.screenX, y: ev.screenY };
       if (!moved) return;
     }
     lastInput = now();
     const eat = ev.type !== 'pointermove' && (root || (ev.type !== 'keydown' && now() < eatUntil));
-    // The input that wakes the window only wakes it: it does not type, click or scroll the page under it.
     if (eat) { ev.preventDefault(); ev.stopPropagation(); }
     if (!root) return;
     if (ev.type !== 'pointermove' && ev.type !== 'keydown') eatUntil = now() + 600;
@@ -138,7 +119,6 @@ export function createAwayScreensaver({ doc, win, getState, now = () => Date.now
     if (headChanged) typeHeadline(view.headline);
   }
 
-  // The headline types itself out, like a model writing its answer.
   function typeHeadline(text) {
     const tx = root.querySelector('.ss-head-tx');
     win.clearInterval(typer);
@@ -159,7 +139,6 @@ export function createAwayScreensaver({ doc, win, getState, now = () => Date.now
   }
 
   function drawNet(ctx, w, h, dt) {
-    // The hint is --ink-2: its computed colour is a plain rgb() a canvas can read (the token itself is light-dark()).
     const ink = win.getComputedStyle(root.querySelector('.ss-hint')).color || 'gray';
     ctx.clearRect(0, 0, w, h);
     ctx.strokeStyle = ink;
@@ -204,7 +183,7 @@ export function createAwayScreensaver({ doc, win, getState, now = () => Date.now
     if (pos.x < 0 || pos.x > w - bw) { pos.vx = -pos.vx; pos.x = Math.max(0, Math.min(pos.x, w - bw)); hit('x'); }
     if (pos.y < 0 || pos.y > h - bh - 40) { pos.vy = -pos.vy; pos.y = Math.max(0, Math.min(pos.y, h - bh - 40)); hit('y'); }
     block.style.transform = `translate(${pos.x}px, ${pos.y}px)`;
-    if (t - lastSpark > 140) {   // a short trail behind the wordmark
+    if (t - lastSpark > 140) {
       lastSpark = t;
       const lx = pos.x + logo.offsetLeft + Math.random() * logo.offsetWidth;
       const ly = pos.y + logo.offsetTop + Math.random() * logo.offsetHeight;

@@ -1,6 +1,3 @@
-// test/ui-index-theme.test.mjs — first paint in the stored theme (spec §5.2):
-// the server rewrites the one anchor in index.html into <html data-theme="…">
-// on every shell request, with no-store so a theme change is never served stale.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -45,7 +42,7 @@ let home, srv, base, prev;
 before(async () => {
   home = tmpDir('worca-cc-indextheme-');
   prev = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME };
-  process.env.HOME = home; process.env.USERPROFILE = home; delete process.env.WORCA_HOME;
+  process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_HOME = home;
   const { app } = await import('../ui/server.mjs');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -65,12 +62,11 @@ test('GET /, /index, /index.html (any case) and an SPA path serve the shell in t
     assert.match(r.headers.get('content-type'), /^text\/html; charset=utf-8/i, p);
     assert.equal(r.headers.get('cache-control'), 'no-store', p);
     assert.equal(r.headers.get('x-content-type-options'), 'nosniff', p);
-    // The shell can never be framed: a framed pairing prompt could be clickjacked (docs/browser-extension.md).
-    // Scripts only from this origin (G23): an HTML injection cannot run inline or third-party script.
-    // 'wasm-unsafe-eval' lets voice mode's onnxruntime compile its WebAssembly; it allows no JS eval.
     assert.equal(r.headers.get('content-security-policy'), "script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'; frame-ancestors 'none'", p);
     assert.equal(r.headers.get('x-frame-options'), 'DENY', p);
-    assert.match(await r.text(), /<html lang="en" data-theme="system"( data-level="(simple|advanced|expert)")?( data-flags="[^"]*")?( data-git="(on|off)")?>/, p);   // + the interface mode (docs/ui-levels.md)
+    const html = await r.text();
+    assert.match(html, /<html lang="en" data-theme="system"( data-level="(simple|advanced|expert)")?( data-flags="[^"]*")?( data-git="(on|off)")?>/, p);
+    assert.doesNotMatch(html, /fetch-ahead/, `${p}: a Worca on this machine names no modules to fetch ahead`);
   }
   try {
     assert.equal((await postJson({ theme: 'dark' })).status, 200);

@@ -1,22 +1,12 @@
-// test/ui-team-policy.test.mjs — the team-policy surfaces wired through the REAL index.html +
-// app.js in jsdom (team-policy design §11): the page (table / empty state / editor / Plugins tab),
-// the project page's set-up dialog, the New pipeline MCP servers and policy notes, the team-cap
-// pause banner with its "continue past" flow, and the MCP strip / checklist. Harness: the ui-cost-paused idiom
-// (dispatchable WebSocket stub, recorded fetch calls).
-import { test, afterEach } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { lastToast } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { pressEscape } from './helpers/popups.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { waitFor } from './helpers/wait.mjs';
+import { held } from './helpers/fake-host.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
-const trackDom = useDomRelease(afterEach);
-
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const PROJECT = '/Users/me/dev/gateway';
 const DAY = 86400000;
 
@@ -56,26 +46,16 @@ const NOTES = { scope: { kind: 'project', id: 'gateway-00000001' }, policy: { ho
 
 const json = (body, status = 200) => Promise.resolve({ ok: status < 400, status, json: async () => body });
 
-async function boot({ fetchHandler, scopes = SCOPES, policy = POLICY } = {}) {
-  const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  const wsBox = { ws: null };
-  window.WebSocket = class {
-    constructor() { this.readyState = 1; this._listeners = {}; wsBox.ws = this; }
-    send() {} close() {}
-    addEventListener(type, fn) { (this._listeners[type] ||= []).push(fn); }
-    dispatch(type, evt) { (this._listeners[type] || []).forEach((fn) => fn(evt)); }
-  };
-  const fetchCalls = [];
-  window.fetch = (url, opts) => {
-    const u = String(url);
-    fetchCalls.push({ url: u, opts: opts || {} });
-    if (fetchHandler) { const r = fetchHandler(u, opts || {}); if (r) return r; }
+let server = { fetchHandler: null, scopes: SCOPES, policy: POLICY };
+const app = useSharedApp({ before, beforeEach, after }, {
+  fetchHandler: (u, opts) => {
+    const { fetchHandler, scopes, policy } = server;
+    const own = fetchHandler && fetchHandler(u, opts);
+    if (own) return own;
     if (u.includes('/api/policy/scopes') || u.includes('/api/policy/discover')) return json(scopes);
     if (u.includes('/api/policy/notes')) return json(NOTES);
     if (u.includes('/api/policy/validate')) return json({ ok: true, warnings: [] });
-    if (u.startsWith('/api/policy?')) return policy ? json(policy) : json({ error: 'no team policy', code: 'NOT_ENABLED' }, 404);
+    if (u.startsWith('/api/policy?')) return policy ? json(structuredClone(policy)) : json({ error: 'no team policy', code: 'NOT_ENABLED' }, 404);
     if (u.includes('/api/budget')) return json(budget());
     if (u.includes('/api/settings')) return json({ root: '', projectsRoot: '', pipelineCostLimitUsd: 25, totalCostLimitUsd: 120, costLimitResetPeriod: 'monthly', askMaxTurns: 40, askMaxBudgetUsd: 2, theme: 'system', app: {}, chat: {}, models: [] });
     if (u.includes('/api/team-metrics/scopes')) return json({ projects: [], workspaces: [], scopes: { projects: [], workspaces: [] }, anyEnabled: false });
@@ -84,21 +64,34 @@ async function boot({ fetchHandler, scopes = SCOPES, policy = POLICY } = {}) {
     if (u.includes('/api/history')) return json({ pipelines: [], live: [], ghAvailable: false });
     if (u.includes('/api/guardrails')) return json({ sets: [{ id: 'permissive', name: 'Permissive', origin: 'builtin', settings: {} }, { id: 'normal', name: 'Normal', origin: 'builtin', settings: {} }] });
     return json({ config: { steps: {}, customModels: [] }, models: [], efforts: [], branches: [], workspaces: [], agents: [], channels: [], plugins: [], marketplaces: [] });
-  };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator', 'requestAnimationFrame']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
-  }
-  globalThis.window = window; globalThis.document = window.document;
-  window.localStorage.clear();
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0));
-  const tick = () => new Promise((r) => setTimeout(r, 0));
-  const settle = async (n = 4) => { for (let i = 0; i < n; i++) await tick(); };
-  const recv = (obj) => wsBox.ws.dispatch('message', { data: JSON.stringify(obj) });
-  const go = async (hash) => { window.location.hash = hash; window.dispatchEvent(new window.Event('hashchange')); await settle(); };
-  await tick();
-  return { window, doc: window.document, fetchCalls, tick, settle, recv, go };
+  },
+});
+
+let firstVisit;
+before(async () => {
+  app.go('team-policy');
+  await app.settle(8);
+  firstVisit = Object.fromEntries(['policy', 'plugins'].map((tab) => [tab, !app.document.getElementById(`tp-sec-${tab}`)?.hidden]));
+});
+
+const openDialog = (doc) => [...doc.querySelectorAll('[aria-modal="true"]')].find((d) => !d.closest('.hidden, [hidden]'));
+async function boot({ fetchHandler = null, scopes = SCOPES, policy = POLICY } = {}) {
+  server = { fetchHandler, scopes, policy };
+  await app.fresh();
+  const { window, document: doc } = app;
+  for (let i = 0; i < 6 && openDialog(doc); i += 1) { pressEscape(window); await app.settle(1); }
+  assert.equal(openDialog(doc), undefined, 'no dialog is left open');
+  doc.getElementById('tp-tab-policy')?.click();
+  app.recv({ type: 'team-policy-changed', action: 'updated' });
+  await app.settle(4);
+  app.calls.length = 0;
+  const settle = (n = 4) => app.settle(n);
+  return { window, doc, fetchCalls: app.calls, settle, recv: app.recv, go: async (hash) => { app.go(hash); await settle(); } };
 }
+
+test('Team policy page: the first visit opens on the Policy tab', () => {
+  assert.deepEqual(firstVisit, { policy: true, plugins: false });
+});
 
 test('Team policy page: the Plugins tab lists what the policy expects and installs through the consent flow', async () => {
   const { doc, go, settle } = await boot();
@@ -124,7 +117,7 @@ test('#555: a failed Team policy Install and a failed Check now are error toasts
       const installs = [];
       const { doc, go, settle } = await boot({
         fetchHandler: (u, opts) => {
-          if (u === '/api/marketplaces' && !opts.method) return json({ marketplaces: [MKT] });
+          if (u === '/api/marketplaces' && (opts.method || 'GET') === 'GET') return json({ marketplaces: [MKT] });
           if (u === '/api/plugins/install' && opts.method === 'POST') { installs.push(JSON.parse(opts.body)); return installStatus === 200 ? json({ ok: true }) : json({ error: 'clone failed' }, installStatus); }
           return null;
         },
@@ -227,6 +220,181 @@ test('Team policy page: scope select, effective table, Edit policy → editor �
   assert.equal(doc.querySelector('#tp-body .form-msg.ok'), null, 'the result is a toast, not a line the next repaint drops');
 });
 
+test('Team policy page: Publish writes the policy the editor holds to its own scope, and its late answer leaves the scope opened since alone', async () => {
+  const BILLING = { id: 'project:billing-00000002', label: 'acme/billing-api', name: 'billing-api', home: 'acme/billing-api', follows: null };
+  const scopes = { ...SCOPES, scopes: { ...SCOPES.scopes, projects: [...SCOPES.scopes.projects, BILLING] } };
+  const billing = { ...POLICY, scope: { kind: 'project', id: 'billing-00000002', name: 'billing-api' } };
+  const published = { ok: true, sha: 'abc1234def', unchanged: false };
+  const page = async ({ policy = async () => billing, answer = async () => json(published), check = null, read = () => null, refresh = null } = {}) => {
+    const puts = [];
+    let gateway = POLICY;
+    const { doc, window, go, settle } = await boot({ scopes, fetchHandler: (u, opts) => {
+      if (check && u === '/api/policy/validate') return check().then((body) => json(body));
+      if (refresh && u === '/api/policy/discover') return refresh().then((body) => json(body));
+      if (u === '/api/policy' && opts.method === 'PUT') {
+        const put = JSON.parse(opts.body);
+        puts.push(put);
+        return answer().then((r) => { if (r.ok && /gateway/.test(put.scope)) gateway = { ...POLICY, rows: [], policy: { ...POLICY.policy, doc: put.doc } }; return r; });
+      }
+      if (u.includes('/api/policy?scope=project%3Agateway')) return Promise.resolve(read()).then(() => json(structuredClone(gateway)));
+      if (u.includes('/api/policy?scope=project%3Abilling')) return policy().then((p) => json(structuredClone(p)));
+      return null;
+    } });
+    const pick = async (id) => {
+      const sel = doc.getElementById('tp-scope');
+      sel.value = id;
+      sel.dispatchEvent(new window.Event('change', { bubbles: true }));
+      await settle();
+    };
+    const write = async (value) => {
+      doc.querySelector('#tp-body .tp-edit').click();
+      await settle();
+      const title = doc.querySelector('#tp-body .tp-title');
+      title.value = value;
+      title.dispatchEvent(new window.Event('input', { bubbles: true }));
+      await settle();
+    };
+    await go('team-policy');
+    await pick('project:gateway-00000001');
+    await write('Typed for gateway');
+    const title = () => doc.querySelector('#tp-body .tp-title');
+    const typeTitle = (value) => { title().value = value; title().dispatchEvent(new window.Event('input', { bubbles: true })); };
+    const press = async () => { doc.querySelector('#tp-body .tp-edit').click(); await settle(); };
+    return { doc, settle, pick, write, puts, title, typeTitle, press, publish: () => doc.querySelector('#tp-body .tp-publish').click() };
+  };
+  await checkRows([
+    { name: 'pressed while another scope loads', run: async () => {
+      const [policy, release] = held(billing);
+      const { doc, settle, pick, puts, publish } = await page({ policy });
+      await pick(BILLING.id);
+      publish();
+      await settle(8);
+      assert.deepEqual(puts.map((p) => [p.scope, p.doc.title]), [['project:gateway-00000001', 'Typed for gateway']]);
+      release();
+      await settle(8);
+      assert.equal(doc.getElementById('tp-scope').value, BILLING.id, 'the scope picked stays picked');
+    } },
+    { name: 'done after the other scope was opened and edited', run: async () => {
+      const [answer, release] = held(() => json(published));
+      const { doc, settle, pick, write, publish } = await page({ answer });
+      publish();
+      await settle();
+      await pick(BILLING.id);
+      await write('Typed for billing');
+      release();
+      await settle(8);
+      assert.equal(lastToast(doc).title, 'Policy published');
+      assert.equal(doc.querySelector('#tp-body .tp-title')?.value, 'Typed for billing');
+    } },
+    ...[['Cancel editing, then Edit again', async ({ press }) => { await press(); await press(); }],
+      ['another scope and back', async ({ pick }) => { await pick(BILLING.id); await pick('project:gateway-00000001'); }]].flatMap(([name, leave]) => ['answer', 'check'].map((step) => ({ name: `the same policy opened again while Publish waits for its ${step}: ${name}`, run: async () => {
+      const [late, release] = held(step === 'answer' ? () => json(published) : { ok: true, warnings: [] });
+      const p = await page({ [step]: late });
+      p.publish();
+      await p.settle();
+      await leave(p);
+      await p.settle(8);
+      if (name.startsWith('Cancel')) assert.equal(p.title(), null, 'no editor with the text from before Publish');
+      release();
+      await p.settle(8);
+      if (!p.title()) await p.press();
+      assert.equal(p.title().value, 'Typed for gateway');
+    } }))),
+    { name: 'Cancel editing after text typed since Publish: the page shows what was published', run: async () => {
+      const [answer, release] = held(() => json(published));
+      const { doc, settle, publish, typeTitle, press } = await page({ answer });
+      publish();
+      await settle();
+      typeTitle('Typed since');
+      release();
+      await settle(8);
+      await press();
+      await settle(8);
+      assert.match(doc.querySelector('#tp-body').textContent, /Typed for gateway/);
+      assert.equal(doc.querySelector('#tp-body .tp-tabs [data-sec="policy"] .tp-tab-badge')?.textContent || '0', '0', 'the rows are the published ones, not those read before');
+    } },
+    { name: 'the page read anew after Publish: until it comes nothing is typed into the editor it replaces', run: async () => {
+      const [slow, release] = held();
+      let read = () => null;
+      const { doc, settle, publish, title } = await page({ read: () => read() });
+      read = slow;
+      publish();
+      await settle(8);
+      assert.deepEqual([title().value, doc.querySelector('#tp-body .tp-editor').inert], ['Typed for gateway', true]);
+      release();
+      await settle(8);
+      assert.equal(title(), null);
+    } },
+    { name: 'text typed in the same editor since Publish', run: async () => {
+      const [answer, release] = held(() => json(published));
+      const { doc, settle, puts, publish, title, typeTitle } = await page({ answer });
+      publish();
+      await settle();
+      typeTitle('Typed since');
+      release();
+      await settle(8);
+      assert.equal(lastToast(doc).title, 'Policy published');
+      assert.equal(title()?.value, 'Typed since');
+      publish();
+      await settle(8);
+      assert.equal(puts.at(-1).doc.title, 'Typed since');
+    } },
+    { name: 'Edit pressed while Cancel editing reads the page anew', run: async () => {
+      const [answer, release] = held(() => json(published));
+      const reads = { next: null };
+      const { settle, publish, title, typeTitle, press } = await page({ answer, read: () => reads.next?.() });
+      publish();
+      await settle();
+      typeTitle('Typed since');
+      release();
+      await settle(8);
+      const [slow, show] = held();
+      reads.next = slow;
+      const goes = title();
+      await press();
+      await press();
+      assert.equal(title(), goes, 'no new editor to type in, which the page on its way would replace');
+      show();
+      await settle(8);
+      await press();
+      assert.equal(title().value, 'Typed for gateway', 'the button opens the editor once the page is there');
+    } },
+    ...[['typed', 'Typed since'], ['nothing typed', null]].map(([name, text]) => ({ name: `Refresh, then Edit policy before its answer: ${name}`, run: async () => {
+      const [late, release] = held({ ok: true });
+      const [slow, show] = held();
+      let [reads, read] = [0, () => null];
+      const { doc, settle, press, title, typeTitle } = await page({ refresh: late, read: () => { reads += 1; return read(); } });
+      await press();
+      doc.querySelector('#tp-sync .tp-check-now').click();
+      await press();
+      if (text) typeTitle(text);
+      const before = reads;
+      if (!text) read = slow;
+      release();
+      await settle(8);
+      if (!text) assert.equal(doc.querySelector('#tp-body .tp-editor').inert, true, 'nothing is typed into the editor the page on its way replaces');
+      show();
+      await settle(8);
+      assert.equal(doc.querySelector('#tp-sync .tp-check-now').disabled, false);
+      assert.deepEqual([title()?.value, reads - before], text ? [text, 0] : [undefined, 1]);
+      if (!text) return;
+      await press();
+      await settle(8);
+      assert.deepEqual([title(), reads - before], [null, 1], 'Cancel editing shows what the check found');
+    } })),
+    { name: 'refused after the other scope was opened', run: async () => {
+      const [answer, release] = held(() => json({ error: 'push rejected' }, 409));
+      const { doc, settle, pick, publish } = await page({ answer });
+      publish();
+      await settle();
+      await pick(BILLING.id);
+      release();
+      await settle(8);
+      assert.deepEqual(lastToast(doc), { tone: 'err', title: 'Policy not published', detail: 'push rejected', action: '' });
+    } },
+  ]);
+});
+
 test('Team policy page: a publish rejection is printed verbatim under the bar', async () => {
   const { doc, go, settle } = await boot({
     fetchHandler: (u, opts) => (u === '/api/policy' && opts.method === 'PUT'
@@ -279,7 +447,6 @@ test('Project page: "Set up team policy…" opens the dialog; the follow mode po
   });
   await go('projects/billing-00000002');
   await settle();
-  // The Overview card reads the state and opens the Team tab.
   const card = doc.querySelector('#proj-detail .pd-ov-card-policy');
   assert.equal(card.querySelector('.pd-ov-value').textContent, 'Off');
   assert.equal(card.querySelector('.pd-ov-sub').textContent, 'your settings apply');
@@ -330,20 +497,18 @@ test('"Set up team policy": while the enable POST is out, Escape and the header 
   assert.equal(modal.classList.contains('hidden'), true, 'once it answered, Escape closes it');
 });
 
-test('Configure…: an installed plugin opens its settings pane with the policy\'s seeds filled into blank fields', async () => {
-  const REQ = { name: 'acme-jira', marketplace: 'acme', minVersion: '1.2.0', state: 'ok', installed: { version: '1.3.0', enabled: true }, homes: ['acme/gateway'], config: { baseUrl: 'https://acme.atlassian.net', projectKey: 'GW' } };
+test('Configure…: an installed plugin opens its settings pane with the policy\'s seeds filled into blank fields, never into a secret', async () => {
+  const REQ = { name: 'acme-jira', marketplace: 'acme', minVersion: '1.2.0', state: 'ok', installed: { version: '1.3.0', enabled: true }, homes: ['acme/gateway'], config: { baseUrl: 'https://acme.atlassian.net', projectKey: 'GW', token: 'from-the-policy' } };
   const configGets = [];
-  // Installed and configured is not "off-policy", so the Settings panel is gone; the Team policy
-  // page's Plugins tab still lists it, with Configure… on the row.
   const { doc, go, settle } = await boot({
     scopes: { ...SCOPES, requirements: [REQ] },
     policy: { ...POLICY, requirements: [REQ], deviations: [] },
     fetchHandler: (u, opts) => {
       if (/\/api\/plugins\/acme-jira\/config/.test(u) && (!opts.method || opts.method === 'GET')) {
         configGets.push(u);
-        return json({ sources: [{ id: 'jira', schema: [{ key: 'baseUrl', label: 'Base URL' }, { key: 'projectKey', label: 'Project' }, { key: 'token', label: 'Token', secret: true }], values: { projectKey: 'OLD' } }], channels: [] });
+        return json({ sources: [{ id: 'jira', schema: [{ key: 'baseUrl', label: 'Base URL' }, { key: 'projectKey', label: 'Project' }, { key: 'token', label: 'Token', secret: true }], values: { projectKey: 'OLD', token: { set: true } } }], channels: [] });
       }
-      if (u.includes('/api/plugins') && !opts.method) return json({ plugins: [{ name: 'acme-jira', version: '1.3.0', enabled: true }], marketplaces: [] });
+      if (u.includes('/api/plugins') && (opts.method || 'GET') === 'GET') return json({ plugins: [{ name: 'acme-jira', version: '1.3.0', enabled: true }], marketplaces: [] });
       return null;
     },
   });
@@ -363,7 +528,7 @@ test('Configure…: an installed plugin opens its settings pane with the policy\
   assert.equal(inputs.baseUrl.value, 'https://acme.atlassian.net', 'a blank field takes the seed');
   assert.equal(inputs.baseUrl.dataset.seeded, '1');
   assert.equal(inputs.projectKey.value, 'OLD', 'a stored value is never overwritten');
-  assert.equal(inputs.token.value, '', 'a secret is never seeded');
+  assert.equal(inputs.token.value, '', 'the stored secret stays: Save would replace it with a seed');
   assert.match(modal.querySelector('.pl-seeded-note').textContent, /^baseUrl filled in from the team policy\. Save keeps them/);
 });
 
@@ -380,10 +545,9 @@ test('New pipeline: MCP servers paints under Guardrails; an unticked membership 
   const CONFIG = { config: { steps: { planner: { model: 'gw-gpt' } }, customModels: [] }, models: [], efforts: [], branches: [], workspaces: [], agents: [], channels: [], plugins: [], marketplaces: [] };
   let previewFails = false;
   const { doc, go, settle, window, fetchCalls } = await boot({ fetchHandler: (u) => (u === '/api/mcp/preview' ? (previewFails ? json({ error: 'boom' }, 500) : json(PREVIEW)) : u.startsWith('/api/config') ? json(CONFIG) : null) });
-  // The preview paints behind a debounce that every late load restarts: wait for the refetch, not a fixed time.
   const previews = () => fetchCalls.filter((c) => c.url === '/api/mcp/preview').length;
   const nextPreview = async (n) => {
-    for (let i = 0; i < 250 && previews() === n; i++) await new Promise((r) => setTimeout(r, 20));
+    await waitFor(() => previews() > n);
     await settle();
   };
   await go('new');
@@ -406,7 +570,6 @@ test('New pipeline: MCP servers paints under Guardrails; an unticked membership 
   assert.equal(doc.activeElement?.dataset.keys, 'billing|manual:pg', 'the re-render keeps the keyboard focus on the ticked box');
   assert.equal(doc.activeElement?.dataset.kind, 'row');
   assert.ok(fetchCalls.some((c) => c.url.includes('/api/policy/notes') && new URL(c.url, 'http://x').searchParams.get('mcpOptOut') === 'billing|manual:pg'));
-  // A failed preview refetch hides the control but keeps the opt-out (the server drops unknown entries).
   const repaint = async () => {
     const n = previews();
     sel.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -423,15 +586,12 @@ test('New pipeline: MCP servers paints under Guardrails; an unticked membership 
   await repaint();
   assert.equal(doc.getElementById('mcpRunsField').hidden, false);
   assert.equal(doc.getElementById('mcpRunsLabel').textContent, '1 of 2 MCP servers', 'the opt-out held through the failed fetch');
-  // §6.1: a memory-defrag run gets no registry servers: the control hides and the body carries none.
   const runs = fetchCalls.filter((c) => c.url === '/api/run').length;
   const wf = doc.getElementById('workflowSelect');
   wf.append(Object.assign(doc.createElement('option'), { value: 'wf_memory_defrag', textContent: 'Memory defragment' }));
   wf.value = 'wf_memory_defrag';
   wf.dispatchEvent(new window.Event('change', { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 200));
-  await settle();
-  assert.equal(doc.getElementById('mcpRunsField').hidden, true);
+  await waitFor(() => doc.getElementById('mcpRunsField').hidden);
   doc.getElementById('run-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
   await settle();
   const defrag = fetchCalls.filter((c) => c.url === '/api/run');
@@ -454,7 +614,7 @@ test('Running: a cost_pipeline_policy pause is the row\'s team-cap case; "Contin
   const needs = doc.querySelector('#runs-list .runs-sec[data-section="needs"] .runs-row[data-run-id="r1"]');
   assert.ok(needs, 'Needs you says the run is parked');
   assert.equal(word(needs), 'Paused · team cap');
-  await ctx.go('running/r1');                                  // the row that needs you lives on the run page
+  await ctx.go('running/r1');
   await settle(6);
   const need = doc.querySelector('#run-detail .rov-lead > .rov-need[data-need="cost"]');
   assert.ok(need, 'the run page\'s row says the team cap (run page restyle run 07)');
@@ -489,7 +649,7 @@ test('MCP rows in the setup checklist: Install opens the consent dialog, then po
     scopes: { ...SCOPES, mcpRequirements: [LINEAR, SENTRY] },
     fetchHandler: (u, opts) => {
       if (u.startsWith('/api/mcp/teams/') && opts.method === 'POST') { posts.push({ url: u, body: JSON.parse(opts.body) }); return json({ ok: true, setId: LINEAR.setId, serverId: LINEAR.serverId }); }
-      if (u.startsWith('/api/mcp/sets')) return json({ error: 'not in this test' }, 404);   // the card Install opens (P6's view)
+      if (u.startsWith('/api/mcp/sets')) return json({ error: 'not in this test' }, 404);
       return null;
     },
   });
@@ -511,7 +671,7 @@ test('MCP rows in the setup checklist: Install opens the consent dialog, then po
   assert.match(modal.textContent, /https:\/\/mcp\.linear\.app\/mcp/);
   assert.equal(posts.length, 0, 'nothing is posted before the click in the dialog');
   const install = [...modal.querySelectorAll('#plugin-modal-actions button')].find((b) => b.textContent === 'Install');
-  install.click(); install.click();   // a double click posts once
+  install.click(); install.click();
   await settle(6);
   assert.deepEqual(posts, [{ url: '/api/mcp/teams/acme%2Fgateway/members/policy%3Aacme%2Fgateway%2Flinear/install', body: { expectHash: 'd'.repeat(64) } }]);
   assert.equal(window.location.hash, '#connectors/sets/team-acme-gateway-1a2b', 'Install opens its card');
@@ -527,7 +687,7 @@ test('the MCP tab strip: a Team action reloads the Sets view under it; a row tha
     fetchHandler: (u, opts) => {
       if (u.includes('/api/policy/scopes')) return json({ ...SCOPES, mcpRequirements: rows });
       if (u.startsWith('/api/mcp/teams/') && opts.method === 'POST') { posts.push(u); return json({ ok: true, setId: PG.setId, serverId: PG.serverId }); }
-      if (u.startsWith('/api/mcp/sets')) return json({ error: 'not in this test' }, 404);   // P6's Sets view: only its reloads are counted
+      if (u.startsWith('/api/mcp/sets')) return json({ error: 'not in this test' }, 404);
       return null;
     },
   });
@@ -538,29 +698,25 @@ test('the MCP tab strip: a Team action reloads the Sets view under it; a row tha
   assert.ok(strip(), 'the strip paints above the Sets view');
   const before = setGets();
   const pg = strip().querySelector('.tp-mcp-act[data-server="policy:acme/gateway/pg"]');
-  pg.click(); pg.click();   // Off · Turn on: consented, no dialog; a double click posts once
+  pg.click(); pg.click();
   await settle(8);
   assert.deepEqual(posts, ['/api/mcp/teams/acme%2Fgateway/members/policy%3Aacme%2Fgateway%2Fpg/turn-on']);
   assert.ok(setGets() > before, 'the Sets view reloads: its card never contradicts the strip');
-  // The team changed the definition; the strip still shows the Turn on it painted. The click repaints (Update), never posts.
   rows = [{ ...PG, state: 'changed', hash: 'f'.repeat(64), before: { def: PG.def, values: {} } }];
   strip().querySelector('.tp-mcp-act[data-server="policy:acme/gateway/pg"]').click();
   await settle(8);
   assert.equal(posts.length, 1, 'no consent without the dialog');
   assert.equal(strip().querySelector('.tp-mcp-act[data-server="policy:acme/gateway/pg"]').dataset.action, 'update');
-  // A policy change elsewhere (discovery, another tab) reloads the pane and its strip.
   const n = setGets();
   recv({ type: 'team-policy-changed', action: 'updated' });
   await settle(8);
   assert.ok(setGets() > n, 'team-policy-changed reloads the MCP pane');
-  // Every repaint of the pane (a token set, a switch on a card) reads the scopes again, never a copy up to 15 s old.
   rows = [];
   await go('connectors/servers');
   await settle(8);
   assert.equal(strip(), null, 'nothing open: no strip');
 });
 
-// One Team member switched off (consented): its strip row is "Off · Turn on", with no consent dialog.
 const PG_OFF = { home: 'acme/gateway', sha: '3f2a1bc0', setId: 'team-acme-gateway-1a2b', setName: 'Team · acme/gateway', serverId: 'policy:acme/gateway/pg', name: 'pg', plugin: null, type: 'stdio',
   state: 'off', working: false, hash: 'e'.repeat(64), field: null, problem: null, base: 'pg', def: { type: 'stdio', command: 'pg-mcp', fields: [], description: '' }, values: {}, before: null, running: null };
 
@@ -603,7 +759,7 @@ test('the MCP tab strip shows while an item is open and stays painted across a p
       const host = () => doc.querySelector('[data-view="connectors"] [data-mcp-strip]');
       assert.equal(host().hidden, false);
       let release; hold = new Promise((res) => { release = res; });
-      recv({ type: 'team-policy-changed', action: 'updated' });   // reloads the pane: P6 hands the strip a fresh, hidden host
+      recv({ type: 'team-policy-changed', action: 'updated' });
       await settle(8);
       assert.equal(host().hidden, false, 'the last state stays painted while the scopes are read again: no flicker');
       assert.ok(host().querySelector('.tp-mcp-act[data-server="policy:acme/gateway/pg"]'));
@@ -637,7 +793,7 @@ test('the checklist on the Team policy page closes and reloads the page after a 
   await openChecklist();
   assert.equal(modal.classList.contains('hidden'), false);
   const n = policyGets();
-  modal.querySelector('.tp-mcp-act[data-server="policy:acme/gateway/pg"]').click();   // Off · Turn on: consented, no dialog
+  modal.querySelector('.tp-mcp-act[data-server="policy:acme/gateway/pg"]').click();
   await settle(8);
   assert.equal(posts.length, 1);
   assert.equal(modal.classList.contains('hidden'), true, 'done: the checklist closes');
@@ -648,7 +804,7 @@ test('the checklist on the Team policy page closes and reloads the page after a 
   await settle(8);
   assert.equal(posts.length, 1, 'never posted for a row that moved on');
   assert.equal(modal.querySelector('.tp-mcp-act[data-server="policy:acme/gateway/pg"]').dataset.action, 'update', 'the checklist repaints at the new state');
-  modal.querySelector('.tp-mcp-act[data-server="policy:acme/gateway/github"]').click();   // Set Token
+  modal.querySelector('.tp-mcp-act[data-server="policy:acme/gateway/github"]').click();
   await settle(8);
   assert.equal(window.location.hash, `#connectors/sets/${PG_OFF.setId}`, 'Set Token opens the Team set');
   assert.equal(modal.classList.contains('hidden'), true, 'the checklist closes over the Team set it opens');
@@ -686,10 +842,10 @@ test('a strip Turn on (no dialog) that lands later never closes a dialog opened 
   await settle(8);
   const host = () => doc.querySelector('[data-view="connectors"] [data-mcp-strip]');
   let release; hold = new Promise((res) => { release = res; });
-  host().querySelector('.tp-mcp-act').click();   // Off · Turn on: consented, no dialog; its POST is still out
+  host().querySelector('.tp-mcp-act').click();
   await settle(8);
   assert.equal(posts.length, 1);
-  host().querySelector('.pl-policy-setup').click();   // the user opens a dialog meanwhile
+  host().querySelector('.pl-policy-setup').click();
   await settle(8);
   const modal = doc.getElementById('plugin-modal');
   assert.equal(modal.classList.contains('hidden'), false);
@@ -716,12 +872,12 @@ test('a consent dialog whose POST lands after the user moved on never closes the
   const modal = doc.getElementById('plugin-modal');
   const button = (label) => [...modal.querySelectorAll('#plugin-modal-actions button')].find((b) => b.textContent === label);
   const turnOn = host().querySelector('.tp-mcp-act');
-  turnOn.click();   // Off · Turn on, never consented: the consent dialog first
+  turnOn.click();
   await settle(8);
   assert.equal(doc.getElementById('plugin-modal-title').textContent, 'Turn on MCP server');
   button('Cancel').click();
   assert.ok(turnOn.isConnected);
-  turnOn.click();   // the same button again: a cancelled dialog never leaves it dead
+  turnOn.click();
   await settle(8);
   assert.equal(modal.classList.contains('hidden'), false, 'the consent dialog opens again');
   let release; hold = new Promise((res) => { release = res; });
@@ -729,7 +885,7 @@ test('a consent dialog whose POST lands after the user moved on never closes the
   await settle(8);
   assert.equal(posts.length, 1);
   button('Cancel').click();
-  host().querySelector('.pl-policy-setup').click();   // the user opens the checklist while the POST is out
+  host().querySelector('.pl-policy-setup').click();
   await settle(8);
   assert.equal(doc.getElementById('plugin-modal-title').textContent, 'Set up for acme/gateway');
   release();
@@ -737,7 +893,6 @@ test('a consent dialog whose POST lands after the user moved on never closes the
   assert.equal(modal.classList.contains('hidden'), false, 'the Turn on that landed never closes the checklist the user opened');
 });
 
-// ---- required skills (skills registry spec §5, §6 boards 1 and 10): the checklist and the Sets-tab strip, wired ----
 const SKILL_NEW = { home: 'acme/gateway', sha: '3f2a1bc0', setId: 'team-acme-gateway-1a2b', setName: 'Team · acme/gateway', skillId: 'skill:plugin:acme/deploy-checklist',
   name: 'deploy-checklist', plugin: 'acme', state: 'never-consented', working: false, hash: 'd'.repeat(64), problem: null, code: '3f9a1c2', files: 2, bytes: 900,
   scripts: ['scripts/preflight.sh'], shellBlocks: 1, description: 'Pre-deploy checks' };
@@ -777,7 +932,6 @@ test('required skills: the checklist row opens the consent dialog; Turn on posts
   await settle(8);
   assert.deepEqual(posts, [['/api/sets/teams/acme%2Fgateway/skills/skill%3Aplugin%3Aacme%2Fdeploy-checklist/turn-on', { expectHash: 'd'.repeat(64) }]]);
   assert.equal(modal.classList.contains('hidden'), true, 'done: the dialog closes');
-  // An off row turns on at once and closes the checklist it came from; a row that moved on repaints that checklist.
   rows = [{ ...SKILL_NEW, state: 'off' }];
   doc.querySelector('#tp-sec-plugins .pl-policy-setup').click();
   await settle(6);

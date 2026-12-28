@@ -1,5 +1,3 @@
-// #1144: agent process groups outlive a SIGKILLed host (the 'exit' reaper never runs), so every
-// group is recorded in a per-owner file and the next server boot reaps the ones a dead owner left.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from 'node:fs';
@@ -7,6 +5,7 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createGroupTracker, reapAgentGroups, reapAgentGroupsAtBoot, agentGroupsDir, processStartTicks } from '../src/core/agent-groups.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const fresh = () => tmpDir('agent-groups-');
@@ -49,7 +48,7 @@ test('the tracker writes one file per owner and removes it when the last group e
   t.delete(222);
   assert.equal(existsSync(file), false);
   t.add(333, { bin: 'claude' });
-  t.clear();   // the host's own 'exit' reaper killed it
+  t.clear();
   assert.equal(existsSync(file), false);
 });
 
@@ -65,8 +64,8 @@ test('reapAgentGroups kills a dead owner\'s live group leaders and deletes its f
   const dir = fresh();
   writeFileSync(join(dir, `${DEAD}.json`), JSON.stringify([
     { pgid: 111, ownerPid: DEAD, bootId: 'boot-a', bin: 'claude' },
-    { pgid: 222, ownerPid: DEAD, bootId: 'boot-a', bin: 'claude' },   // already gone
-    { pgid: 333, ownerPid: DEAD, bootId: 'boot-a', bin: 'claude' },   // pid recycled: not a group leader
+    { pgid: 222, ownerPid: DEAD, bootId: 'boot-a', bin: 'claude' },
+    { pgid: 333, ownerPid: DEAD, bootId: 'boot-a', bin: 'claude' },
   ]));
   const killed = [];
   const r = await reapAgentGroups({
@@ -98,7 +97,6 @@ test('reapAgentGroups leaves a live owner\'s file and its own file alone', async
 
 test('reapAgentGroups never kills a group recorded before the last reboot (its pids may belong to anyone now)', async () => {
   const dir = fresh();
-  // The owner pid is "alive" again after a reboot: some unrelated process got it.
   writeFileSync(join(dir, '4242.json'), JSON.stringify([{ pgid: 111, ownerPid: 4242, bootId: 'boot-old' }]));
   const killed = [];
   const r = await reapAgentGroups({
@@ -110,13 +108,11 @@ test('reapAgentGroups never kills a group recorded before the last reboot (its p
   assert.equal(existsSync(join(dir, '4242.json')), false);
 });
 
-// A container restart keeps the kernel (same boot id) but starts a new PID namespace, and the
-// agent-groups folder lives on a volume: an old row's pids now name whatever got them in the new container.
 test('reapAgentGroups never kills a pid that was reused by another process (its start time differs)', async () => {
   const dir = fresh();
   writeFileSync(join(dir, `${DEAD}.json`), JSON.stringify([
-    { pgid: 111, ownerPid: DEAD, bootId: 'boot-a', startTicks: 500 },   // reused: now started at 900
-    { pgid: 222, ownerPid: DEAD, bootId: 'boot-a', startTicks: 600 },   // the same process: reaped
+    { pgid: 111, ownerPid: DEAD, bootId: 'boot-a', startTicks: 500 },
+    { pgid: 222, ownerPid: DEAD, bootId: 'boot-a', startTicks: 600 },
   ]));
   const killed = [];
   const r = await reapAgentGroups({
@@ -136,7 +132,7 @@ test('reapAgentGroups treats an owner whose pid now belongs to another process a
   const r = await reapAgentGroups({
     dir, bootId: 'boot-a', ownerPid: 1,
     isAlive: () => true, isGroupLeader: async () => true, kill: (pid) => killed.push(pid),
-    startTicks: (pid) => ({ [OWNER]: 61, 45: 70 })[pid] ?? null,   // pid 20 is alive, but started later
+    startTicks: (pid) => ({ [OWNER]: 61, 45: 70 })[pid] ?? null,
   });
   assert.deepEqual(killed, [45]);
   assert.deepEqual(r, { reaped: 1, files: 1 });
@@ -149,6 +145,12 @@ test('processStartTicks reads a live process\'s start time and null for a dead o
   assert.equal(processStartTicks(DEAD), null);
 });
 
+test('the start time is found after a process name that holds spaces and brackets', () => {
+  const before22 = Array.from({ length: 18 }, (_, i) => i).join(' ');
+  const restore = patchFs('readFileSync', (orig) => (p, ...rest) => (p === '/proc/42/stat' ? `42 ((npm run) x) S ${before22} 7701 0 0\n` : orig(p, ...rest)));
+  try { assert.equal(processStartTicks(42), 7701); } finally { restore(); }
+});
+
 test('reapAgentGroups tolerates a missing folder and a corrupt file', async () => {
   assert.deepEqual(await reapAgentGroups({ dir: join(fresh(), 'nope') }), { reaped: 0, files: 0 });
   const dir = fresh();
@@ -159,8 +161,6 @@ test('reapAgentGroups tolerates a missing folder and a corrupt file', async () =
   assert.deepEqual(readdirSync(dir), ['README']);
 });
 
-// End to end: a host supervises a long agent through the real superviseSpawn, is SIGKILLed (what the
-// OOM killer does), and its agent group survives — until reapAgentGroups runs, as the next boot does.
 test('a SIGKILLed host\'s agent group is reaped at the next boot', { skip: process.platform === 'win32' && 'POSIX process groups' }, async () => {
   const home = fresh();
   const host = join(home, 'host.mjs');
@@ -173,7 +173,7 @@ test('a SIGKILLed host\'s agent group is reaped at the next boot', { skip: proce
     setInterval(() => {}, 1000);`);
   const child = spawn(process.execPath, [host], { env: { ...process.env, WORCA_HOME: home }, stdio: 'ignore' });
   const exited = new Promise((r) => child.once('exit', r));
-  const dir = agentGroupsDir(join(home, '.worca-cc'));   // worcaHome() = $WORCA_HOME/.worca-cc
+  const dir = agentGroupsDir(join(home, '.worca-cc'));
   const file = join(dir, `${child.pid}.json`);
   const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
   let pgid = null;
@@ -192,8 +192,7 @@ test('a SIGKILLed host\'s agent group is reaped at the next boot', { skip: proce
     assert.equal(alive(pgid), false, 'the orphaned agent group was killed');
     assert.equal(existsSync(file), false);
   } finally {
-    // A failure must not leave the host (and its agent) holding the test runner open.
-    try { child.kill('SIGKILL'); } catch { /* gone */ }
-    if (pgid) { try { process.kill(-pgid, 'SIGKILL'); } catch { /* gone */ } }
+    try { child.kill('SIGKILL'); } catch {}
+    if (pgid) { try { process.kill(-pgid, 'SIGKILL'); } catch {} }
   }
 });

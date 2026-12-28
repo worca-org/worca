@@ -1,12 +1,9 @@
-// test/api-run-presets.test.mjs — run presets over HTTP (docs/run-presets.md, #712): CRUD,
-// the pick-time check, the start-time check on POST /api/run (409 preset-broken), the pin check, per-person presets
-// on a shared deployment, and a preset run that equals the hand-made run and writes no project config.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
@@ -28,10 +25,10 @@ before(async () => {
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_PROJECTS_ROOT = projectsRoot;
   process.env.WORCA_MOCK = '1';
-  process.env.WORCA_IDENTITY_HEADER = H;   // a request without the header is the local install (sees every preset)
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_HEADER = H;
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   const mod = await import('../ui/server.mjs');
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -90,7 +87,6 @@ test('a preset run with only a prompt sends the hand-made body plus the run-only
   assert.ok(Object.keys(preset.setup.overlay.nodes).length >= 4, 'full picks: every agent node of wf_default');
   for (const k of ['prompt', 'scheduledFor', 'title']) assert.equal(k in preset.setup, false, k);
 
-  // What the New run form sends after a pick: the hand-made keys + overlay + humanInLoop + presetId.
   const fromPreset = { ...hand, overlay: preset.setup.overlay, humanInLoop: preset.setup.humanInLoop, presetId: preset.id };
   const ra0 = await post('/api/run', hand);
   const a = await ra0.json();
@@ -112,13 +108,36 @@ test('a preset run with only a prompt sends the hand-made body plus the run-only
 });
 
 test('the pick-time engine probe checks a preset naming no guardrails against the install default (V21)', async () => {
-  // A fresh install starts runs on Normal, which carries rules codex cannot enforce; Permissive carries none.
   const { preset } = await (await post('/api/presets', { name: 'Codex bare', setup: { workflowId: 'wf_default', engine: 'codex', mock: true },
     basis: { projectDir: project.path } })).json();
   const check = await (await post(`/api/presets/${preset.id}/check`, { projectDir: project.path })).json();
   assert.deepEqual(check.broken.map((b) => b.item), ['engine'], JSON.stringify(check));
   assert.match(check.broken[0].message, /guardrail set "normal" has permission rules this engine cannot enforce/);
   await send('DELETE', `/api/presets/${preset.id}`).then((r) => r.body?.cancel());
+});
+
+test('the pick-time check on a workspace judges the engine against its members; a workspace that is gone is no error', async () => {
+  const { createWorkspace, deleteWorkspace } = await import('../src/core/workspaces.mjs');
+  const other = gitDir('presetsmember');
+  extraDirs.push(other);
+  const ws = await createWorkspace({ name: 'Preset WS', projectPaths: [projectDir, other] });
+  const make = async (name, engine, extra = {}) => (await (await post('/api/presets', { name, setup: { workflowId: 'wf_default', guardrailsId: 'normal', engine, mock: true },
+    basis: { workspaceId: ws.id }, ...extra })).json()).preset;
+  const checked = async (preset, target) => { const r = await post(`/api/presets/${preset.id}/check`, target); return [r.status, await r.json()]; };
+  const claude = await make('WS Claude', 'claude');
+  const codex = await make('WS Codex', 'codex');
+  const pinned = await make('WS pinned', 'codex', { scope: { kind: 'workspace', workspaceId: ws.id } });
+  assert.deepEqual(await checked(claude, { workspaceId: ws.id }), [200, { broken: [] }]);
+  for (const [preset, target] of [[codex, { workspaceId: ws.id }], [pinned, {}]]) {
+    const [status, { broken }] = await checked(preset, target);
+    assert.deepEqual([status, broken.map((b) => b.item)], [200, ['engine']], JSON.stringify(broken));
+    assert.match(broken[0].message, /guardrail set "normal" has permission rules this engine cannot enforce/);
+  }
+  await deleteWorkspace(ws.id);
+  assert.deepEqual(await checked(claude, { workspaceId: ws.id }), [200, { broken: [] }]);
+  const [status, { broken }] = await checked(pinned, {});
+  assert.deepEqual([status, broken.map((b) => b.item)], [200, ['workspace']], JSON.stringify(broken));
+  for (const p of [claude, codex, pinned]) await send('DELETE', `/api/presets/${p.id}`).then((r) => r.body?.cancel());
 });
 
 test('a preset whose guardrail set or model is gone is refused with named items', async () => {
@@ -181,6 +200,21 @@ test('a gone workflow is named; a pinned project removed from worca is named wit
   assert.match((await unknown.json()).error, /scope names a project or workspace worca does not know/);
 });
 
+test('a preset pinned to a project by its path in another spelling is pinned to that project', RESPELLED, async () => {
+  const { addProject } = await import('../src/core/projects.mjs');
+  const { disk, typed } = respelledTmpDir('worca-cc-presets-typed-');
+  const own = (await addProject({ name: 'presetstyped', path: disk })).find((p) => p.name === 'presetstyped');
+  for (const { how, path } of typed) {
+    const r = await post('/api/presets', { name: how, scope: { kind: 'project', projectDir: path }, setup: { workflowId: 'wf_default' } });
+    const { preset } = await r.json();
+    assert.deepEqual([r.status, preset?.scope], [201, { kind: 'project', ref: own.key }], how);
+    for (const [projectDir, why] of [[path, /is pinned to project/], [disk, /overlay\.nodes\.n_plan must be an object/], [project.path, /is pinned to project/]]) {
+      const start = await post('/api/run', { projectDir, prompt: 'z', presetId: preset.id, overlay: { nodes: { n_plan: 5 } } });
+      assert.equal(start.status, 400, how); assert.match((await start.json()).error, why, how);
+    }
+  }
+});
+
 test('on a shared deployment another person\'s preset answers 404 everywhere', async () => {
   const mine = await post('/api/presets', { name: 'Ana only', setup: { workflowId: 'wf_default' }, basis: { projectDir: project.path } }, 'ana@example.com');
   assert.equal(mine.status, 201);
@@ -222,21 +256,24 @@ test('a run started before the migration returns no run setup and the save actio
   assert.equal((await post('/api/pipelines/nope00000/preset', { name: 'x' })).status, 404);
 });
 
+test('a run setup that cannot be kept is left out, not an error that stops the start', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const { _testing: { ctx } } = await import('../ui/server.mjs');
+  assert.ok(await ctx.runSetupOf({ workflowId: 'wf_default', prompt: 'x' }, { projectDir: project.path }), 'a setup of a workflow that is there is kept');
+  assert.equal(await ctx.runSetupOf({ workflowId: 'wf_gone', prompt: 'x' }, { projectDir: project.path }), null);
+});
+
 test('a preset saved from a run equals one saved in New run from the same picks; the setup holds no task', { timeout: 120000 }, async () => {
-  // n_plan is a model-only pick on purpose (D4): the checked overlay would carry effort '' for it, a New run save does not.
   const picks = { workflowId: 'wf_default', guardrailsId: 'normal', mock: true,
     overlay: { nodes: { n_plan: { model: 'claude-haiku-4-5' } } } };
   const r = await post('/api/run', { projectDir: project.path, prompt: 'keep my picks', title: 'T', featureBranch: 'feat/x', allowUnguardedEngine: true, ...picks });
-  // An immediate start answers 200 { runId }; only a scheduled start (scheduledFor / repeat / after) answers 202, and it
-  // creates no pipelines row, so it would store no setup.
   assert.equal(r.status, 200, await r.clone().text());
   const pid = await waitPipeline((await r.json()).runId);
   const { setup } = await (await get(`/api/pipelines/${pid}/setup`)).json();
   for (const k of ['prompt', 'title', 'featureBranch', 'allowUnguardedEngine']) assert.equal(k in setup, false, k);
   assert.ok(Object.keys(setup.overlay.nodes).length >= 4, 'full picks at start');
 
-  // Each body is read once, with no clone: on Node 22.19.0 (undici 6.21.2) a drained clone() that is garbage-collected
-  // cancels the original's body, so reading fromRun after the next request failed with "Body is unusable" on CI.
+  // Why: On Node 22 a garbage-collected clone() can cancel this body: read each body once, as text.
   const fromRun = await post(`/api/pipelines/${pid}/preset`, { name: 'From run', scope: { kind: 'project' } });
   const fromRunText = await fromRun.text();
   assert.equal(fromRun.status, 201, fromRunText);

@@ -1,7 +1,3 @@
-// test/memory-team.test.mjs — team memory (phase 1a) without a remote: the content hash and branch form, the gate at
-// queue time, team deletes and forced shares in the queue, the note states, the mount (precedence, cap, pending
-// intents, single / workspace layouts), following the team, the switch-off, the branch reader's guards, and
-// remove-project cleanup. Pushing and fetching is test/memory-team-sync.test.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, existsSync, readdirSync, readFileSync, mkdirSync, writeFileSync, symlinkSync, renameSync } from 'node:fs';
@@ -9,7 +5,7 @@ import { join, sep } from 'node:path';
 import { execSync } from 'node:child_process';
 import { JSDOM } from 'jsdom';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { gateRead, gateCopy, patchFs } from './helpers/fs-gate.mjs';
+import { gateRead, gateCopy, gateRename, patchFs } from './helpers/fs-gate.mjs';
 import { renderSeedReview, collectSeedDecisions } from '../ui/public/memory-view.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { addProject, removeProject } from '../src/core/projects.mjs';
@@ -21,12 +17,14 @@ import {
   contentHash, teamNoteText, noteFindings, queueTeamChanges, flushTeamMemory, teamMemoryStatus, mountTeamLayer, teamMountNames, teamMountNotes, teamMountRel, teamChangesFromSync,
   changedNoteNames, isTeamMemoryOn, deleteTeamNote, teamMemorySettingChanged, teamListing, readTeamNote, recordExistingNotes, switchTeamMemoryOn,
   teamNoteStates, teamOnlyLoad, memoryLoadPlan, memoryLoadPlans, loadFilteredDirs, holdApplies, previewTeamSeed, seedTeamMemory, undoTeamSeed, readSeedOffer, dismissSeedOffer, resolveTeamClash,
-  TEAM_MARKER_KEY, _testing,
+  teamMemoryRoot, TEAM_MARKER_KEY, _testing,
 } from '../src/core/memory-team.mjs';
 import { createWorkspace } from '../src/core/workspaces.mjs';
-import { withQueuedLock } from '../src/core/metrics/sync.mjs';
+import { withQueuedLock } from '../src/core/team-branch.mjs';
 import { withStoreLock } from '../src/core/memory-sync.mjs';
+import { acquireLock } from '../src/core/metrics/lock.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 const symlinks = process.platform === 'win32' ? 'symlinks need privileges on win32' : false;
 useTempHome(after);
@@ -36,12 +34,15 @@ const NOW = '2026-10-16T10:00:00.000Z';
 const KEY = 'shop-0000000a';
 const KEY2 = 'billing-0000000b';
 const on = (projectKey) => writeProjectSettings({ projectKey }, { 'memory.team': true });
-const note = (description, body) => `---\nname: x\ndescription: ${description}\n---\n${body}\n`;   // repair forces the name
+const note = (description, body) => `---\nname: x\ndescription: ${description}\n---\n${body}\n`;
 const put = (key, name, text) => writeMemory(memoryRoot(), projectScope(key), name, text, { source: 'user', now: NOW });
-/** A team.json the way a fetch writes it: each note through the module's own reader; `deleted` = the notes a commit removed. */
 const snapshotOf = (notes, deleted = []) => ({ schema: 1, branch: 'worca-memory', headSha: 'f'.repeat(40), fetchedAt: NOW, missing: false, deleted,
   notes: Object.fromEntries(Object.entries(notes).map(([name, o]) => [name,
     _testing.noteEntry(name, teamNoteText({ name, description: o.desc ?? name, paths: o.paths ?? [], updated: o.updated ?? NOW }, o.body ?? `${name} body`, { author: 'mate' }))])) });
+
+test('the team memory folder follows a WORCA_HOME that is set after the import', () => {
+  assert.equal(teamMemoryRoot(), join(process.env.WORCA_HOME, '.worca-cc', 'team-memory'));
+});
 
 test('contentHash: name, description, paths and body only — never source, updated, the marker or other extras', () => {
   const meta = { name: 'trap', description: 'Read before deploying', paths: ['src/**'], source: 'run:1', updated: NOW, extra: { team: 'x', owner: 'y' } };
@@ -60,11 +61,9 @@ test('noteFindings: the gate covers every field the branch file carries — `upd
   const meta = { name: 'trap', description: 'd', paths: ['a/**'], updated: NOW };
   assert.deepEqual(noteFindings(meta, 'Body.\n'), []);
   assert.deepEqual(noteFindings({ ...meta, updated: `ghp_${'a1'.repeat(18)}` }, 'Body.\n').map((f) => [f.field, f.rule]), [['updated', 'api-token']]);
-  // m17: the gate checks what is pushed — a control character the renderer turns into a space hides nothing
   const hidden = { ...meta, description: 'DB_PASSWORD\x01=Xk9pLmQ2wErT77' };
   assert.match(teamNoteText(hidden, 'Body.\n'), /DB_PASSWORD =Xk9/);
   assert.deepEqual(noteFindings(hidden, 'Body.\n').map((f) => [f.field, f.rule, f.line]), [['description', 'env-credential', null]]);
-  // a field flagged as stored is not reported twice for its rendered line
   assert.deepEqual(noteFindings({ ...meta, description: 'DB_PASSWORD=Xk9pLmQ2wErT77' }, 'Body.\n').map((f) => f.field), ['description']);
 });
 
@@ -93,7 +92,6 @@ test('queue: a note a sandbox run wrote is held for review — never queued for 
     assert.match(r.blocked[0].reason, /^held for review: a sandbox run wrote it/);
   }
   assert.deepEqual([...(await _testing.queuedNames(K))], []);
-  // The Memory view's Approve re-stamps it `user`: from then on it is an ordinary note.
   await writeMemory(memoryRoot(), projectScope(K), 'planted', text, { source: 'user', now: NOW });
   assert.deepEqual(await queueTeamChanges(K, ['planted'], { flush: false }), { queued: ['planted'], blocked: [] });
 });
@@ -115,7 +113,7 @@ test('queue: an unedited tracked copy re-saved pushes nothing; a deletion reache
   const scope = projectScope(KEY);
   const f = await readMemory(memoryRoot(), scope, 'deploy');
   const h = contentHash({ ...f.meta, name: 'deploy' }, f.body);
-  await setMemoryExtra(memoryRoot(), scope, 'deploy', TEAM_MARKER_KEY, h);   // what a successful push leaves
+  await setMemoryExtra(memoryRoot(), scope, 'deploy', TEAM_MARKER_KEY, h);
   _testing.markShared(KEY, 'deploy', h);
   rmSync(join(_testing.paths(KEY).outbox, 'deploy.json'), { force: true });
   assert.deepEqual((await queueTeamChanges(KEY, ['deploy'], { flush: false })).queued, [], 'unchanged since its sync: it could revert a teammate');
@@ -132,12 +130,12 @@ test('queue: a note deleted while its FIRST share is in flight is queued for rem
   assert.deepEqual((await queueTeamChanges(K, ['fresh'], { flush: false })).queued, ['fresh']);
   const { outbox, inflight } = _testing.paths(K);
   mkdirSync(inflight, { recursive: true });
-  writeFileSync(join(inflight, 'fresh.json'), readFileSync(join(outbox, 'fresh.json')));   // what claimEntries does
+  writeFileSync(join(inflight, 'fresh.json'), readFileSync(join(outbox, 'fresh.json')));
   rmSync(join(outbox, 'fresh.json'));
   await removeMemory(memoryRoot(), projectScope(K), 'fresh', { source: 'user' });
   assert.deepEqual((await queueTeamChanges(K, ['fresh'], { flush: false })).queued, ['fresh'], 'kept: the in-flight push may still create it');
   assert.equal((await teamMemoryStatus(K)).notes.find((n) => n.name === 'fresh').state, 'deleting');
-  rmSync(join(inflight, 'fresh.json'));                      // that push failed: nothing reached the team
+  rmSync(join(inflight, 'fresh.json'));
   assert.deepEqual((await queueTeamChanges(K, ['fresh'], { flush: false })).queued, [], 'nothing in flight, never shared: cancelled');
   assert.equal(existsSync(join(_testing.paths(K).status, 'fresh.json')), false, 'and its record is gone');
 });
@@ -211,7 +209,6 @@ test('team notes only ("only"): shared and pending local notes load, plain / hel
   assert.deepEqual(rows, { Clash: false, clash: true, fresh: true, mate: true, old: false, plain: false, secret: false, shared: true });
   assert.equal((await teamMemoryStatus(K)).load, 'team');
   assert.equal((await teamListing(K)).find((n) => n.name === 'clash').shadowed, false, 'a local note that does not load shadows nothing');
-  // The mount: the filter in both copies, the global dir as it is.
   const dirs = mountDirs({ members: [{ projectKey: K, projectName: 'Only' }] });
   const plans = await memoryLoadPlans(dirs);
   const m = await mountMemory({ root: memoryRoot(), mount: join(tmp, 'only-w'), dirs: loadFilteredDirs(dirs, plans) });
@@ -223,7 +220,6 @@ test('team notes only ("only"): shared and pending local notes load, plain / hel
   await refreshMount({ root: memoryRoot(), mount: rules, dirs: loadFilteredDirs(dirs, plans) });
   assert.deepEqual(readdirSync(join(rules, 'project')).sort(), ['fresh.md', 'shared.md'], 'a copy of a note that no longer loads is unlinked');
   assert.deepEqual(await mountTeamLayer({ rules, dirs, plans }), [{ key: K, rel: 'team', count: 2, load: 'team' }]);
-  // Ask: the mount, list_memory and read_memory follow the same plan.
   const base = await refreshAskMemoryMount({ projectKey: K, projectName: 'Only' });
   assert.deepEqual([readdirSync(join(base, '.claude', 'rules', 'worca', 'project')).sort(), readdirSync(join(base, '.claude', 'rules', 'worca', 'team')).sort()],
     [['fresh.md', 'shared.md'], ['clash.md', 'mate.md']]);
@@ -232,7 +228,6 @@ test('team notes only ("only"): shared and pending local notes load, plain / hel
   assert.equal(await mem.read(scope, 'plain'), null, 'not this chat\'s memory: read_memory falls back to the team');
   assert.ok(await mem.read(scope, 'shared'));
   assert.ok(await readMemory(memoryRoot(), scope, 'plain'), 'the store keeps every note');
-  // Both again: every local note loads, the team rule of before.
   writeProjectSettings({ projectKey: K }, { 'memory.team': true });
   const both = await memoryLoadPlan(K);
   assert.deepEqual([both.load, both.localNames, both.team.map((n) => n.name).sort()], ['both', null, ['mate', 'old']]);
@@ -286,7 +281,6 @@ test('teamMountNames: a glob that matches anywhere (wildcard first segment) coun
   const broad = { all: { updated: day(20), bytes: 10, paths: ['**'] }, ext: { updated: day(19), bytes: 10, paths: ['src/a.mjs', '*.mjs'] },
     dot: { updated: day(18), bytes: 10, paths: ['./src/**'] }, on: { updated: day(17), bytes: 10, paths: [] } };
   assert.deepEqual(teamMountNames(broad, [], { maxFiles: 1, maxBytes: 32768 }), ['all', 'dot'], '`**` and `*.mjs` take the one always-on slot; ./src/** is scoped');
-  // A hand-pushed branch file keeps `roles:` (teamNoteText drops it from what this machine pushes).
   const role = (name, roles) => _testing.noteEntry(name, `---\nname: ${name}\ndescription: d\npaths: src/**\nupdated: ${day(21)}\nroles: ${roles}\n---\nBody.\n`);
   assert.deepEqual(teamMountNames({ ...broad, planner: role('planner', 'planner') }, [], { maxFiles: 1, maxBytes: 32768 }), ['planner', 'dot'],
     'a note with roles is always-on for its role (its body goes into the system prompt), paths or not');
@@ -338,7 +332,7 @@ test('follow the team: an unedited tracked copy takes the team version or goes w
   await track('deleted', note('d', 'gone soon'));
   await track('absent', note('a', 'the branch was started again without me'));
   await track('edited', note('e', 'v1'));
-  await put(K, 'edited', note('e', 'v2 local edit'));            // keeps its v1 marker: edited since the sync
+  await put(K, 'edited', (await readMemory(memoryRoot(), scope, 'edited')).text.replace('v1', 'v2 local edit'));
   await track('queued', note('q', 'v1'));
   mkdirSync(_testing.paths(K).outbox, { recursive: true });
   writeFileSync(join(_testing.paths(K).outbox, 'queued.json'), JSON.stringify({ op: 'sync' }));
@@ -368,7 +362,7 @@ test('a tracked copy whose record was dropped (switched off and on) gets it back
   await put(K, 'kept', note('k', 'Shared before the switch-off.'));
   const f = await readMemory(memoryRoot(), scope, 'kept');
   const h = contentHash({ ...f.meta, name: 'kept' }, f.body);
-  await setMemoryExtra(memoryRoot(), scope, 'kept', TEAM_MARKER_KEY, h);   // tracked, but no status record: off, then on again
+  await setMemoryExtra(memoryRoot(), scope, 'kept', TEAM_MARKER_KEY, h);
   const snap = snapshotOf({ kept: { desc: 'k', body: 'Shared before the switch-off.' } });
   assert.equal(snap.notes.kept.hash, h, 'in sync with the team');
   assert.deepEqual(await _testing.reconcileTracked(K, snap, { at: NOW }), { followed: [], removed: [], adopted: [], untracked: [] });
@@ -382,7 +376,7 @@ test('queue: a team delete waiting to be pushed survives a local deletion, a blo
   const scope = projectScope(K);
   const { outbox, inflight } = _testing.paths(K);
   const op = (name, dir = outbox) => (existsSync(join(dir, `${name}.json`)) ? JSON.parse(readFileSync(join(dir, `${name}.json`), 'utf8')).op : null);
-  for (const name of ['gone', 'leaky', 'resaved', 'edited', 'pushing']) {
+  for (const name of ['gone', 'leaky', 'planted', 'resaved', 'edited', 'pushing']) {
     await put(K, name, note(name, `${name} v1`));
     const f = await readMemory(memoryRoot(), scope, name);
     const h = contentHash({ ...f.meta, name }, f.body);
@@ -397,14 +391,17 @@ test('queue: a team delete waiting to be pushed survives a local deletion, a blo
   await put(K, 'leaky', note('leaky', 'Now mail ops-lead@acme.io.'));
   assert.equal((await queueTeamChanges(K, ['leaky'], { flush: false })).blocked.length, 1);
   assert.equal(op('leaky'), 'delete', 'a blocked edit never cancels it either');
-  await put(K, 'resaved', note('resaved', 'resaved v1'));                // the same content saved again
+  await writeMemory(memoryRoot(), scope, 'planted', note('planted', 'By a sandbox run.'), { source: 'sandbox:run-a', now: NOW });
+  assert.equal((await queueTeamChanges(K, ['planted'], { flush: false })).blocked.length, 1);
+  assert.equal(op('planted'), 'delete', 'nor does a note a sandbox run writes over it');
+  await put(K, 'resaved', note('resaved', 'resaved v1'));
   assert.deepEqual((await queueTeamChanges(K, ['resaved'], { flush: false })).queued, []);
   assert.equal(op('resaved'), 'delete', 'nor does a re-save of the content it removes');
   await put(K, 'edited', note('edited', 'edited v2'));
   assert.deepEqual((await queueTeamChanges(K, ['edited'], { flush: false })).queued, ['edited']);
   assert.equal(op('edited'), 'sync', 'a clean edit is shared again on top of it');
   mkdirSync(inflight, { recursive: true });
-  writeFileSync(join(inflight, 'pushing.json'), readFileSync(join(outbox, 'pushing.json')));   // what claimEntries does
+  writeFileSync(join(inflight, 'pushing.json'), readFileSync(join(outbox, 'pushing.json')));
   rmSync(join(outbox, 'pushing.json'));
   await removeMemory(memoryRoot(), scope, 'pushing', { source: 'user' });
   assert.deepEqual((await queueTeamChanges(K, ['pushing'], { flush: false })).queued, ['pushing']);
@@ -418,13 +415,12 @@ test('switching off drops the queue at once, even while a push holds the lock; s
   await put(K, 'queued', note('q', 'Queued before the switch-off.'));
   assert.deepEqual((await queueTeamChanges(K, ['queued'], { flush: false })).queued, ['queued']);
   mkdirSync(_testing.paths(K).inflight, { recursive: true });
-  writeFileSync(join(_testing.paths(K).inflight, 'claimed.json'), JSON.stringify({ op: 'sync' }));   // a running push's claim
+  writeFileSync(join(_testing.paths(K).inflight, 'claimed.json'), JSON.stringify({ op: 'sync' }));
   let release;
-  const held = withQueuedLock(_testing.paths(K).lock, () => new Promise((r) => { release = r; }));   // a long push
+  const held = withQueuedLock(_testing.paths(K).lock, () => new Promise((r) => { release = r; }));
   await new Promise((r) => setImmediate(r));
   writeProjectSettings({ projectKey: K }, { 'memory.team': null });
   const off = teamMemorySettingChanged(K);
-  // The discard removes outbox/, then inflight/ (two awaits): wait for both — the long push still holds the lock.
   for (let i = 0; i < 100 && (existsSync(join(_testing.paths(K).outbox, 'queued.json')) || existsSync(join(_testing.paths(K).inflight, 'claimed.json'))); i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(existsSync(join(_testing.paths(K).outbox, 'queued.json')), false, 'gone before the lock was free');
   assert.equal(existsSync(join(_testing.paths(K).inflight, 'claimed.json')), false, 'a running push\'s claims too: a failed push has nothing to put back');
@@ -465,7 +461,7 @@ test('a note this machine is removing from the team never loads back as a team n
   on(K);
   _testing.writeSnapshot(K, snapshotOf({ dropped: { desc: 'd', body: 'Being removed.' }, kept: { desc: 'k', body: 'Stays.' } }));
   mkdirSync(_testing.paths(K).outbox, { recursive: true });
-  writeFileSync(join(_testing.paths(K).outbox, 'dropped.json'), JSON.stringify({ op: 'sync' }));   // an agent emptied it: its removal is queued
+  writeFileSync(join(_testing.paths(K).outbox, 'dropped.json'), JSON.stringify({ op: 'sync' }));
   const rules = join(tmp, 'pending');
   await mountTeamLayer({ rules, dirs: mountDirs({ members: [{ projectKey: K, projectName: 'P' }] }) });
   assert.deepEqual(readdirSync(join(rules, 'team')), ['kept.md'], 'the run that deleted it does not load it back');
@@ -483,12 +479,12 @@ test('queue: a restore forces an OLDER tracked version it brought back, and a re
   await put(K, 'restored', note('r', 'Version one.'));
   const f = await readMemory(memoryRoot(), scope, 'restored');
   const h = contentHash({ ...f.meta, name: 'restored' }, f.body);
-  await setMemoryExtra(memoryRoot(), scope, 'restored', TEAM_MARKER_KEY, h);   // version one as a restore brings it back: its own marker
+  await setMemoryExtra(memoryRoot(), scope, 'restored', TEAM_MARKER_KEY, h);
   _testing.markShared(K, 'restored', h);
   assert.deepEqual((await queueTeamChanges(K, ['restored'], { restore: true, flush: false })).queued, [], 'what this machine last synced: no change, it keeps following the team');
-  _testing.markShared(K, 'restored', 'e'.repeat(40), { followed: true });      // a teammate's newer version, followed here since
+  _testing.markShared(K, 'restored', 'e'.repeat(40), { followed: true });
   assert.deepEqual((await queueTeamChanges(K, ['restored'], { restore: true, flush: false })).queued, [], 'a restore is whole-scope: it never reverts a teammate\'s version for the team — the copy follows the team again');
-  _testing.markShared(K, 'restored', 'f'.repeat(40));                          // a newer version this machine pushed since
+  _testing.markShared(K, 'restored', 'f'.repeat(40));
   assert.deepEqual((await queueTeamChanges(K, ['restored'], { restore: true, flush: false })).queued, ['restored'], 'an older tracked version over this machine\'s own push is forced: the next follow would undo the restore');
   assert.deepEqual((await queueTeamChanges(K, ['restored'], { flush: false })).queued, [], 'a re-save is no change…');
   assert.equal(JSON.parse(readFileSync(join(_testing.paths(K).outbox, 'restored.json'), 'utf8')).force, true, '…and leaves the forced share in place');
@@ -497,9 +493,9 @@ test('queue: a restore forces an OLDER tracked version it brought back, and a re
 test('queue: two quick writes of one note queue the newer one — an older verdict never deletes a newer intent', async () => {
   const K = 'quick-00000015';
   on(K);
-  await put(K, 'twice', note('t', 'Now page ops-lead@acme.io.'));   // a version the gate blocks
+  await put(K, 'twice', note('t', 'Now page ops-lead@acme.io.'));
   const first = queueTeamChanges(K, ['twice'], { flush: false });
-  await put(K, 'twice', note('t', 'Page the on-call rotation.'));   // the clean edit lands while the first call runs
+  await put(K, 'twice', note('t', 'Page the on-call rotation.'));
   const second = queueTeamChanges(K, ['twice'], { flush: false });
   await Promise.all([first, second]);
   assert.deepEqual([...(await _testing.queuedNames(K))], ['twice'], 'the clean edit is queued');
@@ -528,7 +524,7 @@ test('a team note this machine is removing under another case (its tracked `Depl
   const text = teamNoteText({ name: 'deploy', description: 'd', paths: [], updated: NOW }, 'B replaced Deploy with deploy.', { author: 'mate' });
   _testing.writeSnapshot(K, { schema: 1, branch: 'worca-memory', headSha: 'f'.repeat(40), fetchedAt: NOW, missing: false, deleted: ['Deploy'], notes: { deploy: _testing.noteEntry('deploy', text) } });
   mkdirSync(_testing.paths(K).outbox, { recursive: true });
-  writeFileSync(join(_testing.paths(K).outbox, 'Deploy.json'), JSON.stringify({ op: 'sync' }));   // the push removes every case variant (D9)
+  writeFileSync(join(_testing.paths(K).outbox, 'Deploy.json'), JSON.stringify({ op: 'sync' }));
   assert.deepEqual(await teamMountNotes(K), [], 'the mount hides it (case-insensitive)');
   assert.deepEqual((await teamListing(K)).map((n) => n.name), [], 'list_memory agrees');
   assert.equal(await readTeamNote(K, 'deploy'), null, 'read_memory agrees');
@@ -538,7 +534,6 @@ test('teammates\' updates followed here never push this machine\'s OWN undo hist
   const K = 'r7-0000000b';
   on(K);
   const scope = projectScope(K);
-  // Increasing stamps: same-second snapshot ids sort `-team` before `-user`, which would hide an eviction.
   const at = (i) => `2026-10-16T1${String(Math.floor(i / 60))}:${String(i % 60).padStart(2, '0')}:00.000Z`;
   await writeMemory(memoryRoot(), scope, 'mine', note('m', 'Good version (local only).'), { source: 'user', now: at(0) });
   await writeMemory(memoryRoot(), scope, 'shared', note('s', 'v0'), { source: 'user', now: at(1) });
@@ -546,7 +541,6 @@ test('teammates\' updates followed here never push this machine\'s OWN undo hist
   const h = contentHash({ ...f.meta, name: 'shared' }, f.body);
   await setMemoryExtra(memoryRoot(), scope, 'shared', TEAM_MARKER_KEY, h);
   _testing.markShared(K, 'shared', h);
-  // An agent overwrites the local-only note badly: the snapshot taken before that write holds the good version.
   await writeMemory(memoryRoot(), scope, 'mine', note('m', 'Bad overwrite.'), { source: 'run:1', now: at(2) });
   const holdsGood = async () => {
     for (const s of await listSnapshots(memoryRoot(), scope)) {
@@ -555,7 +549,7 @@ test('teammates\' updates followed here never push this machine\'s OWN undo hist
     return false;
   };
   assert.equal(await holdsGood(), true);
-  for (let i = 1; i <= 20; i++) {   // a busy afternoon: 20 refreshes, each following one teammate update
+  for (let i = 1; i <= 20; i++) {
     const text = teamNoteText({ name: 'shared', description: 's', paths: [], updated: at(10 + i) }, `v${i} from a teammate`, { author: 'mate' });
     const snap = { schema: 1, branch: 'worca-memory', headSha: 'f'.repeat(40), fetchedAt: at(10 + i), missing: false, deleted: [], notes: { shared: _testing.noteEntry('shared', text) } };
     assert.deepEqual((await _testing.reconcileTracked(K, snap, { at: at(10 + i) })).followed, ['shared']);
@@ -569,7 +563,7 @@ test('switching on records the notes that exist: a Save without an edit never up
   assert.equal(await recordExistingNotes(K), 1, 'still off: what exists is recorded right before the switch is written');
   on(K);
   assert.equal(await recordExistingNotes(K), 0, 'already on: nothing to record');
-  await put(K, 'before', note('b', 'Written before opt-in.'));   // the Memory page's Save without an edit
+  await put(K, 'before', note('b', 'Written before opt-in.'));
   assert.deepEqual((await queueTeamChanges(K, ['before'], { flush: false })).queued, [], 'an existing note is never uploaded by a re-save');
   assert.equal((await teamMemoryStatus(K)).notes.find((n) => n.name === 'before').state, 'local');
   await put(K, 'before', note('b', 'Changed after opt-in.'));
@@ -577,7 +571,7 @@ test('switching on records the notes that exist: a Save without an edit never up
 });
 
 const entryOf = (key, name) => { const p = join(_testing.paths(key).outbox, `${name}.json`); return existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : null; };
-const tracked = async (key, name, text) => {   // what a successful push leaves: marker + record
+const tracked = async (key, name, text) => {
   await put(key, name, text);
   const f = await readMemory(memoryRoot(), projectScope(key), name);
   const h = contentHash({ ...f.meta, name }, f.body);
@@ -590,7 +584,6 @@ test('a follow never overwrites or removes an edit another process lands while t
   on(K);
   for (const [name, deleted] of [['zeta', []], ['gone', ['gone']]]) {
     await tracked(K, name, note(name, `${name} v1`));
-    // The follow's snapshot parks on this note: another process (a CLI run's sync-back) edits it meanwhile.
     const g = gateCopy((src, dst) => src.endsWith(`${sep}${name}.md`) && /-team(-\d+)?[\\/][a-z]+\.md$/.test(dst));
     let r;
     try {
@@ -605,15 +598,51 @@ test('a follow never overwrites or removes an edit another process lands while t
   }
 });
 
+test('a note with an edit the team never got, removed from the team, then saved again as it is: the team delete still goes', async () => {
+  const K = 'tdsame-00000038';
+  on(K);
+  await tracked(K, 'x', note('x', 'x v1'));
+  const edited = (await readMemory(memoryRoot(), projectScope(K), 'x')).text.replace('x v1', 'x v2, never shared');
+  await put(K, 'x', edited);
+  await deleteTeamNote(K, 'x', { flush: false, now: NOW });
+  await put(K, 'x', edited);
+  assert.deepEqual((await queueTeamChanges(K, ['x'], { flush: false })).queued, []);
+  assert.equal(entryOf(K, 'x')?.op, 'delete');
+});
+
+test('a team delete stays queued when the local copy is back at its last synced text, marked as tracked', async () => {
+  const K = 'tdback-00000039';
+  on(K);
+  await tracked(K, 'x', note('x', 'x v1'));
+  const synced = (await readMemory(memoryRoot(), projectScope(K), 'x')).text;
+  await put(K, 'x', note('x', 'x v2, never shared'));
+  await deleteTeamNote(K, 'x', { flush: false, now: NOW });
+  await put(K, 'x', synced);
+  assert.deepEqual((await queueTeamChanges(K, ['x'], { flush: false })).queued, []);
+  assert.equal(entryOf(K, 'x')?.op, 'delete');
+});
+
+test('a note picked for sharing stays queued when it is saved again without an edit', async () => {
+  const K = 'picked-0000003a';
+  const text = note('p', 'Written before the switch, then picked.');
+  await put(K, 'picked', text);
+  await recordExistingNotes(K);
+  on(K);
+  assert.deepEqual((await queueTeamChanges(K, ['picked'], { force: true, flush: false })).queued, ['picked']);
+  await put(K, 'picked', text);
+  await queueTeamChanges(K, ['picked'], { flush: false });
+  assert.deepEqual([...(await _testing.queuedNames(K))], ['picked']);
+});
+
 test('a team delete issued while a queue call for the same note is running survives that older verdict — a clean one or a blocked one (D12)', async () => {
   for (const [K, text] of [['tdrace-0000001a', 'x v2, a clean edit'], ['tdrace-0000001b', 'Now page ops-lead@acme.io.']]) {
     on(K);
     await tracked(K, 'x', note('x', 'x v1'));
-    await put(K, 'x', note('x', text));                                   // its queue call is about to run
+    await put(K, 'x', note('x', text));
     const g = gateRead((p) => p.includes(K) && p.endsWith(join('inflight', 'x.json')));
     const q = queueTeamChanges(K, ['x'], { flush: false });
-    await g.atGate;                                                       // that call has read outbox/: no delete there yet
-    const d = deleteTeamNote(K, 'x', { flush: false, now: NOW });         // the user's LATER action
+    await g.atGate;
+    const d = deleteTeamNote(K, 'x', { flush: false, now: NOW });
     await new Promise((r) => setTimeout(r, 20));
     g.release();
     await Promise.all([q, d]);
@@ -630,7 +659,7 @@ test('a team delete typed in another case acts on the note as this machine spell
   const f = await readMemory(memoryRoot(), projectScope(K), 'deploy');
   assert.equal(f.meta.name, 'deploy');
   assert.equal(f.meta.extra[TEAM_MARKER_KEY], undefined, 'its marker is dropped: it never follows this deletion (a case-sensitive disk would keep it)');
-  _testing.writeSnapshot(K, snapshotOf({ Release: {} }));                  // only the team holds this one
+  _testing.writeSnapshot(K, snapshotOf({ Release: {} }));
   await deleteTeamNote(K, 'release', { flush: false, now: NOW });
   assert.deepEqual(readdirSync(_testing.paths(K).outbox).sort(), ['Release.json', 'deploy.json']);
 });
@@ -641,17 +670,32 @@ test('a team delete a queue call puts back never outlives a switch-off that land
   await tracked(K, 's', note('s', 's v1'));
   await deleteTeamNote(K, 's', { flush: false, now: NOW });
   await put(K, 's', note('s', 's v2, a clean edit'));
-  await queueTeamChanges(K, ['s'], { flush: false });                     // the edit carries the team delete
-  await put(K, 's', note('s', 'Now page ops-lead@acme.io.'));             // blocked: its queue call puts the delete back…
+  await queueTeamChanges(K, ['s'], { flush: false });
+  await put(K, 's', note('s', 'Now page ops-lead@acme.io.'));
   const g = gateRead((p) => p.includes(K) && p.endsWith(join('inflight', 's.json')));
   const q = queueTeamChanges(K, ['s'], { flush: false });
-  await g.atGate;                                                         // …after its reads
+  await g.atGate;
   writeProjectSettings({ projectKey: K }, { 'memory.team': null });
-  await teamMemorySettingChanged(K);                                      // the switch-off's discard lands meanwhile
+  await teamMemorySettingChanged(K);
   g.release();
   await q;
   g.restore();
   assert.equal(entryOf(K, 's'), null, 'no intent is written after the switch-off');
+});
+
+test('a clean edit whose queue call is still running when the switch goes off is not queued', async () => {
+  const K = 'offclean-0000003b';
+  on(K);
+  await put(K, 's', note('s', 'A clean note.'));
+  const g = gateRead((p) => p.includes(K) && p.endsWith(join('inflight', 's.json')));
+  const q = queueTeamChanges(K, ['s'], { flush: false });
+  await g.atGate;
+  writeProjectSettings({ projectKey: K }, { 'memory.team': null });
+  await teamMemorySettingChanged(K);
+  g.release();
+  assert.deepEqual(await q, { queued: [], blocked: [], skipped: 'disabled' });
+  g.restore();
+  assert.equal(entryOf(K, 's'), null, 'nothing waits for the next switch-on');
 });
 
 test('the restore route (a queue call inside the store lock) never deadlocks with a team delete waiting its turn', async () => {
@@ -660,13 +704,13 @@ test('the restore route (a queue call inside the store lock) never deadlocks wit
   await put(K, 'a', note('a', 'a v1'));
   await put(K, 'b', note('b', 'b v1'));
   const g = gateRead((p) => p.includes(K) && p.endsWith(join('inflight', 'a.json')));
-  const q = queueTeamChanges(K, ['a'], { flush: false });                  // a queue call, parked
+  const q = queueTeamChanges(K, ['a'], { flush: false });
   await g.atGate;
-  const d = deleteTeamNote(K, 'b', { flush: false, now: NOW });            // a team delete waiting its turn behind it
-  const restore = withStoreLock(memoryRoot(), () => queueTeamChanges(K, ['a'], { force: true, flush: false }));   // the restore route's shape
+  const d = deleteTeamNote(K, 'b', { flush: false, now: NOW });
+  const restore = withStoreLock(memoryRoot(), () => queueTeamChanges(K, ['a'], { force: true, flush: false }));
   await new Promise((r) => setTimeout(r, 20));
   g.release();
-  let deadlock;   // cleared once settled: an armed 5 s timer would hold the process after the file's last test
+  let deadlock;
   const done = await Promise.race([Promise.all([q, d, restore]).then(() => 'done'), new Promise((r) => { deadlock = setTimeout(() => r('deadlock'), 5000); })])
     .finally(() => clearTimeout(deadlock));
   g.restore();
@@ -675,7 +719,7 @@ test('the restore route (a queue call inside the store lock) never deadlocks wit
 });
 
 test('a claim is never lost where hard links fail (FAT/exFAT, some network mounts): a failed push and a dead claim both go back', async () => {
-  const K = 'nolink-0000001c';   // not a registered project: the flush fails NO_LOCAL_PROJECT and puts its claims back
+  const K = 'nolink-0000001c';
   on(K);
   await put(K, 'z', note('z', 'Queued, then a failed push.'));
   assert.deepEqual((await queueTeamChanges(K, ['z'], { flush: false })).queued, ['z']);
@@ -687,7 +731,7 @@ test('a claim is never lost where hard links fail (FAT/exFAT, some network mount
   assert.equal((await teamMemoryStatus(K)).notes.find((n) => n.name === 'z').state, 'pending');
   const { outbox, inflight } = _testing.paths(K);
   mkdirSync(inflight, { recursive: true });
-  renameSync(join(outbox, 'z.json'), join(inflight, 'z.json'));             // claimed by a flush that then died
+  renameSync(join(outbox, 'z.json'), join(inflight, 'z.json'));
   restore = patchFs('link', () => async () => { throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' }); });
   try { await flushTeamMemory(K); } finally { restore(); }
   assert.deepEqual([...(await _testing.queuedNames(K))], ['z'], 'a dead claim goes back too');
@@ -696,8 +740,8 @@ test('a claim is never lost where hard links fail (FAT/exFAT, some network mount
 test('a queued team delete under a clean edit is not lost when that edit is then deleted or blocked (D12: only a SHARED edit cancels it)', async () => {
   for (const [K, after] of [['superdel-0000001f', 'deleted'], ['superdel-00000020', 'blocked']]) {
     on(K);
-    await tracked(K, 's', note('s', 's v1'));                             // the team holds s v1
-    await deleteTeamNote(K, 's', { flush: false, now: NOW });             // removed from the team; the push waits (offline)
+    await tracked(K, 's', note('s', 's v1'));
+    await deleteTeamNote(K, 's', { flush: false, now: NOW });
     await put(K, 's', note('s', 's v2, a clean edit'));
     assert.deepEqual((await queueTeamChanges(K, ['s'], { flush: false })).queued, ['s']);
     assert.deepEqual([entryOf(K, 's').op, entryOf(K, 's').teamDelete], ['sync', true], 'the delete rides under the edit until it is shared');
@@ -715,8 +759,8 @@ test('a failed push never overwrites a BLOCKED verdict written while it was fail
   await put(K, 'v', note('v', 'Clean when queued.'));
   assert.deepEqual((await queueTeamChanges(K, ['v'], { flush: false })).queued, ['v']);
   const g = gateRead((p) => p.includes(K) && p.endsWith(join('status', 'v.json')));
-  const f = flushTeamMemory(K);                                            // fails NO_LOCAL_PROJECT
-  if (await Promise.race([g.atGate.then(() => 'gate'), f.then(() => 'done')]) === 'done') g.restore();   // no async read: no window
+  const f = flushTeamMemory(K);
+  if (await Promise.race([g.atGate.then(() => 'gate'), f.then(() => 'done')]) === 'done') g.restore();
   await put(K, 'v', note('v', 'Then: page ops-lead@acme.io.'));
   assert.equal((await queueTeamChanges(K, ['v'], { flush: false })).blocked.length, 1);
   g.release();
@@ -725,17 +769,60 @@ test('a failed push never overwrites a BLOCKED verdict written while it was fail
   assert.equal((await teamMemoryStatus(K)).notes.find((n) => n.name === 'v').state, 'blocked');
 });
 
+test('a note blocked while a failed push puts its claim back keeps its blocked record', async () => {
+  const K = 'blkclaim-0000003c';
+  on(K);
+  await put(K, 'v', note('v', 'Clean when queued.'));
+  await queueTeamChanges(K, ['v'], { flush: false });
+  const restore = patchFs('link', (orig) => async (src, dst) => {
+    await put(K, 'v', note('v', 'Then: page ops-lead@acme.io.'));
+    await queueTeamChanges(K, ['v'], { flush: false });
+    return orig(src, dst);
+  });
+  try { await flushTeamMemory(K); } finally { restore(); }
+  const { state, error } = JSON.parse(readFileSync(join(_testing.paths(K).status, 'v.json'), 'utf8'));
+  assert.deepEqual([state, error], ['blocked', 'NO_LOCAL_PROJECT']);
+});
+
+test('a team delete asked for while a flush claims an older share of that note is not lost', async () => {
+  const K = 'tdclaim-0000003d';
+  on(K);
+  await tracked(K, 'x', note('x', 'x v1'));
+  await put(K, 'x', note('x', 'x v2, on its way'));
+  await queueTeamChanges(K, ['x'], { flush: false });
+  const g = gateRename((dst) => dst.endsWith(join(K, 'inflight', 'x.json')));
+  const f = flushTeamMemory(K, { projectDir: tmp });
+  await g.atGate;
+  await deleteTeamNote(K, 'x', { flush: false, now: NOW });
+  g.release();
+  assert.equal((await f).ok, false, 'no git project here: the push fails');
+  g.restore();
+  assert.equal(entryOf(K, 'x')?.op, 'delete', 'and the delete waits for the next one');
+});
+
+test('the team delete under an edit that is blocked only at the push is still pushed', async () => {
+  const K = 'tdblock-0000003e';
+  on(K);
+  await tracked(K, 'x', note('x', 'x v1'));
+  await deleteTeamNote(K, 'x', { flush: false, now: NOW });
+  await put(K, 'x', note('x', 'x v2, a clean edit'));
+  await queueTeamChanges(K, ['x'], { flush: false });
+  await put(K, 'x', note('x', 'Now page ops-lead@acme.io.'));
+  assert.equal((await flushTeamMemory(K, { projectDir: tmp })).ok, false, 'no git project here: the push of the delete fails');
+  assert.equal(entryOf(K, 'x')?.teamDelete, true, 'and it waits for the next one');
+});
+
 test('a tracked copy edited while the project was off gets the opt-in baseline too: a Save without an edit uploads nothing (D1)', async () => {
   const K = 'offedit-00000023';
   on(K);
   await tracked(K, 'deploy', note('d', 'Team text.'));
   writeProjectSettings({ projectKey: K }, { 'memory.team': null });
-  await teamMemorySettingChanged(K);                                                    // off: the records go, the marker stays
+  await teamMemorySettingChanged(K);
   const t0 = (await readMemory(memoryRoot(), projectScope(K), 'deploy')).text;
-  await put(K, 'deploy', t0.replace('Team text.', 'Edited while sharing was off.'));   // the `team:` line rides along
+  await put(K, 'deploy', t0.replace('Team text.', 'Edited while sharing was off.'));
   assert.equal(await recordExistingNotes(K), 1, 'recorded: it no longer matches its marker');
   on(K);
-  await put(K, 'deploy', (await readMemory(memoryRoot(), projectScope(K), 'deploy')).text);   // a Save without an edit
+  await put(K, 'deploy', (await readMemory(memoryRoot(), projectScope(K), 'deploy')).text);
   assert.deepEqual((await queueTeamChanges(K, ['deploy'], { flush: false })).queued, [], 'the edit made while off stays here');
   await put(K, 'deploy', t0.replace('Team text.', 'A real edit after switching on.'));
   assert.deepEqual((await queueTeamChanges(K, ['deploy'], { flush: false })).queued, ['deploy'], 'a real edit is shared');
@@ -748,7 +835,7 @@ test('an edit that never reached the team, then undone, is no change: the baseli
   on(K);
   await put(K, 'base', note('b', 'Now page ops-lead@acme.io.'));
   assert.equal((await queueTeamChanges(K, ['base'], { flush: false })).blocked.length, 1);
-  await put(K, 'base', note('b', 'At opt-in.'));                                       // the user takes the address out again
+  await put(K, 'base', note('b', 'At opt-in.'));
   assert.deepEqual((await queueTeamChanges(K, ['base'], { flush: false })).queued, [], 'blocked, then undone: no change');
   await put(K, 'base', note('b', 'A clean edit whose push is still waiting.'));
   assert.deepEqual((await queueTeamChanges(K, ['base'], { flush: false })).queued, ['base']);
@@ -757,11 +844,11 @@ test('an edit that never reached the team, then undone, is no change: the baseli
   assert.equal(entryOf(K, 'base'), null, 'and the queued share is gone');
   assert.equal((await teamMemoryStatus(K)).notes.find((n) => n.name === 'base').state, 'local');
   await tracked(K, 'gone', note('g', 'Shared once.'));
-  await deleteTeamNote(K, 'gone', { flush: false, now: NOW });                         // its push waits (offline)
+  await deleteTeamNote(K, 'gone', { flush: false, now: NOW });
   await put(K, 'gone', note('g', 'An edit on top.'));
   await queueTeamChanges(K, ['gone'], { flush: false });
   assert.deepEqual([entryOf(K, 'gone').op, entryOf(K, 'gone').teamDelete], ['sync', true]);
-  await put(K, 'gone', note('g', 'Shared once.'));                                     // undone before it was shared
+  await put(K, 'gone', note('g', 'Shared once.'));
   assert.deepEqual((await queueTeamChanges(K, ['gone'], { flush: false })).queued, []);
   assert.equal(entryOf(K, 'gone')?.op, 'delete', 'the team delete is back (D12)');
   assert.equal((await teamMemoryStatus(K)).notes.find((n) => n.name === 'gone').state, 'deleting');
@@ -774,7 +861,6 @@ test('a restore that only undoes an edit that never reached the team uploads not
   assert.equal(await recordExistingNotes(K), 1);
   on(K);
   const ids = async () => (await listSnapshots(memoryRoot(), scope)).map((s) => s.id);
-  // The Memory-page restore route (Step 9b): one store lock for the restore, its diff and its queue.
   const restore = async (id) => withStoreLock(memoryRoot(), async () => {
     const before = await listMemory(memoryRoot(), scope);
     await restoreSnapshot(memoryRoot(), scope, id, { source: 'user' });
@@ -782,8 +868,8 @@ test('a restore that only undoes an edit that never reached the team uploads not
   });
   for (const edit of ['Now page ops-lead@acme.io.', 'A clean edit whose push is still waiting.']) {
     const had = new Set(await ids());
-    await put(K, 'legacy', note('l', edit));                          // an agent's write: blocked, or queued (offline)
-    const taken = (await ids()).find((id) => !had.has(id));            // the snapshot that write took first
+    await put(K, 'legacy', note('l', edit));
+    const taken = (await ids()).find((id) => !had.has(id));
     await queueTeamChanges(K, ['legacy'], { flush: false });
     assert.deepEqual((await restore(taken)).queued, [], `${edit}: the restore takes it back to what existed at opt-in`);
     assert.equal(entryOf(K, 'legacy'), null, 'nothing queued');
@@ -799,11 +885,60 @@ test('a note that existed at opt-in, deleted here and brought back unchanged, up
   on(K);
   await removeMemory(memoryRoot(), projectScope(K), 'gone', { source: 'user' });
   assert.deepEqual((await queueTeamChanges(K, ['gone'], { flush: false })).queued, [], 'never shared: nothing to tell the team');
-  await put(K, 'gone', text);                                         // a restore, or an Ask remember of the same text
+  await put(K, 'gone', text);
   assert.deepEqual((await queueTeamChanges(K, ['gone'], { restore: true, flush: false })).queued, [], 'back unchanged: no change');
   assert.equal((await teamMemoryStatus(K)).notes.find((n) => n.name === 'gone').state, 'local');
   await put(K, 'gone', note('g', 'Written again, changed.'));
   assert.deepEqual((await queueTeamChanges(K, ['gone'], { flush: false })).queued, ['gone'], 'a changed note is shared');
+});
+
+test('a note from before the switch, deleted while its edit waits for the push, uploads nothing when it comes back unchanged', async () => {
+  const K = 'delwait-0000003f';
+  const text = note('g', 'Written before the switch.');
+  await put(K, 'gone', text);
+  await recordExistingNotes(K);
+  on(K);
+  await put(K, 'gone', note('g', 'An edit on its way.'));
+  await queueTeamChanges(K, ['gone'], { flush: false });
+  await removeMemory(memoryRoot(), projectScope(K), 'gone', { source: 'user' });
+  assert.deepEqual(await flushTeamMemory(K, { projectDir: tmp }), { ok: true, pushed: 0 });
+  await put(K, 'gone', text);
+  assert.deepEqual((await queueTeamChanges(K, ['gone'], { flush: false })).queued, []);
+});
+
+test('a note from before the switch, held or blocked after it, uploads nothing once its old text is back', async () => {
+  const K = 'oldtext-00000040';
+  const names = ['held', 'held-at-push', 'blocked-at-push'];
+  const text = note('b', 'Written before the switch.');
+  const plant = (name) => writeMemory(memoryRoot(), projectScope(K), name, note('b', 'By a sandbox run.'), { source: 'sandbox:run-a', now: NOW });
+  for (const name of names) await put(K, name, text);
+  await recordExistingNotes(K);
+  on(K);
+  await plant('held');
+  for (const name of names.slice(1)) await put(K, name, note('b', 'A clean edit.'));
+  assert.deepEqual((await queueTeamChanges(K, names, { flush: false })).queued, names.slice(1));
+  await plant('held-at-push');
+  await put(K, 'blocked-at-push', note('b', 'Now page ops-lead@acme.io.'));
+  assert.deepEqual(await flushTeamMemory(K, { projectDir: tmp }), { ok: true, pushed: 0 });
+  assert.deepEqual((await teamMemoryStatus(K)).notes.map((n) => n.state), ['blocked', 'blocked', 'blocked']);
+  for (const name of names) await put(K, name, text);
+  assert.deepEqual((await queueTeamChanges(K, names, { flush: false })).queued, []);
+});
+
+test('a note restored while a refresh waits for the store lock is not overwritten by the team\'s version', async () => {
+  const K = 'restfollow-00000041';
+  on(K);
+  await tracked(K, 'x', note('x', 'Version one.'));
+  const old = (await readMemory(memoryRoot(), projectScope(K), 'x')).text;
+  _testing.markShared(K, 'x', 'f'.repeat(40));
+  let refresh;
+  await withStoreLock(memoryRoot(), async () => {
+    refresh = _testing.reconcileTracked(K, snapshotOf({ x: { body: 'Version two.' } }), { at: NOW });
+    await put(K, 'x', old);
+    assert.deepEqual((await queueTeamChanges(K, ['x'], { restore: true, flush: false })).queued, ['x']);
+  });
+  assert.deepEqual((await refresh).followed, []);
+  assert.match((await readMemory(memoryRoot(), projectScope(K), 'x')).body, /Version one\./);
 });
 
 test('a restore never removes a teammate\'s version from the team: a tracked copy it deletes leaves the team only when this machine pushed the team\'s version; any other deletion still does (D12)', async () => {
@@ -814,7 +949,7 @@ test('a restore never removes a teammate\'s version from the team: a tracked cop
     const f = await readMemory(memoryRoot(), projectScope(K), name);
     const h = contentHash({ ...f.meta, name }, f.body);
     await setMemoryExtra(memoryRoot(), projectScope(K), name, TEAM_MARKER_KEY, h);
-    _testing.markShared(K, name, h, { followed });                       // followed: the team's version is a teammate's
+    _testing.markShared(K, name, h, { followed });
     await removeMemory(memoryRoot(), projectScope(K), name, { source: 'user' });
   }
   assert.deepEqual((await queueTeamChanges(K, ['mine', 'theirs'], { restore: true, flush: false })).queued, ['mine'], 'a restore of an older snapshot: only this machine\'s own pushed version leaves the team');
@@ -829,24 +964,40 @@ test('switched off, then on again while the switch-off is still discarding: the 
   const switchOn = () => switchTeamMemoryOn(K, dir, () => writeProjectSettings({ projectKey: K }, { 'memory.team': true }));
   await put(K, 'legacy', note('l', 'Written before opt-in.'));
   await switchOn();
-  writeProjectSettings({ projectKey: K }, { 'memory.team': null });                     // PATCH off: written …
+  writeProjectSettings({ projectKey: K }, { 'memory.team': null });
   const keyDir = _testing.paths(K).dir;
   let reached, release;
   const atGate = new Promise((r) => { reached = r; });
   const gate = new Promise((r) => { release = r; });
   const restore = patchFs('rm', (orig) => async (p, o) => { if (p === keyDir) { reached(); await gate; } return orig(p, o); });
   try {
-    const off = teamMemorySettingChanged(K);                                             // … its discard runs in the background
-    await atGate;                                                                         // past its "still off?" check (a slow worktree removal)
-    const again = switchOn();                                                             // PATCH on at once: waits for that lock
+    const off = teamMemorySettingChanged(K);
+    await atGate;
+    const again = switchOn();
     await new Promise((r) => setTimeout(r, 20));
     release();
     await off;
     await again;
   } finally { restore(); }
   assert.equal(isTeamMemoryOn(K), true);
-  await put(K, 'legacy', note('l', 'Written before opt-in.'));                           // a Save without an edit
+  await put(K, 'legacy', note('l', 'Written before opt-in.'));
   assert.deepEqual((await queueTeamChanges(K, ['legacy'], { flush: false })).queued, [], 'an existing note is never uploaded by a re-save');
+});
+
+test('a switch-off keeps its lock while it deletes the folder of the project: nobody else gets in', async () => {
+  const K = 'offlock-00000042';
+  on(K);
+  await put(K, 'n', note('n', 'A clean note.'));
+  await queueTeamChanges(K, ['n'], { flush: false });
+  writeProjectSettings({ projectKey: K }, { 'memory.team': null });
+  const { dir, lock } = _testing.paths(K);
+  let other = null;
+  const restore = patchFs('rm', (orig) => async (p, o) => {
+    await orig(p, o);
+    if (p === dir) other = await acquireLock(lock, { timeoutMs: -1 }).then((release) => release(), (err) => err.code);
+  });
+  try { await teamMemorySettingChanged(K); } finally { restore(); }
+  assert.equal(other, 'LOCK_TIMEOUT');
 });
 
 test('the switch refuses a project team memory can never sync: no git, a Folder project with a typed team repo, no origin (D8)', async () => {
@@ -854,7 +1005,6 @@ test('the switch refuses a project team memory can never sync: no git, a Folder 
   const { writeTeamRepo } = await import('../src/core/config.mjs');
   const refused = (code) => ({ code, status: 400 });
   const writeSwitch = () => assert.fail('a refused switch never writes the setting');
-  // git missing: projectSlug reads .git/config itself and says hasOrigin, but every fetch and push needs git.
   const withOrigin = gitDir('teamnogit');
   execSync('git remote add origin https://git.example.invalid/acme/nogit.git', { cwd: withOrigin });
   const prev = process.env.WORCA_GIT;
@@ -864,7 +1014,6 @@ test('the switch refuses a project team memory can never sync: no git, a Folder 
     await assert.rejects(switchTeamMemoryOn('nogit-00000031', withOrigin, writeSwitch), refused('NO_GIT'));
   } finally { if (prev === undefined) delete process.env.WORCA_GIT; else process.env.WORCA_GIT = prev; }
   assert.equal(isTeamMemoryOn('nogit-00000031'), false);
-  // A Folder project (no .git) whose team repo was typed: projectSlug takes the typed repo, team memory has no transport.
   const folder = mkdtempSync(join(tmp, 'folder-'));
   const fp = (await addProject({ name: 'teamfolder', path: folder })).find((x) => x.name === 'teamfolder');
   assert.equal(fp.vcs, 'none');
@@ -874,7 +1023,6 @@ test('the switch refuses a project team memory can never sync: no git, a Folder 
   const st = await teamMemoryStatus(fp.key);
   assert.deepEqual([st.enabled, st.canStart, st.startError?.code], [false, false, 'FOLDER_PROJECT']);
   await removeProject('teamfolder');
-  // A git project without origin: refused as before; with origin it starts.
   const bare = gitDir('teamnoorigin');
   await assert.rejects(switchTeamMemoryOn('noorigin-00000032', bare, writeSwitch), { ...refused('NO_ORIGIN'), message: /origin/ });
   execSync('git remote add origin https://git.example.invalid/acme/noorigin.git', { cwd: bare });
@@ -913,7 +1061,7 @@ test('the branch reader skips case twins (git knows both spellings) and caps how
   mkdirSync(notes, { recursive: true });
   const text = (name) => teamNoteText({ name, description: name, paths: [], updated: NOW }, `${name} body`);
   for (const name of ['alpha', 'beta', 'gamma']) writeFileSync(join(notes, `${name}.md`), text(name));
-  writeFileSync(join(notes, 'twin.md'), text('twin'));   // a case-insensitive checkout holds one file for both
+  writeFileSync(join(notes, 'twin.md'), text('twin'));
   execSync('git init -q && git add -A', { cwd: wt, stdio: 'ignore' });
   const sha = execSync('git hash-object -w --stdin', { cwd: wt, input: text('Twin') }).toString().trim();
   execSync(`git update-index --add --cacheinfo 100644,${sha},.worca-memory/notes/Twin.md`, { cwd: wt, stdio: 'ignore' });
@@ -921,7 +1069,7 @@ test('the branch reader skips case twins (git knows both spellings) and caps how
   const warn = console.warn;
   const gitEnv = process.env.WORCA_GIT;
   console.warn = (m) => warns.push(String(m));
-  process.env.WORCA_GIT = '1';   // git is probed at server start; this process never probed it
+  process.env.WORCA_GIT = '1';
   try {
     assert.deepEqual(Object.keys(await _testing.readTeamNotes(wt)).sort(), ['alpha', 'beta', 'gamma'], 'neither spelling of a twin is read');
     assert.match(warns.join('\n'), /differ only in case \(twin\)/);
@@ -940,7 +1088,6 @@ test('a note named like an Object.prototype member (constructor, toString, __pro
   on(K);
   const scope = projectScope(K);
   for (const name of ['constructor', 'toString', 'plain-note']) await tracked(K, name, note(name, `${name} body, shared once`));
-  // The branch was deleted and started again: none of them is on it, and no commit removed one (D3).
   assert.deepEqual(await _testing.reconcileTracked(K, snapshotOf({}), { at: NOW }), { followed: [], removed: [], adopted: [], untracked: ['constructor', 'plain-note', 'toString'] });
   for (const name of ['constructor', 'toString']) {
     const f = await readMemory(memoryRoot(), scope, name);
@@ -954,7 +1101,6 @@ test('a note named like an Object.prototype member (constructor, toString, __pro
   assert.equal(await readTeamNote(K, 'constructor'), null, 'Ask reads no phantom teammate\'s note');
   const row = (await teamMemoryStatus(K)).notes.find((n) => n.name === 'toString');
   assert.deepEqual([row.state, row.team, row.shadows], ['local', false, false], 'no phantom team row');
-  // A branch file named `__proto__.md` is one more note, never the prototype of the map the reader builds.
   const wt = join(tmp, 'wt-proto');
   mkdirSync(join(wt, '.worca-memory', 'notes'), { recursive: true });
   for (const name of ['__proto__', 'ok']) writeFileSync(join(wt, '.worca-memory', 'notes', `${name}.md`), teamNoteText({ name, description: name, paths: [], updated: NOW }, `${name} body`));
@@ -966,7 +1112,7 @@ test('a note named like an Object.prototype member (constructor, toString, __pro
 
 test('remove + add again: the project comes back OFF and its local team state is gone', async () => {
   const dir = gitDir('teamrm');
-  const p = (await addProject({ name: 'teamrm', path: dir })).find((x) => x.name === 'teamrm');   // addProject returns the list
+  const p = (await addProject({ name: 'teamrm', path: dir })).find((x) => x.name === 'teamrm');
   writeProjectSettings({ projectDir: dir }, { 'memory.team': true });
   mkdirSync(_testing.paths(p.key).outbox, { recursive: true });
   await removeProject('teamrm');
@@ -974,7 +1120,6 @@ test('remove + add again: the project comes back OFF and its local team state is
   assert.equal(existsSync(_testing.paths(p.key).dir), false);
   await addProject({ name: 'teamrm', path: dir });
   assert.equal(isTeamMemoryOn(p.key), false, 'a re-added project starts off like a new one');
-  // A project a workspace still has as a member goes off too: nothing could switch it off once it is not registered.
   const a = gitDir('teamws-a');
   const b = gitDir('teamws-b');
   const pa = (await addProject({ name: 'teamws-a', path: a })).find((x) => x.name === 'teamws-a');
@@ -987,7 +1132,26 @@ test('remove + add again: the project comes back OFF and its local team state is
   assert.equal(existsSync(_testing.paths(pa.key).dir), false);
 });
 
-// ── phase 1b: holds, seeding without a remote, Undo, the offer ──────────────────────────────────────────────────────
+test('removing a project does not wait for a push that holds its team memory; what is left goes once the push ends', async () => {
+  const path = gitDir('teamheld');
+  const { key } = (await addProject({ name: 'teamheld', path })).find((x) => x.name === 'teamheld');
+  on(key);
+  mkdirSync(_testing.paths(key).outbox, { recursive: true });
+  let locked = false;
+  let endPush;
+  const pushEnds = new Promise((r) => { endPush = r; });
+  const push = withQueuedLock(_testing.paths(key).lock, () => { locked = true; return pushEnds; });
+  await waitFor(() => locked);
+  let waited = false;
+  const giveUp = setTimeout(() => { waited = true; endPush(); }, 2_000);
+  const left = await removeProject('teamheld', { pruneWaitMs: 5 });
+  clearTimeout(giveUp);
+  assert.deepEqual([waited, left.some((p) => p.key === key)], [false, false]);
+  endPush();
+  await push;
+  await waitFor(() => !existsSync(_testing.paths(key).dir));
+});
+
 test('holdApplies: a hold lasts while the team holds the name (any case) — and while no snapshot says otherwise', () => {
   assert.equal(holdApplies(null, 'build'), true, 'never fetched: the next fetch decides');
   assert.equal(holdApplies({ missing: true, notes: {} }, 'build'), false, 'the branch is gone');
@@ -995,7 +1159,6 @@ test('holdApplies: a hold lasts while the team holds the name (any case) — and
   assert.equal(holdApplies(snapshotOf({ other: {} }), 'build'), false, 'a teammate deleted it');
 });
 
-/** A project that had `notes` before its switch-on (each gets 1a's `kept` baseline), on, with `team` as its snapshot. */
 async function seeded(K, notes, team) {
   for (const [name, [desc, body]] of Object.entries(notes)) await put(K, name, note(desc, body));
   await recordExistingNotes(K);
@@ -1008,16 +1171,16 @@ const rowOf = async (K, name) => (await teamMemoryStatus(K)).notes.find((n) => n
 test('1b hold: a skipped clash is HELD — an edit queues nothing; once the team drops the name it is a plain local note and the next edit is shared', async () => {
   const K = 'hold-0000000c';
   await seeded(K, { build: ['How to build', 'Mine: make all.'] }, { build: { desc: 'How to build', body: 'Theirs: npm run build.' } });
-  const pv = await previewTeamSeed(K);   // no registered checkout: the refresh keeps the snapshot as it is
+  const pv = await previewTeamSeed(K);
   assert.equal(pv.notes.find((n) => n.name === 'build').team.same, false);
   const r = await seedTeamMemory(K, [decide(pv, 'build', 'skip')]);
   assert.deepEqual([r.held, r.shared, r.flush], [['build'], [], null]);
   assert.equal((await rowOf(K, 'build')).state, 'held');
-  await put(K, 'build', note('How to build', 'Mine: make all -j8.'));   // mine or an agent's
+  await put(K, 'build', note('How to build', 'Mine: make all -j8.'));
   assert.deepEqual(await queueTeamChanges(K, ['build'], { flush: false }), { queued: [], blocked: [] });
   assert.deepEqual([...(await _testing.queuedNames(K))], []);
   assert.equal((await rowOf(K, 'build')).state, 'held');
-  _testing.writeSnapshot(K, snapshotOf({}, ['build']));                 // a teammate deleted their note
+  _testing.writeSnapshot(K, snapshotOf({}, ['build']));
   assert.equal((await rowOf(K, 'build')).state, 'local');
   await put(K, 'build', note('How to build', 'Mine: make all -j16.'));
   assert.deepEqual((await queueTeamChanges(K, ['build'], { flush: false })).queued, ['build'], 'the hold is over: 1a shares the edit');
@@ -1027,7 +1190,6 @@ test('1b hold: deleting a held note here ends the hold and leaves the team\'s ve
   const K = 'hold-0000000d';
   await seeded(K, { lint: ['How to lint', 'Mine.'] }, { lint: { desc: 'How to lint', body: 'Theirs.' } });
   await seedTeamMemory(K, [decide(await previewTeamSeed(K), 'lint', 'skip')]);
-  // As if this machine had shared an earlier version of it: 1a takes such a deletion to the team (D12); a hold never does.
   const record = join(_testing.paths(K).status, 'lint.json');
   writeFileSync(record, JSON.stringify({ ...JSON.parse(readFileSync(record, 'utf8')), sharedHash: 'e'.repeat(40) }));
   await removeMemory(memoryRoot(), projectScope(K), 'lint', { source: 'user' });
@@ -1040,7 +1202,7 @@ test('1b hold: deleting a held note here ends the hold and leaves the team\'s ve
 test('teamNoteStates: a held record shows `held` while the team holds the name, `local` once it does not; a queued intent wins', () => {
   const local = [{ name: 'a', hash: 'h1', marker: null, updated: null }];
   const statuses = { a: { state: 'held', hash: 'h1' } };
-  const stateOfA = (o) => teamNoteStates({ local, statuses, ...o }).find((r) => r.name === 'a').state;   // 'A' (a team row) sorts first
+  const stateOfA = (o) => teamNoteStates({ local, statuses, ...o }).find((r) => r.name === 'a').state;
   assert.equal(stateOfA({ snapshot: snapshotOf({ A: {} }) }), 'held');
   assert.equal(stateOfA({ snapshot: snapshotOf({}) }), 'local');
   assert.equal(stateOfA({ queued: new Set(['a']), snapshot: snapshotOf({ a: {} }) }), 'pending');
@@ -1054,7 +1216,7 @@ test('1b offer: pending until dismissed or a seeding is finished; it survives a 
   await dismissSeedOffer(K);
   assert.equal(await readSeedOffer(K), 'dismissed');
   writeProjectSettings({ projectKey: K }, { 'memory.team': null });
-  await teamMemorySettingChanged(K);   // off: projects/<key> is discarded
+  await teamMemorySettingChanged(K);
   assert.equal(existsSync(_testing.paths(K).dir), false);
   on(K);
   assert.equal(await readSeedOffer(K), 'dismissed', 'never offered again for this project on this machine');
@@ -1087,6 +1249,15 @@ test('1b take team (a case variant too): my copy becomes the team\'s version, tr
   await assert.rejects(undoTeamSeed(K), (err) => err.code === 'ENOSEED');
 });
 
+test('take team keeps the whole description, also when it is longer than this machine allows: the copy counts as shared, not as edited', async () => {
+  const K = 'takelong-00000043';
+  const desc = `Read before touching the release train: ${'the long reason, '.repeat(12)}end.`;
+  await seeded(K, { build: ['How to build', 'Mine.'] }, { build: { desc, body: 'Theirs.' } });
+  await seedTeamMemory(K, [decide(await previewTeamSeed(K), 'build', 'take-team')]);
+  assert.equal((await readMemory(memoryRoot(), projectScope(K), 'build')).meta.description, desc);
+  assert.equal((await rowOf(K, 'build')).state, 'shared');
+});
+
 test('1b compare-and-swap: a note edited, or a team version changed, since the review is STALE — nothing written', async () => {
   const K = 'stale-00000010';
   await seeded(K, { a: ['About a', 'A one.'], b: ['About b', 'Mine.'] }, { b: { desc: 'About b', body: 'Theirs one.' } });
@@ -1111,7 +1282,6 @@ test('1b: a note the remote refused is never seeded (D5) — listed as blocked; 
   const pv = await previewTeamSeed(K);
   assert.match(pv.notes.find((n) => n.name === 'leak').blocked.reason, /remote refused/);
   await assert.rejects(seedTeamMemory(K, [decide(pv, 'leak', 'share')]), (err) => err.code === 'STALE');
-  // A recorded verdict is blocked whatever its findings say: listed with its reason.
   writeFileSync(join(_testing.paths(K).status, 'leak.json'), JSON.stringify({ state: 'blocked', hash, sharedHash: null, reason: 'refused earlier', findings: [], error: null, at: NOW }));
   assert.equal((await previewTeamSeed(K)).notes.find((n) => n.name === 'leak').blocked?.reason, 'refused earlier');
 });
@@ -1131,16 +1301,16 @@ test('1b validation: decisions are a non-empty list of valid names, known action
 
 test('1b Undo cancels a share that has not landed (push nothing) and releases the holds; the notes stay as they are', async () => {
   const K = 'undo-00000013';
-  await seeded(K, { a: ['About a', 'A.'], lint: ['How to lint', 'Mine.'] }, { lint: { desc: 'How to lint', body: 'Theirs.' } });
+  await seeded(K, { a: ['About a', 'A.'], b: ['About b', 'B.'], lint: ['How to lint', 'Mine.'] }, { lint: { desc: 'How to lint', body: 'Theirs.' } });
   const pv = await previewTeamSeed(K);
-  const r = await seedTeamMemory(K, [decide(pv, 'a', 'share'), decide(pv, 'lint', 'skip')]);
-  assert.deepEqual([r.shared, r.flush.ok, r.flush.code], [['a'], false, 'NO_LOCAL_PROJECT']);
+  const r = await seedTeamMemory(K, [decide(pv, 'a', 'share'), decide(pv, 'b', 'share'), decide(pv, 'lint', 'skip')]);
+  assert.deepEqual([r.shared, r.flush.ok, r.flush.code], [['a', 'b'], false, 'NO_LOCAL_PROJECT']);
   assert.equal((await rowOf(K, 'a')).state, 'pending');
+  renameSync(join(_testing.paths(K).outbox, 'b.json'), join(_testing.paths(K).inflight, 'b.json'));
   const u = await undoTeamSeed(K);
-  assert.deepEqual([u.cancelled, u.restored, u.released], [['a'], [], ['lint']]);
+  assert.deepEqual([u.cancelled, u.restored, u.released], [['a', 'b'], [], ['lint']], 'b was claimed by a push that died');
   assert.deepEqual([...(await _testing.queuedNames(K))], []);
-  assert.deepEqual([(await rowOf(K, 'a')).state, (await rowOf(K, 'lint')).state], ['local', 'local']);
-  // Both are plain local notes with their content as the baseline: a re-save uploads nothing.
+  assert.deepEqual([(await rowOf(K, 'a')).state, (await rowOf(K, 'b')).state, (await rowOf(K, 'lint')).state], ['local', 'local', 'local']);
   for (const n of ['a', 'lint']) await put(K, n, (await readMemory(memoryRoot(), projectScope(K), n)).text);
   assert.deepEqual((await queueTeamChanges(K, ['a', 'lint'], { flush: false })).queued, []);
 });
@@ -1148,7 +1318,7 @@ test('1b Undo cancels a share that has not landed (push nothing) and releases th
 test('1b: a note recorded BLOCKED is never a decision — listed as blocked even when the team holds its name, so the dialog\'s defaults commit', async () => {
   const K = 'blkclash-00000014';
   await seeded(K, { alpha: ['About alpha', 'Clean.'], oncall: ['Paging', 'Mine, clean.'] }, { oncall: { desc: 'Paging', body: 'Theirs.' } });
-  await put(K, 'oncall', note('Paging', 'Mail ops-lead@acme.io.'));   // an edit after opt-in that the gate blocks
+  await put(K, 'oncall', note('Paging', 'Mail ops-lead@acme.io.'));
   assert.equal((await queueTeamChanges(K, ['oncall'], { flush: false })).blocked.length, 1);
   const pv = await previewTeamSeed(K);
   const oncall = pv.notes.find((n) => n.name === 'oncall');
@@ -1167,13 +1337,13 @@ test('1b hold: a held note edited, then deleted, keeps both baselines — writin
   await seeded(K, { build: ['How to build', 'Mine, v0.'] }, { build: { desc: 'How to build', body: 'Theirs.' } });
   const v0 = (await readMemory(memoryRoot(), projectScope(K), 'build')).text;
   await seedTeamMemory(K, [decide(await previewTeamSeed(K), 'build', 'skip')]);
-  await put(K, 'build', note('How to build', 'Mine, v1.'));   // held: the record follows the content
+  await put(K, 'build', note('How to build', 'Mine, v1.'));
   assert.deepEqual((await queueTeamChanges(K, ['build'], { flush: false })).queued, []);
   const v1 = (await readMemory(memoryRoot(), projectScope(K), 'build')).text;
   await removeMemory(memoryRoot(), projectScope(K), 'build', { source: 'user' });
   assert.deepEqual((await queueTeamChanges(K, ['build'], { flush: false })).queued, [], 'the hold ends: nothing reaches the team');
   for (const [text, what] of [[v1, 'the edited text'], [v0, 'the text from before the seeding'], [v1, 'the edited text again']]) {
-    await put(K, 'build', text);   // a History restore, an Ask remember of the old text
+    await put(K, 'build', text);
     assert.deepEqual((await queueTeamChanges(K, ['build'], { flush: false, restore: true })).queued, [], what);
   }
   assert.deepEqual([...(await _testing.queuedNames(K))], []);
@@ -1191,7 +1361,6 @@ test('1b take team keeps the note\'s opt-in baseline: a History restore of the s
   assert.deepEqual(await queueTeamChanges(K, changed, { restore: true, source: 'user', flush: false }), { queued: [], blocked: [] });
   const row = await rowOf(K, 'build');
   assert.deepEqual([row.state, row.shadows], ['local', true]);
-  // My note, never shared, is a plain local note again: removing it here is no team delete of the teammate's version.
   await removeMemory(memoryRoot(), scope, 'build', { source: 'user' });
   assert.deepEqual(await queueTeamChanges(K, ['build'], { flush: false }), { queued: [], blocked: [] });
   const gone = await rowOf(K, 'build');
@@ -1203,9 +1372,9 @@ test('1b take team\'s opt-in baseline outlives what 1a does to the tracked copy 
   const theirs = (body) => snapshotOf({ build: { desc: 'How to build', body } });
   const editTakenOut = async (K, edit) => {
     const taken = (await readMemory(memoryRoot(), projectScope(K), 'build')).text;
-    await put(K, 'build', taken.replace('Theirs v1.', edit));   // an edit of the taken copy (its marker rides along): blocked, or queued
+    await put(K, 'build', taken.replace('Theirs v1.', edit));
     await queueTeamChanges(K, ['build'], { flush: false });
-    await put(K, 'build', taken);                                // taken out again: the team's version, as synced
+    await put(K, 'build', taken);
     assert.deepEqual((await queueTeamChanges(K, ['build'], { flush: false })).queued, [], edit);
     assert.equal((await rowOf(K, 'build')).state, 'shared', edit);
   };
@@ -1244,8 +1413,6 @@ test('1b take team of a case variant keeps my spelling\'s baseline: a History re
   const before = await listMemory(memoryRoot(), scope);
   await restoreSnapshot(memoryRoot(), scope, r.snapshotId, { source: 'user' });
   await queueTeamChanges(K, changedNoteNames(before, await listMemory(memoryRoot(), scope)), { restore: true, source: 'user', flush: false });
-  // On a case-sensitive disk `deploy` has a record of its own: without a baseline it would be queued, and its push
-  // replaces the team's `Deploy.md` (D9: one file per name, case-insensitively).
   assert.deepEqual([...(await _testing.queuedNames(K))], []);
 });
 
@@ -1253,7 +1420,7 @@ test('a note adopted as the team\'s (the same text) keeps its opt-in baseline th
   const K = 'adoptbase-00000033';
   await seeded(K, { build: ['How to build', 'Same text.'] }, {});
   const scope = projectScope(K);
-  const pre = await snapshotScope(memoryRoot(), scope, { source: 'user', now: NOW });   // my note, unmarked
+  const pre = await snapshotScope(memoryRoot(), scope, { source: 'user', now: NOW });
   const same = snapshotOf({ build: { desc: 'How to build', body: 'Same text.' } });
   assert.deepEqual((await _testing.reconcileTracked(K, same, { at: NOW })).adopted, ['build']);
   const update = snapshotOf({ build: { desc: 'How to build', body: 'Theirs v2.' } });
@@ -1268,8 +1435,6 @@ test('a note adopted as the team\'s (the same text) keeps its opt-in baseline th
 test('D12 still holds for a TRACKED copy back at its baseline after a blocked edit: it keeps its team copy, so deleting it here reaches the team', async () => {
   const K = 'edgeoff-0000001e';
   const scope = projectScope(K);
-  // A tracked copy (marker S) edited while the project was off: that edit is its opt-in baseline; the next fetch brings
-  // its sharedHash back (reconcileTracked).
   await put(K, 'trap', note('About trap', 'Synced.'));
   const synced = await readMemory(memoryRoot(), scope, 'trap');
   await setMemoryExtra(memoryRoot(), scope, 'trap', TEAM_MARKER_KEY, contentHash({ ...synced.meta, name: 'trap' }, synced.body));
@@ -1281,7 +1446,7 @@ test('D12 still holds for a TRACKED copy back at its baseline after a blocked ed
   await _testing.reconcileTracked(K, snapshotOf({ trap: { desc: 'About trap', body: 'Synced.' } }));
   await put(K, 'trap', marked.replace('Synced.', 'Mail ops-lead@acme.io.'));
   assert.equal((await queueTeamChanges(K, ['trap'], { flush: false })).blocked.length, 1);
-  await put(K, 'trap', edited);   // the blocked edit undone: no change
+  await put(K, 'trap', edited);
   assert.deepEqual((await queueTeamChanges(K, ['trap'], { flush: false })).queued, []);
   await removeMemory(memoryRoot(), scope, 'trap', { source: 'user' });
   assert.deepEqual((await queueTeamChanges(K, ['trap'], { flush: false })).queued, ['trap'], 'a team delete, as for any tracked copy');
@@ -1297,21 +1462,42 @@ test('1b Undo keeps a note\'s baselines: a held note it releases, one it puts ba
   await seedTeamMemory(K, names.map((n) => decide(pv, n, 'skip')));
   for (const n of names) await put(K, n, note(`About ${n}`, 'Mine, v1, edited while held.'));
   assert.deepEqual((await queueTeamChanges(K, names, { flush: false })).queued, []);
-  // A later seeding takes the team's version of `build` and keeps mine of `docs` (no checkout: its push fails). Undo puts
-  // the edited `build` back and cancels the share of `docs` — each with its baseline.
   const pv2 = await previewTeamSeed(K);
   await seedTeamMemory(K, [decide(pv2, 'build', 'take-team'), decide(pv2, 'docs', 'share')]);
   const u = await undoTeamSeed(K);
   assert.deepEqual([u.restored, u.cancelled], [['build'], ['docs']]);
-  // The first seeding's journal is gone (Undo covers the last one): release `lint` as Undo would, through a third seeding.
   await seedTeamMemory(K, [decide(await previewTeamSeed(K), 'lint', 'skip')]);
   assert.deepEqual((await undoTeamSeed(K)).released, ['lint']);
   for (const n of names) {
-    await put(K, n, v0[n]);   // a History restore of the text from before the first seeding
+    await put(K, n, v0[n]);
     assert.deepEqual((await queueTeamChanges(K, [n], { flush: false, restore: true })).queued, [], n);
-    await put(K, n, note(`About ${n}`, 'Mine, v1, edited while held.'));   // and then of the text Undo left
+    await put(K, n, note(`About ${n}`, 'Mine, v1, edited while held.'));
     assert.deepEqual((await queueTeamChanges(K, [n], { flush: false, restore: true })).queued, [], `${n}: both baselines hold`);
   }
+});
+
+test('Undo gives my note back even after the snapshot of the seeding has left the ring', async () => {
+  const K = 'undoring-00000044';
+  await seeded(K, { build: ['How to build', 'Mine.'] }, { build: { desc: 'How to build', body: 'Theirs.' } });
+  const r = await seedTeamMemory(K, [decide(await previewTeamSeed(K), 'build', 'take-team')], { now: NOW });
+  await snapshotScope(memoryRoot(), projectScope(K), { source: 'user', keep: 1 });
+  assert.ok(!(await listSnapshots(memoryRoot(), projectScope(K))).some((s) => s.id === r.snapshotId));
+  assert.deepEqual((await undoTeamSeed(K)).restored, ['build']);
+  assert.match((await readMemory(memoryRoot(), projectScope(K), 'build')).body, /Mine\./);
+});
+
+test('an Undo asked for while a push holds the team lock never keeps that push from finishing', async () => {
+  const K = 'undolock-00000045';
+  on(K);
+  let undo;
+  const push = withQueuedLock(_testing.paths(K).lock, () => {
+    undo = undoTeamSeed(K);
+    return withStoreLock(memoryRoot(), () => 'landed');
+  });
+  let deadlock;
+  const done = await Promise.race([push, new Promise((r) => { deadlock = setTimeout(() => r('deadlock'), 5000); })]).finally(() => clearTimeout(deadlock));
+  assert.equal(done, 'landed');
+  await assert.rejects(undo, (err) => err.code === 'ENOSEED');
 });
 
 test('1b Undo that cannot snapshot the scope first writes nothing: every note waits for Undo again', async () => {
@@ -1351,12 +1537,11 @@ test('1b take team never overwrites an edit another process lands while the scop
   const K = 'xproca-00000018';
   await seeded(K, { alpha: ['About alpha', 'Mine alpha.'], zeta: ['About zeta', 'Zeta.'] }, { alpha: { desc: 'About alpha', body: 'Theirs alpha.' } });
   const pv = await previewTeamSeed(K);
-  // The seeding's snapshot copies alpha.md, then parks on zeta.md: the review is checked, nothing is written yet.
   const g = gateCopy((src, dst) => src.endsWith(`${sep}zeta.md`) && /-seed(-\d+)?[\\/]zeta\.md$/.test(dst));
   try {
     const p = seedTeamMemory(K, [decide(pv, 'alpha', 'take-team')]);
     await g.atGate;
-    await put(K, 'alpha', note('About alpha', 'Another process wrote this.'));   // a CLI run's sync-back: its own store lock
+    await put(K, 'alpha', note('About alpha', 'Another process wrote this.'));
     g.release();
     await assert.rejects(p, (err) => err.code === 'STALE' && err.names.join() === 'alpha');
   } finally { g.restore(); }
@@ -1383,7 +1568,7 @@ test('1b Undo never overwrites an edit another process lands while it snapshots 
   assert.deepEqual([u.restored, u.failed.map((f) => f.name)], [['beta'], ['alpha']]);
   assert.match((await readMemory(memoryRoot(), projectScope(K), 'alpha')).body, /Another process wrote this\./);
   assert.equal((await teamMemoryStatus(K)).seed.last?.tookTeam, 2, 'the journal stays, and the Team view still names the seeding as it was');
-  await put(K, 'beta', note('About beta', 'My edit after the Undo.'));   // beta is mine again
+  await put(K, 'beta', note('About beta', 'My edit after the Undo.'));
   assert.deepEqual((await queueTeamChanges(K, ['beta'], { flush: false })).queued, ['beta']);
   assert.deepEqual((await undoTeamSeed(K)).restored, ['alpha'], 'Undo again puts my note back');
   assert.match((await readMemory(memoryRoot(), projectScope(K), 'alpha')).body, /Mine alpha\./);
@@ -1396,7 +1581,7 @@ test('1b: a share is checked against the branch as it is now — when that fetch
   const K = 'offline-0000001a';
   await seeded(K, { alpha: ['About alpha', 'A.'], build: ['How to build', 'Mine.'] }, { build: { desc: 'How to build', body: 'Theirs.' } });
   const pv = await previewTeamSeed(K);
-  const projectDir = mkdtempSync(join(tmp, 'no-checkout-'));   // git fetch fails here: not a repository
+  const projectDir = mkdtempSync(join(tmp, 'no-checkout-'));
   await assert.rejects(seedTeamMemory(K, [decide(pv, 'alpha', 'share')], { projectDir }), (err) => err.code === 'FETCH_FAILED' && /try again/i.test(err.message));
   await assert.rejects(resolveTeamClash(K, decide(pv, 'build', 'share'), { projectDir }), (err) => err.code === 'FETCH_FAILED', 'keep mine');
   assert.deepEqual([...(await _testing.queuedNames(K))], []);

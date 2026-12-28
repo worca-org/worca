@@ -1,29 +1,4 @@
 #!/usr/bin/env node
-// tools/requirements-replay.mjs
-// Measures what the requirements interview costs (A1.1): replays a fixed interview against the real
-// model, call by call, and reports tokens, cost (prompt side vs output side), latency and what Claude
-// Code loaded around the prompt. The calls are built through the same `interviewCallOptions` the
-// interview uses, so what is measured is what the interview sends.
-//
-//   node tools/requirements-replay.mjs [--fixture <file>] [--rounds N] [--look <dir>] [--model <id>]
-//                                      [--effort <level>] [--max-usd <n>] [--no-cache] [--label <text>]
-//                                      [--variant system-stable] [--out <file.json>] [--yes]
-//   node tools/requirements-replay.mjs --compare <a.json> <b.json>
-//
-// Without --yes it is a dry run: it prints the calls it would make (prompt sizes) and sends nothing.
-// With --yes it calls the model, one call after another, and THIS COSTS MONEY; it stops before a call
-// once the cost so far reaches --max-usd (default 1.50). It refuses to run with WORCA_MOCK / ORCH_MOCK
-// set: a mock measures nothing.
-// --rounds   rounds to replay, 1 to 6 (default 4)         --look <dir>  also replay the code look in <dir>
-// --model    model id (default: the interview's model)    --effort      effort level (default: the interview's)
-// --no-cache set DISABLE_PROMPT_CACHING for each call     --out         write the report as JSON
-// --variant system-stable  the measured variant of design D7, not shipped: each round's stable blocks go
-//            at the end of the system prompt and only the changing part is the prompt (the look is unchanged)
-// The replayed rounds carry no files or documents (A8): the fixture has none, so a feature with files is not what this replays.
-// --compare  offline: per-call and total differences between two reports; spawns nothing.
-// Like the interview, the calls keep the user's Claude settings when they carry sign-in (userClaudeSignIn);
-// the report records it as keptUserSettings.
-// Exit: 0 done; 1 a call failed or the budget stopped the replay; 2 usage or input error.
 
 import { realpathSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -55,7 +30,6 @@ class InputError extends Error {}
 const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== undefined && v !== '' ? Number(v) : 0);
 const round6 = (n) => (Number.isFinite(n) ? Math.round(n * 1e6) / 1e6 : n);
 
-/** Reads and checks a replay fixture (tools/requirements-replay.fixture.json shape). */
 export function loadFixture(path) {
   let fx;
   try { fx = JSON.parse(readFileSync(path, 'utf8')); } catch (err) { throw new InputError(`cannot read fixture ${path}: ${err.message}`); }
@@ -65,17 +39,10 @@ export function loadFixture(path) {
   return fx;
 }
 
-/**
- * The calls of a replay, in order: the look first (when `lookDir` is given), then rounds 1..N. Each call:
- * { kind, round, options, timeoutMs, check } where `check` is what a reply is judged against.
- * `variant` 'system-stable' moves each round's stable blocks into the system prompt (the look is unchanged);
- * `keepUserSettings` is the interview's sign-in exception (userClaudeSignIn).
- */
 export function replayPlan(fixture, { rounds = DEFAULT_ROUNDS, lookDir = null, roundCwd, model, effort = DEFAULT_INTERVIEW_EFFORT, variant = null, keepUserSettings = false } = {}) {
   if (!Number.isInteger(rounds) || rounds < 1 || rounds > MAX_ROUNDS) throw new InputError(`--rounds must be 1 to ${MAX_ROUNDS}`);
   if (variant !== null && !VARIANTS.has(variant)) throw new InputError(`unknown --variant ${variant}; known: ${[...VARIANTS].join(', ')}`);
   const how = { keepUserSettings };
-  // Round k reads the answers of fixture rounds 1..k-1, so N rounds need N-1 fixture rounds.
   if (rounds > fixture.rounds.length + 1) throw new InputError(`the fixture supports at most ${fixture.rounds.length + 1} rounds, not ${rounds}`);
   const calls = [];
   const context = fixture.context || '';
@@ -107,10 +74,6 @@ export function replayPlan(fixture, { rounds = DEFAULT_ROUNDS, lookDir = null, r
   return calls;
 }
 
-/**
- * Splits a call's cost into the prompt side and the output side, weighting tokens by Claude's price ratios:
- * input 1, 5-minute cache writes 1.25, 1-hour cache writes 2, cache reads 0.1, output 5 (src/core/ask/events.mjs).
- */
 export function splitCost(costUsd, usage) {
   const u = usage && typeof usage === 'object' ? usage : {};
   const cc = u.cache_creation && typeof u.cache_creation === 'object' ? u.cache_creation : null;
@@ -133,7 +96,6 @@ const emptyRecord = (call) => ({
   durationMs: null, wallMs: null, numTurns: null, models: [], loaded: null, systemPromptFlag: null, replyReadable: false,
 });
 
-/** Runs one call through `spawn` and returns its record. A failed call is a record with ok: false, never a throw. */
 export async function measureCall(spawn, call, { timeoutMs = call.timeoutMs, noCache = false } = {}) {
   const { options, check } = call;
   const rec = emptyRecord(call);
@@ -148,12 +110,12 @@ export async function measureCall(spawn, call, { timeoutMs = call.timeoutMs, noC
     try {
       if (e && e.type === 'stderr' && typeof e.text === 'string' && e.text.includes('spawn-debug:')) {
         const m = /argv=(\[.*?\]) promptViaStdin=/s.exec(e.text);
-        if (m) { try { argv = JSON.parse(m[1]); } catch { /* keep null */ } }
+        if (m) { try { argv = JSON.parse(m[1]); } catch {} }
       }
       const raw = e && e.raw;
       if (raw && typeof raw === 'object' && raw.type === 'system' && raw.subtype === 'init') init = raw;
       normalized(e);
-    } catch { /* a malformed frame must not fail the call */ }
+    } catch {}
   };
   const t0 = Date.now();
   let text = '';
@@ -220,7 +182,6 @@ export async function measureCall(spawn, call, { timeoutMs = call.timeoutMs, noC
 
 const sum = (rs, k) => round6(rs.reduce((n, r) => n + (Number.isFinite(r[k]) ? r[k] : 0), 0));
 
-/** Totals over the records of a replay. */
 export function summarize(records) {
   return {
     costUsd: sum(records, 'costUsd'),
@@ -235,7 +196,6 @@ export function summarize(records) {
   };
 }
 
-/** The median wall time of the rounds that ran (null when none). */
 export function medianRoundMs(records) {
   const t = records.filter((r) => r.kind === 'round' && !r.skipped && Number.isFinite(r.wallMs)).map((r) => r.wallMs).sort((a, b) => a - b);
   if (!t.length) return null;
@@ -251,7 +211,6 @@ const delta = (a, b) => {
   return { a: x, b: y, delta: round6(y - x), pct: x === 0 ? null : round6(((y - x) / x) * 100) };
 };
 
-/** Per call (matched by kind + round) and total differences between two reports: b - a, and the percent of a. */
 export function compareReports(a, b) {
   const key = (r) => `${r.kind}:${r.round ?? ''}`;
   const bBy = new Map((b.calls || []).map((r) => [key(r), r]));
@@ -301,7 +260,7 @@ function formatCompare(cmp) {
 
 function best(cmd, args) {
   try {
-    const win = process.platform === 'win32';   // claude is a .cmd shim there; a bare git is fine either way
+    const win = process.platform === 'win32';
     const r = win ? spawnSync([cmd, ...args].join(' '), { encoding: 'utf8', timeout: 10_000, windowsHide: true, shell: true })
       : spawnSync(cmd, args, { encoding: 'utf8', timeout: 10_000 });
     return r.status === 0 ? String(r.stdout).trim() || null : null;
@@ -312,7 +271,6 @@ export async function main(argv, {
   spawn = runClaudeAdapter, log = console.log, env = process.env, resolveModel = interviewModel,
   userSignIn = () => userClaudeSignIn({ env }),
 } = {}) {
-  // First of all: a mock measures nothing, and nothing may run (not even the dry run) under one.
   if (env.WORCA_MOCK || env.ORCH_MOCK) {
     log('the replay measures the real model; unset WORCA_MOCK');
     return 2;
@@ -344,8 +302,7 @@ export async function main(argv, {
     const fixture = loadFixture(fixturePath);
     const resolved = v.model ? null : await resolveModel();
     const model = v.model || (resolved && resolved.model) || undefined;
-    // With --model alone the effort is the default, not production's model-only rule (no effort): deliberately, so before/after runs compare like for like.
-    const effort = v.effort || (v.model ? DEFAULT_INTERVIEW_EFFORT : (resolved && resolved.effort) || null);   // null: the interview sends no effort
+    const effort = v.effort || (v.model ? DEFAULT_INTERVIEW_EFFORT : (resolved && resolved.effort) || null);
     if (v.yes && !model) throw new InputError('no model could be resolved; pass --model <id> so before and after runs measure the same model');
     const roundCwd = join(tmpdir(), 'worca-req-replay');
     mkdirSync(roundCwd, { recursive: true });
@@ -377,8 +334,6 @@ export async function main(argv, {
         }
         const rec = await measureCall(spawn, c, { timeoutMs: c.timeoutMs, noCache: !!v['no-cache'] });
         records.push(rec);
-        // An unknown cost (a failed call, no result frame) counts as 0, so the cap can undercount; the
-        // per-call timeout and the cap's check before every call bound what one unknown can add.
         if (Number.isFinite(rec.costUsd)) spent += rec.costUsd;
       }
     } finally {

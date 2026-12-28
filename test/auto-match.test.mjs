@@ -12,9 +12,6 @@ const REG = loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: 
 const S = (agent, extra = {}) => ({ agent, ...extra });
 
 test('candidates = the built-in Default first, then every live v2 row OLDEST first; wf_auto and v1 rows never', async () => {
-  // A fresh test home has NO seed rows (V24 seeds only an existing DB), so write them here —
-  // WITH their historical createdAt (writeGraphWorkflow keeps a string createdAt), so the
-  // order below is deterministic. wf_mine is written LAST and stamped now.
   for (const t of SEED_TEMPLATES) await writeGraphWorkflow({ id: t.id, name: t.name, domain: t.domain, nodes: t.nodes, wires: t.wires, createdAt: t.createdAt });
   await writeGraphWorkflow({ id: 'wf_mine', name: 'Mine', origin: 'auto', nodes: SEED_TEMPLATES[4].nodes, wires: SEED_TEMPLATES[4].wires });
   await writeWorkflow({ id: 'wf_v1row', name: 'V1 row', steps: ['planner'], feedbacks: [] });

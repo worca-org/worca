@@ -1,12 +1,9 @@
-// test/api-ingress.test.mjs — the Teams ingress route (design §4.7): the ONE
-// loopback-guard exemption. Uses raw http.request so the Host header can
-// impersonate a tunnel hostname (fetch forbids setting Host). WORCA_MOCK=1:
-// the webhook forward hits the mock channel host behavior hook.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { inspect } from 'node:util';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { writePluginsLock, pluginCurrentDir } from '../src/core/plugins-lock.mjs';
 import { writePluginConfig } from '../src/core/plugin-config.mjs';
@@ -56,7 +53,6 @@ after(async () => {
   delete process.env.WORCA_MOCK;
 });
 
-/** Raw request with an arbitrary Host header (tunnel impersonation). */
 function raw(path, { method = 'POST', host = 'tunnel.example.com', headers = {}, body = '' } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port, path, method, headers: { Host: host, ...headers } }, (res) => {
@@ -100,7 +96,6 @@ test('uniform 404: wrong token, unknown plugin/channel; traversal falls to the 4
     assert.equal(res.status, 404, p);
     assert.doesNotMatch(res.body, /token|ingress|plugin "/i, 'no detail leaks');
   }
-  // `..` segments normalize OUT of /api/ingress, so the loopback guard owns them
   const trav = await raw(`/api/ingress/teams/../../etc/${TOKEN}`, { body: '{}' });
   assert.equal(trav.status, 403);
 });
@@ -120,4 +115,19 @@ test('oversize body -> 413; loopback guard still owns every other /api route', a
   assert.equal(other.status, 403, 'non-loopback Host rejected everywhere outside /api/ingress');
   const local = await raw('/api/chat/status', { method: 'GET', host: `127.0.0.1:${port}` });
   assert.equal(local.status, 200);
+});
+
+test('a refused or failed webhook writes neither its token, its sign-in header nor its body to the log', async (t) => {
+  const log = [];
+  for (const how of ['log', 'info', 'warn', 'error']) t.mock.method(console, how, (...words) => { log.push(words.map((w) => inspect(w)).join(' ')); });
+  t.after(() => { setMockChannelBehavior(null); delete process.env.WORCA_GH_WEBHOOK_SECRET; delete process.env.WORCA_ADO_WEBHOOK_SECRET; });
+  process.env.WORCA_GH_WEBHOOK_SECRET = process.env.WORCA_ADO_WEBHOOK_SECRET = 'the-real-one';
+  setMockChannelBehavior({ '*': { webhook: () => { throw new Error('worker gone'); } } });
+  const answers = [];
+  for (const path of [PATH(), PATH('private-token'), '/api/ingress/github', '/api/ingress/azure']) {
+    answers.push((await raw(path, { headers: { 'content-type': 'application/json', authorization: 'Bearer private-header' }, body: '{"text":"private-body"}' })).status);
+  }
+  assert.deepEqual(answers, [503, 404, 404, 404]);
+  assert.match(log.join('\n'), /GitHub webhook refused/, 'what is refused is logged');
+  assert.doesNotMatch(log.join('\n'), new RegExp(`private-|the-real-one|${TOKEN}`));
 });

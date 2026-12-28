@@ -1,4 +1,3 @@
-// proposalWarning (05-1, C2a): the one sentence a run proposal card shows the person about its model picks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { proposalWarning } from '../src/core/ask/proposal-warning.mjs';

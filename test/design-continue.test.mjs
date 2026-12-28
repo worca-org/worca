@@ -1,7 +1,3 @@
-// test/design-continue.test.mjs
-// P2 Task 15: `continue({sections})`, `DesignBuild.rehydrate` and boot recovery (`recoverDesignBuilds`). One home per
-// file: every row closes the builds it leaves open, and counts compare with `listOpenBuilds()` read just before.
-
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
@@ -23,7 +19,6 @@ useDesignEnv(after);
 const crash = (buildId) => { updateBuild(buildId, { status: 'building', endedAt: null }); for (const a of listAgents(buildId)) if (a.status === 'stopped') updateAgent(a.id, { status: 'writing', endedAt: null }); };
 const again = (buildId, deps = {}) => { const calls = []; const frames = []; const b = DesignBuild.rehydrate({ buildId, deps: { staggerMs: 0, retryDelayMs: 0, runClaude: (o) => { calls.push(o); return runClaude({ ...o, mock: true }); }, ...deps } }); b.on('frame', (f) => frames.push(f)); return { b, calls, frames }; };
 const near = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-9, `${m}: ${a} vs ${b}`);
-/** Closes every build of `ids` still open, so a later count sees only its own row's builds. */
 const close = (...ids) => {
   for (const id of ids) if (OPEN_BUILD_STATUSES.includes(getBuild(id)?.status)) updateBuild(id, { status: 'stopped' });
 };
@@ -79,6 +74,22 @@ test('recover marks live builds and agents interrupted; paused stays; a running 
   assert.deepEqual([getBuild(D.id).status, getAgent(dAgent.id).status], ['building', 'writing'], 'a running build is skipped');
   close(C.id, D.id);
   assert.equal(recoverDesignBuilds(), 0, 'nothing left to recover');
+});
+
+test('a build whose row cannot be closed after a restart never leaves the later ones marked as running', () => {
+  const [broken, later] = ['2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z'].map((startedAt) => updateBuild(
+    createBuild({ designId: newDesign().id, kind: 'first', brief: 'x' }, { by: 'local' }).id, { status: 'building', startedAt }));
+  prepare(`CREATE TEMP TRIGGER design_recover_boom BEFORE UPDATE ON design_builds WHEN NEW.id = '${broken.id}' BEGIN SELECT RAISE(ABORT, 'boom'); END`).run();
+  const logged = [];
+  const error = console.error;
+  console.error = (m) => { logged.push(m); };
+  try { recoverDesignBuilds(); } finally {
+    console.error = error;
+    prepare('DROP TRIGGER design_recover_boom').run();
+  }
+  assert.deepEqual([getBuild(broken.id).status, getBuild(later.id).status], ['building', 'interrupted']);
+  assert.deepEqual(logged, [`[design] build ${broken.id} not recovered: boom`]);
+  close(broken.id);
 });
 
 test('Continue after a restart re-spawns only unfinished sections, resuming their sessions', async () => {
@@ -294,7 +305,6 @@ test('M3: after a lost session, a rehydrate meters the fresh session alone: the 
   const hero = listAgents(first.build.id).find((a) => a.sectionId === 'hero');
   near(hero.costUsd, 0.25, 'the first session booked its failed process');
   mockDesignTesting.lost.add(hero.sessionId);
-  // The fresh session's first process builds, then leaves a question: the round waits on it.
   let fresh = null;
   const askAfterFresh = async (o) => {
     const r = await runClaude({ ...o, mock: true });
@@ -332,7 +342,6 @@ test('M3: the fresh session\'s total survives its agent ending with a failed sec
   assert.deepEqual(await first.build.run(), { status: 'paused', reason: 'failed' });
   const hero = listAgents(first.build.id).find((a) => a.sectionId === 'hero');
   mockDesignTesting.lost.add(hero.sessionId);
-  // The fresh session's first process books, then its index.html goes: the section fails, its agent ends error.
   let fresh = false;
   const failAfterFresh = async (o) => {
     const r = await runClaude({ ...o, mock: true });

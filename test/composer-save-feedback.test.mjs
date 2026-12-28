@@ -1,11 +1,8 @@
-// test/composer-save-feedback.test.mjs — #555: with an injected `notify`, the composer's
-// save dialog reports through feedback.mjs. Save is a withButton (Saving… → Saved), an
-// empty name is a fieldError on the name input, a server refusal is a cardAlert above the
-// dialog's button row, and a success closes the dialog and raises "Pipeline saved".
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { shell, API, RECT } from './helpers/composer-shell.mjs';
 import { fixture, portsFn } from './helpers/graph-view-fixture.mjs';
+import { held } from './helpers/fake-host.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const composerPath = new URL('../ui/public/graph/composer.mjs', import.meta.url).href;
@@ -113,6 +110,37 @@ test('composer save: empty name is a field error before any POST; success closes
   ]);
 });
 
+test('composer save: the dialog takes no text until the answer; a refusal gives it back, with the focus', async () => {
+  const [saveWorkflow, release] = held(() => ({ ok: false, status: 409, error: 'taken' }));
+  const s = await open({ notify: () => {}, api: { saveWorkflow } });
+  const dlg = openDialog(s);
+  const name = dlg.querySelector('.sd-name');
+  name.focus();
+  clickSave(s, dlg);
+  assert.equal(dlg.querySelector('.sd-body').inert, true);
+  name.blur();
+  release();
+  await tick(); await tick();
+  assert.deepEqual([dlg.querySelector('.sd-body').inert, s.doc.activeElement === name, name.value], [false, true, 'Mine']);
+});
+
+test('composer save: another workflow opened while the save is out stays its own: its id, its name, its unsaved edits', async () => {
+  const [saveWorkflow, release] = held((b) => ({ ok: true, workflow: { id: 'wf_mine', ...b } }));
+  const calls = [];
+  const then = [];
+  const s = await open({ notify: (o) => calls.push(o), api: { saveWorkflow } });
+  s.c.setName('Dirty one');
+  s.c.openSaveDialog({ then: (wf) => then.push(wf.id) });
+  clickSave(s, s.el.dialogHost.querySelector('dialog.save-dialog'));
+  s.c.loadTemplate({ ...fixture(), id: 'wf_next', name: 'Next' });
+  s.c.setName('Next, edited');
+  release();
+  await tick(); await tick();
+  assert.deepEqual([s.c.template().id, s.c.template().name, s.c.isDirty()], ['wf_next', 'Next, edited', true]);
+  assert.deepEqual(calls, [{ tone: 'ok', title: 'Pipeline saved' }], 'the save is still said');
+  assert.deepEqual(then, [], 'what was to follow the save was for the workflow that is gone');
+});
+
 test('#1127: Use as template opens a clean unsaved copy; the badge says Editing / Unsaved copy / Built-in / Not saved; Save on a copy mints a new workflow', async () => {
   const s = shell();
   const docEl = s.doc.createElement('span');
@@ -165,7 +193,6 @@ test('#1127: Use as template opens a clean unsaved copy; the badge says Editing 
   c.loadTemplate({ ...fixture(), id: '' });
   assert.equal(c.copyOf(), null, 'every other load clears it');
 
-  // M5 (08-12a): the old Shaper's ids are no longer reserved, so a row that still carries one is an ordinary workflow.
   assert.deepEqual([
     isBuiltinWorkflow({ id: 'wf_default' }), isBuiltinWorkflow({ id: 'wf_shape' }), isBuiltinWorkflow({ id: 'wf_shape_req' }),
     isBuiltinWorkflow({ id: 'wf_x', origin: 'plugin:demo' }), isBuiltinWorkflow({ id: 'wf_x', origin: 'auto' }),

@@ -1,14 +1,12 @@
-// test/actions-view.test.mjs — pure jsdom tests for the Actions renderers (issue #529).
-// No app.js boot: every renderer takes `doc` explicitly and returns detached DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { memberViewState, renderActionsCard, renderOverviewStrip, renderRunPill, renderShipItStrip, shipItTryState,
   renderRunningActionRows, historyActionBadges, formatUptime, isSafeHref, createActionsController, releaseCheckout,
-  isChangedMember, defaultPicks, DEFAULT_PICK_LIMIT } from '../ui/public/actions-view.mjs';
+  defaultPicks, DEFAULT_PICK_LIMIT } from '../ui/public/actions-view.mjs';
+import { isChangedMember } from '../src/shared/actions-members.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
-/** Stub the clipboard; returns the writes. `fail` refuses every write (and jsdom has no execCommand fallback). */
 const stubClipboard = (fail = false) => {
   const writes = [];
   Object.defineProperty(doc.defaultView.navigator, 'clipboard', { configurable: true,
@@ -26,14 +24,12 @@ const wsModel = (members, over = {}) => ({ ...model(members[0]), workspace: true
     files: 0, added: 0, removed: 0 }, ...over });
 const rows = (el) => [...el.querySelectorAll('.act-table tbody tr')];
 const footBtn = (el) => [...el.querySelectorAll('.act-co-foot button')][0];
-// A button's accessible name (aria-label when it has one: the stop button reads "Stop Run"); icon-only copy buttons are left out.
 const labelsOf = (el) => [...el.querySelectorAll('button:not(.act-copy)')].map((b) => b.getAttribute('aria-label') || b.textContent);
 
 test('four states (plus pending / interrupted setup)', () => {
   assert.equal(memberViewState(member(), []), 'not-checked-out');
   assert.equal(memberViewState(member({ checkout: { setup: { status: 'running' } } }), []), 'setting-up');
   assert.equal(memberViewState(member({ checkout: { setup: { status: 'pending' } }, setupQueued: true }), []), 'setting-up');
-  // a kept-by-policy checkout: setup has not run yet and nothing is queued → usable, not stuck
   assert.equal(memberViewState(member({ checkout: { setup: { status: 'pending' } } }), []), 'ready');
   assert.equal(memberViewState(member({ checkout: { setup: { status: 'interrupted' } } }), []), 'setup-failed');
   const run = { instanceId: 'i', member: 'app-0cea65fb', actionId: 'run', kind: 'service', status: 'ready', ports: { PORT: 4417 }, url: 'http://localhost:4417', startedAt: 0 };
@@ -98,7 +94,7 @@ test('pill, sidebar rows, history badges', () => {
   const run = { instanceId: 'i', runId: 'ab12cd34', member: 'app-0cea65fb', label: 'Run', kind: 'service', status: 'ready', ports: { PORT: 4417 }, url: 'http://localhost:4417' };
   assert.equal(renderRunPill([run], { doc }).textContent, 'Run :4417');
   assert.equal(renderRunPill([], { doc }), null);
-  assert.equal(renderRunPill([{ ...run, ports: {} }], { doc }).textContent, 'Run');   // no port variable
+  assert.equal(renderRunPill([{ ...run, ports: {} }], { doc }).textContent, 'Run');
   assert.deepEqual(historyActionBadges({ id: 'ab12cd34', checkout: null }, [{ ...run, ports: {} }]).map((b) => b.text), ['Running']);
   const rows = renderRunningActionRows([run], { doc, titleOf: () => 'Fix login' });
   assert.equal(rows.querySelector('.act-srow-name').textContent, 'Fix login · Run :4417');
@@ -111,8 +107,6 @@ test('pill, sidebar rows, history badges', () => {
   assert.deepEqual(historyActionBadges({ id: 'x', checkout: { members: [{ policy: 'until-pr' }] } }, []).map((b) => b.text), ['Checked out', 'Kept · until PR']);
   assert.deepEqual(historyActionBadges({ id: 'x' }, []), []);
 });
-
-// ── Beyond the plan's pinned cases: the remaining renderers and the controller ──
 
 test('handlers receive the member and action ids; Copy command copies by itself (the labelled-action copy button)', async () => {
   const calls = [];
@@ -227,13 +221,10 @@ test('open-in buttons appear only on a row that is checked out; Discard is never
     ['Run', 'Test', 'VS Code', 'Terminal', 'Finder', 'Download patch', 'Discard']);
   assert.ok(row.querySelector('.act-discard').classList.contains('btn-quiet'), 'Discard is quiet');
   assert.ok(row.querySelector('.act-path'), 'the checked-out row shows its folder');
-  // the pending row offers none of them
   assert.equal(el.querySelector('.act-table tbody tr[data-member="a"] button:not(.act-copy)'), null);
 });
 
 test('an unchanged member that is checked out keeps its row, and the fold never claims it', () => {
-  // Reachable without a stale page: Ship It's "Try it first" posts `{}`, which is exempt from the 409 guard
-  // and checks out every member, and a stack step checks its own member out.
   const cold = member({ projectKey: 'b', projectName: 'b', branch: 'b/b', affected: false, files: 0, added: 0, removed: 0,
     checkout: { worktreeDir: '/w/b', setup: { status: 'ok' } } });
   const hot = member({ projectKey: 'a', projectName: 'a', branch: 'b/a' });
@@ -244,7 +235,6 @@ test('an unchanged member that is checked out keeps its row, and the fold never 
     ['Run', 'Test', 'VS Code', 'Terminal', 'Finder', 'Download patch', 'Discard'], 'Discard reaches the folder');
   assert.equal(el.querySelector('.act-fold'), null, 'it is not also listed as "had no changes"');
   assert.equal(rows(el).some((r) => r.dataset.member === 'b'), false, 'and it is not offered for checkout again');
-  // Even when the run changed nothing at all, the checkout is not swallowed by the empty state.
   const solo = renderActionsCard(wsModel([cold]), { doc });
   assert.ok(solo.querySelector('.act-wt-row[data-member="b"]'));
   assert.equal(solo.querySelector('.act-co-empty'), null);
@@ -260,14 +250,11 @@ test('single-project, unchanged: the open-in buttons are gone, not a dialog that
 });
 
 test('the footer never offers a checkout the server would refuse, and never ignores a checkbox', () => {
-  // The one row is held in a folder of your own: a plain checkout of it is 409 BRANCH_CHECKED_OUT, which the
-  // client refreshes away quietly — so there must be no primary button at all, only the row's own offer.
   const held = member({ projectKey: 'a', projectName: 'alpha', branch: 'b/a', heldBy: '/Users/ada/dev/a' });
   const one = renderActionsCard(wsModel([held]), { doc, picked: defaultPicks([held]) });
   assert.deepEqual([...one.querySelectorAll('.act-co-foot button')].map((b) => b.textContent), ['Copy git commands'],
     'no "Check out alpha" that would do nothing');
   assert.match(one.querySelector('tr[data-member="a"]').textContent, /Use that folder/);
-  // A Folder member next to one real row: no checkbox column, and the button names that row.
   const git = member({ projectKey: 'g', projectName: 'g', branch: 'b/g' });
   const copy = member({ projectKey: 'f', projectName: 'f', branch: null, state: 'no-branch', workMode: 'folder', affected: true, files: 2 });
   const got = [];
@@ -276,7 +263,6 @@ test('the footer never offers a checkout the server would refuse, and never igno
   assert.equal(footBtn(el).textContent, 'Check out g');
   footBtn(el).click();
   assert.deepEqual(got, [['g']]);
-  // Two pickable rows and a Folder member: the button posts the ticked ones, never the unticked one.
   const g2 = member({ projectKey: 'g2', projectName: 'g2', branch: 'b/g2' });
   const sent = [];
   const el2 = renderActionsCard(wsModel([git, g2, copy]), { doc, picked: new Set(['g2']), handlers: { onCheckout: (ms) => sent.push(ms) } });
@@ -313,12 +299,9 @@ test('the collapse starts at 10 rows (table + checkouts, unchanged checkouts inc
   const co = (k, over = {}) => member({ projectKey: k, projectName: k, branch: `b/${k}`, checkout: { worktreeDir: `/w/${k}`, setup: { status: 'ok' } }, ...over });
   const pend = (n) => Array.from({ length: n }, (_, i) => member({ projectKey: `p${i}`, projectName: `p${i}`, branch: `b/${i}` }));
   const toggles = (el) => el.querySelectorAll('.act-wt-toggle').length;
-  // 9 rows: 7 in the table, 2 checked out. Nothing collapses, nothing to toggle.
   const nine = renderActionsCard(wsModel([...pend(7), co('c0'), co('c1')]), { doc, picked: new Set() });
   assert.equal(toggles(nine), 0);
   assert.equal(nine.querySelectorAll('.act-wt-row .act-wt-acts').length, 2, 'both checked-out rows are open');
-  // 10 rows: 7 in the table, 3 checked out, one of them a member the run did not change (a stack step made
-  // it): that one counts toward the 10 too.
   const failed = co('c2', { checkout: { worktreeDir: '/w/c2', setup: { status: 'failed', exitCode: 1 } } });
   const ten = renderActionsCard(wsModel([...pend(7), co('c0'), failed, co('u', { affected: false, files: 0, added: 0, removed: 0 })]),
     { doc, picked: new Set() });
@@ -370,8 +353,6 @@ test('single-project: an unchanged run says so and offers no Check out', () => {
 });
 
 test('the client and the server agree on which members count as changed', () => {
-  // The actions route (ui/routes/runs/checkout-and-actions.mjs) imports isChangedMember for totals.changed, so
-  // this pins the predicate itself: unknown counts as changed, and a Folder member needs no branch.
   const ms = [member({ projectKey: 'a', affected: true }), member({ projectKey: 'b', affected: false }),
     member({ projectKey: 'c', affected: null }), member({ projectKey: 'd', branch: null, state: 'no-branch', affected: false }),
     member({ projectKey: 'e', branch: null, state: 'no-branch', workMode: 'folder', affected: true })];
@@ -396,10 +377,10 @@ test('overview strip: Check out, then open link + Stop while a service runs; nul
   const handlers = { onCheckout: () => calls.push('checkout'), onStop: (m, a) => calls.push(['stop', m, a]), onOpenTab: () => calls.push('tab') };
   const a = renderOverviewStrip(model(member()), { doc, handlers });
   assert.deepEqual(labelsOf(a), ['Check out', 'Open tab ›']);
-  a.querySelector('button').click();   // a single project has nothing to choose: it checks out on the spot
+  a.querySelector('button').click();
   const ws = renderOverviewStrip(wsModel([member(), member({ projectKey: 'api-1', affected: false })]), { doc, handlers });
   assert.deepEqual(labelsOf(ws), ['Check out 1 changed project', 'Open tab ›']);
-  ws.querySelector('button').click();  // a workspace run links to the Actions tab, where you pick the projects
+  ws.querySelector('button').click();
   const run = { instanceId: 'i', member: 'app-0cea65fb', actionId: 'run', label: 'Run', kind: 'service', status: 'ready', ports: { PORT: 4417 }, url: 'http://localhost:4417' };
   const b = renderOverviewStrip(model(member({ checkout: { setup: { status: 'ok' } } }), [run]), { doc, handlers });
   assert.equal(b.querySelector('a.act-open').textContent, 'Open :4417');
@@ -472,7 +453,7 @@ test('controller: refresh renders, subscribes every instance, dedupes frames, ap
   const pre = host.querySelector('pre.act-log');
   assert.equal(pre.dataset.instanceId, run.instanceId);
   ctl.onFrame({ type: 'action-line', instanceId: run.instanceId, stream: 'out', text: 'listening', seq: 1 });
-  ctl.onFrame({ type: 'action-line', instanceId: run.instanceId, stream: 'out', text: 'listening', seq: 1 });   // replay duplicate
+  ctl.onFrame({ type: 'action-line', instanceId: run.instanceId, stream: 'out', text: 'listening', seq: 1 });
   ctl.onFrame({ type: 'action-line', instanceId: 'act:other:x:run', stream: 'out', text: 'not mine', seq: 2 });
   assert.equal(host.querySelector('pre.act-log'), pre, 'no re-render on a line');
   assert.equal(pre.textContent, 'listening\n');
@@ -501,8 +482,7 @@ test('controller: 202 start subscribes at once and shows "Starts after setup"', 
 });
 
 test('controller: a queued start that cannot start leaves "Starts after setup"', async () => {
-  // While setup runs the start waits; once setup settled with no instance for it, a refresh drops the wait.
-  let m = model(member({ checkout: { setup: { status: 'pending' } } }));   // a kept checkout: setup not run yet
+  let m = model(member({ checkout: { setup: { status: 'pending' } } }));
   const { api } = fakeApi((method) => (method === 'GET' ? { ok: true, status: 200, data: m }
     : { ok: true, status: 202, data: { queued: true, instanceId: 'act:ab:app-0cea65fb:run' } }));
   const host = doc.createElement('div');
@@ -514,13 +494,12 @@ test('controller: a queued start that cannot start leaves "Starts after setup"',
   m = model({ ...member({ checkout: { setup: { status: 'running' } } }), setupQueued: true });
   await ctl.refresh();
   assert.equal(host.querySelector('section.act-card').dataset.state, 'setting-up');
-  m = model({ ...member({ checkout: { setup: { status: 'ok' } } }), setupQueued: false });   // e.g. no free port
+  m = model({ ...member({ checkout: { setup: { status: 'ok' } } }), setupQueued: false });
   await ctl.refresh();
   assert.ok(!labelsOf(host).includes('Starts after setup'));
   assert.ok(labelsOf(host).includes('Run'));
   ctl.destroy();
 
-  // The server's snapshot-less status frame clears the wait at once and shows why.
   m = model(member({ checkout: { setup: { status: 'pending' } } }));
   const host2 = doc.createElement('div');
   const ctl2 = createActionsController({ runId: 'ab', scopeQuery: 'projectKey=app', api, ws: { send: () => {} }, host: host2, doc,
@@ -539,18 +518,19 @@ test('controller: Discard confirms, and SNAPSHOT_FAILED asks again before force'
   let deletes = 0;
   const { api, calls } = fakeApi((method) => {
     if (method === 'GET') return { ok: true, status: 200, data: m };
-    if (method === 'DELETE') return ++deletes === 1 ? { ok: false, status: 409, data: { code: 'SNAPSHOT_FAILED', error: 'x' } } : { ok: true, status: 200, data: { removed: ['app-0cea65fb'] } };
+    if (method === 'DELETE') return ++deletes === 1 ? { ok: false, status: 409, data: { code: 'SNAPSHOT_FAILED', error: 'Could not save x. Discard anyway to lose them.' } } : { ok: true, status: 200, data: { removed: ['app-0cea65fb'] } };
     return null;
   });
   const asked = [];
   const host = doc.createElement('div');
   const ctl = createActionsController({ runId: 'ab', scopeQuery: 'projectKey=app', api, ws: { send: () => {} }, host, doc,
-    confirm: async (o) => { asked.push(o.title); return true; }, navigate: () => {}, onModel: () => {} });
+    confirm: async (o) => { asked.push(o); return true; }, navigate: () => {}, onModel: () => {} });
   await ctl.refresh();
   [...host.querySelectorAll('button')].find((b) => b.textContent === 'Discard').click();
   for (let i = 0; i < 6; i++) await tick();
   assert.equal(asked.length, 2);
-  assert.equal(asked[0], 'Discard the checkout?');
+  assert.equal(asked[0].title, 'Discard the checkout?');
+  assert.equal(asked[1].message, 'Could not save x. Discard anyway to lose them.', 'the reason, so that the person can still save them');
   const dels = calls.filter((c) => c[0] === 'DELETE');
   assert.deepEqual(dels.map((c) => c[2]), [{ members: ['app-0cea65fb'] }, { members: ['app-0cea65fb'], force: true }]);
   ctl.destroy();
@@ -566,6 +546,20 @@ test('controller: a declined Discard sends nothing', async () => {
   [...host.querySelectorAll('button')].find((b) => b.textContent === 'Discard').click();
   for (let i = 0; i < 4; i++) await tick();
   assert.equal(calls.some((c) => c[0] === 'DELETE'), false);
+  ctl.destroy();
+});
+
+test('controller: Discard refused half way, and a no to losing the rest: the card shows what is still there', async () => {
+  const m = model(member({ checkout: { setup: { status: 'ok' } } }));
+  const { api, calls } = fakeApi((method) => (method === 'GET' ? { ok: true, status: 200, data: m }
+    : { ok: false, status: 409, data: { code: 'SNAPSHOT_FAILED', error: 'x' } }));
+  const host = doc.createElement('div');
+  const ctl = createActionsController({ runId: 'ab', scopeQuery: 'projectKey=app', api, ws: { send: () => {} }, host, doc,
+    confirm: async (o) => o.title === 'Discard the checkout?', navigate: () => {}, onModel: () => {} });
+  await ctl.refresh();
+  [...host.querySelectorAll('button')].find((b) => b.textContent === 'Discard').click();
+  for (let i = 0; i < 6; i++) await tick();
+  assert.deepEqual(calls.map((c) => c[0]).slice(-2), ['DELETE', 'GET']);
   ctl.destroy();
 });
 
@@ -602,10 +596,6 @@ test('controller: Terminal before Check out asks, then checks out this member an
   ]);
   ctl.destroy();
 });
-
-// ---------------------------------------------------------------------------
-// The branch is already checked out in the person's own folder (heldBy / a linked checkout)
-// ---------------------------------------------------------------------------
 
 test('a linked folder: "Your folder" badge and Unlink instead of Discard', () => {
   const m = member({ checkout: { external: true, worktreeDir: '/Users/ada/dev/app', setup: { status: 'skipped' } } });
@@ -668,6 +658,19 @@ test('controller: a Check out refused because the branch is held elsewhere refre
   ctl.destroy();
 });
 
+test('controller: Use that folder, refused because the folder cannot be found: the card says what the server said', async () => {
+  const error = 'Can\'t check out: b is already checked out in /Volumes/disk/app, a folder that cannot be found now (connect its disk, …).';
+  const { api } = fakeApi((method) => (method === 'GET' ? { ok: true, status: 200, data: model(member({ heldBy: '/Volumes/disk/app' })) }
+    : { ok: false, status: 409, data: { code: 'BRANCH_OUT_OF_REACH', error, holder: '/Volumes/disk/app' } }));
+  const host = doc.createElement('div');
+  const ctl = createActionsController({ runId: 'ab', scopeQuery: 'projectKey=app', api, ws: { send: () => {} }, host, doc, confirm: async () => true, navigate: () => {} });
+  await ctl.refresh();
+  [...host.querySelectorAll('button')].find((b) => b.textContent === 'Use that folder').click();
+  for (let i = 0; i < 6; i++) await tick();
+  assert.ok(host.querySelector('.act-notice').textContent.includes(error));
+  ctl.destroy();
+});
+
 test('Run setup shows only when setup was skipped AND the project has a setup command', () => {
   const linked = { external: true, worktreeDir: '/Users/ada/dev/app', setup: { status: 'skipped' } };
   assert.ok(labelsOf(renderActionsCard(model(member({ checkout: linked })), { doc, handlers: {} })).includes('Run setup'));
@@ -685,24 +688,20 @@ test('releaseCheckout: the Actions tab\'s Discard / Unlink copy and DELETE, shar
     return calls.length === 1 && !body.force && url.includes('snap') ? { ok: false, status: 409, data: { code: 'SNAPSHOT_FAILED' } } : { ok: true, status: 200, data: {} };
   };
   const yes = async (o) => { asked.push(o); return true; };
-  // Discard: danger confirm, then DELETE with the members.
   await releaseCheckout({ api, url: '/api/runs/ab/checkout?projectKey=app', members: ['app-0cea65fb'], confirm: yes });
   assert.equal(asked[0].title, 'Discard the checkout?');
-  assert.equal(asked[0].message, 'Running services stop first. Uncommitted changes are saved as a patch in the run\'s files.');
+  assert.equal(asked[0].message, 'Running services stop first. Uncommitted changes are saved as a patch.');
   assert.equal(asked[0].danger, true);
   assert.deepEqual(calls[0], ['DELETE', '/api/runs/ab/checkout?projectKey=app', { members: ['app-0cea65fb'] }]);
-  // Unlink: names the folder, never danger.
   asked.length = 0; calls.length = 0;
   await releaseCheckout({ api, url: '/u', members: ['app-0cea65fb'], external: true, dir: '/Users/ada/app', confirm: yes });
   assert.equal(asked[0].title, 'Stop using this folder?');
   assert.deepEqual(asked[0].message, ['Running services stop first. ', { strong: '/Users/ada/app' }, ' stays exactly as it is.']);
   assert.ok(!asked[0].danger);
-  // SNAPSHOT_FAILED asks again, then forces.
   asked.length = 0; calls.length = 0;
   await releaseCheckout({ api, url: '/snap', members: ['m'], confirm: yes });
   assert.deepEqual(asked.map((o) => o.title), ['Discard the checkout?', 'Saving the uncommitted changes failed']);
   assert.deepEqual(calls.map((c) => c[2]), [{ members: ['m'] }, { members: ['m'], force: true }]);
-  // A declined confirm sends nothing and resolves null.
   calls.length = 0;
   assert.equal(await releaseCheckout({ api, url: '/x', members: ['m'], confirm: async () => false }), null);
   assert.equal(calls.length, 0);
@@ -725,7 +724,7 @@ test('checked out: Download patch sits before Discard; a linked folder before Un
   assert.deepEqual(labelsOf(linked).slice(-2), ['Download patch', 'Unlink']);
   assert.ok(!labelsOf(linked).includes('Discard'), 'a linked folder is never discarded');
   assert.ok(linked.querySelector('.act-copy[aria-label="Copy folder path"]'));
-  for (const s of [{ status: 'running' }, { status: 'failed', exitCode: 1 }]) {   // setting up / setup failed keep the patch too
+  for (const s of [{ status: 'running' }, { status: 'failed', exitCode: 1 }]) {
     assert.ok(renderActionsCard(model(member({ checkout: { setup: s } })), { doc, handlers }).querySelector('.act-diff'));
   }
   assert.equal(renderActionsCard(model(member()), { doc, handlers }).querySelector('.act-diff'), null, 'not before Check out');
@@ -759,13 +758,9 @@ test('controller: a Discard that succeeds says so in the card', async () => {
   [...host.querySelectorAll('button')].find((b) => b.textContent === 'Discard').click();
   await new Promise((r) => setTimeout(r, 0));
   await new Promise((r) => setTimeout(r, 0));
-  assert.match(host.textContent, /Checkout discarded\. Uncommitted changes were saved as a patch in the run's files\./);
+  assert.match(host.textContent, /Checkout discarded\. Uncommitted changes were saved as a patch: checkout-discard-app\.patch/);
   ctl.destroy();
 });
-
-// ---------------------------------------------------------------------------
-// Progress while checking out, setting up, discarding and starting
-// ---------------------------------------------------------------------------
 
 const PK = 'app-0cea65fb';
 const NOW = Date.parse('2026-11-04T10:00:00Z');
@@ -773,7 +768,6 @@ const SETUP_ID = `act:ab:${PK}:__setup`;
 const setupInst = (over = {}) => ({ instanceId: SETUP_ID, runId: 'ab', member: PK, actionId: '__setup', label: 'Setup', kind: 'task',
   status: 'running', startedAt: NOW - 12000, ...over });
 const buttonNamed = (el, label) => [...el.querySelectorAll('button')].find((b) => b.textContent === label);
-/** A fake api whose writes wait until `release()`: the click-pending window, held open. */
 function heldApi(getModel) {
   const calls = []; let open = [];
   const api = (method, url, body) => {
@@ -801,14 +795,12 @@ test('checking out: the Check out button is busy and a status row names the bran
   assert.ok(status.querySelector('.act-spin'));
   assert.equal(status.textContent, 'Checking out worca-cc/x…');
   assert.ok(['VS Code', 'Terminal', 'Finder'].every((l) => buttonNamed(el, l).disabled), 'the folder they open is not there yet');
-  // Without the busy key it is the plain card again.
   const idle = renderActionsCard(model(member()), { doc, handlers: {} });
   assert.equal(idle.querySelector('.act-status'), null);
   assert.ok(!buttonNamed(idle, 'Check out').disabled);
 });
 
 test('setting up: spinner, the setup command, elapsed time, the usual length and the setup log tail', () => {
-  // The setup instance's own start wins over the checkout's stamp (the job wrote `running` a moment before it).
   const m = member({ checkout: { setup: { status: 'running', at: new Date(NOW - 30000).toISOString() } }, setupQueued: true });
   const logs = new Map([[SETUP_ID, [{ stream: 'out', text: 'added 512 packages' }]]]);
   const el = renderActionsCard(model(m, [setupInst()]), { doc, handlers: {}, logs, now: NOW });
@@ -821,7 +813,6 @@ test('setting up: spinner, the setup command, elapsed time, the usual length and
   const pre = el.querySelector('pre.act-log');
   assert.equal(pre.dataset.instanceId, SETUP_ID);
   assert.equal(pre.textContent, 'added 512 packages\n');
-  // No setup instance yet (the job has only just begun): elapsed from the checkout's setup stamp; no estimate known.
   const fresh = model(member({ checkout: { setup: { status: 'running', at: new Date(NOW - 12000).toISOString() } }, setupQueued: true }));
   fresh.estimate = { lastSetupMs: null };
   const el2 = renderActionsCard(fresh, { doc, handlers: {}, now: NOW });
@@ -938,8 +929,8 @@ test('controller: Check out goes busy at once, a second click does nothing, the 
   buttonNamed(host, 'Check out').click();
   assert.ok(buttonNamed(host, 'Checking out…').disabled, 'busy before the server answers');
   assert.equal(host.querySelector('.act-status').textContent, 'Checking out worca-cc/x…');
-  pressAnyway(buttonNamed(host, 'Checking out…'));   // a disabled button can still get an Event: the handler must refuse
-  ctl.onFrame({ type: 'action-status', instanceId: `act:ab:${PK}:x`, snapshot: null, seq: 1 });   // a re-render keeps busy
+  pressAnyway(buttonNamed(host, 'Checking out…'));
+  ctl.onFrame({ type: 'action-status', instanceId: `act:ab:${PK}:x`, snapshot: null, seq: 1 });
   assert.ok(buttonNamed(host, 'Checking out…'));
   await settle();
   assert.equal(h.writes().length, 1, 'one checkout only');
@@ -975,7 +966,7 @@ test('controller: Discard is busy once confirmed; a second click while busy asks
   buttonNamed(host, 'Discard').click();
   await settle();
   assert.ok(buttonNamed(host, 'Discarding…').disabled);
-  pressAnyway(buttonNamed(host, 'Discarding…'));   // a disabled button can still get an Event: the handler must refuse
+  pressAnyway(buttonNamed(host, 'Discarding…'));
   await settle();
   assert.equal(asked, 1);
   assert.equal(h.writes().length, 1);
@@ -997,16 +988,16 @@ test('controller: a declined Discard never shows busy', async () => {
   buttonNamed(host, 'Discard').click();
   await settle();
   assert.ok(buttonNamed(host, 'Discard'), 'not busy while the confirm is open');
-  await ctl.refresh();   // any re-render while the confirm is open (a refresh, a ws frame) still shows plain Discard
+  await ctl.refresh();
   assert.equal(buttonNamed(host, 'Discarding…'), undefined, 'no busy look before the user confirms');
   assert.ok(!buttonNamed(host, 'Discard').disabled);
-  buttonNamed(host, 'Discard').click();   // the confirm is still open: no second one
+  buttonNamed(host, 'Discard').click();
   await settle();
   assert.equal(asked, 1, 'a press while the confirm is open asks nothing');
   answer(false);
   await settle();
   assert.ok(!buttonNamed(host, 'Discard').disabled);
-  buttonNamed(host, 'Discard').click();   // the lock is released after a cancel
+  buttonNamed(host, 'Discard').click();
   await settle();
   assert.equal(asked, 2, 'the lock is released after a cancel');
   assert.equal(h.writes().length, 0, 'nothing was discarded');
@@ -1020,7 +1011,7 @@ test('controller: Start is busy until the server answers; a second click starts 
   await ctl.refresh();
   buttonNamed(host, 'Run').click();
   assert.ok(buttonNamed(host, 'Starting…').disabled);
-  pressAnyway(buttonNamed(host, 'Starting…'));   // a disabled button can still get an Event: the handler must refuse
+  pressAnyway(buttonNamed(host, 'Starting…'));
   await settle();
   assert.equal(h.writes().length, 1);
   h.release({ ok: true, status: 200, data: { instanceId: `act:ab:${PK}:run`, member: PK, actionId: 'run', kind: 'service', status: 'starting', ports: {}, startedAt: Date.now() } });
@@ -1047,7 +1038,7 @@ test('controller: the setup instance\'s first status frame subscribes it, and th
   assert.equal(host.querySelector('.act-elapsed').textContent, '5s');
   assert.equal(host.querySelector('pre.act-log'), pre, 'the tick does not rebuild the card');
   ctl.destroy();
-  t.mock.timers.tick(5000);   // no tick after destroy (the host is empty; nothing throws)
+  t.mock.timers.tick(5000);
 });
 
 test('controller: Terminal before Check out shows Checking out while the POST is out; a second press checks out nothing', async () => {
@@ -1061,7 +1052,7 @@ test('controller: Terminal before Check out shows Checking out while the POST is
   await settle();
   assert.equal(host.querySelector('section.act-card').dataset.state, 'checking-out');
   assert.ok(buttonNamed(host, 'Checking out…').disabled);
-  pressAnyway(buttonNamed(host, 'Terminal'));   // a disabled button can still get an Event: the handler must refuse
+  pressAnyway(buttonNamed(host, 'Terminal'));
   await settle();
   assert.equal(h.writes().length, 1, 'one checkout only');
   h.release({ ok: true, status: 200, data: {} });

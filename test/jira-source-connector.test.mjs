@@ -1,17 +1,13 @@
-// test/jira-source-connector.test.mjs — Jira connector, pure unit tests with an injected fake fetch
-// (no network, no shim child). The connector is plain ESM so it imports directly from plugins/.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import createTaskSource, { buildJql, pastedKey, isCloud } from '../plugins/jira-source/connector/index.mjs';
 import { htmlToMarkdown, markdownToWiki, wikiLink } from '../plugins/jira-source/connector/markup.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-// ── harness ────────────────────────────────────────────────────────────────────
 function res(status, body, headers = {}) {
   const h = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), String(v)]));
   return { status, ok: status >= 200 && status < 300, headers: { get: (k) => h[k.toLowerCase()] ?? null }, json: async () => body };
 }
-/** Route table fake fetch: [{ match: /re/, method?, reply: res|fn(url,init) }]. Records calls. */
 function fakeFetch(routes) {
   const calls = [];
   const fn = async (url, init = {}) => {
@@ -27,8 +23,6 @@ function fakeFetch(routes) {
 const CLOUD = { baseUrl: 'https://acme.atlassian.net', email: 'ann@acme.test', token: 'tok', transitionOnComplete: '' };
 const DC = { baseUrl: 'https://jira.acme.test/', email: '', token: 'pat', transitionOnComplete: '' };
 const logs = [];
-/** A ctx whose state already knows the site's deployment (seed: 'cloud' | 'datacenter' | null = unknown), so the
- *  op under test makes no serverInfo call unless it is about that. ctx.state.map is the bag, for assertions. */
 const makeCtx = (config = {}, { seed } = {}) => {
   const cfg = { ...CLOUD, ...config };
   const base = String(cfg.baseUrl || '').trim().replace(/\/+$/, '');
@@ -38,13 +32,11 @@ const makeCtx = (config = {}, { seed } = {}) => {
   return { apiVersion: 5, profile: 'acme', config: cfg, log: (level, msg) => logs.push([level, msg]),
     state: { map, get: async (k) => map.get(k) ?? null, set: async (k, v) => { map.set(k, v); } } };
 };
-/** serverInfo route: deploymentType 'Cloud' | 'Server' | 'DataCenter', or a status code to fail with. */
 const info = (type) => ({ match: /\/rest\/api\/2\/serverInfo$/, reply: typeof type === 'number' ? res(type, null) : res(200, { deploymentType: type }) });
 const issue = (key, fields = {}) => ({ key, fields: { summary: `Issue ${key}`, status: { name: 'In Progress', statusCategory: { key: 'indeterminate' } },
   labels: ['a', 'b'], updated: '2026-09-01T00:00:00.000+0000', ...fields } });
 const params = (url) => Object.fromEntries(new URL(url).searchParams);
 
-// ── pure helpers ───────────────────────────────────────────────────────────────
 test('buildJql, pastedKey, isCloud', async () => {
   await checkRows([
     { name: 'project + filter + search, newest first', run: () => {
@@ -70,7 +62,6 @@ test('buildJql, pastedKey, isCloud', async () => {
   ]);
 });
 
-// ── validateConfig / listProjects ─────────────────────────────────────────────
 test('validateConfig and listProjects', async () => {
   await checkRows([
     { name: 'Cloud: /myself with Basic email:token → identity', run: async () => {
@@ -144,7 +135,6 @@ test('validateConfig and listProjects', async () => {
   ]);
 });
 
-// ── deployment ────────────────────────────────────────────────────────────────
 test('deployment: asked once per profile and URL, remembered in state; the hostname is only the fallback', async () => {
   await checkRows([
     { name: 'a Cloud site on a custom domain pages with /search/jql, and the answer is remembered', run: async () => {
@@ -177,7 +167,6 @@ test('deployment: asked once per profile and URL, remembered in state; the hostn
   ]);
 });
 
-// ── listTasks ─────────────────────────────────────────────────────────────────
 test('listTasks: Cloud nextPageToken, Data Center startAt, pasted keys', async () => {
   await checkRows([
     { name: 'Cloud: /search/jql with the wrapped JQL; nextPageToken becomes the cursor', run: async () => {
@@ -221,7 +210,6 @@ test('listTasks: Cloud nextPageToken, Data Center startAt, pasted keys', async (
   ]);
 });
 
-// ── getTask ───────────────────────────────────────────────────────────────────
 test('getTask: rendered description and comments as markdown; meta', async () => {
   const fetch = fakeFetch([{ match: /\/rest\/api\/2\/issue\/SHOP-12\?/, reply: res(200, {
     ...issue('SHOP-12', {
@@ -239,7 +227,6 @@ test('getTask: rendered description and comments as markdown; meta', async () =>
   assert.match(p.fields, /description/);
   assert.match(p.fields, /comment/);
   assert.match(p.fields, /attachment/);
-  // Metadata only, importTicket's shape: never the content URL.
   assert.deepEqual(t.attachments, [
     { id: '10041', name: 'packing-slip.png', mime: 'image/png', bytes: 860160, created: '2026-09-01T00:00:00.000+0000' },
     { id: '10043', name: '', mime: '', bytes: 0, created: null },
@@ -252,7 +239,6 @@ test('getTask: rendered description and comments as markdown; meta', async () =>
   await assert.rejects(createTaskSource(makeCtx(), { fetch }).getTask('bad id'), (e) => e.kind === 'plugin');
 });
 
-// ── reportResult / capabilities ───────────────────────────────────────────────
 test('reportResult: comment always; named transition only when completed and configured', async () => {
   const TRANSITIONS = { transitions: [{ id: '21', name: 'Start', to: { name: 'In Progress' } }, { id: '31', name: 'Resolve', to: { name: 'Done' } }] };
   const routes = (status = 'In Progress') => [
@@ -337,7 +323,6 @@ test('reportResult: comment always; named transition only when completed and con
   ]);
 });
 
-// ── markup ────────────────────────────────────────────────────────────────────
 test('markdownToWiki, wikiLink, htmlToMarkdown', async () => {
   await checkRows([
     { name: 'the host summary becomes wiki markup; [brackets] stay text', run: () => {

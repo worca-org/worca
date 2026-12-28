@@ -1,5 +1,3 @@
-// test/night-cascade.test.mjs — Away mode on the shared resolver (plans/cascading-settings-design.md D6, §4.4):
-// effectiveNightConfig and nightLayers answer exactly what the per-field resolver answered before.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -25,7 +23,6 @@ after(() => {
   rmSync(home, { recursive: true, force: true }); rmSync(dir, { recursive: true, force: true });
 });
 
-/** What night/effective.mjs computed before the rewrite — the reference the new code must match. */
 const reference = (projectDir) => resolveNightConfig({
   project: projectDir ? readNightModePrefs(projectKey(projectDir)) : null,
   user: nightModeSettings(),
@@ -38,7 +35,6 @@ test('identical output across project, user, team and default, invalid values in
     nightMode: { window: '22:00-07:00', timeZone: 'UTC', strategy: 'analysis', minMargin: 'wide', spendCapUsd: 4 },
   }));
   getDb();
-  // A hand-edited project layer: one valid field, one out of range, one a project may not set.
   prepare(`INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra) VALUES (?, '{}', '[]', NULL, ?)
     ON CONFLICT(project_key) DO UPDATE SET extra = excluded.extra`)
     .run(projectKey(dir), JSON.stringify({ nightMode: { strategy: 'weights', minConfidence: 500, spendCapUsd: 3, graceMinutes: 45 } }));

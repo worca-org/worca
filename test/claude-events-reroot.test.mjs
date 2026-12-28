@@ -1,4 +1,3 @@
-// test/claude-events-reroot.test.mjs — a member's frames become its row's main stream; its investigators stay sub-agents.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';

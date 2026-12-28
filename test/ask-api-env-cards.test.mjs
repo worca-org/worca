@@ -1,9 +1,3 @@
-// test/ask-api-env-cards.test.mjs
-// The environment card over the cards route (ui/server.mjs, WORCA_MOCK): Apply of a spec card writes the project's
-// spec through the PUT …/exec-env/spec code, a clear card removes it, a sandbox settings card writes the backend fields,
-// a build card starts a build (the Docker fake in mock mode); an isolated agent and a page of another origin cannot
-// apply; Keep as is declines; each posts its "[worca event] environment card …" turn. The bridge answers the chat's
-// security reads for this turn's token only. HOME is pinned to a temp dir.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rm } from 'node:fs/promises';
@@ -52,7 +46,7 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -129,7 +123,7 @@ test('the bridge: security reads answer only this turn\'s token, and never a key
   const none = await post('/api/ask/proxy', { op: 'security-posture' }, { 'x-worca-ask-proxy': 'nope' });
   assert.equal(none.status, 403);
   const { askProxyBridge } = mod._testing;
-  if (typeof askProxyBridge !== 'function') return;   // not exposed: covered by the in-process readers' tests
+  if (typeof askProxyBridge !== 'function') return;
   const b = askProxyBridge({ threadId: 'ask_00000001' });
   try {
     const r = await (await post('/api/ask/proxy', { op: 'security-posture' }, { 'x-worca-ask-proxy': b.token })).json();

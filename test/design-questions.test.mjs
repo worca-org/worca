@@ -1,9 +1,11 @@
-// test/design-questions.test.mjs — Design P2 Task 13: mid-build questions through the `.asks` folder.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, constants, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { framesOf, newBuild, newDesign, useDesignEnv, waitForFrame, waitUntil } from './helpers/design-fixture.mjs';
+import { patchFs, watchPipeOpens } from './helpers/fs-gate.mjs';
+import { tmpDir } from './helpers/tmp.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
 import { prepare } from '../src/core/db.mjs';
 import { asksDir, sectionDir } from '../src/core/design/paths.mjs';
@@ -19,7 +21,6 @@ const Q = { id: 'q1', text: 'Tone?', why: 'mock', options: [{ label: 'Calm', val
 const mockRun = (o) => runClaude({ ...o, mock: true });
 const questionFileOf = (prompt) => /^Question file: (.+)$/m.exec(prompt)?.[1] ?? null;
 const askFileOf = (designId, agentId) => join(asksDir(designId), `${agentId}.json`);
-/** `p`'s value, or a rejection `hung` after `ms` (ref'd): a loop that never ends fails its row in seconds. */
 function within(p, ms = 10_000) {
   return new Promise((resolve, reject) => {
     const bound = setTimeout(() => reject(new Error('hung')), ms);
@@ -27,10 +28,8 @@ function within(p, ms = 10_000) {
   });
 }
 const ANSWERS = /^Answers to your questions:/;
-/** An event that shows a process received its prompt: its main thread's session, or its first message_start. */
 const isReceipt = (e) => e?.parentId == null && (e?.type === 'session' || (e?.type === 'usage' && e.phase === 'start'));
 const classed = (message, errorClass) => Object.assign(new Error(message), { errorClass });
-/** A process that runs until its signal aborts, then rejects as the runner does; a ref'd 10 s bound rejects `hung`. */
 function hangUntilAbort(o) {
   return new Promise((resolve, reject) => {
     const bound = setTimeout(() => reject(new Error('hung')), 10_000);
@@ -110,6 +109,42 @@ test('readAskFile and removeAskFile: missing, invalid, valid', () => {
   assert.equal(existsSync(file), false, 'and it is removed');
 });
 
+const LINKS = { skip: process.platform === 'win32' ? 'links and pipes' : false };
+const theirAsks = () => { const dir = tmpDir('dq-theirs-'); writeFileSync(join(dir, 'a_00000001.json'), JSON.stringify({ questions: [Q] })); return dir; };
+test('a question file swapped for a link or a pipe after it was looked at is refused: neither followed nor waited on', LINKS, () => {
+  const file = askFileOf(newDesign().id, 'a_00000001');
+  for (const plant of [() => symlinkSync(join(theirAsks(), 'a_00000001.json'), file), () => assert.equal(spawnSync('mkfifo', [file]).status, 0)]) {
+    rmSync(file, { force: true });
+    writeFileSync(file, JSON.stringify({ questions: [Q] }));
+    let swapped = false;
+    const opens = watchPipeOpens((p) => { if (!swapped && p.endsWith('a_00000001.json')) { swapped = true; rmSync(file); plant(); } });
+    let read;
+    try { read = readAskFile(file); } finally { opens.undo(); }
+    assert.deepEqual([swapped, Object.keys(read), opens.waits], [true, ['invalid'], []]);
+  }
+});
+
+test('a link at a question file is refused too where an open cannot refuse links, as on Windows', LINKS, () => {
+  const file = askFileOf(newDesign().id, 'a_00000001');
+  symlinkSync(join(theirAsks(), 'a_00000001.json'), file);
+  const undo = patchFs('openSync', (open) => (p, flags, ...a) => open(p, flags & ~constants.O_NOFOLLOW, ...a));
+  try { assert.deepEqual(Object.keys(readAskFile(file)), ['invalid']); } finally { undo(); }
+});
+
+test('a question folder swapped for a link after it was looked at reads as no question', LINKS, () => {
+  const file = askFileOf(newDesign().id, 'a_00000001');
+  const asks = join(file, '..');
+  let swapped = false;
+  const undo = patchFs('lstatSync', (lstat) => (p, ...a) => {
+    const st = lstat(p, ...a);
+    if (!swapped && String(p).endsWith('.asks')) { swapped = true; renameSync(asks, `${asks}-real`); symlinkSync(theirAsks(), asks); }
+    return st;
+  });
+  let read;
+  try { read = readAskFile(file); } finally { undo(); }
+  assert.deepEqual([swapped, read?.questions], [true, undefined]);
+});
+
 test('readAskFile never reads through a link at the file name', { skip: process.platform === 'win32' }, () => {
   const d = newDesign();
   const target = join(asksDir(d.id), 'elsewhere.txt');
@@ -120,6 +155,8 @@ test('readAskFile never reads through a link at the file name', { skip: process.
   assert.equal(existsSync(askFileOf(d.id, 'a_00000002')), false);
   assert.equal(readFileSync(target, 'utf8'), JSON.stringify({ questions: [Q] }), 'the link goes, never its target');
 });
+
+const waitForThrottledBuildFrame = (frames, pred) => waitForFrame(frames, (f) => f.type === 'design-build' && pred(f), 2000);
 
 test('a builder question: waiting, others finish, answer resumes that session', async () => {
   const d = newDesign();
@@ -134,8 +171,7 @@ test('a builder question: waiting, others finish, answer resumes that session', 
   assert.equal(framesOf(before, 'design-agent').filter((f) => f.agentId === q.agentId).at(-1).status, 'waiting', 'the agent frame goes out before the question');
   assert.equal(framesOf(before, 'design-build').at(-1).waiting, 1, 'entering waiting flushes design-build at once');
   await waitUntil(() => ['hero', 'pricing'].every((id) => frames.some((f) => f.type === 'design-section' && f.sectionId === id && f.status === 'done')));
-  // design-build is held to 2 Hz, so .at(-1) mid-round can still be the planning frame: wait for the fact.
-  await waitForFrame(frames, (f) => f.type === 'design-build' && f.status === 'building' && f.waiting === 1, 2000);
+  await waitForThrottledBuildFrame(frames, (f) => f.status === 'building' && f.waiting === 1);
   assert.equal(build.runningCount, 0, 'it waits, with no process running');
   assert.equal(build.waitingCount, 1);
   assert.throws(() => build.answer('as_00000000', [{ id: 'q1', value: 'a' }]), { status: 409 });
@@ -192,7 +228,6 @@ test('M1: an answer a halt overtakes before its process starts is never lost: th
 });
 
 test('M1: the answer is taken only once the slot is held: a spawn the limits refuse keeps the question', async () => {
-  // The machine slot refuses the resume (the total limit reached while the agent waited); the agent waits again.
   let blocked = false;
   const d = newDesign();
   const { build, frames } = newBuild(d, { brief: 'MOCK_SECTIONS=1 MOCK_ASK_SECTION=hero', deps: { budgetStatus: () => ({ blocked }) } });
@@ -269,8 +304,6 @@ test('M1 with M7: a halt at any microtask after the answer keeps the question un
 });
 
 test('M1: a halt while the answers resume starts up keeps the question, and a Continue asks it again', async () => {
-  // The reviewer's probe: the process never shows it received the prompt (the CLI killed during its start-up, or the
-  // broker's network waits), so the answer reached no process.
   const d = newDesign();
   let built = null;
   const { build, frames, calls } = newBuild(d, { brief: 'MOCK_SECTIONS=1 MOCK_ASK_SECTION=hero', deps: { runClaude: (o) => {
@@ -326,7 +359,6 @@ test('M1: only a main-thread session or message_start reported before the halt t
     assert.deepEqual(got, taken ? [1, false] : [0, true], label);
     if (taken) assert.deepEqual([getAgent(q.agentId).status === 'waiting', build.waitingCount], [false, 0], `${label}: nothing is left to answer`);
   }
-  // A session the process reports only once the halt has landed (the mock does so while it stops) came too late.
   const d = newDesign();
   let built = null;
   const { build, frames } = newBuild(d, { brief: 'MOCK_SECTIONS=1 MOCK_ASK_SECTION=hero', deps: { runClaude: (o) => {
@@ -597,7 +629,6 @@ test('a broken question file is ignored, judged by the output', async () => {
 });
 
 test('no design-question once the build is halted or the agent stopped', async () => {
-  // The process asked, and the halt (or the stop) landed after its result: the question is never sent.
   const asking = (act) => {
     let built = null;
     const box = newBuild(newDesign(), { brief: 'MOCK_SECTIONS=1 MOCK_ASK_SECTION=hero', deps: { runClaude: async (o) => {

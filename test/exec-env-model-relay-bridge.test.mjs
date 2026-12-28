@@ -1,7 +1,3 @@
-// test/exec-env-model-relay-bridge.test.mjs
-// A bridged catalog model in an E2B sandbox: Claude Code in the sandbox calls the model relay; worca forwards to its
-// own loopback model bridge with the bridge secret, and the bridge to the provider with the provider key. Neither
-// enters the sandbox. Own file: it moves HOME/WORCA_HOME and starts the bridge (setup as test/bridge-server.test.mjs).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -32,8 +28,6 @@ out({ type: 'result', is_error: !r.ok, result: r.status + ' ' + await r.text(), 
 process.exit(r.ok ? 0 : 1);
 `;
 
-/** An onCommand for createFakeE2b: the sandbox's `claude` runs the node script `stub` with the env that command got;
- *  every other command (the model relay among them) runs for real. */
 function stubClaude(stub, { onRun = () => {} } = {}) {
   return async (cmd, o) => {
     if (!cmd.startsWith("'claude'")) return null;
@@ -71,7 +65,7 @@ test('a bridged model runs in a sandbox: the bridge secret and the provider key 
   let sandboxEnv = null;
   const f = fixture(tmp);
   const sdk = createFakeE2b({ root: tmp('worca-e2b-root-'), onCommand: stubClaude(stub, { onRun: (o) => { sandboxEnv = o.envs; } }) });
-  const execEnv = new E2bExecEnv(makeEnvOpts(tmp, sdk, f, { env: {} }));   // no server credential to fall back to
+  const execEnv = new E2bExecEnv(makeEnvOpts(tmp, sdk, f, { env: {} }));
   try {
     await execEnv.start();
     const modelEnv = resolveModelEnv('gw-gpt', { tag: 'exec-1' });

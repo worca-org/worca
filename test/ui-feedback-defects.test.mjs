@@ -1,6 +1,3 @@
-// test/ui-feedback-defects.test.mjs — #555 defects proven against the booted app.
-// D1: a list view's result line used to be cleared by the reload its own action started
-// ("Marketplace removed.", "Deleted.") — the user never saw it. A result is a toast now.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,7 +9,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { backdropClick, pressEscape, discardPrompt, keepEditing, discardChanges } from './helpers/popups.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -26,8 +22,6 @@ class WSStub {
   _open() { (this._l.open || []).forEach((f) => f({})); }
 }
 
-// `routes` maps "<METHOD> <path>" to { status, body }. Arms are tried in order and a path
-// matches by prefix, so list the more specific arms first.
 async function boot({ routes = {} } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
   const { window } = dom;
@@ -103,7 +97,6 @@ test('#555 D1: a delete success (marketplace / guardrail set / model) survives t
       } });
       await go('models');
       const doc = window.document;
-      // The row opens its side panel; Delete sits in the panel's More menu.
       doc.querySelector('#models-list .mdl-row[data-id="acme-fast"]').dispatchEvent(new window.Event('click', { bubbles: true }));
       doc.querySelector('#model-panel-host .mdl-act-more').dispatchEvent(new window.Event('click', { bubbles: true }));
       [...doc.querySelectorAll('.wfv-menu [role^="menuitem"]')].find((b) => b.querySelector('.wfv-menu-l').textContent === 'Delete').click();
@@ -159,11 +152,9 @@ test('#555: the model editor Save — a missing id is a field error, a refusal a
   } });
   await go('models');
   const doc = window.document;
-  // Add model › Next (a sign-in) with no id: the id field says so; nothing is sent.
   await openAddForm(doc);
   const add = doc.querySelector('#mv-editor-host .mv-editor');
   assert.equal(add.querySelector('.mv-save').disabled, true, 'Save is disabled while the id is empty');
-  // A click that slips past the disabled button (a plain event) still sends nothing: the id field says why.
   add.querySelector('.mv-save').dispatchEvent(new window.Event('click', { bubbles: true }));
   for (let i = 0; i < 4; i++) await tick();
   const { fieldErrorText, cardAlertOf } = await import('./helpers/feedback.mjs');
@@ -178,7 +169,6 @@ test('#555: the model editor Save — a missing id is a field error, a refusal a
     return doc.querySelector('#mv-editor-host .mv-editor');
   };
   const closed = () => doc.getElementById('model-editor-modal').classList.contains('hidden');
-  // Duplicate: the prefill writes the id with no input event, and Save follows it; removing a refused row clears it.
   const dup = await openFromPanel('acme-fast', 'duplicate');
   assert.deepEqual([dup.querySelector('.mv-id').value, dup.querySelector('.mv-save').disabled], ['acme-fast-copy', false]);
   dup.querySelector('.mv-env-add').click();
@@ -188,11 +178,9 @@ test('#555: the model editor Save — a missing id is a field error, a refusal a
   assert.equal(dup.querySelector('.mv-save').disabled, true, 'a refused name');
   dup.querySelector('.mv-env-row .mv-env-rm').click();
   assert.equal(dup.querySelector('.mv-save').disabled, false, 'the row is gone, and so is the refusal');
-  // The head's Close closes at once, like Cancel.
   dup.querySelector('.mdl-close').click();
   for (let i = 0; i < 4; i++) await tick();
   assert.equal(closed(), true);
-  // A Copilot model: a change in its folds (after Pricing) is a connection change — "Trust the CLI" moves to Free.
   const cp = await openFromPanel('cp-x', 'edit');
   assert.equal(cp.querySelector('.mv-cost-seg [aria-pressed="true"]').textContent, 'Trust the CLI');
   const vision = cp.querySelector('.mv-conn-more .mv-conn-cap-cb[data-cap="vision"]');
@@ -201,7 +189,6 @@ test('#555: the model editor Save — a missing id is a field error, a refusal a
   assert.equal(cp.querySelector('.mv-cost-seg [aria-pressed="true"]').textContent, 'Free ($0)');
   cp.querySelector('.mv-cancel').click();
   for (let i = 0; i < 4; i++) await tick();
-  // Edit (the row's side panel): the server refuses → a card alert in the editor, which stays open.
   doc.querySelector('#models-list .mdl-row[data-id="acme-fast"]').dispatchEvent(new window.Event('click', { bubbles: true }));
   doc.querySelector('#model-panel-host .mdl-act[data-act="edit"]').dispatchEvent(new window.Event('click', { bubbles: true }));
   for (let i = 0; i < 4; i++) await tick();
@@ -214,7 +201,6 @@ test('#555: the model editor Save — a missing id is a field error, a refusal a
   assert.equal(editor.children.length, 3);
   assert.equal(editor.querySelector('.mv-save').dataset.fbState, undefined);
   assert.equal(doc.getElementById('model-editor-modal').classList.contains('hidden'), false);
-  // Then it saves: the dialog closes and a toast names the thing.
   patch = { status: 200, body: { ok: true } };
   editor.querySelector('.mv-save').click();
   for (let i = 0; i < 10; i++) await tick();
@@ -341,10 +327,10 @@ test('model import (Add model, step 2): while "Add N models" is out, Back, Close
     const doc = window.document;
     let answer;
     const gate = new Promise((r) => { answer = r; });
-    const realFetch = globalThis.fetch;                          // app.js calls the global fetch
+    const realFetch = globalThis.fetch;
     globalThis.fetch = (url, opts) => (String(url) === '/api/providers/copilot/import-models' ? gate : realFetch(url, opts));
-    await openAddList(window, doc);                              // Copilot: its list loads by itself
-    edit(window, doc.querySelector('#mimp-body .mvi-cb'), true); // a model ticked: a change
+    await openAddList(window, doc);
+    edit(window, doc.querySelector('#mimp-body .mvi-cb'), true);
     doc.getElementById('mimp-go').click();
     await tick();
     const modal = doc.getElementById('model-editor-modal');
@@ -353,7 +339,6 @@ test('model import (Add model, step 2): while "Add N models" is out, Back, Close
     const close = step.querySelector('.mdl-close');
     const go2 = doc.getElementById('mimp-go');
     assert.deepEqual([back.disabled, close.disabled, go2.disabled], [true, true, true], 'no way out and no second import while the request is out');
-    // A synthetic click reaches a disabled button: Back and Close must hold too.
     back.dispatchEvent(new window.Event('click', { bubbles: true }));
     close.dispatchEvent(new window.Event('click', { bubbles: true }));
     pressEscape(window);
@@ -396,7 +381,6 @@ test('model import (Add model, step 2): while "Add N models" is out, Back, Close
   ]);
 });
 
-// Add model › Next: the model form for a sign-in (step 1 opens on one).
 async function openAddForm(doc) {
   doc.getElementById('model-create-btn').click();
   for (let i = 0; i < 4; i++) await tick();
@@ -404,7 +388,6 @@ async function openAddForm(doc) {
   for (let i = 0; i < 4; i++) await tick();
 }
 
-// Add model › A provider (`provider`, else the default) › Next: step 2's list.
 async function openAddList(window, doc, provider = '') {
   doc.getElementById('model-create-btn').click();
   for (let i = 0; i < 4; i++) await tick();
@@ -415,7 +398,6 @@ async function openAddList(window, doc, provider = '') {
   for (let i = 0; i < 4; i++) await tick();
 }
 
-// D3: Sync all, Push now and the "Include my runs" switch used to swallow a refusal.
 async function waitFor(pred, ms = 3000) {
   const end = Date.now() + ms;
   while (!pred()) { if (Date.now() > end) throw new Error('waitFor timed out'); await tick(); }

@@ -1,4 +1,3 @@
-// test/marketplace-update-view.test.mjs — one Update review card and the footer (board 3.2), detached DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

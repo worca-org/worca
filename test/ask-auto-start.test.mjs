@@ -1,6 +1,3 @@
-// test/ask-auto-start.test.mjs — chat flow C5: the starter. "Worca presses Start" on a stored card through the same
-// doors a click uses, as the person; it never resends with a consent, never throws, and every path that does not end in
-// a started card clears `starting` (C4). All its deps are fakes; the clock is the test's.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAutoStarter, cardRequirements, turnStartDeps } from '../src/core/ask/auto-start.mjs';
@@ -17,7 +14,6 @@ const SEQ_CARD = Object.freeze({ type: 'run-sequence', title: 'Team accounts', p
   members: [{ position: 1, title: 'Roles', brief: 'Add roles', dependsOn: [] }] });
 const held = (why) => ({ starting: null, held: { code: 'refused', why: `Not started by itself: ${why}` } });
 
-/** The starter over fakes: the stored block, the doors, the patches, the attachment and requirement readers. */
 function rig({ door = async () => ({ status: 202, body: { runId: 'run_1' } }), seqDoor = async () => ({ status: 201, body: { id: 'seq_000000000001' } }),
   files = (ids) => ids.map((id) => ({ id, name: `${id}.txt`, path: `/h/ask/${TID}/att/${id}` })), reqs = [], now } = {}) {
   const calls = { run: [], seq: [], patches: [], files: [], reqs: [] };
@@ -109,7 +105,6 @@ test('403 keeps the card with Not started by itself: total cost limit reached', 
   assert.deepEqual(calls.patches, [held('total cost limit reached')]);
   assert.equal(box.block.starting, null);
   assert.deepEqual(box.block.held, { code: 'refused', why: 'Not started by itself: total cost limit reached' });
-  // A door that names no error says its status.
   const bare = rig({ door: async () => ({ status: 500, body: null }) });
   await bare.start();
   assert.deepEqual(bare.calls.patches, [held('request failed (500)')]);
@@ -120,14 +115,13 @@ test('403 keeps the card with Not started by itself: total cost limit reached', 
 
 test('a 409 on a card a click already started writes no held', async () => {
   const { start, calls, box } = rig({ door: async (_a, b) => {
-    b.block = { ...b.block, state: 'started', runId: 'run_click' };   // the click won the race
+    b.block = { ...b.block, state: 'started', runId: 'run_click' };
     return { status: 409, body: { error: 'card is no longer proposed (started)' } };
   } });
   assert.deepEqual(await start(), { started: false, code: 'refused' });
   assert.deepEqual(calls.patches, [{ starting: null }]);
   assert.equal(box.block.held, undefined);
   assert.equal(box.block.state, 'started');
-  // A Decline that won the race is no longer proposed either.
   const declined = rig({ door: async (_a, b) => { b.block = { ...b.block, state: 'dismissed' }; return { status: 409, body: { error: 'card is dismissed' } }; } });
   await declined.start();
   assert.deepEqual(declined.calls.patches, [{ starting: null }]);
@@ -139,7 +133,6 @@ test('the sequence door\'s lock answer writes no held', async () => {
   assert.deepEqual(calls.patches, [{ starting: null }]);
   assert.equal(box.block.state, 'proposed', 'the card still reads proposed: the winner\'s own answer decides the rest');
   assert.equal(box.block.held, undefined);
-  // Any other refusal of the sequence door holds the card.
   const other = rig({ seqDoor: async () => ({ status: 400, body: { error: 'The branch dev does not exist in acme-web.' } }) });
   await other.start({ card: SEQ_CARD });
   assert.deepEqual(other.calls.patches, [held('The branch dev does not exist in acme-web.')]);
@@ -170,7 +163,6 @@ test('a door that throws is a refusal, and the starter never throws, not even wh
   const seq = rig({ seqDoor: async () => { throw new Error('createRunSequence failed'); } });
   await seq.start({ card: SEQ_CARD });
   assert.deepEqual(seq.calls.patches, [held('createRunSequence failed')]);
-  // Every dep throws: start still resolves.
   const broken = createAutoStarter({
     startRun: () => { throw new Error('a'); }, startSequence: () => { throw new Error('b'); },
     patchCard: () => { throw new Error('c'); }, findCard: () => { throw new Error('d'); },
@@ -197,7 +189,7 @@ test('a door that does not answer in time is a refusal; its late answer writes n
   await p;
   assert.deepEqual(out, { started: false, code: 'refused' });
   assert.deepEqual(calls.patches, [held('it took too long')]);
-  answer({ status: 202, body: { runId: 'late' } });   // the door's own flip starts the card and clears held (C4)
+  answer({ status: 202, body: { runId: 'late' } });
   await tick();
   assert.deepEqual(calls.patches, [held('it took too long')]);
 });
@@ -228,7 +220,6 @@ test('a Stop before the door starts nothing', async () => {
   assert.deepEqual(calls.seq, []);
   assert.deepEqual(calls.patches, [{ starting: null }]);
   assert.equal(box.block.held, undefined);
-  // A signal not aborted (or a press, which has none) goes on.
   const live = rig();
   assert.deepEqual(await live.start({ signal: new AbortController().signal }), { started: true });
 });
@@ -281,7 +272,6 @@ test('verdict: C2\'s verdict with the input\'s confirm and the chat\'s starts of
 test('four proposals handled side by side: three start, the fourth is a card (the try is counted before the start)', async () => {
   const waiting = [];
   const { starter, calls } = rig({ door: () => new Promise((r) => waiting.push(r)) });
-  // The turn's own count (`_startTries`) goes up at each `now`, before any start is awaited.
   let tries = 0;
   const verdicts = [];
   const starts = [];
@@ -296,7 +286,6 @@ test('four proposals handled side by side: three start, the fourth is a card (th
   assert.equal(calls.run.length, 3, 'three doors asked while none has answered');
   for (const r of waiting) r({ status: 202, body: {} });
   assert.deepEqual(await Promise.all(starts), [{ started: true }, { started: true }, { started: true }]);
-  // The chat's hour counts each try at the verdict too: 7 more in other replies make 10, the 11th is a card.
   const hourly = [];
   for (let i = 0; i < 8; i += 1) hourly.push(starter.verdict({ threadId: TID, card: RUN_CARD, mode: 'auto', origin: 'person', tries: 0 }).start);
   assert.deepEqual(hourly, ['now', 'now', 'now', 'now', 'now', 'now', 'now', 'card']);
@@ -315,7 +304,6 @@ test('the 11th start in an hour is a card, and the first after the hour starts',
   t = first + 3_600_000;
   assert.deepEqual(v(), { start: 'now' }, 'the first start left the hour');
   assert.deepEqual(v(), { start: 'card', code: 'limit', why: LIMIT_WHY }, 'and the hour is full again');
-  // A card verdict is no try.
   t += 7_200_000;
   for (let i = 0; i < 12; i += 1) starter.verdict({ threadId: TID, card: RUN_CARD, mode: 'ask', origin: 'person' });
   assert.deepEqual(v(), { start: 'now' });

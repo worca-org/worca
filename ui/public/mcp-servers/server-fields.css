@@ -8,7 +8,6 @@
 .mcp-res-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.4fr);gap:12px;padding:8px 0;border-top:1px solid var(--line);}
 .mcp-res-skip{color:var(--amber-ink);}
 .mcp-resolution,.mcp-proj-sets{margin-bottom:14px;}
-/* Import from other tools (mcp-server-import.mjs): the dialog sits outside [data-view="connectors"], so .mono again. */
 .mcp-imp .mono{font-family:var(--mono);}
 .mcp-imp-project-field,.mcp-imp-name-field,.mcp-imp-set-field{display:flex;align-items:center;gap:8px;margin:8px 0;}
 .mcp-imp-files{margin:8px 0;padding-left:18px;font-size:12px;}

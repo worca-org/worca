@@ -1,4 +1,3 @@
-// test/git-free-marketplace-api.test.mjs — /api/marketplaces* and plugin install/update without git (P6 Task 5).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -20,9 +19,8 @@ import { tmpDir } from './helpers/tmp.mjs';
 const NO_CREDS = { GH_TOKEN: undefined, GITHUB_TOKEN: undefined, WORCA_GH_READ_TOKEN: undefined, WORCA_GH_WRITE_TOKEN: undefined,
   WORCA_GH_APP_ID: undefined, WORCA_GH_APP_KEY_FILE: undefined, WORCA_GH_APP_KEY_B64: undefined };
 useTempHome(after);
-// A read-only folder stops a removal half-way (what a killed process leaves) only for a POSIX user other than root.
 const STUCK = { skip: process.platform === 'win32' || process.getuid?.() === 0 ? 'a read-only folder blocks a removal only for a non-root POSIX user' : false };
-const ROOT = tmpDir('worca-gf-mkt-');   // every fixture folder of this file
+const ROOT = tmpDir('worca-gf-mkt-');
 after(() => rmSync(ROOT, { recursive: true, force: true }));
 const gh = await fakeGithub();
 ghTesting.setFetch(gh.fetch);
@@ -80,7 +78,7 @@ test('without git: owner/repo is GitHub; a local repository or another host answ
   assert.equal(r.status, 200);
   assert.equal((await r.json()).marketplace.url, 'https://github.com/acme/short');
   for (const url of ['https://gitlab.com/acme/market', gh.repo('acme/localrepo', { files: MARKET }).bare]) {
-    for (const body of [{ url }, { url, progress: true }]) {   // the add job never defers this refusal (CONTRACT §2.1)
+    for (const body of [{ url }, { url, progress: true }]) {
       r = await post('/api/marketplaces', body);
       assert.equal(r.status, 409);
       assert.deepEqual(await r.json(), { error: 'git is not installed on this machine', code: 'GIT_MISSING' });
@@ -143,7 +141,7 @@ test('a marketplace removal that stops half-way leaves no snapshot behind: the r
   withNoGit(t);
   const m = (await (await post('/api/marketplaces', { url: 'https://github.com/acme/mkro' })).json()).marketplace;
   const root = repoSnapshotRoot(m.url);
-  chmodSync(join(root, sha), 0o555);   // a root plugin: the snapshot folder holds its files, which cannot be removed
+  chmodSync(join(root, sha), 0o555);
   try {
     assert.equal((await fetch(`${base}/api/marketplaces/${m.id}`, { method: 'DELETE' })).status, 200);
     assert.equal(existsSync(root), false);
@@ -157,7 +155,6 @@ test('worca marketplace list / refresh without git say "needs git" for a marketp
   const home = mkdtempSync(join(ROOT, 'cli-home-'));
   const url = 'https://gitlab.com/acme/market';
   const id = marketplaceId(url);
-  // seededBuiltin with no builtin entry: the CLI seeds nothing, so refresh-all reads no network
   await withEnv({ WORCA_HOME: home }, () => writeMarketplaces({ seededBuiltin: true, marketplaces: { [id]: { id, url, name: 'GL', description: '',
     addedAt: '2026-10-01T00:00:00.000Z', lastSync: { sha: 'a'.repeat(40), at: '2026-10-01T00:00:00.000Z' },
     plugins: [{ name: 'gl-plugin', subdir: 'p', description: '', version: null, inventory: {} }], warnings: [] } } }));

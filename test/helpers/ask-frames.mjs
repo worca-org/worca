@@ -1,15 +1,3 @@
-// test/helpers/ask-frames.mjs — build realistic ask-* frame streams for UI tests.
-//
-// The committed fixtures (test/fixtures/ask/*.jsonl) are RAW claude stream-json
-// frames, not ask-* frames (spec §17 "P3 FIXTURE FRAMES"). Replaying one through
-// createTurnReducer yields the BARE job frames the reducer emits (ask-label /
-// ask-delta / ask-block / ask-usage, + ask-card via onProposal); turn.mjs owns
-// ask-start / ask-done / ask-error and the server stamps {threadId, messageId,
-// seq}. This helper reproduces both sides so a UI test gets exactly what the
-// panel would see on the wire. Hand-authored arrays through stampFrames() are
-// the right tool for card flips, ask-error, out-of-turn frames and gap
-// sequences — the "never hand-write fixtures" rule covers the captured CLI
-// files, not test frame arrays.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createTurnReducer } from '../../src/core/ask/events.mjs';
@@ -36,8 +24,6 @@ export function replayFixture(name, {
   const bare = [];
   const reducer = createTurnReducer({
     onFrame: (f) => bare.push(f),
-    // turn.mjs's proposal hook validates then addBlock()s the card; the helper
-    // mirrors the success path when the caller supplies a card payload.
     onProposal: () => {
       if (card) reducer.addBlock({ kind: 'card', id: cardId, state: 'proposed', card });
       return null;
@@ -47,9 +33,8 @@ export function replayFixture(name, {
   });
   const init = raws.find((f) => f.type === 'system' && f.subtype === 'init');
   if (init) reducer.push({ type: 'session', sessionId: init.session_id });
-  for (const raw of raws) reducer.push({ type: raw.type, raw }); // envelope, never bare — the replay-code precedent at ask-events-fixtures.test.mjs:25-26
+  for (const raw of raws) reducer.push({ type: raw.type, raw });
   reducer.flush();
-  // turn.mjs adds the limit notice BEFORE finish() (turn.mjs:211-217, defaults 40 / $2).
   const sub = reducer.snapshot().resultSubtype || '';
   if (/error_max_budget/.test(sub)) {
     reducer.addBlock({ kind: 'notice', text: 'Stopped: reached the $2 per-turn cap (Settings → Chat)' });

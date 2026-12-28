@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCommandSummariser, summariseCommandCard, commandSummariesWanted, redactCommand, buildSummaryPrompt, parseSummary } from '../src/core/ask/command-summary.mjs';
 import { resolveNamingModel } from '../src/core/naming.mjs';
+import { loadProofCpuMs } from './helpers/cpu-time.mjs';
 
-const TOKEN = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8';   // ghp_ + 36 characters
+const TOKEN = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8';
 const HAIKU = async () => ({ model: 'claude-haiku-5-5', effort: 'low' });
 const CLI_DECIDES_PICK = async () => resolveNamingModel({ model: null, effort: undefined, source: 'cli-decides', stale: null, refusal: null }, []);
 const spy = (text = 'Listing the files') => {
@@ -30,7 +31,7 @@ test('a ghp_ token is replaced by the redaction marker before the call', async (
   const sm = createCommandSummariser({ pickModel: HAIKU, run: s.run });
   await sm.summarise(`git push https://x:${TOKEN}@github.com/o/r.git`);
   assert.ok(!s.calls[0].prompt.includes(TOKEN), 'the raw token never reaches the model');
-  assert.ok(s.calls[0].prompt.includes(redactCommand(TOKEN)));
+  assert.ok(s.calls[0].prompt.includes('git push https://***@github.com/o/r.git'), s.calls[0].prompt);
   assert.match(redactCommand(TOKEN), /^ghp_<redacted>$/);
 });
 
@@ -89,6 +90,11 @@ test('parseSummary keeps one clean line, clipped to 120', () => {
   assert.equal(buildSummaryPrompt('a'.repeat(5000)).prompt.length, 'Command:\n'.length + 2000);
 });
 
+test('parseSummary reads a reply full of quotes or dots at once', () => {
+  const ms = loadProofCpuMs(() => { for (const c of ['"', '.']) assert.equal(parseSummary(`Running${c.repeat(100_000)}x`).length, 120, c); });
+  assert.ok(ms < 1000, `${ms} ms`);
+});
+
 test('the cache holds at most cacheMax entries, oldest out first', async () => {
   const s = spy();
   const sm = createCommandSummariser({ pickModel: HAIKU, run: s.run, cacheMax: 2 });
@@ -110,10 +116,17 @@ test('summariseCommandCard: gate off calls nothing; an answer patches the card a
   assert.deepEqual(frames, [{ type: 'ask-command-summary', threadId: 'ask_1', blockId: 't-0000000001:1', summary: 'Running the tests' }]);
   await summariseCommandCard(card, { ...io, enabled: () => true, summariser: { summarise: async () => null } });
   assert.equal(flips.length, 1); assert.equal(frames.length, 1);
-  let open = true;                                          // the switch goes off while the model is answering
+  let open = true;
   const late = { summarise: async () => { open = false; return 'Running the tests'; } };
   assert.equal(await summariseCommandCard(card, { ...io, enabled: () => open, summariser: late }), null);
   assert.equal(flips.length, 1, 'a gate closed mid-call writes nothing'); assert.equal(frames.length, 1);
+});
+
+test('summariseCommandCard answers null when the card cannot be saved or sent: its caller does not wait for it', async () => {
+  const card = { threadId: 'ask_1', cardId: 'card_1', blockId: 't-0000000001:1', command: 'npm test' };
+  const boom = () => { throw new Error('SQLITE_BUSY: database is locked'); };
+  const io = { enabled: () => true, summariser: { summarise: async () => 'Running the tests' }, flipCard: () => ({}), broadcast: () => {} };
+  for (const broken of [{ flipCard: boom }, { broadcast: boom }]) assert.equal(await summariseCommandCard(card, { ...io, ...broken }), null, Object.keys(broken)[0]);
 });
 
 test('summariseCommandCard with the real summariser and no ready model: no call, no write, no frame (the row keeps the raw command)', async () => {

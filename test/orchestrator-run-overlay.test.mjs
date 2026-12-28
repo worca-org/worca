@@ -1,5 +1,3 @@
-// test/orchestrator-run-overlay.test.mjs — a NORMAL run hands opts.overlay to resolveGraph (merged over the project
-// layer, never ignoreProjectOverrides) and records it on the manifest beside the cells it resolved to.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -59,7 +57,6 @@ test('a ticket-shaped overlay (a model, no effort) lets neither the project\'s s
         { id: 'w6', from: { node: 'n_rev', port: 'pass' }, to: { node: 'n_end', port: 'result' } }],
     });
     await setNodeModel(projectDir, id, 'n_plan', { model: 'claude-opus-5-5', effort: 'max' });
-    // What a firing schedule ticket hands over: its re-parse (run-overlay.mjs parseRunOverlay) drops `effort: ''`.
     const overlay = { nodes: { n_plan: { model: 'claude-haiku-4-5' }, n_impl: { model: 'claude-haiku-4-5', effort: '' } } };
     const t = await createOrchestrator({ projectDir, workflowId: id, claude: { mock: true }, overlay })._resolveTopology(REG);
     const cell = (nid) => t.manifest.graph.nodes.find((n) => n.id === nid);
@@ -73,13 +70,11 @@ test('a ticket-shaped overlay (a model, no effort) lets neither the project\'s s
 
 test('the overlay record is not a model the run dispatches: the credential preflight (manifestModels) sees only the cells', async () => {
   const { manifestModels } = await import('../src/core/broker-routing.mjs');
-  // A defragment run's pinned pair (named at start) beats an overlay model; the overlay stays on the record.
   const defrag = await createOrchestrator({ projectDir: process.cwd(), workflowId: 'wf_memory_defrag', memoryScope: 'project',
     claude: { mock: true, model: 'claude-opus-5-5' }, overlay: { nodes: { n_defrag: { model: 'claude-haiku-4-5', effort: '' } } } })._resolveTopology(REG);
   assert.equal(defrag.manifest.graph.nodes.find((n) => n.id === 'n_defrag').model, 'claude-opus-5-5', 'the pinned pair wins');
   assert.equal(defrag.manifest.runOverlay.nodes.n_defrag.model, 'claude-haiku-4-5', 'the request stays on the record');
   assert.equal(manifestModels(defrag.manifest).has('claude-haiku-4-5'), false, 'a model no cell runs needs no key');
-  // A fired ticket whose engine changed since it was scheduled: the resolver drops the other engine's model.
   const dropped = await createOrchestrator({ projectDir: process.cwd(), workflowId: 'wf_default', claude: { mock: true },
     overlay: { nodes: { n_plan: { model: 'gpt-5.5', effort: '' } } } })._resolveTopology(REG);
   assert.notEqual(dropped.manifest.graph.nodes.find((n) => n.id === 'n_plan').model, 'gpt-5.5');

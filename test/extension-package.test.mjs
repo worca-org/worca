@@ -1,5 +1,3 @@
-// test/extension-package.test.mjs — src/core/extension-package.mjs: where the packaged extension builds are, their
-// version, install steps and the GET /api/extension/install body.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';

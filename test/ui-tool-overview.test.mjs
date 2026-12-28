@@ -1,13 +1,10 @@
-// test/ui-tool-overview.test.mjs — the tool panel's Overview renderer (issue 1064): a quiet list of collapsible
-// sections drawn from fake sources. Order, empty hiding, the one empty line, counts, collapse, the Context summary,
-// limits, notes, slow and failing sections, late results, live redraws, ticks, keyboard, links and Stop buttons.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createOverview } from '../ui/public/tool-overview.mjs';
 
 const opened = [];
-afterEach(() => { for (const o of opened.splice(0)) { try { o.ov.unmount(); } catch { /* already */ } o.win.close(); } });
+afterEach(() => { for (const o of opened.splice(0)) { try { o.ov.unmount(); } catch {} o.win.close(); } });
 const tick = (n = 2) => new Promise((r) => { let i = 0; const step = () => (++i >= n ? r() : setTimeout(step, 0)); setTimeout(step, 0); });
 const VIEW = { project: 'app-0000aaaa', side: { type: 'chat', id: 'ask_0000aaaa', projectKey: 'app-0000aaaa' } };
 const VIEW_B = { project: 'app-0000aaaa', side: { type: 'chat', id: 'ask_0000bbbb', projectKey: 'app-0000aaaa' } };
@@ -224,7 +221,7 @@ test('keyboard: ArrowDown/ArrowUp walk heads, rows, Stop and Show all; Home/End 
   assert.equal(b.doc.activeElement, order[5]);
   key('Home');
   assert.equal(b.doc.activeElement, order[0]);
-  order[3].click();   // collapse B: its rows leave the walk
+  order[3].click();
   order[0].focus();
   key('End');
   assert.equal(b.doc.activeElement, order[3], 'a collapsed list is skipped');
@@ -270,7 +267,6 @@ test('a view with no Overview draws nothing', () => {
   assert.equal(b.empty().hidden, false, 'the quiet line');
 });
 
-// ── branches the first rows left unpinned (review M7) ────────────────────────────────────────────────────
 const keydown = (b, k) => b.doc.activeElement.dispatchEvent(new b.win.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
 
 test('keyboard: static rows (spans) are not stops; ArrowDown and End walk past them', async () => {
@@ -323,7 +319,7 @@ test('Stop is disabled while its call is in flight: a second press posts nothing
   stop.click();
   assert.equal(stop.disabled, true, 'disabled at once');
   assert.equal(calls, 1);
-  stop.dispatchEvent(new b.win.Event('click', { bubbles: true }));   // click() skips a disabled button: send the event itself
+  stop.dispatchEvent(new b.win.Event('click', { bubbles: true }));
   await tick();
   assert.equal(calls, 1, 'one call for two presses');
   gate.resolve();

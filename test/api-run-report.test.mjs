@@ -1,9 +1,3 @@
-// test/api-run-report.test.mjs
-// POST /api/pipelines/:id/report — the metadata-only run report and its prefilled
-// GitHub issue URL.
-// Server-test shape (api-guardrails.test.mjs): useTempHome at module top level, the
-// app imported INSIDE before() so WORCA_HOME is already set (importing binds no
-// port), an ephemeral http server and real fetch.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -14,19 +8,19 @@ import { readFile } from 'node:fs/promises';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-const home = useTempHome(after);   // module top level: WORCA_HOME before any getDb()
+const home = useTempHome(after);
 
 let srv, base, id;
 const JSONH = { 'Content-Type': 'application/json' };
 const post = (p, b) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(b) });
 
 before(async () => {
-  process.env.WORCA_MOCK = '1';   // keep every run path offline
+  process.env.WORCA_MOCK = '1';
   ({ id } = await seedPipeline(join(home, 'proj'), {
     title: 'Alpha', status: 'done', prompt: 'do the thing',
     totalCostUsd: 2.5, totalActiveMs: 300000,
   }));
-  const { app } = await import('../ui/server.mjs');  // imported => no port bind
+  const { app } = await import('../ui/server.mjs');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -68,7 +62,6 @@ test('POST returns the metadata-only payload, a prefilled issue URL and a downlo
 });
 
 test('report and report-issue: a bad/missing reason is 400 { error }, an unknown or malformed id is 404', async () => {
-  // Both routes validate through one shared preamble, so each gets the full bad-reason and bad-id lists.
   const badReasons = (route) => async () => {
     for (const bad of [{}, { reason: '' }, { reason: 'nope' }, { reason: 42 }]) {
       const r = await post(`/api/pipelines/${id}/${route}`, bad);
@@ -93,13 +86,8 @@ test('report and report-issue: a bad/missing reason is 400 { error }, an unknown
   ]);
 });
 
-// ── POST /api/pipelines/:id/report-issue — worca files the issue itself ────────
-// The only route that WRITES to GitHub for the reporter. gh is stubbed through
-// git-info's injectable runner, so nothing here reaches github.com.
-
 const ISSUE_URL = 'https://github.com/worca-org/worca/issues/512';
 
-/** Stub gh; returns the recorded calls plus the body file gh was handed. */
 function stubGh(answer) {
   const seen = { calls: [], body: null };
   gitInfo.setRunner(async (cmd, args) => {
@@ -127,17 +115,16 @@ test('report-issue files the issue and hands back its URL', async () => {
   } finally { gitInfo.reset(); }
 });
 
-test('the filed body embeds the very payload the preview shows, opt-ins included', async () => {
+test('the filed body embeds the very payload the preview shows, opt-ins included, and never a report from the request', async () => {
   const seen = stubGh(() => ({ ok: true, stdout: ISSUE_URL, stderr: '', code: 0 }));
   try {
-    // The opt-in rides both calls: the deepEqual below then also proves it reached the issue.
-    await post(`/api/pipelines/${id}/report-issue`, { reason: 'too-slow', expectation: 'faster', include: { prompt: true } });
+    const fromPage = { reason: 'too-slow', included: { paths: true, prompt: true }, run: { title: 'Alpha', prompt: 'not agreed to' } };
+    await post(`/api/pipelines/${id}/report-issue`, { reason: 'too-slow', expectation: 'faster', include: { prompt: true }, payload: fromPage, report: fromPage });
     const preview = await (await post(`/api/pipelines/${id}/report`, { reason: 'too-slow', expectation: 'faster', include: { prompt: true } })).json();
 
     const m = /^(`{3,})json\n([\s\S]*?)\n\1$/m.exec(seen.body);
     assert.ok(m, 'the issue body carries the JSON in a fenced block');
     const embedded = JSON.parse(m[2]);
-    // generatedAt is a clock read, so it legitimately differs between the two calls.
     delete embedded.generatedAt;
     const expected = { ...preview.payload };
     delete expected.generatedAt;

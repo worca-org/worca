@@ -1,4 +1,3 @@
-// test/ui-agent-editor.test.mjs — jsdom tests for the in-card agent editor pane.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -8,7 +7,6 @@ import { lastToast, cardAlertOf } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -24,7 +22,6 @@ const AGENTS = [
     inputs: [{ id: 'plan', type: 'md' }],
     outputs: [{ id: 'review', type: 'md', when: 'blocking', filename: 'docs-review.md' },
               { id: 'pass', type: 'void', when: 'clean' }] },
-  // Description resolved from the .md frontmatter, not authored in the sidecar.
   { key: 'derivedDesc', displayName: 'Derived Desc', description: 'Came from the .md frontmatter.',
     descriptionDerived: true, color: 'blue', runnerType: 'producer', metaVersion: 2, order: 43, origin: 'user',
     inputs: [{ id: 'plan', type: 'md' }],
@@ -50,7 +47,6 @@ async function boot({ fetchHandler } = {}) {
   window.fetch = (url, opts) => {
     const u = String(url);
     if (fetchHandler) { const r = fetchHandler(u, opts || {}); if (r) return r; }
-    // GET /api/agents/:key -> the full v2 pair the editor pane renders from.
     const detail = u.match(/\/api\/agents\/([^/?]+)$/);
     if (detail && (!opts || !opts.method || opts.method === 'GET')) {
       const meta = AGENTS.find((a) => a.key === detail[1]);
@@ -68,7 +64,7 @@ async function boot({ fetchHandler } = {}) {
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
   await new Promise((r) => setTimeout(r, 0));
   if (WSStub.last) WSStub.last._open();
-  return { window, ws: () => WSStub.last }; // ws accessor: Task 7's wizard tests destructure it
+  return { window, ws: () => WSStub.last };
 }
 const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true }));
 const goAgents = async (window, key) => {
@@ -104,7 +100,6 @@ test('Edit opens the pane, fills fields via .value (markup inert), and PUTs the 
   assert.equal(ta.value, MD_XSS, 'markdown bound via .value');
   assert.equal(ta.querySelector && ta.querySelector('img'), null, 'no element parsed (never innerHTML)');
   assert.equal(card.querySelector('.agent-f-name').value, 'Docs Writer');
-  // the typed INPUT ports render as editable rows, not channel chips
   assert.deepEqual([...card.querySelectorAll('.agent-ports-in .port-row .pf-id')].map((i) => i.value), ['plan']);
 
   card.querySelector('.agent-f-name').value = 'Docs v2';
@@ -158,7 +153,7 @@ test('a derived description is shown as a placeholder, never pre-filled, and nev
   const desc = card.querySelector('.agent-f-desc');
   assert.equal(desc.value, '', 'computed text must not masquerade as authored input');
   assert.equal(desc.placeholder, derived.description, 'but the user still sees where the blurb comes from');
-  click(window, card.querySelector('.agent-edit-save')); // save WITHOUT touching the description
+  click(window, card.querySelector('.agent-edit-save'));
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(puts.length, 1);
   assert.equal(puts[0].meta.description, '', 'a no-op save cannot freeze the fallback into the sidecar');
@@ -177,18 +172,12 @@ test('a 400 on save keeps the pane open and surfaces the store rule VERBATIM', a
   click(window, pane.querySelector('.agent-edit-save'));
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(pane.hidden, false, 'the pane stays open on a rejection');
-  // #555: a refusal is a card alert above the editor's buttons, the rule verbatim.
   assert.deepEqual(cardAlertOf(pane), { title: 'Not saved', detail: rule }, 'verbatim — never re-worded');
   assert.ok(pane.querySelector('.card-alert').nextElementSibling.contains(pane.querySelector('.agent-edit-save')), 'directly above the action row');
   assert.equal(pane.querySelector('.agent-edit-save').dataset.fbState, undefined, 'a refusal never shows "Saved"');
   assert.equal(pane.querySelector('.agent-edit-save').disabled, false);
 });
 
-// MAJ-15 (UI half): a port change that strands a saved wire is reported by
-// PUT /api/agents/:key as `warnings: [...]`. The save SUCCEEDED, so the banner
-// must not read as an error — it names the pipelines the run gate will now refuse.
-// MIN-19 (UI half): propagating a port change to a workspace variant is a SUCCESS,
-// not a caveat — the banner names the variants and stays green.
 test('a PUT result\'s warnings make a warn toast; updatedVariants make an ok toast naming them', async () => {
   const replies = [
     { meta: { key: 'docsWriter' }, markdown: '# b\n',
@@ -257,13 +246,11 @@ test('Duplicate coerces the source icon: a legacy bare path is dropped, a clean 
   assert.equal(posts[1].meta.icon, CLEAN, 'a clean icon passes unchanged');
 });
 
-// ── the icon picker inside the form (agent-icon plan §4.5, D8, M1) ─────────────────────────────────────────────
 const ICONS_OK = (u) => (u.endsWith('/api/agent-icons') ? Promise.resolve({ ok: true, status: 200, json: async () => ({ icons: [] }) }) : null);
 const SVG_PASTE = '<svg viewBox="0 0 24 24"><path d="M3 3l18 18"/></svg>';
 const settleIcons = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)); };
 const typeInto = (window, node, value) => { node.value = value; node.dispatchEvent(new window.Event('input', { bubbles: true })); };
 
-/** Boot, open docsWriter's editor (its stored meta overridden by `over`), record every PUT. */
 async function openIconEditor({ over = {}, putReply } = {}) {
   const puts = [];
   const meta = { ...AGENTS[1], ...over };
@@ -336,8 +323,6 @@ test('a staged icon that was not added blocks Save with the field message and se
 });
 
 test('dirty tracking counts only the form\'s real inputs: search, paste box and a cancelled staging leave it clean (I13)', async () => {
-  // agentEditDirty is private: its observable is the sheet's Escape, which asks before discarding unsaved work and
-  // closes at once when there is none — so each probe is a fresh editor, and the probe is the last step.
   const asks = async (act) => {
     const { window, pane } = await openIconEditor();
     await act(window, pane);

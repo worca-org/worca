@@ -1,10 +1,6 @@
-// test/run-environment.test.mjs
-// The run environment (process audit §8, performance audit §4/§7): the Machine load setting, the run
-// queue's slot files, the test-worker cap in every agent's env, the node_modules clone at checkout
-// creation, the retention sweep's branch guard, the size-capped mount rescue and the load-scaled budget.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +9,8 @@ import { DEFAULT_RUN_LIMITS, runLimits, setRunLimits, assertRunLimitsInput, test
 import { composeSpawnEnv } from '../src/core/engines/spawn.mjs';
 import { acquireRunSlot, liveRunSlots } from '../src/core/run-slots.mjs';
 import { seedRefusal, seedNodeModules } from '../src/core/dep-seed.mjs';
-import { keptBranches, onlyOnThisBranch } from '../src/core/run-retention.mjs';
+import { keptBranches } from '../src/core/run-retention.mjs';
+import { onlyOnThisBranch } from '../src/core/runs/branch-keep.mjs';
 import { rescueModifiedMounts } from '../src/core/run-manifest.mjs';
 import { loadFactor, loadBudget } from './helpers/load-budget.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
@@ -51,7 +48,6 @@ test('runLimits: 3 runs at once by default, workers and retention unset; a patch
 });
 
 test('every agent env carries WORCA_TEST_CONCURRENCY (the setting, else half the cores); a value already set wins', async () => {
-  // An agent shell inherits the variable, and an inherited value wins: the test owns its input.
   const inherited = process.env.WORCA_TEST_CONCURRENCY;
   try {
     delete process.env.WORCA_TEST_CONCURRENCY;
@@ -76,13 +72,11 @@ test('run slots: at most max runs hold one, the next waits until a release, a de
   const got = await c;
   assert.equal(got.waited, true);
   assert.deepEqual(liveRunSlots().map((s) => s.id).sort(), ['run-b', 'run-c']);
-  // A slot whose process is gone (a crash, kill -9) is free.
   const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' });
   writeFileSync(join(worcaHome(), 'run-slots', 'run-b.json'), JSON.stringify({ id: 'run-b', pid: Number(dead.stdout), at: 0 }));
   const d = await acquireRunSlot({ id: 'run-d', max: 2 });
   assert.equal(d.waited, false);
   assert.equal(existsSync(join(worcaHome(), 'run-slots', 'run-b.json')), false, 'the dead slot file was removed');
-  // A stop while waiting ends the wait with the check's error.
   let stop = false;
   const e = acquireRunSlot({ id: 'run-e', max: 2, pollMs: 20, check: () => { if (stop) throw Object.assign(new Error('stopped'), { name: 'AbortError' }); } });
   await new Promise((r) => setTimeout(r, 60));
@@ -91,6 +85,24 @@ test('run slots: at most max runs hold one, the next waits until a release, a de
   assert.equal(existsSync(join(worcaHome(), 'run-slots', 'run-e.json')), false, 'a run that never got a slot leaves no file');
   got.release(); d.release();
   assert.deepEqual(readdirSync(join(worcaHome(), 'run-slots')), []);
+});
+
+test('run slots: when two processes take the last free slot at the same moment, only the older claim gets it', async (t) => {
+  const file = (id) => join(worcaHome(), 'run-slots', `${id}.json`);
+  const claim = (id, at) => writeFileSync(file(id), JSON.stringify({ id, pid: process.pid, at }));
+  let other = null; let waited = 0;
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => { if (other) { claim('other', now + other); other = null; } return now; });
+  const take = (offset) => {
+    other = offset;
+    return acquireRunSlot({ id: 'mine', max: 1, pollMs: 1, onWait: () => { waited += 1; rmSync(file('other')); } });
+  };
+  const younger = await take(-1);
+  assert.deepEqual([younger.waited, waited], [true, 1], 'the older claim of the other process holds the slot until it is released');
+  younger.release();
+  const older = await take(1);
+  assert.deepEqual([older.waited, waited], [false, 1], 'its own claim is the older one');
+  older.release(); rmSync(file('other'));
 });
 
 test('dep seed: refuses without node_modules, with one already there, without a lockfile or with a different one; clones when they match and the checkout ignores node_modules', POSIX, async () => {
@@ -109,12 +121,22 @@ test('dep seed: refuses without node_modules, with one already there, without a 
   assert.equal(seedRefusal(project, wt), 'yarn.lock differs from the project\'s', 'a lockfile only one side has differs');
   rmSync(join(project, 'yarn.lock'));
   assert.equal(seedRefusal(project, wt), null);
+  const bin = mk('worca-seed-bin-');
+  writeFileSync(join(bin, 'cp'), '#!/bin/sh\necho "cp: no space left on device" >&2\nexit 1\n', { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  try { assert.deepEqual(await seedNodeModules({ projectDir: project, worktreeDir: wt }), { seeded: false, reason: 'cp failed: cp: no space left on device' }); }
+  finally { process.env.PATH = path; }
+  writeFileSync(join(bin, 'cp'), '#!/bin/sh\nfor to; do :; done\nmkdir "$to" && exit 1\n');
+  process.env.PATH = `${bin}:${path}`;
+  try { assert.equal((await seedNodeModules({ projectDir: project, worktreeDir: wt })).seeded, false); }
+  finally { process.env.PATH = path; }
+  assert.equal(existsSync(join(wt, 'node_modules')), false, 'a copy that failed half way leaves no node_modules behind');
   const r = await seedNodeModules({ projectDir: project, worktreeDir: wt });
   assert.equal(r.seeded, true, JSON.stringify(r));
   assert.equal(readFileSync(join(wt, 'node_modules', 'left-pad', 'index.js'), 'utf8'), 'module.exports = 1;\n');
   assert.equal(spawnSync('git', ['status', '--porcelain'], { cwd: wt, encoding: 'utf8' }).stdout, '', 'the clone never shows in git');
   assert.equal(seedRefusal(project, wt), 'the checkout already has node_modules');
-  // A checkout that does not ignore node_modules never gets it: it would reach the commit.
   const open = templateRepo('seed-open', { branch: 'main', user: true, files: { 'package.json': '{}', 'package-lock.json': '{"v":1}' } });
   tmp.push(open);
   const r2 = await seedNodeModules({ projectDir: project, worktreeDir: open });
@@ -126,7 +148,7 @@ test('retention guard: a branch whose tip is on no other ref would lose commits;
   const repo = templateRepo('ret', { branch: 'main', user: true, files: { 'a.txt': 'a\n' } });
   tmp.push(repo);
   const git = (...a) => { const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
-  git('branch', 'merged');                               // same tip as main
+  git('branch', 'merged');
   git('checkout', '-q', '-b', 'lonely');
   writeFileSync(join(repo, 'b.txt'), 'b\n');
   git('add', 'b.txt'); git('commit', '-q', '-m', 'only here');
@@ -134,7 +156,7 @@ test('retention guard: a branch whose tip is on no other ref would lose commits;
   assert.equal(await onlyOnThisBranch(repo, 'merged'), false);
   assert.equal(await onlyOnThisBranch(repo, 'lonely'), true);
   assert.equal(await onlyOnThisBranch(repo, 'no-such-branch'), false);
-  git('update-ref', 'refs/remotes/origin/lonely', 'lonely');   // pushed
+  git('update-ref', 'refs/remotes/origin/lonely', 'lonely');
   assert.equal(await onlyOnThisBranch(repo, 'lonely'), false);
   assert.deepEqual(keptBranches({ projectDir: '/p', branch: { feature: 'f' } }), [['/p', 'f']]);
   assert.deepEqual(keptBranches({ target: 'workspace', projects: [{ projectKey: 'a', projectDir: '/a' }, { projectKey: 'b', projectDir: '/b' }],
@@ -151,9 +173,9 @@ test('mount rescue copies only the changed files: never node_modules or .git, ne
     mkdirSync(join(root, 'node_modules', 'dep'), { recursive: true });
     writeFileSync(join(root, 'SKILL.md'), 'same\n');
     writeFileSync(join(root, 'node_modules', 'dep', 'index.js'), 'dep\n');
-    if (process.platform !== 'win32') symlinkSync('node_modules', join(root, 'deps'));   // a link to a dir: same target, no change
+    if (process.platform !== 'win32') symlinkSync('node_modules', join(root, 'deps'));
   }
-  writeFileSync(join(skill, 'node_modules', 'dep', 'index.js'), 'changed dep\n');   // never compared
+  writeFileSync(join(skill, 'node_modules', 'dep', 'index.js'), 'changed dep\n');
   writeFileSync(join(skill, 'notes.md'), 'the agent wrote this\n');
   writeFileSync(join(skill, 'blob.bin'), Buffer.alloc(6 * 1024 * 1024));
   const warnings = await rescueModifiedMounts({ baseDir: base, entries: [{ path: '.claude/skills/big', source, kind: 'skill' }], pipelineDir, scope: 'p' });
@@ -162,7 +184,6 @@ test('mount rescue copies only the changed files: never node_modules or .git, ne
   assert.match(warnings[0], /not copied: over 5 MB or unreadable: `blob\.bin`/);
   const dest = join(pipelineDir, 'stray', 'p', '.claude', 'skills', 'big');
   assert.deepEqual(readdirSync(dest), ['notes.md']);
-  // An untouched mount (node_modules aside) is no change at all.
   rmSync(join(skill, 'notes.md')); rmSync(join(skill, 'blob.bin'));
   assert.deepEqual(await rescueModifiedMounts({ baseDir: base, entries: [{ path: '.claude/skills/big', source, kind: 'skill' }], pipelineDir, scope: 'q' }), []);
 });

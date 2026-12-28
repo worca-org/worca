@@ -1,14 +1,8 @@
-// ui/routes/settings/security.mjs — feature "settings": GET /api/security/posture, the instance's security posture as
-// this server process sees it (src/core/security-posture.mjs). Read-only; it never calls docker. Settings › General ›
-// Security and the setup assistant's "Where agents run" read it.
 import { securityPosture } from '../../../src/core/security-posture.mjs';
 import { describeExecEnvs } from '../../../src/core/exec-env/index.mjs';
 import { currentSpecHash } from '../../../src/core/exec-env/box-image.mjs';
 import { execEnvSetting } from '../../../src/core/settings.mjs';
-import { REMOTE_MODE, proxyHost } from '../../server.mjs';
 
-/** The secret vault's facts for the "Secrets at rest" row: `{ vaultOn, container, settingsKeys? }`. Config files only (summary.mjs):
- *  never the OS key store, so the posture never prompts for the Keychain. */
 export async function secretVaultFacts() {
   const { vaultInUse } = await import('../../../src/core/secrets/flag.mjs');
   const { vaultUnavailableHere } = await import('../../../src/core/secrets/place.mjs');
@@ -26,8 +20,7 @@ export async function secretVaultFacts() {
   return { vaultOn, container, ...(settingsKeys === false ? { settingsKeys } : {}) };
 }
 
-/** The posture payload; `proxyStatus` and `vaultFacts` are injectable for tests. */
-export async function postureNow({ env = process.env, remoteMode = REMOTE_MODE, proxyStatus = () => proxyHost.status(), vaultFacts = secretVaultFacts } = {}) {
+export async function postureNow(ctx, { env = process.env, remoteMode = ctx.REMOTE_MODE, proxyStatus = () => ctx.proxyHost.status(), vaultFacts = secretVaultFacts } = {}) {
   let proxy = null;
   try { proxy = await proxyStatus(); } catch { proxy = null; }
   let secretVault = null;
@@ -37,9 +30,8 @@ export async function postureNow({ env = process.env, remoteMode = REMOTE_MODE, 
   return securityPosture({ env, remoteMode, execEnvDefault: name, execEnvLabel: label, proxy, specHashOf: currentSpecHash, secretVault });
 }
 
-export function register(app) {
+export function register(app, ctx) {
 app.get('/api/security/posture', async (_req, res) => {
-  try { res.set('Cache-Control', 'no-store').json(await postureNow()); }
-  catch (err) { res.status(500).json({ error: err && err.message ? err.message : String(err) }); }
+  res.set('Cache-Control', 'no-store').json(await postureNow(ctx));
 });
 }

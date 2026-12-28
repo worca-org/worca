@@ -1,6 +1,3 @@
-// test/orchestrator-resume-rerun.test.mjs
-// Rerun (docs/runs.md): a rerun's live state carries `rerunOf` from its start, and a resumed rerun carries it again, so
-// the live run page links back without reading the saved run.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execSync } from 'node:child_process';
@@ -8,6 +5,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { ENGINES } from './helpers/engines.mjs';
 import { createPipeline, findPipelineRowById, readPipelineForResume } from '../src/core/artifacts.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { pausingOnce } from './helpers/orchestrator-runners.mjs';
 
 useTempHome(after);
 
@@ -22,20 +20,10 @@ const engine = ENGINES[0];
 test('a resumed rerun keeps rerunOf on its live state', async () => {
   const dir = gitDir();
   const src = await createPipeline(dir, { prompt: 'p', title: 'Fix login' });
-  let hangOnce = true;
+  const seen = {};
   let orchRef = null;
   const mkRunners = () => ({
-    producer: async (ctx) => {
-      if (hangOnce) {
-        hangOnce = false;
-        queueMicrotask(() => orchRef.pause());
-        return new Promise((_r, rej) => {
-          const onAbort = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
-          if (ctx.signal.aborted) onAbort(); else ctx.signal.addEventListener('abort', onAbort, { once: true });
-        });
-      }
-      return { status: 'ok', summary: 'ok' };
-    },
+    producer: pausingOnce(() => orchRef, seen, { session: false }),
     verifier: async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' }),
   });
 

@@ -1,5 +1,3 @@
-// test/workflow-live-version-auto.test.mjs — I2: Auto and Ask match a saved twin against what that workflow RUNS
-// (readRunnableWorkflow, the version in use), and an Auto run records the version it used (D8).
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -12,7 +10,7 @@ useTempHome(after);
 const { createOrchestrator } = await import('../src/core/orchestrator.mjs');
 const { normalizeShape, assembleShape } = await import('../src/shared/graph/assemble.mjs');
 const { writeGraphWorkflow } = await import('../src/core/workflows.mjs');
-const { createVersion } = await import('../src/core/workflow-versions.mjs');
+const { createVersion, useVersion } = await import('../src/core/workflow-versions.mjs');
 const { autoCandidates, findEquivalentWorkflow } = await import('../src/core/auto/match.mjs');
 const { loadAgentRegistry } = await import('../src/core/agent-registry.mjs');
 
@@ -33,7 +31,6 @@ const S = (agent, extra = {}) => ({ agent, ...extra });
 const TWIN = { name: 'Versioned twin', taskKind: 'prompt', stages: [S('planner'), S('reviewer')] };
 const REG = () => loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
 
-/** wf_twin: v1 (in use) has TWIN's topology; the draft has grown a step, so only v1 is a twin of TWIN. */
 async function versionedTwin() {
   const built = assembleShape(normalizeShape(TWIN), { registry: REG(), humanInLoop: false });
   await writeGraphWorkflow({ ...built.template, id: 'wf_twin', name: 'Twin', domain: 'coding' });
@@ -63,4 +60,19 @@ test('an Auto run reuses the twin the version in use is, runs that version and r
   assert.deepEqual(st.stepper.workflowVersion, { no: 1 });
   assert.equal(st.stepper.template.name, 'Twin');
   assert.equal(st.stepper.graph.nodes.some((n) => n.id === 'n_extra'), false, 'the draft-only step does not run');
+});
+
+test('a version put in use while the proposal is open does not change what the person accepted', { timeout: 120000 }, async () => {
+  const classify = async () => ({ shape: normalizeShape(TWIN), warnings: [], costUsd: 0.01, usage: { input_tokens: 1, output_tokens: 1 }, attempts: 1, model: null });
+  const orch = createOrchestrator({ projectDir: gitDir('wfv-auto-late'), workflowId: 'wf_auto', prompt: 'Build the thing, carefully.', claude: { mock: true }, humanInLoop: true, classify });
+  orch.on('question', async (q) => {
+    if (q.kind !== 'workflow') return setImmediate(() => orch.answer(q.id, { answers: [] }));
+    useVersion('wf_twin', (await createVersion('wf_twin')).versionNo);
+    orch.answer(q.id, { decision: 'accept', name: q.workflow.name, nodes: {} });
+  });
+  const res = await orch.run();
+  assert.equal(res.status, 'done', res.error);
+  const { stepper } = orch.getState();
+  assert.deepEqual([stepper.auto.workflowId, stepper.workflowVersion], ['wf_twin', { no: 1 }]);
+  assert.equal(stepper.graph.nodes.some((n) => n.id === 'n_extra'), false);
 });

@@ -1,6 +1,3 @@
-// "How it works" copy for the manage areas: Projects, Team policy and Settings. Static data only:
-// no imports, no state, no DOM. area-guides.mjs freezes and serves it.
-
 export const MANAGE_GUIDES = {
   projects: {
     title: 'How Projects work',

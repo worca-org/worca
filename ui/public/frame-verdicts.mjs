@@ -1,6 +1,3 @@
-// ui/public/frame-verdicts.mjs — the Browser tab's memory of sites that refuse frames (issue 1064 §3): the server's
-// check (POST /api/tools/frame-check) once per origin, and the refused origins in sessionStorage, so a later chat link to
-// one opens in a browser tab of its own inside the click (chat-link-route.mjs `refused`).
 const KEY = 'worca-cc.frameRefused';
 const MAX = 200;
 
@@ -15,7 +12,7 @@ export function createFrameVerdicts({ fetch, storage = null }) {
     refused.delete(origin);
     refused.add(origin);
     while (refused.size > MAX) refused.delete(refused.values().next().value);
-    try { storage?.setItem(KEY, JSON.stringify([...refused])); } catch { /* private mode */ }
+    try { storage?.setItem(KEY, JSON.stringify([...refused])); } catch {}
   }
   return {
     refused: (origin) => refused.has(origin),

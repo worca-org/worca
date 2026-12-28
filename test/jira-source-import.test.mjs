@@ -1,6 +1,3 @@
-// test/jira-source-import.test.mjs — jira-source's import ops against a fake Jira over real HTTP (plans/requirements-a61-design.md §5, D4,
-// D7, D8, D15, D16): Cloud and Data Center, the project list, search by words and by a pasted key or link, 20 a page, the ticket with
-// its description as Markdown, the criteria field, comments past the embedded page, restricted and app comments, names only.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import createTaskSource, { fingerprintOf } from '../plugins/jira-source/connector/index.mjs';
@@ -178,12 +175,9 @@ test('htmlToMarkdown (§5): a picture by its alt text, table rows as "| a | b |"
   assert.equal(htmlToMarkdown('<p>Ask <a href="https://acme.test/secure/ViewProfile.jspa?accountId=5b10" class="user-hover">Ann Example</a>, '
     + '<a href="/jira/people/5b11">Bo Example</a> or <a href="https://acme.test/people/5b12">Cy Example</a>.</p>'), 'Ask Ann Example, Bo Example or Cy Example.');
   assert.equal(htmlToMarkdown('<p>See <a href="https://docs.acme.test/refunds">refunds</a>.</p>'), 'See [refunds](https://docs.acme.test/refunds).');
-  // a nested list keeps each item apart (review fix 3)
   assert.equal(htmlToMarkdown('<ul><li>A<ul><li>B</li><li>C</li></ul></li><li>D</li></ul>'), '- A\n  - B\n  - C\n- D');
   assert.equal(htmlToMarkdown('<p>Steps</p><ol><li>One</li><li>Two</li></ol><p>After</p>'), 'Steps\n\n- One\n- Two\n\nAfter');
 });
-
-// ---- Fix round 1 (Task 4 review) ----
 
 test('importTicket: a criteria field Jira did not render is read through plainWiki: mentions are "someone", never an account id or username', async () => {
   for (const deployment of BOTH) {
@@ -209,7 +203,6 @@ test('searchTickets: all projects with no words lists the recently updated ticke
     const jql = jira.requests.filter((r) => /\/search/.test(r.path)).at(-1).query.jql;
     if (deployment === 'cloud') assert.equal(jql, '(updated >= -365d) ORDER BY updated DESC');
     else assert.equal(jql, 'ORDER BY updated DESC');
-    // a project or words bound it already: no extra clause
     await src.searchTickets({ project: 'SHOP' });
     assert.equal(jira.requests.filter((r) => /\/search/.test(r.path)).at(-1).query.jql, 'project = "SHOP" ORDER BY updated DESC', deployment);
   }

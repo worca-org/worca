@@ -1,12 +1,6 @@
-// test/bridge-effort-drop.test.mjs
-// A model served on the Anthropic passthrough may take no reasoning effort (Copilot's
-// claude-haiku-4.5: `output_config.effort "medium" was provided, but model claude-haiku-4.5
-// does not support reasoning effort`). The bridge leaves the effort out, retries once, keeps
-// leaving it out for that model, and lists the model so the Ask picker can grey effort out.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
 import { handleMessages, _resetBridgeWarnings, _resetEffortDrops, effortlessModels } from '../src/core/bridge/upstream.mjs';
 import { _resetBridgeTelemetry } from '../src/core/bridge/telemetry.mjs';
 import { createAskModels } from '../src/core/ask/models.mjs';
@@ -52,8 +46,6 @@ test('an effort refusal is learned: effort left out, retried once, and left out 
   assert.deepEqual(seen[1].output_config, { format: { type: 'text' } }, 'only the effort goes; the rest of output_config stays');
   assert.ok(logs.some((l) => /takes no reasoning effort/.test(l)), logs.join('\n'));
   assert.ok(effortlessModels().has(entry.id));
-  // The next request goes out without it: no refusal round trip. An output_config holding
-  // only the effort disappears entirely.
   await handleMessages({ entry, body: body({ effort: 'high' }), tag: 't2', fetch, log: () => {} }, fakeReply());
   assert.equal(seen.length, 3);
   assert.equal('output_config' in seen[2], false);
@@ -72,7 +64,6 @@ test('a refusal that repeats without the effort is answered, not looped; other 4
   await handleMessages({ entry, body: body({ effort: 'medium' }), tag: 't4', fetch: async () => { calls += 1; return other(); }, log: () => {} }, fakeReply());
   assert.equal(calls, 1);
   assert.equal(effortlessModels().size, 0);
-  // No effort in the request: nothing to leave out, no retry.
   calls = 0;
   await handleMessages({ entry, body: body(null), tag: 't5', fetch: async () => { calls += 1; return refuse(); }, log: () => {} }, fakeReply());
   assert.equal(calls, 1);

@@ -1,27 +1,17 @@
-// ui/public/marketplace/install-view.mjs — P4: the install sheet's pure renderers (boards 1.2–1.4): the step indicator,
-// the sheet head, Review facts from the snapshot inventory, the Set up step and the Done step. Pure: every function
-// takes `doc` and returns detached DOM; no fetch, no state, no listeners.
 import { KIND_ORDER, KINDS, kindTile, chip, landing } from './kinds.mjs';
 import { icon } from '../icons.mjs';
 import { renderNeedsGit, channelBadge } from '../plugins-view.mjs';
 import { engineLabel } from '../../../src/shared/engine-switch.mjs';
 import { githubWebUrl } from '../../../src/shared/plugin-access.mjs';
 import { renderSetupFields } from './setup-fields.mjs';
+import { h as make } from '../dom.mjs';
+import { plural } from '../../../src/shared/text.mjs';
 
 export const INSTALL_STEPS = ['Review', 'Install', 'Set up', 'Done'];
 
 const list = (v) => (Array.isArray(v) ? v : []);
 const sha7 = (sha) => (typeof sha === 'string' && sha ? sha.slice(0, 7) : '');
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-
-/** The meta line of one Adds row, per kind; it keeps today's consent facts (renderInstallConsent, LC-P4-4). */
 const ROW = {
   taskSources: (s) => ({ title: s.displayName || s.id, mono: false, meta: `Task source · ${s.id}` }),
   chatChannels: (c) => {
@@ -47,7 +37,6 @@ const ROW = {
   workflows: (w) => ({ title: String(w), mono: true, meta: 'Workflow' }),
 };
 
-/** One row per contribution, in KIND_ORDER: { kind, title, mono, meta, worker }. A non-array kind adds nothing. */
 export function addsRows(inventory) {
   const inv = inventory ?? {};
   return KIND_ORDER.flatMap((kind) => list(inv[kind]).map((x) => {
@@ -56,7 +45,6 @@ export function addsRows(inventory) {
   }));
 }
 
-/** The secret keys the plugin asks for: task sources, chat channels, then model secrets; deduped, first-seen order. */
 export function asksFor(inventory) {
   const inv = inventory ?? {};
   const keys = [...list(inv.taskSources).flatMap((s) => list(s?.secrets)), ...list(inv.chatChannels).flatMap((c) => list(c?.secrets)),
@@ -64,7 +52,6 @@ export function asksFor(inventory) {
   return [...new Set(keys)];
 }
 
-/** The Setup lines: the npm dependency count, each setup command verbatim (mono), else "No dependencies". */
 export function setupLines(inventory) {
   const inv = inventory ?? {};
   const out = [];
@@ -73,7 +60,6 @@ export function setupLines(inventory) {
   return out.length ? out : [{ text: 'No dependencies', mono: false }];
 }
 
-/** ol.mk-steps: Review · Install · Set up · Done; earlier steps done with a check, Done checked once current. */
 export function renderSteps(doc, current) {
   const ol = make(doc, 'ol', 'mk-steps');
   ol.setAttribute('aria-label', 'Install steps');
@@ -94,10 +80,8 @@ export function renderSteps(doc, current) {
   return ol;
 }
 
-/** The version the sheet shows: the item's version, else the sha's first 7 characters, else ''. */
 const versionOf = (item) => item?.version || sha7(item?.source?.sha);
 
-/** P3's head slot: the plugin icon, the name as the sheet title, version · marketplace, then the steps. */
 export function renderSheetHead(doc, item, { step = 0 } = {}) {
   const frag = doc.createDocumentFragment();
   const id = make(doc, 'div', 'mk-sheet-id');
@@ -109,7 +93,7 @@ export function renderSheetHead(doc, item, { step = 0 } = {}) {
   if (ver) {
     const dot = make(doc, 'span', null, ' · ');
     dot.setAttribute('aria-hidden', 'true');
-    meta.append(make(doc, 'span', ver === sha7(item.source?.sha) ? 'mk-ver mk-mono' : 'mk-ver', ver), dot);   // a sha standing in is code (L23)
+    meta.append(make(doc, 'span', ver === sha7(item.source?.sha) ? 'mk-ver mk-mono' : 'mk-ver', ver), dot);
   }
   meta.append(make(doc, 'span', null, item.marketplace?.name ?? ''));
   main.append(title, meta);
@@ -118,7 +102,6 @@ export function renderSheetHead(doc, item, { step = 0 } = {}) {
   return frag;
 }
 
-/** div.mk-wash.mk-wash-bad[role]: the alert glyph, an optional bold title, then the text. */
 export function errorWash(doc, text, { title = null, role = 'alert' } = {}) {
   const w = make(doc, 'div', 'mk-wash mk-wash-bad');
   w.setAttribute('role', role);
@@ -139,7 +122,6 @@ function section(doc, id, label) {
 
 const INBOUND_WARNING = 'Anyone holding the bot token or in an allowed channel can pause, stop and approve runs.';
 
-/** The Review step body (board 1.2): what the plugin adds, the secrets it asks for, setup and source. */
 export function renderReview(doc, item, { needsGit = false, error = null } = {}) {
   const inv = item.entry?.inventory ?? {};
   const body = make(doc, 'div', 'mk-stack');
@@ -209,13 +191,12 @@ export function renderReview(doc, item, { needsGit = false, error = null } = {})
   return body;
 }
 
-/** The Set up step body (board 1.3): the installed wash, an error when set, then one Set up section per entry. */
 export function renderSetupStep(doc, item, sections, { error = null } = {}) {
   const body = make(doc, 'div', 'mk-stack');
   const ok = make(doc, 'div', 'mk-wash mk-wash-ok');
   ok.setAttribute('role', 'status');
   const sha = sha7(item.source?.sha);
-  const ver = versionOf(item) === sha ? '' : versionOf(item);   // a version that is only the sha shows it once, as code
+  const ver = versionOf(item) === sha ? '' : versionOf(item);
   ok.append(icon(doc, 'check', 16), make(doc, 'span', 'mk-wash-text', `Installed ${item.name}${ver ? ` ${ver}` : ''}`));
   if (sha) ok.append(make(doc, 'span', 'mk-wash-end mk-mono', sha));
   body.append(ok);
@@ -224,13 +205,10 @@ export function renderSetupStep(doc, item, sections, { error = null } = {}) {
   return body;
 }
 
-/** 'Chat channel' -> 'chat channel'; 'MCP server' keeps its case (the second letter is upper case). */
 const lowerKind = (s) => (/^.[a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
 
-/** Today's parseIdList rule (src/core/chat/allowlist.mjs): split on ',', trim, drop blanks, joined ', '. */
 const ids = (v) => String(v ?? '').split(',').map((x) => x.trim()).filter(Boolean).join(', ');
 
-/** One row per kind the plugin adds: { kind, title, meta: [{ text, mono? }], link: landing(kind) }. */
 export function nowRows(inventory, { values = {} } = {}) {
   const inv = inventory ?? {};
   return KIND_ORDER.flatMap((kind) => {
@@ -260,7 +238,6 @@ function linkRow(doc, href, link, text) {
   return a;
 }
 
-/** The Done step body (board 1.4): the ready hero with live channel chips, Now in worca, Next. */
 export function renderDone(doc, item, { channels = [], values = {} } = {}) {
   const inv = item.entry?.inventory ?? {};
   const body = make(doc, 'div', 'mk-stack');

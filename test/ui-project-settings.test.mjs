@@ -1,6 +1,3 @@
-// test/ui-project-settings.test.mjs — the project Settings tab cards (plans/cascading-settings-design.md D4, §6, §8 test 11):
-// each field shows what it inherits and from where; an override shows "Project"; Save PATCHes only what changed; a 400
-// is shown on its card.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -61,6 +58,21 @@ test('every field says what it inherits and from where; an override shows Projec
   assert.equal(field(host, 'models.codex.workspaceScan'), null, 'workspace scans are set per user');
 });
 
+test('a save whose answer cannot be read says so on its card and keeps every card', async () => {
+  for (const body of [{}, { own: {} }]) {
+    const { window, host } = harness({ patch: () => ({ status: 200, body }) });
+    for (let i = 0; i < 4; i++) await tick();
+    field(host, 'askMaxTurns').querySelector('.inherit-clear').click();
+    host.querySelector('.pd-settings-card[data-card="ask"] .pd-settings-save').click();
+    for (let i = 0; i < 4; i++) await tick();
+    assert.equal(host.querySelectorAll('.pd-settings-card').length, 7);
+    const said = host.querySelector('.pd-settings-card[data-card="ask"] .card-alert').textContent;
+    assert.match(said, /It may not have been saved/);
+    assert.match(said, /cannot be read/);
+    assert.equal(window.document.querySelector('.toast'), null);
+  }
+});
+
 test('Save sends only what changed; a cleared field is null; a 400 shows on its card', async () => {
   let reply = { status: 200, body: { ...VIEW, own: { 'run.engine': 'codex' } } };
   const { window, host, calls } = harness({ patch: () => reply });
@@ -92,6 +104,22 @@ test('a failed read says so instead of painting guesses', async () => {
   for (let i = 0; i < 4; i++) await tick();
   assert.equal(host.querySelector('.pd-settings-error .ca-detail').textContent, 'boom');
   assert.equal(host.querySelector('.pd-settings-card'), null);
+  const { host: offline } = harness({ settings: () => { throw new TypeError('Failed to fetch'); } });
+  for (let i = 0; i < 4; i++) await tick();
+  assert.equal(offline.querySelector('.pd-settings-error .ca-detail').textContent, "Worca's server could not be reached. Try again once the connection is back.");
+});
+
+test('a save that never reached Worca says so in the app\'s words', async () => {
+  const { window, host } = harness({ patch: () => { throw new TypeError('Failed to fetch'); } });
+  for (let i = 0; i < 4; i++) await tick();
+  const input = field(host, 'askMaxTurns').querySelector('.inherit-input');
+  input.value = '12';
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  host.querySelector('.pd-settings-card[data-card="ask"] .pd-settings-save').click();
+  for (let i = 0; i < 4; i++) await tick();
+  const alert = host.querySelector('.pd-settings-card[data-card="ask"] .card-alert.err');
+  assert.equal(alert.querySelector('.ca-title').textContent, 'It may not have been saved');
+  assert.match(alert.querySelector('.ca-detail').textContent, /^Worca's server could not be reached\. .*check what was changed/);
 });
 
 test('the Claude card says its step models apply to the Default workflow only (review I6)', async () => {
@@ -118,7 +146,7 @@ test('Smart run naming: pattern and types show what they inherit; Save sends one
   await tick(); await tick();
   const sent = calls.filter((c) => c.method === 'PATCH').pop();
   assert.deepEqual(sent.body, { smartNaming: { types: ['docs', 'fix'], pattern: '{type}/x-{slug}' } });
-  const again = field(host, 'smartNaming.types');   // the card repainted from the PATCH answer
+  const again = field(host, 'smartNaming.types');
   again.querySelector('.inherit-clear').click();
   host.querySelector('[data-card="smartNaming"] .pd-settings-save').click();
   await tick(); await tick();
@@ -177,7 +205,6 @@ test('Team memory (memory.team): Local by default; Both saves true, Team "only";
   assert.equal(field(host, 'memory.team').querySelector('.inherit-input').value, 'team');
 });
 
-// 08-7b: the Shaper's pr.slices row left with the old Shaper; a stored value is not shown (the server drops it in 08-8b).
 test('Pull requests card: pr.open with Team default / Worca default, next to watchNewPrs; no pr.slices row', async () => {
   const view = { ...VIEW, own: { 'pr.slices': 'one' }, layers: { ...VIEW.layers, 'pr.open': { team: 'draft', default: 'none' }, 'pr.slices': { project: 'one', default: 'each' }, watchNewPrs: { default: false } } };
   const saved = { ...view, own: { 'pr.slices': 'one', 'pr.open': 'ready' }, layers: { ...view.layers, 'pr.open': { project: 'ready', team: 'draft', default: 'none' } } };
@@ -225,7 +252,6 @@ test('Pull requests card: with no team value pr.open inherits "Worca default"', 
 test('Chat › Chat runs: source branch: the row shows the value in effect; a pick PATCHes it, Clear PATCHes null', async () => {
   const { CHAT_SOURCE_BRANCH_LABELS, CHAT_SOURCE_BRANCH_INFO } = await import('../src/shared/chat-source-branch.mjs');
   const id = 'chat.sourceBranch';
-  // What GET answers for this setting: no user layer, so with no own value only the default is left.
   const view = { ...VIEW, own: {}, layers: { ...VIEW.layers, [id]: { default: 'current' } } };
   const saved = { ...view, own: { [id]: 'require' }, layers: { ...view.layers, [id]: { project: 'require', default: 'current' } } };
   const { window, host, calls } = harness({ settings: () => ({ status: 200, body: view }), patch: (body) => ({ status: 200, body: body[id] === 'require' ? saved : view }) });
@@ -267,7 +293,6 @@ test('Simple level: only the Chat card and its source-branch row show; everythin
   for (const f of ask.querySelectorAll('.inherit-field')) {
     if (f.dataset.setting !== 'chat.sourceBranch') assert.equal(f.dataset.minLevel, 'advanced', f.dataset.setting);
   }
-  // Every other card, the ones built outside PROJECT_CARDS included: a card added later fails until it decides.
   const others = [...host.querySelectorAll('.pd-settings-card')].filter((c) => c !== ask);
   assert.deepEqual(others.map((c) => c.dataset.card), ['models', 'cost', 'context', 'exec', 'pr', 'smartNaming']);
   for (const c of others) assert.equal(c.dataset.minLevel, 'advanced', c.dataset.card);

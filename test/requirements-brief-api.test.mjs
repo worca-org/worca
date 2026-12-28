@@ -1,19 +1,14 @@
-// test/requirements-brief-api.test.mjs — the product brief's HTTP API in mock mode, behind the flag (A7 design §5,
-// D6, D9, D11, D14, D17): the brief page's body, create / refresh, the owner's edits, export, delete, Add this to
-// the brief, the look refused with the switch off, the list and feature views, and the brief frames.
-// The server is the real one (ui/server.mjs) on a repository with one commit on `main`; a bare app with an
-// injected budget covers the budget refusal. Never a model call: WORCA_MOCK=1 throughout.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { WebSocket } from 'ws';
 import express from 'express';
-import { tmpDir } from './helpers/tmp.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 
-let home; let srv; let base; let prev; let shop; let cart; let bare; let mall; let hold;
+let srv; let base; let prev; let shop; let cart; let bare; let mall; let hold;
 let briefJob; let store;
 
 const git = (dir, ...a) => {
@@ -21,7 +16,6 @@ const git = (dir, ...a) => {
   if (r.status !== 0) throw new Error(`git ${a.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 };
-/** A repository on `main` with one commit (README.md). */
 async function repo(name) {
   const dir = realpathSync(await mkdtemp(join(home, `${name}-`)));
   git(dir, 'init', '-q', '-b', 'main'); git(dir, 'config', 'user.email', 't@t'); git(dir, 'config', 'user.name', 't');
@@ -31,22 +25,25 @@ async function repo(name) {
   return dir;
 }
 
+after(async () => {
+  srv?.closeAllConnections?.();
+  if (srv) await Promise.race([new Promise((r) => srv.close(r)), new Promise((r) => setTimeout(r, 500))]);
+  for (const k of Object.keys(prev)) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
+});
+const home = realpathSync(useTempHome(after, 'worca-req-brief-api-'));
 before(async () => {
-  home = realpathSync(tmpDir('worca-req-brief-api-'));
   prev = {};
-  for (const k of ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_FLAGS', 'WORCA_MOCK', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prev[k] = process.env[k];
-  process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_HOME = join(home, 'worca-home');
+  for (const k of ['WORCA_FLAGS', 'WORCA_MOCK', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prev[k] = process.env[k];
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_MOCK = '1';
   process.env.WORCA_FLAGS = 'requirements';
-  (await import('../src/core/db.mjs'))._resetForTests();
   const { addProject } = await import('../src/core/projects.mjs');
   const add = async (name, path) => ({ key: (await addProject({ name, path })).find((p) => p.name === name).key, dir: path });
   shop = await add('shop', await repo('shop'));
   cart = await add('cart', await repo('cart'));
   const plain = realpathSync(await mkdtemp(join(home, 'plain-')));
   mkdirSync(join(plain, 'src'), { recursive: true });
-  bare = await add('plain', plain);   // a folder that is no repository
+  bare = await add('plain', plain);
   mall = await add('mall', await repo('mall'));
   hold = await add('hold', await repo('hold'));
   briefJob = await import('../src/core/requirements/brief-job.mjs');
@@ -55,18 +52,11 @@ before(async () => {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
 });
-after(async () => {
-  srv?.closeAllConnections?.();
-  if (srv) await Promise.race([new Promise((r) => srv.close(r)), new Promise((r) => setTimeout(r, 500))]);
-  for (const k of Object.keys(prev)) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
-  (await import('../src/core/db.mjs'))._resetForTests();   // release the sqlite handle (Windows cannot unlink an open file)
-  await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-});
 
 const request = (at) => async (method, path, body) => {
   const r = await fetch(`${at()}${path}`, { method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const text = await r.text();
-  let json = null; try { json = JSON.parse(text); } catch { /* markdown */ }
+  let json = null; try { json = JSON.parse(text); } catch {}
   return { status: r.status, json, text, headers: r.headers };
 };
 const call = request(() => base);
@@ -76,7 +66,7 @@ const B = (p, rest = '') => `/api/requirements/brief/project/${p.key}${rest}`;
 async function frames() {
   const ws = new WebSocket(`${base.replace('http', 'ws')}/ws`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const seen = [];
-  ws.on('message', (d) => { try { const m = JSON.parse(String(d)); if (m.type === 'requirements-changed') seen.push(m); } catch { /* not ours */ } });
+  ws.on('message', (d) => { try { const m = JSON.parse(String(d)); if (m.type === 'requirements-changed') seen.push(m); } catch {} });
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   return { seen, close: () => ws.close() };
 }
@@ -85,7 +75,6 @@ async function makeReady(p) {
   const r = await call('POST', B(p));
   assert.equal(r.status, 202, JSON.stringify(r.json));
   await briefJob.briefSettled('project', p.key);
-  // Not through GET: the page memoises staleness for 30 s per brief, and the staleness test commits after this.
   const b = store.getBrief('project', p.key);
   assert.equal(b.status, 'ready', JSON.stringify(b));
   return b;
@@ -187,7 +176,6 @@ test('refusals write nothing: the switch off, no repository, already being made'
   assert.equal(none.json.error, 'There is no repository to look at.');
   assert.equal(store.getBrief('project', bare.key), null);
 
-  // A brief already being made (the row says so): the second create is refused.
   const row = store.beginBrief('project', shop.key);
   try {
     const busy = await call('POST', B(shop));
@@ -332,8 +320,6 @@ test('flag off: the brief routes answer the gate\'s 404 and a refused create sen
   } finally { process.env.WORCA_FLAGS = 'requirements'; ws.close(); }
 });
 
-// ---------------------------------------------------------------- Task 6 review fixes
-
 test('staleness follows the owner: editing What exists today stops the check at once; releasing it brings it back', async () => {
   await makeReady(mall);
   writeFileSync(join(mall.dir, 'README.md'), '# mall\n\nOrders.\n');
@@ -374,12 +360,10 @@ test('saving the notes sends the brief frame (the switch shows on the brief page
   } finally { ws.close(); }
 });
 
-/** A bare app with the requirements routes and `deps`, for one test. */
 async function bareApp(deps, fn) {
   const { registerRequirementsRoutes } = await import('../src/core/requirements/routes.mjs');
   const app = express();
   app.use(express.json());
-  // A test may switch mock mode off for its brief jobs (deps.mockEnabled): a model call then fails loudly, it never spawns.
   registerRequirementsRoutes(app, { broadcast: () => {}, deps: { runClaudeImpl: () => { throw new Error('no model call in tests'); }, ...deps } });
   const s = app.listen(0, '127.0.0.1');
   await new Promise((r) => s.once('listening', r));
@@ -403,8 +387,6 @@ test('while a brief is being made (a job held open, no model): create and delete
   await makeReady(hold);
   let release;
   const gate = new Promise((r) => { release = r; });
-  // The real job path for this job only (an injected mock predicate: WORCA_MOCK stays set for the live server), with
-  // a checkout that waits and then finds nothing (NO_REPO).
   try {
     await bareApp({ mockEnabled: () => false, openLook: () => gate.then(() => null) }, async (req) => {
       const c = await req('POST', B(hold));

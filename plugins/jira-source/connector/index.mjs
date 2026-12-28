@@ -1,21 +1,3 @@
-// plugins/jira-source/connector/index.mjs
-// Jira task source: JQL search → issue summaries, issue + comments as markdown (renderedFields), a wiki-markup
-// comment + an optional named transition on reportResult. Ids are issue keys ("PROJ-123"): the profile that names
-// the site is pinned on the run by the host. REST v2 throughout, so Cloud and Data Center share one code path;
-// only search pagination differs (Cloud: /search/jql + nextPageToken, Data Center: /search + startAt). Which one a
-// site is comes from its own /serverInfo, remembered per profile; the hostname is only the fallback.
-// A6 (plans/requirements-a6-design.md §5): the optional export ops. A tool-neutral ticket (Markdown description, normalised
-// labels) becomes a v2 issue in wiki markup; a create stores Worca's marker as the issue property `worca.export`; after a
-// create or update the description is read back once for the fingerprint Worca compares (D9). A refused field and a ticket
-// that is gone are results, not errors (D11). deps.fetch injected by tests.
-// Ticket updates (plans/ticket-updates-design.md §7): Worca decides what happens to a ticket when a run finishes and passes it
-// as reportResult's `move`; this plugin maps Jira onto Worca's four categories (D1), lists a project's statuses, says what its
-// old transitionOnComplete setting means (legacyMove, D4), and without a `move` behaves exactly as before.
-// A6.1 (plans/requirements-a61-design.md §5): the optional import ops read a ticket — its rendered description as Markdown, a
-// criteria field, the visible comments by display name only, the attachments' metadata — and download one attachment into the
-// path the host names.
-// Run attachments: getTask lists the issue's attachments too, and capabilities' `attachments: true` has Worca copy them into
-// the run with that same download.
 import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { jiraDownload, jiraFetch } from './jira-api.mjs';
@@ -26,7 +8,6 @@ const FIELDS = ['summary', 'status', 'labels', 'updated'];
 const DETAIL_FIELDS = [...FIELDS, 'issuetype', 'project', 'priority', 'description', 'comment', 'attachment'];
 const KEY_RE = /^[A-Z][A-Z0-9_]*-\d+$/i;
 const enc = encodeURIComponent;
-// Write-back is opt-in: only an explicit "yes" pinned on the run writes to the tracker.
 const yes = (v) => String(v ?? '').trim().toLowerCase() === 'yes';
 
 function requireKey(id) {
@@ -35,11 +16,9 @@ function requireKey(id) {
   return key.toUpperCase();
 }
 
-/** An issue's attachments as metadata (getTask and importTicket): never their content or its address. */
 const attachmentsOf = (f) => (Array.isArray(f.attachment) ? f.attachment : []).map((a) => ({ id: String(a.id), name: String(a.filename || ''), mime: a.mimeType || '',
   bytes: Number(a.size) || 0, created: a.created || null }));
 
-/** An issue key pasted into the search box, bare or inside a browse/selectedIssue URL; else null. */
 export function pastedKey(search) {
   const s = String(search || '').trim();
   if (KEY_RE.test(s)) return s.toUpperCase();
@@ -47,9 +26,7 @@ export function pastedKey(search) {
   return m ? m[1].toUpperCase() : null;
 }
 
-/** A JQL string literal. */
 export const jqlString = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-/** The user's filter scoped to the selected project, plus the search text; the filter's own ORDER BY wins. */
 export function buildJql({ project, jql, search } = {}) {
   let filter = String(jql || '').trim();
   let order = 'ORDER BY updated DESC';
@@ -62,34 +39,22 @@ export function buildJql({ project, jql, search } = {}) {
   return `${where.join(' AND ')} ${order}`.trim();
 }
 
-/** The fallback guess when the site does not say: Atlassian's own domains are Cloud, the rest Data Center. */
 export const isCloud = (base) => /\.(atlassian\.net|jira\.com)$/i.test((() => { try { return new URL(base).hostname; } catch { return ''; } })());
 
-/** D9: the fingerprint of a description as Jira stores it: what reads back is wiki markup Cloud re-renders from ADF, so line
- *  endings, trailing spaces and outer blank lines never count. Worca compares these opaque strings only. */
 export function fingerprintOf(text) {
   const norm = String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.replace(/[ \t]+$/, '')).join('\n').trim();
   return createHash('sha256').update(norm).digest('hex');
 }
 const PROPERTY = 'worca.export';
-/** D10: once Jira has made the issue, each further request (the marker property, the read-back) gets this long, so a
- *  hung one cannot run the op into the host's 60 s limit, which would read as "nothing made" and make a second ticket. */
 export const AFTER_KEY_TIMEOUT_MS = 15_000;
 
-/** D1: a done status whose name means a negative ending is cancelled (case-insensitive; ' or ’). */
 export const CANCELLED_NAME = /^(?:won['’]?t (?:do|fix)|rejected|duplicate|cancell?ed|declined|invalid|obsolete|abandoned|not planned)$/i;
-/** Inner runs of whitespace (NBSP too) collapse to one space and the ends are trimmed before the test. */
 const squash = (name) => String(name ?? '').replace(/\s+/g, ' ').trim();
 export const isCancelledName = (name) => CANCELLED_NAME.test(squash(name));
-/** I1: a transition's own name can cancel a ticket even when it leads to a neutral status ("Won't Do" into Closed, "Close as
- *  Duplicate"): the cancelling words anywhere in the name, as whole words, whitespace and NBSP collapsed. */
 const CANCELLED_TRANSITION = /\b(?:won['’]?t|wont|duplicate|reject(?:ed)?|cancell?(?:ed)?|declin(?:e|ed)|invalid|obsolete|abandon(?:ed)?|not planned|cannot reproduce)\b/i;
 export const isCancelledTransition = (name) => isCancelledName(name) || CANCELLED_TRANSITION.test(squash(name));
-/** A transition named like a done verb ("Done", "Close Issue", "Resolve"). */
 const DONE_VERB = /^(?:done|close|closed|resolve|resolved|complete|completed|finish)\b/i;
 const doneVerb = (name) => DONE_VERB.test(squash(name));
-/** D1: Jira's statusCategory onto Worca's four: new → todo, indeterminate → in_progress, done → done (cancelled-named:
- *  cancelled); a status without a category is to do. */
 export function categoryOf(status) {
   const key = status?.statusCategory?.key;
   if (key === 'done') return isCancelledName(status?.name) ? 'cancelled' : 'done';
@@ -97,25 +62,19 @@ export function categoryOf(status) {
   return 'todo';
 }
 
-// A6.1 (plans/requirements-a61-design.md §4, §5): the optional import ops. They only read; REST v2 as the rest.
 const IMPORT_SEARCH_FIELDS = ['summary', 'status', 'issuetype', 'updated'];
 const IMPORT_PAGE = 20;
 const IMPORT_COMMENTS = 50;
 const emailish = (s) => /^[^@\s]+@[^@\s]+$/.test(String(s || ''));
-/** D8: an app or automation author: Cloud's accountType when the author has one (a deactivated Cloud person stays a person),
- *  else Data Center's inactive user without an email-shaped name. */
 const authorKind = (a) => (a && (a.accountType ? a.accountType === 'app' : (a.active === false && !emailish(a.name))) ? 'app' : 'person');
-/** A criteria field's text as items: one per list item (nested ones too: `- `, `  - `, wiki `**`, `##`), else one per line. */
 const listItems = (md) => String(md || '').split('\n').map((l) => l.replace(/^\s*(?:[-*+#]+|\d+[.)])\s+/, '').trim()).filter(Boolean);
-/** Jira Cloud refuses a search with no clause before ORDER BY ("Unbounded JQL queries are not allowed here"): such a search (the
- *  import's "All projects, recently updated", a task list with no project and no filter) asks for the tickets updated within this
- *  window. */
+// Why: Jira Cloud refuses a search with no clause before ORDER BY.
 const CLOUD_RECENT = 'updated >= -365d';
 
 export default function createTaskSource(ctx, deps = {}) {
   const base = String(ctx.config?.baseUrl || '').trim().replace(/\/+$/, '');
   const jira = { fetch: deps.fetch || globalThis.fetch, base, email: String(ctx.config?.email || '').trim(), token: ctx.config?.token || '' };
-  const log = (level, msg) => { try { ctx.log?.(level, msg); } catch { /* logging never fails an op */ } };
+  const log = (level, msg) => { try { ctx.log?.(level, msg); } catch {} };
   const afterKey = Number(deps.afterKeyTimeoutMs) > 0 ? Number(deps.afterKeyTimeoutMs) : AFTER_KEY_TIMEOUT_MS;
 
   const summary = (i) => {
@@ -129,15 +88,13 @@ export default function createTaskSource(ctx, deps = {}) {
       updatedAt: f.updated || null,
     };
   };
-  // 'cloud' | 'datacenter' from the site's serverInfo: anonymously first (works unless anonymous access is off),
-  // then with the token; null when neither answers. Keyed by URL so a profile pointed elsewhere asks again.
   const DEPLOYMENT_KEY = `deployment:${base}`;
   async function probeDeployment() {
     for (const anonymous of [true, false]) {
       try {
         const info = await jiraFetch(jira, '/rest/api/2/serverInfo', { anonymous });
         if (info?.deploymentType) return /^cloud$/i.test(info.deploymentType) ? 'cloud' : 'datacenter';
-      } catch { /* try the next way, then fall back */ }
+      } catch {}
     }
     return null;
   }
@@ -148,12 +105,12 @@ export default function createTaskSource(ctx, deps = {}) {
     if (cached === 'cloud' || cached === 'datacenter') return (known = cached);
     const probed = await probeDeployment();
     if (probed) { await ctx.state.set(DEPLOYMENT_KEY, probed); return (known = probed); }
-    return (known = isCloud(base) ? 'cloud' : 'datacenter');   // not remembered: the next op asks the site again
+    // Why: A guess must not be stored: one outage would fix the wrong kind of site for good.
+    return (known = isCloud(base) ? 'cloud' : 'datacenter');
   }
 
   const issue = (key, fields = FIELDS, expand = '') =>
     jiraFetch(jira, `/rest/api/2/issue/${enc(key)}?fields=${fields.join(',')}${expand ? `&expand=${expand}` : ''}`);
-  // Every project: Data Center lists them at once, Cloud pages (up to 2,000, as listProjects always did).
   async function projectList() {
     if ((await deployment()) !== 'cloud') {
       const all = await jiraFetch(jira, '/rest/api/2/project');
@@ -169,9 +126,6 @@ export default function createTaskSource(ctx, deps = {}) {
     }
     return out;
   }
-  // listTasks and searchTickets: one search. A pasted key or link is that one issue (none when `missing(e)` says so), else the JQL
-  // through Cloud's /search/jql (nextPageToken) or Data Center's /search (startAt). On Cloud a JQL with no clause before ORDER BY
-  // gets CLOUD_RECENT, and a filter keeps its own ORDER BY.
   async function searchIssues({ project, filter = '', search, cursor, fields, max, missing }) {
     const key = pastedKey(search);
     if (key) {
@@ -192,7 +146,6 @@ export default function createTaskSource(ctx, deps = {}) {
     const next = start + issues.length;
     return { issues, ...(issues.length && next < (j?.total ?? 0) ? { cursor: String(next) } : {}) };
   }
-  // Create metadata (D16): Cloud and Data Center 8.4+, paged; Cloud names the list issueTypes / fields, Data Center values.
   async function createmeta(path, key) {
     const out = [];
     for (let startAt = 0, page = 0; page < 20; page++) {
@@ -208,21 +161,16 @@ export default function createTaskSource(ctx, deps = {}) {
   const createFields = (project, issueType) => createmeta(`/rest/api/2/issue/createmeta/${enc(project)}/issuetypes/${enc(issueType)}`, 'fields');
   const fieldId = (f) => f.fieldId || f.key || f.id;
   const browse = (key) => `${base}/browse/${key}`;
-  // The issue's own description, read back after a create or an update (and for a ticket findTicket matched), with the
-  // after-key timeout: a failure or a hang answers text and fingerprint null (the host then skips the edited check once);
-  // it never throws, or the host would think nothing was made (D10)
   async function readBack(key) {
     try {
       const got = await jiraFetch(jira, `/rest/api/2/issue/${enc(key)}?fields=description`, { timeoutMs: afterKey });
-      // jiraFetch answers null for a 200 whose body stalled or does not parse: that read says nothing, and the fingerprint
-      // of nothing would make the next Update warn "edited in Jira". An empty description (fields present) is real.
+      // Why: A 200 with a stalled or broken body says nothing: its fingerprint would show a false edit warning.
       if (!got || typeof got.fields !== 'object' || got.fields === null) throw new Error('the answer had no fields');
       const text = got.fields.description;
       return { text: text ?? '', fingerprint: fingerprintOf(text) };
     } catch (e) { log('warn', `${key}: could not read the description back: ${e?.message || e}`); return { text: null, fingerprint: null }; }
   }
   const readFingerprint = async (key) => (await readBack(key)).fingerprint;
-  // serverInfo's [major, minor] (Data Center 8.4 added create metadata per project, D16); null when the site does not say
   async function serverVersion() {
     for (const anonymous of [true, false]) {
       try {
@@ -230,21 +178,17 @@ export default function createTaskSource(ctx, deps = {}) {
         const v = Array.isArray(info?.versionNumbers) ? info.versionNumbers.map(Number)
           : /^\d+\.\d+/.test(String(info?.version || '')) ? String(info.version).split('.').map((n) => parseInt(n, 10)) : [];
         if (Number.isFinite(v[0]) && Number.isFinite(v[1])) return v;
-      } catch { /* try the next way */ }
+      } catch {}
     }
     return null;
   }
-  // D11: jira-api's message names the HTTP status and the REST path, which the host would show. An export op's `plugin`
-  // failure that is not a refusal or gone says Jira's own words only; auth, network and rate-limit pass unchanged.
   function plainFailure(e) {
     if (!e || e.kind !== 'plugin') return e;
     const said = (e.body?.errorMessages || []).map((m) => String(m).trim()).filter(Boolean).join('; ');
     return Object.assign(new Error(`Jira refused the request: ${said || 'no reason given'}`), { kind: 'plugin', status: e.status });
   }
   const exportOp = (fn) => async (args = {}) => { try { return await fn(args); } catch (e) { throw plainFailure(e); } };
-  // Ticket updates (S3): listStatuses through exportOp, so a 403 or 404 carries Jira's own words to the host's reach sentence
   const listStatusesOp = exportOp(async ({ project }) => statusesOf(project));
-  // The ticket's fields (design §5). Labels arrive normalised (no spaces); the criteria field gets the items as a wiki list.
   function ticketFields(t) {
     const f = { project: { key: t.project }, issuetype: { id: String(t.issueType) }, summary: t.title, description: markdownToWiki(t.description),
       labels: Array.isArray(t.labels) ? t.labels : [] };
@@ -252,21 +196,19 @@ export default function createTaskSource(ctx, deps = {}) {
     if (t.criteria?.target === 'field' && t.criteria.field) f[t.criteria.field] = markdownToWiki((t.criteria.items || []).map((i) => `- ${i}`).join('\n'));
     return f;
   }
-  // D11: a 400 naming a field is a result the product owner can act on; the field's name comes from create metadata.
   async function refusal(e, project, issueType) {
     if (e?.status !== 400) return null;
     const errors = e.body?.errors && typeof e.body.errors === 'object' ? e.body.errors : {};
     const [id, msg] = Object.entries(errors)[0] || [];
     if (!id) return null;
     let name = id;
-    try { const f = (await createFields(project, issueType)).find((x) => fieldId(x) === id); if (f?.name) name = f.name; } catch { /* its id, then */ }
+    try { const f = (await createFields(project, issueType)).find((x) => fieldId(x) === id); if (f?.name) name = f.name; } catch {}
     const message = /\brequired\b/i.test(String(msg)) ? `Jira needs a value for “${name}” in ${project}.` : `Jira refused “${name}”: ${String(msg)}`;
     return { refused: { field: name, message } };
   }
   const refusesProperties = (e) => e?.status === 400 && ('properties' in (e.body?.errors || {})
     || (e.body?.errorMessages || []).some((m) => /propert/i.test(String(m))));
   const lastLine = (text) => String(text ?? '').replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter(Boolean).at(-1) || '';
-  // Ticket updates: a project key, never a path (S9): `..` would turn /project/../statuses into another REST endpoint
   function projectKeyOf(project) {
     const key = String(project ?? '').trim();
     if (!key) throw Object.assign(new Error('a project is required'), { kind: 'plugin' });
@@ -275,8 +217,6 @@ export default function createTaskSource(ctx, deps = {}) {
     }
     return key;
   }
-  // Every status of a project once by id, in Jira's order (one list per issue type), with its category (D1). Unwrapped: applyMove
-  // (Task 10) reads jira-api's own failure kinds and status.
   async function statusesOf(project) {
     const key = projectKeyOf(project);
     const types = await jiraFetch(jira, `/rest/api/2/project/${enc(key)}/statuses`);
@@ -293,22 +233,15 @@ export default function createTaskSource(ctx, deps = {}) {
     return out;
   }
 
-  // ---- Ticket updates: one move (§7, D10) ----
   const PREFERRED = ['done', 'closed', 'resolved', 'complete', 'completed'];
   const RESOLUTIONS = ['done', 'fixed', 'complete', 'completed'];
   const lc = (s) => String(s ?? '').trim().toLowerCase();
-  /** "A", "A and B", "A, B and C". */
   const andList = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
-  /** Jira's own words for a refusal, without a trailing full stop; "Jira gave no reason" when it sends none (decided 2026-10-30). */
   const jiraSaid = (e) => ([...(e?.body?.errorMessages || []), ...Object.values(e?.body?.errors || {})]
     .map((m) => String(m).replace(/\s+/g, ' ').trim()).filter(Boolean).join('; ') || 'Jira gave no reason').replace(/\.+$/, '');
-  /** Deviation 3 (decided 2026-10-30): a 4xx refusal of the transition, other than 401 (auth) and 429 (rate limit), is a line;
-   *  a 5xx, network, timeout, 401 or 429 throws, so the write-back fails and Report result retries. */
+  // Why: An outage, 401 or 429 must throw: a returned line counts as reported, so it is never retried.
   const refusedMove = (e) => !!e && e.kind === 'plugin' && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 429;
-  /** Jira would not let Worca read the ticket's status or transitions (403, 404): a line; anything else throws. */
   const unreadable = (e) => !!e && e.kind === 'plugin' && (e.status === 403 || e.status === 404);
-  /** What a transition still needs: its Resolution (undefined when not required; the first allowed value named Done, Fixed,
-   *  Complete or Completed; null when none fits), and its other required fields without a default (Worca fills none). */
   function needs(t) {
     const fields = t?.fields && typeof t.fields === 'object' ? t.fields : {};
     const r = fields.resolution;
@@ -320,14 +253,10 @@ export default function createTaskSource(ctx, deps = {}) {
   const needLine = (t, n) => (n.other.length ? `Not moved: the move to ${nameOf(t)} asks for fields Worca does not fill (${n.other.join(', ')}).`
     : `Not moved: the move to ${nameOf(t)} needs a Resolution, and none is named Done, Fixed or Complete.`);
   const transitionsOf = async (key) => ((await jiraFetch(jira, `/rest/api/2/issue/${enc(key)}/transitions?expand=transitions.fields`)) || {}).transitions || [];
-  /** §7: one move, before the comment. Answers { note, moved, transitioned }. A 4xx refusal of the transition (Deviation 3) or
-   *  of reading the ticket's status or transitions (403, 404) is a "Not moved" line; auth, network, rate limit, timeout and a
-   *  5xx throw, so the write-back fails and Report result retries (a retry after a failed comment finds the ticket moved:
-   *  "Already in …"). */
   async function applyMove(key, move) {
     const none = { note: '', moved: null, transitioned: false };
     if (!move || move.none === true) return none;
-    if (move.category !== 'done' && typeof move.status !== 'string' && typeof move.status !== 'number') return none;   // an unrecognised shape moves nothing
+    if (move.category !== 'done' && typeof move.status !== 'string' && typeof move.status !== 'number') return none;
     const notRead = (e) => ({ ...none, note: `Not moved: Jira did not let Worca read ${key}'s transitions (${jiraSaid(e)}).` });
     let fields;
     try { fields = (await issue(key, ['status', 'project']))?.fields || {}; } catch (e) { if (unreadable(e)) return notRead(e); throw e; }
@@ -355,7 +284,6 @@ export default function createTaskSource(ctx, deps = {}) {
       const usable = done.filter((t) => !isCancelledName(t.to?.name) && !isCancelledTransition(t.name));
       if (!usable.length) {
         const names = [...new Set(done.map((t) => (isCancelledName(t.to?.name) ? t.to?.name : t.name || t.to?.name)).filter(Boolean))];
-        // "only Won't Do leads", "only Won't Do and Duplicate lead" (decided 2026-10-30)
         return { ...none, note: names.length ? `Not moved: from "${from}" only ${andList(names)} ${names.length === 1 ? 'leads' : 'lead'} to a Done status.`
           : `Not moved: from "${from}" no transition leads to a Done status.` };
       }
@@ -373,9 +301,6 @@ export default function createTaskSource(ctx, deps = {}) {
     const read = await readTransitions();
     if (read.refused) return read.refused;
     const transitions = read.list;
-    // By the status id; else, as legacy does (S2), a transition's name across all transitions first, then a target's name.
-    // I1: a transition whose own name cancels ("Won't Do" into Closed) is not taken to a neutral-named status; of the rest,
-    // one named like a done verb comes first.
     const viaTo = (match) => {
       const ok = transitions.filter(match).filter((x) => isCancelledName(x?.to?.name) || !isCancelledTransition(x?.name));
       return ok.find((x) => doneVerb(x?.name)) || ok[0];
@@ -387,7 +312,7 @@ export default function createTaskSource(ctx, deps = {}) {
       const project = fields.project?.key;
       if (named && project) {
         let has = true;
-        try { has = (await statusesOf(project)).some((s) => s.value === want); } catch { has = true; }   // unknown: the general line
+        try { has = (await statusesOf(project)).some((s) => s.value === want); } catch { has = true; }
         if (!has) return { ...none, note: `Not moved: ${project} has no status named ${named} any more.` };
       }
       const note = `Could not move to "${named || want}" from "${from}" (available: ${transitions.map((x) => x.name).join(', ') || 'none'}).`;
@@ -403,11 +328,8 @@ export default function createTaskSource(ctx, deps = {}) {
     const f = i.fields || {};
     return { key: i.key, title: f.summary || i.key, url: browse(i.key), type: f.issuetype?.name || null, status: f.status?.name || null, updatedAt: f.updated || null };
   };
-  // A6.1 D16: Jira answers 404 for a ticket that does not exist and for one this connection may not see; a Data Center may answer 403
+  // Why: A Data Center may answer 403 for a ticket this connection cannot see.
   const notVisible = async (e) => e.status === 404 || (e.status === 403 && (await deployment()) === 'datacenter');
-  // D7: the multi-line text fields named "Acceptance Criteria", when no criteria field is given (multi-line: a textarea custom
-  // field, as exportOptions' criteriaFields filters them). A site may have several; importTicket reads them all and takes the
-  // first with a value.
   async function criteriaFieldIds() {
     try {
       const all = await jiraFetch(jira, '/rest/api/2/field');
@@ -421,12 +343,10 @@ export default function createTaskSource(ctx, deps = {}) {
       if (!base) return { ok: false, errors: [{ field: 'baseUrl', message: 'the Jira URL is required' }] };
       if (!/^https?:\/\//i.test(base)) return { ok: false, errors: [{ field: 'baseUrl', message: 'the Jira URL must start with https://' }] };
       if (!jira.token) return { ok: false, errors: [{ field: 'token', message: 'an API token is required' }] };
-      // Always asked afresh here: Test connection is where a changed site or a wrong auth mode should surface.
       const probed = await probeDeployment();
       if (probed) await ctx.state.set(DEPLOYMENT_KEY, probed);
       const cloud = probed ? probed === 'cloud' : isCloud(base);
       if (cloud && !jira.email) return { ok: false, errors: [{ field: 'email', message: 'this is a Jira Cloud site: its API tokens need the account email' }] };
-      // Only when the site itself said so: a hostname guess is not enough to refuse a setting.
       if (probed === 'datacenter' && jira.email) {
         return { ok: false, errors: [{ field: 'email', message: 'this is a Jira Data Center / Server site: leave the email blank and use a personal access token' }] };
       }
@@ -440,7 +360,6 @@ export default function createTaskSource(ctx, deps = {}) {
       }
     },
     async listProjects() {
-      // `name` (Ticket updates, D5): the project's name alone, for the chips
       return (await projectList()).map((p) => ({ value: p.key, label: `${p.name} (${p.key})`, name: p.name }));
     },
     async listTasks({ inputs = {}, search, cursor } = {}) {
@@ -452,7 +371,6 @@ export default function createTaskSource(ctx, deps = {}) {
       const i = await issue(key, DETAIL_FIELDS, 'renderedFields');
       const f = i.fields || {};
       const r = i.renderedFields || {};
-      // Rendered HTML is the same on Cloud and Data Center; the raw field (ADF-free in v2: wiki markup) is the fallback.
       const description = r.description ? htmlToMarkdown(r.description) : String(f.description || '').trim();
       const renderedById = new Map((r.comment?.comments || []).map((c) => [c.id, c.body]));
       const comments = (f.comment?.comments || []).map((c) => {
@@ -468,12 +386,9 @@ export default function createTaskSource(ctx, deps = {}) {
       };
     },
     async reportResult(id, { status, summary: text, links = [], inputs = {}, move } = {}) {
-      // A bad id throws: sources.mjs records a throw as a failed write-back, a return as ok:true.
       const key = requireKey(id);
       if (!yes(inputs?.writeBack)) return { skipped: true };
       if (move && typeof move === 'object') {
-        // Ticket updates (§7, D11): Worca decided the move; Jira transitions first, then one comment: the run summary, its links,
-        // then the outcome line last. Without a move (nothing saved in Worca) the old path below runs unchanged (D4).
         const out = await applyMove(key, move);
         const lines = links.map((l) => `* ${wikiLink(l.title, l.url)}`);
         const body = [markdownToWiki(text || `worca pipeline ${status}`), ...(lines.length ? ['', ...lines] : []),
@@ -481,8 +396,6 @@ export default function createTaskSource(ctx, deps = {}) {
         await jiraFetch(jira, `/rest/api/2/issue/${enc(key)}/comment`, { method: 'POST', body: { body } });
         return { commented: true, transitioned: out.transitioned, moved: out.moved, note: out.note };
       }
-      // The transition goes first so the one comment can say how it went: a bad transition name shows on the
-      // ticket instead of in a log, and a retry after a failed comment finds the issue already moved.
       const target = String(ctx.config?.transitionOnComplete || '').trim();
       let note = '';
       let transitioned = false;
@@ -510,16 +423,16 @@ export default function createTaskSource(ctx, deps = {}) {
       return { commented: true, transitioned };
     },
     capabilities({ inputs } = {}) { return { writeBack: yes(inputs?.writeBack), incrementalSync: false, export: true, import: true, ticketUpdates: true, attachments: true }; },
-    // ---- Ticket updates (plans/ticket-updates-design.md §3, §7) ----
+
     async listStatuses({ project } = {}) {
-      projectKeyOf(project);   // its own words pass unchanged: plainFailure would turn them into "no reason given"
-      return listStatusesOp({ project });   // S3: a refusal says Jira's words, not the REST path
+      projectKeyOf(project);
+      return listStatusesOp({ project });
     },
     legacyMove() {
       const text = String(ctx.config?.transitionOnComplete || '').trim();
       return { field: 'transitionOnComplete', target: text ? { typed: text } : null };
     },
-    // ---- A6: export (plans/requirements-a6-design.md §4, §5); each op through exportOp (Jira's words, never a status or path) ----
+
     exportOptions: exportOp(async ({ project, issueType } = {}) => {
       const projects = (await projectList()).map((p) => ({ value: p.key, label: `${p.key}: ${p.name}` }));
       const doneStatus = String(ctx.config?.transitionOnComplete || '').trim() || null;
@@ -527,8 +440,6 @@ export default function createTaskSource(ctx, deps = {}) {
       let types;
       try { types = await createmeta(`/rest/api/2/issue/createmeta/${enc(project)}/issuetypes`, 'issueTypes'); }
       catch (e) {
-        // only a Data Center before 8.4 lacks this endpoint, as its serverInfo says; on Cloud, on a newer Data Center and when
-        // the version is unknown, a 404 means the project is gone or not visible (D16) and goes the normal way
         if (e.status === 404 && (await deployment()) === 'datacenter') {
           const v = await serverVersion();
           if (v && (v[0] < 8 || (v[0] === 8 && v[1] < 4))) return { projects, issueTypes: [], tooOld: true, doneStatus };
@@ -542,7 +453,6 @@ export default function createTaskSource(ctx, deps = {}) {
       return {
         projects, issueTypes, doneStatus,
         priorities: (prio?.allowedValues || []).map((p) => ({ value: String(p.id), label: p.name })),
-        // a list needs lines: only multi-line text fields can hold the criteria (D16)
         criteriaFields: fields.filter((f) => /:textarea$/.test(String(f.schema?.custom || ''))).map((f) => ({ value: fieldId(f), label: f.name })),
       };
     }),
@@ -555,13 +465,10 @@ export default function createTaskSource(ctx, deps = {}) {
         made = await jiraFetch(jira, '/rest/api/2/issue', { method: 'POST', body: { fields, ...(props ? { properties: props } : {}) } });
       } catch (e) {
         if (!(props && refusesProperties(e))) { const r = await refusal(e, ticket.project, ticket.issueType); if (r) return r; throw e; }
-        // a site that will not take properties in the create body: create, then set the property
         try { made = await jiraFetch(jira, '/rest/api/2/issue', { method: 'POST', body: { fields } }); }
         catch (e2) { const r = await refusal(e2, ticket.project, ticket.issueType); if (r) return r; throw e2; }
         propertyLater = true;
       }
-      // Jira has made the issue: from here nothing throws (D10). A throw would keep the host's pending marker, and since the
-      // issue then lacks the property findTicket would not match it, so Try again would make a second ticket.
       if (propertyLater) {
         try { await jiraFetch(jira, `/rest/api/2/issue/${enc(made.key)}/properties/${PROPERTY}`, { method: 'PUT', body: { marker: ticket.marker },
           timeoutMs: afterKey }); }
@@ -572,22 +479,20 @@ export default function createTaskSource(ctx, deps = {}) {
     updateTicket: exportOp(async ({ key, ticket } = {}) => {
       const k = requireKey(key);
       const { project, labels, ...fields } = ticketFields(ticket);
-      // Many sites refuse issuetype in an edit (Data Center: a type change is a Move; Cloud: often not on the edit screen), so it
-      // is sent only when it changes. The same read finds a ticket that is gone.
+      // Why: Many Jira sites refuse issuetype in an edit, so send it only when it changed.
       let now;
       try { now = await issue(k, ['issuetype']); }
       catch (e) { if (e.status === 404) return { gone: true }; throw e; }
       if (String(now?.fields?.issuetype?.id ?? '') === fields.issuetype.id) delete fields.issuetype;
       try {
         await jiraFetch(jira, `/rest/api/2/issue/${enc(k)}`, { method: 'PUT',
-          body: { fields, update: { labels: labels.map((add) => ({ add })) } } });   // labels are added, never removed (D7)
+          body: { fields, update: { labels: labels.map((add) => ({ add })) } } });
       } catch (e) {
         if (e.status === 404) return { gone: true };
         const r = await refusal(e, project.key, ticket.issueType);
         if (r) return r;
         throw e;
       }
-      // the edit is made: a failed read-back answers fingerprint null, never a failure (D10)
       return { key: k, url: browse(k), fingerprint: await readFingerprint(k) };
     }),
     commentTicket: exportOp(async ({ key, body } = {}) => {
@@ -611,8 +516,7 @@ export default function createTaskSource(ctx, deps = {}) {
         try { prop = await jiraFetch(jira, `/rest/api/2/issue/${enc(i.key)}/properties/${PROPERTY}`); }
         catch (e) { if (e.status !== 404) throw e; }
         if (!prop || prop.value?.marker !== marker) continue;
-        // the fingerprint of the issue itself, as createTicket and ticketState read it: a search may answer the description
-        // otherwise (Cloud), and a mismatch would show a false "edited in Jira" on the next Update
+        // Why: Cloud's search may answer another form of the description, which would show a false edit warning.
         const back = await readBack(i.key);
         return { key: i.key, url: browse(i.key), fingerprint: back.fingerprint, lastLine: lastLine(back.text ?? i.fields?.description),
           marker: prop.value.marker,
@@ -620,10 +524,9 @@ export default function createTaskSource(ctx, deps = {}) {
       }
       return null;
     }),
-    // ---- A6.1: import (plans/requirements-a61-design.md §4, §5); read-only, each op through exportOp ----
+
     importOptions: exportOp(async () => ({ projects: (await projectList()).map((p) => ({ value: p.key, label: `${p.key}: ${p.name}` })) })),
     searchTickets: exportOp(async ({ project, search, cursor } = {}) => {
-      // never the user's saved filter: the import searches the whole project
       const r = await searchIssues({ project, search, cursor, fields: IMPORT_SEARCH_FIELDS, max: IMPORT_PAGE, missing: notVisible });
       return { tickets: r.issues.map(ticketOf), ...(r.cursor ? { cursor: r.cursor } : {}) };
     }),
@@ -636,10 +539,7 @@ export default function createTaskSource(ctx, deps = {}) {
       catch (e) { if (await notVisible(e)) return { gone: true }; throw e; }
       const f = i.fields || {};
       const r = i.renderedFields || {};
-      // the rendered HTML (the same on Cloud and Data Center) as Markdown; the raw wiki text as plain text when a site renders
-      // nothing, through plainWiki so a mention's account id never leaves the connector (D8, D15)
       const description = r.description ? htmlToMarkdown(r.description) : plainWiki(f.description);
-      // the first candidate field with items; its unrendered value goes through plainWiki like the description (D8, D15)
       let criteria = null;
       for (const id of candidates) {
         const items = listItems(r[id] ? htmlToMarkdown(r[id]) : plainWiki(f[id]));
@@ -647,14 +547,14 @@ export default function createTaskSource(ctx, deps = {}) {
       }
       let raw = Array.isArray(f.comment?.comments) ? f.comment.comments : [];
       const total = Number.isFinite(Number(f.comment?.total)) ? Number(f.comment.total) : raw.length;
-      // only a comment Jira rendered: one without (null or absent) falls back to its wiki text below
+      // Why: A comment Jira left unrendered must fall back to its raw text, or its body imports empty.
       const rendered = new Map((r.comment?.comments || []).filter((c) => c && c.body).map((c) => [String(c.id), c.body]));
       if (total > raw.length) {
         const page = await jiraFetch(jira, `/rest/api/2/issue/${enc(k)}/comment?orderBy=-created&maxResults=${IMPORT_COMMENTS}&expand=renderedBody`);
-        raw = [...(Array.isArray(page?.comments) ? page.comments : [])].reverse();   // the newest 50, oldest first
+        raw = [...(Array.isArray(page?.comments) ? page.comments : [])].reverse();
         for (const c of raw) if (c.renderedBody) rendered.set(String(c.id), c.renderedBody);
       }
-      const visible = raw.filter((c) => !c.visibility);   // a comment restricted to a group or role is never offered (D8)
+      const visible = raw.filter((c) => !c.visibility);
       const comments = visible.slice(-IMPORT_COMMENTS).map((c) => ({ id: String(c.id), author: c.author?.displayName || 'Someone', authorKind: authorKind(c.author),
         created: c.created || null, body: rendered.has(String(c.id)) ? htmlToMarkdown(rendered.get(String(c.id))) : plainWiki(c.body) }));
       return {
@@ -664,7 +564,7 @@ export default function createTaskSource(ctx, deps = {}) {
         meta: { project: f.project?.key || null, projectName: f.project?.name || null,
           type: f.issuetype ? { id: String(f.issuetype.id), name: f.issuetype.name } : null, status: f.status?.name || null,
           priority: f.priority ? { id: String(f.priority.id), name: f.priority.name } : null },
-        fingerprint: fingerprintOf(f.description),   // as ticketState computes it, so A6's edited check holds (D11)
+        fingerprint: fingerprintOf(f.description),
       };
     }),
     downloadAttachment: exportOp(async ({ key, id, maxBytes, dest } = {}) => {
@@ -675,11 +575,11 @@ export default function createTaskSource(ctx, deps = {}) {
       try { meta = await issue(k, ['attachment']); }
       catch (e) { if (e.status === 404) return { gone: true }; if (e.status === 403) return { gone: true, forbidden: true }; throw e; }
       const a = (meta?.fields?.attachment || []).find((x) => String(x.id) === String(id));
-      if (!a) return { gone: true };   // the attachment must belong to this ticket
-      if (Number(a.size) > max) return { tooLarge: true, bytes: Number(a.size) };   // checked before any download
+      if (!a) return { gone: true };
+      if (Number(a.size) > max) return { tooLarge: true, bytes: Number(a.size) };
       const r = await jiraDownload(jira, a.content, { dest, maxBytes: max, allowHttpRedirect: deps.allowHttpRedirect === true });
       if (r.gone || r.tooLarge) return r;
-      return { name: String(a.filename || ''), mime: a.mimeType || '', bytes: r.bytes };   // never the body in the frame
+      return { name: String(a.filename || ''), mime: a.mimeType || '', bytes: r.bytes };
     }),
   };
 }

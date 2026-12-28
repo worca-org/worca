@@ -1,4 +1,3 @@
-// test/ask-groups-store.test.mjs — the Chats column's topic groups (issue #948 slice 3, src/core/ask/store.mjs).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';

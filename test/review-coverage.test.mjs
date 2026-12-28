@@ -1,5 +1,3 @@
-// test/review-coverage.test.mjs — the deterministic criteria list (src/shared/review/coverage.mjs); the criteria
-// check and plan coverage left with the old Shaper (plan 08, 08-12a). Pure: no model, no IO.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { criteriaList, criterionIds } from '../src/shared/review/coverage.mjs';
@@ -64,7 +62,6 @@ const PLAN = [
   '- R-ops-5 only in a clarification',
 ].join('\n');
 
-// Small runs B3 (D11): every requirement carries one indented `Example:` line under its item.
 const WITH_EXAMPLES = [
   '# Requirements',
   '',

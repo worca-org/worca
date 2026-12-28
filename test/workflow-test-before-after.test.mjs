@@ -1,5 +1,3 @@
-// test/workflow-test-before-after.test.mjs — workflow tests 3b, Task 8 (D76): the command before and after the change,
-// classified (SWE-bench's FAIL_TO_PASS / PASS_TO_PASS), and the words the side by side uses.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { beforeAfter, NAMES_MAX, commandMet } from '../src/shared/workflow-tests/before-after.mjs';
@@ -107,7 +105,6 @@ test('D82: "breaks nothing that passed before", judged at each level on the evid
   assert.deepEqual(BN(false, fails()), { met: true, why: 'nothing-broke' });
   assert.deepEqual(BN(false, fails({ failingNow: { n: 1, names: ['x'] } })), { met: false, why: 'failing-now', n: 1 });
   assert.deepEqual(BN(false, fails({ counts: counts(212, 209) })), { met: false, why: 'fewer-pass', before: 212, after: 209 });
-  // Final review M3: the failing names were read, the pass counts were not: its own reason (and sentence).
   assert.deepEqual(BN(false, fails({ counts: { before: null, after: null } })), { met: false, why: 'no-counts' });
   assert.deepEqual(BN(false, fails({ counts: { before: counts(1, 1).before, after: null } })), { met: false, why: 'no-counts' });
   const exit = (beforeOk) => ({ ran: true, level: 'exit', beforeOk, beforeTimedOut: false, afterOk: false });
@@ -126,7 +123,6 @@ test('a test name split for board 36\'s Failed line: the test file, then the tes
 
 test('2026-11-09: a test that passed before and is skipped now counts as broken; "breaks nothing" is never met by skipping it', () => {
   const BN = (afterOk, ba) => commandMet({ metWhen: 'breaks-nothing', afterOk, ba });
-  // Tests by name: listed with the broken ones (one list, sorted), not as missing (it still runs, skipped).
   const r = beforeAfter(B(true, T('tap', ['a', 'b', 'c', 'd'], [])), A(false, T('tap', ['a', 'd'], ['c'], { skip: ['b'] })));
   assert.deepEqual([r.broke, r.lostPass, r.stillPass, r.gone], [{ n: 2, names: ['b', 'c'] }, { n: 0 }, { n: 2 }, { n: 0, names: [] }]);
   assert.deepEqual(BN(false, r), { met: false, why: 'broke', n: 2 });
@@ -134,10 +130,8 @@ test('2026-11-09: a test that passed before and is skipped now counts as broken;
   assert.deepEqual(onlySkipped.broke, { n: 1, names: ['b'] });
   assert.deepEqual(BN(true, onlySkipped), { met: false, why: 'broke', n: 1 }, 'the command passes because the test was switched off');
   assert.deepEqual(commandMet({ metWhen: 'passes', afterOk: true, ba: onlySkipped }), { met: true, why: null }, 'the default stays the exit code');
-  // A test that failed before and is skipped now did not pass before: not broken.
   const failToSkip = beforeAfter(B(false, T('tap', ['a'], ['x'])), A(false, T('tap', ['a'], ['y'], { skip: ['x'] })));
   assert.deepEqual([failToSkip.broke, BN(false, failToSkip)], [{ n: 0, names: [] }, { met: true, why: 'nothing-broke' }]);
-  // Only failures by name: nothing is named, so the counts decide; more skipped now than before is not met (fail closed).
   const counts = (b, a) => ({ before: { passed: b[0], failed: 1, skipped: b[1] }, after: { passed: a[0], failed: 1, skipped: a[1] } });
   const fails = (c) => ({ ran: true, level: 'failures', beforeOk: false, beforeTimedOut: false, afterOk: false, failingNow: { n: 0, names: [] }, counts: c });
   assert.deepEqual(BN(false, fails(counts([212, 0], [212, 1]))), { met: false, why: 'more-skipped', before: 0, after: 1 }, 'one skipped, one new passing test');
@@ -145,33 +139,26 @@ test('2026-11-09: a test that passed before and is skipped now counts as broken;
   assert.deepEqual(BN(true, fails(counts([212, 0], [212, 1]))), { met: false, why: 'more-skipped', before: 0, after: 1 });
   assert.deepEqual(BN(false, fails(counts([212, 2], [212, 2]))), { met: true, why: 'nothing-broke' });
   assert.deepEqual(BN(true, fails(counts([212, 2], [213, 1]))), { met: true, why: null });
-  // With no evidence a passing command stays met: nothing shows a test switched off.
   assert.deepEqual(BN(true, { ran: true, level: 'exit', beforeOk: true, beforeTimedOut: false, afterOk: true }), { met: true, why: null });
 });
 
 test('2026-11-09 (fix round 2): a passing test deleted, or fewer passing than before, makes "breaks nothing" not met even when the command passes', () => {
   const BN = (afterOk, ba) => commandMet({ metWhen: 'breaks-nothing', afterOk, ba });
-  // (a) Tests by name, the command passes, a test that passed before is gone now.
   const deleted = beforeAfter(B(true, T('tap', ['a', 'b'], [])), A(true, T('tap', ['a'], [])));
   assert.deepEqual([deleted.lostPass, deleted.gone, deleted.broke], [{ n: 1 }, { n: 1, names: ['b'] }, { n: 0, names: [] }]);
   assert.deepEqual(BN(true, deleted), { met: false, why: 'lost', n: 1 });
   assert.deepEqual(commandMet({ metWhen: 'passes', afterOk: true, ba: deleted }), { met: true, why: null }, 'the default stays the exit code');
-  // A broken test is named first, as when the command fails.
   const both = beforeAfter(B(true, T('tap', ['a', 'b', 'c'], [])), A(true, T('tap', ['a'], [], { skip: ['c'] })));
   assert.deepEqual(BN(true, both), { met: false, why: 'broke', n: 1 });
-  // A test that failed before and is gone now did not pass before: still met.
   assert.deepEqual(BN(true, beforeAfter(B(false, T('tap', ['a'], ['x'])), A(true, T('tap', ['a'], [])))), { met: true, why: null });
-  // (b) Only failures by name, the command passes, fewer passing now than before.
   const counts = (b, a) => ({ before: { passed: b, failed: 0, skipped: 0 }, after: { passed: a, failed: 0, skipped: 0 } });
   const fails = (c) => ({ ran: true, level: 'failures', beforeOk: true, beforeTimedOut: false, afterOk: true, failingNow: { n: 0, names: [] }, counts: c });
   assert.deepEqual(BN(true, fails(counts(212, 209))), { met: false, why: 'fewer-pass', before: 212, after: 209 });
   assert.deepEqual(BN(true, fails(counts(212, 212))), { met: true, why: null });
   assert.deepEqual(BN(true, fails({ before: null, after: null })), { met: true, why: null }, 'no counts: no evidence, still met');
-  // (c) A rename (one gone, one new, both passing): not met; the expert sees both names and can overrule.
   const renamed = beforeAfter(B(true, T('tap', ['a', 'old name'], [])), A(true, T('tap', ['a', 'new name'], [])));
   assert.deepEqual([renamed.gone, renamed.added, renamed.lostPass], [{ n: 1, names: ['old name'] }, { n: 1, failing: 0 }, { n: 1 }]);
   assert.deepEqual(BN(true, renamed), { met: false, why: 'lost', n: 1 });
-  // A cut list proves nothing went missing: a passing command stays met (as with no evidence).
   const cut = beforeAfter(B(true, T('tap', ['a', 'b'], [])), A(true, T('tap', ['a'], [], { truncated: true })));
   assert.deepEqual(BN(true, cut), { met: true, why: null });
 });

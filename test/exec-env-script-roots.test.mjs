@@ -1,6 +1,3 @@
-// test/exec-env-script-roots.test.mjs
-// The built-in scripts' import closure (script-runner.mjs scriptUploadRoots): copied alone, at the same relative
-// layout, every scripts/*.mjs still resolves all its imports — what an E2B sandbox gets in e2b mode.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, readdirSync, realpathSync, rmSync } from 'node:fs';
@@ -35,8 +32,6 @@ test('every built-in script loads from the uploaded roots alone', { skip: proces
   assert.deepEqual(failures, []);
 });
 
-// scripts/promo-*.mjs load the kit lazily (promo-common.mjs loadKitTool), so the import pass above never sees it:
-// the Render step failed in a sandbox with "Cannot find module …/assets/promo-kit/tools/find-tools.mjs".
 test('the promo kit tools a built-in script loads lazily resolve from the uploaded roots alone', { skip: process.platform === 'win32' ? 'e2b mode is POSIX-only' : false, timeout: 120_000 }, () => {
   const kit = join(scratch, 'assets', 'promo-kit', 'tools');
   const probe = `

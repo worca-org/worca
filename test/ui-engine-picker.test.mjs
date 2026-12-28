@@ -1,7 +1,3 @@
-// test/ui-engine-picker.test.mjs — New pipeline: the Claude/Codex engine choice (harness bridge
-// §10.4, plan step 5). On submit, a 409 { error, code: 'engine-refused', overridable } response
-// is shown inline with an "Allow unguarded" checkbox when the refusal is liftable; ticking it and
-// starting again resends with allowUnguardedEngine: true. Boot copied from test/ui-sync-row.test.mjs.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -10,7 +6,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -28,7 +23,6 @@ const block = (base = 'dev', over = {}) => ({
   incoming: [{ sha: 'c0ffee1234', at: NOW, author: 'Ana', subject: 'Fix the thing' }],
   settings: { beforeRun: true, onDiverged: 'ask' }, ...over,
 });
-// As GET /api/branches?fresh=1 (server.mjs): the list's stale/fetchError are copied into its sync block.
 const freshBody = (dir, over = {}) => {
   const b = {
     ...CACHED[dir], remote: { name: 'origin', branches: [...CACHED[dir].branches, 'feat/remote'] },
@@ -55,11 +49,10 @@ async function boot({ fresh = null, syncGet = null, syncPost = null, run = null,
     const u = String(url);
     const method = opts.method || 'GET';
     calls.push({ url: u, method, body: opts.body ? JSON.parse(opts.body) : null });
-    // The server always answers the run defaults; Claude with nothing set (Plan 2a).
     if (u.includes('/api/run-defaults')) return Promise.resolve(ok({ engine: { value: 'claude', source: 'default' }, steps: { claude: {}, codex: {} }, ...(runDefaults || {}) }));
     if (u.includes('/api/projects')) return Promise.resolve(ok({ projects: PROJECTS }));
     if (u.includes('/api/workspaces')) return Promise.resolve(ok({ workspaces }));
-    if (execEnvs && u.includes('/api/exec-envs')) return Promise.resolve(ok({ execEnvs }));
+    if (execEnvs && u.includes('/api/exec-envs')) return Promise.resolve(execEnvs).then((list) => ok({ execEnvs: list }));
     if (u.includes('/api/branches')) {
       const q = new URL(u, 'http://x').searchParams;
       const dir = q.get('projectDir') || '';
@@ -88,7 +81,7 @@ async function boot({ fresh = null, syncGet = null, syncPost = null, run = null,
     return Promise.resolve(ok({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }));
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   window.localStorage.clear();
@@ -125,7 +118,6 @@ test('engine: Claude is the default and sends nothing', async () => {
   const doc = ctx.doc;
   assert.equal(doc.getElementById('engineSelect').value, 'claude');
   assert.equal(doc.getElementById('engine-hint').hidden, true);
-  // Advanced and up; on Claude nothing keeps it on screen in Simple.
   assert.equal(doc.getElementById('engine-row').dataset.minLevel, 'advanced');
   assert.equal(doc.getElementById('engine-row').dataset.levelKeep, undefined);
   await submit(ctx);
@@ -135,8 +127,6 @@ test('engine: Claude is the default and sends nothing', async () => {
 });
 
 test('engine: Codex sends engine only, and shows the hint', async () => {
-  // Its own boot: a second start after a successful one would depend on what beginRun
-  // leaves behind, which is not what this test is about.
   const ctx = await boot({ run: (_body, n) => ok({ runId: `r${n}` }) });
   const doc = ctx.doc;
   pick(ctx, 'codex');
@@ -172,7 +162,6 @@ test('engine: a liftable refusal shows inline with the consent; ticking it and s
   const doc = ctx.doc;
   pick(ctx, 'codex');
   await submit(ctx);
-  // The branch runs after `await fetch` and `await safeJson(res)`: wait for it, not a tick count.
   await waitFor(() => !doc.getElementById('engineRefusal').hidden);
   assert.match(doc.getElementById('engineRefusalText').textContent, /cannot enforce/);
   assert.equal(doc.getElementById('engineAllowRow').hidden, false);
@@ -183,7 +172,7 @@ test('engine: a liftable refusal shows inline with the consent; ticking it and s
   const resent = ctx.posted.at(-1);
   assert.equal(resent.engine, 'codex');
   assert.equal(resent.allowUnguardedEngine, true);
-  await waitFor(() => doc.getElementById('engineRefusal').hidden); // cleared on success
+  await waitFor(() => doc.getElementById('engineRefusal').hidden);
   assert.equal(doc.getElementById('engineAllowUnguarded').checked, false, 'the consent is per attempt');
 });
 
@@ -198,6 +187,20 @@ test('engine: a refusal the consent cannot lift offers no checkbox; switching to
   pick(ctx, 'claude');
   assert.equal(doc.getElementById('engineRefusal').hidden, true);
   assert.equal(doc.getElementById('engine-hint').hidden, true);
+});
+
+test('engine: a consent ticked for one refusal is gone when the next refusal cannot be lifted', async () => {
+  const refusal = (n) => ({ error: `engine codex: refusal ${n}`, code: 'engine-refused', overridable: n === 1 });
+  const ctx = await boot({ run: (_body, n) => ok(refusal(n), 409) });
+  pick(ctx, 'codex');
+  await submit(ctx);
+  await waitFor(() => /refusal 1/.test($(ctx.doc, '#engineRefusalText').textContent));
+  $(ctx.doc, '#engineAllowUnguarded').checked = true;
+  await submit(ctx);
+  await waitFor(() => /refusal 2/.test($(ctx.doc, '#engineRefusalText').textContent));
+  assert.equal($(ctx.doc, '#engineAllowUnguarded').checked, false);
+  await submit(ctx);
+  assert.deepEqual(ctx.posted.map((b) => b.allowUnguardedEngine), [undefined, true, undefined]);
 });
 
 test('engine: changing guardrails, project, or target clears a shown refusal and its consent', async () => {
@@ -229,8 +232,6 @@ test('engine: changing guardrails, project, or target clears a shown refusal and
 });
 
 test('engine: the hint and the checkbox row really hide (explicit [hidden] rules)', () => {
-  // jsdom applies no stylesheet, so pin the rules themselves: without them .hint
-  // (display:block) and label.check-row (display:inline-flex) stay visible.
   const css = readStyleCss();
   assert.match(css, /#engine-hint\[hidden\]/);
   assert.match(css, /#engineAllowRow\[hidden\]/);
@@ -404,11 +405,20 @@ test('execution environment: a saved default of another backend follows the same
   await waitFor(() => select.value === 'local');
   assert.equal(hint.hidden, false);
   assert.match(hint.textContent, /saved Loopback default does not apply to a workspace run/);
-  // Back to a project before any submit: no workspace is selected, so the workspace target cannot start.
   ctx.doc.querySelector('#target-seg button[data-target="project"]').click();
   await waitFor(() => select.value === 'loopback');
   await submit(ctx);
   assert.equal('execEnv' in ctx.posted.at(-1), false, 'the run gets the saved default: nothing to send');
+});
+
+test('execution environment: a saved default whose backend is listed only later is shown once the list is here', async () => {
+  let letList;
+  const execEnvs = new Promise((r) => { letList = () => r([{ name: 'local', label: 'Local' }, { name: 'cloudbox', label: 'Cloudbox' }]); });
+  const ctx = await boot({ run: (_body, n) => ok({ runId: `r${n}` }), execEnvs, runDefaults: { execEnv: { value: 'cloudbox', source: 'user' }, tags: ['defaults-are-here'] } });
+  await waitFor(() => /defaults-are-here/.test($(ctx.doc, '#run-form').textContent));
+  assert.equal($(ctx.doc, '#execEnvSelect').value, 'local');
+  letList();
+  await waitFor(() => $(ctx.doc, '#execEnvSelect').value === 'cloudbox');
 });
 
 test('engine: on Claude, a liftable refusal for a step pinned to Codex offers the consent, and starting again sends it', async () => {

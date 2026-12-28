@@ -1,4 +1,3 @@
-// test/requirements-helper-store.test.mjs — the helper chat's rows and its ledger rows (plans/requirements-a3-design.md §3, D13, D14).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -46,10 +45,10 @@ test('helper spend: the ledger row carries helper_message_id and no turn; recent
   const f = feature();
   const w = insertHelperMessage({ featureSeq: f.seq, role: 'worca', text: 'x' });
   const before = requirementsWindowedSpendUsd(0);
-  recordRequirementsCostDelta({ featureSeq: f.seq, turnId: 7, amountUsd: 0.4, model: 'm' });   // a round: not a helper call
+  recordRequirementsCostDelta({ featureSeq: f.seq, turnId: 7, amountUsd: 0.4, model: 'm' });
   recordRequirementsCostDelta({ featureSeq: f.seq, helperMessageId: w.id, amountUsd: 0.02, model: 'm' });
   recordRequirementsCostDelta({ featureSeq: f.seq, helperMessageId: w.id, amountUsd: 0.05, model: 'm' });
-  recordRequirementsCostDelta({ featureSeq: f.seq, helperMessageId: w.id, amountUsd: 0 });   // $0 leaves no row
+  recordRequirementsCostDelta({ featureSeq: f.seq, helperMessageId: w.id, amountUsd: 0 });
   assert.deepEqual(recentHelperCosts(), [0.05, 0.02]);
   assert.deepEqual(recentHelperCosts(1), [0.05]);
   const row = prepare('SELECT turn_id, helper_message_id FROM req_cost_ledger WHERE helper_message_id IS NOT NULL ORDER BY id DESC LIMIT 1').get();

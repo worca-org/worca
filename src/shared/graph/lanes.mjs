@@ -1,47 +1,21 @@
-// src/shared/graph/lanes.mjs
-// THE wire router of the workflow canvas (the composer, the run monitor, the
-// saved-workflow thumbnails). Every wire is routed TOGETHER with the others, as
-// an orthogonal polyline painted with ROUTE_RADIUS corners (route.mjs
-// routePathD): a straight wire, a one-bend wire that runs at its source or
-// target height and bends once in a gap, a wire that rises into a free LANE
-// above / below the cards when its straight run would cut across one, or a
-// backward wire that returns on a FLOOR lane under the cards. Lanes keep LANE
-// px apart (shorter spans take the inner lanes, so lanes nest instead of
-// crossing); the vertical legs sharing a gap each get their own slot, in the
-// order with the fewest crossings. OR / AND inputs are order-free, so
-// routeGraph may hand a merge card's WIRED inputs out in the order the wires
-// arrive (mergePorts). Wires may pass behind cards: the cards are frosted glass
-// above the wire layer. Flow hosts (rows that wrap) keep curves.mjs.
-// Pure, DOM-free and deterministic — same template in, byte-identical routes out.
-// Port of the 2026-10-10 wire-lanes study (Lanes router, no trunks).
 import { LABEL_H } from './geometry.mjs';
 import { routePathD, routeMid, ROUTE_RADIUS } from './route.mjs';
 
-/** px between two parallel lane runs, and between two vertical legs sharing a gap. */
 export const LANE = 12;
-/** clearance a lane keeps from a card (label row included). */
 const M_CORR = 14;
-/** clearance a straight run at a port's height keeps from a card it does not touch. */
 const M_RUN = 8;
-/** the widest gap a one-bend wire bends in. */
 const GAP_MAX = 96;
-/** the closest two vertical legs may be squeezed before a crossing is cheaper. */
 const SLOT_MIN = 6;
-/** straight run kept at a port before a corner (8px corner + a visible stub). */
 const MIN_STUB = 14;
-/** lane-choice costs (px-equivalent): passing a wired port on the way in or out, crossing a one-bend wire. */
 const PORT_PENALTY = 60;
 const CROSS_PENALTY = 90;
-/** a loop that would ride ABOVE the cards pays this: loops come back along the floor. */
 const LOOP_ROOF = 600;
-/** an input this little right of its output is a backward wire. */
 const BACKWARD_DX = 24;
-const MERGE_KINDS = new Set(['or', 'and']);   // combine concatenates its inputs in port order: never reordered
+const MERGE_KINDS = new Set(['or', 'and']);
 
 const isNode = (n) => Boolean(n) && typeof n === 'object' && !Array.isArray(n) && typeof n.id === 'string';
 const near = (p, q) => Math.abs(p.x - q.x) < 0.01 && Math.abs(p.y - q.y) < 0.01;
 
-/** Drop repeated and collinear vertices: the painter and the hit test read the same clean polyline. */
 function clean(pts) {
   const out = [];
   for (const p of pts) {
@@ -55,16 +29,6 @@ function clean(pts) {
   return out;
 }
 
-/**
- * Route every wire at once.
- * @param {Array<{id:string,x:number,y:number,w:number,h:number}>} cards  card BOXES (each one's label row is added above it)
- * @param {Array<{id:string,from:string,to:string,a:{x,y},b:{x,y},loop?:boolean,pill?:boolean}>} wires
- *   from/to = card ids, a = the output anchor, b = the input anchor; `loop` prefers the floor; `pill` places
- *   the wire's "≤N" pill on its lane run nearest its source (every other wire's mid is its arc midpoint).
- * @param {{scale?:number, obstacles?:Array<{id:string,x:number,y:number,w:number,h:number}>}} [opts]
- *   obstacles: boxes every lane clears like a card (a session's header strip), never a wire end
- * @returns {Map<string,{pts:Array<{x,y}>, d:string, mid:{x,y}}>}
- */
 export function routeLanes(cards, wires, { scale = 1, obstacles = [] } = {}) {
   const s = Number(scale) > 0 ? Number(scale) : 1;
   const lane = LANE * s; const mCorr = M_CORR * s; const mRun = M_RUN * s; const gapMax = GAP_MAX * s;
@@ -79,7 +43,6 @@ export function routeLanes(cards, wires, { scale = 1, obstacles = [] } = {}) {
   }
   const hitsBox = (r, x0, x1, y0, y1) => r.x < x1 && r.r > x0 && r.y < y1 && r.b > y0;
   const runClear = (y, x0, x1, skip) => x1 - x0 < 1 || !rects.some((r) => !skip.has(r.id) && hitsBox(r, x0, x1, y - mRun, y + mRun));
-  // the gap left of x = bx (right of x = ax) that a vertical leg spanning y0..y1 may use
   const gapLeft = (bx, y0, y1, self) => {
     let L = bx - gapMax;
     for (const r of rects) if (r.id !== self && r.r <= bx + 0.5 && r.y < y1 + 4 * s && r.b > y0 - 4 * s) L = Math.max(L, r.r);
@@ -91,7 +54,6 @@ export function routeLanes(cards, wires, { scale = 1, obstacles = [] } = {}) {
     return Math.max(R, ax + stub);
   };
 
-  // 1. classify: straight, one bend in a gap (direct), laned forward, backward ------------------
   for (const R of recs) {
     const { a, b } = R; const skip = new Set([R.src.id, R.dst.id]);
     const y0 = Math.min(a.y, b.y); const y1 = Math.max(a.y, b.y);
@@ -105,7 +67,6 @@ export function routeLanes(cards, wires, { scale = 1, obstacles = [] } = {}) {
     if (runClear(b.y, gR, b.x, skip)) { R.kind = 'direct'; R.at = 'exit'; R.gap = [a.x, gR]; continue; }
   }
 
-  // 2. one lane unit per laned wire --------------------------------------------------------------
   const units = recs.filter((R) => R.kind === 'lane').map((R) => {
     const u = { key: R.id, fwd: R.fwd, loop: Boolean(R.w.loop), m: R };
     if (R.fwd) { u.x0 = R.a.x; u.x1 = R.b.x; } else { u.x0 = R.b.x - 30 * s; u.x1 = R.a.x + 30 * s; }
@@ -125,13 +86,10 @@ export function routeLanes(cards, wires, { scale = 1, obstacles = [] } = {}) {
     out.push([prev, Infinity]);
     return out;
   }
-  // Cost of a band: vertical travel, a penalty per wired port passed on the way in or out, one per
-  // one-bend wire the lane would cross; a loop pays to ride above the cards.
   function bandsFor(u) {
     const { a, b, src, dst } = u.m;
     const mid = (Math.min(a.y, b.y) + Math.max(a.y, b.y)) / 2;
     const list = [];
-    // "Above the cards" is judged on the cards alone: a band an obstacle closes from above is still the roof.
     let roof = Infinity;
     for (const r of rects) if (!r.ob && r.x < u.x1 - 1 && r.r > u.x0 + 1) roof = Math.min(roof, r.y - mCorr);
     for (const [top, bot] of freeBands(u.x0 + 1, u.x1 - 1)) {
@@ -142,13 +100,12 @@ export function routeLanes(cards, wires, { scale = 1, obstacles = [] } = {}) {
         + PORT_PENALTY * s * (between(wiredIn.get(dst.id), base, b.y) + between(wiredOut.get(src.id), base, a.y));
       cost += CROSS_PENALTY * s * directs.filter((R) => R.gap[0] < u.x1 && R.gap[1] > u.x0
         && base > Math.min(R.a.y, R.b.y) + 0.5 && base < Math.max(R.a.y, R.b.y) - 0.5).length;
-      if (u.loop && bot <= roof) cost += LOOP_ROOF * s;     // without obstacles exactly `top === -Infinity`
+      if (u.loop && bot <= roof) cost += LOOP_ROOF * s;
       list.push({ top, bot, base, dir, cost });
     }
     return list.sort((p, q) => p.cost - q.cost || p.base - q.base);
   }
 
-  // 3. tracks: shortest span first, each takes the first track LANE clear of every run it overlaps ---
   const placed = [];
   for (const R of recs) {
     if (R.kind === 'straight') placed.push({ y: R.a.y, x0: R.a.x, x1: R.b.x });
@@ -171,7 +128,6 @@ export function routeLanes(cards, wires, { scale = 1, obstacles = [] } = {}) {
     placed.push({ y, x0: u.x0, x1: u.x1 });
   }
 
-  // 4. bends: every vertical leg, with the gap it may sit in and the heights its horizontals attach at --
   const bends = [];
   const mk = (o) => {
     o.flat = Math.abs(o.y1 - o.y0) < 0.5;
@@ -193,13 +149,12 @@ export function routeLanes(cards, wires, { scale = 1, obstacles = [] } = {}) {
     if (u.fwd) {
       R.exit = mk({ y0: R.a.y, y1: y, L: R.a.x, R: exitGap, edgeL: R.a.x, edgeR: null, leftH: [R.a.y], rightH: [y] });
       R.entry = mk({ y0: y, y1: R.b.y, L: entryGap, R: R.b.x, edgeL: null, edgeR: R.b.x, leftH: [y], rightH: [R.b.y] });
-    } else {   // out to the right, down (or up) to the lane, back left along it, up into the input
+    } else {
       R.exit = mk({ y0: R.a.y, y1: y, L: R.a.x, R: exitGap, edgeL: R.a.x, edgeR: null, leftH: [R.a.y, y], rightH: [] });
       R.entry = mk({ y0: y, y1: R.b.y, L: entryGap, R: R.b.x, edgeL: null, edgeR: R.b.x, leftH: [], rightH: [y, R.b.y] });
     }
   }
 
-  // 5. cluster the legs that share a gap, order each cluster, slot it -------------------------------
   const act = bends.filter((b) => !b.flat);
   const parent = act.map((_, i) => i);
   const find = (i) => { let j = i; while (parent[j] !== j) { parent[j] = parent[parent[j]]; j = parent[j]; } return j; };
@@ -223,8 +178,6 @@ export function routeLanes(cards, wires, { scale = 1, obstacles = [] } = {}) {
     }
     return c;
   };
-  // Centre the legs in the gap `sp` apart, push right past each leg's lower bound, then left under its
-  // upper bound; the widest spacing (LANE … SLOT_MIN) the bounds allow wins.
   function place(ord, Lc, Rc) {
     const n = ord.length;
     const tryAt = (sp) => {
@@ -236,11 +189,10 @@ export function routeLanes(cards, wires, { scale = 1, obstacles = [] } = {}) {
     for (let sp = lane; sp >= slotMin; sp -= s) { const r = tryAt(sp); if (r.ok) return r; }
     return { ...tryAt(slotMin), sp: slotMin - s };
   }
-  // Order cost: crossings, plus one per px the gap forces two legs under 10px apart.
   const orderCost = (ord, Lc, Rc) => { const r = place(ord, Lc, Rc); return { c: crossCost(ord) + Math.max(0, (10 * s - r.sp) / s), r }; };
   function bestOrder(list, Lc, Rc) {
     const init = [...list].sort((p, q) => (p.edgeL != null ? 0 : 1) - (q.edgeL != null ? 0 : 1) || p.y1 - q.y1);
-    if (init.length > 6) {   // greedy insertion past six legs (Heap's walk would be 7! orders and up)
+    if (init.length > 6) {
       const out = [];
       for (const b of init) {
         let best = 0; let bc = Infinity;
@@ -255,7 +207,7 @@ export function routeLanes(cards, wires, { scale = 1, obstacles = [] } = {}) {
     let best = { ord: init, ...orderCost(init, Lc, Rc) };
     const a = [...init]; const n = a.length; const cnt = new Array(n).fill(0);
     let i = 0;
-    while (i < n && best.c > 0) {   // Heap's algorithm: every order of ≤ 6 legs
+    while (i < n && best.c > 0) {
       if (cnt[i] < i) {
         const j = i % 2 ? cnt[i] : 0;
         [a[j], a[i]] = [a[i], a[j]];
@@ -274,7 +226,6 @@ export function routeLanes(cards, wires, { scale = 1, obstacles = [] } = {}) {
   }
   for (const b of bends) if (b.flat) b.slot = (b.L + b.R) / 2;
 
-  // 6. polylines, and each wire's horizontal run (its pill sits there) -------------------------------
   const P = (x, y) => ({ x, y });
   const raw = new Map(); const runs = new Map();
   for (const R of recs) {
@@ -298,7 +249,6 @@ export function routeLanes(cards, wires, { scale = 1, obstacles = [] } = {}) {
     raw.set(R.id, clean(v.map((p) => ({ x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 }))));
   }
 
-  // 7. pills on their lane runs, nearest the source, clear of cards and of each other ----------------
   const pills = new Map(); const taken = [];
   for (const R of recs) {
     if (!R.w.pill) continue;
@@ -325,7 +275,6 @@ export function routeLanes(cards, wires, { scale = 1, obstacles = [] } = {}) {
   return out;
 }
 
-/** Crossings between the routed polylines (horizontal × vertical legs; near a shared port they don't count). */
 export function countCrossings(routes, { scale = 1 } = {}) {
   const s = Number(scale) > 0 ? Number(scale) : 1;
   const legs = [];
@@ -350,20 +299,6 @@ export function countCrossings(routes, { scale = 1 } = {}) {
   return hits.length;
 }
 
-/**
- * Route a template the way a host draws it.
- * @param {object} tpl  {nodes, wires}
- * @param {object} o
- * @param {(node:object) => {w:number,h:number}} o.sizeOf  the host's card size
- * @param {(node:object, port:string, dir:'in'|'out') => {x,y}|null} o.anchorOf  the host's port anchor
- * @param {Set<string>} [o.loopWireIds]  loop wires (they prefer the floor and carry a pill)
- * @param {(wire:object) => boolean} [o.pill]  every other wire that carries a pill
- * @param {boolean} [o.reorder]  hand OR / AND inputs out in the order with the fewest crossings
- * @param {Map<string,string>|null} [o.portMap]  a FROZEN assignment to draw with (a drag in progress)
- * @param {Array<{id,x,y,w,h}>} [o.obstacles]  boxes every lane clears (session header strips)
- * @returns {{routes: Map<string,{pts,d,mid}>, portMap: Map<string,string>}}  portMap: wireId -> the input
- *   it is DRAWN into, for the wires drawn somewhere other than their own `to.port`.
- */
 export function routeGraph(tpl, { sizeOf, anchorOf, loopWireIds = new Set(), pill = null, reorder = true, portMap = null, scale = 1, obstacles = [] } = {}) {
   const nodes = (Array.isArray(tpl?.nodes) ? tpl.nodes : []).filter(isNode);
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -381,9 +316,6 @@ export function routeGraph(tpl, { sizeOf, anchorOf, loopWireIds = new Set(), pil
   return { routes: route(map), portMap: map };
 }
 
-/** OR / AND fire the same whichever input a wire lands on: per merge card, try the orders that make
- *  geometric sense (as wired, by source x, by source y, each way) over the inputs that ARE wired, keep
- *  the fewest crossings (ties keep the earlier order, so a graph that is already tidy never changes). */
 function mergePorts(nodes, wires, { outOf, anchorOf, route, scale }) {
   let map = new Map();
   for (const merge of nodes.filter((n) => MERGE_KINDS.has(n.kind))) {

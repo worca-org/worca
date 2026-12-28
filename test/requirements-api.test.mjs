@@ -1,21 +1,23 @@
-// test/requirements-api.test.mjs — the HTTP API in mock mode, behind the flag (design §5, D12, D13).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
-import { tmpDir } from './helpers/tmp.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 
-let home; let srv; let base; let prev; let projKey; let projDir;
+let srv; let base; let prev; let projKey; let projDir;
+after(async () => {
+  srv?.closeAllConnections?.();
+  if (srv) await Promise.race([new Promise((r) => srv.close(r)), new Promise((r) => setTimeout(r, 500))]);
+  for (const k of Object.keys(prev)) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
+});
+const home = useTempHome(after, 'worca-req-api-');
 before(async () => {
-  home = tmpDir('worca-req-api-');
   prev = {};
-  for (const k of ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_FLAGS', 'WORCA_MOCK', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prev[k] = process.env[k];
-  process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_HOME = join(home, 'worca-home');
+  for (const k of ['WORCA_FLAGS', 'WORCA_MOCK', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prev[k] = process.env[k];
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_MOCK = '1';
   process.env.WORCA_FLAGS = 'requirements';
-  (await import('../src/core/db.mjs'))._resetForTests();
   projDir = await mkdtemp(join(home, 'shop-'));
   const { addProject } = await import('../src/core/projects.mjs');
   projKey = (await addProject({ name: 'shop', path: projDir })).find((p) => p.name === 'shop').key;
@@ -23,18 +25,11 @@ before(async () => {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
 });
-after(async () => {
-  srv?.closeAllConnections?.();
-  if (srv) await Promise.race([new Promise((r) => srv.close(r)), new Promise((r) => setTimeout(r, 500))]);
-  for (const k of Object.keys(prev)) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
-  (await import('../src/core/db.mjs'))._resetForTests();   // release the sqlite handle (Windows cannot unlink an open file)
-  await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-});
 
 const call = async (method, path, body) => {
   const r = await fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const text = await r.text();
-  let json = null; try { json = JSON.parse(text); } catch { /* markdown */ }
+  let json = null; try { json = JSON.parse(text); } catch {}
   return { status: r.status, json, text, headers: r.headers };
 };
 const waitFor = async (pred, ms = 5000) => { const t0 = Date.now(); while (!(await pred())) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 20)); } };
@@ -138,8 +133,6 @@ test('PUT early-start-reason: sets, trims, clears; refuses long, non-text, archi
   } finally { ws.close(); }
 });
 
-// The route table is the one list both the registration and this test use, so a new route cannot be
-// added without the flag-off check covering it.
 const fill = (path) => path.replace(':scopeType/:scopeKey', `project/${projKey}`).replace(':seq', '1')
   .replace('/criteria/:id', '/criteria/R-po-1').replace('/assumptions/:id', '/assumptions/A-1').replace(':section', 'actors')
   .replace(':attId', 'ratt_000000000000').replace(':msgId', '1').replace('/proposals/:n', '/proposals/1');
@@ -154,8 +147,6 @@ test('the route table is exactly what gets registered', async () => {
   assert.ok(REQUIREMENTS_ROUTES.length >= 19);
   for (const p of ['/:seq/start', '/:seq/revert']) assert.ok(REQUIREMENTS_ROUTES.some((r) => r.method === 'POST' && r.path.endsWith(p)), p);
   for (const r of REQUIREMENTS_ROUTES) assert.doesNotMatch(fill(r.path), /:/, `every param is substituted: ${r.path}`);
-  // A7 §5: the brief routes come before the /:seq routes (else `brief` would be read as a feature seq),
-  // and brief-addition sits right after follow-up.
   const keys = REQUIREMENTS_ROUTES.map((r) => `${r.method} ${r.path}`);
   const at = (m, p) => keys.indexOf(`${m} /api/requirements${p}`);
   const brief = [['GET', ''], ['POST', ''], ['DELETE', ''], ['GET', '/markdown'], ['PUT', '/sections/:section'], ['DELETE', '/sections/:section/edited']]
@@ -206,6 +197,16 @@ test('create: a valid scopeType with a missing or bad scopeKey says scopeKey is 
   assert.equal(bad.json.error, 'scopeType must be "project" or "workspace"');
 });
 
+test('a create while every job slot is taken answers 409 and makes no feature: one would stay at "looking" for good', async () => {
+  const { holdSlot, MAX_JOBS } = await import('../src/core/requirements/interview.mjs');
+  const { listFeatures } = await import('../src/core/requirements/store.mjs');
+  const before = listFeatures({ archived: true }).length;
+  const releases = Array.from({ length: MAX_JOBS }, () => holdSlot());
+  try {
+    assert.equal((await call('POST', '/api/requirements', { scopeType: 'project', scopeKey: projKey, title: 'No room', description: 'd' })).status, 409);
+  } finally { for (const free of releases) free(); }
+  assert.equal(listFeatures({ archived: true }).length, before);
+});
 
 test('bulk confirm and follow-up routes', async () => {
   const c = await call('POST', '/api/requirements', { scopeType: 'project', scopeKey: projKey, title: 'Bulk', description: 'd' });
@@ -276,7 +277,6 @@ test('a revision after the interview is done: answers to an earlier round, 202, 
   assert.ok(newRound.id > rev.id, 'a new round runs after the revision');
 });
 
-// ── the list's interview info and look cost (A1.1 Task 5) ──
 async function listWith(deps, path = '/api/requirements') {
   const express = (await import('express')).default;
   const { registerRequirementsRoutes } = await import('../src/core/requirements/routes.mjs');
@@ -313,7 +313,6 @@ test('the list: lookCostUsd is the median of the current model own looks, never 
   assert.equal((await listWith(stub('cost-model-a'))).json.lookCostUsd, 0.3);
   assert.equal((await listWith(stub('cost-model-b'))).json.lookCostUsd, 5);
   assert.equal((await listWith(stub('cost-model-none'))).json.lookCostUsd, null, 'a model without looks gets no borrowed price');
-  // the feature page's "Look closer · about $X" is the same model-scoped estimate as the New feature line
   const view = async (model) => (await listWith(stub(model), `/api/requirements/${f.seq}`)).json.feature.lookCostUsd;
   assert.equal(await view('cost-model-a'), 0.3);
   assert.equal(await view('cost-model-b'), 5);
@@ -323,8 +322,6 @@ test('the list: lookCostUsd is the median of the current model own looks, never 
   assert.equal(broken.json.feature.lookCostUsd, null);
 });
 
-// A per-run note: start forwards it, the run-in-progress guard names its code, and POST /:seq/note-check is advisory.
-// A bare express app with fake run deps, over the same temp database as the server above.
 const readyNoteSpec = async () => (await import('../src/core/requirements/spec.mjs')).emptySpec();
 async function noteApp(deps) {
   const { default: express } = await import('express');

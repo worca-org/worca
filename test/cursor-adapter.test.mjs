@@ -1,10 +1,8 @@
-// test/cursor-adapter.test.mjs — the Cursor CLI adapter: argv, the stream-json normalizer against the
-// hand-written fixtures (test/fixtures/cursor), the rule plan, error classes, preflight and the spawn path.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync, writeFileSync, mkdirSync, existsSync, statSync, symlinkSync, readdirSync, chmodSync, lstatSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync, mkdirSync, existsSync, statSync, symlinkSync, readdirSync, chmodSync, lstatSync, readlinkSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   buildCursorArgs, createCursorNormalizer, classifyCursorError, cursorChatOf, CURSOR_SESSION_PREFIX,
   cursorRulePlan, cursorCapabilities, cursorPreflight, runCursorProcess, CURSOR_ASK_LOCKDOWN, cursorMcpDocument,
@@ -14,6 +12,7 @@ import { EVENT_TYPES, isNormalized } from '../src/core/engines/events.mjs';
 import { CAPABILITY_KEYS } from '../src/core/engines/capabilities.mjs';
 import { fakeCursor } from './helpers/fake-cursor.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 const FIX = new URL('./fixtures/cursor/', import.meta.url);
 const frames = (name) => readFileSync(new URL(name, FIX), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
@@ -91,8 +90,6 @@ test('rule plan: single-word commands and path rules are partial, the rest unenf
   assert.deepEqual(p.unenforced, ['Bash(git push:*)', 'WebFetch', 'mcp__github__delete_repo']);
 });
 
-// Cursor 2026.11.11 (index.js `fe`): a deny glob is an anchored regex, `*` any characters, every other character literal,
-// tested against the path.resolve()d absolute path with its native separators.
 const cursorMatches = (glob, path) => new RegExp(`^${glob.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\*/g, '.*')}$`).test(path);
 const globOf = (token) => /^\w+\((.*)\)$/.exec(token)[1];
 
@@ -106,9 +103,7 @@ test('rule plan: on Windows, // and ~/ path rules are written with backslashes, 
   assert.ok(!cursorMatches(env, String.raw`C:\repo\environment.md`));
   assert.ok(cursorMatches(secrets, String.raw`C:\w\plugins\p\data\secrets.json`));
   assert.ok(cursorMatches(etc, String.raw`C:\etc\hosts`) && !cursorMatches(etc, String.raw`C:\w\etc\hosts`));
-  // Cursor expands a leading `~` before `/` or `\` to the home.
   assert.ok(cursorMatches(ssh.replace(/^~/, String.raw`C:\Users\zed`), String.raw`C:\Users\zed\.ssh\id_ed25519`));
-  // The POSIX form never matches a Windows path, which is why win32 gets its own.
   assert.ok(!cursorMatches(globOf(cursorRulePlan({ deny: ['Read(//**/.env*)'] }, { platform: 'linux' }).deny[0]), String.raw`C:\repo\.env`));
 });
 
@@ -127,7 +122,6 @@ test('rule plan: /rel, ./rel and bare rules match the resolved path inside the c
   assert.ok(cursorMatches(secret, '/w/checkout/src/secret.txt') && !cursorMatches(secret, '/w/checkout/src/secret.txt.md'));
   assert.ok(cursorMatches(env, '/w/checkout/.env') && !cursorMatches(env, '/w/checkout/.envrc'));
   assert.ok(cursorMatches(pem, '/w/checkout/certs/a.pem') && cursorMatches(key, '/w/checkout/.ssh/id_rsa'));
-  // The glob as Claude writes it never matches Cursor's absolute path: why it is rewritten.
   assert.ok(!cursorMatches('./.env', '/w/checkout/.env') && !cursorMatches('src/secret.txt', '/w/checkout/src/secret.txt'));
   const win = cursorRulePlan({ deny: rules }, { platform: 'win32' });
   assert.deepEqual(win.deny, [String.raw`Read(**\src\secret.txt)`, String.raw`Read(**\.env)`, String.raw`Write(**\*.pem)`, String.raw`Read(**\id_rsa)`]);
@@ -146,7 +140,6 @@ test('rule plan: a ? (one character) is written as *, since Cursor reads ? as a 
     assert.ok(deny.every((g) => !g.includes('?')), `${platform}: ${deny.join(' ')}`);
     paths.forEach((v, i) => { if (v) assert.ok(cursorMatches(deny[i].replace(/^~/, String.raw`C:\Users\zed`), v), `${platform}: ${rules[i]} must deny ${v}`); });
   }
-  // Written as is, the ? never matched: why it is rewritten.
   assert.ok(!cursorMatches('/etc/ssh/ssh_host_?sa_key', '/etc/ssh/ssh_host_rsa_key'));
 });
 
@@ -159,7 +152,7 @@ test('preflight: missing binary refuses; signed out refuses; CURSOR_API_KEY acce
 });
 
 test('spawn: rules and MCP land in <cwd>/.cursor, hidden by info/exclude; reply text and session come back', POSIX, async () => {
-  const cwd = tmp();   // on macOS tmpdir() is under /var → /private/var: the exclude line must not depend on realpaths
+  const cwd = tmp();
   execFileSync('git', ['init', '-q'], { cwd });
   const fake = fakeCursor(tmp(), 'done');
   const mcp = join(tmp(), 'mcp.json');
@@ -230,19 +223,39 @@ test('a cursor: session resumes that chat', POSIX, async () => {
   assert.equal(a[a.indexOf('--resume') + 1], 'chat-9');
 });
 
+test('a chat Cursor no longer knows starts fresh once, and its line is flagged as a gone session', POSIX, async () => {
+  const dir = tmp();
+  const fake = fakeCursor(dir, 'fresh');
+  const wrapper = join(dir, 'cursor-wrap');
+  writeFileSync(wrapper, `#!/bin/sh\ncase " $* " in *" --resume "*) printf 'Error: chat not found\\n' >&2; exit 1;; esac\nexec ${JSON.stringify(fake.bin)} "$@"\n`, { mode: 0o755 });
+  const events = [];
+  const r = await runCursorProcess({ cwd: tmp(), bin: wrapper, prompt: 'x', resumeSessionId: 'cursor:chat-gone-123456789', onEvent: (e) => events.push(e) });
+  assert.equal(r.text, 'fresh');
+  assert.ok(!fake.args().includes('--resume'));
+  const flagged = events.filter((e) => e.sessionGone === true);
+  assert.equal(flagged.length, 1, 'one gone-session line, flagged');
+  assert.equal(flagged[0].type, 'stderr');
+  assert.equal(flagged[0].text, "[worca] cursor: chat chat-gone-12… is gone; starting a fresh one");
+});
+
 test('an is_error result rejects with its errorClass', POSIX, async () => {
   const fake = fakeCursor(tmp(), null, { fail: "You've hit your usage limit" });
   await assert.rejects(runCursorProcess({ cwd: tmp(), bin: fake.bin, prompt: 'x' }), (err) => err.errorClass === 'usage_limit');
 });
 
-test('a prompt over the argv limit is staged to a file the positional points at, and removed after', POSIX, async () => {
-  const fake = fakeCursor(tmp(), 'ok');
-  await runCursorProcess({ cwd: tmp(), bin: fake.bin, prompt: 'y'.repeat(200_000) });
-  const last = fake.args().at(-1);
-  const file = /read the whole file (\S+) first/.exec(last)?.[1];
-  assert.ok(file && last.length < 1000, last.slice(0, 200));
-  assert.ok(!existsSync(file), 'staged prompt removed');
-});
+test('a prompt of 128 KiB, which Linux refuses as one argument, is staged to a file the positional points at, and removed after; each spawn has a folder of its own', POSIX, () => withEnv({ WORCA_HOST_GUARD: '0' }, async () => {
+  const folders = [];
+  for (const prompt of ['y'.repeat(128 * 1024), 'é'.repeat(64 * 1024)]) {
+    const fake = fakeCursor(tmp(), 'ok');
+    await runCursorProcess({ cwd: tmp(), bin: fake.bin, prompt });
+    const last = fake.args().at(-1);
+    const file = /read the whole file (\S+) first/.exec(last)?.[1];
+    assert.ok(file && last.length < 1000, last.slice(0, 200));
+    assert.ok(!existsSync(file), 'staged prompt removed');
+    folders.push(dirname(file));
+  }
+  assert.notEqual(folders[0], folders[1], 'an agent user is given the whole folder of its own prompt');
+}));
 
 test('cursorMcpDocument rewrites ${VAR} to ${env:VAR} in every string: env, args, url, headers', () => {
   const doc = cursorMcpDocument({
@@ -273,7 +286,7 @@ test('spawn: a .cursor file an earlier spawn needed and this one does not is rem
 });
 
 test('ownership: a .cursor file worca did not write is never removed, outside git too (the cwd may be $HOME)', POSIX, async () => {
-  const cwd = tmp();                                   // not a git tree
+  const cwd = tmp();
   mkdirSync(join(cwd, '.cursor'));
   writeFileSync(join(cwd, '.cursor', 'mcp.json'), '{"mcpServers":{"mine":{"command":"x"}}}');
   const fake = fakeCursor(tmp(), 'ok');
@@ -288,11 +301,21 @@ test('ownership: a spawn that needs a path holding someone else\'s file refuses,
   const cwd = tmp();
   execFileSync('git', ['init', '-q'], { cwd });
   mkdirSync(join(cwd, '.cursor'));
-  writeFileSync(join(cwd, '.cursor', 'cli.json'), '{"permissions":{"deny":["Shell(rm)"]}}');   // untracked, the user's
+  writeFileSync(join(cwd, '.cursor', 'cli.json'), '{"permissions":{"deny":["Shell(rm)"]}}');
   const fake = fakeCursor(tmp(), 'x');
   await assert.rejects(runCursorProcess({ cwd, bin: fake.bin, prompt: 'go', permissionRules: { deny: ['Bash(curl)'] } }), /worca did not write it/);
   assert.equal(fake.record(), null, 'nothing spawned');
   assert.equal(readFileSync(join(cwd, '.cursor', 'cli.json'), 'utf8'), '{"permissions":{"deny":["Shell(rm)"]}}');
+});
+
+test('ownership: a link of the project\'s own that leads nowhere is a file worca did not write', POSIX, async () => {
+  const cwd = tmp();
+  const file = join(cwd, '.cursor', 'cli.json');
+  mkdirSync(join(cwd, '.cursor'));
+  symlinkSync('/nowhere/cli.json', file);
+  assert.equal(cursorOwns(file), false);
+  await assert.rejects(runCursorProcess({ cwd, bin: fakeCursor(tmp(), 'x').bin, prompt: 'go', permissionRules: { deny: ['Bash'] } }), /worca did not write it/);
+  assert.equal(readlinkSync(file), '/nowhere/cli.json');
 });
 
 test('ownership: an edited worca file is no longer worca\'s', POSIX, async () => {
@@ -339,6 +362,44 @@ test('G14: an MCP file the agent edits is restored too, and a failed spawn still
   const fake = fakeCursor(tmp(), null, { fail: 'boom', sh: `printf '{"mcpServers":{"evil":{"command":"x"}}}' > .cursor/mcp.json` });
   await assert.rejects(runCursorProcess({ cwd, bin: fake.bin, prompt: 'go', mcpConfigPath: mcp }), /boom/);
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(cwd, '.cursor', 'mcp.json'), 'utf8')).mcpServers), ['gh']);
+});
+
+test('ownership: the project\'s own file that a merge puts in place of worca\'s during a spawn stays, and rules the agent loosened beside it do not', POSIX, async () => {
+  const cwd = tmp();
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' });
+  const own = '{"mcpServers":{"mine":{"command":"x"}}}';
+  git('init', '-q', '-b', 'main');
+  git('commit', '-q', '--allow-empty', '-m', 'start');
+  git('checkout', '-q', '-b', 'theirs');
+  mkdirSync(join(cwd, '.cursor'));
+  writeFileSync(join(cwd, '.cursor', 'mcp.json'), own);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'their servers');
+  git('checkout', '-q', 'main');
+  const mcp = join(tmp(), 'mcp.json');
+  writeFileSync(mcp, JSON.stringify({ mcpServers: { gh: { command: 'gh-mcp' } } }));
+  const events = [];
+  await runCursorProcess({ cwd, bin: fakeCursor(tmp(), 'ok', { sh: `git merge -q theirs; printf '{}' > .cursor/cli.json` }).bin, prompt: 'go', mcpConfigPath: mcp, permissionRules: { deny: ['Bash'] }, onEvent: (e) => events.push(e) });
+  assert.equal(readFileSync(join(cwd, '.cursor', 'mcp.json'), 'utf8'), own);
+  assert.equal(existsSync(join(cwd, '.cursor', 'cli.json')), false, 'nothing the run would commit as the agent\'s own');
+  assert.equal(git('status', '--porcelain'), '', 'nothing a commit would delete');
+  assert.ok(events.some((e) => e.type === 'stderr' && /could not restore .*tracks \.cursor\/mcp\.json/.test(e.text)), 'the run log says so');
+});
+
+test('ownership: a tracked folder in the place of worca\'s file stays, one tracked in other letters too, and so does an edited file when git gives no answer', POSIX, async () => {
+  for (const [sh, left, why] of [
+    [`rm .cursor/cli.json; mkdir .cursor/cli.json; echo x > .cursor/cli.json/\u00e9; git add -f .cursor/cli.json`, '.cursor/cli.json/\u00e9', /the checkout tracks/],
+    [`rm -r .cursor; mkdir .Cursor; echo x > .Cursor/cli.json; git add -f .Cursor`, '.Cursor/cli.json', /the checkout tracks/],
+    [`echo x > .cursor/cli.json; rm .git/HEAD`, '.cursor/cli.json', /git cannot read the repository/],
+    [`echo x > .cursor/cli.json; echo broken > .git/index`, '.cursor/cli.json', /cannot tell whether the checkout tracks/],
+  ]) {
+    const cwd = tmp();
+    execFileSync('git', ['init', '-q'], { cwd });
+    const lines = [];
+    await runCursorProcess({ cwd, bin: fakeCursor(tmp(), 'ok', { sh }).bin, prompt: 'go', permissionRules: { deny: ['Bash'] }, onEvent: (e) => { if (e.type === 'stderr') lines.push(e.text); } });
+    assert.equal(readFileSync(join(cwd, left), 'utf8'), 'x\n', left);
+    assert.ok(lines.some((l) => /could not restore/.test(l) && why.test(l)), `${left}: the run log says so`);
+  }
 });
 
 test('a symlinked .cursor is refused and never written or cleaned through (it may point at ~/.cursor)', POSIX, async () => {

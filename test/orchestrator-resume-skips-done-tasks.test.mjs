@@ -1,7 +1,3 @@
-// A run paused in the middle of a decomposed implement step resumes at the task it was on:
-// the tasks that finished before the pause are not run again, the paused one is. A task
-// whose file changed while the run was paused runs again (its content digest moved), and so
-// does one whose edits a `git checkout .` / `git stash` took away during the pause.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, appendFile, writeFile } from 'node:fs/promises';
@@ -19,7 +15,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
-// settings/agent lookups resolve under HOME, not WORCA_HOME (test/orchestrator-recovery-release.test.mjs).
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
@@ -35,8 +30,6 @@ after(async () => {
   await rm(sandboxHome, { recursive: true, force: true });
 });
 
-/** task -> decomposer -> implementer(expands) -> End. The mock decomposer writes phase 1
- *  (p1t1, p1t2) and phase 2 (p2t1). */
 const GRAPH = {
   id: 'wf_resume_skips_done',
   name: 'Resume skips done tasks',
@@ -60,8 +53,6 @@ const abortable = (ctx) => new Promise((_r, rej) => {
   if (ctx.signal?.aborted) onAbort(); else ctx.signal?.addEventListener('abort', onAbort, { once: true });
 });
 
-/** Run 1: phase 1 finishes, the run pauses inside p2t1. Returns what the resume needs.
- *  `edits` (task id → { file: content }) are written into the run's work tree by that task. */
 async function pausedInPhaseTwo(edits = {}) {
   await writeGraphWorkflow(GRAPH);
   const dir = gitDir('skipdone');
@@ -75,6 +66,7 @@ async function pausedInPhaseTwo(edits = {}) {
         if (mine.delayMs) await new Promise((r) => setTimeout(r, mine.delayMs));
         for (const [file, text] of Object.entries(mine.files || {})) await writeFile(join(first.workDir, file), text);
         if (ctx.slice.id !== 'p2t1') return { status: 'ok', summary: `did ${ctx.slice.id}` };
+        if (mine.finishes) { first.pause(); return { status: 'ok', summary: 'did p2t1' }; }
         queueMicrotask(() => first.pause());
         return abortable(ctx);
       },
@@ -83,12 +75,12 @@ async function pausedInPhaseTwo(edits = {}) {
   const res = await first.run();
   assert.equal(res.status, 'paused', JSON.stringify(res));
   const done = first.getState().steps.filter((s) => s.kind === 'task' && s.status === 'done').map((s) => s.taskId).sort();
-  assert.deepEqual(done, ['p1t1', 'p1t2'], 'phase 1 finished before the pause');
+  assert.deepEqual(done, ['p1t1', 'p1t2', ...(edits.p2t1?.finishes ? ['p2t1'] : [])], 'phase 1 finished before the pause');
   const saved = readPipelineForResume(first.state.id);
   return { dir, first, saved };
 }
 
-async function resume(dir, saved) {
+async function resume(dir, saved, edits = {}) {
   const ran = [];
   const second = createOrchestrator({
     projectDir: dir, claude: { mock: true }, auto: false, resume: saved,
@@ -96,6 +88,7 @@ async function resume(dir, saved) {
       producer: async (ctx) => {
         if (!ctx.slice) return runAgentExecution(ctx);
         ran.push(ctx.slice.id);
+        for (const [file, text] of Object.entries(edits[ctx.slice.id] || {})) await writeFile(join(second.workDir, file), text);
         return { status: 'ok', summary: `did ${ctx.slice.id}` };
       },
     },
@@ -126,7 +119,6 @@ test('a task that finishes while the run is pausing is not run again', { timeout
     runners: {
       producer: async (ctx) => {
         if (!ctx.slice) return runAgentExecution(ctx);
-        // p1t1 is still finishing when the pause lands; p1t2 is cut off by it.
         if (ctx.slice.id === 'p1t1') { await new Promise((r) => setTimeout(r, 50)); first.pause(); return { status: 'ok', summary: 'did p1t1' }; }
         return abortable(ctx);
       },
@@ -168,9 +160,6 @@ test('resume re-runs a finished task whose file changed during the pause', { tim
   assert.deepEqual(ran, ['p1t2', 'p2t1']);
 });
 
-// Phase 1: p1t1 edits the tracked app.txt and adds a file, p1t2 only adds a file. The two run side
-// by side in one work tree, so a task's record holds whatever changed while it ran: p1t1 writes late,
-// after p1t2 has finished, so p1t2's record holds only two.txt.
 const PHASE_ONE_EDITS = {
   p1t1: { delayMs: 300, files: { 'app.txt': 'v1', 'one.txt': 'one' } },
   p1t2: { files: { 'two.txt': 'two' } },
@@ -179,14 +168,14 @@ const PHASE_ONE_EDITS = {
 test('resume re-runs only the finished task whose edit a `git checkout` of one file reverted', { timeout: 60000 }, async () => {
   const { dir, first, saved } = await pausedInPhaseTwo(PHASE_ONE_EDITS);
   assert.notEqual(first.workDir, dir, 'the run works in its own worktree');
-  execSync('git checkout -- app.txt', { cwd: first.workDir });    // back to v0; p1t2's two.txt untouched
+  execSync('git checkout -- app.txt', { cwd: first.workDir });
   const { ran } = await resume(dir, saved);
   assert.deepEqual(ran, ['p1t1', 'p2t1']);
 });
 
 test('resume re-runs every finished task after `git checkout .`, which empties the files they created', { timeout: 60000 }, async () => {
   const { dir, first, saved } = await pausedInPhaseTwo(PHASE_ONE_EDITS);
-  execSync('git checkout -- .', { cwd: first.workDir });          // app.txt back to v0; new (intent-to-add) files emptied
+  execSync('git checkout -- .', { cwd: first.workDir });
   assert.equal(readFileSync(join(first.workDir, 'two.txt'), 'utf8'), '', 'checkout empties an intent-to-add file');
   const { ran } = await resume(dir, saved);
   assert.deepEqual(ran, ['p1t1', 'p1t2', 'p2t1']);
@@ -204,4 +193,21 @@ test('a file the user edited to new content during the pause does not re-run the
   await writeFile(join(first.workDir, 'app.txt'), 'v1 plus the user fix');
   const { ran } = await resume(dir, saved);
   assert.deepEqual(ran, ['p2t1']);
+});
+
+test('a finished task whose edit is gone runs again even after an earlier task has written the same file anew', { timeout: 60000 }, async () => {
+  const { dir, first, saved } = await pausedInPhaseTwo({ p1t1: { files: { 'app.txt': 'v1' } }, p2t1: { files: { 'app.txt': 'v2' }, finishes: true } });
+  execSync('git checkout -- app.txt', { cwd: first.workDir });
+  const { ran } = await resume(dir, saved, { p1t1: { 'app.txt': 'v1 again' } });
+  assert.ok(ran.includes('p1t1') && ran.includes('p2t1'), JSON.stringify(ran));
+});
+
+test('the edits of a task are recorded for every checkout of the run or not at all', async () => {
+  const orch = createOrchestrator({ projectDir: gitDir('sliceall'), claude: { mock: true } });
+  const other = gitDir('sliceall-2');
+  orch.workDirs = new Map([['a', orch.projectDir], ['b', other]]);
+  const before = await orch._sliceTrees();
+  assert.deepEqual(await orch._sliceWorktree(before), { a: [], b: [] });
+  await rm(join(other, '.git'), { recursive: true });
+  assert.equal(await orch._sliceWorktree(before), null);
 });

@@ -1,5 +1,3 @@
-// test/ui-marketplace-shell.test.mjs — the Marketplace page in the app (marketplace P3): tabs and sub-routes, one load per
-// entry, plugins-changed, the three tabs and the sheets and dialogs behind them.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -132,7 +130,6 @@ test('a plugins-changed render held back under #plugin-modal lands when it close
   const routes = { 'GET /api/plugins/acme/config': [200, { sources: [], channels: [] }] };
   const { doc, go, frame } = await boot({ routes });
   await go('marketplace');
-  // Team policy › Configure… opens Settings in #plugin-modal and keeps the page (no tile: P4's tiles open the sheet).
   const b = doc.createElement('button'); b.className = 'pl-policy-configure'; b.dataset.name = 'acme';
   doc.querySelector('section[data-view="team-policy"]').appendChild(b);
   b.click(); await settle();

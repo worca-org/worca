@@ -1,10 +1,3 @@
-// test/telegram-chat-worker.test.mjs — the telegram-chat example plugin's
-// worker, driven in-process with an injected fetchFn/_sleep and a fake channel
-// ctx (github-source-connector precedent). Assertion matrix ported from the
-// pre-1.0 telegram adapter tests: poll cycle (first poll timeout=0), 429
-// retry_after, cursor persistence via state deltas + replay guard, /cmd@bot
-// handling, edited_message skip, HTML rendering, send split + 429 ladder +
-// error-kind mapping.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -73,7 +66,7 @@ test('start: getMe identity; poll cycle emits normalized inbound + persists curs
           { update_id: 10, message: { message_id: 3, chat: { id: 42, type: 'private' }, from: { id: 9 }, text: '/pause@worca_bot now' } },
         ] });
       }
-      return new Promise(() => {}); // second poll hangs (long poll)
+      return new Promise(() => {});
     }
     throw new Error(`unexpected url ${url}`);
   };
@@ -177,7 +170,7 @@ test('send: HTML render, 4096 split on line boundaries, ladder + kind mapping', 
   await assert.rejects(w.send('42', msg), (err) => err.kind === 'rate-limit' && err.retryAfterMs === 1000);
   mode = '403';
   await assert.rejects(w.send('42', msg), (err) => err.kind === 'plugin' && /blocked|start/.test(err.message));
-  mode = '400';   // a chat that is not found fails the same way again: the host must not retry it
+  mode = '400';
   await assert.rejects(w.send('42', msg), (e) => e.permanent === true && e.kind === 'plugin' && /chat not found/.test(e.message));
 });
 
@@ -195,11 +188,11 @@ test('splitText/withRetryLadder/HTML escapes: line preference, never over the li
       );
     } },
     { name: 'splitText never emits a chunk longer than limit (newline-at-limit off-by-one)', run: () => {
-      const s = 'a'.repeat(10) + '\n' + 'b'.repeat(9); // newline at index 10 === limit → today [11, 9]
+      const s = 'a'.repeat(10) + '\n' + 'b'.repeat(9);
       for (const c of splitText(s, 10)) assert.ok(c.length <= 10, `chunk ${c.length} > 10`);
     } },
     { name: 'splitText never splits a surrogate pair', run: () => {
-      const s = 'x'.repeat(9) + '😀' + 'y'.repeat(9); // pair straddles limit 10
+      const s = 'x'.repeat(9) + '😀' + 'y'.repeat(9);
       for (const c of splitText(s, 10)) assert.ok(c.isWellFormed(), 'ill-formed chunk');
     } },
   ]);
@@ -224,14 +217,14 @@ test('$-replacement patterns survive markdown conversion at both restore sites',
   await checkRows([
     { name: 'code spans containing $-replacement patterns survive markdown conversion verbatim', run: () => {
       const out = toTelegramHtml('run `sed s/a/$&/` now');
-      assert.match(out, /sed s\/a\/\$(&|&amp;)\//); // $& must not duplicate text or leak a \x00PH marker
+      assert.match(out, /sed s\/a\/\$(&|&amp;)\//);
       assert.ok(!/\x00/.test(out), 'no placeholder marker leaks');
       const out2 = toSlackMrkdwn("pattern `$'` and ```$`\n``` end");
       assert.ok(out2.includes("$'"), 'inline $-pattern survives');
     } },
     { name: 'bold content with $-patterns survives toSlackMrkdwn (second restore site)', run: () => {
       const out = toSlackMrkdwn('a **b$&c** d');
-      assert.match(out, /\*b\$(&|&amp;)c\*/); // T6 escapes & → &amp; in Slack output; both spellings prove no $-interpretation
+      assert.match(out, /\*b\$(&|&amp;)c\*/);
       assert.ok(!/\x01/.test(out), 'no bold marker leaks');
     } },
   ]);
@@ -287,7 +280,7 @@ test('a cursor older than 7 days (idle at start, or ageing while running) is res
         if (url.includes('/getMe')) return json({ ok: true, result: { id: 1, username: 'b' } });
         polls.push(url);
         if (polls.length === 1) {
-          clock = NOW + 8 * 86400000; // a week of empty long polls passes
+          clock = NOW + 8 * 86400000;
           return json({ ok: true, result: [] });
         }
         if (polls.length === 2) return json({ ok: true, result: [{ update_id: 12, message: { message_id: 1, chat: { id: 7 }, from: { id: 9 }, text: '/approve' } }] });
@@ -343,15 +336,11 @@ test('polls ask for message, channel_post and callback_query; a channel post com
   await w.stop();
 });
 
-// ── interactive (v0.3): ids, keyboards, presses, typed answers, surfaces, edits, reactions ─────────────────────
-
 const REF = 'AbCdEfGhIjKlMnOpQrStUvWx';
 const REF2 = 'ZyXwVuTsRqPoNmLkJiHgFeDc';
 const REF3 = 'QyXwVuTsRqPoNmLkJiHgFeDc';
 const STALE = 'This control is no longer valid. Use the newest message.';
 
-/** A Bot API fake: records every POST as {method, body}; `reply(method, body)` may return a response, else ok.
- *  sendMessage ids count up from 501; getUpdates hands out pushed updates and otherwise waits for the next push. */
 function botApi(reply = () => undefined, { me = { id: 77, username: 'worca_bot' } } = {}) {
   const calls = [];
   const queue = [];
@@ -502,7 +491,7 @@ test('presses: emitted at once with the conversation chat; the host reply become
   assert.deepEqual(await w.replyInteraction('CQ1', 'Done — the message will update shortly.'), { ok: true });
   assert.deepEqual(api.of('answerCallbackQuery')[0].body, { callback_query_id: 'CQ1', text: 'Done — the message will update shortly.' });
   assert.equal(t.timers[0].cleared, true);
-  t.timers[1].fn();   // CQ2's deadline: answered without text
+  t.timers[1].fn();
   await waitFor(() => api.of('answerCallbackQuery').length === 2);
   assert.deepEqual(api.of('answerCallbackQuery')[1].body, { callback_query_id: 'CQ2' });
   await w.replyInteraction('CQ2', 'Stopping the reply.');
@@ -546,7 +535,7 @@ test('typed answers: the press is answered at once and a ForceReply prompt names
   const api = botApi();
   const { ctx, events, state } = fakeCtx();
   const w = createTelegramWorker(ctx, { fetchFn: api.fetchFn, _sleep: async () => {} });
-  t.after(() => w.stop());   // a failed assertion must not leave the poll loop holding the file open
+  t.after(() => w.stop());
   await w.start();
   const g = { id: -500, type: 'group', title: 'devs' };
   await w.send('-500', { ...md('**Proposed run**'), controls: [{ kind: 'button', ref: REF, label: 'Request changes', style: 'secondary',
@@ -558,7 +547,7 @@ test('typed answers: the press is answered at once and a ForceReply prompt names
   assert.match(prompt.text, /<a href="tg:\/\/user\?id=5">Sam &lt;&amp;&gt;<\/a>/, 'the presser\'s name is HTML-escaped');
   assert.deepEqual(prompt.reply_parameters, { message_id: 501, allow_sending_without_reply: true });
   assert.deepEqual(api.of('answerCallbackQuery')[0].body, { callback_query_id: 'M1' });
-  await waitFor(() => (state.get('freeformPrompts') || []).some(([k]) => k === '-500:502'));   // survives a restart
+  await waitFor(() => (state.get('freeformPrompts') || []).some(([k]) => k === '-500:502'));
   api.push(
     { update_id: 2, message: { message_id: 600, chat: g, from: { id: 6 }, reply_to_message: { message_id: 502 }, text: 'not me' } },
     { update_id: 3, message: { message_id: 601, chat: g, from: { id: 5 }, reply_to_message: { message_id: 502 }, text: '/status' } },
@@ -603,9 +592,9 @@ test('surfaces: a DM is its own conversation, a forum topic or a new topic, else
   assert.deepEqual(await w.send('-500', header, { thread: { fromMessageId: '-500:22', name: 'worca: in a group' } }),
     { ok: true, chunks: 1, messageIds: ['-500:505'], threadId: '-500:r505' });
   assert.equal(bodies()[4].reply_parameters.message_id, 22);
-  await w.send('-1009:t7', header);                       // 506
+  await w.send('-1009:t7', header);
   assert.equal(bodies()[5].message_thread_id, 7);
-  await w.send('-500:r505', header);                      // 507, replies to the chain's newest message (the header)
+  await w.send('-500:r505', header);
   assert.equal(bodies()[6].reply_parameters.message_id, 505);
   api.push(
     { update_id: 4, message: { message_id: 30, chat: forum, from: { id: 5 }, message_thread_id: 7, is_topic_message: true, text: 'more' } },
@@ -621,7 +610,6 @@ test('surfaces: a DM is its own conversation, a forum topic or a new topic, else
   await w.send('-500:r505', header);
   assert.equal(bodies().at(-1).reply_parameters.message_id, 33, 'the chain answers its newest message');
   await w.stop();
-  // A restarted worker still knows the topics and chains (ctx.state), but not the starting mentions.
   const api2 = botApi();
   const w2 = createTelegramWorker(ctx, { fetchFn: api2.fetchFn, _sleep: async () => {} });
   await w2.start();
@@ -697,7 +685,7 @@ test('react: worca marks map to Telegram reactions; an add replaces, a stale rem
   await w.react('-500:r505', '-500:22', MARK.work, false);
   await w.react('-500:r505', '-500:22', MARK.ok, true);
   assert.deepEqual(R().slice(1).map((b) => b.reaction), [[], [{ type: 'emoji', emoji: '👌' }]]);
-  await w.react('-500', '-500:22', MARK.work, false);   // ⏳ was replaced by 👌 already: no call, 👌 stays
+  await w.react('-500', '-500:22', MARK.work, false);
   assert.equal(R().length, 3);
   for (const [mark, shown] of [[MARK.fail, '👎'], [MARK.stop, '🙈'], ['⏹', '🙈']]) {
     await w.react('42', '42:9', mark, true);
@@ -742,7 +730,6 @@ test('topics: a failed conversation start leaves an existing topic unbound, so i
     if (method !== 'sendMessage' || body.message_thread_id !== 7 || !fail) return undefined;
     if (fail === '400') return json({ ok: false, description: 'Bad Request: TOPIC_CLOSED' }, 400);
     if (fail === '429') return json({ ok: false, parameters: { retry_after: 30 } }, 429);
-    // Group flood control: one 20 s wait that would succeed after the host's 15 s send timeout gave up.
     if (fail === '429then') { fail = null; return json({ ok: false, parameters: { retry_after: 20 } }, 429); }
     if (fail === '429x5s') return json({ ok: false, parameters: { retry_after: 5 } }, 429);
     throw new Error('socket hang up');
@@ -772,13 +759,12 @@ test('topics: a failed conversation start leaves an existing topic unbound, so i
     sleeps.length = 0;
     await receive(id, mention);
     await assert.rejects(start(id), check, mode);
-    // The host gives up on a send after 15 s (channel-host sendMessage): a start must fail before that, never succeed late.
     assert.ok(sleeps.reduce((a, b) => a + b, 0) < 15000, `${mode}: the start waited ${sleeps} ms in all, past the host's send timeout`);
     assert.ok(!bound(), `${mode}: the topic is not persisted as bound`);
     assert.equal((await receive(id + 1, { text: '/status' })).chatId, '-1009', `${mode}: a later message in the topic carries the plain chat id`);
     id += 2;
   }
-  fail = null;   // a topic bound by a successful start stays bound, even when a second start in it fails
+  fail = null;
   await receive(40, mention);
   assert.equal((await receive(41, mention)).chatId, '-1009', 'both mentions arrive before the topic is bound');
   assert.equal((await start(40)).threadId, '-1009:t7');
@@ -787,6 +773,20 @@ test('topics: a failed conversation start leaves an existing topic unbound, so i
   fail = null;
   assert.ok(bound(), 'a failed second start keeps the live conversation\'s topic bound');
   assert.equal((await receive(42, { text: 'more' })).chatId, '-1009:t7');
+});
+
+test('topics: an answer that arrives while the first post is still on its way belongs to the new conversation', async (t) => {
+  const forum = { id: -1009, type: 'supergroup', title: 'ops', is_forum: true };
+  const { w, api, events, stop } = await tgWorker(async (method, body) => {
+    if (method !== 'sendMessage' || body.message_thread_id !== 31) return;
+    api.push({ update_id: 2, message: { message_id: 22, chat: forum, from: ADA, message_thread_id: 31, is_topic_message: true, text: 'quick answer' } });
+    await waitFor(() => events.inbound.length === 2);
+  });
+  t.after(stop);
+  api.push({ update_id: 1, message: { message_id: 21, chat: forum, from: ADA, text: '@worca_bot hi', entities: mention() } });
+  await waitFor(() => events.inbound.length === 1);
+  await w.send('-1009', md('h'), { thread: { fromMessageId: '-1009:21', name: 'worca: hi' } });
+  assert.deepEqual([events.inbound[1].text, events.inbound[1].chatId], ['quick answer', '-1009:t31']);
 });
 
 test('topics: the pointer to a new topic escapes the thread name', async (t) => {
@@ -875,6 +875,22 @@ test('albums: messages sharing a media_group_id go out as ONE message (the capti
   }
 });
 
+test('albums: stop() sends an album that still waits for more photos', async () => {
+  const api = botApi();
+  const { ctx, events, abort } = fakeCtx();
+  const { timers, setTimer, clearTimer } = fakeTimers();
+  const w = createTelegramWorker(ctx, { fetchFn: api.fetchFn, _sleep: async () => {}, setTimer, clearTimer });
+  await w.start();
+  api.push(...[40, 41].map((id) => ({ update_id: id, message: { message_id: id, date: 1700000000, chat: { id: 111, type: 'private' }, from: ADA, media_group_id: 'g1',
+    photo: [{ file_id: `p-${id}`, file_unique_id: `u${id}`, file_size: 1000 }] } })));
+  await waitFor(() => timers.length === 2);
+  assert.equal(events.inbound.length, 0);
+  await w.stop();
+  abort();
+  assert.deepEqual(events.inbound.map((m) => m.attachments.map((x) => x.name)), [['photo-40.jpg', 'photo-41.jpg']]);
+  assert.ok(timers.every((x) => x.cleared), 'no timer stays behind');
+});
+
 test('fetchFile: getFile then the file URL; the largest photo within the cap; the token only in the download URL, never in an error; 20 MB and tooBig', async () => {
   const downloads = [];
   const inits = [];
@@ -956,7 +972,7 @@ test('typing: sendChatAction now and every 4 s (topics carry their thread); a 42
   await beat(4000);
   assert.equal(api.of('sendChatAction').length, 2);
   mode = 'limit';
-  await beat(4000);                                   // 429 retry_after 9 s
+  await beat(4000);
   await beat(4000); await beat(4000);
   assert.equal(api.of('sendChatAction').length, 3, 'no request while retry_after runs');
   await beat(4000);
@@ -984,6 +1000,16 @@ test('live status: a status edit spends one 10 s budget of 429 waits, then throw
   const w = createTelegramWorker(ctx, { fetchFn: api.fetchFn, _sleep: async (ms) => { sleeps.push(ms); } });
   await assert.rejects(w.send('-500:r505', md('⏳ Working on it… · 5 s'), { edit: { messageId: '-500:507' } }), (e) => e.kind === 'rate-limit' && e.retryAfterMs === 5000);
   assert.ok(sleeps.reduce((a, b) => a + b, 0) <= 10000, `under the host's 15 s send RPC (${sleeps})`);
+});
+
+test('live status: a long reply spends one 10 s budget of 429 waits on its edit and the posts after it', async () => {
+  let edits = 0;
+  const api = botApi((method) => (method === 'sendMessage' || ++edits === 1 ? json({ ok: false, parameters: { retry_after: 6 } }, 429) : undefined));
+  const sleeps = [];
+  const w = createTelegramWorker(fakeCtx().ctx, { fetchFn: api.fetchFn, _sleep: async (ms) => { sleeps.push(ms); } });
+  await assert.rejects(w.send('-500:t12', md('a'.repeat(5000)), { edit: { messageId: '-500:507' } }), (e) => e.kind === 'rate-limit' && e.retryAfterMs === 6000);
+  assert.deepEqual([edits, api.of('sendMessage').length], [2, 1], 'the edit went through, the first post did not');
+  assert.deepEqual(sleeps, [6000], 'a second wait of 6 s no longer fits');
 });
 
 test('live status: a reply longer than one message edits the status message with the first chunk and posts the rest on the same surface, keyboard on the last', async () => {

@@ -1,24 +1,3 @@
-// tools/ci-gate.mjs — the verdict of ci.yml's `CI gate` job.
-//
-// The gate runs on every run (`if: always()`), cancelled ones too, because a job skipped by its
-// `if` reads as Success to a required check. A covered job that returns `failure` or `cancelled`
-// fails the gate; `success` and `skipped` (a docs-only PR) pass it. A run superseded by a newer
-// push to the same PR is headed "superseded" in the summary but still exits 1: a green gate on the
-// old SHA would satisfy the required check if that SHA became the PR head again before its own run
-// reported. The red mark sits only on a SHA that is no longer the head. A failed gate also names
-// each failing fast or slow shard and test file (the failure records tools/test.mjs --failures-out
-// writes), marking the files on the base branch's quarantine list. Only `node:` builtins plus
-// ./quarantine.mjs (itself `node:` only): the gate job runs no `npm ci`.
-//
-//   NEEDS                 ${{ toJSON(needs) }}  — { [jobId]: { result, outputs } }
-//   EVENT_NAME            ${{ github.event_name }}
-//   RUN_SHA               the head SHA this run tested
-//   PR_HEAD_SHA           the PR's head SHA read from the API when the gate runs (empty when the lookup failed)
-//   FAILURES_DIR          this attempt's downloaded failure records (optional; missing or garbage names nothing)
-//   BASE_QUARANTINE_ROOT  a folder holding the base branch's test/quarantine.json (optional; unreadable marks nothing)
-//
-// Exit 0 when the gate passes, 1 when it fails or the run was superseded, 2 when NEEDS is missing or not JSON.
-// The failing-test lines never change the exit code.
 import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
@@ -27,8 +6,6 @@ import { quarantinedPaths, readQuarantine } from './quarantine.mjs';
 
 const SHA = /^[0-9a-f]{40}$/;
 
-// A run is superseded only when it is a PR run and the PR's live head is a different, well-formed
-// SHA. An unknown head (a failed lookup) never excuses a cancel.
 export function isSuperseded({ event, runSha, prHeadSha }) {
   return event === 'pull_request' && SHA.test(String(prHeadSha ?? '')) && prHeadSha !== runSha;
 }
@@ -53,8 +30,6 @@ const SHARD = /^\d+\/\d+$/;
 const isRecord = (r) => r?.version === 1 && TIERS.includes(r.tier) && typeof r.shard === 'string' && SHARD.test(r.shard)
   && typeof r.node === 'string' && Array.isArray(r.files) && r.files.every((f) => typeof f === 'string');
 
-/** Every failure record (*.json) in DIR and its direct subfolders (download-artifact puts each artifact in its own
- *  folder). `unreadable` names each file that is not JSON or not a record. A missing dir has none. */
 export function readFailureRecords(dir) {
   const records = [], unreadable = [];
   const list = (d) => { try { return readdirSync(d, { withFileTypes: true }); } catch { return []; } };
@@ -81,8 +56,6 @@ const compareNode = (a, b) => {
 const shardParts = (s) => s.split('/').map(Number);
 const NO_FILE = 'no failing test file recorded (see the job log)';
 
-/** The gate summary's failing-test lines, in job order: tier (fast, slow, all), then Node version, then shard index.
- *  A test job that failed with no record of its tier gets one job-level line. */
 export function failureLines(records, { quarantined = new Set(), needs = {} } = {}) {
   const sorted = [...records].sort((a, b) => TIERS.indexOf(a.tier) - TIERS.indexOf(b.tier) || compareNode(a.node, b.node)
     || shardParts(a.shard)[0] - shardParts(b.shard)[0] || shardParts(a.shard)[1] - shardParts(b.shard)[1]);
@@ -97,7 +70,6 @@ export function failureLines(records, { quarantined = new Set(), needs = {} } = 
   return out;
 }
 
-/** The test-file paths on ROOT's test/quarantine.json (a missing list is empty; an invalid one throws). */
 export function quarantinedTests(root) {
   return quarantinedPaths(readQuarantine(root), 'test');
 }
@@ -111,7 +83,6 @@ export function renderSummary(verdict, { prHeadSha, lines = [] } = {}) {
   return out.join('\n') + '\n';
 }
 
-/** The failing-test lines for a failed gate; anything unreadable is one stderr note and never fails the step. */
 function summaryLines(needs, { failuresDir, quarantineRoot }) {
   let records = [];
   if (failuresDir) {

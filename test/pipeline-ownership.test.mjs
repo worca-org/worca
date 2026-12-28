@@ -1,4 +1,3 @@
-// test/pipeline-ownership.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -29,10 +28,10 @@ test('touchHeartbeat advances only heartbeat_at and only while running/pausing',
   claimPipelineOwnership('own00003', { pid: 7, host: 'h1', now: 1000 });
   assert.equal(touchHeartbeat('own00003', { now: Date.parse('2026-06-09T00:05:00Z') }), 1);
   const r = row('own00003');
-  assert.equal(r.owner_pid, 7);                                 // untouched
-  assert.equal(r.heartbeat_at, '2026-06-09T00:05:00.000Z');    // advanced
+  assert.equal(r.owner_pid, 7);
+  assert.equal(r.heartbeat_at, '2026-06-09T00:05:00.000Z');
   seedPipelineRow({ id: 'own00004', status: 'done' });
-  assert.equal(touchHeartbeat('own00004'), 0);                  // guarded
+  assert.equal(touchHeartbeat('own00004'), 0);
 });
 
 test('clear NULLs all three columns', () => {

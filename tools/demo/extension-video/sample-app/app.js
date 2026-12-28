@@ -1,4 +1,3 @@
-// Acme Pulse: the monthly/annual billing toggle on the pricing cards.
 const toggle = document.querySelector('[data-billing]');
 toggle?.addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-period]');

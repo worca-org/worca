@@ -1,27 +1,11 @@
-// test/ui-history-workspace-pr.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM } from 'jsdom';
-import { cardAlertOf } from './helpers/feedback.mjs';
-import { backdropClick, pressEscape, discardPrompt, discardChanges } from './helpers/popups.mjs';
+import { cardAlertOf, lastToast } from './helpers/feedback.mjs';
+import { backdropClick, pressEscape, discardPrompt, discardChanges, keepEditing } from './helpers/popups.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
-
-// Workspace runs: one PR per AFFECTED member repo. The saved-run detail header's
-// per-repo list and the workspace Ship-it dialog (per-repo rows, sequential POSTs,
-// per-repo failure + retry, cross-linking). The old History list card and its
-// Create-PR hop were retired when the Runs list replaced the History view.
-//
-// The harness below (boot … remotesCalls, openModal) is a verbatim copy of
-// test/ui-history-shipit.test.mjs:1-228 — the suites do not import each other.
-//
-// boot()/settle()/go() are a deliberate local copy of
-// test/ui-history-detail.test.mjs:25-96 — the suites do not import each other.
-// prTokens()/dispatchPr() mirror test/ui-history-pr-phase.test.mjs:45-46.
-//
-// Each test gets a fresh DOM + a fresh module import (cache-busted) so module
-// top-level state (pendingShipIt, shipItClose, histDetailState) can't leak.
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 
@@ -31,7 +15,6 @@ async function boot({ fetchHandler, url = 'http://localhost:4317/' } = {}) {
   const dom = new JSDOM(readIndexHtml(), { url });
   const { window } = dom;
 
-  // jsdom doesn't implement scrollIntoView; the viewer modal calls it on open.
   window.Element.prototype.scrollIntoView = function () {};
 
   const wsBox = { ws: null };
@@ -75,15 +58,13 @@ async function boot({ fetchHandler, url = 'http://localhost:4317/' } = {}) {
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
     try {
       Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true });
-    } catch {
-      /* read-only global already present — leave it */
-    }
+    } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
 
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0)); // let loadProjects/loadConfig settle
+  await new Promise((r) => setTimeout(r, 0));
 
   return { window, calls, wsBox };
 }
@@ -105,11 +86,8 @@ const ROW = {
   startedAt: '2026-08-17T20:54:42Z', branch: 'worca-cc/log-ux-fcec04e8',
   sourceBranch: 'feat/log-ux', survived: true, added: 12, removed: 3,
   totalCostUsd: 153.21, totalActiveMs: 6000000, mtime: 1,
-  pauseReason: null, retainedWork: null, pr: null,     // resolved: no PR yet
+  pauseReason: null, retainedWork: null, pr: null,
 };
-// Fresh object per boot: a successful ship MUTATES the row it is handed
-// (`record.pr = pr`, and the record IS the object in state.historyAll), so a
-// shared const would hand the next test a run that already has an open PR.
 const row = (over = {}) => ({ ...ROW, ...over });
 const DETAIL = {
   state: {
@@ -145,17 +123,12 @@ const WKS_DETAIL_URL = `/api/workspaces/team-a/runs/${ROW.id}`;
 const detailHash = `history/${KEY}/${ROW.id}`;
 const wksDetailHash = `history/${WKS_KEY}/${ROW.id}`;
 
-// ARM ORDER IS LOAD-BEARING (ui-history-routing.test.mjs:119-127): the detail URL
-// is a PREFIX of the /log and /diff URLs, and `/api/history` is a prefix of the
-// POST /api/history/pr enrichment call. Most-specific first, and every history arm
-// matches with endsWith, never includes — except the remotes arm, whose URL carries
-// a query string (it can never collide with the `/api/pr` endsWith matchers).
 function historyArms(box) {
   return (url) => {
     if (/\/api\/pr\/remotes\?/.test(url)) return box.remotes ? ok(box.remotes) : fail(500, { error: 'git remote failed' });
     if (url.endsWith('/api/history/pr')) return ok({ ok: true });
     if (url.endsWith('/diff')) return fail(404, { error: 'no diff' });
-    if (url.endsWith('/log')) return fail(404, { error: 'no log' });
+    if (url.split('?')[0].endsWith('/log')) return fail(404, { error: 'no log' });
     if (url.endsWith('/api/history')) return ok({ pipelines: box.rows, ghAvailable: box.gh });
     if (url.endsWith(DETAIL_URL) || url.endsWith(WKS_DETAIL_URL)) return ok(box.detail);
     if (url.endsWith('/api/budget')) return ok(box.budget);
@@ -192,47 +165,38 @@ const isOpen = (w) => !modalOf(w).classList.contains('hidden');
 const hdPr = (w) => w.document.querySelector('#hist-detail .hd-pr');
 const hdPrLink = (w) => w.document.querySelector('#hist-detail .hd-pr-link');
 const hdMerge = (w) => w.document.querySelector('#hist-detail .hd .hist-merge');
-// `/api/pr/mergeable` does NOT endsWith('/api/pr'), so this counts creates only.
 const prPosts = (ctx) => ctx.calls.filter((c) => c.url.endsWith('/api/pr') && c.opts.method === 'POST');
 
-// Standard happy-path PR arm.
 const prArm = (body) => (url, opts) => (
   url.endsWith('/api/pr') && opts.method === 'POST' ? ok(body) : null);
 const PR_OK = { ok: true, url: 'https://x/pull/7', mergeable: 'MERGEABLE', existed: false };
 
-// Shapes mirror GET /api/pr/remotes.
-const remote = (name, owner, url) => ({ name, fetchUrl: url, pushUrl: url, host: 'github.com', owner, repo: 'repo', slug: `${owner}/repo` });
-// A run outside a chain: `chain` is just its source; `branches` are each remote's
-// remote-tracking branches (the server drops HEAD and the run's own branch only).
-const REMOTES = { ok: true, remotes: [remote('origin', 'me', 'https://github.com/me/repo.git')],
+const remote = (name, owner) => ({ name, host: 'github.com', owner, repo: 'repo', slug: `${owner}/repo` });
+const REMOTES = { ok: true, remotes: [remote('origin', 'me')],
   defaults: { pushRemote: 'origin', baseRemote: 'origin' }, remembered: null,
   chain: ['feat/log-ux'], defaultBase: 'feat/log-ux', branches: { origin: ['feat/log-ux', 'main'] } };
 const FORK_REMOTES = { ok: true,
-  remotes: [remote('origin', 'me', 'https://github.com/me/repo.git'), remote('upstream', 'up', 'git@github.com:up/repo.git')],
+  remotes: [remote('origin', 'me'), remote('upstream', 'up')],
   defaults: { pushRemote: 'origin', baseRemote: 'upstream' }, remembered: null,
   chain: ['feat/log-ux'], defaultBase: 'feat/log-ux',
   branches: { origin: ['feat/log-ux', 'main'], upstream: ['feat/log-ux', 'main'] } };
-// dev -> nb1 -> this run (started from nb1's feature branch `feat/log-ux`): the ROOT is the default.
 const CHAIN_REMOTES = { ...FORK_REMOTES, chain: ['dev', 'nb1', 'feat/log-ux'], defaultBase: 'dev',
   branches: { origin: ['feat/log-ux', 'main', 'mine'], upstream: ['dev', 'main', 'nb1', 'release'] } };
 const baseSelOf = (modal) => modal.querySelector('.shipit-base-branch');
-// The pick's structure: [optgroup label | null for a bare option, [values]].
 const groupsOf = (sel) => [...sel.children].map((c) => (c.tagName === 'OPTGROUP'
   ? [c.label, [...c.children].map((o) => o.value)] : [null, [c.value]]));
-const remotesCalls = (ctx) => ctx.calls.filter((c) => /\/api\/pr\/remotes\?/.test(c.url));   // like prPosts above
+const remotesCalls = (ctx) => ctx.calls.filter((c) => /\/api\/pr\/remotes\?/.test(c.url));
 const optionValues = (sel) => [...sel.options].map((o) => o.value);
 
-// Open the detail screen and press its Create-PR button.
 async function openModal(ctx) {
   await openDetail(ctx);
   const btn = hdPr(ctx.window);
   assert.equal(btn.hidden, false, 'an eligible, resolved run offers Create PR');
   click(ctx.window, btn);
-  await settle(ctx.window);          // let the remotes fetch land before a test confirms
+  await settle(ctx.window);
   return modalOf(ctx.window);
 }
 
-// ---- workspace fixtures -----------------------------------------------------
 const member = (memberKey, name, over = {}) => ({
   memberKey, name, projectDir: `/tmp/${name}`, branch: `worca-cc/feat-${name}`, sourceBranch: 'main',
   survived: true, affected: true, added: 5, removed: 1, diffFrozen: true, pr: null, ...over,
@@ -245,26 +209,28 @@ const WS_DETAIL = { ...DETAIL, state: { ...DETAIL.state, target: 'workspace' },
                   [WEB]: { summary: { filesNew: 0, filesChanged: 2, linesAdded: 5, linesRemoved: 1 } } } } };
 const cardOf = (w) => w.document.querySelector('#history .hist-card');
 const hdRepos = (w) => w.document.querySelector('#hist-detail .hd-pr-repos');
+const lineInList = (ctx) => ctx.window.document.querySelector(`#runs-list a.runs-row[data-pipeline-id="${ROW.id}"]`).dataset.line;
 const crossPosts = (ctx) => ctx.calls.filter((c) => c.url.endsWith('/api/pr/crosslink'));
 
 test('detail header lists every member repo with its status', async () => {
-  const OPS = 'ops-00000004', CLI = 'cli-00000005';
+  const OPS = 'ops-00000004', CLI = 'cli-00000005', SLOW = 'slow-00000006', OLD = 'old-00000007', SAME = 'same-00000008';
   const ctx = await bootShip({ detail: WS_DETAIL, rows: [wsRow([
     member(API, 'api', { pr: { state: 'MERGED', url: 'https://x/api/pull/1' } }), member(WEB, 'web'),
     member(DOC, 'doc', { affected: false }),
-    member(OPS, 'ops', { survived: false }),                       // changed, but the branch is gone
-    member(CLI, 'cli', { branch: null })])] });                   // changed, no branch info recorded
+    member(OPS, 'ops', { survived: false }),
+    member(CLI, 'cli', { branch: null }),
+    member(SLOW, 'slow', { survived: null }),
+    member(OLD, 'old', { survived: null, affected: false, diffFrozen: false }),
+    member(SAME, 'same', { survived: null, affected: false })])] });
   await openDetail(ctx, wksDetailHash);
   const list = hdRepos(ctx.window);
   assert.equal(list.hidden, false);
   const lis = [...list.querySelectorAll('.hd-pr-repo')];
-  // Name and status asserted separately (v2 review M2) ...
-  assert.deepEqual(lis.map((li) => li.querySelector('b').textContent), ['api', 'web', 'doc', 'ops', 'cli']);
+  assert.deepEqual(lis.map((li) => li.querySelector('b').textContent), ['api', 'web', 'doc', 'ops', 'cli', 'slow', 'old', 'same']);
   assert.deepEqual(lis.map((li) => (li.querySelector('.hd-pr-repo-link, .hd-pr-repo-note') || {}).textContent),
-    ['View PR', 'No PR yet', 'No changes, skipped', 'Branch no longer exists', 'No branch recorded']);
-  // ... and the rendered line reads with a space between them (the ' ' text node).
+    ['View PR', 'No PR yet', 'No changes, skipped', 'Branch no longer exists', 'No branch recorded',
+      'Branch status unknown: git did not answer', 'Branch status unknown: git did not answer', 'No changes, skipped']);
   assert.equal(lis[0].textContent.replace(/\s+/g, ' ').trim(), 'api View PR');
-  // PR controls (design system): a merged repo's link is "View PR" led by the merge glyph.
   assert.equal(list.querySelector('.hd-pr-repo-link > .ic svg').innerHTML, ICONS.merge);
   assert.equal(list.querySelector('.hd-pr-repo-link').href, 'https://x/api/pull/1');
   assert.equal(hdPr(ctx.window).hidden, false, 'web can still be shipped');
@@ -330,8 +296,17 @@ test('partial failure: per-repo error, success kept, retry re-POSTs ONLY the fai
   assert.match(webRow.querySelector('.shipit-repo-status').textContent, /Could not create PR: git push failed: denied/);
   assert.equal(modal.querySelector('.shipit-ok').textContent, 'Retry 1 failed');
   assert.match(cardAlertOf(modal.querySelector('.shipit-card')).detail, /1 of 2 PRs could not be created/);
+  assert.equal(lastToast(ctx.window.document), null, 'said once, in the dialog');
   assert.equal(crossPosts(ctx).length, 1, 'cross-linked after the round that opened api');
   assert.equal(hdRepos(ctx.window).querySelector('.hd-pr-repo-link').href, 'https://x/api-00000001/pull/1', 'header in step');
+  const pick = webRow.querySelector('.shipit-repo-pick');
+  const tick = (on) => { pick.checked = on; pick.dispatchEvent(new ctx.window.Event('change', { bubbles: true })); };
+  tick(false);
+  pressEscape(ctx.window);
+  assert.ok(discardPrompt(ctx.window.document), 'the batch is over: a change made now is asked about');
+  keepEditing(ctx.window.document);
+  await settle(ctx.window, 2);
+  tick(true);
 
   webFails = false;
   click(ctx.window, modal.querySelector('.shipit-ok')); await settle(ctx.window, 10);
@@ -340,6 +315,26 @@ test('partial failure: per-repo error, success kept, retry re-POSTs ONLY the fai
   assert.equal(isOpen(ctx.window), false, 'closes once every picked repo succeeded');
   assert.equal(crossPosts(ctx).length, 2);
   assert.equal(hdPr(ctx.window).hidden, true, 'nothing left to ship');
+});
+
+test('every picked repository shipped and only the cross-link failed: the dialog says so, and Escape closes it unasked', async () => {
+  const arms = (url, opts) => {
+    if (url.endsWith('/api/pr/crosslink')) return ok({ ok: true, edited: [], failed: [{ memberKey: API }] });
+    if (!(url.endsWith('/api/pr') && opts.method === 'POST')) return null;
+    const { memberKey } = JSON.parse(opts.body);
+    return ok({ ok: true, url: `https://x/${memberKey}/pull/1`, mergeable: 'MERGEABLE', existed: false, memberKey });
+  };
+  const ctx = await bootShip({ detail: WS_DETAIL, arms, rows: [wsRow([member(API, 'api'), member(WEB, 'web')])] });
+  await openDetail(ctx, wksDetailHash);
+  click(ctx.window, hdPr(ctx.window)); await settle(ctx.window, 6);
+  const modal = modalOf(ctx.window);
+  modal.querySelectorAll('#shipit-repos .shipit-repo-pick')[1].click();
+  click(ctx.window, modal.querySelector('.shipit-ok')); await settle(ctx.window, 10);
+  assert.equal(prPosts(ctx).length, 1);
+  assert.match(cardAlertOf(modal.querySelector('.shipit-card')).detail, /^Could not cross-link 1 pull request/);
+  pressEscape(ctx.window); await settle(ctx.window, 2);
+  assert.equal(discardPrompt(ctx.window.document), null, 'nothing waits for a retry');
+  assert.equal(isOpen(ctx.window), false);
 });
 
 test('histPrEligible: workspace eligibility is computed across members', async () => {
@@ -354,13 +349,11 @@ test('histPrEligible: workspace eligibility is computed across members', async (
   assert.equal(histPrEligible({ target: 'workspace' }), false, 'no member facts (legacy/lite row)');
 });
 
-// ---- Watch PR (#619) ----------------------------------------------------------
 test('workspace Ship it: Watch PR resets on open and one snapshot applies to every member request', async () => {
   const arms = (url, opts) => {
     if (url.endsWith('/api/pr/crosslink')) return ok({ ok: true, edited: [], failed: [] });
     if (!(url.endsWith('/api/pr') && opts.method === 'POST')) return null;
     const b = JSON.parse(opts.body);
-    // Unticking while the batch runs must not split it.
     modalOf(globalThis.window).querySelector('.shipit-watch-input').checked = false;
     return ok({ ok: true, url: `https://github.com/o/${b.memberKey}/pull/1`, mergeable: 'MERGEABLE', existed: false, memberKey: b.memberKey, watching: !!b.watch });
   };
@@ -395,6 +388,66 @@ test('s4: workspace Ship it starts Watch PR on only when every listed repository
   }
 });
 
+test('workspace Ship it: the Watch setting that comes after a repository was unticked and ticked again is no change', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const arms = (url) => (/\/api\/projects\/[^/]+\/settings$/.test(url)
+    ? gate.then(() => ok({ effective: { watchNewPrs: { value: true, source: 'project' } } })) : null);
+  const ctx = await bootShip({ detail: WS_DETAIL, arms, rows: [wsRow([member(API, 'api'), member(WEB, 'web')])] });
+  await openDetail(ctx, wksDetailHash);
+  click(ctx.window, hdPr(ctx.window)); await settle(ctx.window, 6);
+  const modal = modalOf(ctx.window);
+  for (let i = 0; i < 2; i += 1) modal.querySelector('#shipit-repos .shipit-repo-pick').click();
+  release(); await settle(ctx.window, 4);
+  assert.equal(modal.querySelector('.shipit-watch-input').checked, true);
+  pressEscape(ctx.window);
+  assert.deepEqual([discardPrompt(ctx.window.document), isOpen(ctx.window)], [null, false]);
+});
+
+test('workspace Ship it, one pull request refused: a remote picked for that repository is still a change, one of an opened repository is not', async () => {
+  for (const [refusedToo, asks] of [[false, false], [true, true]]) {
+    const ctx = await bootShip({ detail: WS_DETAIL, rows: [wsRow([member(API, 'api'), member(WEB, 'web')])], arms: (url, opts) => {
+      if (url.includes('/api/pr/remotes?')) return ok({ ...FORK_REMOTES, chain: [] });
+      if (url.endsWith('/api/pr/crosslink')) return ok({ ok: true, edited: [], failed: [] });
+      if (!(url.endsWith('/api/pr') && opts.method === 'POST')) return null;
+      const { memberKey } = JSON.parse(opts.body);
+      return memberKey === WEB ? fail(500, { error: 'denied' })
+        : ok({ ok: true, url: `https://x/${memberKey}/pull/1`, mergeable: 'MERGEABLE', existed: false, memberKey });
+    } });
+    await openDetail(ctx, wksDetailHash);
+    click(ctx.window, hdPr(ctx.window)); await settle(ctx.window, 6);
+    const modal = modalOf(ctx.window);
+    const pickRemote = (key) => {
+      const sel = modal.querySelector(`.shipit-repo[data-member-key="${key}"] .shipit-repo-push-remote`);
+      sel.value = [...sel.options].find((o) => !o.selected).value;
+      sel.dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
+    };
+    pickRemote(API);
+    if (refusedToo) pickRemote(WEB);
+    click(ctx.window, modal.querySelector('.shipit-ok')); await settle(ctx.window, 10);
+    assert.equal(modal.querySelector('.shipit-ok').textContent, 'Retry 1 failed');
+    pressEscape(ctx.window);
+    assert.deepEqual([!!discardPrompt(ctx.window.document), isOpen(ctx.window)], [asks, asks]);
+    if (asks) discardChanges(ctx.window.document);
+    await settle(ctx.window, 2);
+  }
+});
+
+test('workspace Ship it: the remotes that come after a repository was unticked and ticked again are no change', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const ctx = await bootShip({ detail: WS_DETAIL, arms: (url) => (url.includes('/api/pr/remotes?') ? gate.then(() => ok({ ...FORK_REMOTES, chain: [] })) : null),
+    rows: [wsRow([member(API, 'api'), member(WEB, 'web')])] });
+  await openDetail(ctx, wksDetailHash);
+  click(ctx.window, hdPr(ctx.window)); await settle(ctx.window, 6);
+  const modal = modalOf(ctx.window);
+  for (let i = 0; i < 2; i += 1) modal.querySelector('#shipit-repos .shipit-repo-pick').click();
+  release(); await settle(ctx.window, 4);
+  assert.ok([...modal.querySelectorAll('#shipit-repos select')].some((s) => s.value === 'upstream'));
+  pressEscape(ctx.window);
+  assert.deepEqual([discardPrompt(ctx.window.document), isOpen(ctx.window)], [null, false]);
+});
+
 test('workspace Ship it is a form: a backdrop click keeps it and its picks; Escape asks once a pick changed; Cancel closes at once', async () => {
   const ctx = await bootShip({ detail: WS_DETAIL, rows: [wsRow([member(API, 'api'), member(WEB, 'web')])] });
   await openDetail(ctx, wksDetailHash);
@@ -417,14 +470,78 @@ test('workspace Ship it is a form: a backdrop click keeps it and its picks; Esca
   await settle(ctx.window);
   assert.equal(isOpen(ctx.window), false, 'Discard closes it');
   click(ctx.window, hdPr(ctx.window)); await settle(ctx.window, 6);
+  for (const on of [false, true]) {
+    const again = modal.querySelectorAll('#shipit-repos .shipit-repo-pick')[1];
+    again.checked = on;
+    again.dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
+  }
+  pressEscape(ctx.window);
+  assert.deepEqual([discardPrompt(doc), isOpen(ctx.window)], [null, false], 'unticked and ticked again: nothing is changed');
+  click(ctx.window, hdPr(ctx.window)); await settle(ctx.window, 6);
   click(ctx.window, modal.querySelector('.shipit-cancel'));
   assert.equal(isOpen(ctx.window), false, 'Cancel closes at once');
   assert.equal(prPosts(ctx).length, 0);
 });
 
+test('workspace Ship it: Escape while the PRs are created is Cancel, even with an edited dialog: no question, the next repo is not asked', async () => {
+  let release;
+  const arms = (url, opts) => (url.endsWith('/api/pr') && opts.method === 'POST'
+    ? new Promise((r) => { release = r; }).then(() => ok({ ok: true, url: 'https://x/pull/1', mergeable: 'MERGEABLE', existed: false })) : null);
+  const ctx = await bootShip({ detail: WS_DETAIL, arms, rows: [wsRow([member(API, 'api'), member(WEB, 'web')])] });
+  await openDetail(ctx, wksDetailHash);
+  click(ctx.window, hdPr(ctx.window)); await settle(ctx.window, 6);
+  const modal = modalOf(ctx.window);
+  const pick = modal.querySelectorAll('#shipit-repos .shipit-repo-pick')[1];
+  for (const on of [false, true]) { pick.checked = on; pick.dispatchEvent(new ctx.window.Event('change', { bubbles: true })); }
+  const base = modal.querySelector('#shipit-repos select');
+  base.append(new ctx.window.Option('other', 'other', false, true));
+  base.dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
+  click(ctx.window, modal.querySelector('.shipit-ok')); await settle(ctx.window, 2);
+  assert.equal(prPosts(ctx).length, 1, 'the first repo is being asked');
+  pressEscape(ctx.window);
+  assert.equal(discardPrompt(ctx.window.document), null, 'a question would let the next repo go out behind it');
+  assert.equal(isOpen(ctx.window), false);
+  release();
+  await settle(ctx.window, 10);
+  assert.equal(prPosts(ctx).length, 1, 'the second repo was never asked');
+});
+
+test('workspace Ship it: a repository\'s PR is on the run\'s row in the list while the next one is still being created', async () => {
+  const waiting = [];
+  const arms = (url, opts) => (url.endsWith('/api/pr') && opts.method === 'POST'
+    ? new Promise((r) => { waiting.push(r); }).then(() => ok({ ok: true, url: `https://x/pull/${waiting.length}`, mergeable: 'MERGEABLE', existed: false })) : null);
+  const ctx = await bootShip({ detail: WS_DETAIL, arms, rows: [wsRow([member(API, 'api'), member(WEB, 'web')])] });
+  await openDetail(ctx, wksDetailHash);
+  assert.equal(lineInList(ctx), 'Ready to ship');
+  click(ctx.window, hdPr(ctx.window)); await settle(ctx.window, 6);
+  click(ctx.window, modalOf(ctx.window).querySelector('.shipit-ok')); await settle(ctx.window, 2);
+  waiting[0](); await settle(ctx.window, 6);
+  assert.equal(prPosts(ctx).length, 2, 'the second repository is being asked');
+  ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'run-created', runId: 'other', title: 'Another run', projectDir: PROJECT, status: 'running', kind: 'run' }) });
+  await settle(ctx.window, 6);
+  assert.equal(lineInList(ctx), 'In review');
+  waiting[1](); await settle(ctx.window, 6);
+});
+
+test('workspace Ship it: a PR refused after the dialog was closed says so in a toast, with the repository', async () => {
+  let release;
+  const arms = (url, opts) => (url.endsWith('/api/pr') && opts.method === 'POST'
+    ? new Promise((r) => { release = r; }).then(() => fail(422, { error: 'no commits between dev and the branch' })) : null);
+  const ctx = await bootShip({ detail: WS_DETAIL, arms, rows: [wsRow([member(API, 'api'), member(WEB, 'web')])] });
+  await openDetail(ctx, wksDetailHash);
+  click(ctx.window, hdPr(ctx.window)); await settle(ctx.window, 6);
+  click(ctx.window, modalOf(ctx.window).querySelector('.shipit-ok')); await settle(ctx.window, 2);
+  pressEscape(ctx.window);
+  assert.equal(isOpen(ctx.window), false);
+  release();
+  await settle(ctx.window, 10);
+  const t = lastToast(ctx.window.document);
+  assert.deepEqual([t?.tone, t?.title, t?.detail], ['err', 'Could not create PR for api', 'no commits between dev and the branch. Fix the cause and create the PR again.']);
+  assert.equal(prPosts(ctx).length, 1);
+});
+
 const memberChecks = (watch) => ({ checks: { state: 'passing', total: 3, failed: 0, pending: 0, skipped: 0 }, mergeable: 'MERGEABLE',
   status: { tone: 'ok', label: 'Ready to merge', detail: 'All 3 checks passed' }, watch });
-// One level: the Overview has no PR rows; each member PR's Watch is an item in the card head's View PRs ▾.
 const ovRows = (w) => [...w.document.querySelectorAll('#hist-detail .hd-ov-pr')];
 const prMenuOf = (w) => w.document.querySelector('#hist-detail .rd-pr-menu');
 const openPrMenu = async (ctx) => {
@@ -471,7 +588,7 @@ test('workspace detail: pr-watch-changed for the run\'s store key rereads only t
   const before = [gets(API), gets(WEB)];
   assert.deepEqual(before.map((n) => n > 0), [true, true]);
   const send = (msg) => ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'pr-watch-changed', pipelineId: ROW.id, ...msg }) });
-  send({ projectKey: KEY, memberKey: API });                  // a member's own project key is not the run's store key
+  send({ projectKey: KEY, memberKey: API });
   await settle(ctx.window);
   assert.deepEqual([gets(API), gets(WEB)], before);
   send({ projectKey: WKS_KEY, memberKey: API });
@@ -480,8 +597,6 @@ test('workspace detail: pr-watch-changed for the run\'s store key rereads only t
 });
 
 test('workspace card head: a member PR read that fails after going stale is not retried back to back', async () => {
-  // api answers at once; web's first read is held. Once api's answer is stale and its endpoint fails, web's late
-  // answer repaints the head, which asks api again: that failed read must not repaint (and ask) again in a loop.
   let down = false;
   const held = [];
   const answer = () => ok(memberChecks({ watching: false, status: 'idle', reason: null, activePipelineId: null }));
@@ -499,7 +614,7 @@ test('workspace card head: a member PR read that fails after going stale is not 
   assert.ok(gets() > 0, 'the api member PR was read');
   assert.ok(held.length > 0, 'the web member read is in flight');
   const realNow = Date.now;
-  Date.now = () => realNow() + 60000;                  // api's cached answer is stale now
+  Date.now = () => realNow() + 60000;
   try {
     down = true;
     held.done = true;
@@ -536,7 +651,6 @@ test('Folder member notes follow its Changes: Applied, Discarded; an all-Folder 
   }
 });
 
-// test/ui-history-workspace-pr.test.mjs — append
 const CHANGES = { state: 'pending', files: [{ path: 'src/feature.mjs', change: 'added', size: 120 }, { path: 'test/feature.test.mjs', change: 'added', size: 90 }],
   counts: { added: 2, modified: 0, deleted: 0 } };
 const PLAN = { target: '/tmp/notes', add: ['src/feature.mjs', 'test/feature.test.mjs'], update: [], delete: [], skipped: [] };
@@ -589,7 +703,7 @@ const docsMember = (state) => member(DOCS, 'docs', { workMode: 'folder', branch:
 test('an all-Folder workspace run: no Diff, Changes per member with the summed badge, no run-level Apply bar; one member settles alone', async () => {
   const arms = (url, opts) => {
     if (url.includes(`/api/runs/${ROW.id}/changes?memberKey=`)) return ok(CHANGES);
-    if (url.includes(`/api/runs/${ROW.id}/discard?memberKey=${DOCS}`) && opts.method === 'POST') return ok({ ok: true });
+    if (url.includes(`/api/runs/${ROW.id}/discard?memberKey=`) && opts.method === 'POST') return ok({ ok: true });
     return null;
   };
   const allFolder = wsRow([folderMember('pending'), docsMember('pending')],
@@ -600,7 +714,6 @@ test('an all-Folder workspace run: no Diff, Changes per member with the summed b
   assert.equal(d.querySelector('#hist-detail button[role="tab"][data-sec="diff"]'), null, 'no Diff');
   const tab = d.querySelector('#hist-detail button[role="tab"][data-sec="changes"]');
   assert.equal(tab.querySelector('.hd-tab-badge').textContent, '5', '2 + 3 files');
-  // Slice 3 (D14): the head offers no run-level Apply or Discard on a workspace run (it would POST without a memberKey).
   assert.equal(d.querySelector('#hist-detail .hd-glance .rd-head-acts [data-head="apply-folder"]'), null);
   assert.equal(d.querySelector('#hist-detail .hd-glance .rd-head-acts [data-head="discard-folder"]'), null);
   click(ctx.window, tab); await settle(ctx.window, 6);
@@ -618,8 +731,22 @@ test('an all-Folder workspace run: no Diff, Changes per member with the summed b
     ['Discard', 'Apply to folder'], 'the other member keeps its own actions');
   assert.equal(after[0].querySelector('.fc-apply'), notesApply, 'the run-level repaint leaves a member\'s bar alone (no rebuild, focus stays)');
   assert.equal(allFolder.changes.state, 'pending', 'the row rollup stays pending while a member is pending');
+  assert.equal(lineInList(ctx), 'Finished · 5 files changed');
+  click(ctx.window, byText(after[0], 'button', 'Discard')); await settle(ctx.window, 2);
+  click(ctx.window, d.getElementById('confirm-ok')); await settle(ctx.window, 8);
+  assert.equal(lineInList(ctx), 'Discarded · 5 files changed', 'the last member settled: the list says so at once');
 });
 
+
+test('the numbers of a project whose checkout was lost are not shown as part of its pull request', async () => {
+  const pp = WS_DETAIL.results.perProject;
+  const detail = { ...WS_DETAIL, results: { ...WS_DETAIL.results, perProject: { ...pp, [WEB]: { ...pp[WEB], carriedOver: true } } } };
+  const ctx = await bootShip({ detail, rows: [wsRow([member(API, 'api'),
+    member(WEB, 'web', { affected: false, added: 0, removed: 0, pr: { state: 'OPEN', url: 'https://x/web/pull/1' } })])] });
+  await openDetail(ctx, wksDetailHash);
+  click(ctx.window, hdPr(ctx.window)); await settle(ctx.window, 6);
+  assert.deepEqual([...modalOf(ctx.window).querySelectorAll('#shipit-repos .shipit-repo-stat')].map((n) => n.textContent), ['2 files · +7 −1', '+0 −0']);
+});
 
 test('an unchanged Folder member reads No changes, skipped and is named only in the No changes line', async () => {
   const quiet = member(DOCS, 'docs', { workMode: 'folder', branch: null, sourceBranch: null, survived: false, affected: false,
@@ -652,11 +779,11 @@ test('#620: each repo line reads the newer check and a stale one is redone quiet
   const conflicts = (at) => ({ status: 'conflicts', base: 'main', fileCount: 1, at });
   const up = (at) => ({ status: 'up-to-date', base: 'main', behind: 0, at });
   const branches = {
-    [API]: { source: 'main', feature: 'worca-cc/feat-api', baseCheck: up(ago(60_000)) },     // newer than the row's
-    [WEB]: { source: 'main', feature: 'worca-cc/feat-web' },                                   // only the row's, old
+    [API]: { source: 'main', feature: 'worca-cc/feat-api', baseCheck: up(ago(60_000)) },
+    [WEB]: { source: 'main', feature: 'worca-cc/feat-web' },
   };
   const detail = { ...WS_DETAIL, state: { ...WS_DETAIL.state, branches } };
-  const answers = [fail(500, { error: 'boom' }),                                                // the detail's own try
+  const answers = [fail(500, { error: 'boom' }),
     ok({ ok: true, members: [{ projectKey: WEB, baseCheck: up(ago(0)) }], settled: {} })];
   const checks = [];
   const ctx = await bootShip({ detail, rows: [wsRow([
@@ -676,8 +803,6 @@ test('#620: each repo line reads the newer check and a stale one is redone quiet
   assert.deepEqual(lines, [[API, true], [WEB, true]], 'no conflict line: both repos are up to date now');
 });
 
-// A single-run open shows Try it first and binds it to that run's checkout. The workspace dialog
-// shows no Try it first, so its open must not inherit the earlier run's button or strip.
 test('workspace Create PR after a single-run open: no Try it first button or strip is left over', async () => {
   const tryModel = { enabled: true, finished: true, workspace: false, estimate: null, stacks: [], stackStates: [], instances: [],
     members: [{ projectKey: KEY, projectName: 'Alpha', branch: 'feat/log-ux', checkout: null, actions: [], builtins: [] }] };

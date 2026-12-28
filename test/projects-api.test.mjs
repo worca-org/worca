@@ -1,8 +1,7 @@
-// test/projects-api.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -19,12 +18,7 @@ before(async () => {
   homeDir = tmpDir('worca-cc-apihome-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
-  // /api/projects drives addProject/listProjects/removeProject (now DB-backed).
-  // Reset the db.mjs singleton so it reopens against THIS home before the first
-  // request, and again in teardown, isolating these writes from neighbours in
-  // the shared `node --test` run.
   _resetForTests();
-  // Imported (not run as main) -> the module must NOT bind its own port.
   const { app } = await import('../ui/server.mjs');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -105,8 +99,8 @@ test('POST /api/projects/bulk: adds valid folders, reports skipped rows with rea
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ projects: [
           { name: 'bulk-a', path: a },
-          { name: 'bulk-a', path: b },                          // duplicate name in the batch
-          { name: 'ghost', path: join(homeDir, 'missing') },    // vanished
+          { name: 'bulk-a', path: b },
+          { name: 'ghost', path: join(homeDir, 'missing') },
         ] }),
       });
       assert.equal(r.status, 200);
@@ -116,7 +110,6 @@ test('POST /api/projects/bulk: adds valid folders, reports skipped rows with rea
       assert.equal(j.results[2].reason, 'folder does not exist');
       assert.ok(j.projects.some((p) => p.name === 'bulk-a' && p.path === a));
       assert.ok(j.projects.every((p) => p.workMode && typeof p.displayPath === 'string'));
-      // cleanup so the other tests in this file see their expected registry
       await fetch(`${base}/api/projects?name=bulk-a`, { method: 'DELETE' });
     } },
     { name: 'POST /api/projects/bulk answers 200 even when every row is skipped', run: async () => {
@@ -189,4 +182,78 @@ test('POST /api/projects/bulk and addProject (the CLI worca add path) read Auto 
   const cli = join(homeDir, 'sb-cli'); await mkdir(cli);
   await addProject({ name: 'sb-cli', path: cli });
   assert.deepEqual(chatSourceBranchMode({ projectDir: cli }), { mode: 'current', source: 'default', branch: null });
+});
+
+test('the side mark: a drive folder is marked on the list and the probe, and the project is still added', { skip: process.platform === 'win32' }, async () => {
+  const { _testing } = await import('../ui/server.mjs');
+  const saved = _testing.ctx.sideContext;
+  const drive = tmpDir('worca-cc-drive-');
+  const folder = join(drive, 'shop-api');
+  await mkdir(folder, { recursive: true });
+  const post = (name, path) => fetch(`${base}/api/projects`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, path }) });
+  try {
+    const home = await (await fetch(`${base}/api/projects`)).json();
+    assert.ok(home.projects.every((p) => !('otherSide' in p)), 'no mark without a side context');
+
+    _testing.ctx.sideContext = async () => ({ worcaIn: 'wsl', drives: [drive] });
+    let probe = await (await fetch(`${base}/api/projects/probe?path=${encodeURIComponent(folder)}`)).json();
+    assert.equal(probe.otherSide, 'windows');
+    probe = await (await fetch(`${base}/api/projects/probe?path=${encodeURIComponent(homeDir)}`)).json();
+    assert.ok(!('otherSide' in probe));
+
+    const r = await post('shop-api', folder);
+    assert.ok(r.status === 200 || r.status === 201);
+    const list = (await (await fetch(`${base}/api/projects`)).json()).projects;
+    assert.equal(list.find((p) => p.name === 'shop-api').otherSide, 'windows');
+    assert.ok(list.filter((p) => p.name !== 'shop-api').every((p) => !('otherSide' in p)));
+
+    _testing.ctx.sideContext = async () => { throw new Error('boom'); };
+    const again = await fetch(`${base}/api/projects`);
+    assert.equal(again.status, 200);
+    assert.ok((await again.json()).projects.length >= 1);
+  } finally {
+    _testing.ctx.sideContext = saved;
+  }
+});
+
+test('the side mark follows a link on the list and the probe', async () => {
+  const { _testing } = await import('../ui/server.mjs');
+  const saved = _testing.ctx.sideContext;
+  const drive = tmpDir('worca-cc-drive-link-');
+  const real = join(drive, 'linked-shop');
+  await mkdir(real, { recursive: true });
+  const link = join(homeDir, 'linked-shop-link');
+  await symlink(real, link);
+  try {
+    _testing.ctx.sideContext = async () => ({ worcaIn: 'wsl', drives: [drive] });
+    const probe = await (await fetch(`${base}/api/projects/probe?path=${encodeURIComponent(link)}`)).json();
+    assert.equal(probe.otherSide, 'windows');
+    const r = await fetch(`${base}/api/projects`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'linked-shop', path: link }) });
+    assert.ok(r.status === 200 || r.status === 201);
+    const list = (await (await fetch(`${base}/api/projects`)).json()).projects;
+    assert.equal(list.find((p) => p.name === 'linked-shop').otherSide, 'windows');
+  } finally {
+    _testing.ctx.sideContext = saved;
+  }
+});
+
+test('a gone folder on a drive carries no side mark', async () => {
+  const { _testing } = await import('../ui/server.mjs');
+  const saved = _testing.ctx.sideContext;
+  const drive = tmpDir('worca-cc-drive-gone-');
+  const folder = join(drive, 'gone-shop');
+  await mkdir(folder, { recursive: true });
+  try {
+    _testing.ctx.sideContext = async () => ({ worcaIn: 'wsl', drives: [drive] });
+    const r = await fetch(`${base}/api/projects`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'gone-shop', path: folder }) });
+    assert.ok(r.status === 200 || r.status === 201);
+    let row = (await (await fetch(`${base}/api/projects`)).json()).projects.find((p) => p.name === 'gone-shop');
+    assert.equal(row.otherSide, 'windows');
+    await rm(folder, { recursive: true });
+    row = (await (await fetch(`${base}/api/projects`)).json()).projects.find((p) => p.name === 'gone-shop');
+    assert.equal(row.exists, false);
+    assert.ok(!('otherSide' in row));
+  } finally {
+    _testing.ctx.sideContext = saved;
+  }
 });

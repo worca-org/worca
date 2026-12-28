@@ -1,4 +1,3 @@
-// test/demo-scenario.test.mjs — the demo-video scenario: inert without WORCA_DEMO_SCENARIO, first-match, titles, chunks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, rmSync } from 'node:fs';

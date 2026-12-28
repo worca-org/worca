@@ -1,6 +1,3 @@
-// test/mcp-view-notify.test.mjs — #555 §7.1: the MCP view reports a write's result through an
-// injected `notify` (a toast) and keeps every message load() emits on its inline .form-msg line.
-// The no-`notify` inline fallback for a write failure is pinned in test/ui-mcp-view.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -11,7 +8,6 @@ const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 6; i++) await tick(); };
 const click = (el) => el.dispatchEvent(new doc.defaultView.Event('click', { bubbles: true }));
-/** A row's ⋯ (Remove and Delete live there): open it, then pick the item by its label. */
 const pickMore = (scope, label) => {
   click(scope.querySelector('.cx-more'));
   const item = [...doc.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent.trim() === label);
@@ -52,8 +48,6 @@ function mount({ over = {}, newer = false } = {}) {
 }
 
 test('MCP view feedback: write failures and successes toast (a field toggle says nothing), load() messages stay inline', async () => {
-  // The two write-success rows share one mount: a toggle, a remove, then rename / duplicate /
-  // delete, so the toasts list collects every write's result in that order.
   let shared;
   await checkRows([
     { name: 'a write failure is an err toast and leaves the inline line empty', run: async () => {

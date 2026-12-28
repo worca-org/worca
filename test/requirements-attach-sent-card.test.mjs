@@ -1,4 +1,3 @@
-// test/requirements-attach-sent-card.test.mjs — the sent `feature` block card and its in-place read-only expand, in jsdom.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

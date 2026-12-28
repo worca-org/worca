@@ -1,6 +1,3 @@
-// test/security-posture.test.mjs — src/core/security-posture.mjs: the posture Worca's own server process can see
-// (Settings › General › Security, #1619), the hardened-box switch, the box image read from inside, and the box
-// image's ENV line (box-image.mjs renderBoxDockerfile). Pure: env objects only, no docker.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { securityPosture, whereWorcaRuns, isHardenedBox, boxImageInside, parseBoxImageProjects, HARDENED_CLONE_ONLY_TEXT } from '../src/core/security-posture.mjs';
@@ -75,7 +72,6 @@ test('the sidecar: managed by the operator, or not answering (unknown)', () => {
   assert.deepEqual([down.status, down.value, down.tone], ['unknown', 'No answer', 'attention']);
   assert.doesNotMatch(down.detail, /ECONNREFUSED/, 'no raw error in visible text');
   assert.equal(down.title, 'connect ECONNREFUSED');
-  // In the hardened box a protection that is off needs someone; natively it is a plain value.
   const bare = securityPosture({ env: { WORCA_BOX: 'hardened' } });
   assert.deepEqual([rowOf(bare, 'broker').tone, rowOf(bare, 'agents').tone], ['attention', 'attention']);
   const native = securityPosture({ env: {} });
@@ -104,7 +100,6 @@ test('boxImageInside: none, unknown without the ENV line, current, stale', () =>
   const stale = boxImageInside({ env, specHashOf: (k) => (k === 'acme-web' ? H2 : null) });
   assert.equal(stale.state, 'stale');
   assert.deepEqual(stale.reasons, ['project acme-web changed its environment spec', 'project acme-api no longer has an environment spec']);
-  // In a container the posture carries it; a native install never does.
   assert.equal(securityPosture({ env: { ...env, WORCA_CONTAINER: '1' }, specHashOf: () => H1 }).boxImage.image, 'worca-box:0123456789ab');
   assert.equal(securityPosture({ env }).boxImage, null);
 });

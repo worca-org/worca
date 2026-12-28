@@ -1,33 +1,21 @@
-// test/ui-history-detail.test.mjs
-// Behavior tests for the History DETAIL header: the meta line, the branch-copy
-// row, Resume, Archive (honest copy through confirmModal), and the retained-work
-// + cost-paused banners — including the deep-link path, where the screen starts
-// from the minimal `{id, projectKey}` stub `histRecordFor` mints and is corrected
-// once the authoritative list row arrives — and the tab strip.
-//
-// The Diff tab is in ui-history-detail-diff.test.mjs; the Overview, Agents, Clarify, Logs, form and
-// bar sections and the Actions tab in ui-history-detail-tabs.test.mjs; the shared boot and fixtures
-// in helpers/history-detail-boot.mjs.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   settle, KEY, ROW, DETAIL, PAUSED_DETAIL, COMMIT_FAILED_DETAIL, RESULTS, retainedRow,
   blockedBudget, ok, fail, openDetail, deliverRows, click, TABS_DETAIL, tabsOf, secOf,
-  badgeOf, confirmDialog, go, detailHash, detailOn, historyFetch,
+  badgeOf, confirmDialog, go, detailHash, detailOn, historyFetch, DETAIL_URL, PROJECT,
 } from './helpers/history-detail-boot.mjs';
 import { lastToast } from './helpers/feedback.mjs';
+import { moment } from './helpers/run-line-fixtures.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { clockTime } from '../src/shared/format.mjs';
 import { openTab } from './helpers/run-tabs.mjs';
 import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
 
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: historyFetch() });
 const boot = detailOn(app).page;
 const openDetailPage = detailOn(app).detail;
-// The shared app keeps the saved run an earlier test opened (routing to the same run again repaints nothing) and each
-// run's Actions model (Try it, the strips) until an actions-changed frame finds that run off screen. So the run is
-// closed first (the Runs list then reads this test's History rows), then that frame: every test opens ROW afresh and
-// reads its own model. A deep link lands after that, on a History that holds only the test's rows.
 const bootDetail = async ({ deepLink = false, ...opts } = {}) => {
   const ctx = await openDetailPage(opts);
   go(ctx.window, 'history');
@@ -41,10 +29,6 @@ const bootDetail = async ({ deepLink = false, ...opts } = {}) => {
   return ctx;
 };
 
-// ---------------------------------------------------------------------------
-// Header meta
-// ---------------------------------------------------------------------------
-
 test('header meta: status word · day · clock · duration · cost · +A −R, falling back to list counts, omitting day/clock without timestamps', async () => {
   await checkRows([
     { name: 'header meta renders status word · day · clock · duration · cost · +A −R', run: async () => {
@@ -54,31 +38,26 @@ test('header meta: status word · day · clock · duration · cost · +A −R, f
       assert.ok(meta, 'the detail header carries a meta line');
       assert.match(meta.textContent, /Ready to ship/);
       assert.match(meta.textContent, /\+412/);
-      assert.match(meta.textContent, /−188/);            // U+2212, never an ASCII hyphen
+      assert.match(meta.textContent, /−188/);
       assert.match(meta.textContent, /\$153\.21/);
       assert.match(meta.textContent, /1h 40m/);
-      // fmtDate is toLocaleString() — locale- AND timezone-dependent. Assert PRESENCE
-      // and segment structure only, never a literal day/clock string.
+      // Why: The day follows the machine's time zone and language: a fixed text here fails on other machines.
       assert.ok(meta.querySelector('.hd-day').textContent.length > 0, 'the day segment paints');
       assert.doesNotMatch(meta.textContent, /Invalid Date/);
       const word = meta.querySelector('.hd-status-word');
       assert.equal(word.textContent, 'Ready to ship');
       assert.ok(word.classList.contains('st-done'), 'the status word wears its family class');
-      // Persisted results win over the list row's live counts.
       assert.equal(meta.querySelector('.diff-add').textContent, '+412');
     } },
     { name: 'meta falls back to the live list counts when results are null', run: async () => {
-      const ctx = await bootDetail();                     // DETAIL.results === null
+      const ctx = await bootDetail();
       await openDetail(ctx);
       const counts = ctx.window.document.querySelector('#hist-detail .hd-diffcounts');
       assert.ok(counts, 'the counts segment falls back to the row');
       assert.equal(counts.querySelector('.diff-add').textContent, '+12');
-      assert.equal(counts.querySelector('.diff-del').textContent, '−3');   // U+2212
+      assert.equal(counts.querySelector('.diff-del').textContent, '−3');
     } },
     { name: 'meta omits day/clock when nothing carries a timestamp (deep link)', run: async () => {
-      // The row never lands, so the record stays the minimal {id, projectKey} stub and
-      // the payload has no startedAt either — the painter must skip both segments
-      // rather than render "Invalid Date".
       const ctx = await bootDetail({
         rows: [],
         detail: { ...DETAIL, state: { ...DETAIL.state, startedAt: null } },
@@ -91,6 +70,16 @@ test('header meta: status word · day · clock · duration · cost · +A −R, f
       assert.match(meta.textContent, /Ready to ship|Done/, 'the status word still paints');
     } },
   ]);
+});
+
+test('the head of a saved run is drawn also when the browser refuses the page its storage', async (t) => {
+  const ctx = await bootDetail();
+  for (const o of [ctx.window, globalThis]) {
+    restoreAfter(t, o, 'localStorage');
+    Object.defineProperty(o, 'localStorage', { configurable: true, get() { throw new Error('SecurityError'); } });
+  }
+  await openDetail(ctx, '');
+  assert.equal(ctx.window.document.querySelectorAll('#hist-detail .hd-glance .rd-route .rd-route-row').length > 0, true);
 });
 
 test('team-metrics line: recorded / pending push / not enabled on terminal runs, absent on a paused run', async () => {
@@ -136,14 +125,24 @@ test('team-metrics line: recorded / pending push / not enabled on terminal runs,
   ]);
 });
 
+test('frames of a live run that arrive while a saved run is still being read break nothing, and the page then fills', async () => {
+  let land;
+  const read = new Promise((resolve) => { land = () => resolve({ ok: true, status: 200, json: async () => DETAIL }); });
+  const ctx = await bootDetail({ arms: (url) => (url.endsWith(DETAIL_URL) ? read : null) });
+  await openDetail(ctx, 'details/overview');
+  const frame = (msg) => ctx.wsBox.ws.dispatch('message', { data: JSON.stringify(msg) });
+  frame({ type: 'hello', runs: [{ runId: 'r1', title: 'Live', projectDir: PROJECT, status: 'running', kind: 'run' }] });
+  assert.doesNotThrow(() => frame({ type: 'state', runId: 'r1', id: 'p1', status: 'running', steps: [] }));
+  land();
+  await settle(ctx.window, 6);
+  assert.ok(ctx.window.document.querySelector('#hist-detail .hd-tab[data-sec="overview"]'));
+});
+
 test('branch row copies the feature branch and flags .copied', async (t) => {
   const ctx = await bootDetail();
   await openDetail(ctx);
   const { window } = ctx;
   const doc = window.document;
-  // Stub the clipboard AFTER boot, on the RETURNED window — the boot helper builds
-  // the JSDOM itself, and copyFromButton reads navigator.clipboard at CLICK
-  // time. Precedent: test/ui-history-pr.test.mjs:95-98.
   const writes = [];
   restoreAfter(t, window.navigator, 'clipboard');
   Object.defineProperty(window.navigator, 'clipboard', {
@@ -159,17 +158,11 @@ test('branch row copies the feature branch and flags .copied', async (t) => {
   assert.match(base.textContent, /^feat\/log-ux/);
 
   click(window, btn);
-  // Required, not cosmetic: copyFromButton awaits writeText and toggles
-  // `.copied` a microtask later.
   await settle(window);
   assert.deepEqual(writes, [ROW.branch]);
   assert.ok(btn.classList.contains('copied'), 'the tick and the "Copied" caption key off this class');
   assert.equal(btn.querySelector('.copy-btn-msg').textContent, 'Copied');
 });
-
-// ---------------------------------------------------------------------------
-// Resume
-// ---------------------------------------------------------------------------
 
 test('Resume renders for paused AND interrupted, hidden for done/stopped/error', async () => {
   for (const [status, shown] of [
@@ -195,7 +188,6 @@ test('Resume POSTs exactly { pipelineId } and lands on running/<newRunId>', asyn
     arms: (url, opts) => {
       if (url === '/api/resume') {
         posts.push(JSON.parse(opts.body));
-        // the server announces the resumed run, as it does: the next reset then takes it out of the shared app
         app.recv({ type: 'run-created', runId: 'r-9', pipelineId: ROW.id, title: ROW.title, projectDir: ROW.projectDir, kind: 'run', status: 'running', startedAt: new Date().toISOString() });
         return ok({ ok: true, runId: 'r-9', pipelineId: ROW.id });
       }
@@ -205,18 +197,13 @@ test('Resume POSTs exactly { pipelineId } and lands on running/<newRunId>', asyn
   await openDetail(ctx);
   click(ctx.window, ctx.window.document.querySelector('#hist-detail .hd-resume'));
   await settle(ctx.window, 5);
-  // The body assertion test/ui-pause-resume.test.mjs:70 owns for the list card.
   assert.deepEqual(posts, [{ pipelineId: ROW.id, baseCheck: true }]);
   assert.equal(ctx.window.location.hash.replace(/^#/, ''), 'running/r-9');
 });
 
 test('a DEEP-LINKED Resume acts on the authoritative row, not the minimal stub', async () => {
-  // setupHdActions binds Resume ONCE and refreshHdFromRow deliberately never
-  // re-runs it, so a handler closing over the load-time `record` would keep the
-  // deep link's {id, projectKey} stub forever — upsertRun would then land a running
-  // card titled with the raw run id and projectDir ''.
   const ctx = await bootDetail({
-    rows: [],                                   // the list is withheld at boot
+    rows: [],
     detail: PAUSED_DETAIL,
     deepLink: true,
     arms: (url) => (url === '/api/resume' ? ok({ ok: true, runId: 'r-9', pipelineId: ROW.id }) : null),
@@ -230,16 +217,10 @@ test('a DEEP-LINKED Resume acts on the authoritative row, not the minimal stub',
   assert.ok(r, 'the resumed run was upserted');
   assert.equal(r.title, ROW.title, 'titled from the authoritative row, not the raw run id');
   assert.equal(r.projectDir, ROW.projectDir, "projectDir from the row, not ''");
-  // the server's frame for the resumed run (after the checks: the title must come from the row): the next reset then
-  // takes r-9 out of the shared app
   app.recv({ type: 'run-created', runId: 'r-9', pipelineId: ROW.id, title: ROW.title, projectDir: ROW.projectDir, kind: 'run', status: 'running', startedAt: new Date().toISOString() });
 });
 
 test('Archive is hidden while the run is still live (running/pausing)', async () => {
-  // isDeletableEntry's negative direction. The server 409s a live DELETE
-  // (ui/server.mjs:1594), but a row left `running` in the DB by a restart has no
-  // live process behind it — the button is the only thing standing between the
-  // user and an archive of a run that is still mid-flight.
   for (const [status, shown] of [
     ['running', false], ['pausing', false], ['starting', false], ['created', false],
     ['done', true], ['stopped', true], ['error', true],
@@ -257,12 +238,6 @@ test('Archive is hidden while the run is still live (running/pausing)', async ()
 });
 
 test('an in-flight Archive survives a concurrent repaint (never a second DELETE)', async () => {
-  // The DELETE removes a worktree and a branch — seconds, not milliseconds. Any
-  // repaint inside that window (a `pipelines-changed` broadcast for ANOTHER
-  // pipeline) reaches hdSetArchiveGate, which must not re-enable a button that
-  // still reads "Archiving…": the click guard would then pass and fire a second
-  // DELETE, whose 404 stamps `.hd-error` for an archive that in fact succeeded.
-  // The mirror of refreshHistResumeGating's `resumeState === 'busy'` guard.
   const deletes = [];
   let release;
   const gate = new Promise((r) => { release = r; });
@@ -288,7 +263,7 @@ test('an in-flight Archive survives a concurrent repaint (never a second DELETE)
   assert.equal(archive.disabled, true);
   assert.match(archive.textContent, /Archiving…/);
 
-  await deliverRows(ctx, [ROW]);                     // an unrelated broadcast repaints
+  await deliverRows(ctx, [ROW]);
   assert.equal(archive.disabled, true, 'the repaint must not re-enable it mid-DELETE');
   assert.match(archive.textContent, /Archiving…/, 'and the label still says so');
 
@@ -297,8 +272,6 @@ test('an in-flight Archive survives a concurrent repaint (never a second DELETE)
   assert.equal(doc.querySelector('#confirm-modal').classList.contains('hidden'), true,
     'a second click is swallowed by the disabled guard — no second confirm');
 
-  // Take the error node BEFORE the DELETE lands: the archive's goRunsList() closes the
-  // saved page at once in the split layout, so it is gone from #hist-detail afterwards.
   const err = doc.querySelector('#hist-detail .hd-error');
   assert.ok(err, 'the saved page is still open while the DELETE is in flight');
   release();
@@ -307,15 +280,9 @@ test('an in-flight Archive survives a concurrent repaint (never a second DELETE)
   assert.equal(err.hidden, true, 'and no error stamped');
 });
 
-// ---------------------------------------------------------------------------
-// Retained work
-// ---------------------------------------------------------------------------
-
-// Kept work has no banner; the head says it, the row that needs you carries Discard · Apply to branch (run page restyle
-// run 07, S16: case 2), the route its patch and commands.
 const KEPT_LINE = 'Needs you · the changes could not be committed';
 const keptBtn = (doc, id) => doc.querySelector(`#hist-detail .hd-glance .rov-lead > .rov-need[data-need="kept"] [data-act="${id}"]`);
-const statusLine = (doc) => doc.querySelector('#hist-detail .hd-header > .run-state-line').dataset.text;   // run page restyle run 08: no status block
+const statusLine = (doc) => doc.querySelector('#hist-detail .hd-header > .run-state-line').dataset.text;
 const keptShown = (doc) => statusLine(doc) === KEPT_LINE;
 const PATCH_DETAIL = { ...DETAIL, artifacts: [{ kind: 'retained-work-patch', relPath: 'retained-work.patch' }] };
 
@@ -329,10 +296,8 @@ test('Archive is disabled with a tooltip when the list row reports retained work
   assert.equal(doc.querySelector('#hist-detail .retained-banner'), null);
   assert.equal(doc.querySelector('#hist-detail .hist-retained-badge'), null);
   assert.equal(statusLine(doc), KEPT_LINE);
-  // An AUTHORITATIVE retention offers the actions in the head, Apply as the one primary.
   assert.ok(keptBtn(doc, 'discard-kept'));
   assert.ok(keptBtn(doc, 'apply-kept').classList.contains('btn-primary'));
-  // The route's branch row is the only recovery instruction: the patch and the copy-paste commands.
   const step = doc.querySelector('#hist-detail .hd-glance .rd-route .rd-route-row');
   assert.ok(step.classList.contains('is-problem'));
   const kept = step.querySelector('.rd-route-second');
@@ -346,8 +311,6 @@ test('Archive is disabled with a tooltip when the list row reports retained work
   assert.doesNotMatch(doc.querySelector('#hist-detail .hd-glance .rd-sheet-main').textContent, /worktree/i, 'the card says nothing of a worktree (the Overview side column has its own WORKTREE row)');
 });
 
-// 07-3 C18.11: a run whose steps do not change the project keeps its files uncommitted (`not_written`); the head's
-// kept line says so, and only when EVERY member is not_written (one commit_failed member reads the commit line).
 test('a not_written saved run reads the left-uncommitted line; a mixed run reads the commit line', async () => {
   const base = retainedRow().retainedWork.members[0];
   const nw = { ...base, code: 'not_written', step: 'not-written', message: "This run's steps do not change the project. 1 changed file was left uncommitted: src/x.js" };
@@ -391,7 +354,6 @@ test('discarding the kept work clears the head and re-enables Archive, also on a
       assert.equal(keptShown(doc), false);
       assert.equal(keptBtn(doc, 'discard-kept'), null);
       assert.equal(doc.querySelector('#hist-detail .hd-archive').disabled, false);
-      // A discard is not an archive: the run stays listed.
       assert.ok(doc.querySelector(`#runs-list .runs-row[data-kind="hist"][data-pipeline-id="${ROW.id}"]`),
         'the discarded run is still listed');
     } },
@@ -405,24 +367,19 @@ test('discarding the kept work clears the head and re-enables Archive, also on a
       await settle(ctx.window, 5);
       const doc = ctx.window.document;
 
-      // (1) PROVISIONAL retention: banner up and Archive blocked, but NO action —
-      // discarding must act on the authoritative row, not on an inferred retention.
       assert.equal(keptShown(doc), true);
       assert.equal(doc.querySelector('#hist-detail .hd-archive').disabled, true);
       assert.equal(keptBtn(doc, 'discard-kept'), null, 'a provisional retention binds no Discard');
 
-      // (2) the row agrees: the worktree really is still there
       await deliverRows(ctx, [retainedRow()]);
       assert.equal(keptShown(doc), true);
       assert.ok(keptBtn(doc, 'discard-kept'), 'the action arrives with the authoritative row');
 
-      // (3) discard acts on THAT row, so the repaint really clears
       click(ctx.window, keptBtn(doc, 'discard-kept'));
       await confirmDialog(ctx.window);
       await settle(ctx.window, 6);
       assert.equal(keptShown(doc), false);
       assert.equal(doc.querySelector('#hist-detail .hd-archive').disabled, false);
-      // A discard is not an archive: the run stays listed.
       assert.ok(doc.querySelector(`#runs-list .runs-row[data-kind="hist"][data-pipeline-id="${ROW.id}"]`),
         'the discarded run is still listed');
     } },
@@ -436,16 +393,10 @@ test('deep link derives retained work from state.branch.commitFailed, then DEFER
   assert.equal(keptShown(doc), true);
   assert.equal(doc.querySelector('#hist-detail .hd-archive').disabled, true);
 
-  // The server gates retainedWork on existsSync(worktreeDir), so a stale
-  // commitFailed stamp must not outlive the row. Authoritative in BOTH directions.
   await deliverRows(ctx, [{ ...ROW, retainedWork: null }]);
   assert.equal(keptShown(doc), false);
   assert.equal(doc.querySelector('#hist-detail .hd-archive').disabled, false);
 });
-
-// ---------------------------------------------------------------------------
-// Cost-pause banner + resume gating
-// ---------------------------------------------------------------------------
 
 test('a deep-linked cost-paused run gains the row\'s cost case once the row arrives', async () => {
   const ctx = await bootDetail({ rows: [], detail: PAUSED_DETAIL, deepLink: true });
@@ -459,7 +410,6 @@ test('a deep-linked cost-paused run gains the row\'s cost case once the row arri
   assert.equal(row().querySelector('.rov-need-text').textContent, 'Total budget reached');
   const settings = row().querySelector('[data-act="open-settings"]');
 
-  // A repaint that changes nothing keeps the row's nodes.
   await deliverRows(ctx, [{ ...ROW, status: 'paused', pauseReason: 'cost_total' }]);
   assert.equal(row().querySelector('[data-act="open-settings"]'), settings);
   assert.equal(doc.querySelector('#hist-detail .cost-banner'), null, 'no banner');
@@ -482,22 +432,15 @@ test('a failed resume keeps its title across a repaint; a later budget block sti
   assert.match(btn.title, /Could not resume/, "D3: the server's 400/500 surfaces on the button");
   assert.equal(btn.disabled, false, 'the user may retry');
 
-  // A repaint (pipelines-changed -> loadHistoryView(force) -> paintHistory ->
-  // refreshHdFromRow -> refreshHistResumeGating) must not wipe that title.
   await deliverRows(ctx, [{ ...ROW, status: 'paused', pauseReason: 'cost_total' }]);
   assert.match(btn.title, /Could not resume/, 'the failure survives the repaint');
 
-  // ...but a failed resume does NOT opt out of budget gating for the life of the screen.
   ctx.box.budget = blockedBudget();
   ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'budget-changed', action: null }) });
   await settle(ctx.window, 6);
   assert.equal(btn.disabled, true, 'a later total-budget block still wins');
   assert.match(btn.title, /Total budget reached/);
 });
-
-// ---------------------------------------------------------------------------
-// Section tabs
-// ---------------------------------------------------------------------------
 
 test('tabs render with badges; Details opens on Overview, and a tab route opens that tab', async () => {
   const ctx = await bootDetail({ detail: TABS_DETAIL });
@@ -506,11 +449,8 @@ test('tabs render with badges; Details opens on Overview, and a tab route opens 
 
   assert.deepEqual(
     tabsOf(doc).map((b) => b.dataset.sec),
-    ['overview', 'task', 'diff', 'actions', 'workflow', 'clarify', 'logs', 'agents'],   // one order on both run pages: the table's
+    ['overview', 'task', 'diff', 'actions', 'workflow', 'clarify', 'logs', 'agents'],
   );
-  // filesNew(1) + filesChanged(13). NEVER + filesDeleted: results.mjs:32 buckets
-  // 'D' rows into changedFiles (NEW_STATUS is {A,C}) while :29 ALSO counts them in
-  // filesDeleted, so adding it double-counts every deletion against the file list.
   assert.equal(badgeOf(doc, 'diff'), '14');
   assert.equal(badgeOf(doc, 'agents'), '2');
   assert.equal(badgeOf(doc, 'clarify'), '1');
@@ -522,8 +462,6 @@ test('tabs render with badges; Details opens on Overview, and a tab route opens 
   assert.equal(secOf(doc, 'diff').hidden, false);
   assert.equal(secOf(doc, 'overview').hidden, true);
 
-  // ...and with nothing to show: DETAIL is results-null, clarify-empty, artifact-free. The
-  // plain Details route opens on the first tab, Overview.
   const bare = await bootDetail();
   await openDetail(bare, 'details');
   const bareDoc = bare.window.document;
@@ -535,18 +473,10 @@ test('tabs render with badges; Details opens on Overview, and a tab route opens 
   assert.equal(badgeOf(bareDoc, 'agents'), null, 'an empty sub-agent list carries no badge');
 });
 
-// The saved detail payload's `artifacts` (listArtifacts' [{kind, relPath}]) carries
-// no step attribution, so the Artifacts tab must fetch the ATTRIBUTED plural
-// endpoint before rendering. This proves that wiring, not just the pure grouping.
-// 'questions' rows are indexed with attribution but the orchestrator deletes the
-// scratch file once the round is answered, so a persisted questions row would 404
-// when clicked. isDisplayableArtifact excludes it (like 'live-log'/'pipeline'), so
-// the Artifacts tab neither counts nor renders it.
 test('Artifacts tab GETs /api/runs/:id/artifacts, renders per-node groups and drops transient questions rows', async () => {
   const detail = {
     ...DETAIL,
     state: { ...DETAIL.state, stepper: null, steps: [], subAgents: [] },
-    // A non-live-log indexed artifact gates the tab's visibility.
     artifacts: [{ kind: 'plan', relPath: 'plans/plan.md' }],
   };
   let asked = null;
@@ -587,8 +517,6 @@ test('Artifacts tab GETs /api/runs/:id/artifacts, renders per-node groups and dr
   ]);
 });
 
-// Chat P5: the saved run's Details has the same capture-phase Escape arm as Running (Details → glance). A row opened
-// from its Artifacts tab owns Escape: one press closes the popup and the page stays on the tab.
 test('the History Artifacts tab opens a row in the popup, and Escape closes only the popup', async () => {
   const detail = { ...DETAIL, artifacts: [{ kind: 'plan', relPath: 'plans/plan.md' }] };
   const ctx = await bootDetail({
@@ -617,8 +545,6 @@ test('the History Artifacts tab opens a row in the popup, and Escape closes only
   assert.equal(ctx.window.location.hash, hash, 'and left the saved run on its Artifacts tab');
 });
 
-// Refine cycle 2: with a saved run open, an opener that names only the pipeline (the Chat, the Agents tab's rows) reads
-// the step labels from that run's saved state.
 test('with a saved run open, the popup for that run names the step from its saved state', async () => {
   const stepper = { version: 1, steps: [{ kind: 'agents', nodes: [{ id: 'plan', key: 'plan', uiPhase: 'plan', label: 'Planner' }] }], feedbacks: [] };
   const ctx = await bootDetail({
@@ -632,25 +558,16 @@ test('with a saved run open, the popup for that run names the step from its save
   assert.equal(ctx.window.document.querySelector('.apv .apv-meta').textContent, 'Planner · cycle 1');
 });
 
-// ---------------------------------------------------------------------------
-// The summary card: the Local copy row (every level: a plain row with Discard / Unlink), the retained notice
-// ---------------------------------------------------------------------------
-
-// Seeded "now": whenLabel then reads HH:MM (today), even near midnight.
 const checkoutRow = (member = {}) => ({ ...ROW, checkout: { members: [{ projectKey: KEY, worktreeDir: '/tmp/co', branch: ROW.branch,
   at: new Date().toISOString(), policy: 'on-demand', setup: { status: 'ok' }, ...member }] } });
 const glanceOf = (doc) => doc.querySelector('#hist-detail .hd-glance');
-// One level: the card lists no tab rows; its result column holds only the Local copy group.
 const actionsRowOf = (doc) => doc.querySelector('#hist-detail .hd-glance .rd-result .rd-srow[data-rd-tab="actions"]');
 const simpleRowOf = (doc) => doc.querySelector('#hist-detail .hd-glance .rd-result .rd-srow-checkout');
 const checkoutTextOf = (doc) => simpleRowOf(doc)?.querySelector('.rd-srow-tx').textContent ?? '';
-// The card's main column: the Overview side column carries its own WORKTREE row.
 const cardMainOf = (doc) => doc.querySelector('#hist-detail .hd-glance .rd-sheet-main');
 const buttonsOf = (el) => [...el.querySelectorAll('button')].map((b) => b.textContent);
 const atSimple = (ctx) => { ctx.window.document.documentElement.dataset.level = 'simple'; };
 const atAdvanced = (ctx) => { ctx.window.document.documentElement.dataset.level = 'advanced'; };
-/** Browsers blur a focused button the moment it becomes disabled; jsdom does not. Blur first: jsdom's blur() does
- *  nothing on a button that is already disabled. */
 function blurOnDisable(btn) {
   const proto = Object.getPrototypeOf(btn);
   const desc = Object.getOwnPropertyDescriptor(proto, 'disabled') || Object.getOwnPropertyDescriptor(Object.getPrototypeOf(proto), 'disabled');
@@ -662,7 +579,8 @@ function blurOnDisable(btn) {
 }
 
 test('checkout: no box on the card; at Advanced too the Local copy row says where it stands; Archive stays blocked', async () => {
-  const ctx = await bootDetail({ rows: [checkoutRow()] });
+  const at = new Date().toISOString();
+  const ctx = await bootDetail({ rows: [checkoutRow({ at })] });
   atAdvanced(ctx);
   await openDetail(ctx, '');
   await settle(ctx.window, 6);
@@ -670,7 +588,7 @@ test('checkout: no box on the card; at Advanced too the Local copy row says wher
   assert.equal(keptShown(doc), false);
   assert.equal(keptBtn(doc, 'apply-kept'), null);
   assert.equal(actionsRowOf(doc), null, 'no Actions tab row on the card');
-  assert.match(checkoutTextOf(doc), /^Local copy open · since \d{1,2}:\d{2}$/);
+  assert.equal(checkoutTextOf(doc), `Local copy open · since ${clockTime(at)}`);
   assert.deepEqual(buttonsOf(simpleRowOf(doc)), ['Discard']);
   assert.doesNotMatch(cardMainOf(doc).textContent, /worktree/i);
   assert.doesNotMatch(glanceOf(doc).querySelector('.hd-result').textContent, /worktree/i);
@@ -687,8 +605,9 @@ test('checkout row: before Check out there is no row (the head offers Try it); a
   const doc = ctx.window.document;
   assert.equal(simpleRowOf(doc), null);
   assert.ok(headOf(doc, 'try'), 'the head offers Try it');
-  await deliverRows(ctx, [checkoutRow({ worktreeDir: '/Users/ada/app', external: true, policy: 'external' })]);
-  assert.match(checkoutTextOf(doc), /^Linked to your folder · since \d{1,2}:\d{2}$/);
+  const at = new Date().toISOString();
+  await deliverRows(ctx, [checkoutRow({ at, worktreeDir: '/Users/ada/app', external: true, policy: 'external' })]);
+  assert.equal(checkoutTextOf(doc), `Linked to your folder · since ${clockTime(at)}`);
   assert.deepEqual(buttonsOf(simpleRowOf(doc)), ['Unlink']);
   assert.equal(doc.querySelectorAll('#hist-detail .hd-glance .rd-result .rd-srow-checkout').length, 1, 'patched in place, never stacked');
 });
@@ -715,7 +634,6 @@ test('checkout row: a workspace with two local copies; one Discard per member at
   assert.ok(row, 'at Simple a plain row carries the way out');
   assert.match(row.textContent, /^2 local copies open · since /);
   assert.deepEqual([...row.querySelectorAll('.rd-srow-acts button')].map((b) => b.textContent), ['Discard app', 'Discard api']);
-  // At 375px the buttons wrap under the text: the text keeps a basis instead of shrinking into a narrow column.
   const { readFileSync } = await import('node:fs');
   const css = readStyleCss();
   assert.match(css, /\.rd-srow-checkout \.rd-srow-tx\{flex:1 1 \d+em;\}/);
@@ -763,17 +681,12 @@ test('Simple: Discard on the checkout row uses the Actions tab\'s confirm and DE
   assert.equal(doc.querySelector('#hist-detail .hd-archive').disabled, false);
 });
 
-// ---------------------------------------------------------------------------
-// The head's Try it: progress, then the next step (Start <first service>, Open :port and Stop), a failed setup's error
-// ---------------------------------------------------------------------------
-
 const TRY_MODEL = (instances = []) => ({ enabled: true, finished: true, workspace: false, estimate: { lastSetupMs: null }, stacks: [], stackStates: [],
   members: [{ projectKey: KEY, projectName: 'Alpha', branch: ROW.branch, checkout: null, setup: 'npm ci', setupQueued: false,
     actions: [{ id: 'test', label: 'Test', kind: 'task', openUrl: null }, { id: 'web', label: 'Web', kind: 'service', openUrl: 'http://localhost:{PORT}' }],
     builtins: [] }], instances });
 const WEB_READY = { instanceId: `act:${ROW.id}:${KEY}:web`, runId: ROW.id, member: KEY, actionId: 'web', label: 'Web', kind: 'service',
   status: 'ready', ports: { PORT: 4417 }, url: 'http://localhost:4417', startedAt: 1, readyError: null };
-// Run page restyle 10 (C6): the Try it step is the header group's.
 const headOf = (doc, id) => doc.querySelector(`#hist-detail .rd-bar-result [data-head="${id}"]`);
 const pathOf = (url) => new URL(url, 'http://localhost:4317').pathname;
 
@@ -898,8 +811,6 @@ test('head Try it: a checkout discarded right after it landed offers Try it agai
   assert.equal(headOf(doc, 'try-wait'), null);
 });
 
-// A refused Start or Stop (409 SETUP_FAILED, PORTS_EXHAUSTED, 403 Actions off) says why; the head offers the step again.
-// Each case: the head's step, its route, the model it starts from, the toast title and the button back.
 const REFUSED_START = ['Start', 'start', () => TRY_MODEL(), 'Could not start Web', 'try-start'];
 const REFUSED_STOP = ['Stop', 'stop', () => TRY_MODEL([WEB_READY]), 'Could not stop Web', 'try-stop'];
 async function refusedTryStep([step, path, model, title, back]) {
@@ -939,8 +850,6 @@ test('head Try it: a service started elsewhere shows Open and Stop here once act
   await settle(ctx.window, 6);
   const doc = ctx.window.document;
   assert.equal(headOf(doc, 'try-start')?.textContent, 'Start Web', 'Simple gets the same inline Start');
-  // Only the head reads the model here: drop the Overview strip and the Actions tab's controller (each refetches on the
-  // frame too), as on a screen whose Details tabs never opened.
   for (const el of doc.querySelectorAll('#hist-detail *')) el.__actionsCtl?.destroy();
   for (const el of doc.querySelectorAll('#hist-detail .act-strip')) el.remove();
   model = TRY_MODEL([WEB_READY]);
@@ -1024,7 +933,8 @@ test('Simple: an unchanged row repainted keeps the same checkout button node (D1
   assert.equal(doc.activeElement, before, 'the Results rebuild detaches the row for a moment; focus comes back');
 });
 
-test('Actions tab: Download patch asks for the member\'s diff; a clean folder says so and keeps focus', async () => {
+test('Actions tab: Download patch asks for the member\'s diff; a clean folder says so and keeps focus; a patch that is not whole says what it lacks', async () => {
+  let answer = { ok: true, status: 204, json: async () => ({}) };
   const actModel = {
     runId: ROW.id, workspace: false, finished: true, enabled: true,
     members: [{ projectKey: KEY, projectName: 'Alpha', branch: ROW.branch, state: 'checked-out',
@@ -1036,7 +946,7 @@ test('Actions tab: Download patch asks for the member\'s diff; a clean folder sa
     arms: (url) => {
       if (url.endsWith('/api/actions/running')) return ok([]);
       if (url.includes(`/api/runs/${ROW.id}/actions?`)) return ok(actModel);
-      if (url.includes(`/api/runs/${ROW.id}/checkout/diff?`)) return Promise.resolve({ ok: true, status: 204, json: async () => ({}) });
+      if (url.includes(`/api/runs/${ROW.id}/checkout/diff?`)) return Promise.resolve(answer);
       return null;
     },
   });
@@ -1054,6 +964,14 @@ test('Actions tab: Download patch asks for the member\'s diff; a clean folder sa
   assert.match(req.url, new RegExp(`^/api/runs/${ROW.id}/checkout/diff\\?projectKey=${KEY}&member=${KEY}$`));
   assert.equal(lastToast(doc).title, 'Nothing uncommitted');
   assert.equal(doc.activeElement, btn, 'focus is back on the button');
+  const URL_ = ctx.window.URL; const real = [URL_.createObjectURL, URL_.revokeObjectURL, URL.createObjectURL, URL.revokeObjectURL];
+  for (const U of [URL_, URL]) { U.createObjectURL = () => 'blob:x'; U.revokeObjectURL = () => {}; }
+  try {
+    answer = { ok: true, status: 200, blob: async () => ({}), headers: { get: (n) => (n === 'X-Diff-Left-Out' ? encodeURIComponent('no right to nötes/') : null) } };
+    click(ctx.window, btn);
+    await settle(ctx.window, 4);
+    assert.deepEqual([lastToast(doc).title, lastToast(doc).detail], ['The patch is not whole', 'no right to nötes/']);
+  } finally { [URL_.createObjectURL, URL_.revokeObjectURL, URL.createObjectURL, URL.revokeObjectURL] = real; }
 });
 
 test('kept work: Apply to branch commits the retained work and clears the head', async () => {
@@ -1093,7 +1011,7 @@ test('kept work: a commit that fails again keeps the head and shows git\'s messa
     rows: [retainedRow()],
     arms: (url) => (url.includes('/apply-retained')
       ? fail(409, { ok: false, code: 'COMMIT_FAILED', error: 'lint failed: 3 errors', applied: [],
-        failed: [{ projectKey: KEY, branch: ROW.branch, step: 'commit', message: 'lint failed: 3 errors' }], remaining: 1 })
+        failed: [{ projectKey: KEY, branch: ROW.branch, step: 'commit', message: 'warning: LF will be replaced by CRLF\nlint failed: 3 errors' }], remaining: 1 })
       : null),
   });
   await openDetail(ctx, '');
@@ -1150,7 +1068,6 @@ test('F-2: the Local copy row, the Overview WORKTREE row and the Actions tab rea
   await openDetail(ctx, 'details/overview');
   await settle(ctx.window, 6);
   const doc = ctx.window.document;
-  // Run page restyle run 08 (C9): the Details strip's Worktree cell.
   const wt = () => doc.querySelector('#hist-detail .rov-strip > [data-fact="worktree"] > .rd-kv-v');
   assert.equal(wt().firstChild.textContent, 'Checked out');
   assert.doesNotMatch(wt().textContent, /Released/);
@@ -1158,7 +1075,6 @@ test('F-2: the Local copy row, the Overview WORKTREE row and the Actions tab rea
   assert.match(checkoutTextOf(doc), /^Local copy open · since /);
   assert.equal(secOf(doc, 'overview').querySelector('.act-strip'), null, 'no Actions strip on the Overview');
   const offersCheckout = () => [...secOf(doc, 'actions').querySelectorAll('button')].some((b) => b.textContent.startsWith('Check out'));
-  // Discarded: the row, then both change events
   model = actModel(false);
   await deliverRows(ctx, [ROW]);
   ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'actions-changed', action: 'checkout' }) });
@@ -1199,10 +1115,6 @@ test('F-1 / F-10 style rules: the header row wraps, the meta line is sans', asyn
   assert.match(css, /\.hd-meta\{[^}]*var\(--sans\)/);
 });
 
-// ---------------------------------------------------------------------------
-// Slice 2: the run page's one ⋯ (needle test e, saved page)
-// ---------------------------------------------------------------------------
-
 const openMore = (ctx, sel = '#hist-detail .hd-bar-more') => {
   const doc = ctx.window.document;
   doc.querySelector(sel).dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true }));
@@ -1210,11 +1122,9 @@ const openMore = (ctx, sel = '#hist-detail .hd-bar-more') => {
 };
 const itemsOf = (menu) => [...menu.querySelectorAll('.menu-item')];
 const labelOf = (b) => b.querySelector('.wfv-menu-l').textContent;
-// A control a person can reach: not inside (or itself) [hidden].
 const reachableArchive = (root) => [...root.querySelectorAll('button')]
   .filter((b) => b.textContent.trim() === 'Archive' && !b.closest('[hidden]'));
 
-// One Archive, in ⋯, confirmed, at one UI level.
 async function oneArchiveInMore(level) {
   const ctx = await bootDetail({ rows: [{ ...ROW, status: 'stopped' }] });
   ctx.window.document.documentElement.dataset.level = level;
@@ -1225,9 +1135,8 @@ async function oneArchiveInMore(level) {
   assert.equal(reachableArchive(screen).length, 0, 'no Archive on the page outside the ⋯');
   assert.equal(screen.querySelectorAll('.rd-actions [data-model-action="archive"], .rd-actions [data-model-action="report"]').length, 0);
   assert.equal(screen.querySelector('.hd-more, .hd-menu'), null, 'the Details ⋯ is gone');
-  // The run screen's bar shows the tools at every width, so ⋯ lists none, wide or narrow.
   assert.equal(itemsOf(openMore(ctx)).some((b) => labelOf(b) === 'Terminal'), false, 'wide: no Terminal item');
-  openMore(ctx);                                                  // the toggle closes it
+  openMore(ctx);
   screen.querySelector('.hd').getBoundingClientRect = () => ({ width: 700, height: 600, top: 0, left: 0, right: 700, bottom: 600 });
   const menu = openMore(ctx);
   const items = itemsOf(menu);
@@ -1239,7 +1148,7 @@ async function oneArchiveInMore(level) {
   archive.click();
   await settle(ctx.window, 4);
   assert.equal(doc.getElementById('confirm-title').textContent, 'Archive this run?');
-  doc.getElementById('confirm-cancel').click();   // #confirm-modal is no <dialog>: the shared app's reset leaves it open
+  doc.getElementById('confirm-cancel').click();
   await settle(ctx.window, 2);
 }
 
@@ -1270,10 +1179,6 @@ test('slice 2: an archived saved run\'s ⋯ ends with Restore and has no Archive
   assert.equal(labels.includes('Archive'), false);
 });
 
-// ---------------------------------------------------------------------------
-// Rerun of …: the facts row of a run that was copied from another
-// ---------------------------------------------------------------------------
-
 test('Rerun of …: a link to the direct source while it exists, plain text once it is gone, no row for a plain run', async () => {
   const rerunRow = (rerunOf) => async () => {
     const ctx = await bootDetail({ detail: { ...DETAIL, state: { ...DETAIL.state, ...(rerunOf ? { rerunOf } : {}) } } });
@@ -1297,4 +1202,51 @@ test('Rerun of …: a link to the direct source while it exists, plain text once
 
   const plain = await rerunRow(null)();
   assert.equal(plain.hidden, true, 'R-po-12: a source never shows its reruns');
+});
+
+const NOTHING_ROW = { ...ROW, branch: null, survived: false, sourceBranch: 'main' };
+const nothingDetail = (over = {}) => ({ ...DETAIL, results: RESULTS, state: { ...DETAIL.state, ...moment(7), status: 'done', ...over,
+  branch: { source: 'main', feature: 'worca-cc/x', branchKept: false, branchDeleted: { reason: 'unchanged', at: '2026-01-01T00:00:00Z' } } } });
+const pageText = (ctx) => ctx.window.document.querySelector('#hist-detail').textContent;
+const stateLine = (ctx) => ctx.window.document.querySelector('#hist-detail .run-state-line').textContent.replace(/\s+/g, ' ').trim();
+const noShipControls = (ctx) => {
+  const doc = ctx.window.document;
+  assert.doesNotMatch(pageText(ctx), /Ready to ship|How to merge|Link remote|This run's branch|null/);
+  for (const sel of ['.rd-bar-result', '.rd-head-acts', '.rd-pr-slot']) {
+    for (const b of doc.querySelectorAll(`#hist-detail ${sel} button`)) assert.ok(b.hidden || b.closest('[hidden]'), `${sel} offers ${b.textContent}`);
+  }
+};
+
+test('a run that changed nothing says Nothing changed once and offers no way to ship', async () => {
+  const ctx = await bootDetail({ rows: [{ ...NOTHING_ROW, nothingChanged: true }], detail: nothingDetail({ nothingChanged: true }) });
+  await openDetail(ctx);
+  assert.match(stateLine(ctx), /^Done · Nothing changed( ·|$)/);
+  const doc = ctx.window.document;
+  assert.equal(doc.querySelector('#hist-detail .rov-lead .rov-headline').textContent.trim(), 'Done');
+  const sub = doc.querySelector('#hist-detail .rov-lead .rov-sub');
+  assert.equal(sub.hidden, false);
+  assert.equal(sub.textContent.trim(), 'Nothing changed');
+  assert.match(doc.querySelector('#hist-detail .run-state-step').textContent, / · Nothing changed/);
+  noShipControls(ctx);
+});
+
+test('a run whose branch was dropped as unchanged reads Done and offers no merge', async () => {
+  const ctx = await bootDetail({ rows: [NOTHING_ROW], detail: nothingDetail() });
+  await openDetail(ctx);
+  assert.match(stateLine(ctx), /^Done( · (?!Nothing)|$)/);
+  assert.equal(pageText(ctx).split('Nothing changed').length - 1, 0);
+  assert.match(ctx.window.document.querySelector('#hist-detail .rov-lead .rov-sub').textContent, /steps? passed/);
+  noShipControls(ctx);
+});
+
+test('the saved state\'s nothingChanged alone reaches the page model', async () => {
+  const ctx = await bootDetail({ rows: [NOTHING_ROW], detail: nothingDetail({ nothingChanged: true }) });
+  await openDetail(ctx);
+  assert.match(stateLine(ctx), /^Done · Nothing changed( ·|$)/);
+});
+
+test('the History row\'s nothingChanged alone reaches the page model (histRun row half)', async () => {
+  const ctx = await bootDetail({ rows: [{ ...NOTHING_ROW, nothingChanged: true }], detail: nothingDetail() });
+  await openDetail(ctx);
+  assert.match(stateLine(ctx), /^Done · Nothing changed( ·|$)/);
 });

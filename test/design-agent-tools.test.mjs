@@ -1,10 +1,7 @@
-// test/design-agent-tools.test.mjs — what a Design agent may use (docs/design.md "What the agents can use"): the
-// tools a workflow agent has (files, the shell, the web), the picked project to read, and the capture kit to start the
-// product and shoot its real screens. No picture ever comes from the web: there is no download tool, and the prompts
-// say so.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
+import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { designEngineGate } from '../src/core/design/engines.mjs';
@@ -116,7 +113,7 @@ test('the capture kit is the one worca ships: it starts an app and opens a page'
 test('no web switch and no picture download are left', async () => {
   assert.equal('designWeb' in chatPrefs(), false);
   assert.equal('designWeb' in await setChatPrefs({ designWeb: true }), false, 'a stored or sent switch is ignored');
-  const files = readdirSync(new URL('../src/core/design/', import.meta.url));
+  const files = readdirSync(new URL('../src/core/design/', import.meta.url), { recursive: true }).map((f) => basename(String(f)));
   for (const gone of ['web-access.mjs', 'web-mcp.mjs', 'web-image.mjs', 'project-image.mjs']) assert.equal(files.includes(gone), false, gone);
 });
 

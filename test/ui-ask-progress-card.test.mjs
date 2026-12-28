@@ -1,9 +1,3 @@
-// test/ui-ask-progress-card.test.mjs — a run's line in the chat driven from inside
-// the real app shell (chat flow plan C18): app.js's askRunStore seam (plan D1/D17/D23)
-// feeding the run lines of a started proposal and of a track_run card. Boot preamble copied from
-// test/ui-ask-card.test.mjs:1-189 (the house convention: duplicated per suite,
-// no shared harness), including the `runResponse` override, the `runBodies`
-// recorder and the fetch arms feeding the card's option loaders.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,7 +5,6 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -30,8 +23,6 @@ const WF_DEFAULT_TPL = { id: 'wf_default', name: 'Default', version: 2,
           { id: 'w3', from: { node: 'n_impl', port: 'diff' }, to: { node: 'n_rev', port: 'diff' } },
           { id: 'w4', from: { node: 'n_rev', port: 'review' }, to: { node: 'n_impl', port: 'revise' }, config: { maxCycles: 3 } },
           { id: 'w5', from: { node: 'n_rev', port: 'pass' }, to: { node: 'n_end', port: 'result' } }] };
-// Ported metas (metaVersion 2), like the real /api/agents rows — the loop wire w4 is a
-// loop only because the reviewer's `review` output is when:'blocking' (loops.mjs:90-91).
 const AGENTS = [
   { key: 'planner', displayName: 'Plan', color: 'violet', metaVersion: 2, fanOut: false, asksQuestions: true, questionsLocked: false, questionsDefault: true,
     inputs: [{ id: 'task', type: 'md', required: true }, { id: 'revise', type: 'md', required: false, loop: true }],
@@ -49,7 +40,6 @@ const MODELS = [
   { id: 'claude-fable-5-1', label: 'Fable 5.1 (1M)', efforts: ['medium', 'high', 'xhigh', 'max'], custom: false },
   { id: 'claude-haiku-4-5', label: 'Haiku 4.5', efforts: ['medium', 'high'], custom: false },
 ];
-// The real GET /api/config envelope: {config, models, steps, efforts, subagentModels} (ui/server.mjs:3044-3050).
 function configBody() {
   return { config: { steps: {}, customModels: [], workflows: {} }, models: MODELS, steps: [], efforts: ['medium', 'high', 'xhigh', 'max'],
     subagentModels: ['sonnet', 'opus', 'fable', 'auto', 'inherit'] };
@@ -57,7 +47,6 @@ function configBody() {
 
 function askArms(url, opts) {
   const method = ((opts && opts.method) || 'GET').toUpperCase();
-  // FIRST: the thread-GET arm below matches with includes() and would swallow it.
   if (url.includes(`/api/ask/threads/${TID}/attachments/att_00000001`)) {
     return { ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode('hello').buffer, json: async () => ({}) };
   }
@@ -82,8 +71,6 @@ function askArms(url, opts) {
   return null;
 }
 
-// `workflows` is the LIVE list behind /api/workflows and /api/workflows/:id — a test
-// mutates it between two card renders to model a row saved mid-chat.
 async function boot({ url = 'http://localhost:4317/', runResponse = null, workflows = null } = {}) {
   const wfList = workflows || [{ id: 'wf_default', name: 'Default' }, { id: 'wf_review', name: 'Review only' }];
   const dom = trackDom(new JSDOM(readIndexHtml(), { url }));
@@ -111,7 +98,6 @@ async function boot({ url = 'http://localhost:4317/', runResponse = null, workfl
       runBodies.push(JSON.parse(opts.body));
       return Promise.resolve(runResponse || { ok: true, status: 200, json: async () => ({ runId: 'run-uuid-1' }) });
     }
-    // /api/workflows/:id serves the template for a LISTED id and 404s the rest, like the real route.
     const wfRow = path.match(/\/api\/workflows\/([^/]+)$/);
     if (wfRow) {
       return Promise.resolve(wfList.some((w) => w.id === wfRow[1])
@@ -121,8 +107,6 @@ async function boot({ url = 'http://localhost:4317/', runResponse = null, workfl
     if (path.endsWith('/api/agents')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ agents: AGENTS, mockWriterRoles: [] }) });
     if (path.endsWith('/api/config') && method === 'GET') return Promise.resolve({ ok: true, status: 200, json: async () => configBody() });
     if (path.endsWith('/api/config') && (method === 'PATCH' || method === 'POST')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: configBody().config }) });
-    // EXACT path match, not includes(): /api/workflows/:id is the per-workflow
-    // config fetch — a substring test hands it the LIST envelope instead.
     if (path.endsWith('/api/workflows')) {
       return Promise.resolve({ ok: true, status: 200, json: async () => ({ workflows: [...wfList] }) });
     }
@@ -142,15 +126,11 @@ async function boot({ url = 'http://localhost:4317/', runResponse = null, workfl
   };
 
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
   window.localStorage.clear();
-  // renderProjectOptions (app.js:5357-5386) restores the selection from
-  // worca-cc.lastProject BY NAME and otherwise leaves the disabled placeholder
-  // selected — with a cleared store selectedProjectPath() would be '' and the
-  // page context would carry no projectDir. Seed the remembered name.
   window.localStorage.setItem('worca-cc.lastProject', 'proj');
   window.__worcaTestHooks = { askMarkdown: async () => { throw new Error('markdown disabled in integration'); } };
 
@@ -168,7 +148,6 @@ async function settle(window, n = 4) {
 }
 
 async function openSheet(window) {
-  // worca Chat: the chat is a page and the boot page; route there only when the test left it.
   if (!/^#chat(\/|$)/.test(window.location.hash)) window.location.hash = '#chat';
   await settle(window);
 }
@@ -180,19 +159,18 @@ async function sendText(window, text) {
 }
 
 const CARD = { target: 'project', projectKey: 'proj-00000001', projectName: 'proj', projectDir: '/repos/proj', workspaceId: null, workspaceName: null, members: null, workflowId: 'wf_review', workflowName: 'Review only', guardrailsId: 'normal', brief: 'Fix the login bug', title: 'Fix login', sourceBranch: 'dev', featureBranch: 'worca/fix-login', sourceBranchByKey: null, note: 'why', attachments: [] };
-// The two exact-body pins above stay byte-identical: only these two tests carry a pill.
 const ATT_CARD = { ...CARD, attachments: [{ id: 'att_00000001', name: 'notes.md', bytes: 5, kind: 'text' }] };
 const WS_CARD ={ ...CARD, target: 'workspace', projectKey: null, projectName: null, projectDir: null, workspaceId: 'wks-team-00000001', workspaceName: 'team', members: [{ projectKey: 'proj-00000001', projectName: 'proj', projectDir: '/repos/proj' }, { projectKey: 'lib-00000002', projectName: 'lib', projectDir: '/repos/lib' }], sourceBranch: '', sourceBranchByKey: { 'lib-00000002': 'release' } };
 
 async function openCard(ctx, card) {
   await openSheet(ctx.window);
-  await sendText(ctx.window, 'please help');       // 202 wires the thread
+  await sendText(ctx.window, 'please help');
   ctx.recv({ type: 'ask-start', userMessageId: 'askm_u0000001', model: 'm', effort: 'high', startedAt: 't', threadId: TID, messageId: MID, seq: 1 });
   ctx.recv({ type: 'ask-card', block: { kind: 'card', id: 'card_00000001', state: 'proposed', card }, threadId: TID, messageId: MID, seq: 2 });
-  await settle(ctx.window, 6); // options load
+  await settle(ctx.window, 6);
 }
 
-void ATT_CARD; void WS_CARD;   // copied with the harness; unused here
+void ATT_CARD; void WS_CARD;
 
 const agent = (id, key, color) => ({ id, kind: 'agent', key, x: 0, y: 0, label: key[0].toUpperCase() + key.slice(1), color,
   ports: { inputs: [{ id: 'task', type: 'md', loop: false }], outputs: [{ id: 'out', type: 'md', when: 'always' }], await: true } });
@@ -213,12 +191,10 @@ test('ui-ask-progress-card: a started proposal and a track_run card are each one
   ctx.recv({ type: 'run-created', runId: 'run-uuid-1', title: 'Fix login', projectDir: '/repos/proj', kind: 'run', status: 'starting', startedAt: '2026-09-07T10:00:00.000Z' });
   ctx.recv({ type: 'ask-card', block: { kind: 'card', id: 'card_00000001', state: 'started', runId: 'run-uuid-1', card: CARD }, threadId: TID, messageId: MID, seq: 3 });
   await settle(ctx.window);
-  // Plan 05 (C10, 05-3): the started proposal is its one line, never the live card.
   const line = ctx.window.document.querySelector('.rpc-card .rpc-line[data-line="started"]');
   assert.ok(line);
   assert.equal(line.dataset.state, 'starting');
   assert.equal(ctx.window.document.querySelector('.ask-card.ask-rc'), null);
-  // A track_run card is the run's line too (C18): no large run card on the page.
   ctx.recv({ type: 'ask-card', block: { kind: 'card', id: 'card_00000002', state: 'tracked',
     card: { type: 'progress', runId: 'run-uuid-1', pipelineId: 'abcd1234', projectKey: 'proj-00000001', title: 'Fix login' } }, threadId: TID, messageId: MID, seq: 4 });
   await settle(ctx.window);
@@ -234,7 +210,6 @@ test('ui-ask-progress-card: a started proposal and a track_run card are each one
   for (const l of lines()) {
     assert.equal(l.dataset.state, 'working', 'both lines follow the run store');
     assert.equal(l.querySelector('.rpc-line-word').textContent, l === tracked ? 'Tracking run' : 'Started run');
-    // The anchor says no step: the run's card beside the chat has it.
     assert.equal(l.querySelector('.rpc-line-step, .rpc-line-time'), null);
     assert.equal(l.querySelector('.rpc-line-end').hidden, true, 'nothing after the name while it works');
   }
@@ -255,10 +230,8 @@ test('ui-ask-progress-card: a started proposal and a track_run card are each one
 test('ui-ask-progress-card: byPipeline prefers the live lineage when a superseded entry shares the pipeline id (D23)', async () => {
   const ctx = await boot();
   const store = ctx.window.__np.askRunStore;
-  // The old lineage, paused — what another tab (or a History resume with no log lines to match) keeps in its Map.
   ctx.recv({ type: 'run-created', runId: 'run-old', title: 'Fix login', projectDir: '/repos/proj', kind: 'run', status: 'starting', startedAt: '2026-09-07T10:00:00.000Z' });
   ctx.recv(STATE({ runId: 'run-old', status: 'paused', active: [], steps: [] }));
-  // The resume: a NEW run id for the SAME pipeline; run-created carries no pipeline id (server.mjs announceRun).
   ctx.recv({ type: 'run-created', runId: 'run-new', title: 'Fix login', projectDir: '/repos/proj', kind: 'run', status: 'starting', startedAt: '2026-09-07T10:05:00.000Z' });
   await settle(ctx.window);
   assert.equal(store.byPipeline('abcd1234').runId, 'run-old', 'before its first state the new lineage has no pipeline id yet');

@@ -1,5 +1,3 @@
-// test/ui-workflow-test-trust-report.test.mjs — board 13 (How reliable is Worca's checking?), P4-M4's early states (approved
-// 2026-11-20), user decisions 4 and 5, board 1's card on the Tests list, the address and the controller.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -33,7 +31,6 @@ test('board 13: tiles, six tests with their states, what to do', () => {
   assert.deepEqual(texts(root, '.wft-tr-dot'), ['1', '2', '3', '4', '5', '6']);
   assert.match(root.textContent, /They run again whenever the checking model or a criterion changes\. Last run 19 Oct · cost \$1\.80\./);
   assert.equal(root.querySelector('.wft-tr-tests .hint .code').textContent, '$1.80');
-  // board 13: 214 of 216 verdicts with proof is green Good (fix round 1: from AGREE_MIN); the six tests come before What to do
   const proof = root.querySelectorAll('.wft-tr-test')[4];
   assert.deepEqual([proof.querySelector('.badge').className, proof.querySelector('.badge').textContent], ['badge green', 'Good']);
   assert.equal(proof.querySelector('.wft-tr-line').textContent, '214 of 216 verdicts had proof. 2 were not counted.');
@@ -219,7 +216,6 @@ test('tests-app.mjs: the card opens the report at its address; Fix the criterion
   await settle();
   assert.equal(h.win.location.hash, '#workflows/wf_a/tests/trust');
   assert.equal(h.root.querySelector('.wft-title').textContent, "How reliable is Worca's checking?");
-  // fix round 1: the workflow-tests-changed frame repaints the report
   report = trustReportModel({ criteria: [crit(4, 'Proposes a test within 4 weeks', { state: 'reliable', n: 10, agree: 9 })] });
   ctl.changed({ workflowId: 'wf_a', testRunId: 3 });
   await settle();
@@ -229,7 +225,7 @@ test('tests-app.mjs: the card opens the report at its address; Fix the criterion
     crit(5, 'Explains the legal reason', { state: 'confirm', n: 0, agree: 0 })] });
   ctl.changed({ workflowId: 'wf_a', testRunId: 3 });
   await settle();
-  h.root.querySelector('button.wft-tr-confirm').click();   // Confirm 4 results starts Check the checker of that criterion
+  h.root.querySelector('button.wft-tr-confirm').click();
   await settle();
   assert.deepEqual(h.calls.filter(([m]) => m === 'POST').map(([, p, b]) => [p, b]), [[`${B}/examples/5/checker`, { criterionId: 'k_5' }]]);
   assert.equal(h.win.location.hash, '#workflows/wf_a/tests/trust', 'refused (409): the report stays');

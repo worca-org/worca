@@ -1,4 +1,3 @@
-// ui/public/comment-thread.mjs — DOM-free grouping + the relative time label.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { groupCommentThreads, commentWhen } from '../ui/public/comment-thread.mjs';
@@ -6,7 +5,7 @@ import { checkRows } from './helpers/rows.mjs';
 
 const c = (id, parentId = null) => ({ id, parentId });
 
-test('comment threads group in server order and format their dates', async () => {
+test('comment threads group in server order and format their dates', async (t) => {
   await checkRows([
     { name: 'groupCommentThreads: roots in server order, replies nested in server order, strays kept', run: () => {
       const list = [c('dc_1'), c('dc_2'), c('dc_3', 'dc_1'), c('dc_4', 'dc_2'), c('dc_5', 'dc_1'), c('dc_9', 'dc_gone')];
@@ -20,6 +19,9 @@ test('comment threads group in server order and format their dates', async () =>
     } },
     { name: 'commentWhen: relative inside a week, "Mon D, YYYY" beyond, empty for garbage', run: () => {
       const now = Date.parse('2026-09-10T12:00:00Z');
+      const zone = process.env.TZ;
+      t.after(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+      process.env.TZ = 'UTC';
       assert.equal(commentWhen('2026-09-10T11:59:40Z', now), 'just now');
       assert.equal(commentWhen('2026-09-10T11:56:00Z', now), '4m ago');
       assert.equal(commentWhen('2026-09-10T09:00:00Z', now), '3h ago');
@@ -27,6 +29,8 @@ test('comment threads group in server order and format their dates', async () =>
       assert.equal(commentWhen('2026-09-03T11:00:00Z', now), 'Sep 3, 2026', 'seven days is the cut-over');
       assert.equal(commentWhen('2026-08-26T10:00:00.000Z', now), 'Aug 26, 2026');
       assert.equal(commentWhen('2025-12-31T12:00:00Z', now), 'Dec 31, 2025', 'the year is always shown');
+      process.env.TZ = 'Asia/Tokyo';
+      assert.equal(commentWhen('2026-08-26T22:30:00Z', now), 'Aug 27, 2026', 'the reader\'s own day');
       assert.equal(commentWhen('2026-09-10T12:00:05Z', now), 'just now', 'a clock skewed into the future never goes negative');
       assert.equal(commentWhen('nope', now), '');
       assert.equal(commentWhen(undefined, now), '');

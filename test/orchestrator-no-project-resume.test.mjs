@@ -1,6 +1,3 @@
-// test/orchestrator-no-project-resume.test.mjs — P3: a paused run without a project stops and resumes in its own
-// work/ folder (never "not onboarded on this machine"), and a resume whose work/ was deleted by hand fails loudly.
-// The pausedRun() pattern of test/stop-paused-harness.test.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, writeFileSync, rmSync, mkdirSync, readFileSync, symlinkSync } from 'node:fs';
@@ -15,7 +12,6 @@ import { noProjectWorkDir } from '../src/core/store.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 
 useTempHome(after, 'worca-np-resume-');
-// The harness reads the control poll period when it takes ownership: poll every 25 ms here, not every 1 s.
 const prevControlCheckMs = process.env.WORCA_CONTROL_CHECK_MS;
 process.env.WORCA_CONTROL_CHECK_MS = '25';
 after(() => {
@@ -25,7 +21,6 @@ after(() => {
 const engine = ENGINES[0];
 const okVerifier = async () => ({ status: 'ok', issues: [], review: { issues: [] }, summary: '' });
 
-/** A real paused run without a project whose producer wrote `wip.txt` into its work/ folder before the pause. */
 async function pausedNoProjectRun() {
   const pipelineId = newPipelineId();
   let orch;
@@ -82,7 +77,6 @@ test('a resume whose work/ was deleted by hand stops loudly, not in git', async 
 
 test('a run paused before its setup made work/ resumes: the setup replay creates the folder', { timeout: 180000 }, async () => {
   const id = await pausedNoProjectRun();
-  // The shape a pause in run()'s preflight leaves (before _setupRunRoot): setupIncomplete, no work/ yet.
   rmSync(join(worcaHome(), 'runs', id), { recursive: true, force: true });
   getDb().prepare("UPDATE pipelines SET resume_point = json_set(resume_point, '$.setupIncomplete', json('true')) WHERE id = ?").run(id);
   const o = await createOrchestratorFor({ projectDir: noProjectWorkDir(id), auto: true, claude: { mock: true }, resume: readPipelineForResume(id) });
@@ -100,7 +94,7 @@ test('a resume never mounts through a work/.claude an agent swapped for a link: 
   mkdirSync(join(victim, 'rules', 'worca'), { recursive: true });
   writeFileSync(join(victim, 'rules', 'worca', 'mine.md'), 'keep');
   rmSync(join(work, '.claude'), { recursive: true, force: true });
-  try { symlinkSync(victim, join(work, '.claude'), 'junction'); } catch (e) { if (e.code === 'EPERM') return; throw e; }   // Windows without the privilege
+  try { symlinkSync(victim, join(work, '.claude'), 'junction'); } catch (e) { if (e.code === 'EPERM') return; throw e; }
   const o = await createOrchestratorFor({ projectDir: work, auto: true, claude: { mock: true }, resume: readPipelineForResume(id) });
   await o.resume();
   assert.equal(readFileSync(join(victim, 'skills', 'mine', 'SKILL.md'), 'utf8'), 'keep', 'the skill mount never removes through the link');
@@ -114,7 +108,7 @@ test('a resume never works through a work/ an agent swapped for a link: it stops
   mkdirSync(join(victim, '.claude', 'rules', 'worca'), { recursive: true });
   writeFileSync(join(victim, '.claude', 'rules', 'worca', 'mine.md'), 'keep');
   rmSync(work, { recursive: true, force: true });
-  try { symlinkSync(victim, work, 'junction'); } catch (e) { if (e.code === 'EPERM') return; throw e; }   // Windows without the privilege
+  try { symlinkSync(victim, work, 'junction'); } catch (e) { if (e.code === 'EPERM') return; throw e; }
   const o = await createOrchestratorFor({ projectDir: work, auto: true, claude: { mock: true }, resume: readPipelineForResume(id) });
   const res = await o.resume();
   assert.match(String(res.error || ''), /work folder is not the run's own: .*; cannot resume/);
@@ -134,7 +128,7 @@ test('a run whose agent swapped work/.claude for a link: teardown removes nothin
       producer: async () => {
         writeFileSync(join(orch.runCwd, 'deck.md'), '# deck\n');
         rmSync(join(orch.runCwd, '.claude'), { recursive: true, force: true });
-        try { symlinkSync(outside, join(orch.runCwd, '.claude'), 'junction'); } catch (e) { if (e.code !== 'EPERM') throw e; }   // Windows without the privilege
+        try { symlinkSync(outside, join(orch.runCwd, '.claude'), 'junction'); } catch (e) { if (e.code !== 'EPERM') throw e; }
         return { status: 'ok', summary: '' };
       },
       verifier: okVerifier,

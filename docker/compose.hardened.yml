@@ -7,23 +7,6 @@
 #   docker compose -f compose.yml -f compose.broker.yml -f compose.isolation.yml -f compose.egress.yml \
 #     -f compose.hardened.yml [-f compose.ca.yml] -f compose.proxy.yml up -d
 #
-# Together they turn on:
-#   - the credential broker in single mode (compose.broker.yml): Worca and its agents hold no model key;
-#   - agent users (compose.isolation.yml): agents cannot read Worca's settings, database or environment;
-#   - the allow-list (compose.egress.yml): Worca sits on a network with no route out;
-#   - the egress sidecar (compose.proxy.yml, `worca egress`): it relays for the allow-list and holds the
-#     corporate proxy login when the proxy needs one.
-# This file adds what is left:
-#   - no host folder is mounted. Projects are cloned from the remote into the box's volume (/data/projects),
-#     and results leave as pushed branches and pull requests. A writable mount of your checkout would let an
-#     agent plant a git hook or a config command that your own git or IDE then runs on your machine;
-#   - its own compose project (worca-hardened), so the plain container's containers and volumes stay apart;
-#   - the UI relay: Docker publishes no port for a container that is only on an internal network, so the
-#     `ui` service publishes 127.0.0.1:${WORCA_PORT} and relays to Worca only what arrives through that port
-#     (src/core/ui-relay.mjs);
-#   - the broker's calls to the model provider go through the sidecar, so the allow-list and the proxy
-#     login apply to them too.
-#
 # Needs Docker Compose 2.24 or newer (!override, !reset) and an image with the label dev.worca.hardened-box.
 
 name: worca-hardened
@@ -34,19 +17,16 @@ services:
       dev.worca.box: hardened
     depends_on:
       - ui
-    # Replaces every mount from compose.yml and compose.isolation.yml: the one data volume, nothing from the host.
+    # Why: a writable mount of your checkout would let an agent plant a git hook or a config command that your own
+    # git or IDE then runs on your machine. !override drops the mounts of the files before this one.
     volumes: !override
       - worca-data:/data
-    # The relay publishes the port; Docker would publish none for a container on an internal network only.
+    # Why: Docker publishes no port for a container that is only on an internal network, so `ui` does.
     ports: !reset []
     environment:
-      # Tells Worca it runs in the hardened box (the label above is invisible from inside): Add project offers clone
-      # only, and Settings › General › Security shows the box (src/core/security-posture.mjs).
       WORCA_BOX: hardened
-      # Trusted as a local caller, like Docker's gateway in the plain container (src/core/remote-access.mjs).
       WORCA_UI_RELAY: ui
       WORCA_PROJECTS_ROOT: /data/projects
-      # No ssh agent in the hardened box: git goes over HTTPS with the token Worca holds.
       SSH_AUTH_SOCK: ""
 
   ui:
@@ -55,11 +35,8 @@ services:
     command: []
     environment:
       WORCA_UI_RELAY_TARGET: worca:4317
-    # It relays only a peer that is this container's default-route gateway (where the published port arrives)
-    # or its own loopback (the healthcheck), and exits when it has no such gateway: an agent in Worca's container
-    # or the sidecar is never let through.
     ports:
-      # Loopback only, as in the plain container.
+      # Why: loopback only: this UI has no sign-in and runs agents.
       - "127.0.0.1:${WORCA_PORT:-4317}:4317"
     networks:
       - internal

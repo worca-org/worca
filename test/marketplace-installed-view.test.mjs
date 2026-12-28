@@ -1,4 +1,3 @@
-// test/marketplace-installed-view.test.mjs — the Installed tab's pure renderers (board 3.1, 4.2 third panel).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -6,11 +5,11 @@ import {
   renderInstalledHeader, renderPolicyCard, renderAttention, renderAllInstalled, renderLeftover, renderNothingInstalled, renderInstalledTab,
 } from '../ui/public/marketplace/installed-view.mjs';
 import { attention } from '../ui/public/marketplace/installed-model.mjs';
-import { kindTile, glyphTile, KINDS } from '../ui/public/marketplace/kinds.mjs';
+import { glyphTile, KINDS } from '../ui/public/marketplace/kinds.mjs';
 import { channelBadge } from '../ui/public/plugins-view.mjs';
 import { renderRemoveDialog, renderBlockedDialog, renderPurgeDialog } from '../ui/public/marketplace/remove-view.mjs';
 import { BUTTON_SPEC, STRAY_SPEC } from '../tools/button-audit.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { stylePart } from './helpers/style-part.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const ZERO = { taskSources: 0, chatChannels: 0, mcpServers: 0, models: 0, agents: 0, scripts: 0, skills: 0, workflows: 0 };
@@ -21,7 +20,6 @@ const L = (version, access = []) => ({ version, sha: 'b'.repeat(40), marketplace
 const SECRET = { kind: 'secret', id: 'github.webhookSecret', red: true };
 const SLACK_SETUP = { ok: false, missing: [{ kind: 'chatChannel', id: 'slack', keys: ['botToken'] }], noProfiles: [] };
 const MSG = 'built for plugin API 2; this version of worca requires plugin API 3 for agents and pipeline templates — update or reinstall the plugin (1 agent(s), 1 template(s) ignored)';
-// P1 row notes carry the relative manifest prefix (SM5); noteText strips it for display.
 const NOTE = (i, id) => `plugins/example-models/worca-cc-plugin.json: models[${i}] ("${id}"): env key "CLAUDE_CODE_SUBAGENT_MODEL" is reserved — ignored`;
 const chips = (el) => [...el.querySelectorAll('.badge')].map((b) => [b.className, b.textContent]);
 
@@ -286,11 +284,7 @@ test('Purge dialog (L11): neutral tile, "Purge {plugin}?", what goes + Cannot be
 });
 
 test('style.css P5 block: tokens only; one divider between rows; the name button; the dot; P4’s shared classes not restated', () => {
-  const css = readStyleCss();
-  const at = css.indexOf('/* ── marketplace P5 ── */');
-  assert.ok(at > 0, 'the P5 block marker');
-  const next = css.indexOf('/* ── marketplace', at + 8);   // SM69: to the next marketplace marker or EOF
-  const block = css.slice(at, next > 0 ? next : undefined);
+  const block = stylePart('marketplace/installed-tab.css').text;
   assert.doesNotMatch(block, /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(|box-shadow/, 'colour tokens only, no shadow');
   for (const rule of ['.mk-rows > .mk-row + .mk-row{border-top:1px solid var(--line);}', '.mk-rows.card{padding:0;}',
     '.pl-channel .mk-live-dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none;}',

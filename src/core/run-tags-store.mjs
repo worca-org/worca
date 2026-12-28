@@ -1,5 +1,3 @@
-// src/core/run-tags-store.mjs — run tags in SQLite (#718). Creation writes once (insertRunTags);
-// a human edit replaces the set and records before/after (editRunTags). Reads are batched for lists.
 import { getDb, tx } from './db.mjs';
 import { normaliseTags, parseTag, formatTag, MAX_TAGS } from '../shared/run-tags.mjs';
 
@@ -10,7 +8,6 @@ export function readRunTags(pipelineId) {
     .all(pipelineId).map(formatTag);
 }
 
-/** pipeline id → string[] for many runs (lists): one query per 500 ids, never a JOIN. */
 export function readTagsFor(ids) {
   const out = new Map();
   const list = [...new Set(ids)].filter(Boolean);
@@ -34,15 +31,12 @@ function writeRows(pipelineId, tags) {
   for (const t of tags) { const { tag } = parseTag(t); ins.run(pipelineId, tag.key, tag.value); }
 }
 
-/** Creation-time write (createPipeline, outside writeState's tx). Internal callers pass validated
- *  lists; anything invalid is dropped and the list is capped at MAX_TAGS, so this never throws. */
 export function insertRunTags(pipelineId, tags) {
   const clean = normaliseTags(Array.isArray(tags) ? tags.filter((t) => !parseTag(t).error) : []).tags.slice(0, MAX_TAGS);
   if (clean.length) tx(() => writeRows(pipelineId, clean));
   return clean;
 }
 
-/** A human edit. New tags must be key:value; one already on the run passes as stored. Throws { code: 'BAD_TAGS' }. A no-op writes nothing. */
 export function editRunTags(pipelineId, input, { actor = null, now = new Date() } = {}) {
   const { tags, errors } = normaliseTags(input, { strict: true, keep: readRunTags(pipelineId) });
   if (errors.length) throw Object.assign(new Error(errors.join('; ')), { code: 'BAD_TAGS' });
@@ -59,8 +53,6 @@ export function editRunTags(pipelineId, input, { actor = null, now = new Date() 
   return { tags, before, changed };
 }
 
-/** One key changed, read and written inside one transaction: `set: 'key:value'` replaces that key's value, `remove: 'key'`
- *  drops it (a bare key too). Other keys, grandfathered bare ones included, are kept. At most one event; a no-op writes nothing. */
 export function changeRunTag(pipelineId, { set, remove } = {}, { actor = null, now = new Date() } = {}) {
   let setTag = null;
   if (set !== undefined) {
@@ -95,10 +87,6 @@ export function readTagEvents(pipelineId) {
     .map((r) => ({ ts: r.ts, actor: r.actor, before: JSON.parse(r.before_tags), after: JSON.parse(r.after_tags) }));
 }
 
-/**
- * Keys and values in use on active runs, most used first: { keys: [{key, count, plain, valued}], values: { key: [{value, count, lastAt}] } }.
- * s2 (D5): `projectKey` scopes it to that project's runs; `lastAt` is each value's newest start.
- */
 export function tagVocabulary({ projectKey = null } = {}) {
   const rows = getDb().prepare(`
     SELECT t.key, t.value, COUNT(*) AS n, MAX(p.started_at) AS last_at FROM run_tags t JOIN pipelines p ON p.id = t.pipeline_id
@@ -115,7 +103,6 @@ export function tagVocabulary({ projectKey = null } = {}) {
   return { keys: [...keys.values()].sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : 1)), values };
 }
 
-/** Pre-fill source (D5): this person's newest pipeline in the project that has tags → its tags; [] without one. */
 export function lastUsedTags(projectKey, person) {
   if (!projectKey || !person) return [];
   const row = getDb().prepare(`

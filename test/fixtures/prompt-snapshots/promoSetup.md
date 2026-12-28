@@ -17,43 +17,22 @@ Identify the decisions you cannot safely resolve from the task text or the real 
 
 A `file` value is a path relative to your working directory or the pipeline dir. You will be resumed with {"form","version","values"}.
 
-### `promo-setup` — Promo video: tone, length and sound (version 1)
+### `promo-setup` — Promo video: tone, length and sound (version 2)
 
 data you must supply:
 ```json
 {
   "type": "object",
   "properties": {
-    "images": {
-      "type": "array",
-      "maxItems": 12,
-      "items": {
-        "type": "object",
-        "required": [
-          "id",
-          "file"
-        ],
-        "properties": {
-          "id": {
-            "type": "string",
-            "maxLength": 300
-          },
-          "file": {
-            "type": "file",
-            "accept": [
-              "image/*"
-            ]
-          },
-          "name": {
-            "type": "string",
-            "maxLength": 200
-          }
-        }
-      }
-    },
-    "defaultImage": {
+    "defaultBrand": {
       "type": "string",
-      "maxLength": 300
+      "enum": [
+        "My brand guide or reference"
+      ]
+    },
+    "defaultReference": {
+      "type": "string",
+      "maxLength": 2000
     }
   }
 }
@@ -99,29 +78,23 @@ answer you will receive:
       ],
       "default": "Lively"
     },
-    "mascots": {
-      "type": "boolean",
-      "default": true
-    },
-    "mascotSource": {
+    "brand": {
       "type": "string",
       "enum": [
-        "Design one for me",
-        "Use my attached image"
+        "Creative freedom",
+        "My brand guide or reference"
       ],
-      "default": "Design one for me"
+      "default": "Creative freedom",
+      "defaultFrom": "data.defaultBrand"
     },
-    "mascotImage": {
+    "brandReference": {
       "type": "string",
-      "maxLength": 300,
-      "enumFrom": "data.images[].id",
-      "defaultFrom": "data.defaultImage"
+      "maxLength": 2000,
+      "defaultFrom": "data.defaultReference"
     },
-    "mascotAmount": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 100,
-      "default": 40
+    "brandNotes": {
+      "type": "string",
+      "maxLength": 4000
     },
     "audio": {
       "type": "string",
@@ -154,20 +127,11 @@ answer you will receive:
 
 example data:
 ```json
-{
-  "images": [
-    {
-      "id": "extras/mascot.png",
-      "file": "extras/mascot.png",
-      "name": "mascot.png"
-    }
-  ],
-  "defaultImage": "extras/mascot.png"
-}
+{}
 ```
 
 
-List the image attachments from the task's "## Attached files" section as data.images (id and file "extras/<file name>", relative to the pipeline directory), write {"form":"promo-setup","data":{"images":[…]}} to the answers path and stop. Never ask for, read or write the ElevenLabs key: the engine resolves it.
+List the brand guide or reference attachments as data.defaultReference when there are any, write {"form":"promo-setup","data":{…}} to the answers path and stop. Never ask for, read or write the ElevenLabs key: the engine resolves it.
 
 ## Ports (this run)
 

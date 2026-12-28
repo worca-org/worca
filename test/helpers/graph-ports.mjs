@@ -1,7 +1,3 @@
-// test/helpers/graph-ports.mjs
-// THE test port source: the REAL agents/*.meta.json, never a copied fixture
-// table. A drifting sidecar must break the tests that depend on its ports —
-// that is the whole point of the seed drift guard.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,8 +8,6 @@ import { loadScriptRegistry } from '../../src/core/script-registry.mjs';
 
 const AGENTS_DIR = fileURLToPath(new URL('../../agents/', import.meta.url));
 
-/** Every builtin sidecar, normalized. Throws (loudly, with the rule text) when
- *  one is invalid — a broken builtin must never silently degrade a test. */
 export function realAgentMetas() {
   return readdirSync(AGENTS_DIR).filter((f) => f.endsWith('.meta.json')).sort().map((f) => {
     const raw = JSON.parse(readFileSync(join(AGENTS_DIR, f), 'utf8'));
@@ -27,8 +21,6 @@ export function realRegistryIndex() {
   return indexByKey(realAgentMetas());
 }
 
-/** The BUILT-IN script layer only: a developer's ~/.worca-cc/scripts must never
- *  change what the shipped graphs validate against. */
 export function realScriptIndex() {
   return loadScriptRegistry({ userScriptsDir: null });
 }

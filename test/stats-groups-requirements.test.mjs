@@ -1,6 +1,3 @@
-// test/stats-groups-requirements.test.mjs — Requirements spend (plans/requirements-design.md D9) under the
-// Statistics filters and Group by (#718): like Chat spend it counts in Spent, gets its own row in every
-// group table so the rows still reconcile with Spent, and a filter (tags, person) drops it.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -23,7 +20,7 @@ after(async () => {
   await rm(sandboxHome, { recursive: true, force: true });
 });
 
-const NOW = new Date(2026, 8, 10, 12);                   // Thu 2026-09-10 local → lastMonth = August
+const NOW = new Date(2026, 8, 10, 12);
 const at = (m, d, hh = 12) => +new Date(2026, m - 1, d, hh);
 const iso = (m, d, hh = 12) => new Date(2026, m - 1, d, hh).toISOString();
 const sum = (rows) => roundUsd(rows.reduce((a, r) => a + r.spentUsd, 0));
@@ -41,7 +38,7 @@ before(async () => {
 test('unfiltered: Spent carries Requirements spend and every group table has a Requirements row that reconciles', () => {
   const s = getStats({ requirementsEnabled: true, range: 'lastMonth', now: NOW, groupBy: 'tag:client', tagKeys: ['client'] });
   assert.deepEqual(s.totals.requirements, { spendUsd: 0.75, features: 2 });
-  assert.equal(s.totals.spentUsd, 3.5);                  // 2 run + 0.75 Chat + 0.75 Requirements
+  assert.equal(s.totals.spentUsd, 3.5);
   const req = s.groups.rows.find((r) => r.kind === 'requirements');
   assert.ok(req, 'a Requirements row');
   assert.equal(req.label, 'Requirements');

@@ -1,7 +1,3 @@
-// test/ui-ask-widgets-files.test.mjs — the widgets that read the ask's snapshot
-// manifest (ask-forms design §7). Files are addressed by INDEX, never by path;
-// SVG only ever reaches the DOM as an <img>; nothing here fetches — the host's
-// loadText seam is injected (W5).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -19,8 +15,6 @@ const FILES = [
   { index: 4, rel: 'notes.md', name: 'notes.md', mime: 'text/markdown', bytes: 64, sha256: 't' },
   { index: 5, rel: 'tone.mp3', name: 'tone.mp3', mime: 'audio/mpeg', bytes: 2048, sha256: 'u' },
 ];
-// X16: fileRefs[i] <-> files[i], in document order. It is what tells the renderer a
-// bound value is a FILE — the scalar widgets never guess from the string.
 const REFS = [
   { path: 'data.hero', rel: 'shots/a.png' }, { path: 'data.vector', rel: 'shots/b.svg' },
   { path: 'data.p', rel: 'out/report.pdf' }, { path: 'data.v', rel: 'clip.mp4' },
@@ -34,7 +28,6 @@ const askOf = (layout, data = {}, fileRefs = REFS) => ({
   data, files: FILES, fileRefs, layout,
   answerSchema: { type: 'object', required: [], properties: {} },
 });
-// The route takes askId, NOT id (X1 / P2 E1).
 const URLS = (i) => `/api/runs/r1/ask-files/questions-x_1-r1/${i}`;
 const mount = (ask, opts = {}) => renderAskForm(ask, { doc, fileUrl: URLS, ...opts });
 
@@ -123,8 +116,6 @@ test('a text-class file binds through ctx.loadText; without it only the chrome a
 test('X14: no snapshot, or a rel the manifest lacks, draws the .af-nofile tile', async () => {
   await checkRows([
     { name: 'X14: with no snapshot at all, every file widget draws the .af-nofile tile', run: () => {
-      // P5's Agents-view preview renders a declaration's `example`: files were never
-      // snapshotted, so it passes files: [] and fileUrl: () => null.
       const ask = { ...askOf([
         { widget: 'image', bind: 'data.hero' },
         { widget: 'pdf', bind: 'data.p' },
@@ -135,7 +126,6 @@ test('X14: no snapshot, or a rel the manifest lacks, draws the .af-nofile tile',
         { widget: 'gallery', bind: 'data.shots', captionKey: 'caption', fileKey: 'file' },
       ], { hero: 'shots/a.png', p: 'out/report.pdf', v: 'clip.mp4', doc: 'notes.md',
         shots: [{ id: 'a', caption: 'A', file: 'shots/a.png' }] }), files: [] };
-      // fileRefs survives; only the snapshot is absent — exactly P5's preview shape.
       const asked = [];
       const f = renderAskForm(ask, { doc, fileUrl: () => null, loadText: (i) => { asked.push(i); return Promise.resolve(''); } });
       assert.equal(f.el.querySelector('img'), null, 'no broken image anywhere');
@@ -167,8 +157,6 @@ test('X14: no snapshot, or a rel the manifest lacks, draws the .af-nofile tile',
 test('X16: fileRefs alone decides file vs text', async () => {
   await checkRows([
     { name: 'X16: a path-like BODY with no fileRefs entry renders as text, not a tile', run: () => {
-      // `data.summary` is not a type:'file' field, so it is absent from fileRefs. Its
-      // value looks exactly like a relative path — and is still a document body.
       const f = mount(askOf([{ widget: 'markdown', bind: 'data.summary' },
         { widget: 'code', bind: 'data.snippet', name: 's' }],
       { summary: 'README.md', snippet: 'docs/guide.md' }));
@@ -177,8 +165,6 @@ test('X16: fileRefs alone decides file vs text', async () => {
       assert.equal(f.el.querySelector('pre > code').textContent, 'docs/guide.md');
     } },
     { name: 'X16: a file-typed bind with an empty manifest renders the tile, whatever it holds', run: () => {
-      // In fileRefs, so it IS a file — even though the value reads like prose and the
-      // snapshot is missing (P5's preview passes files: [] and fileUrl: () => null).
       const ask = { ...askOf([{ widget: 'markdown', bind: 'data.doc' }, { widget: 'pdf', bind: 'data.p' }],
         { doc: 'Two directions. Pick one.', p: 'out/report.pdf' },
         [{ path: 'data.doc', rel: 'Two directions. Pick one.' }, { path: 'data.p', rel: 'out/report.pdf' }]),

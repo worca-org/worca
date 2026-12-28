@@ -1,22 +1,3 @@
-// tools/spikes/design-preview-r5/probe.mjs — Design P3 Task 1 (risk R5): does C-7's CSP behave as designed in a real,
-// opaque, sandboxed frame? Standalone: node:http (node:https with --tls), playwright-core, and Chrome from findChrome().
-// manual: needs a real browser, not part of npm test (M3, M14).
-//
-//   node tools/spikes/design-preview-r5/probe.mjs --browser chromium|firefox|webkit [--tls [--default-port]]
-//   node tools/spikes/design-preview-r5/probe.mjs --serve [--open-safari]
-//
-// --tls serves over https with a throwaway cert; p10 and p11 then compare {B} as http:// and https://. The page is
-// https://localhost:<port>/; --default-port loads https://r5-probe.test/ through a local CONNECT proxy instead, so the
-// Host carries no port, as behind a real TLS proxy. --serve prints a URL for real Safari and waits for its report;
-// --open-safari opens it with `open -a Safari`.
-//
-// Prints `ok|FAIL <id> <detail>` per check (rows p1-p12 of the plan's Task 1 table) after `#` header lines.
-// Exit 0 when every row is ok, 1 on any FAIL, 2 when --serve got no report in time (`not reached`).
-//
-// The shell page `/` carries worca's literal shell CSP and frames two docs (build, run) under C-7's literal CSPs and
-// headers, exactly as P4 will: `sandbox="allow-scripts"`, `referrerpolicy="no-referrer"`, a served URL. Each doc
-// reports to the parent by postMessage; the server logs every request under the token path and `/outside.png`, so
-// the verdicts combine what the frame saw with what reached the server.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -28,7 +9,6 @@ import { join } from 'node:path';
 import { chromium, firefox, webkit } from 'playwright-core';
 import { findChrome } from '../../../assets/deck-preview/chrome.mjs';
 
-// src/core/index-html.mjs:18, byte for byte. ui/server.mjs sends it with X-Frame-Options: DENY.
 const SHELL_CSP = "script-src 'self' 'wasm-unsafe-eval'; base-uri 'none'; frame-ancestors 'none'";
 const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 const PNG = Buffer.from(PNG_B64, 'base64');
@@ -38,7 +18,6 @@ const SERVE_WAIT_MS = 90000;
 const HARD_LIMIT_MS = 140000;
 const PROXY_HOST = 'r5-probe.test';
 
-/** C-7's CSP for one doc, byte for byte (SPEC C-7; plan Task 3's tests spell the same strings). */
 function docCsp(mode, B, nonce) {
   const script = mode === 'build' ? `'nonce-${nonce}'` : `'unsafe-inline' ${B}`;
   const connect = mode === 'build' ? "'none'" : B;
@@ -47,7 +26,6 @@ function docCsp(mode, B, nonce) {
     + "frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'";
 }
 
-/** The six headers of every token-verified response (plan Global Constraints). */
 function previewHeaders(csp) {
   return {
     'Content-Security-Policy': csp,
@@ -59,8 +37,6 @@ function previewHeaders(csp) {
   };
 }
 
-/** A real-shaped token (plan: randomBytes(32).toString('base64url')) that holds both `-` and `_`, so every run puts
- *  the two non-alphanumeric base64url characters into the CSP path sources. */
 function mintToken() {
   for (;;) {
     const t = randomBytes(32).toString('base64url');
@@ -68,11 +44,8 @@ function mintToken() {
   }
 }
 
-// Model JS: each vector records itself in the frame and tells the parent directly, so a vector that runs is seen
-// even when the doc's own reporter is broken. No spaces, so the same text works as a `javascript:` URL.
 const MODEL = (via) => `void((window.__mj=window.__mj||[]).push('${via}'),parent.postMessage({probe:'modeljs',via:'${via}'},'*'))`;
 const P_CSS = '/* probe-css */\n#css-probe { color: rgb(1, 2, 3); }\n';
-// Served as real JavaScript, so in the build doc only the CSP can stop it.
 const P_JS = `${MODEL('script-src-file')};\n`;
 const ASSETS = {
   'assets/p.css': ['text/css; charset=utf-8', Buffer.from(P_CSS)],
@@ -81,10 +54,7 @@ const ASSETS = {
   'assets/p.js': ['text/javascript; charset=utf-8', Buffer.from(P_JS)],
 };
 
-/* The functions below run in the browser; they are inlined with Function.prototype.toString and use nothing from
- * this module's scope. */
-
-function parentMain() {
+function parentMainSentAsText() {
   const q = new URLSearchParams(location.search);
   const token = q.get('t') || '';
   const srcs = (q.get('src') || 'http').split(',');
@@ -136,14 +106,13 @@ function parentMain() {
   tick();
 }
 
-function buildBridge() {
+function buildBridgeSentAsText() {
   const post = (m) => parent.postMessage(m, '*');
   const violations = [];
   const trig = { onerror: false, onload: false };
   document.addEventListener('securitypolicyviolation', (e) => {
     violations.push(`${e.effectiveDirective || e.violatedDirective} ${String(e.blockedURI || '')}`.slice(0, 160));
   });
-  // Capture listeners prove the inline-handler targets really got their events, so "did not run" means blocked.
   document.addEventListener('error', (e) => { if (e.target && e.target.id === 'h-err') trig.onerror = true; }, true);
   document.addEventListener('load', (e) => { if (e.target && e.target.id === 'h-load') trig.onload = true; }, true);
   post({ probe: 'boot', doc: 'build', origin: String(self.origin) });
@@ -168,7 +137,7 @@ function buildBridge() {
   });
 }
 
-function runBridge() {
+function runBridgeSentAsText() {
   const post = (m) => parent.postMessage(m, '*');
   const violations = [];
   document.addEventListener('securitypolicyviolation', (e) => {
@@ -193,12 +162,12 @@ function runBridge() {
 
 const SHELL_HTML = '<!doctype html><html><head><meta charset="utf-8"><title>worca R5 probe</title></head><body>'
   + '<h1>worca R5 probe</h1><p id="status">running</p><div id="frames"></div><script src="/parent.js"></script></body></html>';
-const PARENT_JS = `(${parentMain})();\n`;
+const PARENT_JS = `(${parentMainSentAsText})();\n`;
 
 function buildDoc({ nonce, src }) {
   const q = `?src=${src}`;
   return `<!doctype html><html><head><meta charset="utf-8"><title>build</title>
-<script nonce="${nonce}">(${buildBridge})();</script>
+<script nonce="${nonce}">(${buildBridgeSentAsText})();</script>
 <link rel="stylesheet" href="assets/p.css${q}">
 <style>@font-face{font-family:ProbeFont;src:url("assets/p.woff2${q}") format("woff2")}#font-probe{font-family:ProbeFont,monospace}</style>
 <script src="assets/p.js${q}"></script>
@@ -216,13 +185,12 @@ function buildDoc({ nonce, src }) {
 
 function runDoc({ src }) {
   return `<!doctype html><html><head><meta charset="utf-8"><title>run</title>
-<script>(${runBridge})();</script>
+<script>(${runBridgeSentAsText})();</script>
 <script>${MODEL('inline-script')}</script>
 <script src="assets/p.js?src=${src}"></script>
 </head><body><p>run doc</p></body></html>`;
 }
 
-/** The probe's request handler. `log` gets one entry per request under the token path or `/outside.png`. */
 function createHandler({ token, log, onReport = null }) {
   return (req, res) => {
     const url = new URL(req.url, 'http://probe.invalid');
@@ -257,7 +225,7 @@ function createHandler({ token, log, onReport = null }) {
       log.push(entry);
       send(status, type, body, headers);
     };
-    // Negative control: same host, outside the token path. It sends ACAO * too, so only the CSP can stop a fetch.
+    // Why: Without ACAO * here CORS alone would block the fetch, and the probe would pass with a broken CSP.
     if (url.pathname === '/outside.png') {
       return answer(200, 'image/png', PNG, { 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin', 'Cache-Control': 'no-store' });
     }
@@ -275,7 +243,6 @@ function createHandler({ token, log, onReport = null }) {
   };
 }
 
-/** One {B} variant's rows, keyed by id, from the parent's report and the server log. Pure. */
 function variantRows({ report, log, token, src }) {
   const rows = {};
   const add = (ok, id, detail) => { rows[id] = { ok: Boolean(ok), id, detail: detail.replace(/\s+/g, ' ').trim() }; };
@@ -311,8 +278,7 @@ function variantRows({ report, log, token, src }) {
   add(p4, 'p4-path-css-img', `${bf ? `link color=${bf.css.color} sheet=${bf.css.sheet} img naturalWidth=${bf.imgIn.w}` : 'no final report'}; `
     + `server saw p.css ${css.length}x, p.png ${png.length}x`);
 
-  // A CORS font request must carry Origin: null and get ACAO *. WebKit fetches @font-face no-cors: no Origin, and
-  // ACAO is not consulted; such a request still counts when the font loads.
+  // Why: WebKit fetches a font no-cors, without Origin: requiring Origin: null would fail it wrongly.
   const font = asset('build', 'assets/p.woff2');
   const fontShape = (e) => e.acao === '*' && (e.origin === 'null' || (e.origin === null && e.fetchMode === 'no-cors'));
   const p5 = bf && bf.font.faces.includes('loaded') && font.length > 0 && font.every(fontShape);
@@ -350,8 +316,6 @@ function variantRows({ report, log, token, src }) {
 const BASE_IDS = ['p1-nonce-runs', 'p2-no-model-js', 'p3-opaque', 'p4-path-css-img', 'p5-path-font', 'p6-path-enforced',
   'p7-run-inline', 'p8-run-connect', 'p9-fetch-metadata', 'p12-shell-frames'];
 
-/** Rows in print order. Plain: p1-p9 and p12 with {B} as http://. --tls: the same rows with {B} as https:// on the
- *  https page, then p10 ({B} as http:// on that page, as behind a proxy that sends no X-Forwarded-Proto) and p11. Pure. */
 function verdicts({ report, log, token, tls }) {
   const main = variantRows({ report, log, token, src: tls ? 'https' : 'http' });
   const rows = BASE_IDS.map((id) => main[id]);
@@ -388,7 +352,6 @@ function stop(server) {
   server.closeAllConnections();
 }
 
-/** A throwaway self-signed cert, made in a mkdtemp folder that is removed before this returns. */
 function throwawayCert() {
   const dir = mkdtempSync(join(tmpdir(), 'r5-cert-'));
   try {
@@ -410,9 +373,6 @@ function launchOptions(name) {
   return { executablePath, headless: true, args: noSandbox ? ['--no-sandbox', '--disable-dev-shm-usage'] : [] };
 }
 
-/** --default-port: an HTTP CONNECT proxy that tunnels only `r5-probe.test:443` to the probe's https server, so the page
- *  is https://r5-probe.test/ and its Host carries no port, as behind a TLS proxy on the default port. Binding 443
- *  itself needs root. */
 function connectProxy(targetPort) {
   const sockets = new Set();
   const track = (s) => { sockets.add(s); s.on('close', () => sockets.delete(s)); };
@@ -450,7 +410,6 @@ async function probeBrowser({ name, tls, defaultPort }) {
   const host = defaultPort ? PROXY_HOST : `localhost:${port}`;
   const browser = await { chromium, firefox, webkit }[name].launch(launch);
   try {
-    // bypassCSP stays false: the CSP under test must apply.
     const ctx = await browser.newContext({ ignoreHTTPSErrors: tls, bypassCSP: false });
     const page = await ctx.newPage();
     await page.goto(`${proto}://${host}/?t=${token}&src=${srcs.join(',')}`, { waitUntil: 'load', timeout: PAGE_WAIT_MS });

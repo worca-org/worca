@@ -1,5 +1,3 @@
-// tools/quarantine.mjs and .github/workflows/quarantine.yml: the one machine-read quarantine list
-// (test/quarantine.json), its check, the non-blocking runner, the pass-rate history and the job summary.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -12,14 +10,12 @@ import { tmpDir } from './helpers/tmp.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const TOOL = join(ROOT, 'tools', 'quarantine.mjs');
 const rmOpts = { recursive: true, force: true, maxRetries: 10, retryDelay: 50 };
-// Imported per test, so a missing module fails each case on its own instead of the whole file.
 const Q = () => import('../tools/quarantine.mjs');
 
 const KIND_MSG = 'not a test file (test/NAME.test.mjs), Playwright spec (e2e/extension/NAME.spec.mjs) or CDP proof (tools/verify-NAME-cdp.mjs)';
 const ok = (path) => ({ path, reason: 'flaky under load', exitCondition: 'passes 20 quarantine runs' });
 const ctx = (extra = {}) => ({ exists: () => true, tiers: { slow: ['test/orchestrator-*.test.mjs', 'test/git-sync.test.mjs'], keepFast: ['test/orchestrator-guardrails.test.mjs'] }, ...extra });
 
-/** A fixture repo root: test/tiers.json, test/quarantine.json, a package.json and the given files. */
 function fixture(entries, files = {}, scripts = {}) {
   const root = tmpDir('worca-cc-quarantine-');
   const put = (rel, body) => { mkdirSync(dirname(join(root, rel)), { recursive: true }); writeFileSync(join(root, rel), body); };
@@ -33,8 +29,6 @@ const cli = (args, env = {}) => spawnSync(process.execPath, [TOOL, ...args],
   { cwd: ROOT, encoding: 'utf8', timeout: 120_000, env: { ...process.env, NODE_TEST_CONTEXT: undefined, GITHUB_STEP_SUMMARY: undefined, ...env } });
 const PASS = "import { test } from 'node:test';\ntest('green', () => {});\n";
 const FAIL = "import { test } from 'node:test';\ntest('red', () => { throw new Error('red'); });\n";
-
-// ── the list and its check ──────────────────────────────────────────────────────────────────
 
 test('constants: QUARANTINE_FILE is test/quarantine.json, HISTORY_MAX is 30; the shipped list parses', async () => {
   const { QUARANTINE_FILE, HISTORY_MAX, readQuarantine } = await Q();
@@ -71,7 +65,6 @@ test('readQuarantine: a missing file is an empty list; bad JSON and a missing en
 test('quarantineProblems: a clean three-kind list has none; each rule gives its one exact message', async () => {
   const { quarantineProblems } = await Q();
   assert.deepEqual(quarantineProblems([ok('test/a.test.mjs'), ok('e2e/extension/b.spec.mjs'), ok('tools/verify-c-cdp.mjs')], ctx()), []);
-  // A slow GLOB match is fine (quarantine wins); only a literal slow entry is a problem.
   assert.deepEqual(quarantineProblems([ok('test/orchestrator-x.test.mjs')], ctx()), []);
   const one = (entries, c = ctx()) => quarantineProblems(entries, c);
   assert.deepEqual(one([ok('test/a.test.mjs'), { reason: 'r', exitCondition: 'e' }]), ['entry 2: no path']);
@@ -93,8 +86,6 @@ test('quarantinedPaths: the paths of one kind, or of every kind', async () => {
   assert.deepEqual([...quarantinedPaths(list, 'proof')], ['tools/verify-c-cdp.mjs']);
   assert.deepEqual([...quarantinedPaths(list)].sort(), list.map((e) => e.path).sort());
 });
-
-// ── browser entries leave their blocking jobs ───────────────────────────────────────────────
 
 test('proofScriptPath: verify:theme maps to its proof script in the real package.json; an unknown name is null', async () => {
   const { proofScriptPath } = await Q();
@@ -150,8 +141,6 @@ test('ci.yml cdp loop asks skips-proof before it runs each proof', () => {
   assert.ok(skip < run.indexOf('npm run "$proof"'), 'the skip check comes before npm run');
 });
 
-// ── history, pass rates and the summary ─────────────────────────────────────────────────────
-
 const rec = (i, results) => ({ runId: String(i), at: `2026-11-${String((i % 28) + 1).padStart(2, '0')}T03:00:00Z`, sha: `s${i}`, event: 'schedule', results });
 
 test('mergeHistory: appends the record, keeps the newest 30 oldest first, and treats a bad history as empty', async () => {
@@ -173,7 +162,6 @@ test('unionHistories: two diverged sibling histories keep their shared parent on
   const u = unionHistories([left, right]);
   assert.equal(u.version, 1);
   assert.deepEqual(u.runs.map((r) => r.runId), ['1', '2', '3']);
-  // A bad history counts as empty; none at all is an empty history.
   assert.deepEqual(unionHistories([null, 'x', { runs: 'x' }, right]).runs.map((r) => r.runId), ['1', '2']);
   assert.deepEqual(unionHistories([]), { version: 1, runs: [] });
 });
@@ -211,8 +199,6 @@ test('renderQuarantineSummary: one row per entry in list order, rates, no runs y
   assert.match(empty, /^## Quarantined tests$/m);
   assert.match(empty, /No quarantined entries\./);
 });
-
-// ── the CLI end to end on a fixture root ────────────────────────────────────────────────────
 
 test('run and report end to end: a passing and a failing entry, exit 0, 3/3 and 0/1 rates, the history holds 3 runs', () => {
   const root = fixture([ok('test/pass.test.mjs'), ok('test/fail.test.mjs')], { 'test/pass.test.mjs': PASS, 'test/fail.test.mjs': FAIL });
@@ -305,8 +291,6 @@ test('an invalid list makes run and report exit 2 with the problem on stderr; an
     assert.equal(cli(['frobnicate']).status, 2);
   } finally { rmSync(root, rmOpts); rmSync(work, rmOpts); }
 });
-
-// ── the workflow ────────────────────────────────────────────────────────────────────────────
 
 const wfText = () => readFileSync(join(ROOT, '.github/workflows/quarantine.yml'), 'utf8');
 

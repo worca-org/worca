@@ -1,35 +1,17 @@
-// src/core/engines/codex.mjs
-// The codex CLI adapter: `codex exec --json`
-// argv, the JSONL stream normalized into worca's event vocabulary, cost estimated
-// from codex's cumulative per-thread usage, error classification, and the spawn
-// path on the shared supervisor (engines/spawn.mjs).
-//
-// Facts this module encodes (checked against codex-cli 0.146 and 0.154):
-// - `exec` has no --ask-for-approval: approval is `never` in exec mode.
-// - `exec resume <thread>` rejects --sandbox, -C and --add-dir; both ride `-c`.
-// - The prompt is the last positional; `-` reads it from stdin (no argv limit).
-// - --ignore-user-config (exec and exec resume) skips $CODEX_HOME/config.toml, whose
-//   MCP servers, plugins, notify hook and default model worca's guardrails never saw;
-//   the sign-in still comes from CODEX_HOME.
-// - `turn.completed.usage` is CUMULATIVE for the thread, and cached_input_tokens /
-//   reasoning_output_tokens are subsets of input_tokens / output_tokens.
-// - A failed turn ends with `error` + `turn.failed`, and codex may still exit 0. A
-//   top-level `error` alone is not a failure: codex also reports its stream retries
-//   that way ("Reconnecting... 1/5 (…)") and may go on to complete the turn.
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, symlinkSync, rmSync, renameSync, readdirSync, linkSync, copyFileSync, lstatSync, readlinkSync, statSync, openSync, fstatSync, readSync, closeSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
-import { execCli, cliRefusal, cliCause } from './exec-cli.mjs';
+import { probeCli } from './exec-cli.mjs';
 import { CODEX_CLI } from './cli-specs.mjs';
 import { join, resolve, dirname, relative } from 'node:path';
 import { worcaHome } from '../projects.mjs';
 import { toUsagePct, toResetMs, recordUsageReading } from '../usage-limits.mjs';
 import { hostGuardEnabled, hostGuardSystemPrompt } from '../host-guard.mjs';
-import { CAPABILITY_KEYS, describeUnattachableMcp } from './capabilities.mjs';
-import { superviseSpawn, composeSpawnEnv, cleanRunEnv, safeEmit, writableRootsInWorcaHome } from './spawn.mjs';
-import { createRedactor } from '../redact.mjs';
-import { strongestClass } from '../recoverable-error.mjs';
-import { ARGV_INLINE_LIMIT } from './claude.mjs';
+import { CAPABILITY_KEYS, describeUnattachableMcp, mcpProblems } from './capabilities.mjs';
+import { composeSpawnEnv, cleanRunEnv, carryRunScratch, writableRootsInWorcaHome } from './spawn.mjs';
+import { runEngineTurn, storedSessionOf, readMcpConfig, foldSystemPrompt, turnCapOf } from './turn.mjs';
+import { classifyEngineError } from '../recoverable-error.mjs';
+import { ARGV_INLINE_LIMIT } from './claude-argv.mjs';
 import { CODEX_PRICES, CODEX_DEFAULT_MODEL, codexCachedRate } from '../list-prices.mjs';
 import { CODEX_DEFAULT_EFFORTS } from '../model-env.mjs';
 import { isCodexBuiltinId } from '../codex-catalog.mjs';
@@ -39,70 +21,31 @@ import { makeChatDescriptor, openaiListRates } from './chat-descriptor.mjs';
 import { chatEnginesTaking } from '../../shared/engine-switch.mjs';
 import { scopeLauncherEnv } from '../mcp/launch.mjs';
 
-export const CODEX_DEFAULT_BIN = process.env.WORCA_CODEX_BIN || 'codex';
+export const codexDefaultBin = () => process.env.WORCA_CODEX_BIN || 'codex';
 
-/** The instruction files Codex reads from its cwd (checked against codex-cli 0.146/0.154), in its order: Codex
- *  reads only the first non-empty one per directory (learn.chatgpt.com/docs/agent-configuration/agents-md). */
 export const CODEX_INSTRUCTION_FILES = Object.freeze(['AGENTS.override.md', 'AGENTS.md']);
 
-/** Stored session ids are engine-qualified so a resume never hands a codex
- *  thread to claude (or a claude session to codex). */
 export const CODEX_SESSION_PREFIX = 'codex:';
 
-/** The codex thread in a stored session id, or null when the id is not codex's. */
-export function codexThreadOf(sessionId) {
-  return typeof sessionId === 'string' && sessionId.startsWith(CODEX_SESSION_PREFIX) && sessionId.length > CODEX_SESSION_PREFIX.length
-    ? sessionId.slice(CODEX_SESSION_PREFIX.length) : null;
-}
+export const codexThreadOf = (sessionId) => storedSessionOf(CODEX_SESSION_PREFIX, sessionId);
 
-/** What the adapter can do for worca (design §10.3). Only a literal false degrades:
- *  codex has no per-spawn tool allowlist, no hook stream (its hooks run only once a person
- *  has reviewed and trusted them) and no native turn or spend cap (the adapter counts tool
- *  calls against maxTurns itself; a spend cap has nothing to stop mid-turn).
- *  - MCP servers attach through `-c mcp_servers.*` (stdio only).
- *  - Permission rules: the deny rules codex can hold become command rules (codexRulePlan);
- *    the rest are reported by unenforcedRules, and the run gate refuses them unless allowed.
- *  - Sub-agents: codex's own spawn_agent, with worca's investigator defined as an agent role
- *    that carries the memory block (codexInvestigatorRole).
- *  - Skills: codex loads `.agents/skills` from the cwd, where the run context mounts them. */
 const CODEX_FALSE = new Set(['allowedTools', 'hookTelemetry', 'turnBudget']);
 
-/** The model a codex spawn runs when worca names none (list-prices.mjs). `exec --json` never names the model it
- *  ran, so worca names it on every spawn: that keeps every Codex call priced (CODEX_PRICES) instead of a $0.00
- *  "cost unknown". */
 export { CODEX_DEFAULT_MODEL };
 export const codexCapabilities = Object.freeze(Object.fromEntries(CAPABILITY_KEYS.map((k) => [k, !CODEX_FALSE.has(k)])));
 
-/** Ask Worca on Codex (cascading-settings-design.md D13): the flags that leave codex no shell, no image viewer, no native
- *  web search, no browser / apps / plugins / goals / hooks, and no rules of its own, valid on `exec` and `exec resume`
- *  alike. Verified on codex-cli 0.162.0-alpha.2 (plans/ask-on-codex-spike.md (h)) from the request codex sends: under
- *  these flags `exec`'s nested tools are worca's MCP tools, the MCP resource tools and `apply_patch` (the read-only
- *  sandbox rejects its writes). Code mode stays on: on 0.162 MCP tools are called through it, and its JavaScript has no
- *  file system or network. codex keeps its sub-agent tools under every flag and key tried; a sub-agent inherits these
- *  flags (no shell, no image viewer), and the turn's watchdog stops the chat when one appears (turn.mjs _watch).
- *  A codex that does not know every feature named here refuses the flag at start-up; codexAskSupport says so first. */
 export const CODEX_ASK_LOCKDOWN = Object.freeze([
   '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'view_image',
   '--disable', 'apps', '--disable', 'plugins', '--disable', 'browser_use', '--disable', 'computer_use', '--disable', 'in_app_browser',
   '--disable', 'image_generation', '--disable', 'multi_agent', '--disable', 'multi_agent_v2', '--disable', 'tool_suggest',
   '--disable', 'goals', '--disable', 'hooks', '-c', 'web_search="disabled"', '--ignore-rules',
 ]);
-/** The codex features CODEX_ASK_LOCKDOWN switches off: every one must exist in the installed codex. */
 export const CODEX_ASK_FEATURES = Object.freeze(CODEX_ASK_LOCKDOWN.filter((a, i, all) => all[i - 1] === '--disable'));
-/** The oldest codex the Ask lockdown was verified on. */
 export const CODEX_ASK_MIN_VERSION = '0.162';
 
-/** Every read-only spawn — a utility job over untrusted input (a diff, a task text — D11) — runs with codex's shell off.
- *  The read-only sandbox still lets the shell read the whole disk, so a prompt-injected task could otherwise read a key
- *  file into its answer. Verified to remove the shell on codex-cli 0.146 (plans/ask-on-codex-spike.md (a)). An Ask
- *  lockdown list replaces these flags and must carry them itself. */
 export const CODEX_SHELL_OFF = Object.freeze(['--disable', 'shell_tool', '--disable', 'unified_exec']);
 export const CODEX_MCP_TOOL_TIMEOUT_SEC = 1800;
 
-// ── permission rules ─────────────────────────────────────────────────────────
-
-/** A deny rule's command prefix (`Bash(git push)`, `Bash(git push:*)`, `Bash(npm run *)`), or null when it is
- *  not a plain command prefix (a glob or quote inside, or not a Bash rule). */
 function bashPrefix(rule) {
   const m = /^Bash\((.+)\)$/.exec(String(rule).trim());
   if (!m) return null;
@@ -111,8 +54,6 @@ function bashPrefix(rule) {
   return body.split(/\s+/);
 }
 
-/** A deny rule's MCP target: `{server}` for a whole server (`mcp__pg`, `mcp__pg__*`), `{server, tool}` for one tool
- *  (`mcp__pg__drop`), or null when it is not an MCP rule or names its tool by a glob. */
 function mcpTarget(rule) {
   const m = /^mcp__([A-Za-z0-9_-]+?)(?:__(.+))?$/.exec(String(rule).trim());
   if (!m || !MCP_NAME_RE.test(m[1])) return null;
@@ -120,25 +61,8 @@ function mcpTarget(rule) {
   return /^[A-Za-z0-9_.-]+$/.test(m[2]) ? { server: m[1], tool: m[2] } : null;
 }
 
-/** How far a codex command rule reaches (verified on codex-cli 0.146). codex
- *  splits a shell script into commands only when it is plain words: a redirect, a `$(…)`, a `$VAR` or a `VAR=x cmd`
- *  makes it match the whole `bash -lc …` argv instead, so the rule never sees the command. The gate and the run log
- *  say so in these words. */
 export const CODEX_COMMAND_RULE_REACH = 'they catch a command run directly, by full path or in an && chain, but not one with a redirect, a substitution or a variable';
 
-/**
- * What codex can hold of a run's permission rules. Only DENY rules are worca policy (allow / ask are never
- * lifted, and codex exec never asks). A `Bash(cmd…)` prefix becomes a codex command rule (decision forbidden),
- * which is only a PARTIAL guard (CODEX_COMMAND_RULE_REACH): such rules are `partial`, and the run gate treats
- * them like the rules codex cannot hold (they need --allow-unguarded-engine) while the spawn still writes them.
- * A bare `Bash` turns the shell off; `WebSearch` turns codex's web search off. `WebFetch` has no codex tool to deny,
- * and codex fetches a page through its shell (`curl`) or its web search: it is held only when the same rules turn
- * both off, else it is `unenforced`. An MCP rule is held: `mcp__<server>__<tool>` lists the tool in the server's
- * `disabled_tools` (codex then never offers it), and `mcp__<server>` / `mcp__<server>__*` leaves the server unattached.
- * Every spawn passes --ignore-user-config, so codex has no MCP server worca did not attach. Path rules (`Read(…)`,
- * `Edit(…)`, `Write(…)`) and other globs cannot be held: they are `unenforced`.
- * @returns {{prefixes:string[][], shellOff:boolean, webSearchOff:boolean, mcpServersOff:string[], mcpToolsOff:Record<string,string[]>, enforced:string[], partial:string[], unenforced:string[]}}
- */
 export function codexRulePlan(permissionRules) {
   const out = { prefixes: [], shellOff: false, webSearchOff: false, mcpServersOff: [], mcpToolsOff: {}, enforced: [], partial: [], unenforced: [] };
   const deny = Array.isArray(permissionRules?.deny) ? permissionRules.deny : [];
@@ -169,57 +93,38 @@ export function codexRulePlan(permissionRules) {
   return out;
 }
 
-/** The deny rules codex cannot hold (the run gate's question). */
 export function unenforcedRules(permissionRules) { return codexRulePlan(permissionRules).unenforced; }
 
-/** The deny rules codex holds only in part, as command rules (CODEX_COMMAND_RULE_REACH). */
 export function partialRules(permissionRules) { return codexRulePlan(permissionRules).partial; }
 
-/** The codex execpolicy file for `prefixes` (Starlark; a JSON string is a valid Starlark string). */
 export function codexRulesFile(prefixes) {
   return prefixes.map((p) => `prefix_rule(pattern=${JSON.stringify(p)}, decision="forbidden", justification=${JSON.stringify(`worca guardrail: Bash(${p.join(' ')}:*)`)})`).join('\n') + '\n';
 }
 
-/** The user's own codex home: where codex keeps its sign-in. */
 export const userCodexHome = (env = process.env) => (env.CODEX_HOME && env.CODEX_HOME.trim()) || join(homedir(), '.codex');
 
-/** Where worca keeps its managed codex homes (guardedCodexHome). */
 const codexHomesBase = () => join(worcaHome(), 'engines', 'codex', 'homes');
 
-/**
- * A worca-managed CODEX_HOME holding `rules`. codex reads command rules only from its home's `rules/` folder,
- * so a guarded spawn runs under one home per rule set; its sign-in is the user's own auth.json, linked in and
- * re-pointed on every call (keepAuthLinked). A thread written under another home is brought in on resume
- * (bringCodexThreadHome). Never throws.
- */
 export function guardedCodexHome(rulesText, { base = codexHomesBase(), userHome = userCodexHome() } = {}) {
   const dir = join(base, createHash('sha256').update(rulesText).digest('hex').slice(0, 12));
   try {
     mkdirSync(join(dir, 'rules'), { recursive: true });
     const file = join(dir, 'rules', 'worca.rules');
     let cur = null;
-    try { cur = readFileSync(file, 'utf8'); } catch { /* new home */ }
-    // Two runs starting together may both write: each writes its own temp file and renames it into place, so
-    // codex never reads a truncated or empty rules file (no command rules while worca reports them held).
+    try { cur = readFileSync(file, 'utf8'); } catch {}
     if (cur !== rulesText) {
       const tmp = join(dir, 'rules', `.worca.rules.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
       try { writeFileSync(tmp, rulesText); renameSync(tmp, file); } finally { rmSync(tmp, { force: true }); }
     }
     keepAuthLinked(dir, userHome);
-  } catch { /* the spawn then fails on its sign-in and says so */ }
+  } catch {}
   return dir;
 }
 
-/**
- * The managed home's auth.json as a link to the user's current one. The user's codex home can move (CODEX_HOME) or
- * sign out, so the link is checked on every spawn: a link to another file, or one left dangling, is re-pointed
- * (a temp link renamed into place, as the rules file is), and removed when the user has no auth.json. A regular
- * file is left alone: it is a sign-in codex itself wrote in this home.
- */
 function keepAuthLinked(dir, userHome) {
   const auth = join(dir, 'auth.json');
   const want = join(userHome, 'auth.json');
-  let link;   // undefined: nothing there; null: a regular file; else the link's target
+  let link;
   try { link = lstatSync(auth).isSymbolicLink() ? readlinkSync(auth) : null; } catch { link = undefined; }
   if (link === null) return;
   if (!existsSync(want)) { if (link !== undefined) rmSync(auth, { force: true }); return; }
@@ -228,7 +133,6 @@ function keepAuthLinked(dir, userHome) {
   try { symlinkSync(want, tmp); renameSync(tmp, auth); } finally { rmSync(tmp, { force: true }); }
 }
 
-/** codex's session file for `thread` under `home` (`sessions/<y>/<m>/<d>/rollout-<time>-<thread>.jsonl`), or null. */
 export function findCodexRollout(home, thread) {
   if (!home || !thread) return null;
   const suffix = `-${thread}.jsonl`;
@@ -244,37 +148,25 @@ export function findCodexRollout(home, thread) {
   return walk(join(home, 'sessions'), 0);
 }
 
-/** The codex homes a thread may have been written under: the user's own and every worca-managed one. */
 function knownCodexHomes() {
   const base = codexHomesBase();
   let managed = [];
-  try { managed = readdirSync(base, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(base, e.name)); } catch { /* none yet */ }
+  try { managed = readdirSync(base, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(base, e.name)); } catch {}
   return [userCodexHome(), ...managed];
 }
 
-/**
- * Deletes the session file of that one thread id under every known codex home (9c D12: a helper call leaves no copy of
- * a step in codex's history). Nothing else is touched. Never throws; true when at least one file was removed.
- */
 export function removeCodexThread(thread, { homes } = {}) {
   let removed = false;
   try {
     for (const h of homes ?? knownCodexHomes()) {
       const f = findCodexRollout(h, thread);
       if (!f) continue;
-      try { rmSync(f, { force: true }); removed = true; } catch { /* kept: the notice says so */ }
+      try { rmSync(f, { force: true }); removed = true; } catch {}
     }
-  } catch { /* never throws */ }
+  } catch {}
   return removed;
 }
 
-/**
- * Makes `thread` resumable under `home`. A thread lives in the home of the spawn that started it, and a guarded spawn's
- * home follows its rule set, so a rule change between pause and resume (or a move between guarded and unguarded) moves
- * the home. codex finds a thread by its session file anywhere under the home's sessions/ (checked on codex-cli 0.162),
- * so the file is hard-linked in from the home that has it: one file, so either home resumes the latest turn. A copy
- * stands in when the homes are on different volumes. Never throws; false when no home has the thread.
- */
 export function bringCodexThreadHome(home, thread, { homes = knownCodexHomes() } = {}) {
   if (findCodexRollout(home, thread)) return true;
   for (const h of homes) {
@@ -284,6 +176,7 @@ export function bringCodexThreadHome(home, thread, { homes = knownCodexHomes() }
     const dest = join(home, relative(h, src));
     try {
       mkdirSync(dirname(dest), { recursive: true });
+      // Why: A copy would split the thread: a resume in the other home would miss the later turns.
       try { linkSync(src, dest); } catch { copyFileSync(src, dest); }
       return true;
     } catch { return false; }
@@ -291,8 +184,6 @@ export function bringCodexThreadHome(home, thread, { homes = knownCodexHomes() }
   return false;
 }
 
-/** The last `maxBytes` of `file` as text, starting at a whole line (the cut first line is dropped); the whole file
- *  when it is no bigger or `maxBytes` is Infinity. Throws when the file cannot be read. */
 function readTail(file, maxBytes) {
   if (!Number.isFinite(maxBytes)) return readFileSync(file, 'utf8');
   const fd = openSync(file, 'r');
@@ -307,8 +198,6 @@ function readTail(file, maxBytes) {
   } finally { closeSync(fd); }
 }
 
-/** The parsed last line of a session file whose payload is a `token_count` event (and passes `accept`), skipping torn
- *  or unparsable lines, or null. `maxBytes` reads only the file's tail (a line further back is not seen). */
 function lastTokenCountLine(file, accept = () => true, { maxBytes = Infinity } = {}) {
   let lines;
   try { lines = readTail(file, maxBytes).split('\n'); } catch { return null; }
@@ -317,15 +206,11 @@ function lastTokenCountLine(file, accept = () => true, { maxBytes = Infinity } =
     try {
       const evt = JSON.parse(lines[i]);
       if (evt?.payload?.type === 'token_count' && accept(evt)) return evt;
-    } catch { /* a torn last line: try the one before */ }
+    } catch {}
   }
   return null;
 }
 
-/**
- * The thread's cumulative usage as codex last recorded it in its session file (the last `token_count` event), or null.
- * `exec --json` reports usage only on `turn.completed`, so this is the only record of a turn stopped before it.
- */
 export function codexRolloutUsage(home, thread) {
   const file = findCodexRollout(home, thread);
   if (!file) return null;
@@ -334,19 +219,11 @@ export function codexRolloutUsage(home, thread) {
   return evt ? readUsage(totalOf(evt)) : null;
 }
 
-/** codex's rate-limit windows by length: the 5-hour session, the week and the day. */
 const CODEX_WINDOW_KIND = Object.freeze({ 300: 'session', 10080: 'week', 1440: 'day' });
-/** The plan's own limit bucket. codex 0.177+ writes one `token_count` line per bucket (`codex`, then e.g. `premium`, a
- *  per-model limit); the rings read `codex` only. A line with no `limit_id` (older CLIs) is the plan's. */
 const CODEX_PLAN_LIMIT_ID = 'codex';
-/** How much of a rollout's end is read for a plan-limit reading: at rest the last `token_count` line is a few KB from
- *  the end, mid-turn a tool output can put megabytes after it (that reading waits for the next read). */
 export const CODEX_TAIL_BYTES = 1024 * 1024;
-/** How many of the newest rollouts (by mtime, across the known homes) the poller reads. */
 const CODEX_POLL_FILES = 8;
 
-/** Parse `payload.rate_limits` from one `token_count` event into `{ observedAt, windows }`, or null when empty/unknown
- *  or another bucket than the plan's. */
 function rateLimitsFromEvent(evt, fallbackObservedAt) {
   const rl = evt?.payload?.rate_limits;
   if (!rl || typeof rl !== 'object') return null;
@@ -366,8 +243,6 @@ function rateLimitsFromEvent(evt, fallbackObservedAt) {
   return windows.length ? { observedAt, windows } : null;
 }
 
-/** The last plan-bucket reading with a known window in the tail of a Codex rollout file, or null. Lines of other
- *  buckets and lines with null windows (codex 0.177+'s `premium` with `primary: null, secondary: null`) are passed over. */
 function rolloutLimitsFromFile(file) {
   let fallback = null;
   const getFallback = () => {
@@ -385,36 +260,25 @@ function rolloutLimitsFromFile(file) {
   return found;
 }
 
-/**
- * The plan-limit reading codex last recorded for the thread (`payload.rate_limits` of the plan's bucket on the last
- * `token_count` line carrying at least one known window, within the file's last CODEX_TAIL_BYTES):
- * `{ observedAt, windows: [{ kind, pct, resetsAt }] }`, or null with no file, no line, no `rate_limits` (an API-key
- * sign-in) or no window of a known length. Windows map by `window_minutes` only (primary/secondary are not fixed);
- * two on one kind keep the higher pct. `resets_in_seconds` (older CLIs) counts from `observedAt`.
- */
 export function codexRolloutLimits(home, thread) {
   const file = findCodexRollout(home, thread);
   if (!file) return null;
   return rolloutLimitsFromFile(file);
 }
 
-/** Collect recent Codex rollout files across `homes` (newest mtime first, capped for cheap reads). Only the newest
- *  date folders are walked (2 years, 2 months each, 3 days each): an older thread resumed today is not seen here, its
- *  reading comes from its own spawn's settle. */
 function recentCodexRollouts(homes, limit = CODEX_POLL_FILES) {
   const found = [];
   const walk = (dir, depth) => {
     let entries;
     try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
     if (depth < 3) {
-      // Sessions live under sessions/YYYY/MM/DD: sort descending so recent dates are visited first.
       const dirs = entries.filter((e) => e.isDirectory()).sort((a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : 0));
       for (const d of dirs.slice(0, depth === 2 ? 3 : 2)) walk(join(dir, d.name), depth + 1);
     }
     for (const e of entries) {
       if (!e.isFile() || !e.name.startsWith('rollout-') || !e.name.endsWith('.jsonl')) continue;
       const p = join(dir, e.name);
-      try { found.push({ file: p, mtimeMs: statSync(p).mtimeMs }); } catch { /* vanished */ }
+      try { found.push({ file: p, mtimeMs: statSync(p).mtimeMs }); } catch {}
     }
   };
   for (const h of homes) if (h) walk(join(h, 'sessions'), 0);
@@ -422,8 +286,6 @@ function recentCodexRollouts(homes, limit = CODEX_POLL_FILES) {
   return found.slice(0, limit);
 }
 
-/** The newest plan-limit reading (by `observedAt`, not by file mtime) among the given rollout files, or null. On equal
- *  `observedAt` the file listed first (the newer mtime) wins. */
 function newestReading(files) {
   let best = null;
   for (const { file } of files) {
@@ -433,17 +295,10 @@ function newestReading(files) {
   return best;
 }
 
-/** The newest plan-limit reading recorded in the CODEX_POLL_FILES newest Codex rollouts across `homes`, or null. */
 export function latestCodexRolloutLimits(homes = knownCodexHomes()) {
   return newestReading(recentCodexRollouts(homes));
 }
 
-/**
- * The Codex rollout poller's `run` (usage-limits.mjs `createUsagePoller`): resolves `{ ok: true, reading }` with the
- * newest reading when one of the CODEX_POLL_FILES newest rollouts moved (path or mtime) since its last call, else null
- * (nothing moved, no reading: an API-key or endpoint sign-in, or a read error). Without `homes`, under the test runner,
- * the real codex homes are never read. The store keeps a reading only when it is not older than the kept one.
- */
 export function codexLimitsPoll({ homes } = {}) {
   let lastSig = null;
   return async () => {
@@ -455,68 +310,32 @@ export function codexLimitsPoll({ homes } = {}) {
       lastSig = sig;
       const reading = newestReading(files);
       return reading ? { ok: true, reading } : null;
-    } catch { return null; /* a display figure: never into the server */ }
+    } catch { return null; }
   };
 }
 
-// ── sub-agents ───────────────────────────────────────────────────────────────
-
-/** The codex agent role worca's fan-out dispatches (`spawn_agent` with this `agent_type`). */
 export const CODEX_INVESTIGATOR_ROLE = 'worca_investigator';
 const DEFAULT_INVESTIGATOR_PROMPT = 'You are a read-only investigator dispatched by a worca pipeline agent. Investigate exactly what you were asked, in the directories you were given. Never edit, write, commit, branch or spawn sub-agents. Report concrete findings with file paths, then stop.';
 
-/**
- * The investigator role of a fan-out spawn: the `--agents` definition worca would hand Claude (its prompt,
- * model and effort; a Claude model or effort codex cannot run is dropped), plus the memory block, which
- * Claude's sub-agents get through --append-subagent-system-prompt. codex roles inherit the parent's sandbox,
- * so read-only is the role's instruction, as it is for Claude's investigator (which keeps Bash).
- * @returns {{description:string, toml:string, model:string|null}} `model`: the role's own, null when it inherits the parent's
- */
 export function codexInvestigatorRole({ agents, subagentSystemPrompt, inheritModel = false, parentModel } = {}) {
   const def = agents && typeof agents === 'object' ? Object.values(agents)[0] : null;
   const prompt = [typeof def?.prompt === 'string' && def.prompt.trim() ? def.prompt.trim() : DEFAULT_INVESTIGATOR_PROMPT,
     typeof subagentSystemPrompt === 'string' ? subagentSystemPrompt.trim() : ''].filter(Boolean).join('\n\n');
   const lines = [`developer_instructions = ${tomlString(prompt)}`];
-  // On a custom endpoint the role inherits the parent's model with its provider: a built-in id would go to the endpoint.
   const model = !inheritModel && def?.model && (codexModelPriced(def.model) || isCodexBuiltinId(def.model)) ? def.model : null;
   if (model) lines.push(`model = ${tomlString(model)}`);
-  // The role's effort as the model it runs on takes it: its own model, else the parent's (codexEffortFor; neither:
-  // codex's own default, whose efforts are unknown).
   const effort = codexEffortFor(model || parentModel, def?.effort, { cliDefault: !(model || parentModel) });
   if (effort) lines.push(`model_reasoning_effort = ${tomlString(effort)}`);
   return { description: typeof def?.description === 'string' && def.description ? def.description : 'Read-only investigator for one area; reports its findings to the agent that dispatched it.',
     toml: `${lines.join('\n')}\n`, model };
-}   // the Ask turn's own 30-minute clock bounds it (propose_workflow classifies, test_script runs)
+}
 const MCP_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const ENV_REF_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
 
-/** The servers of an --mcp-config document that codex cannot attach, each with its reason (capabilities.mjs
- *  describeUnattachableMcp): `remote` (codex takes stdio servers only), `name` (outside MCP_NAME_RE, which codex's
- *  `-c mcp_servers.<name>` key needs) or `incomplete` (no command and no url). */
-export function codexMcpProblems(servers) {
-  const out = [];
-  for (const [name, srv] of Object.entries(servers && typeof servers === 'object' ? servers : {})) {
-    const stdio = !!srv && typeof srv.command === 'string';
-    const reason = stdio ? (MCP_NAME_RE.test(name) ? null : 'name') : srv && typeof srv.url === 'string' ? 'remote' : 'incomplete';
-    if (reason) out.push({ name, reason });
-  }
-  return out;
-}
+export const codexMcpProblems = (servers) => mcpProblems(servers, { remote: 'refuse', nameRe: MCP_NAME_RE });
 
-/** The names of the servers codexMcpProblems finds. */
-export function codexUnattachableMcp(servers) {
-  return codexMcpProblems(servers).map((p) => p.name);
-}
-
-/** The MCP registry's secret references: their values ride the spawn env only, never argv. */
 const MCP_SECRET_REF = /^MCPSECRET_/;
 
-/**
- * `${VAR}` and `${VAR:-default}` references in a server's command, args and env values, filled from `from` the way
- * Claude Code expands an --mcp-config (codex expands none). An unset name becomes its default, else empty; a name set
- * to empty stays empty (unlike a shell's `:-`). command and args reach codex on its argv, which any local user can read, so the registry's `${MCPSECRET_…}`
- * references are expanded in env values only (the registry writes them nowhere else) and stay as written in argv.
- */
 export function expandMcpRefs(servers, from = {}) {
   const fill = (v, { argv = false } = {}) => (typeof v === 'string'
     ? v.replace(ENV_REF_RE, (ref, n, dflt) => (argv && MCP_SECRET_REF.test(n) ? ref : typeof from[n] === 'string' ? from[n] : (dflt ?? '')))
@@ -534,21 +353,13 @@ export function expandMcpRefs(servers, from = {}) {
 }
 const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/**
- * The per-call `-c mcp_servers.<name>.*` overrides for the stdio servers of an --mcp-config document (spec §4.6).
- * Env VALUES never ride argv (any local user can read argv): they are returned for the codex process env, and only
- * their names go to `env_vars`, which codex copies into the server's env (plans/ask-on-codex-spike.md (d)).
- * `passEnv` adds names already in the codex env (SSH_AUTH_SOCK, the web search key's variable). `disabledTools` maps a
- * server to the tools codex must not offer (MCP deny rules, codexRulePlan).
- */
 export function codexMcpOverrides(servers, { passEnv = [], disabledTools = {} } = {}) {
   const args = [];
   const env = {};
   const all = Object.entries(servers && typeof servers === 'object' ? servers : {});
-  // Every server's env shares the ONE codex process env: a name another server declares is never passed on here.
   const declared = new Set(all.flatMap(([, srv]) => Object.keys(srv?.env && typeof srv.env === 'object' ? srv.env : {})));
   for (const [name, srv] of all) {
-    if (!MCP_NAME_RE.test(name) || !srv || typeof srv.command !== 'string') continue;   // stdio servers only
+    if (!MCP_NAME_RE.test(name) || !srv || typeof srv.command !== 'string') continue;
     const key = `mcp_servers.${name}`;
     args.push('-c', `${key}.command=${tomlString(srv.command)}`);
     args.push('-c', `${key}.args=[${(Array.isArray(srv.args) ? srv.args : []).map((a) => tomlString(String(a))).join(',')}]`);
@@ -559,6 +370,7 @@ export function codexMcpOverrides(servers, { passEnv = [], disabledTools = {} } 
       env[k] = v; names.push(k);
     }
     for (const k of passEnv) if (ENV_NAME_RE.test(k) && !names.includes(k) && !declared.has(k)) names.push(k);
+    // Why: Every local user can read argv, so only the names of the env values may go there.
     if (names.length) args.push('-c', `${key}.env_vars=[${names.map(tomlString).join(',')}]`);
     const off = Object.hasOwn(disabledTools, name) && Array.isArray(disabledTools[name]) ? disabledTools[name] : [];
     if (off.length) args.push('-c', `${key}.disabled_tools=[${off.map(tomlString).join(',')}]`);
@@ -568,7 +380,6 @@ export function codexMcpOverrides(servers, { passEnv = [], disabledTools = {} } 
   return { args, env };
 }
 
-/** An MCP tool result as Claude's stream gives it: the text of a `{content:[{type:'text',text}]}` wrapper, else JSON. */
 export function mcpResultText(result) {
   if (typeof result === 'string') return result;
   const content = result && Array.isArray(result.content) ? result.content : null;
@@ -576,9 +387,6 @@ export function mcpResultText(result) {
   return JSON.stringify(result ?? '');
 }
 
-/** True when worca can price `model` on Codex (CODEX_PRICES) — a cost cap needs it (D14). No model is
- *  CODEX_DEFAULT_MODEL, which the adapter names on every spawn. A model on its own endpoint is priced
- *  only by its catalog price override (the list prices are OpenAI's, not the endpoint's). */
 export function codexModelPriced(model) {
   const m = model == null || model === '' ? CODEX_DEFAULT_MODEL : model;
   const endpoint = findCodexEndpointEntry(m);
@@ -587,28 +395,15 @@ export function codexModelPriced(model) {
   return Object.hasOwn(CODEX_PRICES, m.trim().toLowerCase());
 }
 
-/**
- * The effort a codex spawn of catalog model `model` sends for `effort`: within the model's own efforts
- * (codex-endpoint.mjs codexModelEfforts; CODEX_DEFAULT_EFFORTS for a model no catalog layer knows, and for codex's own
- * default under `cliDefault`), by connections.mjs effortWithin: the effort itself, else the highest one below it the
- * model takes, else its lowest. null: send no `model_reasoning_effort` (no effort, or a model that takes none).
- * `model` empty without `cliDefault` is CODEX_DEFAULT_MODEL, as runCodexProcess runs it. Every codex spawn passes here.
- */
 export function codexEffortFor(model, effort, { cliDefault = false } = {}) {
   if (!effort) return null;
   const id = model || (cliDefault ? null : CODEX_DEFAULT_MODEL);
   return effortWithin(effort, (id && codexModelEfforts(id)) || CODEX_DEFAULT_EFFORTS);
 }
 
-/** codex's answer to `exec resume <unknown thread>` (plans/ask-on-codex-spike.md (g)). */
 export const CODEX_RESUME_NOT_FOUND_RE = /no rollout found for (?:thread|conversation) id/i;
 export function codexResumeNotFound(err) { return CODEX_RESUME_NOT_FOUND_RE.test(String((err && err.message) || err || '')); }
 
-/**
- * A TOML basic string: quotes, backslashes and control characters escaped, so a
- * system prompt that starts with `[`, `{` or a digit is never parsed as TOML.
- * @param {string} s
- */
 export function tomlString(s) {
   const body = String(s).replace(/[\u0000-\u001f\u007f"\\]/g, (ch) => {
     if (ch === '"') return '\\"';
@@ -621,19 +416,12 @@ export function tomlString(s) {
   return `"${body}"`;
 }
 
-/**
- * `codex exec` argv. The prompt always travels on stdin (`-`).
- *   fresh:  exec [-i IMG]… --json --skip-git-repo-check --ignore-user-config --sandbox workspace-write [lockdown… | read-only: shell off] [mcp…] [-m M] [-c effort] [-c developer_instructions] [--add-dir D]… -
- *   resume: exec resume <thread> [-i IMG]… --json --skip-git-repo-check --ignore-user-config -c sandbox_mode="workspace-write" [-c writable_roots] [lockdown…] [mcp…] [-m M] [-c effort] [-c developer_instructions] -
- * images / lockdown: an Ask Worca spawn only (runCodexProcess askLockdown). mcp: any spawn handed an --mcp-config.
- * @param {{systemPrompt?:string, model?:string, effort?:string, resumeThreadId?:string|null, addDirs?:string[], sandbox?:string, images?:string[], lockdown?:string[], mcp?:string[]}} o
- */
 export function buildCodexArgs({ systemPrompt, model, effort, resumeThreadId, addDirs, sandbox, images, lockdown, mcp } = {}) {
   const mode = sandbox === 'read-only' ? 'read-only' : 'workspace-write';
   const dirs = mode === 'read-only' ? [] : (Array.isArray(addDirs) ? addDirs.filter((d) => typeof d === 'string' && d) : []);
-  // `-i <FILE>...` takes several values: placed right after the subcommand, the next token is always a flag,
-  // never the `-` stdin prompt (plans/ask-on-codex-spike.md (f)).
+  // Why: -i takes several values: put last, it would swallow the "-" that stands for the stdin prompt.
   const imgs = (Array.isArray(images) ? images.filter((p) => typeof p === 'string' && p) : []).flatMap((p) => ['-i', p]);
+  // Why: Without --ignore-user-config codex loads the user's own MCP servers and hooks, which no Worca rule covers.
   const args = ['exec'];
   if (resumeThreadId) {
     args.push('resume', resumeThreadId, ...imgs, '--json', '--skip-git-repo-check', '--ignore-user-config', '-c', `sandbox_mode="${mode}"`);
@@ -651,8 +439,6 @@ export function buildCodexArgs({ systemPrompt, model, effort, resumeThreadId, ad
   return args;
 }
 
-// ── usage and cost ───────────────────────────────────────────────────────────
-
 const ZERO_USAGE = Object.freeze({ input: 0, cached: 0, cacheWrite: 0, output: 0, reasoning: 0 });
 
 function readUsage(u) {
@@ -669,13 +455,8 @@ function diffUsage(now, prior) {
   return out;
 }
 
-/** API list prices in $ per million tokens (input, output). A ChatGPT plan is not
- *  billed per token, so these are estimates; worca's per-model cost overrides
- *  (config.mjs#resolveModelCost) still apply on top. */
 export { CODEX_PRICES };
 
-/** $ estimate for one turn's usage delta, or null for an unknown model. Cached
- *  input is part of `input`; reasoning is part of `output` (never added twice). */
 export function estimateCodexCostUsd(model, usage) {
   const lc = typeof model === 'string' ? model.trim().toLowerCase() : '';
   const price = lc && Object.hasOwn(CODEX_PRICES, lc) ? CODEX_PRICES[lc] : undefined;
@@ -687,7 +468,6 @@ export function estimateCodexCostUsd(model, usage) {
   return ((input - cached) * inRate + cached * codexCachedRate(price) + output * outRate) / 1e6;
 }
 
-/** A usage delta in the Claude-style keys worca's cost overrides read. */
 function claudeStyleUsage(d) {
   return {
     input_tokens: Math.max(0, d.input - d.cached), cache_read_input_tokens: d.cached,
@@ -695,22 +475,8 @@ function claudeStyleUsage(d) {
   };
 }
 
-// ── stream ───────────────────────────────────────────────────────────────────
-
 const text = (v) => (typeof v === 'string' ? v : '');
 
-/**
- * `codex exec --json` lines in, normalized events out (src/core/engines/events.mjs).
- * push(line|object) returns the events for that line; finish() returns
- * { text, error, cumulativeUsage } for the whole run. `error` is set by a
- * `turn.failed`, or by the last top-level `error` when no turn completed; a
- * top-level `error` followed by `turn.completed` (a retry codex recovered from)
- * is only a warning.
- * `unpriced`: the model runs on a custom endpoint, so no list price applies (cost stays unknown here;
- * worca's per-model price override still applies on top, config.mjs#resolveModelCost).
- * `subagent`: the agent role and model this spawn's sub-agents run as (a fan-out's investigator role), for their rows.
- * @param {{model?:string, priorUsage?:object|null, unpriced?:boolean, subagent?:{type?:string|null, model?:string|null}}} [o]
- */
 export function createCodexNormalizer({ model, priorUsage = null, unpriced = false, subagent = null } = {}) {
   const texts = [];
   const collab = new Set();
@@ -720,10 +486,6 @@ export function createCodexNormalizer({ model, priorUsage = null, unpriced = fal
   let turnCompleted = false;
   let lastUsage = priorUsage ? { ...ZERO_USAGE, ...priorUsage } : null;
 
-  // A collab_tool_call carries little on codex-cli 0.146: `exec --json` streams only the parent's `wait` on its
-  // sub-agents (test/fixtures/codex/collab-wait.jsonl: no prompt, no receivers, no agent type), never the
-  // spawn_agent call. The row is labelled from what the item has (its prompt, else its tool), and typed and
-  // modelled from the role the spawn defined (codexInvestigatorRole), else the parent's model.
   function collabEvents(item, completed) {
     const out = [];
     if (!collab.has(item.id)) {
@@ -747,11 +509,8 @@ export function createCodexNormalizer({ model, priorUsage = null, unpriced = fal
 
   const mcpCall = (it) => ({ name: `mcp__${text(it.server)}__${text(it.tool)}`, input: it.arguments ?? {}, toolUseId: it.id });
   const bashCall = (it) => ({ name: 'Bash', input: { command: text(it.command) }, toolUseId: it.id });
-  // codex's native web search (an item with its query): shown as Claude's WebSearch, so a chat that must not search sees it.
   const searchCall = (it) => ({ name: 'WebSearch', input: { query: text(it.query) }, toolUseId: it.id });
-  // A search's query may arrive only with its completion, so it is shown then, call and result together.
   const startedCall = (it) => (it.type === 'mcp_tool_call' ? mcpCall(it) : it.type === 'command_execution' ? bashCall(it) : null);
-  // The result alone when item.started already showed the call, else the pair.
   const finish = (it, call, res) => {
     const result = { type: 'toolResult', parentId: null, meta: null, results: [res] };
     return startedTools.has(it.id) ? [result] : [{ type: 'tool', parentId: null, calls: [call] }, result];
@@ -763,8 +522,7 @@ export function createCodexNormalizer({ model, priorUsage = null, unpriced = fal
     const completed = evt.type === 'item.completed';
     if (it.type === 'collab_tool_call') return collabEvents(it, completed);
     if (!completed) {
-      // D15: a tool row shows while the call runs; its result follows at completion. A shell command is seen the
-      // moment it starts, so an Ask turn's watchdog (turn.mjs, D13) stops the chat before the command runs on.
+      // Why: An Ask chat's watchdog stops a shell command by this row: sent at completion, it comes too late.
       const call = evt.type === 'item.started' && !startedTools.has(it.id) ? startedCall(it) : null;
       if (!call) return [];
       startedTools.add(it.id);
@@ -796,15 +554,13 @@ export function createCodexNormalizer({ model, priorUsage = null, unpriced = fal
       case 'web_search':
         return finish(it, searchCall(it), { toolUseId: it.id, isError: false, text: '', content: '' });
       case 'reasoning': {
-        // The model's reasoning summary ({ id, text }): the run log's Thinking row.
         const t = text(it.text);
         return t.trim() ? [{ type: 'thinking', text: t, parentId: null, messageId: it.id }] : [];
       }
       case 'error':
-        // Non-fatal notices (skill budget, model metadata): the run goes on.
         return text(it.message) ? [{ type: 'stderr', stream: 'err', text: `codex: ${it.message}` }] : [];
       default:
-        return []; // todo_list: nothing worca reads
+        return [];
     }
   }
 
@@ -849,22 +605,19 @@ export function createCodexNormalizer({ model, priorUsage = null, unpriced = fal
   return { push, finish: () => ({ text: texts.join('\n'), error: error(), cumulativeUsage: lastUsage, completed: turnCompleted }) };
 }
 
-// ── errors and auth ──────────────────────────────────────────────────────────
+const CODEX_ERRORS = Object.freeze({
+  model: /model[ _]not[ _]found|does not exist or you do not have access|no access to this model/i,
+  modelFirst: true,
+  auth: /\b40[13]\b|unauthorized|not logged in|please run .*login|codex login|invalid api key|authentication/i,
+  usageLimit: /usage_limit_exceeded|hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b|usage limit[\s\S]*?(?:try again|resets?)/i,
+  network: /stream (?:error|disconnected)|unexpected EOF|other side closed/i,
+});
 
-/** @returns {'auth'|'model'|'usage_limit'|'rate_limit'|'quota'|'network'|null} */
 export function classifyCodexError(err) {
   if (err && typeof err === 'object' && 'errorClass' in err && err.errorClass !== undefined) return err.errorClass;
-  const msg = String((err && err.message) || err || '');
-  if (/model[ _]not[ _]found|does not exist or you do not have access|no access to this model/i.test(msg)) return 'model';
-  if (/\b40[13]\b|unauthorized|not logged in|please run .*login|codex login|invalid api key|authentication/i.test(msg)) return 'auth';
-  if (/usage_limit_exceeded|hit your[^.]*\blimit\b|reached your[^.]*\blimit\b|\blimit\b[^.]*\bresets?\b|usage limit[\s\S]*?(?:try again|resets?)/i.test(msg)) return 'usage_limit';
-  if (/\b429\b|\b529\b|rate.?limit|too many requests|overloaded/i.test(msg)) return 'rate_limit';
-  if (/credit balance|insufficient_quota|quota|billing/i.test(msg)) return 'quota';
-  if (/ECONNRESET|ETIMEDOUT|ENOTFOUND|ECONNREFUSED|EAI_AGAIN|EPIPE|socket hang up|fetch failed|stream (?:error|disconnected)|network|connection (refused|reset|closed|error)|unexpected EOF|other side closed|\btimed?[ -]?out\b|\btimeout\b|\b50[0234]\b|Internal Server Error|Bad Gateway|Service Unavailable|Gateway Timeout|BodyTimeoutError|HeadersTimeoutError|UND_ERR_(?:BODY|HEADERS)_TIMEOUT/i.test(msg)) return 'network';
-  return null;
+  return classifyEngineError(String((err && err.message) || err || ''), CODEX_ERRORS);
 }
 
-/** `codex login status` output -> true / false / null (unknown). It prints to stderr. */
 export function parseLoginStatus({ code, stdout = '', stderr = '' } = {}) {
   const all = `${stdout}\n${stderr}`;
   if (/not logged in/i.test(all)) return false;
@@ -873,59 +626,28 @@ export function parseLoginStatus({ code, stdout = '', stderr = '' } = {}) {
   return null;
 }
 
-/**
- * The engine's run-start check (engines/index.mjs `preflight`): the binary runs and
- * `codex login status` says it is signed in. Never rejects. Resolves `{refusal}` when
- * the run cannot start (no binary, signed out), `{warning}` when it cannot tell, and
- * `{}` when it can. `signIn: false` (every model the run uses is on its own endpoint)
- * checks only that the binary runs.
- */
-export function codexPreflight({ bin = CODEX_DEFAULT_BIN, timeoutMs = 10000, signIn = true } = {}) {
-  return new Promise((resolve) => {
-    execCli(CODEX_CLI, bin, ['login', 'status'], { timeout: timeoutMs }, (err, stdout, stderr) => {
-      if (err && typeof err.code !== 'number') {
-        resolve(/^(ENOENT|EACCES|EINVAL)$/.test(String(err.code))
-          ? { refusal: cliRefusal({ bin, err, install: 'install codex, or point WORCA_CODEX_BIN at it' }), cause: cliCause(err) }
-          : { warning: `could not check the codex sign-in (${err.message})` });
-        return;
-      }
-      const signedIn = parseLoginStatus({ code: err ? err.code : 0, stdout, stderr });
-      if (!signIn) resolve({});
-      else if (signedIn === false) resolve({ refusal: `${bin} is not signed in; run \`codex login\``, cause: 'signin' });
-      else if (signedIn === null) resolve({ warning: `could not tell whether ${bin} is signed in (\`codex login status\` said nothing recognizable)` });
-      else resolve({});
-    });
-  });
+export async function codexPreflight({ bin = codexDefaultBin(), timeoutMs = 10000, signIn = true } = {}) {
+  const r = await probeCli(CODEX_CLI, bin, ['login', 'status'], { timeout: timeoutMs });
+  if (r.refusal) return r;
+  if (r.code === null) return { warning: `could not check the codex sign-in (${r.message})` };
+  if (!signIn) return {};
+  const signedIn = parseLoginStatus(r);
+  if (signedIn === false) return { refusal: `${bin} is not signed in; run \`codex login\``, cause: 'signin' };
+  return signedIn === null ? { warning: `could not tell whether ${bin} is signed in (\`codex login status\` said nothing recognizable)` } : {};
 }
 
-/** The feature names `codex features list` prints (its first column). */
 export function parseCodexFeatures(stdout = '') {
   return new Set(String(stdout).split('\n').map((l) => l.trim().split(/\s+/)[0]).filter((n) => /^[a-z][a-z0-9_]*$/.test(n)));
 }
 
-/**
- * Can this codex be locked down for an Ask chat? Every feature CODEX_ASK_LOCKDOWN switches off must exist: a codex
- * without one refuses the flag at start-up with a bare "Unknown feature flag", and one older than the lockdown's
- * verification may have tools no flag here removes (codex-cli 0.146 has no `view_image` switch). Never rejects:
- * resolves `{refusal}` (no binary, an older codex) or `{}`.
- */
-export function codexAskSupport({ bin = CODEX_DEFAULT_BIN, timeoutMs = 10000 } = {}) {
-  return new Promise((resolve) => {
-    execCli(CODEX_CLI, bin, ['features', 'list'], { timeout: timeoutMs }, (err, stdout) => {
-      if (err && typeof err.code !== 'number') {
-        resolve({ refusal: /^(ENOENT|EACCES|EINVAL)$/.test(String(err.code)) ? cliRefusal({ bin, err, install: 'install codex, or point WORCA_CODEX_BIN at it' }) : `could not ask ${bin} which features it has (${err.message})` });
-        return;
-      }
-      const have = err ? new Set() : parseCodexFeatures(stdout);
-      const missing = CODEX_ASK_FEATURES.filter((f) => !have.has(f));
-      resolve(missing.length
-        ? { refusal: `this codex cannot switch off ${missing.join(', ')} for a chat; update codex to ${CODEX_ASK_MIN_VERSION} or newer` }
-        : {});
-    });
-  });
+export async function codexAskSupport({ bin = codexDefaultBin(), timeoutMs = 10000 } = {}) {
+  const r = await probeCli(CODEX_CLI, bin, ['features', 'list'], { timeout: timeoutMs });
+  if (r.refusal) return { refusal: r.refusal };
+  if (r.code === null) return { refusal: `could not ask ${bin} which features it has (${r.message})` };
+  const have = r.code ? new Set() : parseCodexFeatures(r.stdout);
+  const missing = CODEX_ASK_FEATURES.filter((f) => !have.has(f));
+  return missing.length ? { refusal: `this codex cannot switch off ${missing.join(', ')} for a chat; update codex to ${CODEX_ASK_MIN_VERSION} or newer` } : {};
 }
-
-// ── spawn ────────────────────────────────────────────────────────────────────
 
 const defaultUsageDir = () => join(worcaHome(), 'engines', 'codex', 'usage');
 const usageFile = (dir, thread) => join(dir, `${thread.replace(/[^A-Za-z0-9._-]/g, '_')}.json`);
@@ -934,271 +656,144 @@ function loadUsage(dir, thread) {
   try { return { ...ZERO_USAGE, ...JSON.parse(readFileSync(usageFile(dir, thread), 'utf8')) }; } catch { return null; }
 }
 function storeUsage(dir, thread, usage) {
-  try { mkdirSync(dir, { recursive: true }); writeFileSync(usageFile(dir, thread), JSON.stringify(usage)); } catch { /* best effort: a lost file only over-charges one resume */ }
+  try { mkdirSync(dir, { recursive: true }); writeFileSync(usageFile(dir, thread), JSON.stringify(usage)); } catch {}
 }
 
-/**
- * Run one codex turn. Same resolved value and rejection contract as the Claude
- * adapter: {text, exitCode}; an Error with `errorClass` on failure.
- * Options a codex spawn has no lever for (allowedTools, permissionRules,
- * appendSubagentSystemPrompt, maxBudgetUsd, …) are ignored; the run start logs
- * each of them as a degradation (the capability map). `maxTurns` caps the main
- * agent's tool calls of a helper job (never an Ask chat's: its watchdog owns that
- * cap, turn.mjs): the call past it stops the turn with a `turnCap` error.
- */
 export async function runCodexProcess({
-  cwd = process.cwd(), systemPrompt = '', prompt = '', model: namedModel, effort, onEvent = () => {}, signal,
-  bin = CODEX_DEFAULT_BIN, resumeSessionId, addDirs, writableDirs, sandbox, envScrub, envAllowlist, asAgent, usageDir = defaultUsageDir(),
+  cwd = process.cwd(), systemPrompt = '', prompt = '', model: namedModel, effort, onEvent, signal,
+  bin = codexDefaultBin(), resumeSessionId, addDirs, writableDirs, sandbox, envScrub, envAllowlist, asAgent, usageDir = defaultUsageDir(),
   mcpConfigPath, spawnEnv: runSpawnEnv, redactValues, maxTurns, images, askLockdown,
   permissionRules, allowedTools, agents, appendSubagentSystemPrompt, cliDefault, tryGuard = null, execEnv,
 } = {}) {
-  if (signal?.aborted) { const e = new Error('aborted'); e.name = 'AbortError'; throw e; }
-  // A remote run (exec-env, e2b): the sandbox template's pinned codex, its model calls through worca's model relay
-  // (no key in the sandbox); no host guard (no worca server runs there), no host MCP server, no host CODEX_HOME.
   const remote = execEnv?.remote ? execEnv : null;
-  // "Let Codex decide" (#1450): no -m, so codex runs its own default (the turn may then be unpriced).
   const model = namedModel || (cliDefault === true ? undefined : CODEX_DEFAULT_MODEL);
-  // A model on its own OpenAI-compatible endpoint (codex-endpoint.mjs): codex connects to it directly; in a sandbox the
-  // relay does, from this machine. Throws (auth class) before any spawn when the endpoint has no usable key.
-  const endpoint = codexEndpointSpawn(model);
-  // MCP registry §5.5.3: with registry secrets in this spawn's env, every emit, the result text and the error leave
-  // redacted. The endpoint's key and header values are redacted the same way.
-  const secrets = [...(Array.isArray(redactValues) ? redactValues : []), ...(endpoint ? endpoint.secrets : [])];
-  const redactor = secrets.length ? createRedactor(secrets) : null;
-  if (redactor) { const emit = onEvent; onEvent = (e) => emit(redactor.deep(e)); }
-  const redacted = (err) => {
-    if (redactor && err && typeof err.message === 'string') err.message = redactor.text(err.message);
-    if (redactor && err && typeof err.stack === 'string') err.stack = redactor.text(err.stack);
-    return err;
-  };
-  let thread = codexThreadOf(resumeSessionId);
-  if (resumeSessionId && !thread) {
-    safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] codex: stored session ${JSON.stringify(String(resumeSessionId).slice(0, 12))}… is not a codex thread; starting a fresh one` });
-  }
-  if (remote && bin !== 'codex') safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] codex: ${bin} (this machine's binary) is ignored; the ${remote.label} runs its own pinned codex` });
-  const exe = remote ? 'codex' : bin;
-  const guardOn = hostGuardEnabled() && !remote;
-  let sys = guardOn ? [hostGuardSystemPrompt(process.pid), systemPrompt].filter(Boolean).join('\n\n') : systemPrompt;
-  let stdin = String(prompt ?? '');
-  // No system-prompt file flag: a prompt too large for one argv value is folded
-  // into stdin behind a delimiter (the systemPromptFlag fallback).
-  if (sys && tomlString(sys).length > ARGV_INLINE_LIMIT) {
-    stdin = `=== SYSTEM ===\n${sys}\n=== END SYSTEM ===\n\n${stdin}`;
-    sys = '';
-  }
-  // Ask Worca on Codex (spec §4.6): the lockdown rides an Ask spawn only. askLockdown is true (use
-  // CODEX_ASK_LOCKDOWN) or an explicit, verified flag list.
-  const lockdown = Array.isArray(askLockdown) ? askLockdown : CODEX_ASK_LOCKDOWN;
-  // An empty list is no lockdown at all: refused exactly like none.
-  if (askLockdown && (!Array.isArray(lockdown) || !lockdown.length)) throw new Error(`${bin}: this codex cannot be locked down for a chat (its image viewer and sub-agents stay on). Chat on Codex is unavailable`);
-  // The sandbox writes only the cwd: the memory mount and the node's output dirs
-  // become writable roots (--add-dir fresh, writable_roots on resume).
-  const dirs = [...new Set([...(addDirs || []), ...(writableDirs || [])])];
-  if (sandbox !== 'read-only') {
-    const inHome = writableRootsInWorcaHome({ cwd, roots: dirs });
-    if (inHome.length) throw new Error(`${bin}: refusing to start codex; it would be able to write ${inHome.join(', ')}, inside Worca's home (${worcaHome()}), where Worca keeps its database, settings and plugins; codex cannot hold the rules that protect them`);
-  }
-  // Any spawn's --mcp-config (a pipeline node's servers, a helper job's file tools, Ask's worca server) becomes
-  // per-call `-c mcp_servers.*` overrides. The run-start gate refuses a run whose servers codex cannot attach.
-  // A read-only spawn is a utility job over untrusted input (a diff, a task text — D11): codex's
-  // read-only sandbox still lets its shell read the environment, so it gets the scrubbed base env
-  // (plus codex's own CODEX_/OPENAI_ keys), never the host's cloud or model credentials.
-  const scrub = envScrub || sandbox === 'read-only';
-  const envOpts = { envScrub: scrub, envAllowlist, prefixes: ['CODEX_', 'OPENAI_'], hostPid: guardOn ? process.pid : null };
-  // Guardrails: the deny rules codex can hold (codexRulePlan). A denied MCP server is never attached.
-  const plan = codexRulePlan(permissionRules);
-  let mcpServers = null;
-  if (mcpConfigPath && remote) {
-    // codex attaches command servers only, and those run on this machine; the sandbox keeps url servers only.
-    // A remote codex attaches none: say why per server.
-    let servers = {};
-    try { servers = JSON.parse(readFileSync(mcpConfigPath, 'utf8'))?.mcpServers || {}; } catch { /* no servers */ }
-    const why = Object.entries(servers).map(([n, s]) => `${n} (${typeof s?.command === 'string' ? 'a command on the worca host' : 'codex attaches command servers only'})`);
-    if (why.length) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] MCP servers not attached on codex in the ${remote.label}: ${why.join(', ')}` });
-  } else if (mcpConfigPath) {
-    let doc;
-    try { doc = JSON.parse(readFileSync(mcpConfigPath, 'utf8')); } catch (err) { throw new Error(`${bin}: cannot read the MCP config ${mcpConfigPath}: ${err.message}`); }
-    const all = doc && typeof doc.mcpServers === 'object' ? doc.mcpServers : {};
-    const problems = codexMcpProblems(all);
-    const unattachable = new Set(problems.map((p) => p.name));
-    if (unattachable.size) safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] MCP servers not attached on codex; ${describeUnattachableMcp('codex', problems)}` });
-    // `${VAR}` references expand from what Claude Code would expand them from: this spawn's env plus the run's spawn env
-    // (the registry copies' MCPSECRET_* values), which reaches the servers only through those references.
-    const from = composeSpawnEnv({ ...envOpts, runEnv: cleanRunEnv(runSpawnEnv) }).env;
-    // Two registry copies of one server would share a launcher env name in codex's one env: each copy reads its own.
-    mcpServers = expandMcpRefs(Object.fromEntries(Object.entries(all).filter(([n]) => !unattachable.has(n) && !plan.mcpServersOff.includes(n)).map(([n, srv]) => [n, scopeLauncherEnv(srv)])), from);
-  }
-  const serverEnv = codexMcpOverrides(mcpServers).env;
-  // An Ask chat (askLockdown: no shell, so nothing but codex reads its env) hands its spawn env to its MCP servers the
-  // way a Claude chat does — Claude Code passes its own env to stdio children: the agent-mode command token
-  // (ask/spawn.mjs). A pipeline node keeps it out of codex's env (its shell would read it): there it reaches the
-  // servers only through `${VAR}` references, expanded above.
-  const askEnv = askLockdown ? cleanRunEnv(runSpawnEnv) : null;
-  const ownEnv = { ...serverEnv, ...(askEnv ?? {}) };
-  // Fan-out (the runner granted the sub-agent tool): worca's investigator becomes a codex agent role for this call.
-  const role = Array.isArray(allowedTools) && allowedTools.some((t) => t === 'Agent' || t === 'Task') && !askLockdown
-    ? codexInvestigatorRole({ agents, subagentSystemPrompt: appendSubagentSystemPrompt, inheritModel: !!endpoint, parentModel: model }) : null;
-  const normalizer = createCodexNormalizer({ model, priorUsage: thread ? loadUsage(usageDir, thread) : null, unpriced: !!endpoint,
-    subagent: role ? { type: CODEX_INVESTIGATOR_ROLE, model: role.model } : null });
-  // Workflow tests 3a (D56): a try's outward guard (stand-ins first on PATH, git with no sign-in); absent ⇒ unchanged.
-  const { env } = composeSpawnEnv({ ...envOpts, ...(Object.keys(ownEnv).length ? { runEnv: ownEnv } : {}), ...(tryGuard ? { tryGuard } : {}) });
-  // P3-D20: the run env stays out of this child's env (its shell would read the registry secrets), but the git ceiling
-  // of a run without a project is no secret and must reach the agent's own git.
-  if (typeof runSpawnEnv?.TMPDIR === 'string') env.TMPDIR = runSpawnEnv.TMPDIR;   // the run's scratch folder, no secret
-  if (typeof runSpawnEnv?.PWTEST_SOCKETS_DIR === 'string') env.PWTEST_SOCKETS_DIR = runSpawnEnv.PWTEST_SOCKETS_DIR;   // Playwright's short socket folder
-  if (typeof runSpawnEnv?.GIT_CEILING_DIRECTORIES === 'string') env.GIT_CEILING_DIRECTORIES = runSpawnEnv.GIT_CEILING_DIRECTORIES;
-  // Command rules live in a worca-managed CODEX_HOME.
-  if (!remote && plan.prefixes.length) env.CODEX_HOME = guardedCodexHome(codexRulesFile(plan.prefixes));
-  // This machine's CODEX_HOME. A remote spawn never reads it: its threads and session files live in the sandbox.
-  const home = (env.CODEX_HOME && String(env.CODEX_HOME).trim()) || join(homedir(), '.codex');
-  if (thread && !remote) bringCodexThreadHome(home, thread);
-  const extra = [];
-  if (plan.shellOff && sandbox !== 'read-only' && !askLockdown) extra.push(...CODEX_SHELL_OFF);
-  if (plan.webSearchOff) extra.push('-c', 'web_search="disabled"');
-  let roleFile = null; let roleDir = null;
-  if (role) {
-    try {
-      // Remote: a private dir uploaded at its mirrored path (superviseSpawn stagedDir), so the sandbox gets this file only.
-      const dir = remote ? (roleDir = mkdtempSync(join(tmpdir(), 'worca-codex-role-'))) : join(worcaHome(), 'tmp', 'codex-roles');
-      mkdirSync(dir, { recursive: true });
-      roleFile = join(dir, `${CODEX_INVESTIGATOR_ROLE}-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.toml`);
-      writeFileSync(roleFile, role.toml, { mode: 0o600 });
-      extra.push('-c', `agents.${CODEX_INVESTIGATOR_ROLE}.description=${tomlString(role.description)}`,
-        '-c', `agents.${CODEX_INVESTIGATOR_ROLE}.config_file=${tomlString(roleFile)}`);
-    } catch { roleFile = null; /* no role: the agent's sub-agents run as codex's default */ }
-  }
-  // codex hands an MCP server only a short default env plus `env_vars`: name every variable of codex's own env, so the
-  // worca server gets what a Claude chat's child inherits (proxy, CA bundle, WORCA_CODEX_BIN, codex's own keys…).
-  const mcp = codexMcpOverrides(mcpServers, { passEnv: Object.keys(env), disabledTools: plan.mcpToolsOff });
-  // Remote: codex calls the relay as its model provider with a dummy key (relay-route.mjs codexRelayArgs); the server's
-  // key, or the endpoint's key and headers, stay in worca. Opened before the args, closed on every way out.
-  let relayRoute = null;
-  if (remote) {
-    try { relayRoute = remote.openEngineRoute('codex', { endpoint, spawnEnv: env }); }
-    catch (err) { if (roleDir) rmSync(roleDir, { recursive: true, force: true }); throw redacted(err); }
-    extra.push(...relayRoute.args);
-    onEvent = remote.meteredEvents(relayRoute.id, onEvent, { cost: true });
-  } else if (endpoint) {
-    // The endpoint's key and headers join codex's env only now, so no MCP server is handed them.
-    Object.assign(env, endpoint.env); extra.push(...endpoint.args);
-  }
-  // The effort the model takes (codexEffortFor): a pick it does not list runs at the nearest one it does, said once.
-  const sentEffort = codexEffortFor(model, effort, { cliDefault: !model });
-  if (effort && sentEffort !== effort) {
-    safeEmit(onEvent, { type: 'stderr', stream: 'err', text: `[worca] codex: ${model || "codex's default model"} does not take effort "${effort}"; ${sentEffort ? `running at "${sentEffort}"` : 'running at its own default'}` });
-  }
-  const args = buildCodexArgs({ systemPrompt: sys, model: endpoint ? endpoint.model : model, effort: sentEffort, resumeThreadId: thread, addDirs: dirs, sandbox, mcp: [...mcp.args, ...extra],
-    ...(askLockdown ? { lockdown, images } : {}) });
-  // The sandbox env: codex's own allowlist, the relay route's dummy key, and CODEX_HOME in the sandbox HOME holding the
-  // rules. The template's codex is looked up before anything goes into that HOME.
-  let childEnv = env;
-  if (remote) {
-    try {
-      const rules = plan.prefixes.length ? [{ rel: 'rules/worca.rules', data: codexRulesFile(plan.prefixes) }] : [];
-      const routed = remote.envFor(env, { engine: 'codex', route: relayRoute });
-      await remote.ensureCli(exe);
-      childEnv = { ...routed, ...(await remote.engineHome('codex', { files: rules, remove: rules.length ? [] : ['rules/worca.rules'] })) };
-    } catch (err) {
-      remote.closeModelRoute(relayRoute.id);
-      if (roleDir) rmSync(roleDir, { recursive: true, force: true }); else if (roleFile) rmSync(roleFile, { force: true });
-      throw redacted(err);
-    }
-  }
-  let sawThread = thread;
-  // The thread's usage once the spawn ends, stored for the next resume. `exec --json` reports usage only on
-  // `turn.completed`: a turn that ended without it (the turn cap, an abort, a failed turn) still ran, and codex recorded
-  // its usage in the thread's session file. That spend is booked as this spawn's result (its stop or failure is still
-  // what the spawn throws), and stored, so the next resume is charged only its own turn.
-  const settleUsage = () => {
-    const f = normalizer.finish();
-    if (!sawThread) return f;
-    // Remote: the session file is in the sandbox; a turn without turn.completed stays unbooked there (docs/e2b.md).
-    const now = f.completed || remote ? null : codexRolloutUsage(home, sawThread);
-    if (now) {
-      const delta = diffUsage(now, f.cumulativeUsage);
-      if (Object.values(delta).some((v) => v > 0)) {
-        const cost = endpoint ? null : estimateCodexCostUsd(model, delta);
-        safeEmit(onEvent, { type: 'result', subtype: 'error_during_execution', isError: true, text: '', usage: claudeStyleUsage(delta),
-          ...(cost != null ? { costUsd: cost } : {}) });
-      }
-    }
-    const usage = now || f.cumulativeUsage;
-    if (usage) storeUsage(usageDir, sawThread, usage);
-    // The plan-limit reading (the usage rings), completed turn or not; a display figure never fails the spawn.
-    if (!remote) {
-      try { const lim = codexRolloutLimits(home, sawThread); if (lim) recordUsageReading('codex', lim); } catch { /* no reading */ }
-    }
-    return f;
-  };
-  // maxTurns: the main agent's tool calls (sub-agent calls do not count). An Ask chat's cap is its watchdog's alone
-  // (turn.mjs _watch): it reads the live limit and ends the turn as a stop with the limit notice, so a spawn-time
-  // count here could only trip first, with a different number, as an error.
-  const cap = !askLockdown && Number.isInteger(maxTurns) && maxTurns > 0 ? maxTurns : null;
-  const capCtrl = new AbortController();
-  let toolCalls = 0; let capped = false;
-  const spawnSignal = cap ? (signal ? AbortSignal.any([signal, capCtrl.signal]) : capCtrl.signal) : signal;
-  const res = await superviseSpawn({
-    cli: CODEX_CLI,
-    file: exe, args, displayBin: bin, cwd, env: childEnv, stdin, signal: spawnSignal, asAgent: remote ? false : asAgent,
-    stagedDir: roleDir, onEvent, execEnv: remote,
-    // Remote: the role dir went up as stagedDir; its sandbox copy goes too (removeUploaded never throws).
-    cleanup: () => {
-      if (relayRoute) remote.closeEngineRoute(relayRoute.id, onEvent, { cost: true });
-      if (roleDir) { rmSync(roleDir, { recursive: true, force: true }); remote?.removeUploaded(roleDir); } else if (roleFile) rmSync(roleFile, { force: true });
+  let endpoint = null; let home = null; let roleDir = null;
+  let sawThread = null;
+  return runEngineTurn({
+    cli: CODEX_CLI, name: 'codex', sessionOf: codexThreadOf, sessionKind: 'a codex thread', classify: classifyCodexError,
+    secrets: () => {
+      endpoint = codexEndpointSpawn(model);
+      return [...(Array.isArray(redactValues) ? redactValues : []), ...(endpoint ? endpoint.secrets : [])];
     },
-    stdoutErrorDetail: () => normalizer.finish().error || '',
-    classify: (m) => classifyCodexError(m),
-    spawnError: (err, pfx) => Object.assign(new Error(`${pfx}: ${err.message}`), { errorClass: /ENOENT|EINVAL/.test(String(err.code || err.message)) ? 'network' : null }),
-    onDone: (code) => ({ code }),
-    onStdoutLine: (line) => {
-      for (const e of normalizer.push(line)) {
-        safeEmit(onEvent, e);
-        if (cap && !capped && e.type === 'tool' && (e.parentId ?? null) === null && (toolCalls += Array.isArray(e.calls) ? e.calls.length : 1) > cap) {
-          capped = true; capCtrl.abort();
-        }
-        if (e.type === 'session') {
-          sawThread = codexThreadOf(e.sessionId);
-          // Pause/Resume: the runner's own session event (no `init`) is the one the
-          // harness stamps on the step, as the Claude adapter does.
-          safeEmit(onEvent, { type: 'session', sessionId: e.sessionId });
+    tap: (e) => { if (e.type === 'session') sawThread = codexThreadOf(e.sessionId); },
+    prepare: async ({ session: thread, emit, defer }) => {
+      sawThread = thread;
+      if (remote && bin !== 'codex') emit({ type: 'stderr', stream: 'err', text: `[worca] codex: ${bin} (this machine's binary) is ignored; the ${remote.label} runs its own pinned codex` });
+      const exe = remote ? 'codex' : bin;
+      const guardOn = hostGuardEnabled() && !remote;
+      let sys = guardOn ? [hostGuardSystemPrompt(process.pid), systemPrompt].filter(Boolean).join('\n\n') : systemPrompt;
+      let stdin = String(prompt ?? '');
+      if (sys && tomlString(sys).length > ARGV_INLINE_LIMIT) { stdin = foldSystemPrompt(sys, stdin); sys = ''; }
+      const lockdown = Array.isArray(askLockdown) ? askLockdown : CODEX_ASK_LOCKDOWN;
+      if (askLockdown && (!Array.isArray(lockdown) || !lockdown.length)) throw new Error(`${bin}: this codex cannot be locked down for a chat (its image viewer and sub-agents stay on). Chat on Codex is unavailable`);
+      const dirs = [...new Set([...(addDirs || []), ...(writableDirs || [])])];
+      if (sandbox !== 'read-only') {
+        const inHome = writableRootsInWorcaHome({ cwd, roots: dirs });
+        if (inHome.length) throw new Error(`${bin}: refusing to start codex; it would be able to write ${inHome.join(', ')}, inside Worca's home (${worcaHome()}), where Worca keeps its database, settings and plugins; codex cannot hold the rules that protect them`);
+      }
+      const scrub = envScrub || sandbox === 'read-only';
+      const envOpts = { envScrub: scrub, envAllowlist, prefixes: ['CODEX_', 'OPENAI_'], hostPid: guardOn ? process.pid : null };
+      const plan = codexRulePlan(permissionRules);
+      let mcpServers = null;
+      if (mcpConfigPath && remote) {
+        let servers = {};
+        try { servers = readMcpConfig(mcpConfigPath, bin)?.mcpServers || {}; } catch {}
+        const why = Object.entries(servers).map(([n, s]) => `${n} (${typeof s?.command === 'string' ? 'a command on the worca host' : 'codex attaches command servers only'})`);
+        if (why.length) emit({ type: 'stderr', stream: 'err', text: `[worca] MCP servers not attached on codex in the ${remote.label}: ${why.join(', ')}` });
+      } else if (mcpConfigPath) {
+        const doc = readMcpConfig(mcpConfigPath, bin);
+        const all = doc && typeof doc.mcpServers === 'object' ? doc.mcpServers : {};
+        const problems = codexMcpProblems(all);
+        const unattachable = new Set(problems.map((p) => p.name));
+        if (unattachable.size) emit({ type: 'stderr', stream: 'err', text: `[worca] MCP servers not attached on codex; ${describeUnattachableMcp('codex', problems)}` });
+        const from = composeSpawnEnv({ ...envOpts, runEnv: cleanRunEnv(runSpawnEnv) }).env;
+        mcpServers = expandMcpRefs(Object.fromEntries(Object.entries(all).filter(([n]) => !unattachable.has(n) && !plan.mcpServersOff.includes(n)).map(([n, srv]) => [n, scopeLauncherEnv(srv)])), from);
+      }
+      const serverEnv = codexMcpOverrides(mcpServers).env;
+      const askEnv = askLockdown ? cleanRunEnv(runSpawnEnv) : null;
+      const ownEnv = { ...serverEnv, ...(askEnv ?? {}) };
+      const role = Array.isArray(allowedTools) && allowedTools.some((t) => t === 'Agent' || t === 'Task') && !askLockdown
+        ? codexInvestigatorRole({ agents, subagentSystemPrompt: appendSubagentSystemPrompt, inheritModel: !!endpoint, parentModel: model }) : null;
+      const { env } = composeSpawnEnv({ ...envOpts, ...(Object.keys(ownEnv).length ? { runEnv: ownEnv } : {}), ...(tryGuard ? { tryGuard } : {}) });
+      carryRunScratch(env, runSpawnEnv);
+      if (!remote && plan.prefixes.length) env.CODEX_HOME = guardedCodexHome(codexRulesFile(plan.prefixes));
+      home = (env.CODEX_HOME && String(env.CODEX_HOME).trim()) || join(homedir(), '.codex');
+      if (thread && !remote) bringCodexThreadHome(home, thread);
+      const extra = [];
+      if (plan.shellOff && sandbox !== 'read-only' && !askLockdown) extra.push(...CODEX_SHELL_OFF);
+      if (plan.webSearchOff) extra.push('-c', 'web_search="disabled"');
+      if (role) {
+        try {
+          if (remote) { roleDir = mkdtempSync(join(tmpdir(), 'worca-codex-role-')); defer(() => rmSync(roleDir, { recursive: true, force: true })); }
+          const dir = roleDir ?? join(worcaHome(), 'tmp', 'codex-roles');
+          mkdirSync(dir, { recursive: true });
+          const roleFile = join(dir, `${CODEX_INVESTIGATOR_ROLE}-${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.toml`);
+          defer(() => rmSync(roleFile, { force: true }));
+          writeFileSync(roleFile, role.toml, { mode: 0o600 });
+          extra.push('-c', `agents.${CODEX_INVESTIGATOR_ROLE}.description=${tomlString(role.description)}`,
+            '-c', `agents.${CODEX_INVESTIGATOR_ROLE}.config_file=${tomlString(roleFile)}`);
+        } catch {}
+      }
+      const mcp = codexMcpOverrides(mcpServers, { passEnv: Object.keys(env), disabledTools: plan.mcpToolsOff });
+      let route = null; let closeRoute = null;
+      if (remote) {
+        route = remote.openEngineRoute('codex', { endpoint, spawnEnv: env });
+        closeRoute = () => remote.closeEngineRoute(route.id, emit, { cost: true });
+        defer(closeRoute);
+        extra.push(...route.args);
+      } else if (endpoint) {
+        Object.assign(env, endpoint.env); extra.push(...endpoint.args);
+      }
+      const sentEffort = codexEffortFor(model, effort, { cliDefault: !model });
+      if (effort && sentEffort !== effort) {
+        emit({ type: 'stderr', stream: 'err', text: `[worca] codex: ${model || "codex's default model"} does not take effort "${effort}"; ${sentEffort ? `running at "${sentEffort}"` : 'running at its own default'}` });
+      }
+      const args = buildCodexArgs({ systemPrompt: sys, model: endpoint ? endpoint.model : model, effort: sentEffort, resumeThreadId: thread, addDirs: dirs, sandbox, mcp: [...mcp.args, ...extra],
+        ...(askLockdown ? { lockdown, images } : {}) });
+      let childEnv = env;
+      if (remote) {
+        const rules = plan.prefixes.length ? [{ rel: 'rules/worca.rules', data: codexRulesFile(plan.prefixes) }] : [];
+        const routed = remote.envFor(env, { engine: 'codex', route });
+        await remote.ensureCli(exe);
+        childEnv = { ...routed, ...(await remote.engineHome('codex', { files: rules, remove: rules.length ? [] : ['rules/worca.rules'] })) };
+      }
+      return {
+        file: exe, cwd, env: childEnv, stdin, asAgent: remote ? false : asAgent, stagedDir: roleDir, execEnv: remote,
+        ...(route ? { wrapEvents: (on) => remote.meteredEvents(route.id, on, { cost: true }), spawn: { cleanup: closeRoute } } : {}),
+        cap: askLockdown ? null : turnCapOf(maxTurns),
+        attempt: () => ({ args, normalizer: createCodexNormalizer({ model, priorUsage: thread ? loadUsage(usageDir, thread) : null, unpriced: !!endpoint,
+          subagent: role ? { type: CODEX_INVESTIGATOR_ROLE, model: role.model } : null }) }),
+      };
+    },
+    afterAttempt: () => { if (roleDir) remote.removeUploaded(roleDir); },
+    mergeError: (err, final) => (err.stream === 'err' ? `${bin}: ${final.error}: ${err.message}` : null),
+    settle: ({ emit, final }) => {
+      if (!sawThread) return;
+      const now = final.completed || remote ? null : codexRolloutUsage(home, sawThread);
+      if (now) {
+        const delta = diffUsage(now, final.cumulativeUsage);
+        if (Object.values(delta).some((v) => v > 0)) {
+          const cost = endpoint ? null : estimateCodexCostUsd(model, delta);
+          emit({ type: 'result', subtype: 'error_during_execution', isError: true, text: '', usage: claudeStyleUsage(delta),
+            ...(cost != null ? { costUsd: cost } : {}) });
         }
       }
+      const usage = now || final.cumulativeUsage;
+      if (usage) storeUsage(usageDir, sawThread, usage);
+      if (!remote) {
+        try { const lim = codexRolloutLimits(home, sawThread); if (lim) recordUsageReading('codex', lim); } catch {}
+      }
     },
-  }).catch((err) => {
-    const f = settleUsage();
-    if (capped && !signal?.aborted) throw redacted(Object.assign(new Error(`${bin}: stopped after ${cap} tool calls (the turn cap)`), { turnCap: true }));
-    // codex writes tracing lines to stderr for recoverable tool errors (a rejected
-    // patch), so a non-zero exit's stderr detail and class can miss the failure the
-    // turn reported on stdout (a usage limit, a 429): that one leads, and its class
-    // counts too.
-    if (f.error && err?.name !== 'AbortError' && err?.stream === 'err') {
-      err.message = `${bin}: ${f.error}: ${err.message}`;
-      err.errorClass = strongestClass(err.errorClass ?? null, classifyCodexError(f.error));
-    }
-    throw redacted(err);
-  });
-  const final = settleUsage();
-  // The cap tripped while codex was already finishing: the turn still went past it.
-  if (capped && !signal?.aborted) throw redacted(Object.assign(new Error(`${bin}: stopped after ${cap} tool calls (the turn cap)`), { turnCap: true }));
-  if (final.error) {
-    const err = new Error(`${bin}: ${final.error}`);
-    err.errorClass = classifyCodexError(final.error);
-    throw redacted(err);
-  }
-  return { text: redactor ? redactor.text(final.text) : final.text, exitCode: res.code };
+  }, { bin, signal, onEvent, redactValues, resumeSessionId, askLockdown });
 }
 
-/** Codex's chat descriptor (engines/chat-descriptor.mjs; cascading-settings-design.md §4.6, D13, D14). The lockdown is
- *  CODEX_ASK_LOCKDOWN; a chat model on its own endpoint needs no codex sign-in, only the binary (codex-endpoint.mjs).
- *  Each `impl` is the function a test hands the turn in its place. */
 export const codexChat = makeChatDescriptor({
   engine: 'codex',
   lockdown: () => CODEX_ASK_LOCKDOWN,
-  bin: () => CODEX_DEFAULT_BIN,
+  bin: codexDefaultBin,
   noLockdownMessage: "Chat on Codex is unavailable: this codex version cannot switch off its image viewer (which reads any image on disk) or its sub-agents, and a chat must stay inside its own files. Use a Claude chat.",
   askSupport: (o, impl = codexAskSupport) => impl(o),
   preflight: ({ model } = {}, impl = codexPreflight) => impl({ signIn: !hasCodexEndpoint(model) }),
-  // OpenAI's list price, unless the model runs on an endpoint of its own (its Models page price then, or none).
   listRates: (model) => { const m = model || CODEX_DEFAULT_MODEL; return findCodexEndpointEntry(m) ? null : openaiListRates(m); },
   resumeNotFound: codexResumeNotFound,
   shellTrippedMessage: 'OpenAI Codex tried to run a shell command although its shell was switched off; worca stopped the turn.',
@@ -1206,7 +801,6 @@ export const codexChat = makeChatDescriptor({
   suggestionModel: 'gpt-5.6-luna',
   turnImages: true,
   signIn: () => ['CODEX_', 'OPENAI_'],
-  // codex's MCP resource tools (plans/ask-on-codex-spike.md (h)): they read what the chat's own MCP servers publish.
   metaTools: ['mcp__codex__list_mcp_resources', 'mcp__codex__list_mcp_resource_templates', 'mcp__codex__read_mcp_resource'],
   prompt: {
     cli: "the Codex CLI with Codex's own sign-in",

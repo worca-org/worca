@@ -1,9 +1,3 @@
-// test/ask-schedules.test.mjs
-// Scheduled runs in Ask Worca (docs/scheduled-runs.md "Chat"), end to end over WORCA_MOCK:
-// a "schedule …" message proposes a run card carrying its schedule (read in the browser's zone);
-// the card schedules once or becomes a repeating schedule it then follows; a schedule-change card
-// is applied or declined behind the click through the same verbs the Schedules page uses; and the
-// real tool bundle reads, previews and makes the small reversible changes directly.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -16,6 +10,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { setCurrentSourceBranch, useSandboxHome } from './helpers/source-branch-current.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { _resetForTests as closeDbForTests } from '../src/core/db.mjs';
+import { whenText } from '../src/core/ask/schedule-spec.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { _stopToolProbes } from '../src/core/preflight.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -29,7 +24,7 @@ let homeDir, srv, base, wsBase, mod, prevHome;
 let projectDir, projectKey;
 const JSONH = { 'Content-Type': 'application/json' };
 const MODEL = { model: 'claude-opus-5-5', effort: 'high' };
-const TZ = 'Asia/Tokyo';                     // not this machine's zone, on purpose
+const TZ = 'Asia/Tokyo';
 
 function gitInit(dir) {
   const g = (a) => spawnSync('git', a, { cwd: dir });
@@ -47,7 +42,7 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   mod = await import('../ui/server.mjs');
-  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });   // no flag gates the chat's reply to a card's run: off in this HOME
+  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -56,15 +51,15 @@ before(async () => {
   gitInit(projectDir);
   const { addProject, listProjects } = await import('../src/core/projects.mjs');
   await addProject({ name: 'demo', path: projectDir });
-  await setCurrentSourceBranch(projectDir);   // the cards name no branch
+  await setCurrentSourceBranch(projectDir);
   projectKey = (await listProjects()).find((p) => p.path === projectDir).key;
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
-  for (const r of mod.runs.values()) { try { r.orch?.stop?.(); } catch { /* reap */ } }
-  mod.runs.clear();
-  _stopToolProbes(); // a stopped run's preflight `pip show` probe would hold the process seconds after the last test
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
+  for (const r of mod._testing.ctx.runs.values()) { try { r.orch?.stop?.(); } catch {} }
+  mod._testing.ctx.runs.clear();
+  _stopToolProbes();
   if (srv) {
     await Promise.race([
       new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
@@ -100,18 +95,16 @@ function waitFor(pred, timeoutMs = WAIT_FOR_MS) {
 function openWs(query = '') {
   const ws = new WebSocket(`${wsBase}${query}`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const opened = new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   return { ws, msgs, opened };
 }
-/** One mock turn; resolves the card blocks it produced and the frames it sent. */
 async function turn(threadId, text, context = { projectKey, timeZone: TZ }) {
   const w = openWs(`?threadId=${threadId}`);
   await w.opened;
   const before = (await blocksOf(threadId)).filter((b) => b.kind === 'card').length;
   const r = await post(`/api/ask/threads/${threadId}/messages`, { text, ...MODEL, context });
   assert.equal(r.status, 202, 'turn accepted');
-  // THIS turn's end: a re-subscribe replays the previous (event) turn's ask-done within its grace window.
   const { assistantMessageId } = await r.json();
   await waitFor(async () => {
     const snap = await snapshot(threadId);
@@ -126,7 +119,6 @@ const runBody = (thread, card, extra = {}) => ({
   projectDir, prompt: card.card.brief, workflowId: card.card.workflowId, guardrailsId: card.card.guardrailsId,
   title: card.card.title, askThreadId: thread.id, askCardId: card.id, ...extra,
 });
-/** A card's POST, waiting for the event turn it starts to finish (one turn per thread). */
 async function actOnCard(threadId, cardId, state) {
   const r = await post(`/api/ask/threads/${threadId}/cards/${cardId}`, { state });
   const body = await r.json();
@@ -149,18 +141,15 @@ test('"schedule …" proposes a one-off card in the browser zone; "… every …
       const at = Date.parse(s.runAt);
       assert.ok(at >= t0 + 110_000 && at <= Date.now() + 125_000, 'the mock asked for +2m');
       assert.match(s.when, /^[A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2}$/);
-      // The thread stored the zone, so the MCP child reads it too.
       assert.equal((await snapshot(t.id)).thread.context.timeZone, TZ);
 
-      // Schedule → the card waits as a ticket; its line reaches the next turn's context block.
       const made = await post('/api/run', runBody(t, cards[0], { scheduledFor: s.runAt }));
       assert.equal(made.status, 202);
       const { runId } = await made.json();
       let block = (await blocksOf(t.id)).find((b) => b.id === cards[0].id);
       assert.equal(block.state, 'scheduled');
       assert.equal(block.runId, runId);
-      // The ticket fires: a one-off card is this one run's, so it becomes `started` (a series card below never does).
-      const tick = await mod.schedulerTick({ now: at + 1000 });
+      const tick = await mod._testing.ctx.schedulerTick({ now: at + 1000 });
       assert.ok(tick.fired.includes(runId), JSON.stringify(tick));
       block = (await blocksOf(t.id)).find((b) => b.id === cards[0].id);
       assert.equal(block.state, 'started');
@@ -175,7 +164,6 @@ test('"schedule …" proposes a one-off card in the browser zone; "… every …
       assert.equal(card.card.schedule.rule.tz, TZ);
       assert.equal(card.card.schedule.next.length, 3);
       const s = card.card.schedule;
-      // overlap 'start': the timed occurrence below fires while the Run-now runs (parked mock runs) are still live.
       const made = await post('/api/run', runBody(t, card, { repeat: { rule: s.rule, overlap: 'start', maxFailures: s.maxFailures } }));
       assert.equal(made.status, 202, 'an Ask card may now start a repeating schedule');
       const out = await made.json();
@@ -188,12 +176,10 @@ test('"schedule …" proposes a one-off card in the browser zone; "… every …
       const detail = await (await fetch(`${base}/api/schedules/${out.scheduleId}`)).json();
       assert.equal(detail.item.askCardId, card.id, 'the series remembers the card that made it');
 
-      // #1567: every occurrence starts. The card keeps following the series (never `started`), each run is
-      // linked to the thread through the card, and the card's time is the occurrence materialised next.
       const { listRunLinks } = await import('../src/core/ask/store.mjs');
       const scheduleItem = async () => (await (await fetch(`${base}/api/schedules/${out.scheduleId}`)).json()).item;
       const cardFollows = async (runId) => {
-        assert.ok(mod.runs.get(runId), 'the run entry is live under the ticket id');
+        assert.ok(mod._testing.ctx.runs.get(runId), 'the run entry is live under the ticket id');
         assert.ok(listRunLinks(t.id).some((l) => l.runId === runId && l.cardId === card.id), 'the run is linked to the thread through the card');
         block = (await blocksOf(t.id)).find((b) => b.id === card.id);
         assert.equal(block.state, 'scheduled', 'the card still follows the series');
@@ -212,20 +198,16 @@ test('"schedule …" proposes a one-off card in the browser zone; "… every …
       const first = await runNow();
       const second = await runNow();
       assert.notEqual(first, second, 'two occurrences, two runs');
-      // The timed occurrence: it fires too, and the card's next time moves on to the one after it.
       const dueAt = (await scheduleItem()).nextRunAt;
-      const tick = await mod.schedulerTick({ now: Date.parse(dueAt) + 1000 });
-      // Only this series' tickets count: another row's ticket may be due by then as well.
-      const fired = tick.fired.filter((id) => mod.runs.get(id)?.scheduleId === out.scheduleId);
+      const tick = await mod._testing.ctx.schedulerTick({ now: Date.parse(dueAt) + 1000 });
+      const fired = tick.fired.filter((id) => mod._testing.ctx.runs.get(id)?.scheduleId === out.scheduleId);
       assert.equal(fired.length, 1, JSON.stringify(tick));
       const timed = fired[0];
       await cardFollows(timed);
       assert.notEqual(block.scheduledFor, dueAt, 'the card moved to the occurrence after the one that fired');
-      // A manual Start of the card is still refused while it is scheduled.
       const manual = await post('/api/run', runBody(t, card));
       assert.equal(manual.status, 409);
       assert.match((await manual.json()).error, /^card is scheduled/);
-      // Pause, resume and skip next move the series' next time without a tick: the card follows each.
       const verb = async (v) => { const r = await post(`/api/schedules/${out.scheduleId}/${v}`, {}); assert.equal(r.status, 200, v); return (await r.json()).item; };
       const cardTime = async () => ((await blocksOf(t.id)).find((b) => b.id === card.id)).scheduledFor ?? null;
       assert.equal((await verb('pause')).nextRunAt, null);
@@ -236,19 +218,15 @@ test('"schedule …" proposes a one-off card in the browser zone; "… every …
       const skipped = await verb('skip-next');
       assert.ok(Date.parse(skipped.nextRunAt) > Date.parse(resumed.nextRunAt), 'skip next moved on');
       assert.equal(await cardTime(), skipped.nextRunAt, 'and so did the card');
-      // A failed occurrence is a failed run, not a failed card: the series still has a next run.
-      mod.runs.get(second).orch.emit('error', { message: 'boom' });
+      mod._testing.ctx.runs.get(second).orch.emit('error', { message: 'boom' });
       block = (await blocksOf(t.id)).find((b) => b.id === card.id);
       assert.equal(block.state, 'scheduled', 'one failed occurrence does not end the series card');
-      // A resumed occurrence is a new orchestrator whose follower resumeRun re-attaches from the link row alone — the
-      // same call, with nothing but thread, run and card. The card decides at fail time, so this one stays scheduled too.
-      mod.attachAskFollower(mod.runs.get(first).orch, { threadId: t.id, runId: first, cardId: card.id });
-      mod.runs.get(first).orch.emit('error', { message: 'boom after a resume' });
+      mod._testing.ctx.attachAskFollower(mod._testing.ctx.runs.get(first).orch, { threadId: t.id, runId: first, cardId: card.id });
+      mod._testing.ctx.runs.get(first).orch.emit('error', { message: 'boom after a resume' });
       block = (await blocksOf(t.id)).find((b) => b.id === card.id);
       assert.equal(block.state, 'scheduled', 'a failed resumed occurrence does not end the series card either');
       assert.equal(block.scheduleId, out.scheduleId);
 
-      // The next turn's context block names it, so the model never proposes it again.
       const next = await turn(t.id, 'thanks');
       assert.equal(next.cards.length, 0);
 
@@ -258,20 +236,17 @@ test('"schedule …" proposes a one-off card in the browser zone; "… every …
       assert.equal(block.state, 'proposed', 'deleting the series hands the card back');
       assert.equal(block.scheduleId ?? null, null);
 
-      // Review of PR #1575: the handed-back card is started by hand (run B) while the timed occurrence (run A) still
-      // runs. Run A's error is run A's: it never writes `failed` over run B's live card.
       const byHand = await post('/api/run', runBody(t, card));
       assert.equal(byHand.status, 200, 'a handed-back card starts by hand');
       const { runId: runB } = await byHand.json();
       block = (await blocksOf(t.id)).find((b) => b.id === card.id);
       assert.equal(block.state, 'started');
       assert.equal(block.runId, runB);
-      mod.runs.get(timed).orch.emit('error', { message: 'the occurrence failed after its series went' });
+      mod._testing.ctx.runs.get(timed).orch.emit('error', { message: 'the occurrence failed after its series went' });
       block = (await blocksOf(t.id)).find((b) => b.id === card.id);
       assert.equal(block.state, 'started', 'the other run\'s card is left alone');
       assert.equal(block.runId, runB);
-      // Run B's own error still fails its card.
-      mod.runs.get(runB).orch.emit('error', { message: 'run B failed' });
+      mod._testing.ctx.runs.get(runB).orch.emit('error', { message: 'run B failed' });
       block = (await blocksOf(t.id)).find((b) => b.id === card.id);
       assert.equal(block.state, 'failed');
       assert.equal(block.error, 'run B failed');
@@ -286,15 +261,13 @@ test('"schedule …" proposes a one-off card in the browser zone; "… every …
       const { scheduleId } = await made.json();
       const item = async () => (await (await fetch(`${base}/api/schedules/${scheduleId}`)).json()).item;
       assert.equal((await item()).overlap, 'skip', 'the card proposes the default overlap');
-      // Run now is a forced ticket: the overlap rule never applies to it, so a second one starts behind a live run too.
       for (let i = 0; i < 2; i++) {
         const r = await (await post(`/api/schedules/${scheduleId}/run-now`, {})).json();
         assert.equal(r.status, 'fired', `Run now ${i + 1} started: ${r.failReason}`);
-        assert.ok(mod.runs.get(r.runId), 'and is live');
+        assert.ok(mod._testing.ctx.runs.get(r.runId), 'and is live');
       }
-      // The timed occurrence comes due while those runs are live: skipped, not failed.
       const dueAt = (await item()).nextRunAt;
-      const tick = await mod.schedulerTick({ now: Date.parse(dueAt) + 1000 });
+      const tick = await mod._testing.ctx.schedulerTick({ now: Date.parse(dueAt) + 1000 });
       const mine = async (ids) => {
         const out = [];
         for (const id of ids) if ((await (await fetch(`${base}/api/schedules/${id}`)).json()).item?.scheduleId === scheduleId) out.push(id);
@@ -306,7 +279,6 @@ test('"schedule …" proposes a one-off card in the browser zone; "… every …
       const ticket = (await (await fetch(`${base}/api/schedules/${skipped[0]}`)).json()).item;
       assert.equal(ticket.status, 'skipped');
       assert.match(ticket.failReason, /previous run was still going/);
-      // The card is not handed back (a skipped occurrence is not the series ending) and shows the next occurrence.
       const block = (await blocksOf(t.id)).find((b) => b.id === card.id);
       assert.equal(block.state, 'scheduled', 'the card still follows the series');
       assert.equal(block.scheduleId, scheduleId);
@@ -321,14 +293,12 @@ test('"schedule …" proposes a one-off card in the browser zone; "… every …
 test('schedule cards: decline/apply on a one-off; edit/delete on a series', async () => {
   await checkRows([
     { name: 'schedule card: propose → decline (nothing changes) and propose → apply (the change happens, the event turn answers)', run: async () => {
-      // A one-off scheduled run made by hand, an hour out.
       const at = new Date(Date.now() + 3600_000).toISOString();
       const r = await post('/api/run', { projectDir, prompt: 'Upgrade deps', title: 'Upgrade deps', scheduledFor: at });
       assert.equal(r.status, 202);
       const { runId } = await r.json();
       const t = await newThread();
 
-      // move → a card with before/after; decline leaves the ticket alone.
       let { cards } = await turn(t.id, `move ${runId} a bit later`);
       assert.equal(cards.length, 1);
       let sc = cards[0];
@@ -344,7 +314,6 @@ test('schedule cards: decline/apply on a one-off; edit/delete on a series', asyn
       let snap = await snapshot(t.id);
       assert.ok(snap.messages.some((m) => (m.blocks || []).some((b) => b.kind === 'notice' && /^Declined: Move "Upgrade deps"/.test(b.text))), 'the notice row');
 
-      // move again → apply: the ticket moves, the card says so, the event turn answers.
       ({ cards } = await turn(t.id, `move ${runId} a bit later`));
       sc = cards[0];
       res = await actOnCard(t.id, sc.id, 'applied');
@@ -352,18 +321,15 @@ test('schedule cards: decline/apply on a one-off; edit/delete on a series', asyn
       assert.equal(res.body.block.state, 'applied');
       assert.match(res.body.block.card.result.detail, /^now at /);
       assert.equal((await (await fetch(`${base}/api/schedules/${runId}`)).json()).item.runAt, sc.card.after.at, 'the ticket moved');
-      // Applying twice is refused.
       assert.equal((await post(`/api/ask/threads/${t.id}/cards/${sc.id}`, { state: 'applied' })).status, 409);
       snap = await snapshot(t.id);
       assert.ok(snap.messages.some((m) => m.role === 'assistant' && /Done\./.test(m.text || '')), 'the event turn confirmed');
 
-      // cancel → apply: the ticket is canceled.
       ({ cards } = await turn(t.id, `cancel ${runId} please`));
       res = await actOnCard(t.id, cards[0].id, 'applied');
       assert.equal(res.body.block.state, 'applied');
       assert.equal((await (await fetch(`${base}/api/schedules/${runId}`)).json()).item.status, 'canceled');
 
-      // A change the rows no longer allow is a failed card, never a silent success.
       ({ cards } = await turn(t.id, `run now ${runId}`));
       assert.equal(cards.length, 0, 'the parent re-validation refuses a canceled run: no card');
       snap = await snapshot(t.id);
@@ -394,7 +360,7 @@ test('schedule cards: decline/apply on a one-off; edit/delete on a series', asyn
 });
 
 test('the real tool bundle: list, get, preview, pause / resume / skip, mark read — and the child\'s writes repaint the page', async () => {
-  const { createAskTools } = await import('../src/core/ask/tools.mjs');
+  const { createAskTools } = await import('./helpers/ask-tools.mjs');
   const { defaultToolDeps } = await import('../src/core/ask/tool-deps.mjs');
   const { defaultScheduleDeps } = await import('../src/core/ask/schedule-deps.mjs');
   const { addNotification } = await import('../src/core/notifications.mjs');
@@ -409,7 +375,9 @@ test('the real tool bundle: list, get, preview, pause / resume / skip, mark read
   assert.equal(list.timeZone, 'Europe/Berlin', 'times come in the zone the browser reported');
   const row = list.schedules.find((x) => x.id === made.scheduleId);
   assert.equal(row.sentence, 'Every Monday at 09:00');
-  assert.match(row.nextRun.when, /^Mon [A-Z][a-z]{2} \d{1,2}, 09:00$/);
+  const inBerlin = (opts) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Berlin', ...opts }).format(Date.parse(row.nextRun.at));
+  assert.deepEqual([inBerlin({ weekday: 'long' }), inBerlin({ timeStyle: 'short' })], ['Monday', '09:00']);
+  assert.equal(row.nextRun.when, whenText(Date.parse(row.nextRun.at), 'Europe/Berlin', Date.now()), 'the year too when that Monday is in the next one');
   assert.equal(row.request.workflowId, 'wf_default');
   assert.deepEqual((await tools.call('list_schedules', { projectKey: 'nope-00000000' })).schedules, [], 'another scope is empty');
 
@@ -423,16 +391,12 @@ test('the real tool bundle: list, get, preview, pause / resume / skip, mark read
   assert.equal(pv.sentence, 'Every Monday and Thursday at 07:30, 4 times');
   assert.equal(pv.timeZone, 'Europe/Berlin');
   assert.equal((await tools.call('preview_schedule', { when: 'yesterday' })).ok, false);
-  // Run chains: preview_schedule({ after }) reaches the deps' preview — the handler's widened guard and the
-  // afterRef handed to preview are the only things that make it answer at all.
   seedPipelineRow({ id: 'pv000001', projectKey, title: 'Preview me', status: 'running', startedAt: new Date().toISOString() });
   const pa = await tools.call('preview_schedule', { after: 'pv000001' });
   assert.equal(pa.ok, true, JSON.stringify(pa));
   assert.equal(pa.kind, 'after');
   assert.equal(pa.text, 'After ‘Preview me’ finishes');
   await assert.rejects(() => tools.call('preview_schedule', {}), /give when \(once\), every \(repeat\) or after \(another run\)/);
-  // Run chains (D11): list_schedules / get_schedule never show a waiting after-ticket's 9999 sentinel — the model
-  // reads what it waits for (after.id is what propose_schedule_change move / get_run take) and the branch choice.
   const chained = await (await post('/api/run', { projectDir, prompt: 'Chained', title: 'Chained', mock: true, after: { kind: 'pipeline', id: 'pv000001' }, sourceFromPrevious: true })).json();
   const ct = (await tools.call('list_schedules', { projectKey })).runs.find((x) => x.id === chained.runId);
   assert.deepEqual(ct.after, { kind: 'pipeline', id: 'pv000001', policy: 'done' });
@@ -442,7 +406,6 @@ test('the real tool bundle: list, get, preview, pause / resume / skip, mark read
   const occ = (await tools.call('list_schedules', { projectKey })).runs.find((x) => x.scheduleId === made.scheduleId);
   assert.equal(occ.after, null, 'a timed row carries after: null'); assert.match(occ.when, /^Mon /);
 
-  // Direct writes: reversible, a series only, and the parent broadcasts them.
   const paused = await tools.call('pause_schedule', { id: made.scheduleId });
   assert.equal(paused.schedule.status, 'paused');
   await assert.rejects(() => tools.call('pause_schedule', { id: made.scheduleId }), /this schedule is paused/);
@@ -464,7 +427,6 @@ test('the real tool bundle: list, get, preview, pause / resume / skip, mark read
   await assert.rejects(() => tools.call('mark_schedule_activity_read', {}), /give ids/);
   assert.equal((await tools.call('mark_schedule_activity_read', { all: true })).unread, 0);
 
-  // propose_schedule_change validates and never writes.
   const bad = await tools.call('propose_schedule_change', { id: made.scheduleId, action: 'move', when: '+1h' });
   assert.equal(bad.ok, false);
   assert.match(bad.errors[0], /move changes a one-off run/);
@@ -475,7 +437,6 @@ test('the real tool bundle: list, get, preview, pause / resume / skip, mark read
 });
 
 test('"schedule a fix for bug MOCK-7 with auto": the card\'s task is the tracker issue, Auto picks the workflow at start, and the ticket stores the reference', async () => {
-  // The in-tree mock-source fixture, installed into this home (the shim serves canned tasks in mock mode).
   const { writePluginsLock, readPluginsLock, pluginCurrentDir } = await import('../src/core/plugins-lock.mjs');
   const { mkdirSync, copyFileSync } = await import('node:fs');
   const cur = pluginCurrentDir('mock-source');
@@ -494,7 +455,6 @@ test('"schedule a fix for bug MOCK-7 with auto": the card\'s task is the tracker
   assert.equal(c.title, 'Fix the login redirect');
   assert.equal(c.schedule.kind, 'once');
 
-  // Schedule it the way the card does: source, not prompt.
   const body = {
     projectDir, workflowId: c.workflowId, guardrailsId: c.guardrailsId, title: c.title, askThreadId: t.id, askCardId: cards[0].id,
     source: { type: 'plugin', plugin: 'mock-source', sourceId: 'mock', taskId: 'MOCK-7' }, scheduledFor: c.schedule.runAt,
@@ -508,5 +468,5 @@ test('"schedule a fix for bug MOCK-7 with auto": the card\'s task is the tracker
   assert.equal(stored.workflowId, 'wf_auto');
   const now = await (await post(`/api/schedules/${runId}/run-now`, {})).json();
   assert.equal(now.status, 'fired', 'the source probe at start found the task and the run started');
-  for (const r of mod.runs.values()) { try { r.orch?.stop?.(); } catch { /* reap */ } }
+  for (const r of mod._testing.ctx.runs.values()) { try { r.orch?.stop?.(); } catch {} }
 });

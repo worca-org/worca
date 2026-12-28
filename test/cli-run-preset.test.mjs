@@ -1,12 +1,14 @@
-// test/cli-run-preset.test.mjs — `worca run --preset NAME --prompt …` (#712 slice 3, D6–D8): resolves the name in
-// scope, posts the New run body, and exits 1 naming the broken items or the available presets.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { resolve } from 'node:path';
-import { cmdRun } from '../src/cli/run-preset.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
+import { cmdRun, findUi } from '../src/cli/run-preset.mjs';
 import { presetRunBody } from '../src/shared/run-presets.mjs';
 import { projectKey } from '../src/core/store.mjs';
+import { UI_HEALTH_NAME, removeUiInstance, writeUiInstance } from '../src/core/ui-instance.mjs';
+
+useTempHome(after);
 
 const DIR = resolve('/tmp/worca-cli-run-preset-proj');
 const KEY = projectKey(DIR);
@@ -21,11 +23,14 @@ async function fakeServer({ presets = [QUICK, DOCS, ELSEWHERE], run = { status: 
   live = [{ id: '44599ed6', runId: 'run_1', status: 'running', live: true }] } = {}) {
   const posts = [];
   const runLists = [];
+  const connections = new Set();
   const srv = http.createServer((req, res) => {
+    connections.add(req.headers.connection);
     let raw = '';
     req.on('data', (c) => { raw += c; });
     req.on('end', () => {
       const send = (status, obj) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      if (req.url === '/api/health') return send(200, { name: UI_HEALTH_NAME });
       if (req.method === 'GET' && req.url === '/api/presets') return send(200, { presets });
       if (req.method === 'POST' && req.url === '/api/run') { posts.push(JSON.parse(raw)); return send(run.status, run.body); }
       if (req.method === 'GET' && req.url.startsWith('/api/runs?')) { runLists.push(new URL(req.url, 'http://x').searchParams); return send(200, { pipelines: [], live }); }
@@ -34,7 +39,7 @@ async function fakeServer({ presets = [QUICK, DOCS, ELSEWHERE], run = { status: 
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   servers.push(srv);
-  return { base: `http://127.0.0.1:${srv.address().port}`, posts, runLists };
+  return { base: `http://127.0.0.1:${srv.address().port}`, port: srv.address().port, posts, runLists, connections };
 }
 function io(base) {
   const lines = { out: [], err: [] };
@@ -47,13 +52,23 @@ test("worca run --preset 'Quick fix' --prompt x posts the same body as New run a
   const { lines, opts } = io(srv.base);
   assert.equal(await cmdRun(['--preset', 'quick FIX', '--prompt', 'x'], opts), 0);
   assert.equal(srv.posts.length, 1);
-  // The keys a preset contributes to New run's body after a pick (ui/public/app.js). That this normalizes to
-  // the hand-made body is slice 1's proof in test/api-run-presets.test.mjs "fromPreset".
   assert.deepEqual(srv.posts[0], { ...QUICK.setup, projectDir: DIR, prompt: 'x', presetId: QUICK.id });
   assert.deepEqual(srv.posts[0], presetRunBody(QUICK, { projectDir: DIR, prompt: 'x' }));
-  // `worca logs` resolves pipeline ids (what `worca runs list` shows), not the runs-map id /api/run answers.
   assert.match(lines.out.join('\n'), /Started run 44599ed6 from preset "Quick fix"; follow it with: worca logs 44599ed6/);
   assert.equal(srv.runLists[0].get('projectDir'), DIR);
+});
+
+test('worca run --preset leaves no connection open behind any of its requests', async () => {
+  const srv = await fakeServer();
+  assert.equal(await cmdRun(['--preset', 'Quick fix', '--prompt', 'x'], io(srv.base).opts), 0);
+  assert.equal(srv.posts.length + srv.runLists.length, 2);
+  assert.deepEqual([...srv.connections], ['close']);
+});
+
+test('a server that listens on every address is called at 127.0.0.1', async () => {
+  const srv = await fakeServer();
+  await writeUiInstance({ pid: process.pid, host: '0.0.0.0', port: srv.port });
+  try { assert.equal(await findUi(), srv.base); } finally { removeUiInstance(); }
 });
 
 test('a run whose pipeline id does not show in time points at worca runs list, never at the runs-map id', async () => {
@@ -103,7 +118,7 @@ test('no server, a lost server, and usage errors', async () => {
   assert.equal(await cmdRun(['--preset', 'Quick fix', '--prompt', 'x'], none.opts), 1);
   assert.match(none.lines.err.join('\n'), /none is running; start it with: worca ui/);
   const o = io((await fakeServer()).base);
-  const dead = io('http://127.0.0.1:9');   // nothing listens on the discard port: the request is refused
+  const dead = io('http://127.0.0.1:9');
   assert.equal(await cmdRun(['--preset', 'Quick fix', '--prompt', 'x'], dead.opts), 1);
   assert.match(dead.lines.err.join('\n'), /lost the Worca server/);
   await assert.rejects(cmdRun(['--prompt', 'x'], o.opts), /worca run needs --preset NAME/);
@@ -112,20 +127,17 @@ test('no server, a lost server, and usage errors', async () => {
   await assert.rejects(cmdRun(['--preset', 'Quick fix', '--prompt', 'x', '--model', 'opus'], o.opts), /unknown option/);
 });
 
-// 03-6 Δ1: --plan and --plan-run go to the server as the body's `plan` (C12); a plan stands in for --prompt.
 test('worca run --preset sends plan', async () => {
   const srv = await fakeServer();
   const { lines, opts } = io(srv.base);
-  // A plan alone: no prompt in the body.
   assert.equal(await cmdRun(['--preset', 'Quick fix', '--plan', 'plans/billing.md'], opts), 0, lines.err.join('\n'));
   assert.deepEqual(srv.posts[0], presetRunBody(QUICK, { projectDir: DIR, plan: { file: 'plans/billing.md' } }));
   assert.equal('prompt' in srv.posts[0], false);
-  // With --prompt, the prompt is the request; --plan resolves against the shell's folder, then the project.
   const sub = io(srv.base);
   sub.opts.cwd = `${DIR}/docs`;
   assert.equal(await cmdRun(['--preset', 'Quick fix', '--project', '..', '--prompt', 'and the tests', '--plan', 'billing.md'], sub.opts), 0);
   assert.deepEqual(srv.posts[1], presetRunBody(QUICK, { projectDir: DIR, prompt: 'and the tests', plan: { file: 'docs/billing.md' } }));
-  // --plan-run: the run id, then the path in that run; a workspace takes it too.
+
   assert.equal(await cmdRun(['--preset', 'Docs pass', '--plan-run=ab12cd34:plans/x.md', '--workspace', 'ws_1'], opts), 0);
   assert.deepEqual(srv.posts[2], presetRunBody(DOCS, { workspaceId: 'ws_1', plan: { artifact: { run: 'ab12cd34', path: 'plans/x.md' } } }));
   assert.equal(srv.posts.length, 3);

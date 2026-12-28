@@ -1,20 +1,21 @@
-// test/workspaces-db.test.mjs
-// workspaces.mjs stores the workspace registry in SQLite (workspaces +
-// workspace_projects). Signatures unchanged; derived projectKeys/exists are
-// recomputed on read. Members must be real git repos (createWorkspace validates).
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 import {
   workspaceKey, listWorkspaces, readWorkspace, createWorkspace, saveWorkspaceScanResult, setWorkspaceScanPick, recordScanConsent,
 } from '../src/core/workspaces.mjs';
-import { projectKey } from '../src/core/store.mjs';
+import { samePath } from '../src/core/project-kind.mjs';
+import { projectKey, noProjectWorkDir } from '../src/core/store.mjs';
+import { NO_PROJECT_ERRORS } from '../src/shared/no-project.mjs';
+import { worcaHome } from '../src/core/projects.mjs';
+import { seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { getDb, _resetForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { gitCalls } from './helpers/git-calls.mjs';
 import { templateRepo } from './helpers/git-dir.mjs';
 
 const created = [];
@@ -50,7 +51,6 @@ test('createWorkspace persists workspace + member rows; readWorkspace annotates 
   assert.equal(ws.id, workspaceKey({ name: 'Demo WS', projectPaths: [a, b] }));
   assert.equal(ws.description, 'desc');
 
-  // workspaces row + 2 member rows persisted.
   const db = getDb();
   const wrow = db.prepare('SELECT name, description FROM workspaces WHERE id = ?').get(ws.id);
   assert.equal(wrow.name, 'Demo WS');
@@ -60,7 +60,6 @@ test('createWorkspace persists workspace + member rows; readWorkspace annotates 
   assert.equal(members.length, 2);
   assert.deepEqual(members.map((m) => m.ordinal), [0, 1], 'ordinal preserves persisted order');
 
-  // readWorkspace returns annotated derived fields (projectKeys sorted, exists[]).
   const got = await readWorkspace(ws.id);
   assert.ok(Array.isArray(got.projectKeys) && got.projectKeys.length === 2);
   assert.deepEqual(got.projectKeys, [...got.projectKeys].sort(), 'projectKeys sorted ascending');
@@ -68,6 +67,28 @@ test('createWorkspace persists workspace + member rows; readWorkspace annotates 
     assert.equal(got.projectKeys[i], projectKey(got.projectPaths[i]), 'projectKeys index-aligned with paths');
   }
   assert.deepEqual(got.exists, [true, true]);
+});
+
+test('createWorkspace refuses the work folder of a run and starts no git in it: an agent can write there', async () => {
+  const work = templateRepo('wsdb-repo', { into: noProjectWorkDir('0a1b2c3d') });
+  const other = await freshRepo();
+  const calls = await gitCalls(() => assert.rejects(createWorkspace({ name: 'In a run', projectPaths: [work, other] }), { code: 'BAD_REQUEST', message: NO_PROJECT_ERRORS.register }));
+  assert.deepEqual(calls, []);
+});
+
+function justBeforeTheLock(t, write) {
+  const db = getDb(); const exec = db.exec.bind(db);
+  const hook = t.mock.method(db, 'exec', (sql) => { if (sql === 'BEGIN IMMEDIATE') { hook.mock.restore(); write(); } return exec(sql); });
+}
+
+test('of two that create a workspace at once, the later one is refused when the name or the project set is taken by then', async (t) => {
+  const [a, b, c] = [await freshRepo(), await freshRepo(), await freshRepo()];
+  for (const [theirs, code] of [[{ name: 'Theirs', projectPaths: [b, a] }, 'DUPLICATE_SET'], [{ name: 'OURS', projectPaths: [a, c] }, 'DUPLICATE_NAME']]) {
+    await freshHome();
+    justBeforeTheLock(t, () => createWorkspace(theirs));
+    await assert.rejects(createWorkspace({ name: 'Ours', projectPaths: [a, b] }), { code });
+    assert.deepEqual((await listWorkspaces()).map((w) => w.name), [theirs.name]);
+  }
 });
 
 test('listWorkspaces marks a vanished member exists=false but keeps the workspace', async () => {
@@ -81,9 +102,7 @@ test('listWorkspaces marks a vanished member exists=false but keeps the workspac
   assert.equal(ws.exists[idx], false);
 });
 
-// ---- Task 2.10: updateWorkspace (+ thin setters) and deleteWorkspace ----
-import { existsSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { existsSync, realpathSync, renameSync, symlinkSync } from 'node:fs';
 import {
   updateWorkspace, updateWorkspaceDescription, renameWorkspace, deleteWorkspace,
 } from '../src/core/workspaces.mjs';
@@ -144,28 +163,26 @@ test('deleteWorkspace: unknown id NOT_FOUND removes nothing; a real delete casca
     } },
     { name: 'deleteWorkspace removes the row, cascades member rows, and removes the store dir', run: async () => {
       const storeDir = workspaceStorePath(ws.id);
-      await mkdir(join(storeDir, 'pipelines'), { recursive: true });
-      assert.ok(existsSync(storeDir));
+      const run = await seedWorkspacePipeline(a, ws.id, { status: 'done' });
+      await writeFile(join(run.dir, 'checkout-discard-a-1.patch'), 'x');
+      assert.ok(run.dir.startsWith(storeDir) && existsSync(run.dir));
 
       const res = await deleteWorkspace(ws.id);
       assert.equal(res.ok, true);
+      const at = join(worcaHome(), 'actions', 'patches', run.id);
+      assert.deepEqual([existsSync(join(at, 'checkout-discard-a-1.patch')), res.warnings], [true, [`the saved patches of run ${run.id} are kept in ${at}`]], 'a patch can be all that is left of work that was discarded');
       assert.equal(await readWorkspace(ws.id), null, 'registry row gone');
       assert.equal(existsSync(storeDir), false, 'store dir removed');
-      // FK ON DELETE CASCADE removed the member rows too.
       const { n } = getDb().prepare('SELECT COUNT(*) AS n FROM workspace_projects WHERE workspace_id = ?').get(ws.id);
       assert.equal(n, 0, 'member rows cascaded');
     } },
   ]);
 });
 
-// ---- p1t4: workspaces.metricsProject (team-metrics home) ----
-
-// ---- workspaces.scan_models_json (v57): the scan pick captured at creation ----
-
 test('createWorkspace persists a validated scanModels pick; readWorkspace returns it; a missing/blank pick stores NULL', async () => {
   const a = await freshRepo();
   const b = await freshRepo();
-  const c = await freshRepo();   // a NEW member set for the plain pick-less workspace (same set = DUPLICATE_SET)
+  const c = await freshRepo();
   const pick = { scanModel: 'claude-opus-5-5', scanEffort: 'high', agentModel: 'fable', agentEffort: 'max' };
   const ws = await createWorkspace({ name: 'Models WS', projectPaths: [a, b], scanModels: pick });
   assert.deepEqual((await readWorkspace(ws.id)).scanModels, pick);
@@ -183,24 +200,32 @@ test('saveWorkspaceScanResult lazily stores a scanModels pick when a workspace h
   const c = await freshRepo();
   const pick = { scanModel: 'claude-opus-5-5', scanEffort: 'high', agentModel: 'fable', agentEffort: 'max' };
   const other = { scanModel: 'claude-sonnet-5', scanEffort: 'medium', agentModel: 'sonnet', agentEffort: 'medium' };
-  const ws = await createWorkspace({ name: 'Persist On Scan WS', projectPaths: [a, b] });   // → scan_models_json NULL
+  const ws = await createWorkspace({ name: 'Persist On Scan WS', projectPaths: [a, b] });
   assert.equal(ws.scanModels, null, 'a plain create stores no pick (pre-v57 legacy shape)');
 
-  // A scan result carrying the resolved snapshot establishes the pick…
   await saveWorkspaceScanResult(ws.id, { description: '# Workspace: P\n', scanModels: pick });
   assert.deepEqual((await readWorkspace(ws.id)).scanModels, pick, 'the snapshot became the workspace pick');
   const row1 = getDb().prepare('SELECT scan_models_json, updated_at FROM workspaces WHERE id = ?').get(ws.id);
   assert.deepEqual(JSON.parse(row1.scan_models_json), pick, 'raw row persisted');
   assert.ok(row1.updated_at, 'the pick UPDATE stamps updated_at');
 
-  // …only once: a later snapshot never overwrites the stored pick…
   await saveWorkspaceScanResult(ws.id, { description: '# Workspace: P2\n', scanModels: other });
   assert.deepEqual((await readWorkspace(ws.id)).scanModels, pick, 're-scans keep the stored pick');
 
-  // …and a result without a snapshot leaves a NULL pick alone.
   const plain = await createWorkspace({ name: 'Plain2 WS', projectPaths: [a, c] });
   await saveWorkspaceScanResult(plain.id, { description: '# Workspace: Plain2\n' });
   assert.equal((await readWorkspace(plain.id)).scanModels, null, 'no snapshot, nothing persisted');
+});
+
+test('a scan replaces the pick it passed over with the one it used, but never a pick somebody saved while it ran', async () => {
+  const pick = (scanModel) => ({ scanModel, scanEffort: 'high', agentModel: 'sonnet', agentEffort: 'medium' });
+  const [passedOver, used, meanwhile] = ['claude-gone-1', 'claude-sonnet-5', 'claude-opus-5-5'].map(pick);
+  const ws = await createWorkspace({ name: 'Passed over', projectPaths: [await freshRepo(), await freshRepo()] });
+  for (const [saved, kept] of [[meanwhile, meanwhile], [passedOver, used]]) {
+    await setWorkspaceScanPick(ws.id, saved);
+    await saveWorkspaceScanResult(ws.id, { description: 'x', scanModels: used, replaceScanModels: passedOver });
+    assert.deepEqual((await readWorkspace(ws.id)).scanModels, kept);
+  }
 });
 
 test('setWorkspaceScanPick persists a pick, clears on null, stamps updated_at, refuses an unknown id, and re-reads under the write lock (never clobbers a landed finalize)', async () => {
@@ -218,14 +243,12 @@ test('setWorkspaceScanPick persists a pick, clears on null, stamps updated_at, r
   assert.deepEqual(JSON.parse(row.scan_models_json), pick, 'raw row persisted');
   assert.ok(row.updated_at, 'the write stamps updated_at');
 
-  // A pick a scan's finalize landed mid-write is never clobbered: the write re-reads under the lock.
   await saveWorkspaceScanResult(ws.id, { description: '# Workspace: X\n', scanModels: other });
   assert.deepEqual((await readWorkspace(ws.id)).scanModels, pick, 'the saved pick survives a finalize snapshot');
   const set2 = await setWorkspaceScanPick(ws.id, other);
   assert.deepEqual(set2.scanModels, other, 'an explicit write replaces the pick');
   assert.deepEqual((await readWorkspace(ws.id)).scanModels, other);
 
-  // ## null clears; an unknown id is NOT_FOUND.
   const cleared = await setWorkspaceScanPick(ws.id, null);
   assert.equal(cleared.scanModels, null, 'null clears');
   assert.equal((await readWorkspace(ws.id)).scanModels, null, 'row returns null');
@@ -236,14 +259,12 @@ test('recordScanConsent stores the consent only while the current pick is the sa
   const codex = { scanModel: 'gpt-5.5', scanEffort: null, agentModel: null, agentEffort: null, engine: 'codex' };
   const fresh = async (name, scanModels) => createWorkspace({ name, projectPaths: [await freshRepo(), await freshRepo()], ...(scanModels ? { scanModels } : {}) });
 
-  // 1. the pick is unchanged: recorded, stored as the pick plus the consent
   const same = await fresh('Consent Same', codex);
   const r1 = await recordScanConsent(same.id, { engine: 'codex', pick: codex });
   assert.equal(r1.recorded, true);
   assert.deepEqual(r1.workspace.scanModels, { ...codex, allowUnguardedEngine: true });
   assert.deepEqual((await readWorkspace(same.id)).scanModels, { ...codex, allowUnguardedEngine: true });
 
-  // 2. another codex model was saved before the call: not recorded, the changed pick stands
   const changed = await fresh('Consent Changed', codex);
   const other = { ...codex, scanEffort: 'low' };
   await setWorkspaceScanPick(changed.id, other);
@@ -251,40 +272,33 @@ test('recordScanConsent stores the consent only while the current pick is the sa
   assert.equal(r2.recorded, false);
   assert.deepEqual((await readWorkspace(changed.id)).scanModels, other);
 
-  // 3. the pick became a Claude pick: not recorded
   const claudePick = { scanModel: 'claude-sonnet-5', scanEffort: 'medium', agentModel: 'sonnet', agentEffort: 'medium' };
   const toClaude = await fresh('Consent To Claude', codex);
   await setWorkspaceScanPick(toClaude.id, claudePick);
   assert.equal((await recordScanConsent(toClaude.id, { engine: 'codex', pick: codex })).recorded, false);
   assert.deepEqual((await readWorkspace(toClaude.id)).scanModels, claudePick);
 
-  // 4. the pick was cleared: not recorded, still null
   const cleared = await fresh('Consent Cleared', codex);
   await setWorkspaceScanPick(cleared.id, null);
   assert.equal((await recordScanConsent(cleared.id, { engine: 'codex', pick: codex })).recorded, false);
   assert.equal((await readWorkspace(cleared.id)).scanModels, null);
 
-  // 5. engine claude over a codex pick: not recorded
   const asClaude = await fresh('Consent As Claude', codex);
   assert.equal((await recordScanConsent(asClaude.id, { engine: 'claude', pick: codex })).recorded, false);
   assert.deepEqual((await readWorkspace(asClaude.id)).scanModels, codex);
 
-  // 6. an unknown id is NOT_FOUND
   await assert.rejects(() => recordScanConsent('no-such-workspace', { engine: 'codex', pick: codex }), (e) => e && e.code === 'NOT_FOUND');
 
-  // 7. the same gemini pick, asked as codex: the engine check refuses it
   const gemini = { ...codex, scanModel: 'gemini-3-pro', engine: 'gemini' };
   const gem = await fresh('Consent Gemini', gemini);
   assert.equal((await recordScanConsent(gem.id, { engine: 'codex', pick: gemini })).recorded, false);
   assert.deepEqual((await readWorkspace(gem.id)).scanModels, gemini);
 
-  // 8. an explicit engine:'claude' pick, asked as claude: Claude never stores the consent
   const explicitClaude = { ...claudePick, engine: 'claude' };
   const ec = await fresh('Consent Explicit Claude', explicitClaude);
   assert.equal((await recordScanConsent(ec.id, { engine: 'claude', pick: explicitClaude })).recorded, false);
   assert.deepEqual((await readWorkspace(ec.id)).scanModels, explicitClaude);
 
-  // 9. no engine: not recorded, no throw
   const none = await fresh('Consent No Engine', codex);
   const r9 = await recordScanConsent(none.id, { engine: undefined, pick: codex });
   assert.equal(r9.recorded, false);
@@ -316,6 +330,35 @@ test('createWorkspace metricsProject: stored and returned, null when omitted, a 
   ]);
 });
 
+test('a member typed in another spelling is the same member: it does not count twice, and it can be the metrics project', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-cc-wsdb-typed-');
+  const b = await freshRepo();
+  renameSync(await freshRepo(), join(disk, 'Shop'));
+  for (const { how, path } of typed) for (const [one, other] of [[disk, path], [path, disk]]) {
+    await assert.rejects(createWorkspace({ name: 'Twice', projectPaths: [join(one, 'Shop'), join(other, 'Shop')] }), /at least 2 distinct/, how);
+    await freshHome();
+    const ws = await createWorkspace({ name: 'Homed', projectPaths: [join(one, 'Shop'), b], metricsProject: join(other, 'Shop') });
+    assert.equal(ws.metricsProject, join(one, 'Shop'), `${how}: the path the workspace has it by`);
+  }
+});
+
+test('a member typed in another spelling is not added a second time, and is the one that is removed', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-cc-wsdb-typed-');
+  const [b, c] = [await freshRepo(), await freshRepo()];
+  renameSync(await freshRepo(), join(disk, 'Shop'));
+  const above = join(tmpDir('worca-cc-wsdb-above-'), 'above'); symlinkSync(dirname(disk), above);
+  for (const { how, path } of typed) for (const [one, other] of [[disk, path], [path, disk]]) {
+    await freshHome();
+    const ws = await createWorkspace({ name: 'Grown', projectPaths: [join(one, 'Shop'), b, c] });
+    await assert.rejects(addWorkspaceMembers(ws.id, [join(other, 'Shop')]), /already a member/, how);
+    getDb().prepare('INSERT INTO workspace_projects (workspace_id, project_key, ordinal) VALUES (?, ?, 3)').run(ws.id, join(other, 'Shop'));
+    const linked = (top) => join(above, basename(top), 'Shop');
+    for (const top of [one, other]) for (const p of [join(top, 'Shop'), linked(top)]) assert.equal((await updateWorkspace(ws.id, { metricsProject: p })).metricsProject, join(top, 'Shop'), how);
+    assert.deepEqual([...(await removeWorkspaceMember(ws.id, linked(other))).projectPaths].sort(), [join(one, 'Shop'), b, c].sort(), how);
+    assert.deepEqual([...(await removeWorkspaceMember(ws.id, join(other, 'Shop'))).projectPaths].sort(), [b, c].sort(), how);
+  }
+});
+
 test('updateWorkspace metricsProject: round-trips, omitted keeps it, null clears it, non-member/blank are BAD_REQUEST', async () => {
   const a = await freshRepo();
   const b = await freshRepo();
@@ -328,7 +371,6 @@ test('updateWorkspace metricsProject: round-trips, omitted keeps it, null clears
       assert.equal((await readWorkspace(ws.id)).metricsProject, b, 'persisted');
     } },
     { name: 'updateWorkspace omitting metricsProject leaves the existing home untouched', run: async () => {
-      // The row above moved the home to b.
       const up = await updateWorkspace(ws.id, { description: 'new desc' });
       assert.equal(up.metricsProject, b, 'home survives an update that does not mention it');
     } },
@@ -352,9 +394,8 @@ test('updateWorkspace metricsProject: round-trips, omitted keeps it, null clears
   ]);
 });
 
-// ---- membership changes: addWorkspaceMembers / removeWorkspaceMember ----
 import { addWorkspaceMembers, removeWorkspaceMember } from '../src/core/workspaces.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 test('addWorkspaceMembers appends new members, keeps the frozen id, stamps updatedAt', async () => {
   const a = await freshRepo();
@@ -369,6 +410,39 @@ test('addWorkspaceMembers appends new members, keeps the frozen id, stamps updat
   const rows = getDb().prepare('SELECT project_key, ordinal FROM workspace_projects WHERE workspace_id = ? ORDER BY ordinal').all(ws.id);
   assert.deepEqual(rows.map((r) => r.project_key), [a, b, c], 'appended after the existing ordinals');
   assert.deepEqual([...(await readWorkspace(ws.id)).projectPaths].sort(), [a, b, c].sort(), 'persisted');
+});
+
+test('adding or removing a member asks the disk nothing while it holds the database: a slow disk would hold up every other write', async (t) => {
+  const [a, b, c] = [await freshRepo(), await freshRepo(), await freshRepo()];
+  const ws = await createWorkspace({ name: 'Locked', projectPaths: [a, b] });
+  const asked = []; const native = realpathSync.native;
+  t.mock.method(realpathSync, 'native', (p) => { asked.push({ p, locked: getDb().isTransaction }); return native(p); });
+  const underLock = (asks = true) => { const all = asked.splice(0); assert.equal(all.length > 0, asks); return all.filter((x) => x.locked).map((x) => x.p); };
+  await addWorkspaceMembers(ws.id, [c]);
+  assert.deepEqual(underLock(), [], 'adding');
+  await rm(c, { recursive: true, force: true });
+  const typed = join(dirname(c), basename(c).toUpperCase());
+  const taken = samePath(typed, c);
+  await removeWorkspaceMember(ws.id, taken ? typed : c);
+  assert.deepEqual(underLock(taken), [], 'removing');
+  assert.deepEqual([...(await readWorkspace(ws.id)).projectPaths].sort(), [a, b].sort());
+});
+
+test('a change of a workspace starts no git while it holds the database: a slow git would hold up every other process', async () => {
+  const { updateWorkspaceOverrides } = await import('../src/core/workspaces.mjs');
+  for (const [name, change] of Object.entries({
+    reviews: (id) => updateWorkspaceOverrides(id, { version: 1, edges: {}, manual: [] }),
+    scan: (id) => saveWorkspaceScanResult(id, { description: 'x' }),
+    removal: (id, paths) => removeWorkspaceMember(id, paths[0]),
+  })) {
+    const [id, paths] = [`wks-${name}-00000000`, [await freshRepo(), await freshRepo(), await freshRepo()]];
+    getDb().prepare("INSERT INTO workspaces (id, name, created_at, updated_at) VALUES (?, ?, '', '')").run(id, name);
+    paths.forEach((p, i) => getDb().prepare('INSERT INTO workspace_projects (workspace_id, project_key, ordinal) VALUES (?, ?, ?)').run(id, p, i));
+    const underLock = [];
+    await gitCalls(() => change(id, paths), { before: () => underLock.push(getDb().isTransaction) });
+    assert.ok(underLock.length > 0, `${name}: nothing was known of these folders yet`);
+    assert.equal(underLock.includes(true), false, name);
+  }
 });
 
 test('addWorkspaceMembers refuses an existing member, a non-dir, a non-git dir and an unknown id', async () => {
@@ -439,7 +513,6 @@ test('removeWorkspaceMember clears the metrics / policy home it removes; other h
 });
 
 test('a finished workspace run keeps reading its own primary member after the member set changes', async () => {
-  const { seedWorkspacePipeline } = await import('./helpers/db-seed.mjs');
   const { listWorkspacePipelines } = await import('../src/core/artifacts.mjs');
   const a = await freshRepo();
   const b = await freshRepo();
@@ -451,8 +524,6 @@ test('a finished workspace run keeps reading its own primary member after the me
   await seedWorkspacePipeline(primary, ws.id, {
     title: 'old run', status: 'done', projects, branch: { feature: 'worca/feature-x', source: 'main' },
   }, projects);
-  // The live registry's primary may now be another member (projectPaths re-sort by key):
-  // the run's branch lives only in ITS primary, which the history row must still read.
   await addWorkspaceMembers(ws.id, [c]);
   const [row] = await listWorkspacePipelines(ws.id, c);
   assert.equal(row.survived, true, 'the branch is found in the run\'s own primary, not the live one');
@@ -464,15 +535,11 @@ test('createWorkspace refuses cleanly when its key is still held by a workspace 
   const c = await freshRepo();
   const first = await createWorkspace({ name: 'Same Name', projectPaths: [a, b] });
   await addWorkspaceMembers(first.id, [c]);
-  // "Same-Name" is a different name (the NOCASE guard passes) with the same slug, over the
-  // first workspace's ORIGINAL set: the same key — a coded refusal, never a raw PK error.
   await assert.rejects(
     () => createWorkspace({ name: 'Same-Name', projectPaths: [a, b] }),
     (e) => e.code === 'DUPLICATE_NAME' && /choose another name/.test(e.message),
   );
 });
-
-// ---- a member change and the stored workspace map (schema v40) ----
 
 async function threeMemberMapped(name) {
   const { sampleMap, DISPLAYS } = await import('./helpers/wsmap-stored.mjs');
@@ -480,7 +547,6 @@ async function threeMemberMapped(name) {
   const [a, b, c] = [await freshRepo(), await freshRepo(), await freshRepo()];
   const ws = await createWorkspace({ name, projectPaths: [a, b, c] });
   const key = (p) => ws.projectKeys[ws.projectPaths.indexOf(p)];
-  // Every scanned edge: a uses c. A manual edge b uses c, and one a uses b.
   const { map, synthesis } = sampleMap({ keys: [key(a), key(c)], names: ['a', 'c'], name });
   map.members.push({ ...map.members[0], key: key(b), name: 'b' });
   await saveWorkspaceScanResult(ws.id, { map, synthesis: { ...synthesis, roles: { [key(c)]: 'the c role' } } });
@@ -516,14 +582,25 @@ test('removeWorkspaceMember leaves a hand-edited description alone (D8), but sti
   assert.equal((await readWorkspaceMap(ws.id)).map.members.some((m) => m.key === key(c)), false);
 });
 
-async function withStoredGraph(label, body) {
+test('a review somebody saves while a scan runs is kept when the scan is saved', async (t) => {
+  const { readWorkspaceMap, addWorkspaceManualEdge } = await import('../src/core/workspaces.mjs');
+  const { ws, a, b, key } = await threeMemberMapped('Reviewed late');
+  const { map, synthesis } = await readWorkspaceMap(ws.id);
+  justBeforeTheLock(t, () => addWorkspaceManualEdge(ws.id, { from: key(b), to: key(a), kind: 'http', display: 'zz-late' }));
+  const saved = await saveWorkspaceScanResult(ws.id, { map, synthesis });
+  assert.ok((await readWorkspaceMap(ws.id)).overrides.manual.some((m) => m.display === 'zz-late'));
+  assert.match(saved.description, /zz-late/);
+});
+
+async function withStoredGraph(label, body, at = null) {
   const { readWorkspaceMap, saveWorkspaceScanResult } = await import('../src/core/workspaces.mjs');
   const { workspaceStorePath } = await import('../src/core/store.mjs');
   const { mkdirSync, writeFileSync } = await import('node:fs');
   const fx = await threeMemberMapped(`Graph ${label}`);
   const { ws, a, c, key } = fx;
-  const file = join(workspaceStorePath(ws.id), 'workspace-graph.json');
-  mkdirSync(workspaceStorePath(ws.id), { recursive: true });
+  const dir = at ?? workspaceStorePath(ws.id);
+  const file = join(dir, 'workspace-graph.json');
+  mkdirSync(dir, { recursive: true });
   writeFileSync(file, body ?? JSON.stringify({ directed: false, multigraph: false, graph: { members: ws.projectKeys },
     nodes: ws.projectKeys.map((k) => ({ id: `${k}::n1`, repo: k, local_id: 'n1' })),
     links: [{ source: `${key(a)}::n1`, target: `${key(c)}::n1`, relation: 'cross_repo_uses' }] }));
@@ -552,13 +629,20 @@ test('removeWorkspaceMember filters the stored merged graph; an unreadable one i
   }
 });
 
+test('removeWorkspaceMember neither rewrites nor deletes a graph file outside the store of the workspace', async () => {
+  const { readFileSync } = await import('node:fs');
+  for (const body of [undefined, '{nope']) {
+    const { ws, c, file } = await withStoredGraph(`elsewhere ${body}`, body, tmpDir('worca-cc-wsdb-elsewhere-'));
+    const before = readFileSync(file, 'utf8');
+    await removeWorkspaceMember(ws.id, c);
+    assert.equal(existsSync(file) && readFileSync(file, 'utf8'), before);
+  }
+});
+
 test('removeWorkspaceMember drops (never adopts) a pruned graph when the map changed between the prune and the lock (m3)', async () => {
   const { readWorkspaceMap, saveWorkspaceScanResult, _testing: wsTesting } = await import('../src/core/workspaces.mjs');
   const { existsSync } = await import('node:fs');
   const { ws, c, file } = await withStoredGraph('raced');
-  // The seam runs between the pre-lock prune and the transaction: a scan of the SAME set finalizes there.
-  // It changes the map's STAMP — workspaces.mjs mapStamp = [runId, scannedAt, resynthesizedAt]. When
-  // mapStamp gains or loses a field, change this save to match, or the race goes unseen.
   wsTesting.beforeRemoveTx = async () => {
     const cur = await readWorkspaceMap(ws.id);
     await saveWorkspaceScanResult(ws.id, { map: { ...cur.map, runId: 'run99999', scannedAt: new Date().toISOString() }, synthesis: cur.synthesis });
@@ -590,17 +674,19 @@ test('removeWorkspaceMember drops a graph a same-set scan saved between the prun
 test('removeWorkspaceMember drops (never adopts) a pruned graph when another member was removed between the prune and the lock', async () => {
   const { readWorkspaceMap, _testing: wsTesting } = await import('../src/core/workspaces.mjs');
   const { existsSync } = await import('node:fs');
-  const { ws, b, c, file } = await withStoredGraph('two removals');
-  await addWorkspaceMembers(ws.id, [await freshRepo()]);   // four members, so both removals leave two
-  // A removal keeps the map's stamp (mapWithoutMember keeps runId/scannedAt/resynthesizedAt): only the
-  // member set tells that this prune (which still holds b) is stale.
-  wsTesting.beforeRemoveTx = async () => {
-    wsTesting.beforeRemoveTx = null;
-    await removeWorkspaceMember(ws.id, b);
-  };
-  try { await removeWorkspaceMember(ws.id, c); } finally { wsTesting.beforeRemoveTx = null; }
-  assert.deepEqual((await readWorkspaceMap(ws.id)).map.graph, { mode: 'none', file: null, nodes: 0, bridges: 0 }, 'a prune that still names b is not adopted');
-  assert.equal(existsSync(file), false);
+  for (const how of ['the last one removed', 'one swapped for another']) {
+    const { ws, b, c, file } = await withStoredGraph(how);
+    const [d, e] = [await freshRepo(), await freshRepo()];
+    await addWorkspaceMembers(ws.id, [d]);
+    wsTesting.beforeRemoveTx = async () => {
+      wsTesting.beforeRemoveTx = null;
+      if (how === 'the last one removed') await removeWorkspaceMember(ws.id, d);
+      else { await removeWorkspaceMember(ws.id, b); await addWorkspaceMembers(ws.id, [e]); }
+    };
+    try { await removeWorkspaceMember(ws.id, c); } finally { wsTesting.beforeRemoveTx = null; }
+    assert.deepEqual((await readWorkspaceMap(ws.id)).map.graph, { mode: 'none', file: null, nodes: 0, bridges: 0 }, `${how}: a prune for other members is not adopted`);
+    assert.equal(existsSync(file), false, how);
+  }
 });
 
 test('addWorkspaceMembers keeps the stored map as it is (the new member has no edges until a re-scan)', async () => {
@@ -640,7 +726,6 @@ test('removeWorkspaceMember keeps the free-text coordination notes and drops the
   assert.ok(stored.map.order.every((layer) => layer.length), 'no empty layer left behind');
 });
 
-/** Run fn with a `git` on PATH that logs each call, then runs the real git. Returns [result, calls]. */
 async function countingGit(fn) {
   const { mkdtemp: mk, writeFile: wf, chmod, readFile } = await import('node:fs/promises');
   const real = spawnSync('sh', ['-c', 'command -v git']).stdout.toString().trim();
@@ -663,7 +748,7 @@ test('addWorkspaceMembers refuses an oversized add before spawning git for any p
   const flood = tmpDir('worca-cc-wsdb-flood-');
   created.push(flood);
   const many = Array.from({ length: 200 }, (_, i) => join(flood, `d${i}`));
-  for (const d of many) mkdirSync(d);   // real directories: git runs (and fails) in each
+  for (const d of many) mkdirSync(d);
   const [e, calls] = await countingGit(() => addWorkspaceMembers(ws.id, many));
   assert.equal(e && e.code, 'BAD_REQUEST');
   assert.match(e.message, /at most 40 member projects/);
@@ -675,7 +760,6 @@ test('removeWorkspaceMember re-derives the change order and cycles from the edge
   const { ws, a, b, c, key } = await threeMemberMapped('Mapped Cycle');
   const cur = await readWorkspaceMap(ws.id);
   await saveWorkspaceScanResult(ws.id, { map: cur.map, synthesis: { ...cur.synthesis, orderNotes: `Ship ${key(c)} first.` } });
-  // With the manual a->b, b->c and the scanned a->c: add b->a and c->b — one cycle over all three.
   await addWorkspaceManualEdge(ws.id, { from: key(b), to: key(a), kind: 'http', display: 'zz-manual-b-to-a' });
   await addWorkspaceManualEdge(ws.id, { from: key(c), to: key(b), kind: 'http', display: 'zz-manual-c-to-b' });
   await removeWorkspaceMember(ws.id, c);

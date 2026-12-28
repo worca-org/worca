@@ -6,18 +6,14 @@ import { gsapPath } from '../assets/promo-kit/tools/init-film.mjs';
 
 const GSAP = readFileSync(gsapPath(), 'utf8');
 const FILM = readFileSync(new URL('../assets/design-kit/video/film.js', import.meta.url), 'utf8');
-const plain = (x) => JSON.parse(JSON.stringify(x));   // out of the jsdom realm: deepEqual compares prototypes
+const plain = (x) => JSON.parse(JSON.stringify(x));
 const r6 = (x) => Math.round(x * 1e6) / 1e6;
-// The table soundAt (src/shared/sound-services.mjs) is pinned by too: film.js carries the same rule.
 const cases = JSON.parse(readFileSync(new URL('./fixtures/film-sound-cases.json', import.meta.url), 'utf8'));
 const windows = []; after(() => { for (const w of windows) w.close(); });
-// The audio elements the assembler writes into a dist or standalone film, after the stage and before the scripts.
 const audioHtml = ({ clips = [], music = null }) => [
   ...clips.map((c) => `<audio data-film-clip="${c.id}" data-start="${c.start}" data-seconds="${c.seconds}" preload="auto" src="assets/sound/${c.file}"></audio>`),
   ...(music ? [`<audio data-film-music data-seconds="${music.seconds}" data-gain="${music.gain}" preload="auto" loop src="assets/sound/${music.file}"></audio>`] : []),
 ].join('\n');
-// jsdom plays nothing: its play() and pause() are stubs returning undefined and its paused is a getter, so each element
-// gets its own paused, and a play and a pause that flip it and record the call.
 function playable(el) {
   Object.defineProperty(el, 'paused', { value: true, writable: true });
   el.calls = [];
@@ -73,7 +69,6 @@ test('one bad scene stays one bad scene', () => {
   F.seek(5.5); assert.equal($('c').style.display, 'block', 'no script: the composed state');
   assert.ok(plain(F.violations).some((v) => /scene b build failed: .*boom/s.test(v)));
 });
-// Review M1: a hook runs on every frame of every scene, its localT below 0 too, so one that throws must stay in its scene.
 test('a throwing onFrame hook is one violation; the film still starts, renders and tells the parent', () => {
   const { F, doc, $, win } = boot({ start: false, scenes: [['a', 2], ['b', 3], ['c', 1]], scripts: {
     a: "S.tl.set(root.querySelector('b'),{opacity:0.25},0);",
@@ -106,13 +101,10 @@ test('each scene whose hook throws is its own violation', () => {
   const { F } = boot({ scripts: { a: "S.onFrame(()=>{throw new Error('a');});", b: "S.onFrame(()=>{throw new Error('b');});" } });
   F.seek(3); F.seek(1);
   assert.deepEqual(plain(F.violations).map((v) => v.split(':')[0]), ['scene a onFrame failed', 'scene b onFrame failed']);
-  // Review cycle 3 (f10): the key is the scene and the kind, so one scene's hook and its tween callback are two.
   const two = boot({ scripts: { b: "S.onFrame(()=>{throw new Error('h');});S.tl.to({v:0},{v:1,duration:1,onUpdate:()=>{throw new Error('u');}},0.5);" } });
   two.F.seek(3); two.F.seek(3.2); two.F.seek(1);
   assert.deepEqual(plain(two.F.violations).map((v) => v.split(':')[0]), ['scene b onFrame failed', 'scene b onUpdate failed']);
 });
-// Review M1, cycle 2: GSAP runs a tween's callbacks inside the master's render with no try, so one that threw stopped
-// every seek, the start and the play loop. A count-up whose element is missing is the usual one.
 const SCENES3 = [['a', 2], ['b', 3], ['c', 1]];
 test('a count-up whose element is missing stays in its scene: seeks, play and the stage go on', () => {
   const { F, doc, $, advance } = boot({ scenes: SCENES3, scripts: { b: "const o={v:0};const el=root.querySelector('.missing');S.tl.to(o,{v:100,duration:1,onUpdate:()=>{el.textContent=Math.round(o.v);}},0.5);" } });
@@ -146,9 +138,6 @@ test('tl.call, keyframe and stagger callbacks are guarded too; a function value 
   assert.deepEqual(plain(F.violations).map((v) => v.split('\n')[0]).sort(), ['scene a onComplete failed: Error: call', 'scene b onStart failed: Error: key',
     'scene c onComplete failed: Error: stag', 'scene d build failed: Error: fn']);
 });
-// Review cycle 3, issue 1: GSAP starts a scene's tweens up (and runs its function values) when a render first reaches
-// them, so the scene's root must already be shown there: a value that measures layout read 0, one that threw broke start().
-// The stage is still at its own size then (fit comes after the prime), so a measure is in stage pixels.
 test('a scene\'s function values run with its root shown and the stage unscaled, in any seek order', () => {
   const { F, win, doc } = boot({ start: false, scenes: SCENES3, scripts: {
     a: "window.__tf=[];S.onFrame(()=>window.__tf.push(document.querySelector('[data-film]').style.transform));",
@@ -169,7 +158,6 @@ test('the nets: a frame that throws outside any scene guard still shows the stag
   const first = boot({ start: false, scripts: { a: "F.master.call(()=>{throw new Error('m0');},null,0);" } });
   assert.throws(() => first.F.start(), /m0/);
   assert.equal(first.doc.querySelector('[data-film]').style.visibility, 'visible', 'shown whatever threw');
-  // Review cycle 3, issue 1: a throw in the prime itself (a value that fails on its second run) still fits the stage.
   const prime = boot({ start: false, scripts: { a: "let n=0;S.tl.to(root,{x:()=>{if(n++)throw new Error('twice');return 1;},duration:1},0);" } });
   assert.throws(() => prime.F.start(), /twice/);
   const st = prime.doc.querySelector('[data-film]');
@@ -231,7 +219,6 @@ test('in worca the film waits for the parent; opened alone it plays, with keys a
   alone.F.seek(1); key({ key: 'ArrowRight' }); assert.equal(alone.F.t, 2);
   key({ key: 'ArrowLeft', shiftKey: true }); assert.ok(Math.abs(alone.F.t - (2 - 1 / 60)) < 1e-6);
   key({ key: 'Home' }); assert.equal(alone.F.t, 0);
-  // Review m6: a browser shortcut is not a seek, and keeps its default.
   for (const mod of ['metaKey', 'altKey', 'ctrlKey']) {
     alone.F.seek(2); const e = new alone.win.KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowLeft', [mod]: true });
     alone.doc.dispatchEvent(e); assert.deepEqual([alone.F.t, e.defaultPrevented], [2, false], mod);
@@ -252,13 +239,13 @@ test('S.random is seeded; no plate, mascot, camera, sound or caption API exists'
   assert.notEqual(win.__S.random(7)(), win.__S.random(8)());
   for (const n of ['plate', 'seq', 'mascot', 'camera', 'cursor', 'sfx', 'vo', 'word', 'caption', 'chapter']) assert.equal(n in win.__S, false, n);
   for (const n of ['plateUrl', 'vo', 'word', 'sfxAt', 'SFX', 'cues', 'D']) assert.equal(n in F, false, n);
-  assert.doesNotMatch(FILM, /new Audio|<audio|<video|\.mp4|localStorage|\.kit\/|data-worca-|<script|gsap\.ticker\.add/);   // Task 5 checks the run doc's raw text for the first four
+  assert.doesNotMatch(FILM, /new Audio|<audio|<video|\.mp4|localStorage|\.kit\/|data-worca-|<script|gsap\.ticker\.add/);
 });
 test('film.js plays by the shared table', () => {
-  const { F, audio } = boot({ embedded: false, scenes: [['a', 5], ['b', 5]], tracks: cases.tracks });   // a 10 s film, as the table's
-  assert.equal(F.playing, false);                                                       // no autoplay with sound
+  const { F, audio } = boot({ embedded: false, scenes: [['a', 5], ['b', 5]], tracks: cases.tracks });
+  assert.equal(F.playing, false);
   F.play();
-  assert.deepEqual(audio.clips[1].calls.slice(0, 2), ['play', 'pause']);                // the unlock: b starts at 5.35, outside the click
+  assert.deepEqual(audio.clips[1].calls.slice(0, 2), ['play', 'pause']);
   for (const c of cases.cases.filter((x) => x.t < cases.dur)) {
     F.seek(c.t);
     assert.deepEqual(audio.clips.map((a) => !a.paused), c.clips.map(([on]) => on), `clips at ${c.t}`);
@@ -266,17 +253,17 @@ test('film.js plays by the shared table', () => {
     assert.equal(r6(audio.music.volume), c.music[2], `volume at ${c.t}`);
   }
   F.seek(1); assert.deepEqual([r6(audio.clips[0].currentTime), r6(audio.music.currentTime)], [0.65, 1]);
-  F.seek(1.5); assert.equal(r6(audio.clips[0].currentTime), 1.15);                       // a playing clip 0.5 s off is set right
-  F.seek(1.6); assert.equal(r6(audio.clips[0].currentTime), 1.15);                       // 0.1 s off is left alone (SOUND_DRIFT)
+  F.seek(1.5); assert.equal(r6(audio.clips[0].currentTime), 1.15);
+  F.seek(1.6); assert.equal(r6(audio.clips[0].currentTime), 1.15);
   F.pause();
   assert.deepEqual([...audio.clips, audio.music].map((a) => a.paused), [true, true, true]);
   F.seek(6);
-  assert.equal(audio.clips[1].paused, true);                                            // a seek while paused starts nothing
+  assert.equal(audio.clips[1].paused, true);
 });
 test('the film\'s end stops every element, the looping music too', () => {
   const { F, audio, advance } = boot({ embedded: false, scenes: [['a', 5], ['b', 5]], tracks: cases.tracks });
   F.play(); F.seek(9.5);
-  assert.equal(audio.music.paused, false);                                              // red before B7: something to stop
+  assert.equal(audio.music.paused, false);
   advance(1000);
   assert.equal(F.playing, false);
   assert.deepEqual([...audio.clips, audio.music].map((a) => a.paused), [true, true, true]);
@@ -288,14 +275,14 @@ test('the unlock is the first play\'s alone; the music loops in place and its vo
   const tracks = { ...cases.tracks, music: { ...cases.tracks.music, gain: 2 } };
   const { F, audio } = boot({ embedded: false, scenes: [['a', 5], ['b', 5]], tracks });
   F.play(); F.pause(); F.play();
-  assert.deepEqual(audio.music.calls, ['play', 'pause', 'play', 'pause', 'play']);      // the unlock, then play, pause, play
-  assert.deepEqual(audio.clips[1].calls, ['play', 'pause']);                            // b is never on before 5.35
-  F.seek(5); assert.equal(audio.music.volume, 1);                                       // a gain of 2, clamped: an audio element refuses past 1
-  F.seek(9); assert.deepEqual([r6(audio.music.currentTime), r6(audio.music.volume)], [1, 1]);   // 9 % 8
+  assert.deepEqual(audio.music.calls, ['play', 'pause', 'play', 'pause', 'play']);
+  assert.deepEqual(audio.clips[1].calls, ['play', 'pause']);
+  F.seek(5); assert.equal(audio.music.volume, 1);
+  F.seek(9); assert.deepEqual([r6(audio.music.currentTime), r6(audio.music.volume)], [1, 1]);
   assert.deepEqual(plain(F.violations), []);
 });
 test('a sound that throws is the sound\'s alone: play goes on, and it is reported once', () => {
-  const tracks = { clips: [], music: { ...cases.tracks.music, seconds: 0 } };            // t % 0 is NaN, which currentTime refuses
+  const tracks = { clips: [], music: { ...cases.tracks.music, seconds: 0 } };
   const { F, advance } = boot({ embedded: false, scenes: [['a', 5], ['b', 5]], tracks });
   assert.doesNotThrow(() => F.play());
   advance(1000); assert.deepEqual([F.t, F.playing], [1, true]);

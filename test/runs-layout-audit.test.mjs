@@ -1,4 +1,3 @@
-// test/runs-layout-audit.test.mjs — the Runs list layout rules (runs redesign §3.3a; Known bugs 5, 8, 9) with injected rects
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -23,6 +22,15 @@ test('fails on a right edge 6px off (Known bug 5), a menu off-screen (Known bug 
   doc.getElementById('s2').textContent = 'Merged · Fri';
   const bad = env({ r1: R(300, 334), b1: R(30, 340, 40, 44), r2: R(260, 340, 60, 80), m: R(250, 450, 10, 200) });
   assert.deepEqual(auditRunsLayout(doc.getElementById('l'), bad, doc).map((p) => p.rule).sort(), ['fact-twice', 'off-screen', 'right-edge']);
+});
+
+test('the runs audit works in a page that gets only the text of the function', () => {
+  const inPage = new Function(`return (${auditRunsLayout});`)();
+  const doc = new JSDOM(html).window.document;
+  const bad = env({ r1: R(300, 334), r2: R(260, 340, 60, 80), m: R(250, 450, 10, 200) });
+  const found = inPage(doc.getElementById('l'), bad, doc);
+  assert.deepEqual(found.map((p) => p.rule), ['right-edge', 'off-screen']);
+  assert.deepEqual(found, auditRunsLayout(doc.getElementById('l'), bad, doc));
 });
 
 test('right-edge compares rows per tail shape: a member list with no ⌄ ends at its own x', () => {
@@ -108,7 +116,6 @@ test('#955 member-height: a row inside a group is 26px, 40px on a coarse pointer
       <div class="runs-item" data-level="member" id="m3"><a class="runs-row"><span class="runs-row-title">3 · C</span><span class="runs-row-right"></span><span class="runs-row-sub">Refine Plan</span><div class="run-prog runs-stage"></div></a></div>
     </div></div></div>`).window.document;
   const root = doc.getElementById('l');
-  // No row draws a bar under itself any more (the old 3px line and stage block): m2 and m3, taller, are flagged too.
   const run = (m1, coarse, tall = R(0, 340, 60, 86)) => auditRunsLayout(root, { coarse, viewport: { width: 375, height: 800 },
     rect: (n) => ({ g: R(0, 340, 0, 120), m1, m2: tall, m3: R(0, 340, 86, 112) })[n.id] || R(0, 0, 0, 0) }, doc).map((p) => p.rule);
   assert.deepEqual(run(R(0, 340, 34, 60), false), []);

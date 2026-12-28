@@ -1,4 +1,3 @@
-// test/marketplace-update-sheet.test.mjs — the Update review sheet end to end over P3's sheet, with a scripted api.
 import assert from 'node:assert/strict';
 import { test, afterEach } from 'node:test';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
@@ -23,7 +22,7 @@ const both = (confirm = () => ok({ ok: true, updated: true })) => ({
 test('opens every plugin with an update, previews one at a time, then shows the canvas footer', async () => {
   const first = deferred();
   const slack = { name: 'slack-chat', version: '0.1.0', contributions: { chatChannels: 1 }, latest: null };
-  const { doc, calls, review } = setup([SRC_ROW, slack, MCP_ROW], {
+  const { doc, calls, asked, review } = setup([SRC_ROW, slack, MCP_ROW], {
     'POST /api/plugins/atlassian-mcp/update': () => first.p,
     'POST /api/plugins/github-source/update': ok({ preview: SRC_PREVIEW }),
   });
@@ -38,6 +37,7 @@ test('opens every plugin with an update, previews one at a time, then shows the 
   first.resolve(ok({ preview: MCP_PREVIEW }));
   await opening;
   assert.deepEqual(calls.map((c) => c[1]), ['/api/plugins/atlassian-mcp/update', '/api/plugins/github-source/update']);
+  assert.deepEqual(asked, calls, 'a preview stores nothing');
   assert.deepEqual([$(doc, '.mk-upd-meta').textContent, $(doc, '.mk-upd-only').textContent, $(doc, '.mk-upd-go').textContent, $(doc, '.mk-upd-go').disabled],
     ['1 of 2 ready', 'Update atlassian-mcp only', 'Update 2 plugins', true]);
   assert.equal(cardOf(doc, 'github-source').querySelector('.mk-disc').getAttribute('aria-expanded'), 'true', 'the card to review is open');
@@ -198,7 +198,7 @@ test('STALE on a ticked card: unticked again and opened', async () => {
     },
   });
   await review.open();
-  cardOf(doc, 'github-source').querySelector('.mk-disc').click();     // fold it, so only the STALE rule re-opens it
+  cardOf(doc, 'github-source').querySelector('.mk-disc').click();
   tick(window, cardOf(doc, 'github-source').querySelector('input.mk-reviewed'));
   $(doc, '.mk-upd-go').click();
   await settle(16);
@@ -381,7 +381,7 @@ test('focus: Done takes it when the run ends; closing with the opener gone parks
   $(doc, '.mk-upd-go').click();
   await settle();
   assert.deepEqual([$(doc, '.mk-upd-go').textContent, doc.activeElement === $(doc, '.mk-upd-go')], ['Done', true]);
-  opener.remove();                                     // the reload took the opener's row away
+  opener.remove();
   $(doc, '.mk-upd-go').click();
   await settle();
   assert.deepEqual([review.isOpen(), doc.activeElement === tab], [false, true]);
@@ -400,7 +400,7 @@ test('focus inside a card that repaints during a run (its apply starts, then lan
   $(doc, '.mk-upd-go').focus();
   $(doc, '.mk-upd-go').click();
   await settle();
-  cardOf(doc, 'atlassian-mcp').querySelector('.mk-disc').focus();   // Tab into the card that is applying (Include and the ticks stay live, LC-P6-25)
+  cardOf(doc, 'atlassian-mcp').querySelector('.mk-disc').focus();
   gate.resolve(ok({ ok: true, updated: true }));
   await settle(4);
   assert.equal(doc.activeElement, cardOf(doc, 'atlassian-mcp').querySelector('.mk-disc'), 'the applied card: its commits button keeps it');
@@ -414,7 +414,7 @@ test('focus inside a card that repaints during a run (its apply starts, then lan
   tick(s.window, cardOf(s.doc, 'github-source').querySelector('input.mk-reviewed'));
   $(s.doc, '.mk-upd-go').click();
   await settle();
-  cardOf(s.doc, 'b-mcp').querySelector('input.mk-include').focus();                  // a later card's Include, left ticked
+  cardOf(s.doc, 'b-mcp').querySelector('input.mk-include').focus();
   g2.resolve(ok({ ok: true, updated: true }));
   await settle(20);
   assert.deepEqual([...s.doc.querySelectorAll('#mk-sheet .mk-upd')].map((c) => c.dataset.state), ['done', 'done', 'done']);

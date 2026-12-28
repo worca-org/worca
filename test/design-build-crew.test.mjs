@@ -1,11 +1,12 @@
-// test/design-build-crew.test.mjs — Design P2 Task 11: builders in plan order, the failed-section pause, the integrate
-// pass with its one rework cycle, assembly, the end stats and snapshot().
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, sep } from 'node:path';
 import { framesOf, newBuild, newDesign, recordMockBuild, useDesignEnv, waitForFrame, waitUntil } from './helpers/design-fixture.mjs';
+import { RESPELLED, respelledTmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 import { runClaude } from '../src/core/claude-runner.mjs';
+import { _resetForTests } from '../src/core/db.mjs';
 import { crewFile, designDir, designWorkDir, distDir, sectionDir } from '../src/core/design/paths.mjs';
 import { getBuild, listAgents } from '../src/core/design/store.mjs';
 import { DESIGN_MAX_TURNS } from '../src/core/design/spawn-options.mjs';
@@ -77,7 +78,6 @@ test('M10: the folder exists before the spawn, paths are absolute, .crew.json tr
 });
 
 test('.crew.json is replaced whole at every change, and a write that fails never stops the round', async () => {
-  // Temp file plus rename: a hard link taken at hero's spawn keeps the file it saw; an in-place write would change it.
   const d = newDesign(); const held = join(designDir(d.id), 'crew-at-hero.json');
   const { build } = newBuild(d, { brief: 'MOCK_SECTIONS=2', deps: { maxBuildersFor: () => 1, runClaude: (o) => {
     if (o.cwd.endsWith(`${sep}hero`)) linkSync(crewFile(d.id), held);
@@ -86,7 +86,6 @@ test('.crew.json is replaced whole at every change, and a write that fails never
   assert.deepEqual(await build.run(), { status: 'done', reason: null });
   assert.deepEqual(JSON.parse(readFileSync(held, 'utf8')).map((c) => c.status), ['writing', 'planned']);
   assert.deepEqual(JSON.parse(readFileSync(crewFile(d.id), 'utf8')).map((c) => c.status), ['done', 'done']);
-  // A rename that throws (EPERM or EBUSY on Windows while a builder reads the file): here .crew.json is a folder.
   const e = newDesign();
   mkdirSync(join(crewFile(e.id), 'x'), { recursive: true });
   const blocked = newBuild(e, { brief: 'MOCK_SECTIONS=2' });
@@ -102,12 +101,6 @@ test('never more than the cap at once, and the queue is plan order', async () =>
   assert.deepEqual(order.slice(0, 5), ['hero', 'features', 'pricing', 'faq', 'team']);
 });
 
-// The stagger spaces the global slots on performance.now(); a spawn reaches runClaude some ms after its slot (the spend
-// gates are async), and that lag differs per spawn: on a loaded machine one spawn's lag ate 40 ms of the gap after it
-// (gaps 144, 61), and a late first spawn shrinks every distance measured from it. So each spawn is measured from the
-// moment the first one took the global slot, which is at or before the first stagger slot: spawn i can never be earlier
-// than i × staggerMs after it, however late any spawn runs, and a missing stagger puts it a few ms after. The 5 ms of
-// slack is for a timer that fires a hair early.
 test('spawns are staggered', async () => {
   const at = [];
   let first = null;
@@ -117,6 +110,7 @@ test('spawns are staggered', async () => {
     runClaude: (o) => { if (o.cwd.includes('sections')) at.push(performance.now()); return runClaude({ ...o, mock: true }); },
   } });
   await build.run();
+  // Why: Under load each spawn lags differently, so a gap between two spawns flakes: measure from the slot.
   const after = at.map((t) => Math.round(t - first));
   assert.equal(after.length, 3);
   assert.ok(after.every((ms, i) => ms >= i * 100 - 5), `spawns ${after.join(', ')} ms after the first slot, staggerMs 100`);
@@ -160,7 +154,6 @@ test('every section failed is the same pause', async () => {
 });
 
 test('a section with no index.html is failed, though the process exited 0', async () => {
-  // hero's builder leaves an empty index.html, features' writes nothing; both processes resolve as a success.
   const { build, frames, calls } = newBuild(newDesign(), { brief: 'MOCK_SECTIONS=2', deps: { runClaude: async (o) => {
     if (!isSection(o)) return mockRun(o);
     if (o.cwd.endsWith('hero')) writeFileSync(join(o.cwd, 'index.html'), '');
@@ -221,7 +214,6 @@ test('M10: rework is read from rework, not done: one Edit on that section, one c
   assert.ok(framesOf(frames, 'design-delta').some((f) => f.sectionId === 'hero' && f.splice.del > 0), 'R17: the Edit draws as a deleting splice');
 });
 
-/** An integrate pass that only writes `text` to integration.json; every other process is the mock. */
 const integrateWrites = (d, text) => async (o) => {
   if (o.maxTurns !== 120) return mockRun(o);
   writeFileSync(join(designWorkDir(d.id), 'integration.json'), text);
@@ -243,7 +235,6 @@ test('an invalid integration.json does not fail the round', async () => {
   assert.deepEqual(await build.run(), { status: 'done', reason: null });
   assert.ok(existsSync(join(distDir(d.id), 'index.html')));
   assert.equal(calls.filter(isSection).length, 1);
-  // A file naming one real section and one unknown is invalid as a whole: nothing goes back, not even hero.
   const e = newDesign();
   const mixed = newBuild(e, { brief: 'MOCK_SECTIONS=2', deps: { runClaude: integrateWrites(e, '{"v":1,"rework":[{"id":"hero","why":"x"},{"id":"nope","why":"y"}]}') } });
   assert.deepEqual(await mixed.build.run(), { status: 'done', reason: null });
@@ -288,7 +279,6 @@ test('rev never skips within a path across deltas and files', async () => {
 });
 
 test('deltas respect 16 KiB and are never written anywhere', async () => {
-  // hero's builder streams one Write of about 40 KB as a single tool-input chunk, then the file lands.
   const big = `<section data-section="hero">${'x'.repeat(40000)}</section>`;
   const d = newDesign();
   const { build, frames } = newBuild(d, { brief: 'MOCK_SECTIONS=1', deps: { runClaude: async (o) => {
@@ -312,6 +302,27 @@ test('deltas respect 16 KiB and are never written anywhere', async () => {
     const p = join(designDir(d.id), String(rel));
     if (statSync(p).isFile()) assert.equal(readFileSync(p, 'utf8').includes('design-delta'), false, String(rel));
   }
+});
+
+test('a Worca home typed in another spelling: a builder that names its file as the disk has it is still seen writing', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-design-typed-');
+  try {
+    for (const { how, path } of typed) await withEnv({ WORCA_HOME: path }, async () => {
+      _resetForTests();
+      const { build, frames } = newBuild(newDesign(), { brief: 'MOCK_SECTIONS=1', deps: { runClaude: async (o) => {
+        if (!isSection(o)) return mockRun(o);
+        const file = join(disk, o.cwd.slice(path.length), 'index.html');
+        const body = '<section data-section="hero">Hi</section>';
+        const ti = (phase, extra = {}) => o.onEvent({ type: 'toolInput', phase, parentId: null, messageId: 'm1', index: 0, toolUseId: 't1', name: 'Write', ...extra });
+        ti('start'); ti('delta', { partialJson: JSON.stringify({ file_path: file, content: body }) }); ti('stop');
+        writeFileSync(file, body);
+        o.onEvent({ type: 'toolResult', parentId: null, meta: null, results: [{ toolUseId: 't1', isError: false, text: 'ok', content: 'ok' }] });
+        return { text: 'Built hero.', exitCode: 0 };
+      } } });
+      assert.deepEqual(await build.run(), { status: 'done', reason: null }, how);
+      assert.ok(framesOf(frames, 'design-delta').some((f) => f.path === 'sections/hero/index.html'), `${how}: the draft is live`);
+    });
+  } finally { _resetForTests(); }
 });
 
 test('snapshot() has the C-5 shape, and seq does not advance', async () => {
@@ -378,8 +389,6 @@ test('every spawn takes the global slot once and frees it once, retries included
   assert.deepEqual(slot, { taken: 5, freed: 5 });
 });
 
-// POSIX, not root: a read-only sections/ is what makes a section folder impossible to make (P8: a file or a link at
-// its name is replaced, never a reason to fail).
 const LOCKED = { skip: process.platform === 'win32' || process.getuid?.() === 0 ? 'POSIX, not root: a read-only folder' : false };
 test('M8: a builder whose folder cannot be made gives its machine slot back', LOCKED, async () => {
   const slot = { taken: 0, freed: 0 };
@@ -388,7 +397,6 @@ test('M8: a builder whose folder cannot be made gives its machine slot back', LO
   const { build, calls } = newBuild(d, { brief: 'MOCK_SECTIONS=1', deps: {
     acquireGlobal: async () => {
       slot.taken += 1;
-      // The builder's slot: its section folder is gone and sections/ is read-only, so _newBuilder's mkdir throws.
       if (slot.taken === 2) { rmSync(sectionDir(d.id, 'hero'), { recursive: true, force: true }); chmodSync(sections, 0o555); }
     },
     releaseGlobal: () => { slot.freed += 1; },
@@ -505,8 +513,6 @@ test('a shell the assembler refuses ends error, assemble-failed, and takes no sn
 
 test('a throw inside a section loop ends the round error, engine-error, and no process is left running', async () => {
   let n = 0;
-  // The hero hangs and the cap of 2 queues the third section, so the throw lands while a process surely runs: the
-  // spend gate's await (Task 14) between the global slot and the spawn decides any race of microtasks.
   const { build, calls } = newBuild(newDesign(), { brief: 'MOCK_SECTIONS=3 MOCK_HANG_SECTION=hero', deps: {
     maxBuildersFor: () => 2,
     acquireGlobal: async () => {
@@ -522,6 +528,28 @@ test('a throw inside a section loop ends the round error, engine-error, and no p
   assert.equal(sections[1], 'planned', 'features threw before its row');
   assert.equal(sections.includes('done'), false, `the throw aborts the other loops (${sections})`);
   assert.equal(calls.filter(isSection).length >= 1, true);
+});
+
+test('a round that fails answers only once every process of it has ended', async () => {
+  let n = 0; let ended = false;
+  const dying = (o) => new Promise((_, reject) => {
+    o.signal.addEventListener('abort', async () => {
+      for (let i = 0; i < 10; i += 1) await new Promise((r) => setImmediate(r));
+      ended = true;
+      reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+    }, { once: true });
+  });
+  const { build } = newBuild(newDesign(), { brief: 'MOCK_SECTIONS=2', deps: {
+    maxBuildersFor: () => 2,
+    runClaude: (o) => (isSection(o) ? dying(o) : mockRun(o)),
+    acquireGlobal: async () => {
+      if (++n !== 3) return;
+      await waitUntil(() => build.runningCount > 0);
+      throw new Error('slot table gone');
+    },
+  } });
+  assert.deepEqual(await build.run(), { status: 'error', reason: 'engine-error' });
+  assert.equal(ended, true);
 });
 
 test('recordMockBuild needs no WORCA_MOCK and returns a finished build', async () => {

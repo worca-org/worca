@@ -1,18 +1,3 @@
-// GitHub App mode: worca holds an App ID and private key and mints a short-lived
-// installation token for EACH git/gh operation (github-credentials.mjs#githubEnv).
-//
-//   WORCA_GH_APP_ID               the App's numeric id
-//   WORCA_GH_APP_KEY_FILE         path to the PEM private key (preferred), or
-//   WORCA_GH_APP_KEY_B64          base64 of the PEM, where only variables exist
-//   WORCA_GH_APP_INSTALLATION_ID  optional; else resolved from the repository, or
-//                                 the App's only installation
-//
-// The token lives for at most an hour and is never cached, written or logged:
-// minted, handed to one command's env, dropped. A run lasting days is fine, since
-// only its short fetch/push/PR calls need a credential. Each token is scoped down
-// to the role: read = contents/metadata/pull requests/issues read; write adds
-// contents, pull requests and issues write. Never above what the installation
-// grants: an App made for one job (issues only, say) still gets its tokens.
 import { createPrivateKey, createSign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { recordSecretFile } from './secret-files.mjs';
@@ -25,10 +10,6 @@ const PERMISSIONS = {
 };
 const LEVEL = { read: 1, write: 2 };
 
-/**
- * The role's permissions, each capped at what the installation grants; one it lacks is left out. Pure.
- * `granted` null (unknown) asks for the role's full set, as GitHub then decides.
- */
 export function scopedPermissions(role, granted) {
   const wanted = PERMISSIONS[role === 'write' ? 'write' : 'read'];
   if (!granted || typeof granted !== 'object') return { ...wanted };
@@ -42,26 +23,20 @@ export function scopedPermissions(role, granted) {
 
 const val = (v) => (typeof v === 'string' ? v.trim() : '');
 
-/** True when the App variables are present (the key itself is loaded lazily). Pure. */
 export function appConfigured(env = process.env) {
   return /^\d+$/.test(val(env.WORCA_GH_APP_ID)) && !!(val(env.WORCA_GH_APP_KEY_FILE) || val(env.WORCA_GH_APP_KEY_B64));
 }
 
-// The key file's contents, read once at boot (sealGithubAppKey): the path's file is checked like every secret file
-// (secret-files.mjs), and later calls use this copy. Keyed by path, so an env that names another file reads that one.
 let sealedKey = null;
 
-/** Read WORCA_GH_APP_KEY_FILE once and record it for the boot check. ui/server.mjs calls it at start. */
 export function sealGithubAppKey({ env = process.env, readFile = readFileSync, stat } = {}) {
   const path = val(env.WORCA_GH_APP_KEY_FILE);
   if (!path) return;
   recordSecretFile('WORCA_GH_APP_KEY_FILE', path, stat ? { stat } : {});
   try { sealedKey = { path, pem: readFile(path, 'utf8') }; } catch (e) { sealedKey = { path, error: e.code || 'error' }; }
 }
-/** Tests. */
 export function _resetSealedGithubAppKey() { sealedKey = null; }
 
-/** { appId, key (KeyObject), installationId|null } or throws with a message that names no secret. */
 export function loadAppConfig(env = process.env, { readFile = readFileSync } = {}) {
   const appId = val(env.WORCA_GH_APP_ID);
   if (!/^\d+$/.test(appId)) throw new Error('WORCA_GH_APP_ID must be the App\'s numeric id');
@@ -86,7 +61,7 @@ export function loadAppConfig(env = process.env, { readFile = readFileSync } = {
 
 const b64u = (x) => Buffer.from(typeof x === 'string' ? x : JSON.stringify(x)).toString('base64url');
 
-/** The App's own JWT (RS256): issued 60 s in the past for clock drift, valid 9 minutes. */
+// Why: GitHub refuses a token issued in its future: a clock that runs ahead would fail every call.
 export function appJwt({ appId, key }, nowMs = Date.now()) {
   const now = Math.floor(nowMs / 1000);
   const head = `${b64u({ alg: 'RS256', typ: 'JWT' })}.${b64u({ iat: now - 60, exp: now + 540, iss: appId })}`;
@@ -106,13 +81,12 @@ async function api(fetchImpl, method, path, jwt, body) {
     throw new Error(`GitHub API unreachable (${e.name === 'TimeoutError' ? 'timeout' : e.code || e.name})`);
   }
   let data = null;
-  try { data = await res.json(); } catch { /* not JSON */ }
+  try { data = await res.json(); } catch {}
   return { status: res.status, data };
 }
 
 const OWNER_REPO_RE = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
 
-/** Which installation: the configured id, else the repository's, else the App's only one. */
 export async function resolveInstallation(cfg, { repo = null, fetchImpl = fetch, now = Date.now() } = {}) {
   if (cfg.installationId) return cfg.installationId;
   const jwt = appJwt(cfg, now);
@@ -128,14 +102,12 @@ export async function resolveInstallation(cfg, { repo = null, fetchImpl = fetch,
   throw new Error(r.data.length ? 'the App has several installations: set WORCA_GH_APP_INSTALLATION_ID' : 'the GitHub App is not installed anywhere');
 }
 
-/** The login the App writes as: `<slug>[bot]` (GET /app with the App's JWT). Throws when GitHub does not answer. */
 export async function appBotLogin(cfg, { fetchImpl = fetch, now = Date.now() } = {}) {
   const r = await api(fetchImpl, 'GET', '/app', appJwt(cfg, now));
   if (r.status === 200 && typeof r.data?.slug === 'string' && r.data.slug) return `${r.data.slug}[bot]`;
   throw new Error(`cannot read the GitHub App (HTTP ${r.status})`);
 }
 
-/** A fresh installation token for `role`, scoped down to it. Never cached. */
 export async function mintInstallationToken(cfg, { role = 'read', repo = null, fetchImpl = fetch, now = Date.now() } = {}) {
   const installationId = await resolveInstallation(cfg, { repo, fetchImpl, now });
   const jwt = appJwt(cfg, now);

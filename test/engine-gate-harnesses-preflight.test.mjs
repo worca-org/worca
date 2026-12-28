@@ -1,6 +1,3 @@
-// test/engine-gate-harnesses-preflight.test.mjs — the start checks of a harness a run reaches only through a pinned
-// step, with a real (non-mock) preflight: a signed-out codex stand-in (WORCA_CODEX_BIN, read when engines/codex.mjs
-// loads, so every src/ import below is dynamic and comes after it is set).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, chmodSync, rmSync } from 'node:fs';
@@ -47,4 +44,25 @@ test('a saved remote default steps aside BEFORE the engine checks: a signed-out 
   const r = await o.engineStartRefusal();
   assert.deepEqual([o.execEnvKind, r?.overridable, r?.engines], ['local', false, ['codex']]);
   assert.match(r.error, /^engine codex \(Plan\): .* is not signed in/);
+});
+
+test('a saved remote default steps aside for a workflow with a locked-down step, and says why (D5)', POSIX, async () => {
+  const o = createOrchestrator({ projectDir: gitDir('psh-remote-locked'), workflowId: 'wf_promo_video', prompt: 'x', guardrailsId: 'permissive',
+    claude: { mock: true }, execEnv: 'loopback', execEnvDefault: true });
+  await o.engineStartRefusal();
+  assert.equal(o.execEnvKind, 'local');
+  assert.equal(o.opts.execEnvFallback, 'the saved Loopback default does not apply to a workflow with a locked-down step ("prerequisites"); it runs locally');
+  assert.equal(o.execEnvStartRefusal(), null);
+});
+
+test('an explicit remote pick on a workflow with a locked-down step is refused, and a local run of it is not', POSIX, async () => {
+  const pick = createOrchestrator({ projectDir: gitDir('psh-remote-locked-pick'), workflowId: 'wf_promo_video', prompt: 'x', guardrailsId: 'permissive',
+    claude: { mock: true }, execEnv: 'loopback' });
+  await pick.engineStartRefusal();
+  assert.equal(pick.execEnvKind, 'loopback');
+  assert.match(pick.execEnvStartRefusal() || '', /the step "prerequisites" runs locked down \(.+\), and its guards cannot run inside the sandbox\. Pick Local for this workflow\./);
+  const local = createOrchestrator({ projectDir: gitDir('psh-local-locked'), workflowId: 'wf_promo_video', prompt: 'x', guardrailsId: 'permissive',
+    claude: { mock: true } });
+  await local.engineStartRefusal();
+  assert.equal(local.execEnvStartRefusal(), null);
 });

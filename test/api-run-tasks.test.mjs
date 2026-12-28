@@ -1,6 +1,3 @@
-// test/api-run-tasks.test.mjs — GET /api/runs/:id/tasks (plan 02 C4, 02-4): the items of a step that runs once per
-// item, started or not, read from the run's task list (`listTasks`) and shaped by `taskEntryOf`. The route module alone
-// on an Express app, over a seeded store in a temp home; a neutral node id (`n_b`, O6, O7).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -15,7 +12,7 @@ import { register } from '../ui/routes/runs/run-tasks.mjs';
 
 useTempHome(after);
 const projectDir = mkdtempSync(join(tmpdir(), 'worca-cc-runtasks-proj-'));
-after(() => rmSync(projectDir, { recursive: true, force: true }));   // only a key source: nothing is written in it
+after(() => rmSync(projectDir, { recursive: true, force: true }));
 
 let srv;
 let base;

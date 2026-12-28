@@ -1,15 +1,6 @@
-// pkg-go: go.mod (any depth; one per module).
-//   provides  go:<module path>; alias = last path element without a /vN suffix (when `aliasable`:
-//             never from a testdata module, a nested module only with a multi-word name)
-//   consumes  every direct `require` (single-line and block form). `// indirect`
-//             requirements are transitive and skipped. A `replace <mod> => ../path`
-//             (local directory) sets target = the member that directory belongs to;
-//             a replaced module that is not required is still a consume.
 import { splitLines, fact, memberForPath, aliasable, onePerKey, isSampleManifest } from './lib/text.mjs';
 import { isTestPath } from '../files.mjs';
 
-// Linear, anchored line regexes (lines are ≤ 1 MB; every quantifier is over one class, and neither the
-// module nor a version token of a replace holds `=`: a line of `=>` runs splits at its first `=>` only).
 const RE = {
   module: /^\s*module\s+"?([^\s"]+)"?/,
   blockOpen: /^\s*(require|replace|exclude|retract|tool|godebug)\s*\(\s*$/,

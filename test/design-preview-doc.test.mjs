@@ -1,6 +1,3 @@
-// test/design-preview-doc.test.mjs
-// Design P3 Task 10: the build doc and the run doc, generated at serve time in memory (M5, M9, M10, Contract issue 4).
-
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM, VirtualConsole } from 'jsdom';
@@ -8,13 +5,12 @@ import { mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, unlinkSync
 import { join, relative } from 'node:path';
 import { safeInlineScript, bridgeScriptTag, stripBuildDoc, renderPreviewDoc } from '../src/core/design/preview-doc.mjs';
 import { assembleDesign, BRIDGE_MARKER } from '../src/core/design/assemble.mjs';
-import { HTML_MAX_DEPTH } from '../src/core/design/html-scan.mjs';
+import { HTML_MAX_DEPTH, HTML_MAX_SCAN_LENGTH } from '../src/core/design/html-scan.mjs';
 import { validatePlan } from '../src/core/design/plan.mjs';
 import { tmpDesign } from './helpers/design-preview-fixture.mjs';
 
 const POSIX = { skip: process.platform === 'win32' ? 'symlinks' : false };
 
-/** Every file under `dir`, recursively. */
 function walkFiles(dir) {
   const out = [];
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -25,7 +21,6 @@ function walkFiles(dir) {
   return out;
 }
 
-/** `[relPath, size, mtimeMs]` for every folder and file under `root`, sorted by path. */
 function snapshotTree(root) {
   const rows = [];
   const walk = (dir) => {
@@ -65,13 +60,10 @@ const STRIP = [
   ['<p title="a &amp; b">x</p>', '<p title="a &amp; b">x</p>'],
   ['<style>.tile{zoom:.25}</style>', '<style>.tile{zoom:.25}</style>'],
   ['<!--worca:sections-->', '<!--worca:sections-->'],
-  // htmlparser2's offsets: a tag after `</p >` starts at that `>`; an upper-case void tag must still close at once
   ['<p>x</p ><a onclick="x">t</a>', '<p>x</p ><a>t</a>'], ['<script>1</script >z', 'z'],
   ['<div><EMBED src=x><p>after</p></div>', '<div><p>after</p></div>'],
-  // a void or self-closed element ends at its own open tag, so the text after it stays
   ['<div><EMBED src=x>mid<p>after</p></div>', '<div>mid<p>after</p></div>'],
   ['<svg><path d="M0" onclick="x"/><text>t</text></svg>', '<svg><path d="M0"/><text>t</text></svg>'],
-  // attribute names keep their case but are compared lower-cased
   ['<a HREF="JavaScript:x" Title="t">u</a>', '<a Title="t">u</a>'], ['<img src="a.png" ONERROR="x">', '<img src="a.png">'],
 ];
 test('stripBuildDoc removes hostile parts and copies everything else byte for byte', () => {
@@ -182,17 +174,15 @@ test('the bridge marker never reaches dist or an export', () => {
   for (const f of files) assert.ok(!readFileSync(f).includes(BRIDGE_MARKER), f);
 });
 
-// Beyond the plan's rows: the rest of the strip list (L3.5), the first of two same-named attributes (the one a browser
-// keeps), an unquoted value ending in `/` (not a self-closed tag), a close implied by an outer close tag, a script
-// cut off at the end, and a call without a nonce, which keeps no script at all.
 const STRIP_MORE = [
   ['<p><frame src="x">a</p>', '<p>a</p>'], ['<frameset cols="1"><p>x</p></frameset>z', 'z'], ['<applet code="x">a</applet>z', 'z'],
   ['<img src="javascript:x" alt="a">', '<img alt="a">'], ['<p data="javascript:x" class="c">t</p>', '<p class="c">t</p>'],
   ['<a href="VBScript:x">t</a>', '<a>t</a>'], ['<a href="javascript:x" HREF="ok" onclick="y">t</a>', '<a>t</a>'],
   ['<svg><use onclick=y href=x/><text>t</text></use></svg>', '<svg><use href="x/"><text>t</text></use></svg>'],
   ['<div><object data="x"><p>y</div>z', '<div></div>z'], ['<p>a<script>1', '<p>a'],
+  ['<p>a</p ><script>1</script>b', '<p>a</p >b'], ['<form><form class="x"><p>a</p></form>', '<form><form class="x"><p>a</p></form>'],
 ];
-test('stripBuildDoc: the rest of the strip list, duplicates, `x/`, implied and cut-off closes; no nonce keeps no script', () => {
+test('stripBuildDoc: the rest of the strip list, duplicates, `x/`, implied and cut-off closes, a space in an end tag, a form in a form; no nonce keeps no script', () => {
   for (const [i, w] of STRIP_MORE) assert.equal(stripBuildDoc(i, { nonce: NONCE }), w, i);
   assert.equal(stripBuildDoc('<script>1</script>x', {}), 'x');
   assert.equal(stripBuildDoc('<script nonce="">1</script>x', { nonce: '' }), 'x');
@@ -207,8 +197,6 @@ test('no plan: the build doc is still P1 tokens, global and shell; the run doc i
   assert.equal(renderPreviewDoc({ workDir: dir.work, kind: 'web', mode: 'run', nonce: NONCE }),
     `<!doctype html><html><head>${bridgeScriptTag({ mode: 'run', nonce: NONCE })}</head><body></body></html>`);
 });
-// What can navigate the frame past the click guard: an SVG set or animate of href, a closed declarative shadow root
-// (the guard cannot see into it) and noscript (never shown with scripting on). The kept bridge is never rewritten.
 const STRIP_NAV = [
   ['<svg><a><set attributeName="href" to="/x" begin="0s" fill="freeze"/><text>t</text></a></svg>', '<svg><a><text>t</text></a></svg>'],
   ['<svg><a><set to="/x" attributeName="href"/><text>t</text></a></svg>', '<svg><a><text>t</text></a></svg>'],
@@ -228,15 +216,12 @@ const STRIP_NAV = [
   [`<script data-worca-bridge nonce="${NONCE}">/* <meta http-equiv="x"> <noscript> <base> */</script><p>x</p>`,
     `<script data-worca-bridge nonce="${NONCE}">/* <meta http-equiv="x"> <noscript> <base> */</script><p>x</p>`],
   ['<a href="&amp;#106;avascript:x" onclick="y">t</a>', '<a href="&amp;#106;avascript:x">t</a>'],
-  // An opener inside a value another opener's walk crossed: its own unquoted value still ends at the next space.
   ["<meta x='<meta a=b http-equiv=r ' c=d>", "<meta x='&lt;meta a=b http-equiv=r ' c=d>"],
 ];
 test('stripBuildDoc: SVG href animations, closed shadow roots and noscript go; the kept bridge is untouched', () => {
   for (const [i, w] of STRIP_NAV) assert.equal(stripBuildDoc(i, { nonce: NONCE }), w, i);
 });
 
-// Markup htmlparser2 reads as text or an attribute value while a browser builds a live element: it never treats
-// noscript as raw text (a browser with scripting on does), and it ignores the MathML and SVG integration points.
 const R = 'http-equiv="refresh" content="0;url=https://evil.example/"';
 const HIDDEN = [
   `<noscript><p title="</noscript><meta ${R}>"></noscript>`,
@@ -265,10 +250,8 @@ const HIDDEN = [
   '<svg></p><style><a id="</style><svg><a><animate attributeName="href" values="/x"/><text>t</text></a></svg>">',
   '<svg><p><style><a id="</style><div><template shadowrootmode="closed"><a href="/x">s</a></template></div>">',
   '<math><title><style><noscript><meta http-equiv="refresh"></noscript></style></title></math>',
-  // A `/` between attributes is skipped, as the tokenizer skips it.
   `<math><title><style><meta/${R}></style></title></math>`,
 ];
-/** What a browser with scripting on would build from `html` that can navigate, template contents included. */
 function liveNavigators(html) {
   const dom = new JSDOM(html, { runScripts: 'dangerously' });
   const found = [];
@@ -289,15 +272,12 @@ function liveNavigators(html) {
   return found;
 }
 test('stripBuildDoc: what htmlparser2 misreads but a browser with scripting on builds is escaped', () => {
-  // The check itself: scripting on, each payload does build a live navigator before the strip.
   for (const p of HIDDEN) assert.notDeepEqual(liveNavigators(`<!doctype html><html><head></head><body>${p}</body></html>`), [], p);
   for (const p of HIDDEN) {
     const out = stripBuildDoc(`<!doctype html><html><head></head><body><section>${p}</section></body></html>`, { nonce: NONCE });
     assert.deepEqual(liveNavigators(out), [], `${p}\n=> ${out}`);
   }
 });
-// A `form` content attribute joins a control to a form anywhere in the doc, and a form's controls override what morphdom
-// walks: without it a control joins only its ancestor form, which the bridge sees before it merges.
 const FORM_ATTR = [
   ['<input form="f" name="nextSibling">', '<input name="nextSibling">'],
   ['<button FORM=g type="button" onclick="x">b</button>', '<button type="button">b</button>'],
@@ -307,7 +287,6 @@ const FORM_ATTR = [
 const FORM_CONTROLS = ['<input form="f" name="nextSibling">', '<button form=f name=firstChild>b</button>', '<select form="f" name="s"></select>',
   '<textarea form="f" name="t"></textarea>', '<output form="f" name="o"></output>', '<fieldset form="f" name="fs"></fieldset>',
   '<object form="f" name="ob"></object>', '<input/form="f">'];
-/** Every element a browser with scripting on would build from `html` that carries a `form` attribute, template contents included. */
 function formAttrs(html) {
   const dom = new JSDOM(html, { runScripts: 'dangerously' });
   const found = [];
@@ -346,26 +325,20 @@ test('build doc: no control in the shell or a finished section keeps a form attr
 test('stripBuildDoc: the escape pass stays linear on openers nested in one long tag', () => {
   const LONG = [
     `<p>${'<meta a '.repeat(60000)}><template x='${'<template y '.repeat(30000)}'>t</template></p>`,
-    // An unquoted value runs to the next space or `>`: here to the end of the text, holding every later opener.
     `<p>${'<meta/a='.repeat(60000)}</p>`,
     `<p>${'<template/a=x'.repeat(40000)}</p>`,
     `<style>:root{--a:1}/*${'<meta/a='.repeat(60000)}*/</style>`,
     `<p>${'<set/a='.repeat(60000)}${'<meta/=='.repeat(60000)}</p>`,
-    // The values the pass reads: an `attributeName` or a `shadowrootmode` running to the end of the text, once per opener.
     `<p>${'<animate/attributeName='.repeat(40000)}</p>`,
     `<p>${'<set/attributename='.repeat(40000)}</p>`,
     `<p>${'<set/attributeName='.repeat(40000)}xhref </p>`,
     `<p>${'<set/attributeName='.repeat(20000)}${'\u00a0'.repeat(200000)} </p>`,
-    // Every unquoted value ends where the same long run of space or `/` starts, which each walk would skip again.
     `<p>${'<set/a='.repeat(64000)}${' '.repeat(64000)}</p>`,
     `<style>${'<META/x='.repeat(64000)}${'\t'.repeat(64000)}</style>`,
     `<p>${'<set/a='.repeat(64000)}${' /'.repeat(32000)}></p>`,
-    // Only a `&` inside the value counts, not one after it.
     '<style><set attributeName=fill>&amp;</style>',
     `<p>${'<input/a='.repeat(60000)}</p>`,
   ];
-  // A `&` or a closed mode escapes every opener: inside a `<style>` (raw text) the first pass leaves them to this one.
-  // The last row's `&` is far from every opener: a search per value is fast but quadratic, so its bound is 1 s.
   const ESCAPED = [
     [`<style>/*${'<template/shadowrootmode='.repeat(40000)}*/</style>`, '<template', '&lt;template'],
     [`<style>/*${'<set/attributeName=a'.repeat(40000)}&*/</style>`, '<set', '&lt;set'],
@@ -380,9 +353,10 @@ test('stripBuildDoc: the escape pass stays linear on openers nested in one long 
     assert.ok(user + system < bound, `${big.slice(0, 40)}: ${(user + system) / 1000} ms of CPU`);
   }
 });
-// htmlparser2 keeps its open elements in an array that every tag shifts or searches, so each tag costs the depth. P1 bounds
-// each piece at HTML_MAX_DEPTH, but a raw-text element left open in one section swallows the next one's `<!--`, and the
-// joined doc then nests without bound: past a shell and a section at P1's bound, the doc is refused.
+test('stripBuildDoc: a doc far longer than a scanned file may be keeps its end', () => {
+  const doc = `<p>${'x'.repeat(HTML_MAX_SCAN_LENGTH)}</p><footer>end</footer>`;
+  assert.equal(stripBuildDoc(doc, { nonce: NONCE }) === doc, true);
+});
 test('stripBuildDoc: a doc nested deeper than a shell and a section can be is refused, and at once', () => {
   const MAX = 2 * HTML_MAX_DEPTH;
   const full = `${'<div>'.repeat(MAX - 2)}${'<img><br><input>'.repeat(3)}<svg><path/><path/></svg><p>x</p>`;
@@ -421,8 +395,6 @@ test('build bridge: a shell naming its html "exports" and its head "module" cann
   w.close();
 });
 test('build bridge: shell markup before <head> naming Document members stops neither morphdom nor the bridge', async () => {
-  // The parser puts what comes before an explicit <head> in the doc before the bridge runs, so Document's named
-  // properties (which override its built-ins) are in place when morphdom loads and the bridge boots.
   const names = ['createElement', 'createElementNS', 'createRange', 'readyState'];
   const html = `<!doctype html><html>${names.map((n) => `<img name="${n}" alt="">`).join('')}<head>${bridgeScriptTag({ mode: 'build', nonce: NONCE })}</head>`
     + '<body><section data-section="hero"><h1>a</h1></section></body></html>';
@@ -430,8 +402,6 @@ test('build bridge: shell markup before <head> naming Document members stops nei
   const errors = [];
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('jsdomError', (e) => errors.push(e.message));
-  // jsdom reads document.addEventListener itself once the constructor returns, so an `<img name="addEventListener">`
-  // would break jsdom: that one is an own property while the doc is parsed, and goes before jsdom's read.
   const dom = new JSDOM(html, { url: 'http://localhost/design-preview/T/build/#n=n1', runScripts: 'dangerously', virtualConsole,
     beforeParse(w) {
       w.parent = { postMessage: (m) => sent.push(structuredClone(m)) };
@@ -441,7 +411,6 @@ test('build bridge: shell markup before <head> naming Document members stops nei
   delete w.document.addEventListener;
   assert.equal(w.document.createElement.localName, 'img', 'named properties override built-ins on Document');
   assert.deepEqual([typeof w.morphdom, errors], ['function', []]);
-  // The real readyState is read: the doc is still loading, so `ready` waits for DOMContentLoaded.
   assert.deepEqual(sent, []);
   await new Promise((r) => w.addEventListener('DOMContentLoaded', r));
   assert.deepEqual(sent.map((m) => m.t), ['ready']);

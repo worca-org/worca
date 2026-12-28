@@ -1,4 +1,3 @@
-// test/parity-reuse.test.mjs — the #919 crawl reuse rule: valid while dev is unchanged and the served output is byte-identical.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';

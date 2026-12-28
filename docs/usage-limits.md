@@ -37,7 +37,8 @@ by the provider's name and "as of" the time of its last reading. Each block has 
 | **Day** | The share of the day used, and when it resets. |
 
 A row reads like "86%" and "resets 14:50". A reset today shows the time alone; a later one shows the day, such as
-"resets Thu 09:00". At 100% the row says **Reached**. Hover a row to see which provider reported it.
+"resets Thu 09:00", and one a week or more away its date, such as "resets Sep 12 09:00". At 100% the row says
+**Reached**. Hover a row to see which provider reported it.
 
 The figures are whatever each provider last told Worca, while a run or chat was using it. They are not fetched on
 demand, so a block can be a little behind; its "as of" time says how much. Two providers are also read every 60
@@ -48,9 +49,11 @@ figure does.
 
 ## When a limit is hit
 
-A run that reaches a provider's limit pauses and keeps its worktree and progress. Its page says
-"Paused: Claude Code's session limit.", or "weekly limit" or "usage limit", depending on what the provider reported. The
-Runs list shows "resets 18:00" next to it.
+A run that reaches a provider's limit pauses and keeps its worktree and progress. Its page says "Paused: Claude
+Code's session limit.", or "weekly limit" or "usage limit", depending on what the provider reported. The Runs list
+shows "resets 18:00" next to it. On another day the day leads, as in "resets Thu 09:00", and from a week away the
+date. Worca writes every such time in your computer's time zone, with 12 or 24 hours as your browser's language
+does.
 
 When the reset time is known, the page also says "It resets at 18:00, in 2h 14m." and offers a button,
 **Resume at 18:05**. The time is five minutes after the reset, so the limit is surely clear. The same
@@ -59,8 +62,8 @@ When the reset time is known, the page also says "It resets at 18:00, in 2h 14m.
 - **Resume at 18:05** schedules the resume. The page then says "Resumes automatically at 18:05" with a countdown,
   the Runs list shows "resumes 18:05", and at that time the run picks up on its own, with nobody there. Click
   **Cancel** to take the schedule back.
-- If that time has passed with the run still paused, the page says "It reset at 18:00. Resume to continue." and you
-  resume it yourself.
+- If that time has passed with the run still paused, the page says "It reset at 18:00. Resume to continue." (on a
+  later day with its day or date, "It reset at Thu, 18:00") and you resume it yourself.
 - If the scheduled resume was missed, for instance because Worca was not running, the page says "The scheduled
   resume at 18:05 was missed" and offers **Cancel**; resume it yourself, or choose **Resume at…** to pick another time.
 - While it fires, the page says "Paused: resuming…".

@@ -1,14 +1,9 @@
-// test/ask-policy-proposal.test.mjs
-// The policy card's validator (src/core/ask/policy-proposal.mjs, docs/team-policy.md "Chat")
-// over fake readers: every kind's happy path and refusals, the edit ops (kinds, inherited
-// attributes, the workspaceRuns block, unset, title / notes), the before → after lines, and the
-// event / notice text.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
 import {
   createPolicyChangeValidator, normalizeEditOps, applyEditOps, describeChanges, describeEntry,
-  policyEventPrompt, policyNoticeText, POLICY_CHANGE_KINDS,
+  policyEventPrompt, policyNoticeText, POLICY_CHANGE_KINDS, POLICY_ERRORS,
 } from '../src/core/ask/policy-proposal.mjs';
 
 const DOC = {
@@ -94,7 +89,6 @@ test('enable here / follow: origins, re-point and every refusal', async () => {
       assert.match((await errs({ kind: 'enable', projectKey: 'bl-00000002', mode: 'follow', delegateTo: 'acme/edge' }))[0], /acme\/edge carries no team policy/);
       assert.match((await errs({ kind: 'enable', projectKey: 'ed-00000003', mode: 'follow', delegateTo: 'acme/billing' }))[0], /acme\/billing follows acme\/gateway; follow acme\/gateway directly/);
       assert.match((await errs({ kind: 'enable', projectKey: 'ed-00000003', mode: 'follow', delegateTo: 'acme/edge' }))[0], /cannot follow itself/);
-      // cycle-3 M1: the old short-form spelling of this project's own slug is still a self-follow (red today: targetUnknown)
       assert.match((await errs({ kind: 'enable', projectKey: 'az-00000009', mode: 'follow', delegateTo: 'dev.azure.com/acme/shop' }))[0], /cannot follow itself/);
       assert.match((await errs({ kind: 'enable', projectKey: 'gw-00000001', mode: 'follow', delegateTo: 'acme/other' }))[0], /carries its own team policy; it cannot be turned into a follower/);
       assert.match((await errs({ kind: 'enable', projectKey: 'bl-00000002', mode: 'follow', delegateTo: 'acme/gateway' }))[0], /already follows acme\/gateway/);
@@ -127,7 +121,6 @@ test('edit: kinds kept/required, hard refused, workspaceRuns, unset, title/notes
       assert.match((await errs({ kind: 'edit', projectKey: 'gw-00000001' }))[0], /at least one of set, unset, title or notes/);
       assert.match((await errs({ kind: 'edit', projectKey: 'gw-00000001', set: [{ key: 'cost.pipelineLimitUsd', value: 30 }, { key: 'cost.pipelineLimitUsd', value: 31 }] }))[0], /changed twice/);
       assert.match((await errs({ kind: 'edit', projectKey: 'gw-00000001', set: [{ key: 'plugins.required', value: [{ name: 'jira', config: { token: 'ghp_abcdefghijklmnopqrstuvwxyz0123456789' } }], kind: 'soft' }] }))[0], /looks like a secret/);
-      // A single-kind field needs no kind; the workspaceRuns block is its own key; several changes summarise as a count.
       const r = await validate({ kind: 'edit', workspaceId: WS.id, title: 'Gateway policy (Q4)',
         set: [{ key: 'guardrails.minimum', value: 'normal' }, { key: 'cost.pipelineLimitUsd', value: 50, forWorkspaceRuns: true }],
         unset: [{ key: 'models.allowed' }] });
@@ -185,6 +178,18 @@ test('the pure edit: normalise, apply (a copy), describe', () => {
   assert.deepEqual(describeChanges(DOC, next).map((c) => c.key), ['guardrails.default', 'run.humanInLoop', 'notes']);
   assert.equal(describeEntry('guardrails.default', { kind: 'default', value: 'secure' }), 'default Strict');
   assert.equal(describeEntry('bogus', { kind: 'soft', value: 1 }), null);
+});
+
+test('a title or notes that hold what the chat was shown in place of a credential are refused, never published', () => {
+  const doc = { ...DOC, title: 'Policy https://bot:Sup3rSecretPw@git.example.test', notes: 'Mirror: https://bot:Sup3rSecretPw@git.example.test\nAsk Mara' };
+  assert.deepEqual(normalizeEditOps({ notes: 'Mirror: https://***@git.example.test\nAsk Ivo' }, doc).errors, [POLICY_ERRORS.masked('notes')]);
+  assert.deepEqual(normalizeEditOps({ title: 'Our policy https://***@git.example.test' }, doc).errors, [POLICY_ERRORS.masked('title')]);
+  assert.equal(normalizeEditOps({ notes: 'Ask Ivo' }, doc).ops.notes, 'Ask Ivo');
+  const listed = { ...DOC, fields: { ...DOC.fields, 'plugins.marketplaces': { kind: 'default', value: ['https://bot:Sup3rSecretPw@git.example.test/m'] } } };
+  const list = (...value) => normalizeEditOps({ set: [{ key: 'plugins.marketplaces', value }] }, listed);
+  assert.deepEqual(list('https://***@git.example.test/m', 'https://git.example.test/n').errors, [POLICY_ERRORS.masked('plugins.marketplaces')]);
+  assert.deepEqual(list('https://git.example.test/n').ops.set[0].entry.value, ['https://git.example.test/n']);
+  assert.equal(normalizeEditOps({ notes: 'Shown as https://***@host' }, DOC).ops.notes, 'Shown as https://***@host', 'it hides nothing here');
 });
 
 test('event and notice text', () => {

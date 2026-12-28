@@ -1,7 +1,3 @@
-// test/workflows-workspace-scan.test.mjs
-// The reserved Workspace scan workflow (wf_workspace_scan) — the hybrid interconnection map (wsmap
-// spec D5): a built-in graph that may carry the unplaceable scan agents AND scripts, runnable, never
-// listed, while a SAVED copy of it is still refused — by the run gate (V4) and by resolveGraph.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -9,7 +5,7 @@ import { rm } from 'node:fs/promises';
 import { useTempHome } from './helpers/temp-home.mjs';
 import {
   WORKSPACE_SCAN_WORKFLOW_ID, GRAPH_WORKSPACE_SCAN_WORKFLOW, RESERVED_WORKFLOW_IDS, isReservedWorkflowId, WORKSPACE_SCAN_DEFAULT_MODELS,
-  GRAPH_WORKSPACE_RESYNTH_WORKFLOW, WORKSPACE_RESYNTH_WORKFLOW_ID, isWorkspaceScanWorkflow,
+  GRAPH_WORKSPACE_RESYNTH_WORKFLOW, WORKSPACE_RESYNTH_WORKFLOW_ID, capabilitiesOf,
 } from '../src/core/graph/builtin-workflows.mjs';
 import {
   readWorkflow, assertRunnableWorkflow, resolveGraph, listWorkflows, writeGraphWorkflow,
@@ -23,14 +19,11 @@ import { WORKSPACE_SCAN_OUTPUT_FILE } from '../src/core/workspace-scan-run.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// runOpts' spawnEnv honours a LOWER ambient cap (min(8, ambient)); start from none so the cap test
-// below reads worca's own 8 whatever the developer shell exports.
 delete process.env.CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY;
 const dirs = [];
 after(() => Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 3 }))));
 const tmp = async () => { const d = tmpDir('worca-cc-wfscan-'); dirs.push(d); return d; };
 
-/** The index's wire list (P2 "Workflow v3"), in template order. */
 const WIRES = [
   'n_task.task->n_extract.task',
   'n_extract.brief->n_scan.brief',
@@ -65,7 +58,6 @@ test('wf_workspace_scan is the reserved hybrid map pipeline, wired exactly as th
   for (const id of ['n_catalog', 'n_join', 'n_render']) assert.deepEqual(cfg[id], { awaitAll: true }, id);
   assert.deepEqual(cfg.n_extract, {});
   assert.equal(Object.isFrozen(GRAPH_WORKSPACE_SCAN_WORKFLOW.nodes[2].config), true, 'deep-frozen');
-  // With no scan models named, the factory defaults resolve onto the scan's agent nodes exactly as the pins did.
   const M = WORKSPACE_SCAN_DEFAULT_MODELS;
   const resolved = await resolveScan();
   for (const id of ['n_scan', 'n_usage']) {
@@ -87,9 +79,9 @@ test('wf_workspace_resynth: seed -> synth -> render, no code graph, reserved, a 
     'n_synth.synthesis->n_render.synthesis', 'n_render.workspace->n_end.result']);
   assert.deepEqual(wf.nodes[2].config, GRAPH_WORKSPACE_SCAN_WORKFLOW.nodes.find((x) => x.id === 'n_synth').config, 'the same synth config as the full scan');
   assert.equal(isReservedWorkflowId(WORKSPACE_RESYNTH_WORKFLOW_ID), true);
-  assert.equal(isWorkspaceScanWorkflow('wf_workspace_scan'), true);
-  assert.equal(isWorkspaceScanWorkflow('wf_workspace_resynth'), true);
-  assert.equal(isWorkspaceScanWorkflow('wf_default'), false);
+  assert.equal(capabilitiesOf('wf_workspace_scan').readOnlyBranches, true);
+  assert.equal(capabilitiesOf('wf_workspace_resynth').readOnlyBranches, true);
+  assert.equal(capabilitiesOf('wf_default').readOnlyBranches, false);
   assert.equal(await readWorkflow(WORKSPACE_RESYNTH_WORKFLOW_ID), wf);
 });
 

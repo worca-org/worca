@@ -1,6 +1,3 @@
-// test/graph-script-meta.test.mjs
-// Script sidecar v2 (spec §3): the normalizer rules, the reserved await id, the
-// prompt-side fields a script input refuses, per-platform maps, ports: "config".
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

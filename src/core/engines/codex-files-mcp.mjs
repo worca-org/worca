@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-// src/core/engines/codex-files-mcp.mjs
-// Worca's read-only file tools for a Codex helper job (the Auto classifier's repo look, the night decider):
-// read_file, grep and glob over the roots on argv, behind the run-read deny rules (deny-rules.mjs
-// RUN_READ_DENY_RULES). A read-only Codex spawn runs with its shell off (codex.mjs CODEX_SHELL_OFF), so these
-// tools are its only view of the disk — the same reader a Codex Ask chat gets (ask/file-deps.mjs), served by
-// the same JSON-RPC stdio server (ask/mcp-stdio.mjs createRpcServer), without any chat tool.
-//   node codex-files-mcp.mjs --root <abs> [--root <abs>]…
 import { createInterface } from 'node:readline';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join, isAbsolute } from 'node:path';
@@ -35,7 +28,6 @@ const TOOLS = [
 
 const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 
-/** The three tools over `roots`, as createRpcServer serves them. Reader errors reach the model as tool errors. */
 export function createFileTools({ roots, signal = null, reader = createAskFileReader({ roots, rules: RUN_READ_DENY_RULES, signal }) }) {
   const wrap = async (fn) => { try { return await fn(); } catch (err) { throw err && err.name === 'AskFileError' ? new AskToolError(err.message) : err; } };
   const calls = {
@@ -46,17 +38,12 @@ export function createFileTools({ roots, signal = null, reader = createAskFileRe
   return { list: () => TOOLS.map((t) => ({ ...t })), call: (name, input) => calls[name](input || {}) };
 }
 
-/** `--root <abs>`, repeatable; a relative or missing value is ignored. */
 export function parseRoots(argv) {
   const roots = [];
   for (let i = 0; i < argv.length; i++) if (argv[i] === '--root' && argv[i + 1] !== undefined && isAbsolute(argv[++i])) roots.push(argv[i]);
   return roots;
 }
 
-/**
- * Write the --mcp-config file that hands a Codex helper job these tools over `roots`, and return its path.
- * The roots ride argv (they are paths, never secrets). `dir` is the caller's scratch folder.
- */
 export function writeFilesMcpConfig({ dir, roots, name = 'files' }) {
   mkdirSync(dir, { recursive: true });
   const path = join(dir, `mcp-${name}-${process.pid}-${Date.now().toString(36)}.json`);

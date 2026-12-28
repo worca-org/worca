@@ -1,6 +1,3 @@
-// test/ui-one-model.test.mjs — spec §5.3: the same recorded run state gives the same dot, symbol, word, status line
-// and actions on the Runs list row and the run page, and the same state and dot on the chat's run line (chat flow
-// plan C18: the line says the run page head's words). Fails if Needs you / Failed is a plain dot.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -8,7 +5,8 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { runModel, groupModel, isFinishedState, MENU_ACTIONS, HEAD_ACTIONS } from '../src/shared/run-model.mjs';
 import { runRing } from '../src/shared/run-ring.mjs';
-import { buildRunsModel, renderRunsList, memberPrsOf } from '../ui/public/runs-list.mjs';
+import { buildRunsModel, renderRunsList } from '../ui/public/runs-list.mjs';
+import { memberPrsOf } from '../ui/public/runs/run-prs.mjs';
 import { createRunLineRow } from '../ui/public/chat/run-line-row.mjs';
 import { paintRunStatus, paintStateLine, syncActions, statusText, statusSplit, stageBarOf } from '../ui/public/run-status-card.mjs';
 import { buildGroupPage, paintGroupPage } from '../ui/public/group-page.mjs';
@@ -18,8 +16,8 @@ import { runPageOn, helloRun } from './helpers/run-page-boot.mjs';
 import * as hd from './helpers/history-detail-boot.mjs';
 import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
 
-const trackDom = useDomRelease(after);   // this file's own windows, released at its end: never the shared app's per test
-const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: hd.historyFetch() });
+const trackDom = useDomRelease(after);
+const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: hd.historyFetch(), hooks: { historyReloadDelayMs: 1 } });
 const bootApp = runPageOn(app);
 const bootDetail = hd.detailOn(app).detail;
 const FINISHED = new Set(['failed', 'stopped', 'ready', 'in-review', 'merged']);
@@ -37,7 +35,6 @@ function listFacts(doc, run, state) {
     ring: item.querySelector('.runs-pick > .status-ring') };
 }
 
-/** The chat's run line (C18) over the same recorded run, as a run this tab has live. */
 function lineFacts(doc, run) {
   const snap = { source: 'live', runId: 'r1', pipelineId: 'p1', title: 'Store tags', status: run.status || '', pendingQuestion: run.pendingQuestion || null,
     run, terminal: ['done', 'stopped', 'error', 'interrupted'].includes(run.status) };
@@ -48,7 +45,6 @@ function lineFacts(doc, run) {
   return facts;
 }
 
-/** The run page's status card and header actions, painted as paintRdStatus paints them (the boot test below proves the wiring). */
 function pageFacts(doc, run) {
   const card = doc.createElement('div');
   const acts = doc.createElement('span');
@@ -77,7 +73,6 @@ test('§5.3 one model: list row, chat line and run page agree for every §2.1 st
     const list = listFacts(doc, row.run, row.state);
     const line = lineFacts(doc, row.run);
     const page = pageFacts(doc, row.run);
-    // A list row wears the status ring in the dot's place (run-ring.mjs); Needs you and Failed keep the dot's symbol.
     const ring = runRing(m, row.run);
     for (const [where, f] of [['list', list], ['page', page]]) {
       assert.equal(f.state, row.state, `${where}: state`);
@@ -90,8 +85,6 @@ test('§5.3 one model: list row, chat line and run page agree for every §2.1 st
         assertDot(f.dot, row, m.word, where);
       }
     }
-    // The chat's line is the run's anchor: its state is the model's and so is its dot's colour, but the dot is plain
-    // (the word after the name says Needs you or Failed, so no "?" or "!") and a bare check once the run is finished.
     assert.equal(line.state, row.state, 'line: state');
     if (isFinishedState(row.state)) {
       assert.ok(line.dot.classList.contains('is-check') && line.dot.querySelector('svg.status-ic'), 'line: a finished run is a check');
@@ -104,8 +97,6 @@ test('§5.3 one model: list row, chat line and run page agree for every §2.1 st
   } })));
 });
 
-// §5a.5: the Needs you alert says what the list row says. The fake Notification, hidden tab and notify
-// flag are test/alerts.test.mjs setup()'s, copied here (no shared harness, by convention).
 test('§5a.5 one model: a Needs you alert\'s body equals the model\'s line and the list row\'s data-line', () => {
   const row = RUN_STATE_ROWS.find((r) => r.state === 'needs-you');
   const dom = trackDom(new JSDOM('<!doctype html><head><title>Worca</title></head><body></body>'));
@@ -164,11 +155,9 @@ test('D22 / D23: rounds and Watch PR read the same on the list row, the chat lin
     assert.equal(list.line, m.line, 'list: data-line');
     for (const [where, f] of [['list', list], ['line', line], ['page', page]]) {
       assert.equal(f.state, row.state, `${where}: state`);
-      // QA 6: a stopped Watch PR is a PR-driven Needs you: the plain amber dot (symbol null) everywhere.
       if (row.symbol !== undefined) assertDot(f.dot, { dot: 'amber', symbol: row.symbol }, 'Needs you', where);
     }
     assert.equal(page.text, statusText(m).text, 'page: the status text');
-    // QA 4: a member row's text never repeats its own PR chip ("In review · PR #759" → "In review").
     assert.ok(member.text && !/PR #/.test(member.text), 'group page: the member line is the status words, never its own PR chip');
     assert.ok(member.dot && member.mark, 'group page: the member row has its mark');
     assert.equal(member.rows, 3, 'a round adds no member row');
@@ -179,14 +168,12 @@ test('D22 / D23: rounds and Watch PR read the same on the list row, the chat lin
   } })));
 });
 
-// ---- the boot half: app.js wires the shared renderer and the model's actions on the real pages ------------------------
 const asking = REPLAY_FRAMES.find((f) => f.pendingQuestion);
 const workingFrame = RUN_STATE_ROWS.find((r) => r.state === 'working').run;
 const frameOf = (f, over = {}) => ({ type: 'state', runId: 'r1', id: 'p1', status: f.status, stepper: f.stepper, steps: f.steps, active: f.active,
   endReached: f.endReached, tokens: f.tokens, progressFacts: f.progressFacts, subAgents: [], totalCostUsd: 1, ...over });
 const shownActions = (root) => [...root.querySelectorAll('[data-model-action]')].filter((b) => !b.hidden && !b.closest('[hidden]')).map((b) => b.dataset.modelAction);
 
-// `row`: the run's History row (the live page reads a finished run's PR and Watch from it, as app.js rdModelRun does).
 async function runPage(frames, { row = null } = {}) {
   const ctx = await bootApp(row ? { fetchHandler: (u) => (u.endsWith('/api/history') ? hd.ok({ pipelines: [row], ghAvailable: true }) : null) } : {});
   helloRun(ctx, { runId: 'r1', pipelineId: 'p1' });
@@ -211,12 +198,8 @@ test('§5.3 boot: #running/r1 paints the state line and the model actions (needs
   await checkRows(CASES.map((c) => ({ name: c.name, run: async () => {
     const { block, bar } = await runPage(c.frames);
     const m = runModel({ ...c.raw, pendingQuestion: c.raw.pendingQuestion || null, pr: null });
-    // Run page restyle run 08: the card has no status block; the header's state line says the state, the step the run
-    // line is on (C18) and the reason.
     assert.equal(block.dataset.state, m.state);
     assert.equal(block.dataset.text, c.line);
-    // Slice 2: Archive and Report live in the run page's ⋯, never in its bar; slice 3: the head actions in the card head;
-    // the one-level page draws the waiting question under its header, so no Answer there.
     assert.deepEqual(new Set(shownActions(bar)), new Set(m.actions.filter((id) => !MENU_ACTIONS.includes(id) && !HEAD_ACTIONS.includes(id) && id !== 'answer')), 'the bar shows the model actions');
     assert.equal(bar.querySelector('[data-model-action="report"]'), null);
     const dot = block.querySelector('.status-dot');
@@ -261,7 +244,6 @@ test('§5.3 boot: stale buttons never linger — done hides Pause; pausing disab
   ]);
 });
 
-// The saved run page's ⋯ (slice 2): Archive lives there, never in the bar. Opens it and returns its items.
 const hdMore = (ctx) => {
   const doc = ctx.window.document;
   doc.querySelector('#hist-detail .hd-bar-more').dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true }));
@@ -274,7 +256,7 @@ async function finishedPage({ row, detail, ghAvailable = false, more = () => nul
   const ctx = await bootDetail({ rows: [row], detail, arms });
   ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'hello', runs: [] }) });
   await hd.settle(ctx.window, 4);
-  hd.go(ctx.window, 'history');   // close the saved run an earlier page left open: the same run reopens from scratch
+  hd.go(ctx.window, 'history');
   await hd.settle(ctx.window);
   await hd.openDetail(ctx, '');
   await hd.settle(ctx.window, 6);
@@ -289,7 +271,7 @@ test('§5.3 boot: the finished page owns its Resume for a resumable paused row, 
       assert.equal(resume.hidden, false);
       assert.equal(end.querySelector('.hd-resume-split').hidden, false);
       assert.equal(resume.dataset.modelAction, 'resume');
-      ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'state', runId: 'other', id: 'zzz', status: 'running' }) });   // paintHdLive again
+      ctx.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'state', runId: 'other', id: 'zzz', status: 'running' }) });
       await hd.settle(ctx.window, 4);
       assert.equal(resume.hidden, false);
       assert.equal(end.querySelector('.hd-resume-split').hidden, false);
@@ -336,11 +318,10 @@ test('§5.3 boot: the finished page owns its Resume for a resumable paused row, 
       const row = { ...hd.ROW, status: 'done', target: 'workspace', pr: gh(11),
         members: [gh(11), gh(12, { mergeable: 'CONFLICTING' }), gh(13, { isDraft: true })].map((pr, i) => ({ memberKey: `m${i}`, name: `p${i}`, projectDir: `/tmp/p${i}`, branch: `f${i}`, sourceBranch: 'main',
           survived: true, affected: true, added: 1, removed: 0, pr })) };
-      // A workspace record loads from /api/workspaces/…/runs/:id (app.js historyDetailUrl).
       const { doc } = await finishedPage({ row, detail: hd.DETAIL, more: (url) => (url.endsWith(`/runs/${row.id}`) ? hd.ok(hd.DETAIL) : null) });
       const block = doc.querySelector('#hist-detail .hd-header > .run-state-line');
       const host = doc.createElement('div');
-      const run = { status: 'done', pr: row.pr, memberPrs: memberPrsOf(row) };   // as app.js histRun builds the row's run
+      const run = { status: 'done', pr: row.pr, memberPrs: memberPrsOf(row) };
       host.append(...renderRunsList(doc, buildRunsModel({ history: [{ ...row, run, memo: {}, mtime: NOW - 60000 }], now: NOW })));
       const a = host.querySelector(`a.runs-row[data-pipeline-id="${row.id}"]`);
       assert.equal(a.querySelector('.runs-pr-word').textContent, 'Conflicts · 3 PRs');
@@ -381,11 +362,8 @@ test('slice 2: the run pages\' bars never make Archive or Report (stopped, merge
   } }))));
 });
 
-// Needle (a), slice 3: the bar keeps only Run after and the live run controls. No ship, View PR, archive, retry, report
-// or Ask for changes button in .rd-actions, for every finished state, on both pages, at Simple and Expert.
 const NEEDLE_URL = 'https://github.com/acme/app/pull/866';
 const NEEDLE_OPEN = { state: 'OPEN', url: NEEDLE_URL, number: 866, isDraft: false, mergeable: 'MERGEABLE' };
-// `state`: the painted state line's state on both pages, so each case is proven to be the state it names.
 const NEEDLE_CASES = {
   stopped: { status: 'stopped', state: 'stopped' },
   merged: { status: 'done', pr: { ...NEEDLE_OPEN, state: 'MERGED' }, state: 'merged' },
@@ -447,7 +425,6 @@ test('needle (a) live · watch stopped · simple', () => needleLive('watch stopp
 test('needle (a) saved · watch stopped · simple', () => needleSaved('watch stopped', 'simple'));
 test('needle (a) live · watch stopped · expert', () => needleLive('watch stopped', 'expert'));
 test('needle (a) saved · watch stopped · expert', () => needleSaved('watch stopped', 'expert'));
-// Run page header: the state line says `head · step`, the card keeps only `rest` (never the word or the step).
 const stages = (label) => ({ mode: 'stages', label, fraction: 0.5, stages: [{ id: label.toLowerCase(), label, state: 'current', agents: [] }] });
 const SPLIT_ROWS = [
   ['working beside a stage bar: the step', { state: 'working', word: 'Working', line: 'Build · Implementation', barLine: 'Implementation', progress: stages('Build') }, true, 'Working', 'Implementation', ''],
@@ -459,7 +436,6 @@ const SPLIT_ROWS = [
   ['failed', { state: 'failed', word: 'Failed', line: 'Build · failed · Implementation', progress: stages('Build') }, false, 'Failed', 'Build', 'Implementation'],
   ['stopped', { state: 'stopped', word: 'Stopped', line: 'Stopped at Implementation', progress: stages('Build') }, false, 'Stopped at Implementation', '', ''],
   ['a round', { state: 'working', word: 'Working', line: 'Running · Round 2 · Build', lineSaysState: true, barLine: null, progress: stages('Build') }, true, 'Running', 'Build', 'Round 2'],
-  // headModel's overrides, merged as paintRunHead merges them.
   ['ready, not landed (head override)', { state: 'ready', word: 'Ready', line: 'Ready to ship · not in main yet', lineSaysState: false, progress: stages('Ready') }, false, 'Ready to ship', '', 'not in main yet'],
   ['needs you through its PR (head override)', { state: 'needs-you', word: 'Needs you', line: 'Needs you · Checks failing', prNeeds: true, progress: stages('Ready') }, false, 'Needs you', '', 'Checks failing'],
   ['nothing known', { state: 'starting', word: 'Starting', line: '' }, false, 'Starting', '', ''],
@@ -487,7 +463,6 @@ test('paintRunStatus lead:false hides the word and the dot, shows only the rest,
     assert.equal(host.dataset.word, m.word);
     assert.equal(host.dataset.line, m.line);
     assert.equal(host.dataset.text, statusText(m, { stageBar: stageBarOf(m) }).text, 'data-text keeps the whole line');
-    // The header and the card split one model: the line's head and step never come back in the card.
     const line = doc.createElement('div');
     paintStateLine(line, { ...m, dot: 'blue' }, { stageBar: stageBarOf(m) });
     assert.equal(line.textContent, step ? `${head} · ${step}` : head);
@@ -499,7 +474,7 @@ test('paintRunStatus lead default unchanged: dot, word and the whole detail show
   const host = doc.createElement('div');
   const m = { state: 'paused', dot: 'amber', word: 'Paused', line: 'Build · paused · cost limit', progress: stages('Build') };
   paintRunStatus(host, m, { lead: false });
-  paintRunStatus(host, m);                                    // and back: nothing stays hidden
+  paintRunStatus(host, m);
   for (const s of ['.run-status-head', '.run-status-head > .status-dot', '.run-status-word', '.run-status-detail']) assert.equal(host.querySelector(s).hidden, false, s);
   assert.equal(host.querySelector('.run-status-word').textContent, 'Paused');
   assert.equal(host.querySelector('.run-status-detail').textContent, 'Build · cost limit');
@@ -536,7 +511,6 @@ test('paintStateLine: with `where`, the step stands where the stage stood', () =
   assert.equal(paint(stopped, { where: '' }), 'Stopped');
   const asking = { state: 'needs-you', word: 'Needs you', line: 'Build · needs you · 2 questions', progress: stages('Build') };
   assert.equal(paint(asking, { where: 'Implementation' }), 'Needs you · Implementation');
-  // Left as today: nodes mode, a working run's own barLine, a part that only contains the stage, a round line.
   const nodesMode = { state: 'working', word: 'Working', line: 'Build', barLine: null, progress: { mode: 'nodes', step: 'x', label: 'Build' } };
   assert.equal(paint(nodesMode, { where: 'Implementation' }), paint(nodesMode));
   const barLine = { state: 'working', word: 'Working', line: 'Build · Implementation', barLine: 'Implementation', progress: stages('Build') };
@@ -546,7 +520,6 @@ test('paintStateLine: with `where`, the step stands where the stage stood', () =
   const round = { state: 'paused', word: 'Paused', line: 'Round 2 · paused', progress: stages('Build') };
   assert.equal(paint(round, { where: 'Implementation' }), 'Paused');
   assert.equal(paint(round, { where: 'Implementation', rest: true }), 'Paused · Round 2');
-  // where is not a string, or the progress has no stage label: today's output.
   assert.equal(paint(paused, { where: null }), 'Paused · Build');
   assert.equal(paint({ ...paused, progress: { ...stages('Build'), label: '' } }, { where: 'Implementation' }), paint({ ...paused, progress: { ...stages('Build'), label: '' } }));
   assert.deepEqual([...host.children], nodes, 'the nodes built once');
@@ -573,4 +546,309 @@ test('paintStateLine is idempotent: the same nodes after two paints, the text an
   assert.ok(nodes[0].classList.contains('is-grey'));
   assert.ok(host.classList.contains('is-link'), 'the host keeps the classes its page toggles');
   assert.doesNotThrow(() => { paintStateLine(null, m); paintStateLine(host, null); });
+});
+
+async function restarted({ paused = {}, hash = 'runs', saved = 'paused', held = true } = {}) {
+  const box = { history: [], hold: null };
+  const ctx = await bootApp({ fetchHandler: (u) => {
+    if (!u.endsWith('/api/history')) return null;
+    if (box.hold) {
+      const body = { pipelines: box.history, ghAvailable: true };
+      const held = box.hold;
+      box.hold = null;
+      return held.then(() => hd.ok(body));
+    }
+    if (box.history === 'fail') return Promise.resolve({ ok: false, status: 500, json: async () => ({ error: 'boom' }) });
+    if (box.history === 'junk') return hd.ok({ notARunList: true });
+    return hd.ok({ pipelines: box.history, ghAvailable: true });
+  } });
+  const ids = { r: ctx.uid('end'), p: ctx.uid('endp') };
+  const row = (status, over = {}) => ({ id: ids.p, projectKey: 'acme', projectDir: '/tmp/p', title: 'Parked one', status,
+    startedAt: '2026-01-01T00:00:00Z', mtime: Date.parse('2026-01-02T03:04:00Z'), ...over });
+  const run = { runId: ids.r, pipelineId: ids.p, title: 'Parked one', projectDir: '/tmp/p', kind: 'run', status: 'paused',
+    pauseReason: 'error', startedAt: '2026-01-01T00:00:00Z', ...paused };
+  box.history = [row(saved, saved === 'paused' ? { pauseReason: 'error' } : {})];
+  ctx.go(held ? hash : 'runs');
+  ctx.recv({ type: 'hello', bootId: `b1-${ids.r}`, runs: held ? [run] : [] });
+  await ctx.settle(6);
+  if (!held) { ctx.go(hash); await ctx.settle(6); }
+  const restart = async () => { ctx.recv({ type: 'hello', bootId: `b2-${ids.r}`, runs: [] }); await ctx.settle(6); };
+  const changed = async (more = {}) => { ctx.recv({ type: 'pipelines-changed', ...more }); await ctx.settle(6); };
+  const doc = ctx.window.document;
+  return { ctx, doc, box, ids, row, restart, changed, run,
+    copy: () => ctx.window.__np.getRun(ids.r),
+    badge: () => doc.querySelector('#nav-needs-count'),
+    sectionOf: () => doc.querySelector(`#runs-list .runs-row[data-run-id="${ids.r}"], #runs-list .runs-item[data-row-key*="${ids.p}"] .runs-row`)?.closest('.runs-sec')?.dataset.section,
+    wordOf: () => doc.querySelector(`#runs-list .runs-row[data-run-id="${ids.r}"], #runs-list .runs-item[data-row-key*="${ids.p}"] .runs-row`)?.closest('.runs-item')?.dataset.stateWord,
+    historyLoads: () => ctx.calls.filter((c) => c.url.endsWith('/api/history')).length };
+}
+function appLine(t) {
+  const row = createRunLineRow({ doc: t.doc, ctx: { fetch: null }, store: t.ctx.window.__np.askRunStore,
+    ident: { runId: t.ids.r, pipelineId: t.ids.p, title: 'Parked one' }, now: () => NOW });
+  const facts = { state: row.el.dataset.state, text: row.el.dataset.text };
+  row.destroy();
+  return facts;
+}
+
+test('#1659: a paused run stopped after a server restart reads Stopped in the Runs list and leaves Needs you', async () => {
+  const t = await restarted();
+  await t.restart();
+  assert.equal(t.sectionOf(), 'needs', 'still paused: the new server can resume it');
+  assert.equal(t.badge().hidden, false);
+
+  t.box.history = [t.row('stopped')];
+  await t.changed();
+  assert.equal(t.copy().status, 'stopped');
+  assert.equal(t.copy().pauseReason, null);
+  assert.equal(t.copy().finishedAtMs, Date.parse('2026-01-02T03:04:00Z'), 'the row\'s own end time, never now');
+  assert.equal(t.wordOf(), 'Stopped');
+  assert.notEqual(t.sectionOf(), 'needs');
+  assert.equal(t.badge().hidden, true);
+  assert.equal(appLine(t).state, 'stopped');
+});
+
+test('#1659: on Chat, a pipelines-changed settles the stale copy: no badge and the chat line reads Stopped', async () => {
+  const t = await restarted({ hash: 'chat' });
+  await t.restart();
+  assert.equal(t.badge().hidden, false);
+  t.box.history = [t.row('stopped')];
+  await t.changed();
+  assert.equal(t.badge().hidden, true);
+  assert.equal(appLine(t).state, 'stopped');
+  assert.doesNotMatch(appLine(t).text, /Paused/);
+});
+
+test('#1659: a restart\'s hello itself loads History on any view while a parked copy is stale', async () => {
+  const t = await restarted({ hash: 'chat' });
+  t.box.history = [t.row('stopped')];
+  await t.restart();
+  assert.equal(t.copy().status, 'stopped');
+  assert.equal(t.badge().hidden, true);
+});
+
+test('#1659: only a parked copy and a fresh ended History row settle anything', async () => {
+  await checkRows([
+    { name: 'a row still paused: the copy stays and counts', run: async () => {
+      const t = await restarted({ hash: 'chat' });
+      await t.restart();
+      await t.changed();
+      assert.equal(t.copy().status, 'paused');
+      assert.equal(t.badge().hidden, false);
+    } },
+    ...['fail', 'junk', 'absent'].map((how) => ({ name: `History ${how}: nothing is settled`, run: async () => {
+      const t = await restarted({ hash: 'chat' });
+      await t.restart();
+      t.box.history = how === 'absent' ? [] : how;
+      await t.changed();
+      assert.equal(t.copy().status, 'paused');
+      assert.equal(t.badge().hidden, false);
+    } })),
+    { name: 'the cached paint settles nothing', run: async () => {
+      const t = await restarted({ hash: 'chat' });
+      await t.restart();
+      t.box.history = [t.row('stopped')];
+      await t.changed();
+      t.copy().status = 'paused';
+      t.box.history = 'fail';
+      t.ctx.go('runs');
+      await t.ctx.settle(6);
+      assert.equal(t.copy().status, 'paused');
+    } },
+    { name: 'a running or pausing copy, and one with a Resume in flight, are untouched', run: async () => {
+      for (const over of [{ status: 'running' }, { status: 'pausing' }, { resumePending: true }]) {
+        const t = await restarted();
+        Object.assign(t.copy(), over);
+        t.box.history = [t.row('stopped')];
+        await t.changed();
+        assert.equal(t.copy().status, over.status || 'paused', JSON.stringify(over));
+      }
+    } },
+    { name: 'a late done(stopped) after the settle changes nothing', run: async () => {
+      const t = await restarted();
+      await t.restart();
+      t.box.history = [t.row('stopped')];
+      await t.changed();
+      const at = t.copy().finishedAtMs;
+      t.ctx.recv({ type: 'done', runId: t.ids.r, status: 'stopped' });
+      await t.ctx.settle(3);
+      assert.equal(t.copy().status, 'stopped');
+      assert.equal(t.copy().finishedAtMs, at);
+      assert.equal(t.badge().hidden, true);
+    } },
+    { name: 'no parked row and no stale copy: a pipelines-changed on Chat loads no History', run: async () => {
+      const t = await restarted({ hash: 'chat', saved: 'done', paused: { status: 'done', pauseReason: null } });
+      const before = t.historyLoads();
+      await t.changed();
+      assert.equal(t.historyLoads(), before);
+    } },
+    { name: 'one extra History load per settled batch at most', run: async () => {
+      const t = await restarted();
+      await t.restart();
+      t.box.history = [t.row('stopped')];
+      const before = t.historyLoads();
+      await t.changed();
+      assert.ok(t.historyLoads() - before <= 2, `the change's load and one more, got ${t.historyLoads() - before}`);
+      const after = t.historyLoads();
+      await t.changed({});
+      assert.ok(t.historyLoads() - after <= 1, 'nothing is stale any more');
+    } },
+  ]);
+});
+
+test('#1659: off the Runs page, a paused History row is read again when the run may have ended or gone', async () => {
+  await checkRows([
+    { name: 'a page loaded after the restart holds no copy: the stop still leaves Needs you', run: async () => {
+      const t = await restarted({ hash: 'chat', held: false });
+      assert.equal(t.copy(), undefined);
+      assert.equal(t.badge().hidden, false, 'the saved paused row counts');
+      t.box.history = [t.row('stopped')];
+      await t.changed();
+      assert.equal(t.badge().hidden, true);
+    } },
+    { name: 'and so does its reconnect hello', run: async () => {
+      const t = await restarted({ hash: 'chat', held: false });
+      t.box.history = [t.row('stopped')];
+      await t.restart();
+      assert.equal(t.badge().hidden, true);
+    } },
+    { name: 'an archive drops the copy and the row behind it is read again', run: async () => {
+      const t = await restarted({ hash: 'chat' });
+      await t.restart();
+      t.box.history = [];
+      await t.changed({ removedRunIds: [], removedPipelineIds: [t.ids.p] });
+      assert.equal(t.copy(), undefined);
+      assert.equal(t.badge().hidden, true);
+    } },
+    { name: 'an archive of a listed run that was not parked is read again too', run: async () => {
+      const t = await restarted({ hash: 'chat', saved: 'done', held: false });
+      const before = t.historyLoads();
+      await t.changed({ removedPipelineIds: [t.ids.p] });
+      assert.equal(t.historyLoads(), before + 1);
+    } },
+    { name: 'a held paused run that a terminal stops (state and done frames only) is read again', run: async () => {
+      const t = await restarted();
+      t.ctx.go('chat');
+      await t.ctx.settle(6);
+      t.box.history = [t.row('stopped')];
+      const before = t.historyLoads();
+      t.ctx.recv({ type: 'done', runId: t.ids.r, status: 'stopped' });
+      await t.ctx.settle(6);
+      assert.equal(t.historyLoads(), before + 1);
+    } },
+    { name: 'a change that arrives while a History load is on its way is not lost in its older answer', run: async () => {
+      const t = await restarted({ hash: 'chat', saved: 'done', held: false });
+      let release;
+      t.box.hold = new Promise((r) => { release = r; });
+      t.box.history = [t.row('paused', { pauseReason: 'error' })];
+      t.ctx.go('runs');
+      await t.ctx.settle(3);
+      t.ctx.go('chat');
+      await t.ctx.settle(3);
+      t.box.history = [t.row('stopped')];
+      await t.changed();
+      release();
+      await t.ctx.settle(6);
+      assert.equal(t.badge().hidden, true);
+    } },
+    { name: 'a burst of changes costs one load at once and one more', run: async () => {
+      const t = await restarted({ hash: 'chat', held: false });
+      const before = t.historyLoads();
+      for (let i = 0; i < 6; i++) app.wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'pipelines-changed' }) });
+      await t.ctx.settle(8);
+      assert.equal(t.historyLoads(), before + 2);
+    } },
+  ]);
+});
+
+test('#1659: an archive or delete names the pipelines, so a tab drops a parked copy the server no longer holds', async () => {
+  await checkRows([
+    { name: 'removedPipelineIds drops it', run: async () => {
+      const t = await restarted();
+      await t.restart();
+      t.box.history = [];
+      await t.changed({ removedRunIds: [], removedPipelineIds: [t.ids.p] });
+      assert.equal(t.copy(), undefined);
+      assert.equal(t.badge().hidden, true);
+    } },
+    { name: 'a copy already settled as stopped goes too: no ghost row after the archive', run: async () => {
+      const t = await restarted();
+      await t.restart();
+      t.box.history = [t.row('stopped')];
+      await t.changed();
+      assert.equal(t.copy().status, 'stopped');
+      t.box.history = [];
+      await t.changed({ removedRunIds: [], removedPipelineIds: [t.ids.p] });
+      assert.equal(t.copy(), undefined);
+      assert.equal(t.doc.querySelector(`#runs-list .runs-row[data-run-id="${t.ids.r}"]`), null);
+    } },
+    { name: 'neither key names it: nothing is dropped', run: async () => {
+      const t = await restarted();
+      await t.restart();
+      t.box.history = [];
+      await t.changed({ removedRunIds: [] });
+      await t.changed({});
+      assert.ok(t.copy());
+    } },
+  ]);
+});
+
+test('#1659: a stopped run with a leftover question reads Stopped, is asked nothing and never counts under Needs you', async () => {
+  const question = { id: 'q1', kind: 'questions', questions: [{ id: 'a', prompt: 'Which?', options: ['x', 'y'] }] };
+  const t = await restarted({ saved: 'stopped', paused: { status: 'stopped', pauseReason: null, pendingQuestion: question } });
+  assert.equal(t.badge().hidden, true);
+  assert.equal(t.wordOf(), 'Stopped');
+  t.box.history = [];
+  await t.changed();
+  t.ctx.go(`running/${t.ids.r}`);
+  await t.ctx.settle(6);
+  const asks = () => {
+    const d = t.doc;
+    return { word: d.querySelector('#run-detail .rd-header .rd-status-word').textContent,
+      line: d.querySelector('#run-detail .rd-header > .run-state-line').dataset.state,
+      panel: !!d.querySelector('#run-detail .rd-questions .qpanel:not(.hidden)'),
+      tab: !!d.querySelector('#run-detail .rd-tab[data-rd-tab="qa"] .rd-tab-badge.is-attn'),
+      menuDot: d.querySelector('#mbar-rollup').hidden === false,
+      badge: t.badge().hidden === false,
+      card: t.ctx.window.__np.askRunStore.get(t.ids.r).pendingQuestion };
+  };
+  const quiet = { word: 'Stopped', line: 'stopped', panel: false, tab: false, menuDot: false, badge: false, card: null };
+  assert.deepEqual(asks(), quiet, 'hello-seeded');
+  t.ctx.recv({ type: 'question', runId: t.ids.r, ...question });
+  await t.ctx.settle(6);
+  assert.deepEqual(asks(), quiet, 'replayed');
+});
+
+test('#1659: a late CANNOT_PAUSE answer to Pause never reopens a run that has finished meanwhile', async () => {
+  await checkRows([['stopped', 'paused'], ['paused', 'pausing']].map(([ended, said]) => ({
+    name: `done(${ended}), then "already ${said}"`,
+    run: async () => {
+      let answer;
+      const ctx = await bootApp({ fetchHandler: (u) => (u.endsWith('/api/pause') ? new Promise((r) => { answer = r; }) : null) });
+      const runId = ctx.uid('late');
+      helloRun(ctx, { runId, pipelineId: ctx.uid('latep') });
+      ctx.go(`running/${runId}`);
+      await ctx.settle(6);
+      ctx.window.document.querySelector('#run-detail .rd-pause').click();
+      await ctx.settle(3);
+      ctx.recv({ type: 'done', runId, status: ended });
+      await ctx.settle(3);
+      answer({ ok: false, status: 409, json: async () => ({ code: 'CANNOT_PAUSE', status: said, error: 'cannot pause' }) });
+      await ctx.settle(6);
+      assert.equal(ctx.window.__np.getRun(runId).status, ended);
+    },
+  })));
+});
+
+test('#1659: a pause that ended while the socket was down does not read the pause time as its finish', async () => {
+  const ctx = await bootApp();
+  const runId = ctx.uid('missed');
+  const pipelineId = ctx.uid('missedp');
+  helloRun(ctx, { runId, pipelineId });
+  ctx.recv({ type: 'done', runId, status: 'paused' });
+  await ctx.settle(3);
+  assert.ok(ctx.window.__np.getRun(runId).finishedAtMs > 0, 'the pause stamped a time');
+  ctx.recv({ type: 'hello', runs: [{ runId, pipelineId, status: 'stopped', kind: 'run' }] });
+  await ctx.settle(6);
+  assert.equal(ctx.window.__np.getRun(runId).status, 'stopped');
+  assert.ok(!ctx.window.__np.getRun(runId).finishedAtMs, 'the end time is unknown, not the pause time');
 });

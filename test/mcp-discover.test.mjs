@@ -1,11 +1,10 @@
-// test/mcp-discover.test.mjs — the read-only reader of other tools' MCP files (src/core/mcp/discover.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync, realpathSync, symlinkSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { discoverMcpConfigs, discoverySources, classifyValue, homeConfigsAllowed } from '../src/core/mcp/discover.mjs';
 import { discoveryView } from '../src/core/ask/mcp-import.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const SECRET = 'sk-live-123';
 const put = (p, text) => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text); };
@@ -24,8 +23,7 @@ function fixture() {
     '// VS Code user servers\n{ "servers": { "docs": { "type": "http", "url": "https://docs.example.test/mcp", "headers": { "Authorization": "Bearer ${input:docs-token}" } }, }, "inputs": [] }\n');
   put(join(home, '.codex', 'config.toml'), '[mcp_servers.linear]\nurl = "https://mcp.linear.app/mcp"\nbearer_token_env_var = "LINEAR_TOKEN"\n');
   put(join(home, '.gemini', 'config', 'mcp_config.json'), JSON.stringify({ mcpServers: { search: { url: 'https://search.example.test/mcp', headers: { 'X-Api-Key': '$SEARCH_KEY' } } } }));
-  put(join(proj, '.cursor', 'mcp.json'), `{ "mcpServers": { "broken": { "env": { "K": "${SECRET}" } `);   // malformed: never closed
-  // proj/.vscode/mcp.json, proj/.mcp.json, proj/.codex/config.toml and proj/.agents/mcp_config.json are missing paths.
+  put(join(proj, '.cursor', 'mcp.json'), `{ "mcpServers": { "broken": { "env": { "K": "${SECRET}" } `);
   return { home, proj, projects: [{ key: 'shop-0000abcd', path: proj }] };
 }
 const run = async (f, extra = {}) => discoverMcpConfigs({ home: f.home, platform: 'darwin', env: {}, projects: f.projects, ...extra });
@@ -190,18 +188,18 @@ test('credentials inside arguments: a URL login, a --flag=URL value, a header li
 
 test('NAME=value arguments, a URL fragment and a command: secrets masked at read, plain ones kept', async () => {
   const out = await discoverMcpConfigs({ home: '/h', platform: 'linux', env: {}, fs: fakeFs({ '/h/.cursor/mcp.json': JSON.stringify({ mcpServers: {
-    dock: { command: 'docker', args: ['run', '-e', 'API_KEY=plain9', '--env=DB_PASSWORD=pw8', '-e', 'LOG_LEVEL=debug', 'KEY=', 'img'] },
+    dock: { command: 'docker', args: ['run', '-e', 'API_KEY=plain9', '--env=DB_PASSWORD=pw8', '-e', 'LOG_LEVEL=debug', 'HOOK=https://h.test/in?token=url6', 'KEY=', 'img'] },
     frag: { url: 'https://h.test/cb#access_token=fr4&x=1' },
     anchor: { url: 'https://h.test/docs#intro' },
     cmd: { command: 'postgres://u:cmd5@h/d' },
   } }) }) });
   const by = (n) => out.servers.find((x) => x.name === n);
-  assert.deepEqual(by('dock').args, ['run', '-e', { secret: true }, { secret: true }, '-e', 'LOG_LEVEL=debug', 'KEY=', 'img']);
+  assert.deepEqual(by('dock').args, ['run', '-e', { secret: true }, { secret: true }, '-e', 'LOG_LEVEL=debug', { secret: true }, 'KEY=', 'img']);
   assert.deepEqual([by('frag').url, by('frag').urlSecret], ['https://h.test/cb', true]);
   assert.deepEqual([by('anchor').url, by('anchor').urlSecret], ['https://h.test/docs#intro', undefined]);
   assert.deepEqual([by('cmd').command, by('cmd').commandSecret, by('cmd').problems], ['', true, ['its command looks like it holds a secret']]);
   const view = discoveryView(out, []);
-  assert.equal(/plain9|pw8|fr4|cmd5/.test(JSON.stringify(out) + JSON.stringify(view)), false);
+  assert.equal(/plain9|pw8|url6|fr4|cmd5/.test(JSON.stringify(out) + JSON.stringify(view)), false);
   assert.deepEqual(view.servers.map((v) => [v.name, v.hasSecrets, v.importable]),
     [['dock', true, false], ['frag', true, false], ['anchor', false, true], ['cmd', true, false]]);
 });
@@ -248,6 +246,15 @@ test('a project pinned through a symlink still finds its Claude Code local-scope
     const out = await discoverMcpConfigs({ home: f.home, platform: 'darwin', env: {}, projects: [{ key: 'shop-0000abcd', path: link }] });
     assert.deepEqual(out.servers.filter((s) => s.scope === 'local').map((s) => s.id), ['claude-code:local@shop-0000abcd:shop-db']);
   } finally { rmSync(f.home, { recursive: true, force: true }); }
+});
+
+test('a project typed in another spelling still finds its Claude Code local-scope entry', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-mcp-typed-');
+  for (const { how, path } of typed) for (const [row, dir] of [[disk, path], [disk.normalize('NFC'), path]]) {
+    put(join(disk, '.claude.json'), JSON.stringify({ projects: { [row]: { mcpServers: { db: { command: 'pg-mcp' } } } } }));
+    const out = await discoverMcpConfigs({ home: disk, platform: 'darwin', env: {}, projects: [{ key: 'shop-0000abcd', path: dir }] });
+    assert.deepEqual(out.servers.filter((s) => s.scope === 'local').map((s) => s.name), ['db'], how);
+  }
 });
 
 test('a URL login inside a longer value (not a whole URL, not NAME=value) is still a secret', () => {

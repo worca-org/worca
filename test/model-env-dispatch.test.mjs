@@ -1,7 +1,3 @@
-// test/model-env-dispatch.test.mjs
-// Phase 3 dispatch wiring: runOpts (phases.mjs) resolves the model's routing
-// env at the ONE funnel every dispatched node/role passes through, so
-// every caller inherits it with no per-caller edits (design §4.4/§4.8).
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -23,7 +19,7 @@ beforeEach(async () => {
   _resetForTests();
   process.env.HOME = home; process.env.USERPROFILE = home;
   process.env.WORCA_HOME = whome;
-  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1'; // catalog guard: HOME is sandboxed above
+  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 });
 after(async () => {
   _resetForTests();
@@ -41,7 +37,6 @@ test('runOpts resolves modelEnv from the dispatched model id', async () => {
   const opts = runOpts({ ...CTX_BASE, claudeOpts: { model: 'routed-model' } }, CALL);
   assert.equal(opts.model, 'routed-model');
   assert.equal(opts.modelEnv.ANTHROPIC_BASE_URL, 'https://proxy.test/v1');
-  // #422: a routed env also carries the CLI tier keys pointed at this id.
   assert.equal(opts.modelEnv.ANTHROPIC_DEFAULT_HAIKU_MODEL, 'routed-model');
 });
 

@@ -1,15 +1,3 @@
-// test/ui-detail-tabs.test.mjs — the generic detail-screen tab engine.
-//
-// initDetailTabs is the table-driven tab bar History's initHdTabs was built from
-// and now delegates to; the Running detail screen (#running/<runId>) is its second
-// consumer. These tests drive it DIRECTLY through window.__np against two
-// throwaway screens — which is the one property History's own suites cannot
-// cover: two detail screens initialised at once must not alias each other's
-// state, the way the old hdTabCells/hdActivateTab module globals did.
-//
-// boot()/settle()/go() are a deliberate local copy of
-// test/ui-history-detail.test.mjs:25-93 (itself a copy of
-// test/ui-history-routing.test.mjs:25-96) — the suites do not import each other.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -18,7 +6,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -29,7 +16,6 @@ async function boot({ fetchHandler, url = 'http://localhost:4317/' } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url }));
   const { window } = dom;
 
-  // jsdom doesn't implement scrollIntoView; the viewer modal calls it on open.
   window.Element.prototype.scrollIntoView = function () {};
 
   const wsBox = { ws: null };
@@ -73,15 +59,13 @@ async function boot({ fetchHandler, url = 'http://localhost:4317/' } = {}) {
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
     try {
       Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true });
-    } catch {
-      /* read-only global already present — leave it */
-    }
+    } catch {}
   }
   globalThis.window = window;
   globalThis.document = window.document;
 
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0)); // let loadProjects/loadConfig settle
+  await new Promise((r) => setTimeout(r, 0));
 
   return { window, calls, wsBox };
 }
@@ -97,7 +81,6 @@ function go(window, hash) {
 
 const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true }));
 
-// A throwaway detail screen: the two hosts initDetailTabs writes into, nothing else.
 function makeScreen(window, ns) {
   const screen = window.document.createElement('div');
   screen.innerHTML = `<div class="${ns}-tabs" role="tablist"></div><div class="${ns}-sections"></div>`;
@@ -111,7 +94,6 @@ const optsFor = (ns) => ({
   idPrefix: ns,
 });
 
-// Three tabs: one always on, one always on with no badge, one gated on ctx.
 function tableWith(log) {
   return [
     { key: 'a', label: 'Alpha', badge: (c) => (c.n == null ? null : String(c.n)), visible: () => true,
@@ -179,7 +161,6 @@ test('a builder that THROWS leaves the section un-stamped and re-arms the tab', 
 
   assert.throws(() => st.activate('b'), /boom/);
   assert.equal(b.dataset.loaded, undefined, 'the stamp lands only AFTER the builder returns');
-  // The toggle phase ran to completion despite the throw: exactly one lit pill.
   assert.equal(screen.querySelectorAll('.rd-tab.active').length, 1);
   assert.equal(screen.querySelectorAll('.rd-sec:not([hidden])').length, 1);
 
@@ -214,7 +195,7 @@ test('buildArgs() is evaluated at ACTIVATION time, not captured at init', async 
     { ...optsFor('rd'), buildArgs: () => [box.rec, 'data'] });
 
   assert.deepEqual(log[0], ['a', 'stub', 'data']);
-  box.rec = 'real';                                  // the row the deep link corrected
+  box.rec = 'real';
   click(window, screen.querySelector('.rd-tab[data-sec="b"]'));
   assert.deepEqual(log[1], ['b', 'real', 'data'],
     'a tab opened after the authoritative record landed sees the NEW record');
@@ -241,11 +222,7 @@ test('two screens keep independent tab state', async () => {
   assert.equal(hist.querySelector('.hd2-sec[data-sec="b"]').dataset.loaded, undefined);
 });
 
-// --- the overflow option (opts.overflow): the tabs that do not fit the line go under "More" ------------------
-
-// The CSS level gate, read the way interface-mode.css reads it.
 const RANK = { simple: 0, advanced: 1, expert: 2 };
-// Table order a · c · b · d · e.
 const overflowTable = () => [
   { key: 'a', label: 'Alpha', badge: () => null },
   { key: 'c', label: 'Gamma', menuIcon: 'cube', level: 'advanced', badge: (x) => (x.n == null ? null : String(x.n)) },
@@ -269,7 +246,6 @@ async function overflowScreen({ level = 'expert', ctx = { n: 13 }, overflow = {}
   const more = () => bar.querySelector('.tab-more');
   const name = (n) => n.dataset.sec || 'more';
   const keys = () => [...bar.children].map(name);
-  // What the CSS draws: every tab but a non-active overflow one (and a hidden or gated one), then More.
   const drawn = () => [...bar.children].filter((n) => !n.hidden && !(n.hasAttribute('data-overflow') && !n.classList.contains('active'))
     && RANK[n.dataset.minLevel || 'simple'] <= RANK[doc.documentElement.dataset.level]).map(name);
   const menu = () => doc.querySelector('body > .wfv-menu');
@@ -350,7 +326,6 @@ test('overflow: a pick opens the tab, which sits lit just before More with the f
   assert.deepEqual(s.drawn(), ['a', 'd', 'more']);
   assert.equal(s.doc.activeElement, s.btn('d'));
   assert.equal(s.screen.querySelector('.rd-sec[data-sec="d"]').hidden, false);
-  // The count is read when the menu opens; the open tab is on the line, so the menu does not list it.
   s.btn('c').querySelector('.rd-tab-badge').textContent = '14';
   click(s.window, s.more());
   assert.deepEqual(s.items().map((i) => [i.label, i.hint, i.checked]), [['Gamma', '14', 'false'], ['Beta', null, 'false'], ['Epsilon', null, 'false']]);
@@ -376,9 +351,9 @@ test('overflow: relayout follows a level change and a hidden tab, closes a menu 
   s.fit(380);
   click(s.window, s.more());
   assert.ok(s.menu());
-  s.btn('b').focus();                                                   // (the menu closes as focus leaves)
+  s.btn('b').focus();
   click(s.window, s.more());
-  root.dataset.level = 'simple';                                        // c and e are gone: a, b and d fit
+  root.dataset.level = 'simple';
   s.tabs().relayout();
   assert.equal(s.more(), null);
   assert.equal(s.menu(), null, 'no menu anchored to a removed button');
@@ -388,12 +363,11 @@ test('overflow: relayout follows a level change and a hidden tab, closes a menu 
   s.tabs().activate('d');
   assert.deepEqual(s.keys(), ['a', 'd', 'c', 'b', 'e', 'more']);
   s.btn('d').focus();
-  s.fit(540);                                                           // d moves back to its table place
+  s.fit(540);
   assert.deepEqual(s.keys(), ['a', 'c', 'b', 'd', 'e']);
   assert.equal(s.doc.activeElement, s.btn('d'), 'a moved button keeps the focus');
-  // A tab hidden while the page is open (the merged Agents place).
   s.tabs().activate('a');
-  root.dataset.level = 'advanced';                                      // a, c, b and d draw 430px
+  root.dataset.level = 'advanced';
   s.fit(429);
   assert.ok(s.more());
   s.btn('c').hidden = true;
@@ -402,7 +376,6 @@ test('overflow: relayout follows a level change and a hidden tab, closes a menu 
   assert.equal(s.more(), null);
   assert.deepEqual(s.keys(), ['a', 'c', 'b', 'd', 'e']);
   assert.equal(s.doc.activeElement, s.btn('b'));
-  // An unchanged order moves nothing.
   s.btn('c').hidden = false;
   s.tabs().relayout();
   const moves = [];
@@ -410,12 +383,10 @@ test('overflow: relayout follows a level change and a hidden tab, closes a menu 
   s.bar.append = (...a) => { moves.push(a); append(...a); };
   s.tabs().relayout();
   assert.equal(moves.length, 0);
-  // More holding the focus when it goes: the selected tab takes it.
   s.more().focus();
   s.btn('c').hidden = true;
   s.tabs().relayout();
   assert.equal(s.doc.activeElement, s.btn('a'));
-  // The same when the focus was inside its open menu (a git frame, say, lands while it is open).
   s.btn('c').hidden = false;
   s.tabs().relayout();
   click(s.window, s.more());
@@ -438,17 +409,13 @@ test('overflow: a rebuild closes the menu it opened and builds one More', async 
   assert.equal(s.bar.querySelectorAll('.tab-more').length, 1);
 });
 
-// --- the width fit: the tabs fold into More when the line does not hold them (tab-fold.mjs; the decision is test/ui-tab-fold.test.mjs) ---
-
-// jsdom does no layout, so a test says how wide each button is and how much room the bar has. Gap 10,
-// bar padding 6 + 4. All five tabs draw 540px; with e folded 490, d too 380, b too 270, c too 160.
 async function fitScreen({ observer = true, ...over } = {}) {
   const s = await overflowScreen(over);
   const { window } = s;
   const widths = { a: 100, c: 100, b: 100, d: 100, e: 100, more: 50 };
   let room = 0;
   window.HTMLButtonElement.prototype.getBoundingClientRect = function () {
-    const drawn = this.isConnected && !(this.hasAttribute('data-overflow') && !this.classList.contains('active'));   // display:none has no width
+    const drawn = this.isConnected && !(this.hasAttribute('data-overflow') && !this.classList.contains('active'));
     return { width: drawn ? widths[this.dataset.sec || 'more'] || 0 : 0 };
   };
   Object.defineProperty(s.bar, 'clientWidth', { configurable: true, get: () => (room ? room + 10 : 0) });
@@ -467,7 +434,7 @@ async function fitScreen({ observer = true, ...over } = {}) {
   window.requestAnimationFrame = (fn) => { frames.set(++ids, fn); return ids; };
   window.cancelAnimationFrame = (id) => { frames.delete(id); };
   const frame = () => { const due = [...frames.values()]; frames.clear(); for (const fn of due) fn(0); };
-  s.init();                                                   // the rebuild that picks up the stubs
+  s.init();
   const resize = () => observers.at(-1).cb([]);
   const setRoom = (px) => { room = px; };
   const fit = (px) => { setRoom(px); resize(); frame(); };
@@ -591,7 +558,6 @@ test('width: a second relayout at the same width leaves the bar as it is', async
   const before = s.bar.innerHTML;
   watch.observe(s.bar, options);
   s.tabs().relayout();
-  // Measuring unfolds the row and folds it again in one task: attributes are written, no node moves.
   assert.deepEqual(records.concat(watch.takeRecords()).filter((r) => r.type === 'childList'), []);
   assert.equal(s.bar.innerHTML, before);
   watch.disconnect();

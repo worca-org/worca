@@ -1,16 +1,10 @@
-// test/ask-api-design-questions.test.mjs
-// Design P5 Task 9: a design chat's clarifying card (`design-questions`, state `asking`) is answered through the card
-// route. A valid answer flips it `answered` and starts a quiet event turn that can build; a bad one is a 400 and the
-// card stays open; a typed message closes it, so a late answer is a 409. A round receipt takes no action there, and
-// with Design switched off both design cards answer 404. One in-process server on the mock engine
-// (test/helpers/design-chat-boot.mjs).
 import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootDesignChat } from './helpers/design-chat-boot.mjs';
 
 const { call, settled, openWs, waitFor, mod } = await bootDesignChat(after);
 const MODEL = { model: 'claude-opus-5-5', effort: 'high' };
-afterEach(() => mod.designBuilds.settled());   // a mock round an event turn started ends inside its test
+afterEach(() => mod._testing.ctx.designBuilds.settled());
 async function asked() {
   const d = (await call('POST', '/api/design', { kind: 'web', title: 'Q' })).body;
   await call('POST', `/api/ask/threads/${d.threadId}/messages`, { text: 'MOCK_DESIGN_ASK please', ...MODEL, design: { designId: d.design.id, pins: [] } });
@@ -61,14 +55,12 @@ test('the [worca context] cards line names a design card by type and state, neve
   const ctx = await mod._testing.resolveAskContext(d.threadId, { view: 'design' });
   assert.deepEqual(ctx.cards.find((x) => x.id === card.id), { id: card.id, type: 'design-questions', state: 'asking', summary: 'Your turn: pick a tone' });
 });
-// setFlags cannot switch `design` off here: the boot helper sets WORCA_FLAGS=design, which locks it (FlagError
-// 'locked'). flagEnabled reads WORCA_FLAGS on every call, so the row flips the env lock itself and puts it back.
 test('with Design switched off both design cards answer 404 and no event turn starts', async () => {
   const { d, card } = await asked();
   const r = (await call('POST', '/api/design', { kind: 'web', title: 'Off' })).body;
   await call('POST', `/api/ask/threads/${r.threadId}/messages`, { text: 'Build it', ...MODEL, design: { designId: r.design.id, pins: [] } });
   const round = (await settled(r.threadId)).messages.flatMap((m) => m.blocks || []).find((b) => b.card?.type === 'design-round');
-  await mod.designBuilds.settled();
+  await mod._testing.ctx.designBuilds.settled();
   const prevFlags = process.env.WORCA_FLAGS;
   process.env.WORCA_FLAGS = '-design';
   let off;
@@ -81,7 +73,6 @@ test('with Design switched off both design cards answer 404 and no event turn st
   assert.ok(!snap.messages.some((m) => m.role === 'user' && /^\[worca event\] design questions card /.test(m.text)));
 });
 
-// Several designs per chat: a questions card names its design, and answering it acts on that design.
 test('answering a questions card of the non-active design makes it active before the event turn, and the turn\'s block names it', async () => {
   const { d, card } = await asked();
   const { createDesign } = await import('../src/core/design/store.mjs');
@@ -120,13 +111,13 @@ test('a questions card of the non-active design answered while a reply runs: the
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.deepEqual(r.body.turn, { deferred: true });
     assert.equal(getThread(d.threadId).activeDesignId, other.id, 'no switch under the running reply');
-    queued = mod.askDeferred.get(d.threadId)?.shift();
+    queued = mod._testing.ctx.askDeferred.get(d.threadId)?.shift();
     assert.equal(typeof queued, 'function', 'the event turn is queued');
   } finally {
     if (mod._testing.askJobs.get(d.threadId) === job) mod._testing.askJobs.delete(d.threadId);
-    if (!mod.askDeferred.get(d.threadId)?.length) mod.askDeferred.delete(d.threadId);
+    if (!mod._testing.ctx.askDeferred.get(d.threadId)?.length) mod._testing.ctx.askDeferred.delete(d.threadId);
   }
-  const started = await queued();   // the drain: the reply ended
+  const started = await queued();
   assert.equal(started.ok, true, JSON.stringify(started));
   assert.equal(getThread(d.threadId).activeDesignId, d.design.id, 'the card\'s design is active as its turn starts');
   assert.match(mod._testing.askJobs.get(d.threadId).turn.prompt, new RegExp(`\\[design chat\\]\\ndesign: ${d.design.id} `));

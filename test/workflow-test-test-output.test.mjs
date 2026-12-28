@@ -1,5 +1,3 @@
-// test/workflow-test-test-output.test.mjs — workflow tests 3b, Task 7 (D74): the test names in a command's output. The fixtures
-// are each tool's own output shape (Step 5 checks them against the real tools on this laptop).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -265,8 +263,6 @@ test('a failing suite with a failing child does not add the suite to fail', () =
   assert.deepEqual(r.fail, ['s > bad']);
 });
 
-// ---- Real tool output (2026-11-12, WSL Ubuntu: pytest 9.2, Jest 30.5 and 29.7, Vitest 5.1; `.c0` colour off, `.c1` on). Each
-// file in test/fixtures/test-output/ is a tool's own output, byte for byte (.superpowers/sdd/tool-formats-report.md).
 const FIX = (name) => readFileSync(new URL(`./fixtures/test-output/${name}`, import.meta.url), 'utf8');
 const S = (list) => [...list].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
 const R = (format, pass, fail, skip, passListed, counts) => ({ format, pass: S(pass), fail: S(fail), skip: S(skip), passListed, counts, truncated: false });
@@ -282,8 +278,6 @@ test('pytest -v (real): SKIPPED/XFAIL/XPASS with a reason before [ NN%] are read
   for (const f of ['pytest-v.c0.txt', 'pytest-v.c1.txt']) {
     assert.deepEqual(parseTestOutput(FIX(f)), R('pytest', PY_PASS, PY_FAIL, ['test_a.py::test_top_skip'], true, PY_COUNTS), f);
   }
-  // XPASS is a pass. XFAIL (an expected failure) is read as a skip, like the counts' "xfailed": never a pass, so a test that keeps
-  // failing as expected is never a pass that "broke", and never a failure that is "still failing".
   assert.deepEqual(parseTestOutput(FIX('extra-pytest-v.txt')), R('pytest', PY_X_PASS, ['test_x.py::test_err'], ['test_x.py::test_skipif', 'test_x.py::test_xf'],
     true, PY_X_COUNTS));
 });
@@ -294,7 +288,6 @@ test('pytest -rA (real): "SKIPPED [1] file.py:9: reason" names the skip by its p
   }
   assert.deepEqual(parseTestOutput(FIX('extra-pytest-rA.txt')), R('pytest', PY_X_PASS, ['test_x.py::test_err'], ['test_x.py:10', 'test_x.py::test_xf'], true,
     PY_X_COUNTS));
-  // A reason holding "::" is still the reason, not a test name.
   assert.deepEqual(parseTestOutput('=== short test summary info ===\nSKIPPED [2] tests/test_b.py:14: needs a::b\n').skip, ['tests/test_b.py:14']);
 });
 
@@ -306,7 +299,6 @@ test('pytest -q and -q -rA (real): the summary line without = bars gives the cou
   for (const f of ['pytest-default.c0.txt', 'pytest-default.c1.txt']) {
     assert.deepEqual(parseTestOutput(FIX(f)), R('pytest', [], PY_FAIL, [], false, PY_COUNTS), f);
   }
-  // A line without bars is the counts only when it is nothing but counts.
   assert.equal(parseTestOutput('=== short test summary info ===\nFAILED t.py::a - x\nwe saw 3 passed runs in 2s\n').counts, null);
 });
 
@@ -324,7 +316,6 @@ test('Vitest default reporter (real, piped): tree lines are not tests; the failu
   for (const f of ['vitest-default.c0.txt', 'vitest-default.c1.txt']) {
     assert.deepEqual(parseTestOutput(FIX(f)), R('vitest', [], VT_FAIL, [], false, VT_COUNTS), f);
   }
-  // A slow test is listed under a collapsed all-pass file: still not a list of every test.
   assert.deepEqual(parseTestOutput(FIX('extra-vitest-default.txt')), R('vitest', [], [], [], false, { passed: 3, failed: 0, skipped: 1 }));
 });
 
@@ -362,7 +353,7 @@ test('a failure after MAX_TESTS names is still kept (a pass makes room); the run
   assert.deepEqual(r.fail, ['late']);
   assert.equal(r.truncated, true);
   assert.equal(r.pass.length + r.fail.length + r.skip.length, MAX_TESTS);
-  const q = createTestOutputParser();   // the report's case: pytest's summary, a FAILED line after 20,000 PASSED ones
+  const q = createTestOutputParser();
   q.line('=========================== short test summary info ============================');
   for (let i = 0; i < MAX_TESTS; i += 1) q.line(`PASSED t.py::p${i}`);
   q.line('FAILED t.py::late_fail - assert 1 == 2');
@@ -377,9 +368,6 @@ test('a run of failures only stays bounded: past MAX_TESTS failures the rest are
   assert.deepEqual([r.fail.length, r.truncated], [MAX_TESTS, true]);
 });
 
-// Vitest's default reporter in the real shape (vitest-default.c0.txt): a file with a failure is expanded as a tree, an all-pass
-// file is one line. Before: a.test.js and b.test.js each fail one test. After: a.test.js is fixed (one line now) and b.test.js
-// still fails the same test. Nothing broke, so a tree listed only before must not read as "lost" or "broke".
 const VT_B_FAILING = ` ❯ b.test.js (5 tests | 1 failed | 1 skipped) 7ms
    ❯ outer b (4)
      × passes b 4ms
@@ -437,10 +425,8 @@ test('Vitest default before and after: tests it listed only on one side are neve
   const ba = beforeAfter(run(false, b), run(false, a));
   assert.deepEqual([ba.level, ba.failingNow, ba.noLongerFail.names], ['failures', { n: 0, names: [] }, ['a.test.js > outer a > fails a']]);
   assert.deepEqual(commandMet({ metWhen: 'breaks-nothing', afterOk: false, ba }), { met: true, why: 'nothing-broke' });
-  // Fixed everywhere (every file one line now): met, nothing "lost".
   const allPass = parseTestOutput(' ✓ b.test.js (5 tests | 1 skipped) 6ms\n ✓ a.test.js (6 tests | 1 skipped) 12ms\n\n Test Files  2 passed (2)\n      Tests  9 passed | 2 skipped (11)\n');
   assert.deepEqual(commandMet({ metWhen: 'breaks-nothing', afterOk: true, ba: beforeAfter(run(false, b), run(true, allPass)) }), { met: true, why: null });
-  // The other way round (a test listed after, not before) is no "broke" either: a.test.js fails anew, which is all it reports.
   const back = beforeAfter(run(false, a), run(false, b));
   assert.deepEqual(commandMet({ metWhen: 'breaks-nothing', afterOk: false, ba: back }), { met: false, why: 'failing-now', n: 1 });
 });

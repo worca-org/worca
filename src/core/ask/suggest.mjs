@@ -1,33 +1,26 @@
-// src/core/ask/suggest.mjs
-// Ask Worca's next-prompt suggestion: after a finished reply, one cheap, tool-less, out-of-turn call writes the
-// short prompt the user is likely to send next (the composer shows it as ghost text). Live-only: never stored.
-// One call per thread at a time — a newer one, or a new turn on the thread, aborts the older one.
 import { auxTextCall, modelReady } from '../title.mjs';
 import { resolveJobModel } from '../model-roles.mjs';
 import { chatDescriptor } from '../engines/chat.mjs';
 import { CHAT_MODEL } from '../engines/chat-descriptor.mjs';
+import { redactHead, redactTail } from './redact.mjs';
 
 export const SUGGESTION_TIMEOUT_MS = 30_000;
-/** Codex's suggestion model: the cheapest priced gpt-5.6 model (list-prices.mjs; its chat descriptor's). */
 export const CODEX_SUGGESTION_MODEL = chatDescriptor('codex').suggestionModel;
-const MAX_LEN = 80;
-const MAX_WORDS = 12;
+const MAX_LEN = 120;
+const MAX_WORDS = 20;
 
 const SYSTEM = [
   "You suggest the user's NEXT message in a chat with Worca's assistant.",
   'Output ONE short prompt the user is likely to send next, written as the user speaking to the assistant,',
-  "2-8 words, on a single line, no quotes, no markdown, no trailing period (e.g. 'Start the run', 'Open a PR', 'Show the failing test').",
-  'It must follow from the last exchange. If no follow-up is clearly useful, output NONE.',
+  "2-8 words is the target; a short answer like 'Yes, plan it' is best; never more than one short sentence. Single line, no quotes, no markdown, no trailing period (e.g. 'Start the run', 'Open a PR', 'Show the failing test').",
+  'It must follow from the last exchange.',
+  "If the assistant's reply ends by asking the user something, or by offering to do something for them, output the user's answer to that ending: accept the offer, or pick one of the options it names (e.g. 'Yes, search for current events', 'Yes, plan it', 'Start with orders only'). Do not ask a new, unrelated question then, and never output NONE then.",
+  'Otherwise, if no follow-up is clearly useful, output NONE.',
   'Never explain, never apologize, never ask the user a question about the task itself.',
+  'Write it in the language the user wrote in.',
 ].join(' ');
 
 let refusalWarned = false;
-/** The suggestion model (model-jobs.mjs `chatSuggestion`): the Quick jobs role, else Worca's Quick default on Claude
- *  Code and Codex — never the chat's own, possibly expensive, model there (no run model). An engine with no Worca
- *  default takes its chat descriptor's model as the floor (Copilot: an included model, no premium request on a paid
- *  plan; Gemini CLI, Goose, OpenCode, Qwen Code: the chat's own model). On Claude a pick that is not ready (a bridged
- *  entry signed out) gives null: no suggestion. A refusal gives null and one console warning per process. The call runs
- *  locked down like the chat, with no MCP server (title.mjs auxTextCall). `deps` (roles, owners, claudeAuth) are test seams. */
 export function suggestionModel(engine, { ready = modelReady, chatModel = null, ...deps } = {}) {
   const e = engine || 'claude';
   const d = e === 'claude' ? null : chatDescriptor(e)?.suggestionModel ?? null;
@@ -43,42 +36,52 @@ export function suggestionModel(engine, { ready = modelReady, chatModel = null, 
   return p.model;
 }
 
-const REFUSAL_RE = /^(?:none\b|n\/a\b|i(?:['’](?:m|d|ll|ve))?\s|sorry\b|apolog|unfortunately\b|as an ai\b)/i;
+const NONE_RE = /^(?:none|n\/a)\b/i;
+const REFUSAL_RE = /^(?:sorry\b|apolog|unfortunately\b|as an ai\b|nothing\b|i(?:['’]m| am) (?:not sure|unsure|sorry|afraid|unable|not able)|i (?:can['’]?t|cannot|can not|won['’]t|don['’]t know|do not know|have no idea)|i['’]d need more)/i;
 
-/** Raw model output → one short single-line prompt, or '' (pure, exported for tests). */
-export function sanitizeSuggestion(raw) {
-  if (!raw || typeof raw !== 'string') return '';
-  let t = raw.replace(/```[\s\S]*?```/g, (m) => m.replace(/```/g, ''));   // drop fence markers
-  t = t.split(/\r?\n/).map((l) => l.trim()).find((l) => l) || '';          // first non-empty line
-  t = t.replace(/^(?:suggestion|next(?: prompt)?|prompt|user)\s*[:\-]\s*/i, '');   // strip a "Suggestion:" label
-  t = t.replace(/^["'“”`]+|["'“”`]+$/g, '').trim();                        // strip wrapping quotes/backticks
-  t = t.replace(/\s+/g, ' ').replace(/\.+$/, '').trim();                   // collapse ws, drop trailing dots
-  if (!t || REFUSAL_RE.test(t) || t.split(' ').length > MAX_WORDS) return '';
+export function judgeSuggestion(raw) {
+  const none = { text: '', reason: 'none' };
+  if (!raw || typeof raw !== 'string') return none;
+  let t = raw.replace(/```[\s\S]*?```/g, (m) => m.replace(/```/g, ''));
+  t = t.split(/\r?\n/).map((l) => l.trim()).find((l) => l) || '';
+  t = t.replace(/^(?:suggestion|next(?: prompt)?|prompt|user)\s*[:\-]\s*/i, '');
+  t = t.replace(/^["'“”`]+|(?<!["'“”`])["'“”`]+$/g, '').trim();
+  t = t.replace(/\s+/g, ' ').replace(/(?<!\.)\.+$/, '').trim();
+  if (!t || NONE_RE.test(t)) return none;
+  if (REFUSAL_RE.test(t)) return { text: '', reason: 'refusal' };
+  if (t.split(' ').length > MAX_WORDS) return { text: '', reason: 'too-long' };
   if (t.length > MAX_LEN) {
-    // Cut at a word boundary, like sanitizeTitle.
     const cut = t.slice(0, MAX_LEN + 1);
     const sp = cut.lastIndexOf(' ');
     t = (sp >= 20 ? cut.slice(0, sp) : t.slice(0, MAX_LEN)).replace(/[\s,;:–—-]+$/, '');
   }
-  return t;
+  return { text: t, reason: null };
 }
 
-/** The call's prompt: the last exchange, both sides clipped (the reply's tail is what the next step follows). */
+export function sanitizeSuggestion(raw) { return judgeSuggestion(raw).text; }
+
+export function suggestionDropLine(threadId, reason) {
+  return `[worca-ask] thread ${threadId}: suggestion dropped (${reason})`;
+}
+
+export function deliverSuggestion({ store, logSuggestionDrop, onOutOfTurn }, threadId, messageId, text) {
+  let stored = false;
+  try { stored = !!store.storeSuggestion(threadId, messageId, text); } catch {}
+  if (!stored) { logSuggestionDrop(threadId, 'stale'); return; }
+  try { onOutOfTurn({ type: 'ask-suggestion', messageId, text }); } catch {}
+}
+
 export function suggestionPrompt(userText, replyText) {
-  const user = String(userText || '').trim().slice(0, 2000);
+  const user = redactHead(String(userText || '').trim(), 2000);
   const reply = String(replyText || '').trim();
-  const tail = reply.length > 4000 ? reply.slice(-4000) : reply;
-  return `The user wrote:\n${user || '(nothing)'}\n\nThe assistant replied:\n${tail}\n\nWrite the user's next message.`;
+  const tail = reply.length > 4000 ? redactTail(reply, 4000) : reply;
+  const ending = tail.slice(-300).split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).pop() || '';
+  return `The user wrote:\n${user || '(nothing)'}\n\nThe assistant replied:\n${tail}\n\nWrite the user's next message.\n\nThe reply ends with:\n${ending}\n\nIf that ending asks the user something or offers to do something, write the user's answer to it (accept the offer or pick an option). Otherwise write the next message, or NONE.`;
 }
 
-/**
- * One suggestion. Never throws: '' on an empty reply, no model, a failure, an abort or a refusal.
- * opts: the aux-call options (cwd, signal, onCost, permissionMode, tools…), plus `model` (required),
- * `engine` ('codex' | anything else = Claude) and `onError(err)` — called once for a failure that is not an abort.
- * @returns {Promise<string>}
- */
 export async function generateSuggestion({ userText, replyText }, opts = {}) {
   if (!String(replyText || '').trim() || !opts.model) return '';
+  const drop = (reason) => { if (typeof opts.onDrop === 'function') { try { opts.onDrop(reason); } catch {} } };
   try {
     const out = await auxTextCall({
       systemPrompt: SYSTEM,
@@ -86,31 +89,32 @@ export async function generateSuggestion({ userText, replyText }, opts = {}) {
       model: opts.model,
       engine: opts.engine && opts.engine !== 'claude' ? opts.engine : null,
     }, opts);
-    return sanitizeSuggestion(out);
+    const j = judgeSuggestion(out);
+    if (!j.text) drop(j.reason);
+    return j.text;
   } catch (err) {
-    if (err?.name !== 'AbortError' && typeof opts.onError === 'function') { try { opts.onError(err); } catch { /* a log sink never fails */ } }
+    if (opts.signal?.aborted) {
+      if (opts.signal.reason?.name === 'TimeoutError') drop('timeout');
+    } else if (err?.name !== 'AbortError') drop('failed');
+    if (err?.name !== 'AbortError' && typeof opts.onError === 'function') { try { opts.onError(err); } catch {} }
     return '';
   }
 }
 
-// ---- one in-flight suggestion per thread --------------------------------------------------------------------
-const pending = new Map();   // threadId → AbortController
+const pending = new Map();
 
-/** Start a suggestion for `threadId`: aborts the thread's older one. */
 export function claimSuggestion(threadId) {
   cancelSuggestion(threadId);
   const c = new AbortController();
   pending.set(threadId, c);
   return c;
 }
-/** A finished call lets go of its slot (only its own: a newer claim may own it already). */
 export function releaseSuggestion(threadId, c) {
   if (pending.get(threadId) === c) pending.delete(threadId);
 }
-/** A new turn on the thread (or its deletion): the suggestion being written is stale. */
 export function cancelSuggestion(threadId) {
   const c = pending.get(threadId);
   if (!c) return;
   pending.delete(threadId);
-  try { c.abort(); } catch { /* already aborted */ }
+  try { c.abort(); } catch {}
 }

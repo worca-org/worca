@@ -1,7 +1,3 @@
-// test/ui-account-menu.test.mjs — pure tests for ui/public/account-menu.mjs: the spend ring around
-// the avatar, the spend card at the top of the account menu and its free-request row, who the corner
-// says is signed in, and the away row. No app.js boot: renderers take `doc` explicitly and return
-// detached DOM; painters write into a copy of the shell's markup.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -15,12 +11,11 @@ import { createLevelController, levelMenuHtml, LEVEL_SHORT, LEVEL_INFO, UI_LEVEL
 import { freeDailyRow } from '../ui/public/openrouter-free-view.mjs';
 import { ICONS } from '../ui/public/icons.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { endsAt, readerWrites } from './helpers/reader-clock.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
-// Local-calendar bounds, as costWindowStart/End build them, so the month reads the same in every zone.
 const OCT = { windowStartMs: new Date(2026, 9, 1).getTime(), windowEndMs: new Date(2026, 10, 1).getTime() };
-// /api/budget sends windowSavedUsd with a limit too; the card must not show it then.
 const LIMIT = { ...OCT, totalLimitUsd: 50, resetPeriod: 'monthly', windowSpendUsd: 20, windowSavedUsd: 12, blocked: false, msUntilReset: 86400000 };
 const NO_LIMIT = { ...OCT, totalLimitUsd: null, resetPeriod: 'monthly', windowSpendUsd: 163.49, windowSavedUsd: 3591.31, blocked: false };
 const FREE = (o) => ({ enabled: true, known: true, limit: 50, remaining: 37, resetAt: '2026-10-09T00:00:00Z', models: [], ...o });
@@ -114,7 +109,7 @@ test('renderSpendCard: Spent/Saved without a limit, Limit/Spent with one, Detail
       assert.equal(card.querySelector('.mini-ring .arc').getAttribute('stroke-dasharray'), ringDash(1, MINI_R));
       const go = card.querySelector('.mc-btn');
       assert.deepEqual([go.textContent, go.dataset.nav, go.dataset.hash, go.classList.contains('btn-primary')], ['Raise limit', 'settings', 'settings/runs/budget', true]);
-      assert.equal(card.querySelector('.mc-note').textContent, 'New runs are blocked until Sun Nov 1, 00:00.');
+      assert.equal(card.querySelector('.mc-note').textContent, endsAt('New runs are blocked until Sun Nov 1,', end));
     } },
     { name: 'figures are painted as text', run: () => {
       const card = renderSpendCard(NO_LIMIT, { doc, fmt: { usd: () => '<b>x</b>', usd4: () => '' } });
@@ -122,6 +117,13 @@ test('renderSpendCard: Spent/Saved without a limit, Limit/Spent with one, Detail
       assert.equal(card.querySelector('.mc-rows dd').textContent, '<b>x</b>');
     } },
   ]);
+});
+
+test('renderSpendCard: a reset time that brings its own full stop ends its sentence', (t) => {
+  readerWrites(t, '12:00 a.m.');
+  const card = renderSpendCard({ ...LIMIT, windowEndMs: new Date(2026, 10, 1).getTime(), blocked: true }, { doc });
+  assert.equal(card.querySelector('.mc-note').textContent, 'New runs are blocked until Sun Nov 1, 12:00 a.m.');
+  assert.ok(card.title.includes('resets Sun Nov 1, 12:00 a.m. Claude Code'), card.title);
 });
 
 test('free-request row: "Free requests today  37 / 50", amber when low, red when out, opens Providers', async () => {
@@ -154,12 +156,9 @@ test('free-request row: "Free requests today  37 / 50", amber when low, red when
   ]);
 });
 
-// ── who is signed in ────────────────────────────────────────────────────────────
-
 const ME = 'ada.lovelace@acme.dev';
 const SHARED = { name: ME, source: 'access', shared: true };
 const SOLO = { name: 'Solo Operator', source: 'operator', shared: false };
-// The corner, the identity card and the away row as the shell ships them (ui/public/index.html).
 const SHELL = `<button type="button" class="acct" id="side-acct"><span class="acct-ring-wrap">
 <svg class="acct-ring" viewBox="0 0 38 38" aria-hidden="true"><circle class="trk" cx="19" cy="19" r="17.5"></circle><circle class="arc" cx="19" cy="19" r="17.5" stroke-dasharray="0 109.96"></circle></svg>
 <span class="acct-ava" aria-hidden="true">P</span><i class="acct-dot" aria-hidden="true"></i></span>
@@ -167,7 +166,6 @@ const SHELL = `<button type="button" class="acct" id="side-acct"><span class="ac
 <div class="mcard id-card" id="acct-id" hidden><span class="mc-k">Signed in as</span><b class="id-name"></b><small class="id-via"></small></div>
 <button type="button" class="mi menu-item away-item sw-item" id="acct-away" role="menuitemcheckbox" aria-checked="false" data-state="here"><svg class="mi-ic" viewBox="0 0 24 24" aria-hidden="true"></svg><span class="mi-lbl">Away</span><span class="mi-hint"></span><span class="switch" aria-hidden="true"></span></button>`;
 const shell = () => new JSDOM(`<!doctype html><body>${SHELL}</body>`).window.document;
-// The walking person's path data, from the one icon set; the corner's badge and the away row both draw it.
 const STEPPED_OUT = [...ICONS['stepped-out'].matchAll(/\bd="([^"]+)"/g)].map((m) => m[1]);
 const dsOf = (el) => [...el.querySelectorAll('path')].map((p) => p.getAttribute('d'));
 
@@ -337,8 +335,6 @@ test('style.css: the away badge is the same 11px dot, slate with a panel-coloure
   assert.doesNotMatch(css, /\.sidebar\.collapsed[^{]*\.acct-dot/, 'the rail keeps the badge');
 });
 
-// ── the away row ────────────────────────────────────────────────────────────────
-
 const C = { window: '22:00-07:00', timeZone: 'UTC', graceMinutes: 30, enabled: false, neverDecide: [] };
 const rowAt = (iso, o = {}) => describeAwayRow({ config: C, toggle: 'auto', localZone: 'UTC', now: Date.parse(iso), ...o });
 
@@ -367,8 +363,6 @@ test('paintAwayRow: aria-checked follows the state under a steady "Away"; one ic
   paintAwayRow(btn, describeAwayRow({ config: null, now: 0 }));
   assert.deepEqual([btn.getAttribute('aria-disabled'), btn.title, btn.getAttribute('aria-checked')], ['true', 'Away mode settings could not be read.', 'false']);
 });
-
-// ── the Interface mode row and its side menu ───────────────────────────────────
 
 const LEVEL_SHELL = `<button type="button" class="mi" id="acct-lvl" role="menuitem" aria-haspopup="menu" aria-expanded="false" aria-controls="lvl-menu"><span class="mi-lbl">Interface mode</span><span class="mi-val">Expert</span></button>
 <div class="lvl-menu" id="lvl-menu" role="menu" aria-label="Interface mode" hidden></div>`;
@@ -404,7 +398,7 @@ test('the level controller paints the menu row and the side menu; choosing there
   const checked = () => [...doc.querySelectorAll('#lvl-menu [aria-checked="true"]')].map((o) => o.dataset.levelChoice);
   assert.deepEqual(checked(), ['simple']);
   const expert = doc.querySelector('#lvl-menu [data-level-choice="expert"]');
-  doc.getElementById('lvl-menu').hidden = false;   // open, as when a person picks: jsdom 30 never focuses inside a hidden menu
+  doc.getElementById('lvl-menu').hidden = false;
   expert.focus();
   expert.click();
   assert.equal(doc.documentElement.dataset.level, 'expert', 'applies at once, before the save answers');
@@ -488,7 +482,7 @@ test('paintAccountCorner: always initials, never an image', () => {
   ];
   for (const [acct, want] of cases) {
     ava.setAttribute('data-worca-level', 'old');
-    ava.replaceChildren(doc.createElement('img'));   // what a hot reload could leave
+    ava.replaceChildren(doc.createElement('img'));
     paintAccountCorner(btn, acct);
     assert.equal(ava.textContent, want);
     assert.equal(ava.querySelector('img'), null);

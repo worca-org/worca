@@ -1,6 +1,3 @@
-// test/cursor-helpers.test.mjs — on a Cursor run worca's helper jobs (title, night decider, Auto classifier) run on
-// Claude (model-env.mjs helperEngineFor): Claude's engine, no cursor-agent bin, never the Cursor run's model. The
-// memory defrag and the workspace scan are agent nodes of the run and stay on Cursor, with no Claude model.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
@@ -40,7 +37,6 @@ test('title: Claude, no cursor-agent bin, no run model, no sandbox', async () =>
   assert.notEqual(t.pick.source, 'run-model');
   assert.notEqual(t.pick.model, 'my-cursor-m');
   assert.equal('sandbox' in t, false);
-  // A Claude run keeps its own bin.
   assert.equal((await createOrchestrator({ projectDir: '/tmp/cursor-helpers', claude: { mock: true, bin: '/x/claude' } })._titleGenOpts()).bin, '/x/claude');
 });
 

@@ -11,16 +11,16 @@ const MAP = loadMap(ROOT, JSON.stringify({ version: 1, docless: { 'run-groups': 
   { name: 'run-groups', doc: null, routes: ['/api/runs/groups'], css: [], html: [] },
   { name: 'mcp-servers', doc: 'docs/mcp-servers.md', routes: ['/api/mcp/'], css: [], html: [] }] }));
 const wrap = (mid) => "import express from 'express';\nimport { getDb } from '../src/core/db.mjs';\nconst app = express();\nlet DRAIN = false;\n"
-  + "app.use(express.static(PUBLIC_DIR, { extensions: ['html'] }));\n" + mid + "// SPA fallback: x\napp.use((q, s, n) => n());\nfunction late() {}\nconst LATE = 1;\n";
-const all = (plan) => [...plan.group.keys()].sort((a, b) => a - b);   // source order, as packFiles gives it
+  + "app.use(express.static(PUBLIC_DIR, { extensions: ['html'] }));\n" + mid + "app.use((req, res, next) => {\n  if (req.path.startsWith('/api/') || req.path.startsWith('/ws')) return next();\n  res.end();\n});\nfunction late() {}\nconst LATE = 1;\n";
+const all = (plan) => [...plan.group.keys()].sort((a, b) => a - b);
 
 test('a route and its single-user helper move together; imports are re-relativized; the file shape is fixed', () => {
   const src = wrap("// list runs\nfunction rows() { return getDb().prepare('x').all(); }\napp.get('/api/runs', (q, s) => s.json(rows()));\n");
   const plan = planRoutes(src, MAP);
   assert.equal(all(plan).length, 2);
-  const out = emitRouteFile({ name: 'runs', feature: 'runs', doc: null, version: 1, stmtIdx: all(plan), plan });
-  assert.match(out.text, /^import \{ getDb \} from '\.\.\/\.\.\/\.\.\/src\/core\/db\.mjs';$/m);
-  assert.match(out.text, /export function register\(app\) \{\n\/\/ list runs\nfunction rows\(\)/);
+  const out = emitRouteFile({ name: 'runs', feature: 'runs', stmtIdx: all(plan), plan });
+  assert.ok(out.text.startsWith("import { getDb } from '../../../src/core/db.mjs';\n\nexport function register(app) {\n"), 'no generated comment');
+  assert.match(out.text, /export function register\(app\) \{\n\/\/ list runs\nfunction rows\(\)/, 'a moved statement keeps its own comment');
   assert.ok(out.text.endsWith("app.get('/api/runs', (q, s) => s.json(rows()));\n}\n"));
   const top = acorn.parse(out.text, { ecmaVersion: 'latest', sourceType: 'module' }).body;
   assert.ok(top.slice(0, -1).every((s) => s.type === 'ImportDeclaration'));
@@ -42,7 +42,7 @@ test('a registration-time read of a const declared after the call site is pinned
 
 test('a helper used by central code stays central and is imported from ../../server.mjs', () => {
   const plan = planRoutes(wrap("function shared() {}\napp.get('/api/runs', shared);\napp.use(shared);\n"), MAP);
-  const out = emitRouteFile({ name: 'runs', feature: 'runs', doc: null, version: 1, stmtIdx: all(plan), plan });
+  const out = emitRouteFile({ name: 'runs', feature: 'runs', stmtIdx: all(plan), plan });
   assert.match(out.text, /import \{ shared \} from '\.\.\/\.\.\/server\.mjs';/);
 });
 
@@ -58,11 +58,10 @@ test('a mid-region app.use is a barrier: routes above and below it register in d
   assert.equal(plan.barriers.length, 1);
   assert.deepEqual([...new Set(plan.group.values())].sort(), ['mcp-servers#0', 'mcp-servers#1']);
   const files = packFiles(plan, MAP);
-  assert.deepEqual(files.map((f) => [f.name, f.segment]), [['mcp-servers/preview', 0], ['mcp-servers/servers', 1]]);   // named by content, not segment
+  assert.deepEqual(files.map((f) => [f.name, f.segment]), [['mcp-servers/preview', 0], ['mcp-servers/servers', 1]]);
 });
 
 test('a move that would swap two overlapping routes keeps the earlier one central', () => {
-  // runs (lines 6, 8) registers before run-groups (line 7), so moving all three would put /:id before /groups
   const plan = planRoutes(wrap("app.get('/api/runs/a', a);\napp.get('/api/runs/groups', b);\napp.get('/api/runs/:id', c);\n"), MAP);
   const flips = orderFlips(plan, packFiles(plan, MAP));
   assert.deepEqual([...flips.keys()].map((i) => plan.body[i].loc.start.line), [7]);
@@ -79,20 +78,31 @@ test('registration order: features by their first statement per segment, areas i
   assert.deepEqual(registrationOrder([...files].reverse()), [...files]);
   const idx = routeIndex(files, plan);
   assert.deepEqual([...idx.keys()].sort(), ['ui/routes/index.mjs', 'ui/routes/mcp-servers/index.mjs', 'ui/routes/run-groups/index.mjs', 'ui/routes/runs/index.mjs']);
+  assert.doesNotMatch([...idx.values()].join(''), /\/\//, 'no generated comment');
   assert.match(idx.get('ui/routes/index.mjs'), /^ {2}Object\.freeze\(\[\.\.\.m_run_groups\.SEGMENTS\[0\], \.\.\.m_runs\.SEGMENTS\[0\]\]\),/m);
   assert.match(idx.get('ui/routes/index.mjs'), /^ {2}Object\.freeze\(\[\.\.\.m_mcp_servers\.SEGMENTS\[1\], \.\.\.m_runs\.SEGMENTS\[1\]\]\),/m);
   assert.match(idx.get('ui/routes/runs/index.mjs'), /^import \* as m_runs_runs from '\.\/runs\.mjs';$/m);
   assert.match(idx.get('ui/routes/runs/index.mjs'), /^ {2}Object\.freeze\(\[m_runs_runs\]\),/m);
-  assert.match(idx.get('ui/routes/runs/index.mjs'), /^ {2}Object\.freeze\(\[m_runs_x\]\),/m);   // the index, not the name, records the segment
-  // orderFlips checks this same order: the files it reads are packFiles' own, already in registrationOrder
+  assert.match(idx.get('ui/routes/runs/index.mjs'), /^ {2}Object\.freeze\(\[m_runs_x\]\),/m);
   assert.equal(orderFlips(plan, files).size, 0);
+});
+
+test('the index registers mixed features in the order that was checked for a route hiding another one, not by name', () => {
+  const plan = planRoutes(wrap("app.get('/api/runs/x', a);\napp.get('/api/mcp/servers', b);\napp.get('/api/runs/groups', c);\napp.get('/api/runs/y', d);\napp.get('/api/mcp/preview', e);\n"), MAP);
+  const files = packFiles(plan, { ...MAP, naming: { ...MAP.naming, areaMinLines: 1 } });
+  assert.deepEqual(files.map((f) => f.name), ['runs/x', 'runs/y', 'mcp-servers/servers', 'mcp-servers/preview', 'run-groups/groups']);
+  const idx = routeIndex(files, plan);
+  const row = (file) => /^ {2}Object\.freeze\(\[(.*)\]\),$/m.exec(idx.get(file))[1].split(', ');
+  const featureOf = (spread) => /^\.\.\.m_(\w+)\./.exec(spread)[1].replaceAll('_', '-');
+  const registered = row('ui/routes/index.mjs').flatMap((spread) => row(`ui/routes/${featureOf(spread)}/index.mjs`));
+  assert.deepEqual(registered, files.map((f) => `m_${f.name.replace(/[/-]/g, '_')}`));
 });
 
 test('layering: a route file imports only ../../server.mjs and the re-pointed specifiers of its own statements', () => {
   const src = wrap("function rows() { return getDb().prepare('x').all(); }\napp.get('/api/runs', (q, s) => s.json(rows()));\nfunction shared() {}\napp.get('/api/runs/groups', shared);\napp.use(shared);\n");
   const plan = planRoutes(src, MAP);
   for (const f of packFiles(plan, MAP)) {
-    const out = emitRouteFile({ name: f.name, feature: f.feature, doc: null, version: 1, stmtIdx: f.stmtIdx, plan });
+    const out = emitRouteFile({ name: f.name, feature: f.feature, stmtIdx: f.stmtIdx, plan });
     const specs = [...out.text.matchAll(/^import .* from '([^']+)';$/gm)].map((m) => m[1]);
     for (const sp of specs) assert.ok(sp === '../../server.mjs' || sp === 'express' || sp === '../../../src/core/db.mjs', `${f.name}: ${sp}`);
   }
@@ -107,6 +117,6 @@ test('relSpecifier: relative paths move two levels (ui/routes/FEATURE), bare spe
 test('a helper that writes a central let stays central for good (the fixed point settles)', () => {
   const plan = planRoutes(wrap("function bump() { DRAIN = true; }\napp.get('/api/runs', (q, s) => { bump(); s.end(); });\n"), MAP);
   assert.deepEqual(all(plan).map((i) => plan.body[i].type), ['ExpressionStatement']);
-  const out = emitRouteFile({ name: 'runs', feature: 'runs', doc: null, version: 1, stmtIdx: all(plan), plan });
+  const out = emitRouteFile({ name: 'runs', feature: 'runs', stmtIdx: all(plan), plan });
   assert.match(out.text, /import \{ bump \} from '\.\.\/\.\.\/server\.mjs';/);
 });

@@ -1,13 +1,9 @@
-// test/chat-source-branch-gate.test.mjs — the one gate (src/core/chat-source-branch-gate.mjs) that decides which git
-// targets of a chat run card have no branch under "Chat asks me" and "Fixed branch": branchNeeds
-// against fakes, targetsForBody's never-rejecting resolution, cardBranchGate's top-level mode, and the one-decider grep.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SERVER_MJS } from '../src/core/read-server-source.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { branchNeeds, cardBranchGate, targetsForBody, fixedSources, fixedSourceRefusal } from '../src/core/chat-source-branch-gate.mjs';
@@ -16,7 +12,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 useTempHome(after);
 
 const T = (key, extra = {}) => ({ key, name: key, path: `/repos/${key}`, row: { key, name: key, path: `/repos/${key}`, vcs: 'git' }, ...extra });
-/** Fake deps: per-key modes ({ mode, source }), `user` as the no-project answer under null, everything git unless told otherwise. */
 function deps({ modes = {}, user = { mode: 'current', source: 'default' }, gitOn = true, folder = [], notRepo = [], seen = [] } = {}) {
   return {
     gitOn: () => gitOn,
@@ -111,10 +106,9 @@ test('R-arch-12: one decider — each gate function is called only by its named 
   walk(join(root, 'src')); walk(join(root, 'ui'));
   const callers = (name) => files.filter((f) => readFileSync(f, 'utf8').split('\n')
     .some((line) => line.includes(`${name}(`) && !/export (async )?function/.test(line))).map((f) => relative(root, f).split('\\').join('/')).sort();
-  assert.deepEqual(callers('chatSourceBranchMode'), ['src/core/chat-source-branch-gate.mjs', SERVER_MJS]);   // the server's chat context header reads it too
+  assert.deepEqual(callers('chatSourceBranchMode'), ['src/core/chat-source-branch-gate.mjs', 'ui/server/ask-context.mjs']);
   assert.deepEqual(callers('branchNeeds'), ['src/core/ask/proposal.mjs', 'src/core/chat-source-branch-gate.mjs']);
-  // ui/routes/runs/run-sequences.mjs: the run sequence card's door applies the same gate as a card start (plan 04 D19, C4 step 4).
-  assert.deepEqual(callers('chatCardBranchGate'), ['ui/routes/runs/run-sequences.mjs', SERVER_MJS]);
+  assert.deepEqual(callers('chatCardBranchGate'), ['ui/server/run-sequences.mjs', 'ui/server/run-start.mjs']);
   assert.deepEqual(callers('fixedSources'), ['src/core/ask/proposal.mjs', 'src/core/chat-source-branch-gate.mjs']);
   assert.deepEqual(callers('cardBranchGate'), ['ui/routes/new-run/run-defaults.mjs']);
 });
@@ -153,4 +147,6 @@ test('fixedSourceRefusal: missing, no name, stale (project vs workspace), remote
   const unchecked = await fixedSourceRefusal([e('api', 'x'), e('web', 'y')], { workspace: true, resolveRef: answer({ api: ok, web: { ok: false, kind: 'stale' } }) });
   assert.deepEqual(unchecked.members, ['web']);
   assert.match(unchecked.error, /could not be reached/);
+  const silent = await fixedSourceRefusal([e('web', 'y')], { workspace: true, resolveRef: answer({ web: new Error('git gave no answer in /repos/web: it was ended') }) });
+  assert.match(silent.error, /could not be checked: git gave no answer in \/repos\/web: it was ended\. Start the run again\.$/);
 });

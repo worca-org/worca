@@ -1,5 +1,3 @@
-// test/trusted-proxies.test.mjs — X1: one rule for a trusted identity header, on the UI server and the broker's
-// key page: WORCA_IDENTITY_HEADER is believed only from WORCA_IDENTITY_TRUSTED_PROXIES.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseAddressList, createTrustedPeerCheck, identityHeaderTrust } from '../src/core/trusted-proxies.mjs';

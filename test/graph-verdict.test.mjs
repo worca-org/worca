@@ -1,5 +1,3 @@
-// test/graph-verdict.test.mjs — the verdict vocabulary, and protocol.mjs
-// reading reviews through the shared core.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
@@ -20,8 +18,6 @@ test('severities, the blocking set and normalizeSeverity (trim, lowercase, alias
     { name: 'normalizeSeverity: trims, lowercases, defaults to major (E7: silence is not approval)', run: () => {
       assert.equal(verdict.normalizeSeverity('  CRITICAL '), 'critical');
       assert.equal(verdict.normalizeSeverity('Major'), 'major');
-      // A misspelled or new severity blocks: it costs at most one bounded fix cycle,
-      // while reading "high" as minor could ship a SQL injection unreviewed.
       for (const v of ['nonsense', 'catastrophic', 'majr', 'medium', 'error', '', 1, {}, [], undefined, null, { level: 'critical' }]) {
         assert.equal(verdict.normalizeSeverity(v), 'major', JSON.stringify(v));
       }
@@ -51,7 +47,6 @@ test('hasBlocking / blockingIssues read a review tolerantly', () => {
     assert.equal(verdict.hasBlocking(bad), false);
     assert.deepEqual(verdict.blockingIssues(bad), []);
   }
-  // An unknown severity normalizes to major => blocking (E7).
   assert.equal(verdict.hasBlocking({ issues: [{ severity: 'catastrophic' }] }), true);
   assert.equal(verdict.hasBlocking({ issues: [{ title: 'no severity at all' }] }), true);
 });
@@ -136,7 +131,6 @@ test('normalizeReview: closed issues (status fixed/resolved/wontfix) leave `issu
   assert.deepEqual(r.issues.map((i) => i.title), ['open one', 'still open']);
   assert.deepEqual(r.closed.map((i) => [i.title, i.status]), [['was fixed', 'fixed'], ['resolved', 'resolved'], ["won't fix", 'wontfix']]);
   assert.equal(protocol.hasBlocking({ issues: [{ severity: 'critical', status: 'fixed' }].filter(() => false) }), false);
-  // No closed issues: no key (the shape every existing caller compares).
   assert.equal(Object.hasOwn(protocol.normalizeReview({ issues: [], summary: '' }), 'closed'), false);
 });
 
@@ -147,7 +141,6 @@ test('normalizeReview: a top-level reject verdict with no blocking issue blocks 
     assert.match(r.issues[0].title, /verdict/i);
   }
   assert.equal(protocol.hasBlocking(protocol.normalizeReview({ verdict: 'approve', issues: [] })), false);
-  // A reject that already lists a blocking issue gets no synthetic one.
   const listed = protocol.normalizeReview({ verdict: 'reject', issues: [{ severity: 'major', title: 'x' }] });
   assert.equal(listed.issues.length, 1);
 });
@@ -172,4 +165,27 @@ test('readVerdict: only a direct parse or ONE fenced block (1.4); unknown severi
     assert.equal(u.issues[0].severity, 'major');
     assert.deepEqual(u.unknownSeverities, ['catastrophic']);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('stoppedOf: valid, trimmed, collapsed and clipped; null for no stop; undefined for malformed', () => {
+  assert.deepEqual(verdict.stoppedOf({ reason: '  the   base\n check failed ' }), { reason: 'the base check failed' });
+  const long = verdict.stoppedOf({ reason: 'x'.repeat(2500) });
+  assert.equal(long.reason.length, verdict.STOP_REASON_MAX);
+  assert.ok(long.reason.endsWith('…'));
+  assert.equal(verdict.STOP_REASON_MAX, 2000);
+  assert.equal(verdict.stoppedOf({ reason: 'z'.repeat(1200) }).reason.length, 1200);
+  const huge = verdict.stoppedOf({ reason: 'z'.repeat(2500) }).reason;
+  assert.equal(huge.length, 2000);
+  assert.ok(huge.endsWith('…'));
+  for (const none of [null, undefined, false]) assert.equal(verdict.stoppedOf(none), null);
+  for (const bad of [true, {}, { reason: '' }, { reason: '   ' }, { reason: 42 }, 'x']) {
+    assert.equal(verdict.stoppedOf(bad), undefined, JSON.stringify(bad));
+  }
+});
+
+test('isStopped reads the normalised shape and never throws', () => {
+  assert.equal(verdict.isStopped({ issues: [], stopped: { reason: 'r' } }), true);
+  for (const no of [null, undefined, {}, { stopped: null }, { stopped: { reason: '' } }, { stopped: true }]) {
+    assert.equal(verdict.isStopped(no), false);
+  }
 });

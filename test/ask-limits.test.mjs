@@ -1,7 +1,3 @@
-// test/ask-limits.test.mjs
-// P1/T5: Ask Worca per-turn limits in settings.json (ask-worca-design.md §6.9, D12)
-// and their fresh reader. Settings sandbox: settingsFile() lives under HOME,
-// not WORCA_HOME (same pattern as test/cost-settings.test.mjs).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir, writeFile } from 'node:fs/promises';
@@ -10,7 +6,7 @@ import {
   askMaxTurns, askMaxBudgetUsd, setAskMaxTurns, setAskMaxBudgetUsd, assertAskLimitInputs,
   DEFAULT_ASK_MAX_TURNS, DEFAULT_ASK_MAX_BUDGET_USD, settingsFile, readSettings,
 } from '../src/core/settings.mjs';
-import { askLimits } from '../src/core/ask/limits.mjs';
+import { ASK_LIMITS, askLimits } from '../src/core/ask/limits.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -120,4 +116,13 @@ test('askLimits() reads the settings fresh on every call (D12) and accepts injec
   await setAskMaxBudgetUsd(null);
   assert.deepEqual(askLimits(), { maxTurns: 3, maxBudgetUsd: null }, 'no caching');
   assert.deepEqual(askLimits({ readMaxTurns: () => 9, readMaxBudgetUsd: () => 0.25 }), { maxTurns: 9, maxBudgetUsd: 0.25 });
+});
+
+test('a run log or a timeline is never too long to reach the chat as text: a longer tool result becomes a file the chat may not read', () => {
+  for (const k of ['runLogDefaultBytes', 'runLogMaxBytes', 'timelineMaxBytes', 'webPageMaxChars']) assert.ok(ASK_LIMITS[k] <= 30_000, k);
+});
+
+test('the longest wait for a command ends before fetch gives up on it, after 300 s', () => {
+  assert.ok(ASK_LIMITS.commandWaitMaxSec < 300);
+  assert.ok(ASK_LIMITS.commandWaitDefaultSec <= ASK_LIMITS.commandWaitMaxSec);
 });

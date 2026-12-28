@@ -1,4 +1,3 @@
-// test/ui-workflow-test-criteria-rows.test.mjs — board 6: a criterion's verdict per version, why, proof, trust, Agree / Disagree.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -63,7 +62,6 @@ test('the side by side shows the group after Automatic checks, and Agree reaches
   assert.deepEqual(sent, [[12, true]]);
 });
 
-// P4-M6 (board 53): after an answer, Undo, the "Not checked" rows, and board 36's proof from the changes.
 const dom = () => new JSDOM('<!doctype html><body></body>').window.document;
 const mount = (doc, els) => { for (const e of els) doc.body.append(e); return doc; };
 const tick = () => new Promise((r) => setImmediate(r));
@@ -88,7 +86,6 @@ test('P4-M6: after Disagree the box says so with Undo; Undo takes it back and th
   assert.deepEqual(sent, [[12, false], [12, null]]);
   assert.equal(why.querySelector('.wft-said'), null);
   assert.deepEqual([...why.querySelectorAll('button')].map((b) => [b.textContent, b.disabled]), [['Agree', false], ['Disagree', false]]);
-  // Pre-merge QA (P12): each answer button names what it answers, the visible word first.
   for (const b of why.querySelectorAll('button')) {
     assert.match(b.getAttribute('aria-label'), new RegExp(`^${b.textContent}: Names a success metric with a number, and how to measure it · `));
   }
@@ -112,6 +109,17 @@ test('P4-M6: after Agree, "You agreed." with a check; a failed answer gives the 
   await tick();
   assert.equal(why.querySelector('.wft-said').textContent, 'You agreed.Undo', 'not taken back: the answer stays');
   assert.equal(why.querySelector('.wft-said button').disabled, false);
+});
+
+test('an answer that brings the first words about trust shows them, and the answer with its Undo', async () => {
+  const doc = dom();
+  mount(doc, criteriaGroup(doc, { n: 2, a: v(true), b: v(false, { trust: null }) }, { a: 'v4', b: 'v5 draft' }, {
+    actions: { answer: async (_id, agree) => ({ answer: agree, trust: R }) } }));
+  const why = doc.querySelector('.wft-crit-why');
+  why.querySelector('button.wft-agree').click();
+  await tick();
+  assert.equal(why.querySelector('.wft-crit-trust')?.textContent, "Worca's checking of this criterion is reliable: it agrees with people 19 of 20 times.");
+  assert.equal(why.querySelector('.wft-said')?.textContent, 'You agreed.Undo');
 });
 
 test('P4-M6: after a reload the earlier answer shows, not the buttons', () => {

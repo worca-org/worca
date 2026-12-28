@@ -1,18 +1,8 @@
-// test/helpers/design-preview-fixture.mjs
-// Shared work folders for the Design preview tests (P3 Tasks 10, 12 and 13): a `work/` tree that P1's assembler
-// reads, optionally carrying hostile markup or a shell with 20 nested slots (M5).
-
 import { after } from 'node:test';
 import { mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpDir } from './tmp.mjs';
 
-/**
- * Markup a model could write into a section, each part trying to run `fire(n)` (n counts from 1) in its own way.
- * Markup only: nothing here runs outside the doc under test.
- * @param {(n: number) => string} fire the code a payload would run, e.g. `(n) => 'window.__pwn=' + n`
- * @returns {string}
- */
 export function hostileMarkup(fire) {
   let n = 0;
   const F = () => fire(++n);
@@ -39,23 +29,12 @@ const FINE_COUNT = 40;
 const FINE_ROWS = 5;
 const FINE_PER_ROW = 4;
 
-/** `shell.html`: the head, then the body, whose `<header>` is followed by `rows` (markup) and the sections container. */
 function shellHtml({ hostile, rows }) {
   return `${HEAD}${hostile ? HOSTILE_HEAD : ''}<!--worca:head--></head>`
     + `<body${hostile ? ' onload="window.__pwn=1"' : ''}><header>H</header>${rows}`
     + '<main><!--worca:sections--></main><!--worca:foot--></body></html>';
 }
 
-/**
- * Writes a design's `work/` folder (creating it) and returns the plan written to `plan.json`.
- * - Default: a web plan with `hero` (done in `.crew.json`, written) and `price` (planned, left unstarted).
- * - `hostile`: `hero` embeds `hostileMarkup`, and the shell adds a `meta` refresh, a `base` and a `body` `onload`.
- * - `fine`: 40 sections `s0`-`s39`, all planned. The shell nests `s0`-`s19` in five `div.row`s of four slots each,
- *   right after `<header>` and outside `svg`, `math`, `select` and `template`; P1 puts `s20`-`s39` in `<main>`.
- * @param {string} work
- * @param {{ hostile?: boolean, fine?: boolean }} [opts]
- * @returns {object} the plan
- */
 export function writeDesignWork(work, { hostile = false, fine = false } = {}) {
   mkdirSync(join(work, 'sections', 'hero'), { recursive: true });
   let plan;
@@ -88,13 +67,6 @@ export function writeDesignWork(work, { hostile = false, fine = false } = {}) {
   return plan;
 }
 
-/**
- * A fresh `<root>/work/` under its own `mkdtemp` folder, removed by that exact path in an `after` hook (of the calling
- * test, or of the file when called at the top level). `hostile` and `fine` go to `writeDesignWork`; `noPlan` leaves
- * `plan.json` out.
- * @param {{ hostile?: boolean, fine?: boolean, noPlan?: boolean }} [opts]
- * @returns {{ root: string, work: string }}
- */
 export function tmpDesign({ hostile = false, fine = false, noPlan = false } = {}) {
   const root = tmpDir('dprev-');
   after(() => rmSync(root, { recursive: true, force: true }));

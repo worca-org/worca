@@ -1,4 +1,3 @@
-// test/requirements-attach-hash.test.mjs
 import { after, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -78,7 +77,7 @@ describe('hash-search', async () => {
 
   async function setup({ features = [feat(1), feat(2), feat(3)], scope = SCOPE, text = 'fix #', store } = {}) {
     store = store || createAttachStore({ storage: memStorage(), key: 'k' });
-    const searchFn = async (args) => { searches.push(args); return { features }; };
+    const searchFn = async (args) => { searches.push(args); return { features: await features }; };
     const hs = attachHashSearch({
       textarea, getScope: () => scope, store, searchFn, doc,
       onProjectCycle: () => { cycles += 1; },
@@ -129,10 +128,18 @@ describe('hash-search', async () => {
     assert.equal(fetchCalls.length, 0);
   });
 
+  test('keys: Enter with nothing to attach yet, or nothing found, is claimed, so it sends no message', async () => {
+    for (const [name, features] of [['still searching', new Promise(() => {})], ['nothing found', []]]) {
+      const { hs } = await setup({ features });
+      const enter = key('Enter');
+      assert.deepEqual([rows().length, hs.handleKey(enter), enter.defaultPrevented], [0, true, true], name);
+    }
+  });
+
   test('keys: once the caret has left the token the popover closes and the key goes to the page', async () => {
     const { hs, store } = await setup({ text: 'fix #ab' });
     assert.ok(popup());
-    textarea.setSelectionRange(2, 2);   // the caret moved with no input event
+    textarea.setSelectionRange(2, 2);
     const enter = key('Enter');
     assert.equal(hs.handleKey(enter), false);
     assert.equal(enter.defaultPrevented, false);

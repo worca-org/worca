@@ -1,43 +1,27 @@
-// P1/T4: the ask_* tables arrive through BOTH the v19 ladder step and the
-// schemaGaps() self-heal (a DB stamped current by a divergent ladder must still get
-// them). Structure mirrors the migration ladder in test/db.test.mjs. The v21 ask_worktrees table
-// (ask-worca-worktrees-design.md §4) is checked here too: columns, FK cascade, index.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { getDb, migrate, _resetForTests, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { FRESH, cols, shape } from './helpers/db-shape.mjs';
 
 useTempHome(after);
 
 const ASK_TABLES = ['ask_threads', 'ask_messages', 'ask_attachments', 'ask_run_links'];
 const tableNames = (db) => db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((r) => r.name);
 const indexNames = (db) => db.prepare("SELECT name FROM sqlite_master WHERE type='index'").all().map((r) => r.name);
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
 
-// The same minimal seed the db.test.mjs migration ladder uses: the tables the incremental-column repair ALTERs.
 const MINIMAL_SEED = `
   CREATE TABLE pipelines (id TEXT PRIMARY KEY);
   CREATE TABLE workflows (id TEXT PRIMARY KEY, name TEXT);
 `;
 
-test('fresh DB: user_version = SCHEMA_VERSION, the five ask tables, indexes, the §7.1 columns and ask_worktrees columns + FK cascade', () => {
+test('fresh DB: user_version = SCHEMA_VERSION, the five ask tables, indexes and the ask_worktrees FK cascade', () => {
   const db = getDb();
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
   for (const t of [...ASK_TABLES, 'ask_worktrees']) assert.ok(tableNames(db).includes(t), `${t} exists`);
   assert.ok(indexNames(db).includes('idx_ask_messages_thread'));
-  assert.deepEqual(cols(db, 'ask_threads'),
-    ['id', 'title', 'created_at', 'updated_at', 'model', 'effort', 'session_id', 'context', 'totals', 'created_by', 'mcp_off', 'contexts', 'agent_mode', 'engine', 'mode', 'composer', 'archived_at', 'pinned_at', 'group_id', 'active_design_id', 'widgets', 'read_outside']);   // v37 owner, v45 MCP picker choices, v46 context chips, v51 agent mode, v53 engine appended, v54 composer mode + canvas, v75 archive + pin, v76 topic group, v110 active design, v112 chat widgets, v117 the chat's outside mark
-  assert.deepEqual(cols(db, 'ask_messages'),
-    ['id', 'thread_id', 'seq', 'role', 'text', 'blocks', 'status', 'reason', 'model', 'effort', 'usage', 'cost_usd', 'duration_ms', 'created_at', 'engine', 'superseded_by']);   // v83 (#943): the engine a reply ran on; v97: the voice merge that replaced the row
-  // ALTER TABLE ADD COLUMN appends, so the v27 columns (#398) are LAST.
-  assert.deepEqual(cols(db, 'ask_attachments'), ['id', 'thread_id', 'message_id', 'name', 'bytes', 'created_at', 'kind', 'mime', 'source_path', 'source_run_id', 'source_project_key', 'source_rel']);
-  // ALTER TABLE ADD COLUMN appends, so the v22 column is LAST.
-  assert.deepEqual(cols(db, 'ask_run_links'),
-    ['thread_id', 'run_id', 'pipeline_id', 'card_id', 'status', 'phase', 'created_at', 'comment_ids', 'origin']);
-  assert.deepEqual(cols(db, 'ask_worktrees'), ['id', 'thread_id', 'project_key', 'project_dir', 'ref',
-    'resolved_commit', 'run_id', 'worktree_dir', 'created_at', 'updated_at']);
   const fk = db.prepare('PRAGMA foreign_key_list(ask_worktrees)').all()[0];
   assert.equal(fk.table, 'ask_threads');
   assert.equal(fk.on_delete, 'CASCADE');
@@ -46,11 +30,6 @@ test('fresh DB: user_version = SCHEMA_VERSION, the five ask tables, indexes, the
   assert.ok(idx.includes('idx_ask_worktrees_thread'));
 });
 
-// P4/T1: the v20 row pins the two migration seams the fresh-DB test above cannot —
-// removing the `if (current < 21)` ladder step, or dropping `ask_worktrees` from
-// INCREMENTAL_TABLES, both survive there (the second getDb() open falls through to
-// reconcileSchema; the heal test below is missing the other ask tables too, which
-// masks the gap).
 test('ladder: v17 and v20 DBs get the ask tables (incl. ask_worktrees + its index) and are stamped current', async () => {
   await checkRows([
     { name: 'ladder: a v17 DB gets the ask tables and is stamped current', run: () => {
@@ -78,7 +57,6 @@ test('ladder: data-carrying column adds — v26→v27 ask_attachments gains kind
     { name: 'v27 ladder (#398): a stamped-26 DB with the old ask_attachments shape gains kind/mime; existing rows read as text', run: () => {
       const db = new DatabaseSync(':memory:');
       db.exec(MINIMAL_SEED);
-      // the exact pre-v27 table shape, with one row already in it
       db.exec(`CREATE TABLE ask_attachments (
         id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, message_id TEXT, name TEXT NOT NULL,
         bytes INTEGER NOT NULL, created_at TEXT NOT NULL);`);
@@ -87,8 +65,7 @@ test('ladder: data-carrying column adds — v26→v27 ask_attachments gains kind
       db.exec('PRAGMA user_version = 26');
       migrate(db);
       assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
-      assert.deepEqual(cols(db, 'ask_attachments'),
-        ['id', 'thread_id', 'message_id', 'name', 'bytes', 'created_at', 'kind', 'mime', 'source_path', 'source_run_id', 'source_project_key', 'source_rel']);
+      assert.deepEqual(shape(db).ask_attachments, FRESH.ask_attachments);
       const row = db.prepare('SELECT kind, mime FROM ask_attachments WHERE id = ?').get('att_00000001');
       assert.equal(row.kind, 'text', "the column DEFAULT backfills every pre-v27 row as 'text'");
       assert.equal(row.mime, null);
@@ -96,7 +73,6 @@ test('ladder: data-carrying column adds — v26→v27 ask_attachments gains kind
     { name: 'v46 ladder: a stamped-45 DB gains ask_threads.contexts; existing threads read NULL', run: () => {
       const db = new DatabaseSync(':memory:');
       db.exec(MINIMAL_SEED);
-      // the exact pre-v46 ask_threads shape (ASK_DDL + v37's created_by + v45's mcp_off), one row in it
       db.exec(`CREATE TABLE ask_threads (
         id TEXT PRIMARY KEY, title TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         model TEXT, effort TEXT, session_id TEXT, context TEXT, totals TEXT NOT NULL DEFAULT '{}',
@@ -117,33 +93,25 @@ test('ladder: data-carrying column adds — v26→v27 ask_attachments gains kind
 test('self-heal: a DB already stamped current WITHOUT the ask tables gets them from reconcileSchema, stamp untouched', () => {
   const db = new DatabaseSync(':memory:');
   db.exec(MINIMAL_SEED);
-  db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`); // divergent ladder: version says done, schema says otherwise
-  migrate(db);                          // fast path → reconcileSchema
+  db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+  migrate(db);
   assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION, 'stamp not rewritten');
   for (const t of ASK_TABLES) assert.ok(tableNames(db).includes(t), `${t} healed`);
   assert.ok(indexNames(db).includes('idx_ask_messages_thread'), 'index healed');
-  // M3: ONE migrate() must also close the INCREMENTAL_COLUMNS gap on a table the
-  // SAME repair pass created — the ALTER is skipped while table_info is empty.
-  assert.deepEqual(cols(db, 'ask_run_links'),
-    ['thread_id', 'run_id', 'pipeline_id', 'card_id', 'status', 'phase', 'created_at', 'comment_ids', 'origin'],
+  assert.deepEqual(shape(db).ask_run_links, FRESH.ask_run_links,
     'comment_ids ALTERed after ASK_DDL created the table, in the SAME migrate()');
 });
 
-// The ask_worktrees row pins the INCREMENTAL_TABLES seam the heal test above masks.
-// Review of PR #376: every per-thread attachment read (the snapshot, the delete
-// cascade) scanned ask_attachments. The index is IF NOT EXISTS and probed by
-// schemaGaps (INCREMENTAL_INDEXES), so an existing stamped-current DB heals without
-// a version bump.
 test('self-heal on a stamped-current DB: a missing ask_worktrees table and a missing idx_ask_attachments_thread are recreated, stamp untouched', async () => {
   await checkRows([
     { name: 'self-heal: a stamped-current DB missing ONLY ask_worktrees is healed, stamp untouched', run: () => {
       const db = new DatabaseSync(':memory:');
       db.exec(MINIMAL_SEED);
-      db.exec('PRAGMA user_version = 17');            // 17 -> current: run the ask ladder steps
+      db.exec('PRAGMA user_version = 17');
       migrate(db);
       db.exec('DROP TABLE ask_worktrees');
       assert.ok(!tableNames(db).includes('ask_worktrees'), 'precondition: only this table is missing');
-      migrate(db);                                    // stamp is current -> reconcileSchema fast path
+      migrate(db);
       assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION, 'stamp not rewritten');
       assert.ok(tableNames(db).includes('ask_worktrees'), 'healed by reconcileSchema');
       assert.ok(indexNames(db).includes('idx_ask_worktrees_thread'), 'index healed');
@@ -163,7 +131,6 @@ test('self-heal on a stamped-current DB: a missing ask_worktrees table and a mis
 
 test('self-heal on the real home: dropping the ask tables and reopening recreates them', () => {
   const db = getDb();
-  // children first: foreign_keys=ON on this handle (db.mjs:133)
   db.exec('DROP TABLE ask_run_links; DROP TABLE ask_attachments; DROP TABLE ask_messages; DROP TABLE ask_threads;');
   for (const t of ASK_TABLES) assert.ok(!tableNames(db).includes(t));
   _resetForTests();

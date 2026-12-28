@@ -1,4 +1,3 @@
-// test/chat-link-route.test.mjs — every rule of a chat link click (issue 1064 §3), and the known refusers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { linkDecision, linkHint, sameAddress } from '../ui/public/chat-link-route.mjs';
@@ -28,11 +27,10 @@ test('worca\'s own page routes in place (also 127.0.0.1 on its port), never fram
   assert.deepEqual(go('http://localhost:4317'), { action: 'inapp', hash: '#' });
   assert.deepEqual(go('http://localhost:4317/api/runs/x/file.pdf'), { action: 'native' });
   assert.deepEqual(go('http://127.0.0.1:4317/preview/5173/tok/'), { action: 'native' });
-  // default ports follow the scheme: an https page on 443 owns https://localhost/, not http://localhost/ (port 80)
   assert.deepEqual(go('https://localhost/#runs', { origin: 'https://localhost' }), { action: 'inapp', hash: '#runs' });
   assert.equal(go('https://127.0.0.1/', { origin: 'https://localhost' }).action, 'inapp');
   assert.notEqual(go('http://localhost/', { origin: 'https://localhost' }).action, 'inapp');
-  assert.notEqual(go('https://127.0.0.1:80/', { origin: 'https://localhost' }).action, 'inapp');   // 80 is not https' 443
+  assert.notEqual(go('https://127.0.0.1:80/', { origin: 'https://localhost' }).action, 'inapp');
 });
 
 test('loopback goes to the panel through the preview; a login in it never does; a refused port opens outside with a notice', () => {
@@ -56,7 +54,7 @@ test('linkHint: what a plain click does, for the accessible name', () => {
   assert.equal(hint('mailto:a@b.c'), null);
   assert.equal(hint('#history/p/abcd1234'), null);
   assert.equal(hint('https://docs.example.org/x', { enabled: false }), null);
-  assert.equal(hint('https://docs.example.org/x', { meta: true }), 'panel');   // modifiers never change the name
+  assert.equal(hint('https://docs.example.org/x', { meta: true }), 'panel');
 });
 
 test('refusing hosts and refused origins open externally; others go to the panel; off = native', () => {

@@ -1,17 +1,16 @@
-// test/cli-memory-team.test.mjs — `worca memory team status|on|off|sync|rm|resolve` against a real bare origin.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { rmSync } from 'node:fs';
-import { join, resolve, dirname } from 'node:path';
+import { basename, join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { useGitSandbox, makeOrigin, cloneAs, branchFiles, git } from './helpers/metrics-git.mjs';
+import { useGitSandbox, makeOrigin, cloneAs, branchFiles, git, rejectAllPushes } from './helpers/metrics-git.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { addProject } from '../src/core/projects.mjs';
 import { memoryRoot, projectScope, writeMemory } from '../src/core/memory-store.mjs';
 import { queueTeamChanges, TEAM_MEMORY_BRANCH } from '../src/core/memory-team.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { RESPELLED, respelledTmpDir, tmpDir } from './helpers/tmp.mjs';
 
 const skip = process.platform === 'win32' ? 'sh not portable to win32' : false;
 const CLI = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'cli', 'worca-cc.mjs');
@@ -39,6 +38,18 @@ test('help and usage', { skip }, async () => {
   assert.equal((await runCli(['memory'])).code, 0);
   assert.equal((await runCli(['memory', 'bogus'])).code, 2);
   assert.match((await runCli(['memory', 'team', 'status', '--project', join(root, 'nowhere')])).err, /not a registered project/);
+});
+
+test('a folder registered by a path in another spelling: a run there loads nothing of that project, so it is refused, and `worca add` is the way on', RESPELLED, async () => {
+  const { disk, typed } = respelledTmpDir('worca-cli-team-typed-');
+  await addProject({ name: basename(disk), path: typed[0].path });
+  const status = () => runCli(['memory', 'team', 'status', '--project', disk]);
+  const refused = await status();
+  assert.deepEqual([refused.code, refused.err], [1, `worca memory team status: ${disk} is not a registered project; run \`worca add\` first\n`]);
+  assert.match((await runCli(['add', '--path', disk])).err, /already exists; pick another name: `worca add <name> --path /);
+  assert.equal((await runCli(['add', 'as-on-disk', '--path', disk])).code, 0);
+  const found = await status();
+  assert.deepEqual([found.code, found.out], [0, 'team memory for as-on-disk: off\n'], found.err);
 });
 
 test('on refuses a project without origin; on / status / sync / rm / off round-trip on one with origin', { skip }, async () => {
@@ -82,6 +93,28 @@ test('sync says when the fetch half fails (exit 1, fetchError) — nothing queue
     assert.match(JSON.parse(s.out).fetchError, /git|repository|fatal/i);
   } finally { renameSync(`${bare}.away`, bare); }
   assert.equal((await runCli(['memory', 'team', 'off', '--project', dir])).code, 0);
+});
+
+test('a refused push: sync and status print the remote\'s reason, not the address git pushed to, and no login it echoes', { skip }, async () => {
+  assert.equal((await runCli(['memory', 'team', 'on', '--project', dir])).code, 0);
+  const hook = join(bare, 'hooks', 'pre-receive');
+  try {
+    rejectAllPushes(bare, 'ask at https://bot:q0pw@git.example.test/rules');
+    await writeMemory(memoryRoot(), projectScope(key), 'cli-held', '---\nname: cli-held\ndescription: Refused\n---\nBody.\n', { source: 'user' });
+    await queueTeamChanges(key, ['cli-held'], { flush: false });
+    const reason = 'remote: ask at https://***@git.example.test/rules';
+    const s = await runCli(['memory', 'team', 'sync', '--project', dir]);
+    assert.equal(s.code, 1, s.out);
+    assert.ok(s.out.includes(`push failed (PUSH_REJECTED): ${reason}`), s.out);
+    const st = await runCli(['memory', 'team', 'status', '--project', dir]);
+    assert.ok(st.out.includes(`last push failed: ${reason}`), st.out);
+    rejectAllPushes(bare, '');
+    assert.match((await runCli(['memory', 'team', 'sync', '--project', dir])).out, /push failed \(PUSH_REJECTED\): ! \[remote rejected\] .*pre-receive hook declined/);
+    assert.match((await runCli(['memory', 'team', 'status', '--project', dir])).out, /last push failed: ! \[remote rejected\] /);
+  } finally {
+    rmSync(hook, { force: true });
+    assert.equal((await runCli(['memory', 'team', 'off', '--project', dir])).code, 0);
+  }
 });
 
 test('resolve: shows both versions, then --take-team replaces mine here and --keep-mine shares mine over the team\'s', { skip }, async () => {
@@ -129,7 +162,15 @@ test('resolve: shows both versions, then --take-team replaces mine here and --ke
     const none = await runCli(['memory', 'team', 'resolve', 'no-such-note', '--project', dir]);
     assert.equal(none.code, 1);
     assert.match(none.err, /not a local note/);
+
+    teammatePush('clash-c', 'Theirs C.');
+    await writeMemory(memoryRoot(), projectScope(key), 'clash-c', '---\nname: clash-c\ndescription: My hook\n---\nMine C.\n', { source: 'user' });
+    rejectAllPushes(bare, '');
+    const refused = await runCli(['memory', 'team', 'resolve', 'clash-c', '--keep-mine', '--project', dir]);
+    assert.equal(refused.code, 1, refused.out);
+    assert.match(refused.out, /clash-c: queued, but the push failed \(PUSH_REJECTED\): ! \[remote rejected\] .*; it is retried later/);
   } finally {
+    rmSync(join(bare, 'hooks', 'pre-receive'), { force: true });
     assert.equal((await runCli(['memory', 'team', 'off', '--project', dir])).code, 0);
   }
 });

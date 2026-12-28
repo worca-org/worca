@@ -1,7 +1,3 @@
-// test/secret-files.test.mjs
-// The boot check for every secret file Worca reads while agents run under their own users (src/core/secret-files.mjs):
-// mode 0600 and Worca's own owner, else one refusal line that names the file and the fix. Each reader records the
-// file it read once: the egress sidecar's secret, the GitHub App key (and the broker secret, test/broker-secret-seal).
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, chmodSync, rmSync } from 'node:fs';
@@ -83,8 +79,6 @@ test('the GitHub App key file: read once at boot, then used from memory; refused
   assert.deepEqual(secretFileRefusals(), [], 'no agent users: nothing to refuse');
 });
 
-// #1641: Docker Desktop's fakeowner mount makes `stat` lie (every user sees itself as the owner of a 0600 file), so the
-// check reads each file as the agent user when it can, and falls back to mode, owner and the mount type when it cannot.
 test('secretFileRefusals: a 0600 file the agent user can still read is refused, naming the file and the way out', () => {
   recordSecretFile('WORCA_BROKER_SECRET_FILE', '/run/secrets/worca_broker_secret', { stat: () => ({ mode: 0o100600, uid: 1000 }) });
   recordSecretFile('WORCA_EGRESS_SECRET_FILE', '/run/secrets/worca_egress_secret', { stat: () => ({ mode: 0o100600, uid: 1000 }) });

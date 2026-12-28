@@ -1,7 +1,3 @@
-// test/automations-workspace.test.mjs — workspace Git event automations: a workspace rule watches every member's
-// repository, answers an issue with a WORKSPACE run (a PR's review stays in its member's project), wins over a
-// member project's rules for the same event, opens one draft PR per changed member, and owns an Azure DevOps
-// project's work items once. The engine runs against an in-memory host and run launcher (automations.test.mjs's).
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -9,7 +5,7 @@ import { getDb } from '../src/core/db.mjs';
 import {
   validateRule, normalizeLimits, createRule, listRules, getRule, setAutoHandle, autoHandleState, pollTargets, listEvents, getEvent,
   issueEvent, prEvent, subjectFor, memberForEvent, fixComment, buildTask, createAutomationEngine,
-  DEFAULT_WORKSPACE_LIMITS, workspaceOwnerKey, limitsError,
+  DEFAULT_WORKSPACE_LIMITS, workspaceOwnerKey, limitsError, getCursor,
 } from '../src/core/automations.mjs';
 import { azureWebhookItems } from '../src/core/automation-azure.mjs';
 
@@ -43,7 +39,6 @@ const wsRule = (over = {}) => createRule({ workspaceId: WS, projectDir: '/ws/api
 const projRule = (repo, over = {}) => createRule({ projectKey: `proj-${repo.replace(/\W/g, '')}`, projectDir: `/p/${repo}`, repo,
   event: 'issue.opened', action: 'run', workflowId: 'wf_default', now: T0, ...over });
 
-/** An in-memory host per repository, a run launcher and a workspace of MEMBERS. */
 function harness({ members = MEMBERS, prs = null } = {}) {
   const clock = { t: T0 + 120_000 };
   const host = { items: new Map(), issues: new Map(), prs: new Map(), posted: [], reviews: [], listed: [] };
@@ -97,7 +92,6 @@ test('a workspace rule: scope, its owner key, no repository, the workspace limit
   const p = projRule('o/api');
   assert.deepEqual([p.scope, p.workspaceId], ['project', null]);
   assert.deepEqual(listRules({ scope: 'workspace' }).map((x) => x.id), [r.id]);
-  // Its switches are its own, with the workspace limits; project polling never lists a workspace rule.
   assert.deepEqual(setAutoHandle({ workspaceId: WS, key: 'propose', on: true }), { propose: true, fix: false, review: false });
   const sw = listRules({ projectKey: WSKEY }).find((x) => x.origin === 'auto-handle');
   assert.deepEqual([sw.scope, sw.workspaceId, sw.repo, sw.limits.maxCostUsd], ['workspace', WS, null, 15]);
@@ -111,7 +105,6 @@ test('memberForEvent and subjectFor: a GitHub event is its repository\'s; an Azu
   ];
   assert.equal(memberForEvent(MEMBERS, { kind: 'issue', repo: 'O/Web' }).name, 'web');
   assert.equal(memberForEvent(MEMBERS, { kind: 'issue', repo: 'o/elsewhere' }), null);
-  // A work item offered through either repository of the Azure project belongs to its first member.
   assert.equal(memberForEvent(az, { kind: 'issue', repo: 'dev.azure.com/acme/Shop/web' }).name, 'a');
   assert.equal(memberForEvent(az, { kind: 'issue', repo: 'dev.azure.com/acme/Shop/other' }).name, 'a');
   assert.equal(memberForEvent(az, { kind: 'pr', repo: 'dev.azure.com/acme/Shop/web' }).name, 'b');
@@ -140,12 +133,10 @@ test('an issue in any member repository starts ONE workspace run that names ever
   assert.match(body.source.prompt, /leave the others untouched/);
   const ev = listEvents()[0];
   assert.deepEqual([ev.projectKey, ev.repo, ev.subject], [WSKEY, 'o/web', 'issue:o/web#4']);
-  // Never twice; and the workspace is the concurrency unit: a second issue, in the other repository, queues.
   await h.engine.handleEvent(issueEvent('o/web', issue('o/web', 4)));
   await h.engine.handleEvent(issueEvent('o/api', issue('o/api', 5)));
   assert.equal(h.calls.start.length, 1);
   assert.equal(listEvents({ status: 'queued' })[0].repo, 'o/api');
-  // An issue outside the workspace is not its business.
   await h.engine.handleEvent(issueEvent('o/elsewhere', issue('o/elsewhere', 1)));
   assert.equal(listEvents().length, 2);
 });
@@ -160,12 +151,9 @@ test('overlap: the workspace\'s rule wins for its event; the project keeps the e
   assert.equal(h.calls.start[0].body.workspaceId, WS);
   assert.match(h.calls.start[0].body.title, /^Propose a fix for #1/);
   assert.deepEqual(listEvents().map((e) => e.projectKey), [WSKEY], 'the project\'s full fix stayed out');
-  // No workspace PR rule: the project's review still runs, in the project.
   await h.engine.handleEvent(prEvent('o/api', pull('o/api', 2)));
   assert.equal(h.calls.start.length, 2);
   assert.equal(h.calls.start[1].body.projectDir, '/p/o/api');
-  // A workspace review rule takes PRs over too, and reviews in the member's own project directory.
-  // (Room for it: the workspace's propose run still counts against its one-at-a-time cap.)
   wsRule({ event: 'pr.opened', action: 'review', workflowId: null, limits: normalizeLimits({ maxConcurrent: 3 }, DEFAULT_WORKSPACE_LIMITS) });
   await h.engine.handleEvent(prEvent('o/api', pull('o/api', 3)));
   assert.equal(h.calls.start.length, 3);
@@ -173,7 +161,6 @@ test('overlap: the workspace\'s rule wins for its event; the project keeps the e
   assert.equal(h.calls.start[2].body.workspaceId, undefined, 'a review stays per PR');
   assert.equal(h.calls.start[2].body.sourceBranch, 'origin/worca-pr-3');
   assert.equal(listEvents().find((e) => e.number === 3).projectKey, WSKEY);
-  // A push to a PR (head only) is the workspace's alone now: the project's review rule does not see it.
   await h.engine.handleEvent(prEvent('o/api', pull('o/api', 3, { head: { sha: 'fff0001', ref: 'feat/x' } })), { headOnly: true });
   assert.equal(h.calls.start.length, 4);
   assert.equal(h.calls.start[3].body.projectDir, '/ws/api');
@@ -185,7 +172,7 @@ test('polling covers every member repository with a remote, each with its own cu
   projRule('o/api', { event: 'pr.opened', action: 'review', workflowId: null });
   const targets = await h.engine.targets();
   assert.deepEqual(targets.map((t) => [t.repo, t.cursorKey || t.projectKey]), [['o/api', 'proj-oapi'], ['o/web', `${WSKEY}@o/web`]]);
-  await h.engine.tick({ force: true });            // first polls: cursors only
+  await h.engine.tick({ force: true });
   assert.equal(h.calls.start.length, 0);
   h.clock.t += 60_000;
   h.host.items.set('o/web', [issue('o/web', 9, { created_at: iso(h.clock.t), updated_at: iso(h.clock.t) })]);
@@ -193,7 +180,6 @@ test('polling covers every member repository with a remote, each with its own cu
   h.host.listed.length = 0;
   await h.engine.tick({ force: true });
   assert.deepEqual(h.host.listed.sort(), ['o/api', 'o/web']);
-  // One run (the workspace's concurrency is 1), the other issue queued: both answered by the workspace rule.
   assert.equal(h.calls.start.length, 1);
   assert.equal(h.calls.start[0].body.workspaceId, WS);
   assert.deepEqual(listEvents().map((e) => e.projectKey), [WSKEY, WSKEY]);
@@ -220,7 +206,6 @@ test('the fix ends with one draft PR per changed member, linked; the issue comme
   assert.match(posted.body, /2 draft pull requests, linked to each other/);
   assert.match(posted.body, /- api: https:\/\/github\.com\/o\/api\/pull\/11\n- web: https:\/\/github\.com\/o\/web\/pull\/12 \(closes this issue\)/);
   assert.match(h.calls.notify.at(-1).message, /^Draft PRs created for #4 · .*pull\/11, .*pull\/12$/);
-  // The comment names a member whose PR failed.
   assert.match(fixComment({ prs: [prs[1], { name: 'api', error: 'push refused' }] }), /- api: not opened \(push refused\)/);
 });
 
@@ -250,7 +235,6 @@ test('Azure DevOps: the workspace owns its project\'s work items: one event and 
   ];
   const h = harness({ members });
   wsRule({ action: 'fix', workflowId: null });
-  // A project rule on one of the Azure project's repositories: the workspace takes the work items over.
   projRule('dev.azure.com/acme/Shop/web', { action: 'fix', workflowId: null });
   const payload = { eventType: 'workitem.created', resourceContainers: { account: { baseUrl: 'https://dev.azure.com/acme/' } },
     resource: { id: 42, fields: { 'System.TeamProject': 'Shop', 'System.Title': 'Checkout fails', 'System.State': 'New',
@@ -265,7 +249,6 @@ test('Azure DevOps: the workspace owns its project\'s work items: one event and 
   const all = listEvents();
   assert.equal(all.length, 1);
   assert.deepEqual([all[0].subject, all[0].projectKey], ['issue:dev.azure.com/acme/shop#42', WSKEY]);
-  // The poll offering it again through either repository changes nothing.
   for (const it of items) await h.engine.handleEvent(it.ev, { via: 'poll' });
   assert.equal(h.calls.start.length, 1);
   assert.equal(listEvents().length, 1);
@@ -291,4 +274,42 @@ test('limitsError: a value outside its range is named; empty or absent values ke
   assert.match(limitsError({ maxConcurrent: 11 }), /Runs at a time must be between 1 and 10/);
   assert.equal(limitsError([]), 'limits must be an object');
   assert.match(validateRule({ event: 'issue.opened', action: 'fix', limits: { dailyRuns: 999 } }).error, /Runs per day/);
+});
+
+test('a workspace member\'s first poll reads from the workspace rule\'s enabledAt under its own cursor', async () => {
+  const h = harness();
+  wsRule();
+  h.host.items.set('o/web', [issue('o/web', 9, { created_at: iso(T0 + 30_000), updated_at: iso(T0 + 30_000) })]);
+  await h.engine.tick({ force: true });
+  assert.equal(h.calls.start.length, 1);
+  assert.ok(getCursor(`${WSKEY}@o/web`, 'issues')?.since);
+  assert.equal(getCursor(WSKEY, 'issues'), null);
+});
+
+test('a repository added to a polled workspace starts nothing for an older issue and runs a new one', async () => {
+  const members = [MEMBERS[0]];
+  const h = harness({ members });
+  wsRule();
+  await h.engine.tick({ force: true });
+  members.push(MEMBERS[1]);
+  h.host.items.set('o/web', [issue('o/web', 9, { created_at: iso(T0 + 30_000), updated_at: iso(T0 + 30_000) })]);
+  h.clock.t += 60_000;
+  await h.engine.tick({ force: true });
+  assert.equal(h.calls.start.length, 0, 'an issue from before the repository joined is not started');
+  assert.equal(listEvents().length, 0);
+  assert.equal(getCursor(`${WSKEY}@o/web`, 'issues')?.since, iso(h.clock.t));
+  h.clock.t += 60_000;
+  h.host.items.set('o/web', [issue('o/web', 10, { created_at: iso(h.clock.t), updated_at: iso(h.clock.t) })]);
+  await h.engine.tick({ force: true });
+  assert.equal(h.calls.start.length, 1);
+  assert.equal(listEvents()[0].number, 10);
+});
+
+test('a new workspace\'s first tick reads back for both members', async () => {
+  const h = harness();
+  wsRule({ limits: normalizeLimits({ maxConcurrent: 5, dailyRuns: 5 }, DEFAULT_WORKSPACE_LIMITS) });
+  h.host.items.set('o/api', [issue('o/api', 8, { created_at: iso(T0 + 30_000), updated_at: iso(T0 + 30_000) })]);
+  h.host.items.set('o/web', [issue('o/web', 9, { created_at: iso(T0 + 30_000), updated_at: iso(T0 + 30_000) })]);
+  await h.engine.tick({ force: true });
+  assert.deepEqual(listEvents().map((e) => e.number).sort(), [8, 9]);
 });

@@ -1,44 +1,22 @@
 #!/usr/bin/env node
-// tools/ask-capture-fixtures.mjs
-// Capture REAL claude stream-json fixtures for the Ask Worca reducer tests
-// (ask-worca-design.md §12): seven scenarios through the exact sandbox recipe,
-// SANITISED (home paths, uuids, message/tool/agent ids, timestamps, secrets) and
-// written to test/fixtures/ask/<name>.jsonl + <name>.meta.json. Re-running
-// replaces the set. Spends money (haiku, < $0.30) and needs `claude` 2.1.239.
-// Design P2 probes (recipe 'design': R1 long Write chunking, R17 overwrite, R18
-// edit splitting) run only by name with --only, and default to test/fixtures/design.
-//
-//   node --disable-warning=ExperimentalWarning tools/ask-capture-fixtures.mjs [--only <name>] [--model <id>] [--out <dir>]
-//
-// HARD GATE: this is the only code in the repo that spawns the real claude CLI,
-// so it refuses to run unless WORCA_ALLOW_LIVE_CLAUDE=1 is set by hand. Nothing
-// in `npm test`, the smoke scripts, the hooks or CI sets it — a stray
-// `npm run ask:fixtures` fails before a single process is spawned.
-//
-// Capture-time assertions make this an automated slice of the manual gate: the
-// recipe (no plugins/skills/hooks, worca connected, Task + mcp__worca__* only),
-// the FOREGROUND sub-agent shape (probe F1/F3) and the exit-1 limit shapes (F5).
+// Usage: WORCA_ALLOW_LIVE_CLAUDE=1 npm run ask:fixtures -- [--only <name>] [--model
+// <id>] [--out <dir>]; calls the real model and costs money
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { redactAskText } from '../src/core/ask/redact.mjs';
+import { applyIsolatedHome } from '../src/core/isolated-home.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..');
 
-// ── sanitiser (pure; unit-tested) ──────────────────────────────────────────
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
 const TS_RE = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g;
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/**
- * @param {{home:string, base:string, repo:string, tmp:string}} roots  longest paths are replaced first
- * @param {{redact?: (s:string)=>string}} [opts]
- * @returns {(line:string)=>string}  SYNCHRONOUS; throws on non-JSON input, on a plugin marker, or when the result is not JSON
- */
 export function createSanitizer(roots, { redact = redactAskText } = {}) {
   const uuids = new Map();
   const msgs = new Map();
@@ -63,12 +41,11 @@ export function createSanitizer(roots, { redact = redactAskText } = {}) {
     out = out.replace(TS_RE, '2026-01-01T00:00:00.000Z');
     let obj;
     try { obj = JSON.parse(out); } catch { throw new Error('sanitised line is not JSON'); }
-    if (redact) obj = redactStrings(obj, redact);                   // per string VALUE — never over the serialised line: a `token=` match would eat the JSON
+    if (redact) obj = redactStrings(obj, redact);
     return JSON.stringify(obj);
   };
 }
 
-/** Apply `fn` to every string VALUE of a JSON tree (keys untouched). */
 function redactStrings(v, fn) {
   if (typeof v === 'string') return fn(v);
   if (Array.isArray(v)) return v.map((x) => redactStrings(x, fn));
@@ -76,7 +53,6 @@ function redactStrings(v, fn) {
   return v;
 }
 
-// ── scenarios ──────────────────────────────────────────────────────────────
 const hasMain = (frames, pred) => frames.some((f) => (f.parent_tool_use_id ?? null) === null && pred(f));
 const mainToolUses = (frames) => frames.filter((f) => f.type === 'assistant' && (f.parent_tool_use_id ?? null) === null)
   .flatMap((f) => (Array.isArray(f.message?.content) ? f.message.content : []).filter((c) => c?.type === 'tool_use'));
@@ -86,9 +62,6 @@ const lastResult = (frames) => [...frames].reverse().find((f) => f.type === 'res
 const resultText = (content) => (typeof content === 'string' ? content
   : Array.isArray(content) ? content.filter((x) => x?.type === 'text').map((x) => x.text).join('') : null);
 
-// ── Design P2 probe (R1, R17, R18) ─────────────────────────────────────────
-// recipe 'design': a builder-shaped spawn in a scratch folder, never part of a bare capture (selectScenarios).
-// The six C-2 builder rules, as the design-many-edits probe gives them (a failed R18 probe tightens rule 1 here first).
 const DESIGN_BUILDER_RULES = [
   '1. Write `index.html` in one `Write`, top-down in visual order, one root.',
   '2. Then `style.css`.',
@@ -99,10 +72,8 @@ const DESIGN_BUILDER_RULES = [
 ];
 const DESIGN_TOOLS = ['Read', 'Write', 'Edit', 'Glob', 'Grep'];
 const DESIGN_SYSTEM_PROMPT = 'You build one web page section. Follow the request exactly.';
-// The input field whose first byte is "first content" for the R1 latency.
 const CONTENT_FIELD = { Write: 'content', Edit: 'new_string' };
 
-/** Whole Write/Edit calls per `file_path` on the main thread (R18), each tool_use id counted once. */
 function writesPerPathOf(frames) {
   const out = {};
   const seen = new Set();
@@ -117,26 +88,16 @@ function writesPerPathOf(frames) {
   return out;
 }
 
-/**
- * How each main-thread tool_use block's input streamed in (R1). `arrivals[i]` is the ms at which `frames[i]` arrived.
- * `spreadRatio = (t90 - t10) / blockMs`, where t10 and t90 are the arrivals by which 10% and 90% of the block's BYTES
- * had arrived: byte weighting, because an early `file_path` chunk followed by a held value looks gradual by chunk
- * count (L2.18). Empty chunks do not count. `firstContentMs` is the arrival of the first byte of the content value
- * (`Write.content`, `Edit.new_string`). A block cut off before its stop ends at its last chunk.
- * @param {object[]} frames  raw stream-json frames
- * @param {number[]} [arrivals]
- * @returns {{tools:{toolUseId:string|null,name:string|null,chunks:number,bytes:number,blockMs:number|null,largestGapMs:number|null,spreadRatio:number|null,firstContentMs:number|null}[], writesPerPath:Record<string,{write:number,edit:number}>}}
- */
 export function toolInputChunkStats(frames, arrivals = []) {
   const tools = [];
-  const open = new Map();                                            // content-block index → its block, while it streams
+  const open = new Map();
   const at = (i) => (Number.isFinite(arrivals[i]) ? arrivals[i] : null);
   const finish = ({ rec, startMs, chunks }, endMs) => {
     const bytes = chunks.reduce((n, c) => n + c.bytes, 0);
     rec.chunks = chunks.length;
     rec.bytes = bytes;
     const marks = [startMs, ...chunks.map((c) => c.ms), endMs];
-    if (!marks.every(Number.isFinite)) return;                       // no arrival times: counts only
+    if (!marks.every(Number.isFinite)) return;
     rec.blockMs = endMs - startMs;
     rec.largestGapMs = marks.slice(1).reduce((g, ms, i) => Math.max(g, ms - marks[i]), 0);
     if (bytes > 0) {
@@ -177,14 +138,12 @@ export function toolInputChunkStats(frames, arrivals = []) {
   return { tools, writesPerPath: writesPerPathOf(frames) };
 }
 
-/** R1 verdict for one tool's stats: spread 0.5 or more is gradual, less is coarse, no bytes is unknown. */
 export function probeVerdict(toolStat) {
   const r = toolStat?.spreadRatio;
   if (typeof r !== 'number' || !Number.isFinite(r)) return 'unknown';
   return r >= 0.5 ? 'gradual' : 'coarse';
 }
 
-/** `--only` picks that one scenario; a bare capture takes every scenario but the paid design probes. */
 export function selectScenarios(all, { only = null } = {}) {
   return only ? all.filter((s) => s.name === only) : all.filter((s) => s.recipe !== 'design');
 }
@@ -219,24 +178,20 @@ export const SCENARIOS = [
     check: (f, meta) => { const r = lastResult(f); if (!r || !/No conversation found/.test((r.errors || []).join(' '))) throw new Error('expected the No-conversation-found result');
       if (meta.exitCode !== 1 || !meta.error) throw new Error('expected a rejection with exit code 1');
       if (f.some((x) => x.type === 'assistant')) throw new Error('an assistant frame means a model call was made'); } },
-  // R1: does a long Write.content arrive gradually? The verdict is in meta.toolInput.
   { name: 'design-long-write', recipe: 'design', timeoutMs: 300_000, maxBudgetUsd: 2,
     prompt: 'Use the Write tool once to create page.html in the current folder: a complete landing page of at least 20000 characters with one root element and no external URLs. Then reply with one line.',
     check: (f) => { const sizes = mainToolUses(f).filter((t) => t.name === 'Write' && typeof t.input?.content === 'string').map((t) => t.input.content.length);
       if (!sizes.some((n) => n >= 15000)) throw new Error(`expected a Write whose content has at least 15000 characters, got [${sizes}]`); } },
-  // R17: is a Write over an existing, unread file refused? Recorded, never thrown.
   { name: 'design-overwrite-no-read', recipe: 'design', timeoutMs: 300_000, maxBudgetUsd: 2, seed: { 'page.html': '<p>old</p>\n' },
     prompt: 'Use the Write tool to replace page.html in the current folder with the text: new. Do not use any other tool first. Then reply with one line.',
     check: (f, meta) => { const w = mainToolUses(f).find((t) => t.name === 'Write'); const r = w ? toolResult(f, w.id) : null;
       const c = r?.message.content.find((x) => x?.tool_use_id === w.id);
       meta.overwrite = c ? { isError: c.is_error === true, text: resultText(c.content) } : { isError: null, text: null }; } },
-  // R18: does a builder following C-2 split one file into many edits? Recorded, never thrown.
   { name: 'design-many-edits', recipe: 'design', timeoutMs: 300_000, maxBudgetUsd: 2,
     prompt: [...DESIGN_BUILDER_RULES, 'Section id: pricing. Build a three-tier pricing band in this folder.'].join('\n'),
     check: (f, meta) => { meta.writesPerPath = writesPerPathOf(f); } },
 ];
 
-// ── main ───────────────────────────────────────────────────────────────────
 function parseArgs(argv) {
   const out = { only: null, model: 'claude-haiku-4-5', out: null };
   for (let i = 0; i < argv.length; i++) {
@@ -244,19 +199,11 @@ function parseArgs(argv) {
     else if (argv[i] === '--model') out.model = argv[++i];
     else if (argv[i] === '--out') out.out = resolve(argv[++i]);
   }
-  // A design probe's fixtures stay out of fixtures/ask, which test/event-golden-replay.test.mjs replays whole.
   const design = SCENARIOS.some((s) => s.name === out.only && s.recipe === 'design');
   out.out ??= join(REPO, 'test', 'fixtures', design ? 'design' : 'ask');
   return out;
 }
 
-/**
- * The hard gate. Real claude processes cost money and are non-deterministic, so
- * capturing is opt-in ONLY: exactly '1', nothing truthy-ish, and never inferred
- * from an existing env var that something else might already set.
- * Exported so the suite can pin it without ever reaching the capture itself.
- * @param {Record<string,string|undefined>} [env]
- */
 export function assertLiveClaudeAllowed(env = process.env) {
   if (env.WORCA_ALLOW_LIVE_CLAUDE === '1') return;
   throw new Error(
@@ -264,18 +211,8 @@ export function assertLiveClaudeAllowed(env = process.env) {
     + 'Re-run with WORCA_ALLOW_LIVE_CLAUDE=1 if that is what you want.');
 }
 
-/**
- * One capture turn: spawn through the Claude adapter's RAW entry point, the
- * credential broker included when it is on (runClaude emits the normalized
- * vocabulary; the fixtures are raw stream-json)
- * and record every frame and stderr line, and per frame the ms since the spawn
- * (`arrivals[i]` belongs to `frames[i]`). Rejections propagate. With no `bin` it
- * spawns what runClaude would: WORCA_CLAUDE_BIN / ORCH_CLAUDE_BIN, else `claude`.
- * @param {object} options  runClaude-shaped options (buildAskSpawnOptions)
- * @returns {Promise<{frames:object[], stderr:string[], arrivals:number[], result:{text:string, exitCode:number}}>}
- */
 export async function runCaptureTurn(options, { frames = [], stderr = [], arrivals = [] } = {}) {
-  const { runClaudeAdapter, DEFAULT_BIN } = await import('../src/core/engines/claude.mjs');   // lazily: main() sets WORCA_HOME first
+  const { runClaudeAdapter, DEFAULT_BIN } = await import('../src/core/engines/claude.mjs');
   const t0 = Date.now();
   const result = await runClaudeAdapter({
     ...options,
@@ -294,7 +231,7 @@ async function main() {
   const mock = process.env.WORCA_MOCK ?? process.env.ORCH_MOCK;
   if (mock && mock !== '0' && mock.toLowerCase() !== 'false') throw new Error('refusing to capture under WORCA_MOCK — this script needs the real claude CLI');
   const base = mkdtempSync(join(tmpdir(), 'worca-ask-capture-'));
-  process.env.WORCA_HOME = base;                                   // before the first getDb() — the core reads it lazily
+  applyIsolatedHome(base, { keepHome: true });
   const { resolveModelEnv } = await import('../src/core/config.mjs');
   const { worcaHome, addProject } = await import('../src/core/projects.mjs');
   const { seedPipeline } = await import('../test/helpers/db-seed.mjs');
@@ -303,7 +240,6 @@ async function main() {
   const { buildSystemPrompt } = await import('../src/core/ask/prompt.mjs');
   const { buildAskSpawnOptions, buildMcpConfig, ASK_MCP_SERVER_PATH } = await import('../src/core/ask/spawn.mjs');
 
-  // seed: one project with one finished run carrying a 3-file diff (one protected file)
   const projectDir = mkdtempSync(join(tmpdir(), 'worca-ask-capture-proj-'));
   const [project] = await addProject({ name: 'capture-demo', path: projectDir });
   const seeded = await seedPipeline(projectDir, { title: 'Seeded run', status: 'done', prompt: 'Add a README badge', branch: { source: 'main', feature: 'worca-cc/seeded-run' } });
@@ -319,16 +255,15 @@ async function main() {
   const mcpConfigPath = join(scratchDir, 'mcp-capture.json');
   writeFileSync(mcpConfigPath, JSON.stringify(buildMcpConfig({ homeBase: base, threadId: thread.id, serverPath: ASK_MCP_SERVER_PATH }), null, 2));
   const systemPrompt = buildSystemPrompt(await buildCatalog());
-  const roots = { home: homedir(), base, repo: REPO, tmp: tmpdir(), realBase: realpathSync(base), realTmp: realpathSync(tmpdir()) };   // macOS: /var → /private/var
+  const roots = { home: homedir(), base, repo: REPO, tmp: tmpdir(), realBase: realpathSync(base), realTmp: realpathSync(tmpdir()) };
   mkdirSync(args.out, { recursive: true });
 
   const ctx = { projectKey: project.key };
   let totalCost = 0;
   const rows = [];
-  const MAX_ATTEMPTS = 3;                                            // haiku is not deterministic: "Task once" sometimes yields two spawns
+  const MAX_ATTEMPTS = 3;
   const FATAL = /recipe violation|FOREGROUND|no system\/init|worca MCP not connected|unexpected tools|hook frames/;
 
-  /** One claude turn through the real recipe → { frames, stderr, meta }. Never throws on a runner rejection (recorded in meta). */
   async function captureOnce(sc) {
     const prompt = sc.promptFor ? sc.promptFor(ctx) : sc.prompt;
     const design = sc.recipe === 'design';
@@ -340,7 +275,7 @@ async function main() {
     const meta = { scenario: sc.name, prompt, model: args.model, exitCode: null, error: null, stderr, flags: { maxTurns: sc.maxTurns ?? 6, maxBudgetUsd: sc.maxBudgetUsd ?? 1, resume: sc.resume ?? null }, captured: new Date().toISOString(), claudeVersion: null };
     let cwd = null;
     let options;
-    if (design) {                                                    // a builder-shaped spawn in its own scratch folder
+    if (design) {
       cwd = mkdtempSync(join(tmpdir(), 'worca-design-probe-'));
       for (const [rel, text] of Object.entries(sc.seed ?? {})) writeFileSync(join(cwd, rel), text, 'utf8');
       options = {
@@ -368,17 +303,16 @@ async function main() {
       clearTimeout(timer);
       if (cwd) rmSync(cwd, { recursive: true, force: true });
     }
-    if (design) {                                                    // R1: how each tool input streamed, with its verdict
+    if (design) {
       const stats = toolInputChunkStats(frames, arrivals);
       meta.toolInput = { ...stats, tools: stats.tools.map((t) => ({ ...t, verdict: probeVerdict(t) })) };
     }
     return { frames, stderr, meta };
   }
 
-  /** The recipe assertions (an automated slice of the manual gate) + the scenario's own check. Throws on violation. */
   function verify(sc, frames, meta) {
     const init = frames.find((f) => f.type === 'system' && f.subtype === 'init');
-    if (sc.recipe === 'design') {                                    // not the Ask recipe: only the scenario's own check
+    if (sc.recipe === 'design') {
       meta.claudeVersion = init?.claude_code_version ?? null;
       sc.check(frames, meta);
       return;
@@ -397,28 +331,28 @@ async function main() {
   try {
     for (const sc of selectScenarios(SCENARIOS, { only: args.only })) {
       let captured = null;
-      const attempts = sc.recipe === 'design' ? 1 : MAX_ATTEMPTS;    // a paid design attempt can last 300 s
+      const attempts = sc.recipe === 'design' ? 1 : MAX_ATTEMPTS;
       for (let attempt = 1; attempt <= attempts; attempt++) {
         const c = await captureOnce(sc);
         const r = lastResult(c.frames);
-        if (r && typeof r.total_cost_usd === 'number') totalCost += r.total_cost_usd;   // every attempt is paid for
+        if (r && typeof r.total_cost_usd === 'number') totalCost += r.total_cost_usd;
         try {
           verify(sc, c.frames, c.meta);
           captured = c;
           break;
         } catch (err) {
-          if (FATAL.test(err.message) || attempt === attempts) throw err;              // recipe problems never retry; model flakiness does
+          if (FATAL.test(err.message) || attempt === attempts) throw err;
           console.warn(`[ask-capture] ${sc.name}: ${err.message} — retrying (${attempt}/${attempts})`);
         }
       }
       const { frames, stderr, meta } = captured;
-      const sanitize = createSanitizer(roots);                        // per scenario: id numbering restarts in every file
+      const sanitize = createSanitizer(roots);
       const r = lastResult(frames);
       const lines = frames.map((f) => sanitize(JSON.stringify(f)));
       writeFileSync(join(args.out, `${sc.name}.jsonl`), lines.join('\n') + '\n', 'utf8');
       meta.stderr = stderr.map((l) => JSON.parse(sanitize(JSON.stringify(l))));
       if (meta.error) meta.error = JSON.parse(sanitize(JSON.stringify(meta.error)));
-      for (const k of ['toolInput', 'overwrite', 'writesPerPath']) {  // design probe fields carry tool ids and scratch paths
+      for (const k of ['toolInput', 'overwrite', 'writesPerPath']) {
         if (meta[k] !== undefined) meta[k] = JSON.parse(sanitize(JSON.stringify(meta[k])));
       }
       writeFileSync(join(args.out, `${sc.name}.meta.json`), JSON.stringify(meta, null, 2) + '\n', 'utf8');
@@ -426,7 +360,7 @@ async function main() {
       console.log(`captured ${sc.name}: ${frames.length} frames, exit ${meta.exitCode}, ${r?.subtype ?? '-'}`);
     }
   } finally {
-    rmSync(base, { recursive: true, force: true });                  // always: a failed run must not leak the temp home / project
+    rmSync(base, { recursive: true, force: true });
     rmSync(projectDir, { recursive: true, force: true });
   }
   console.table(rows.map(([name, frames, exit, subtype, cost]) => ({ name, frames, exit, subtype, cost })));

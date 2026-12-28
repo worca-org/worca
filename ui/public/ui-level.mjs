@@ -1,21 +1,9 @@
-// ui-level.mjs — the interface mode (docs/ui-levels.md): simple | advanced | expert.
-//
-// One machine-wide VIEW preference deciding how much of the UI is on screen. It
-// is never a permission: deep links still resolve, nothing is disabled. The
-// server renders the stored mode into <html data-level> (src/core/index-html.mjs)
-// so the first paint is already right; this module keeps it live.
-//
-// How an element gets a level:
-//   markup    <button data-min-level="advanced">            (style.css hides it below that)
-//   renderer  tagLevel(el, 'expert')                        (same attribute, from JS)
-//   logic     if (levelAtLeast('advanced')) …               (option lists, default tabs)
-//   keep      keepVisible(el, true)                         (a non-default value stays on screen)
-//
-// Levels are cumulative: advanced shows everything simple shows, expert shows all.
+import { failedTitle } from './action-errors.mjs';
 import { guardModal } from './modal-guard.mjs';
+import { escapeHtml as esc } from '../../src/shared/html.mjs';
 
 export const UI_LEVELS = Object.freeze(['simple', 'advanced', 'expert']);
-export const DEFAULT_UI_LEVEL = 'expert';   // no attribute (tests, an old shell) ⇒ gate nothing
+export const DEFAULT_UI_LEVEL = 'expert';
 
 export const LEVEL_INFO = Object.freeze({
   simple: Object.freeze({
@@ -38,7 +26,6 @@ export const LEVEL_INFO = Object.freeze({
   }),
 });
 
-/** One line per mode for the account menu's Interface mode side menu. */
 export const LEVEL_SHORT = Object.freeze({
   simple: 'The core loop: start a run, answer it, read the result.',
   advanced: 'Adds schedules, statistics, the marketplace and connectors.',
@@ -51,32 +38,26 @@ export function levelRank(v) { return UI_LEVELS.indexOf(normalizeLevel(v)); }
 
 const docOf = (doc) => doc || globalThis.document;
 
-/** The mode the page is in right now. */
 export function currentLevel(doc) {
   const d = docOf(doc);
   return normalizeLevel(d && d.documentElement ? d.documentElement.dataset.level : undefined);
 }
 
-/** True when the current mode shows things of level `min`. */
 export function levelAtLeast(min, doc) { return levelRank(currentLevel(doc)) >= levelRank(min); }
 
-/** True when `min` is shown at `level` (pure; no document). */
 export function levelShows(level, min) { return levelRank(level) >= levelRank(min); }
 
-/** Mark `el` as belonging to `min` and above. Returns `el` so it chains in a renderer. */
 export function tagLevel(el, min) {
   if (el && isUiLevel(min)) el.dataset.minLevel = min;
   return el;
 }
 
-/** A gated control holding a non-default value stays visible at every level. */
 export function keepVisible(el, on) {
   if (!el) return el;
   if (on) el.dataset.levelKeep = '1'; else delete el.dataset.levelKeep;
   return el;
 }
 
-/** The lowest mode that shows `el`: the highest data-min-level on it or an ancestor. */
 export function minLevelFor(el) {
   let best = 'simple';
   for (let n = el; n && n.dataset; n = n.parentElement) {
@@ -87,8 +68,6 @@ export function minLevelFor(el) {
   return best;
 }
 
-// The dialog's and the Settings card's icon: a stack of layers, the top sheet always
-// solid, the second lit from advanced, the third from expert.
 export function levelIconSvg(level) {
   const r = levelRank(level);
   const off = (n) => (r < n ? ' class="lv-off"' : '');
@@ -99,7 +78,6 @@ export function levelIconSvg(level) {
     + `<path${off(2)} d="M3 17l9 5 9-5"></path></svg>`;
 }
 
-/** Three bars, one lit per mode: how much of Worca is on screen (the side menu's icon). */
 export function levelBarsSvg(level) {
   const n = levelRank(level) + 1;
   return '<svg class="lv-bars" viewBox="0 0 14 14" aria-hidden="true">'
@@ -107,22 +85,18 @@ export function levelBarsSvg(level) {
     + '</svg>';
 }
 
-/** Write the mode onto <html> and tell the app (renderers that branch on it repaint). */
 export function applyLevel(level, doc) {
   const d = docOf(doc);
   const next = normalizeLevel(level);
   const prev = d.documentElement.dataset.level;
   d.documentElement.dataset.level = next;
   if (prev !== next) {
-    const Ev = (d.defaultView && d.defaultView.CustomEvent) || globalThis.CustomEvent;   // jsdom rejects Node's
+    const Ev = (d.defaultView && d.defaultView.CustomEvent) || globalThis.CustomEvent;
     d.dispatchEvent(new Ev('worca:level', { detail: { level: next, previous: prev || null } }));
   }
   return next;
 }
 
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-
-/** The three radio cards of the dialog. */
 export function levelCardsHtml(level) {
   const cur = normalizeLevel(level);
   return UI_LEVELS.map((id) => {
@@ -136,8 +110,6 @@ export function levelCardsHtml(level) {
   }).join('');
 }
 
-/** The account menu's Interface mode side menu: one radio item per mode (data-level-choice, so a
- *  click is a choose like a dialog card), the bars, the name, a check and one short line. */
 export function levelMenuHtml(level) {
   const cur = normalizeLevel(level);
   return UI_LEVELS.map((id) => `<button type="button" class="menu-item lv-opt" role="menuitemradio" data-level-choice="${id}" aria-checked="${id === cur}">`
@@ -147,25 +119,15 @@ export function levelMenuHtml(level) {
     + `<span class="lv-opt-desc">${esc(LEVEL_SHORT[id])}</span></button>`).join('');
 }
 
-/**
- * Wire the account menu's Interface mode row and side menu, the dialog and the Settings card.
- *
- * @param {object} o
- * @param {Document} [o.doc]
- * @param {(level:string)=>Promise<{ok:boolean,level?:string,error?:string}>} o.save  persists; answers the CONFIRMED mode
- * @param {(error:string)=>void} [o.onError]  a side-menu pick the server refused (the dialog shows its own line)
- * @param {()=>void} [o.onClose]  the dialog went from open to closed (Done, backdrop, Escape, close())
- * @returns {{paint:(level?:string)=>void, open:(from?:Element)=>void, close:()=>void, choose:(level:string, o?:{report?:boolean})=>Promise<void>}}
- */
 export function createLevelController({ doc, save, onError = null, onClose = null } = {}) {
   const d = docOf(doc);
   const $ = (s) => d.querySelector(s);
   const modal = $('#mode-modal');
   const cards = $('#mode-cards');
   const msg = $('#mode-msg');
-  let confirmed = currentLevel(d);   // the last SERVER-confirmed mode
-  let seq = 0;                       // out-of-order saves never repaint a stale answer
-  let saving = 0;                    // picks whose save has not answered yet
+  let confirmed = currentLevel(d);
+  let seq = 0;
+  let saving = 0;
   let opener = null;
 
   function paint(level) {
@@ -178,7 +140,6 @@ export function createLevelController({ doc, save, onError = null, onClose = nul
     const sIcon = $('#modeSettingsIcon'); if (sIcon) sIcon.innerHTML = levelIconSvg(lvl);
     const sName = $('#modeSettingsName'); if (sName) sName.textContent = info.label;
     const sDesc = $('#modeSettingsDesc'); if (sDesc) sDesc.textContent = info.desc;
-    // The account menu: the row's value, and the side menu's check (items updated in place, so focus stays).
     const row = $('#acct-lvl .mi-val'); if (row) row.textContent = info.label;
     const side = $('#lvl-menu');
     if (side) {
@@ -205,33 +166,27 @@ export function createLevelController({ doc, save, onError = null, onClose = nul
     if (!modal || modal.classList.contains('hidden')) return;
     modal.classList.add('hidden');
     if (onClose) onClose();
-    // The opener may have been repainted or hidden by the change; fall back to the account corner.
     const back = (opener && opener.isConnected && opener.offsetParent !== null) ? opener : $('#side-acct');
     if (back && typeof back.focus === 'function') back.focus();
     opener = null;
   }
-  // A decision (each card applies at once — nothing is pending): a backdrop click or Escape closes it.
   const guard = modal ? guardModal(modal, { kind: 'decision', close: () => close() }) : null;
 
-  /** `report: false`: the caller shows why a save failed itself (a tour's start opens the dialog), so no onError.
-   *  Resolves true when the mode was saved, false when it was refused, failed or a later pick took over. */
   async function choose(level, { report = true } = {}) {
     if (!isUiLevel(level)) return false;
     const mine = ++seq;
     const previous = confirmed;
-    paint(level);                                  // optimistic: the app re-lays out behind the dialog
+    paint(level);
     if (msg) { msg.textContent = ''; msg.className = 'hint'; }
     let out;
     saving += 1;
     try { out = await save(level); } catch (e) { out = { ok: false, error: (e && e.message) || 'network error' }; }
     saving -= 1;
-    if (mine !== seq) return false;               // a later click owns the paint now
+    if (mine !== seq) return false;
     if (!out || !out.ok) {
       paint(previous);
       const error = (out && out.error) || 'unknown error';
-      if (msg) { msg.textContent = `Could not save the mode: ${error}`; msg.className = 'hint err'; }
-      // The dialog shows that line. A pick from the account menu's side menu has no line of its
-      // own, so the app is told (it toasts); never both.
+      if (msg) { msg.textContent = `${failedTitle(error, 'Could not save the mode', 'The mode may not have been saved')}: ${error}`; msg.className = 'hint err'; }
       if (report && onError && (!modal || modal.classList.contains('hidden'))) onError(error);
       return false;
     }
@@ -248,7 +203,6 @@ export function createLevelController({ doc, save, onError = null, onClose = nul
     if (t.closest('#mode-done')) { close(); return; }
     const op = t.closest('[data-mode-open], [data-mode-set]');
     if (!op) return;
-    // A banner's "Switch to …" sets the mode directly; everything else opens the dialog.
     if (op.dataset.modeSet) { choose(op.dataset.modeSet); return; }
     open(op);
   });
@@ -261,7 +215,7 @@ export function createLevelController({ doc, save, onError = null, onClose = nul
       choose(UI_LEVELS[(i + step + UI_LEVELS.length) % UI_LEVELS.length]);
       return;
     }
-    if (e.key === 'Tab') {                          // two stops: the radiogroup and Done
+    if (e.key === 'Tab') {
       const stops = [cards.querySelector('[aria-checked="true"]'), $('#mode-done')].filter(Boolean);
       if (!stops.length) return;
       e.preventDefault();
@@ -275,9 +229,6 @@ export function createLevelController({ doc, save, onError = null, onClose = nul
     open,
     close,
     choose,
-    /** A server-confirmed value from elsewhere (GET /api/settings, settings-changed). Ignored while a pick is saving:
-     *  that read may predate the save (a top bar search pick routes, and reloads Settings, as soon as the mode is
-     *  painted), and the save's own answer paints the mode. */
     confirm(level) { if (!saving && isUiLevel(level)) { confirmed = level; paint(level); } },
   };
 }

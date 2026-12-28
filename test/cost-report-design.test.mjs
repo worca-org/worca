@@ -1,6 +1,3 @@
-// test/cost-report-design.test.mjs — Design spend in the Statistics › Cost report, mirroring the Requirements tests in
-// cost-report-requirements: its own last row after Requirements, part of the total, never allocated, out of the hours
-// chart, dropped by a filter chip or when the server sends no report.design.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -8,7 +5,6 @@ import { allocate, allocationSeries, reportCsv } from '../src/shared/cost/alloca
 import { createCostReport } from '../ui/public/cost-report.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
 
-// ---- allocation (pure) ----
 const run = (id, usd, tags) => ({ id, usd, hours: 1, inCohort: true, status: 'finished', pr: null,
   person: 'Developer A', project: 'web-app', workflow: 'Default', tags, spend: [[0, usd]], hourBucket: 0 });
 const RUNS = [run('a', 6, { client: 'acme' }), run('g', 3, { client: 'globex' }), run('x', 1, {})];
@@ -33,7 +29,6 @@ test('series: Design stacks and adds up; hours leave it out; CSV has its row', (
   assert.ok(reportCsv(m, { byLabel: 'Client' }).split('\r\n').some((l) => l.startsWith('Design,0.5,')));
 });
 
-// ---- the report UI ----
 const mem = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) }; };
 const DATA = {
   bucket: 'day', humanRateUsd: 35,
@@ -60,7 +55,7 @@ test('report UI: a muted Design row last, no hours, no runs, Spent adds it; a fi
   const tr = [...doc.querySelectorAll('.cr-table tbody tr')].at(-1);
   assert.ok(tr.classList.contains('cr-kind-design'));
   assert.equal(tr.cells[3].textContent, '—'); assert.equal(tr.cells[6].textContent, '—');
-  assert.match(doc.querySelector('.cr-kpis .stat-tile').textContent, /\$11\.50/);   // 10 runs + 0.5 Chat + 0.75 Requirements + 0.25 Design
+  assert.match(doc.querySelector('.cr-kpis .stat-tile').textContent, /\$11\.50/);
   assert.match(readStyleCss(), /\.cr-table tr\.cr-kind-design td/);
   assert.equal(rowLabels(mount({ ...DATA, report: { ...DATA.report, design: null } })).includes('Design'), false);
   doc.querySelector('tr[data-path="v:acme"] .cr-value').click();
@@ -71,6 +66,5 @@ test('report UI: the chart stacks the Design series in lime; the previous period
   const doc = mount({ ...DATA, report: { ...DATA.report, design: { spentUsd: 0.25, prevSpentUsd: 0.5, series: [0.25, 0] } } });
   assert.equal(doc.querySelector('path.cr-area[data-key="design"]').getAttribute('fill'), 'var(--lime)');
   assert.match(doc.querySelector('.ch-hit[data-i="0"]').dataset.tip, /^Design: \$0\.25$/m);
-  // Spent $11.50 vs 4 (prevRuns) + 0.25 Requirements + 0.5 Design = 4.75
   assert.equal(doc.querySelector('.cr-kpis .stat-tile .stat-delta').textContent, '↑ 142%');
 });

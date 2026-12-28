@@ -1,25 +1,19 @@
-// test/ui-sidebar-compact.test.mjs — the compact sidebar (plan P1, docs/superpowers/plans/2026-10-08-compact-sidebar.md):
-// three bands, the 224px column and the 60px rail, the row rhythm, the counts and the Nodes flyout, read
-// straight from index.html and style.css. jsdom has no layout, so sizes are pinned in the stylesheet; the
-// behaviour lives in ui-sidebar-collapse, ui-nodes-flyout, ui-mobile-nav and side-flyout tests.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { ruleBody as ruleBodyIn, zIndexOf } from './helpers/css-rules.mjs';
+import { ASK_SYSTEM_RULES } from '../src/core/ask/prompt.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
+import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 
-const appJs = () => readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
 const html = readIndexHtml();
 const css = readStyleCss();
 const doc = new JSDOM(html).window.document;
 
-/** The body of the FIRST rule written exactly as `selector {…}` (house rule: no comment inside a rule body). */
-function ruleBody(selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = css.match(new RegExp('(?:^|[\\s,}])' + escaped + '\\s*\\{([^}]*)\\}'));
-  return m ? m[1].replace(/\s+/g, ' ') : null;
-}
+const ruleBody = (selector) => ruleBodyIn(css, selector, { collapse: true });
 
 test('three bands: the logo row and the foot stay put, the pages scroll between them', () => {
   const aside = doc.querySelector('aside.sidebar#side-rail');
@@ -55,8 +49,8 @@ test('the column is 224px and never scrolls itself; #side-scroll is the one scro
 });
 
 test('the phone drawer follows the new widths; no 298 / 76px literal is left', () => {
-  assert.match(css, /\.sidebar\{position:fixed;top:0;bottom:0;left:0;z-index:42;width:min\(224px,86vw\);/);
-  // The Ask threads popover's right:76px sits on the right edge: it is not the rail.
+  const drawer = css.match(/\.sidebar\{position:fixed;top:0;bottom:0;left:0;z-index:([^;]+);width:min\(224px,86vw\);/);
+  assert.equal(zIndexOf(drawer?.[1]), 42);
   const rest = css.replace('.ask-pop-threads{top:46px;right:76px;', '');
   assert.doesNotMatch(rest, /\b298\b|\b76px\b/);
 });
@@ -109,7 +103,7 @@ test('Insights: a label after Schedules, then Statistics and Team metrics, each 
 test('New run has no sidebar row (the top bar\'s button opens it): no "+" tile, no nav-new, no nav-cta anywhere', () => {
   assert.equal(doc.querySelector('.nav [data-nav="new"], .nav-new, .nav-tile'), null);
   const themeTool = readFileSync(new URL('../tools/verify-theme-cdp.mjs', import.meta.url), 'utf8');
-  for (const [name, src] of [['index.html', html], ['style.css', css], ['app.js', appJs()], ['tools/verify-theme-cdp.mjs', themeTool]]) {
+  for (const [name, src] of [['index.html', html], ['style.css', css], ['tools/verify-theme-cdp.mjs', themeTool]]) {
     assert.doesNotMatch(src, /\bnav-(?:cta|new|tile)\b/, `${name} still names the old row`);
   }
   assert.ok(themeTool.includes("'.topnav-new'"), 'verify:theme hovers New run in the top bar');
@@ -128,12 +122,10 @@ test('counts: a plain grey mono number, the amber needs-you count is the one pil
   assert.match(count, /color:var\(--ink-2\);/, 'a count carries information: --ink-2 (--ink-3 is for labels)');
   assert.doesNotMatch(count, /background|border-radius/, 'a number, not a badge');
   assert.equal(ruleBody('.nav-count.n-grey'), 'background:none;color:var(--ink-2);', 'the .n-grey disc utility must not paint a disc here, nor its --ink-3');
-  // Review A10: icon and number side by side, no tinted box; the number keeps the strong amber ink.
   assert.match(ruleBody('.nav-count.n-amber'), /display:inline-flex;align-items:center;gap:4px;min-width:0;height:auto;padding:0;background:none;color:var\(--amber-ink-strong\);/);
   assert.equal(ruleBody('.nav-count[hidden]'), 'display:none;');
-  assert.match(ruleBody('.sidebar.collapsed .nav-count'), /position:absolute;top:3px;right:2px;margin:0;font-size:var\(--fs-caption\);/);
-  // The needs-you count is the number alone now (no "?" icon), so it sits inside the square's top-right corner like
-  // the other counts: no outer-gutter offset, no superscript nudge that only made sense beside the icon.
+  assert.match(ruleBody('.sidebar.collapsed .nav-count'), /position:absolute;top:3px;right:0;margin:0;font-size:var\(--fs-caption\);/);
+  assert.doesNotMatch(css, /\.sidebar\.collapsed \.nav-count\.n-amber\s*\{/, 'the amber count is a bare number on the rail: no leftover pill min-width, height or padding');
   assert.match(ruleBody('.sidebar.collapsed #nav-needs-count'), /min-width:0;height:auto;padding:0;background:none;/);
   assert.doesNotMatch(ruleBody('.sidebar.collapsed #nav-needs-count'), /right:-|top:1px/);
   assert.equal(ruleBody('.sidebar.collapsed #nav-needs-count .nav-count-n'), 'font-size:var(--fs-caption);line-height:1;');
@@ -144,7 +136,7 @@ test('counts: a plain grey mono number, the amber needs-you count is the one pil
     assert.equal(el.hidden, true, `#${id} ships hidden (a zero)`);
     assert.equal(el.textContent, '0');
   }
-  for (const [name, src] of [['index.html', html], ['style.css', css], ['app.js', appJs()]]) {
+  for (const [name, src] of [['index.html', html], ['style.css', css]]) {
     assert.doesNotMatch(src, /\bn-run\b/, `${name} still names the green n-run`);
   }
 });
@@ -155,7 +147,6 @@ test('the 60px rail: 40x32 squares (review A5: on the size scale) 3px apart, sec
   assert.match(ruleBody('.sidebar.collapsed .nav-sect'), /align-self:stretch;height:1px;margin:10px 6px;padding:0;font-size:0;/);
   assert.match(ruleBody('.sidebar.collapsed .nav-sect'), /background:var\(--line\);/);
   assert.equal(ruleBody('.sidebar.collapsed .nav .gs-pill .gs-pill-count'), 'display:none;');
-  // A descendant `.nav button` rule on the rail would square off the Nodes flyout's rows too.
   assert.doesNotMatch(css, /\.sidebar\.collapsed \.nav button/);
 });
 
@@ -194,8 +185,6 @@ test('the needs-you pill reads at 4.5:1 or better in both themes (--amber-ink-st
   assert.match(ruleBody('.nav-count.n-amber'), /color:var\(--amber-ink-strong\);/);
 });
 
-/** The colour the top-level rules give `el` after the cascade (specificity, then source order), read from
- *  the CSSOM: jsdom has no layout and does not resolve var(). */
 function cascadedColor(el) {
   const sheet = new JSDOM(`<style>${css}</style>`).window.document.styleSheets[0];
   const splitTop = (s) => {
@@ -223,7 +212,7 @@ function cascadedColor(el) {
     if (typeof r.selectorText !== 'string' || !r.style.color) return;
     for (const sel of splitTop(r.selectorText)) {
       let hit = false;
-      try { hit = el.matches(sel); } catch { /* a selector jsdom cannot parse */ }
+      try { hit = el.matches(sel); } catch {}
       const k = [...spec(sel), i];
       if (hit && (!win || cmp(k, win.k) > 0)) win = { k, color: r.style.color };
     }
@@ -244,10 +233,10 @@ test('a grey count paints --ink-2 after the cascade, in the column and on the ra
 });
 
 test('Chat names the sidebar\'s Running actions as rows, not the old card', () => {
-  for (const f of ['src/core/ask/tools.mjs', 'src/core/ask/prompt.mjs']) {
-    const src = readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
-    assert.doesNotMatch(src, /Running actions card/, f);
-    assert.match(src, /Running actions rows/, f);
+  const tools = createAskTools({ limits: ASK_LIMITS, actions: {} }).list().map((t) => `${t.name}: ${t.description}`).join('\n');
+  for (const [name, text] of [['the system rules', ASK_SYSTEM_RULES], ['the tool descriptions', tools]]) {
+    assert.doesNotMatch(text, /Running actions card/, name);
+    assert.match(text, /Running actions rows/, name);
   }
 });
 

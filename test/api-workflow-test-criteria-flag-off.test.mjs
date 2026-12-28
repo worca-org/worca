@@ -1,4 +1,3 @@
-// test/api-workflow-test-criteria-flag-off.test.mjs — with workflowTests off every Part 4 route answers 404 (D107).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';

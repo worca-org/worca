@@ -1,5 +1,3 @@
-// test/engine-cost.test.mjs — Codex cost (cascading-settings-design.md §4.5): live rates for the
-// built-ins, and a Codex run hands codex its resolved model so a known model is priced.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';

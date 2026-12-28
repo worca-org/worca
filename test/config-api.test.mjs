@@ -1,4 +1,3 @@
-// test/config-api.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -11,16 +10,12 @@ let proj, srv, base, homeDir, prevHome;
 const q = (o) => new URLSearchParams(o).toString();
 
 before(async () => {
-  // POST /api/config* drives setStep/addCustomModel/removeCustomModel, which now
-  // write the DB. Isolate that DB under a throwaway WORCA_HOME and reset the
-  // db.mjs singleton so its writes can't leak into / inherit from neighbours in
-  // the shared single-process `node --test` run.
   homeDir = tmpDir('worca-cc-cfgapi-home-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   _resetForTests();
   proj = tmpDir('worca-cc-cfgapi-');
-  const { app } = await import('../ui/server.mjs'); // imported => does not bind a port
+  const { app } = await import('../ui/server.mjs');
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -49,7 +44,6 @@ test('GET /api/config with and without projectDir: predefined models, empty conf
       assert.equal(r.status, 200);
       const j = await r.json();
       assert.deepEqual(j.config, { steps: {}, customModels: [] });
-      // Every predefined model is present, none flagged custom (no project = no customs).
       assert.ok(j.models.some((m) => m.id === 'claude-opus-4-8'));
       assert.ok(j.models.some((m) => m.id === 'claude-sonnet-4-6'));
       assert.ok(j.models.some((m) => m.id === 'claude-haiku-4-5'));
@@ -71,7 +65,6 @@ test('GET /api/config catalog: Opus 5.5 1M-native (no [1m] twin), Opus 4.8/Sonne
       assert.equal(opus5.custom, false);
       assert.deepEqual(opus5.efforts, ['medium', 'high', 'xhigh', 'max']);
 
-      // 1M-native: there must be NO separate [1m] twin id.
       assert.ok(
         !j.models.some((m) => m.id === 'claude-opus-5-5[1m]'),
         'no redundant claude-opus-5-5[1m] twin',
@@ -80,14 +73,11 @@ test('GET /api/config catalog: Opus 5.5 1M-native (no [1m] twin), Opus 4.8/Sonne
     { name: 'GET /api/config lists the 1M long-context variants', run: () => {
       assert.ok(j.models.some((m) => m.id === 'claude-opus-4-8[1m]'));
       assert.ok(j.models.some((m) => m.id === 'claude-sonnet-4-6[1m]'));
-      // Haiku 1M is intentionally absent (subscription-gated).
       assert.ok(!j.models.some((m) => m.id === 'claude-haiku-4-5[1m]'));
     } },
   ]);
 });
 
-// Rows: [original title, step, model, effort, expected status]. A 200 is reflected in the
-// POST response and in a following GET; a refused effort is a 400.
 test('POST /api/config sets a step (Opus 5.5 xhigh, Opus 4.8 max, a 1M model) and GET reflects it; an unsupported effort is a 400', async () => {
   await checkRows([
     ['Opus 5.5 accepts xhigh effort via POST /api/config', 'planner', 'claude-opus-5-5', 'xhigh', 200],
@@ -108,16 +98,12 @@ test('POST /api/config sets a step (Opus 5.5 xhigh, Opus 4.8 max, a 1M model) an
 });
 
 test('per-project custom-model ADD endpoint is gone; DELETE still cleans up legacy entries', async () => {
-  // POST /api/config/models was removed (configurable-models-design.md §4.9):
-  // new models are added GLOBALLY via POST /api/models.
   let r = await fetch(`${base}/api/config/models`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ projectDir: proj, id: 'my-model-x' }),
   });
   assert.equal(r.status, 404);
 
-  // Legacy entries (seeded via the core API existing projects still carry) can
-  // still be deleted over HTTP.
   const { addCustomModel } = await import('../src/core/config.mjs');
   await addCustomModel(proj, { id: 'my-model-x' });
   r = await fetch(`${base}/api/config?${q({ projectDir: proj })}`);
@@ -140,9 +126,6 @@ test('POST /api/config passes askQuestions through and responds with the FULL ru
       assert.equal(config.steps.planner.askQuestions, true);
     } },
     { name: 'POST /api/config responds with the FULL run-config shape (workflows layer, mirrors PATCH)', run: async () => {
-      // Clients assign the response to their whole config state; setStep's legacy
-      // {steps, customModels} view dropped config.workflows and made saved node
-      // models paint as unconfigured after any default-stage edit.
       const r = await fetch(`${base}/api/config`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ projectDir: proj, step: 'refiner', model: 'claude-opus-4-8' }),

@@ -1,10 +1,5 @@
-// src/shared/ask-where.mjs — which page a chat context names ("on Run · Diff"): a label and an icon (a key of
-// ui/public/icons.mjs ICONS). Pure and import-free: the server writes it on the user row (ui/server.mjs startAskTurn,
-// the `where` block) and the browser names the composer's page chip with it (ui/public/ask-page-chips.mjs).
-
 const page = (label, icon) => Object.freeze({ label, icon });
 
-/** Every view with a top bar but Chat, Workflows and Design (app.js VIEW_NAMES, plus the resolved detail kinds). */
 export const WHERE_PAGES = Object.freeze({
   runs: page('Runs', 'run'),
   history: page('Runs', 'run'),
@@ -29,7 +24,6 @@ export const WHERE_PAGES = Object.freeze({
   'getting-started': page('Getting started', 'question'),
 });
 
-/** A run page's part (prompt.mjs RUN_PAGE_PARTS) as the caption names it; the glance has none. */
 export const RUN_PART_LABELS = Object.freeze({
   overview: 'Overview', task: 'Task', diff: 'Diff', changes: 'Changes', artifacts: 'Artifacts', memory: 'Memory', actions: 'Actions', workflow: 'Workflow',
   qa: 'Q&A', clarify: 'Q&A', logs: 'Logs', sessions: 'Sessions', agents: 'Agents',
@@ -37,7 +31,6 @@ export const RUN_PART_LABELS = Object.freeze({
 
 const RUN_VIEWS = new Set(['running', 'history-detail']);
 
-/** `{ label, icon }` for the page a context names, or null (no context, Chat, Workflows, an unknown view). */
 export function whereOf(ctx) {
   if (!ctx || typeof ctx !== 'object' || typeof ctx.view !== 'string') return null;
   if (!Object.hasOwn(WHERE_PAGES, ctx.view)) return null;

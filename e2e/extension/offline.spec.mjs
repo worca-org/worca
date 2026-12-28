@@ -1,9 +1,8 @@
 import { test, expect, configure, openSidebar, startWorca } from './fixtures.mjs';
 
-/** A base URL nothing answers at: start a worca for its free port, then stop it. */
 async function deadUrl() {
   const w = await startWorca();
-  await w.stop();                                                          // the port is now closed
+  await w.stop();
   return w.url;
 }
 
@@ -28,9 +27,9 @@ test('Settings stays open with the typed address, focus and caret across offline
   const input = sidebar.getByLabel('Worca address');
   await expect(input).toHaveValue(url);
   await input.fill('http://127.0.0.1:5');
-  await input.press('ArrowLeft');                                          // the caret one before the end
+  await input.press('ArrowLeft');
   const start = probes;
-  await expect.poll(() => probes - start, { timeout: 10_000 }).toBeGreaterThanOrEqual(3);   // several retries ran
+  await expect.poll(() => probes - start, { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
   await expect(sidebar.locator('details.wx-settings')).toHaveAttribute('open', '');
   await expect(input).toHaveValue('http://127.0.0.1:5');
   await expect(input).toBeFocused();

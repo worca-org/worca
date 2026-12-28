@@ -1,8 +1,3 @@
-// test/exec-env-engine-relay.test.mjs
-// Codex, Copilot and Cursor in an E2B sandbox behind worca's model relay: the CLI in the (fake) sandbox calls the relay
-// with a dummy credential, worca signs the call here with the server's key (or the token it exchanged for it) and
-// forwards it to a loopback stand-in for the vendor's API. No engine credential, refresh token or derived token reaches
-// the sandbox's env, argv or replies; worca books the usage its own relay measured.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -16,6 +11,7 @@ import { RELAY_DUMMY } from '../src/core/exec-env/relay-route.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { scratchDirs, fixture, makeEnvOpts } from './helpers/e2b-fixture.mjs';
 import { cursorReplyLines } from './helpers/fake-cursor.mjs';
+import { NO_REAL_ENGINE_CLIS } from './helpers/no-real-engine-clis.mjs';
 
 const POSIX = { skip: process.platform === 'win32' ? 'e2b mode is POSIX-only' : false, timeout: 60_000 };
 const { tmp, cleanup } = scratchDirs();
@@ -28,12 +24,9 @@ const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const ACCESS = `${b64({ alg: 'HS256' })}.${b64({ sub: 'user', exp: Math.floor(Date.now() / 1000) + 3600 })}.c2ln`;
 const REFRESH = `${b64({ alg: 'HS256' })}.${b64({ sub: 'user', typ: 'refresh' })}.cmVm`;
 const ALL_SECRETS = [CODEX_KEY, PAT, CURSOR_KEY, ACCESS, REFRESH];
-// The host CLI overrides name nothing: a test that goes red never starts this machine's real CLIs.
-const HOST = { WORCA_MOCK: undefined, ORCH_MOCK: undefined, WORCA_CODEX_BIN: '/nonexistent/worca-test/codex',
-  WORCA_COPILOT_BIN: '/nonexistent/worca-test/copilot', WORCA_CURSOR_BIN: '/nonexistent/worca-test/cursor-agent',
+const HOST = { WORCA_MOCK: undefined, ORCH_MOCK: undefined, ...NO_REAL_ENGINE_CLIS,
   CODEX_API_KEY: undefined, OPENAI_API_KEY: undefined, COPILOT_GITHUB_TOKEN: undefined, CURSOR_API_KEY: undefined };
 
-// ── the vendors' stand-in: records every call, answers each API's streaming shape, echoes secrets to test scrubbing ──
 const sse = (events) => events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('');
 const envelope = (flag, b) => { const h = Buffer.alloc(5); h[0] = flag; h.writeUInt32BE(b.length, 1); return Buffer.concat([h, b]); };
 const varint = (n) => { const o = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; o.push(b); } while (n); return Buffer.from(o); };
@@ -99,8 +92,6 @@ function withEnv(vars, fn) {
   return fn().finally(() => { for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
 }
 
-/** The stand-in CLI: `node <stub> <report> <command line>` makes the calls `calls(cmd, env)` lists against the relay
- *  and writes each one's status and body to the report. */
 function writeStub(dir, calls) {
   const stub = join(dir, 'cli-stub.mjs');
   writeFileSync(stub, `const [report, cmd] = process.argv.slice(2);
@@ -117,7 +108,6 @@ for (const c of list) {
   return stub;
 }
 
-/** A fake E2B whose `<cli>` runs the stub with exactly the env that command got, then prints `lines`. */
 async function sandboxFor({ cli, stub, lines, serverEnv }) {
   const f = fixture(tmp);
   const seen = { report: join(tmp('worca-engine-relay-report-'), 'report.json') };
@@ -136,7 +126,6 @@ async function sandboxFor({ cli, stub, lines, serverEnv }) {
   return { f, env, seen, report: () => JSON.parse(readFileSync(seen.report, 'utf8')) };
 }
 
-/** Nothing secret in what the sandbox got or saw. */
 function assertNoSecret(seen, report) {
   const visible = JSON.stringify({ cmd: seen.cmd, envs: seen.envs, report });
   for (const s of ALL_SECRETS) assert.equal(visible.includes(s), false, `a credential reached the sandbox: ${s.slice(0, 12)}…`);
@@ -178,6 +167,25 @@ test('codex: a custom provider at the relay with a dummy key; worca signs with t
       assert.equal(env.relay.routes.size, 0, 'the route closed with the spawn');
     } finally { await env.close('test'); }
   }));
+
+test('codex that is gone while a reply still streams: the tokens of that reply are booked once it ends', POSIX, async () => {
+  const { env } = await sandboxFor({ cli: 'codex', stub: null, lines: [], serverEnv: { CODEX_API_KEY: CODEX_KEY } });
+  try {
+    let end;
+    env.relay.fetchImpl = async () => new Response(new ReadableStream({ start(c) {
+      c.enqueue(Buffer.from(sse([{ type: 'response.created' }])));
+      end = () => { c.enqueue(Buffer.from(sse([{ type: 'response.completed', response: { model: 'gpt-5.5', usage: { input_tokens: 9, output_tokens: 7 } } }]))); c.close(); };
+    } }), { headers: { 'content-type': 'text/event-stream' } });
+    const { id } = env.openEngineRoute('codex');
+    const reply = await fetch(`${env.relay.baseUrlFor(id)}/responses`, { method: 'POST', body: '{}' });
+    const booked = [];
+    env.closeEngineRoute(id, (e) => booked.push(e), { cost: true });
+    assert.deepEqual(booked, []);
+    end();
+    await reply.text();
+    assert.deepEqual(booked.map((e) => [e.type, e.byModel['gpt-5.5'].output_tokens]), [['relayCost', 7]]);
+  } finally { await env.close('test'); }
+});
 
 for (const [model, type, path, wire] of [['claude-sonnet-4.5', 'anthropic', '/v1/messages', undefined], ['gpt-5-mini', 'openai', '/responses', 'responses'],
   ['gpt-4.1', 'openai', '/chat/completions', 'completions']]) {

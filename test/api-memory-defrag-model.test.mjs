@@ -1,7 +1,3 @@
-// test/api-memory-defrag-model.test.mjs — Settings › Memory's defragment model over HTTP: the
-// settings round trip (and the root it must leave alone), the workflow view New pipeline and an
-// Ask card read, the health card's model, and a Memory-button defragment that runs on the setting.
-// settings.json lives under HOME, so HOME is sandboxed and the test runner's HOME guard lifted.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -13,7 +9,7 @@ import { memoryRoot, projectScope, writeMemory, readScopeState } from '../src/co
 import { GRAPH_MEMORY_DEFRAG_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-useTempHome(after);   // outer isolation: the mock run below finishes ASYNC in-process
+useTempHome(after);
 
 let sandboxHome, projectsRoot, srv, base, runs, project;
 const prevEnv = {};
@@ -32,9 +28,7 @@ async function untilSettled(runId, ms = 90000) {
   }
   throw new Error(`run ${runId} never settled`);
 }
-/** The runs-Map status flips BEFORE the final sync stamps the scope — wait for the stamp, or the
- *  after hook restores the env under a still-running write (test/api-memory.test.mjs). */
-async function untilStamped(scope, pipelineId, ms = 30000) {
+async function untilRunStoppedWriting(scope, pipelineId, ms = 30000) {
   const t0 = Date.now();
   for (;;) {
     if ((await readScopeState(memoryRoot(), scope)).lastDefragRunId === pipelineId) return;
@@ -51,8 +45,8 @@ before(async () => {
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_PROJECTS_ROOT = projectsRoot;
   process.env.WORCA_MOCK = '1';
-  const mod = await import('../ui/server.mjs');       // imported ⇒ no port bind
-  ({ runs } = mod);
+  const mod = await import('../ui/server.mjs');
+  ({ _testing: { ctx: { runs } } } = mod);
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -83,7 +77,6 @@ test('POST /api/settings memoryDefrag: round trip through GET and settings.json;
     assert.deepEqual((await readSettingsJson()).memory, { defrag: { model: 'claude-opus-5-5', effort: 'high' } });
     j = await (await get('/api/settings')).json();
     assert.deepEqual(j.memoryDefrag, { model: 'claude-opus-5-5', effort: 'high' });
-    // Refusals change nothing on disk.
     for (const [bad, re] of [
       [{ model: 'gone-model' }, /The model “gone-model” is not in the catalog/],
       [{ model: 'claude-haiku-4-5', effort: 'max' }, /does not offer effort "max"/],
@@ -114,7 +107,6 @@ test('the defragment setting surfaces as the workflow pin and in the memory repo
         assert.deepEqual(wf.pinnedAgentModel, { model: 'claude-opus-5-5', effort: 'high', source: 'settings' });
         assert.deepEqual(wf.nodes, JSON.parse(JSON.stringify(GRAPH_MEMORY_DEFRAG_WORKFLOW.nodes)), 'the topology is the built-in\'s own');
         assert.equal('pinnedAgentModel' in (await (await get('/api/workflows/wf_default')).json()), false, 'only the defragment built-in');
-        // A model removed from the catalog since it was saved: nothing to pin (the run degrades too).
         await mkdir(join(sandboxHome, '.worca-cc'), { recursive: true });
         await writeFile(settingsFile(), JSON.stringify({ memory: { defrag: { model: 'gone-model' } } }));
         wf = await (await get('/api/workflows/wf_memory_defrag')).json();
@@ -147,7 +139,7 @@ test('the Memory view\'s Defragment button starts a run on the Settings › Memo
     const entry = runs.get(runId);
     const done = await untilSettled(runId);
     assert.equal(done.status, 'done', JSON.stringify({ status: done.status, detail: done.pauseDetail }));
-    await untilStamped(projectScope(project.key), entry.pipelineId);
+    await untilRunStoppedWriting(projectScope(project.key), entry.pipelineId);
     const node = entry.orch.getState().stepper.graph.nodes.find((n) => n.id === 'n_defrag');
     assert.deepEqual([node.model, node.effort], ['claude-haiku-4-5', 'high'], 'the wrapper sends no pair; the run resolved the setting');
   } finally { await post('/api/settings', { memoryDefrag: null }); }
@@ -174,11 +166,9 @@ test('POST /api/run: a pair named at the start of a defragment run beats the set
     const entry = runs.get(runId);
     const done = await untilSettled(runId);
     assert.equal(done.status, 'done', JSON.stringify({ status: done.status, detail: done.pauseDetail }));
-    await untilStamped(projectScope(project.key), entry.pipelineId);
+    await untilRunStoppedWriting(projectScope(project.key), entry.pipelineId);
     const node = entry.orch.getState().stepper.graph.nodes.find((n) => n.id === 'n_defrag');
     assert.deepEqual([node.model, node.effort], ['claude-opus-5-5', 'medium'], 'the pair named at start, in the catalog\'s casing — not the setting');
-    // Every other workflow picks its models per node: a body model there is not even parsed, as before
-    // (scheduled a day out, so no run starts — a defragment run would 400 on this model).
     const o = await post('/api/run', { projectDir: project.path, workflowId: 'wf_default', prompt: 'demo task', model: 42, effort: 'max', scheduledFor: new Date(Date.now() + 86400000).toISOString() });
     assert.equal(o.status, 202, await o.text());
   } finally { await post('/api/settings', { memoryDefrag: null }); }

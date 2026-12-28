@@ -1,28 +1,15 @@
-// src/shared/graph/agent-icon.mjs
-// The pure validators behind agent icons, used by the server AND the browser so
-// both refuse the same things with the same words. Two kinds of icon exist: a
-// glyph (an SVG *fragment*, the inner elements of a 24×24 viewBox, vetted by
-// `sanitizeIcon`) and an uploaded image (PNG/SVG, stored as a data URL in
-// `iconImage`). Pasted markup is NORMALISED into a glyph; an uploaded file is
-// only ever accepted or refused whole. No DOM parser exists server-side, so the
-// SVG scan is a tag/attribute tokenizer in the style of `sanitizeIcon`'s.
-// Hashing needs Node `crypto`, so the store does it over `canonicalIconContent`.
-import { sanitizeIcon } from './icon-sanitize.mjs';   // not manifest.mjs: that closes an import cycle
+import { sanitizeIcon } from './icon-sanitize.mjs';
 
 export const ICON_IMAGE_MAX_BYTES = 102400;
-/** An uploaded PNG may be this large; the picker redraws it to fit ICON_IMAGE_EDGE square before it is stored. */
 export const ICON_SOURCE_MAX_BYTES = 5 * 1024 * 1024;
-/** The longest side a stored PNG keeps: a 26px tile at 4x and more. */
 export const ICON_IMAGE_EDGE = 128;
 export const ICON_NAME_MAX = 40;
 const ICON_FRAGMENT_MAX = 2048;
 const IMAGE_PREFIXES = Object.freeze({ 'image/png': 'data:image/png;base64,', 'image/svg+xml': 'data:image/svg+xml;base64,' });
 const LONGEST_PREFIX = Math.max(...Object.values(IMAGE_PREFIXES).map((p) => p.length));
-/** base64 of the byte cap plus the longest prefix: the cheap length gate. */
 export const ICON_IMAGE_URL_MAX = Math.ceil(ICON_IMAGE_MAX_BYTES / 3) * 4 + LONGEST_PREFIX;
 export const ICON_ID_RE = /^ci_[0-9a-f]{12}$/;
 
-/** The exact user-visible text per refusal code. */
 const MESSAGES = Object.freeze({
   ICON_TYPE: 'Only PNG and SVG images can be used as icons.',
   ICON_TOO_BIG: 'That file is larger than 100 KB. Choose a smaller image.',
@@ -38,7 +25,6 @@ const refuse = (code, message = MESSAGES[code]) => ({ ok: false, code, message }
 const unsafe = (what) => refuse('ICON_UNSAFE', unsafeMessage(what));
 const unreadable = (file) => refuse('ICON_UNREADABLE', file ? MESSAGES.ICON_UNREADABLE_FILE : MESSAGES.ICON_UNREADABLE_MARKUP);
 
-// ── the allowlist a glyph is held to (mirrors sanitizeIcon's tables) ──────────
 const GLYPH_TAGS = Object.freeze(['path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'g']);
 const PRESENTATION_ATTRS = Object.freeze(['opacity', 'fill', 'fill-rule', 'fill-opacity', 'stroke', 'stroke-width',
   'stroke-opacity', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'stroke-dashoffset',
@@ -50,12 +36,12 @@ const PAINT_ATTRS = Object.freeze(['fill', 'stroke']);
 const ANIMATION_TAGS = Object.freeze(['animate', 'animatetransform', 'animatemotion', 'set']);
 const UNSAFE_TAGS = Object.freeze(['script', 'foreignobject', 'iframe', 'embed', 'object', 'audio', 'video']);
 
-// Unambiguous at every position (the bare class excludes the quotes), so neither
-// can backtrack quadratically on hostile input.
-const TAG_RE = /<\s*(\/?)\s*([a-zA-Z_][\w.:-]*)((?:[^<>"']|"[^"]*"|'[^']*')*)>/g;
-const ATTR_RE = /([^\s"'<>/=]+)\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+)/g;
+const TAG_RE = /<\s*(?:(\/)\s*)?([a-zA-Z_][\w.:-]*)(?![\w.:-])((?:[^<>"']|"[^"]*"|'[^']*')*)>/g;
+const ATTR_RE = /(?<![^\s"'<>/=])([^\s"'<>/=]+)\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+)/g;
 const COMMENT_RE = /<!--[\s\S]*?-->/g;
-const PROLOG_RE = /^(?:\s+|﻿|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE(?:[^>[]|\[[\s\S]*?\])*>)+/i;
+const PROLOG_RE = /^(?:\s+|﻿|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE(?:[^>[]|\[[^\]]*\])*>)+/i;
+const DOCTYPE_SUBSET_RE = /<!DOCTYPE(?:(?!<!DOCTYPE)[^>[])*\[/i;
+const replaceUpTo = (text, end, re, to) => { const at = text.lastIndexOf(end) + end.length; return at < end.length ? text : text.slice(0, at).replace(re, to) + text.slice(at); };
 const JAVASCRIPT_RE = /j\s*a\s*v\s*a\s*s\s*c\s*r\s*i\s*p\s*t\s*:/i;
 const SAFE_HREF_RE = /^(?:#|data:image\/(?:png|jpeg|svg\+xml)[;,])/i;
 const IMAGE_URL_RE = /^data:image\/(?:png|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/;
@@ -65,7 +51,6 @@ const PNG_SIGNATURE = Object.freeze([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0
 const localName = (name) => name.slice(name.lastIndexOf(':') + 1).toLowerCase();
 const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
-/** `[{ name, value }]` for the attributes in a tag's raw attribute text. */
 function attrsOf(rawAttrs) {
   const out = [];
   const text = rawAttrs.replace(/\/\s*$/, '');
@@ -76,7 +61,6 @@ function attrsOf(rawAttrs) {
   return out;
 }
 
-// ── uploaded files ───────────────────────────────────────────────────────────
 function walkPng(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const typeAt = (at) => String.fromCharCode(bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]);
@@ -102,14 +86,17 @@ function walkPng(bytes) {
 }
 
 function scanSvg(text) {
-  if (/<!ENTITY/i.test(text) || /<!DOCTYPE[^>]*\[/i.test(text)) return unsafe('an entity declaration');
-  const body = text.replace(COMMENT_RE, '');
+  if (/<!ENTITY/i.test(text) || DOCTYPE_SUBSET_RE.test(text)) return unsafe('an entity declaration');
+  const body = replaceUpTo(text, '-->', COMMENT_RE, '');
   if (JAVASCRIPT_RE.test(body)) return unsafe('a javascript: link');
   if (/@import/i.test(body)) return unsafe('a stylesheet link');
-  for (const m of body.matchAll(/url\(\s*(['"]?)([^)]*?)\1\s*\)/gi)) {
-    if (!/^(?:#|data:)/i.test(m[2].trim())) return unsafe('a link to an outside resource');
+  for (const [, url] of body.slice(0, body.lastIndexOf(')') + 1).matchAll(/url\(([^)]*)\)/gi)) {
+    if (!/^(?:#|data:)/i.test(url.trim().replace(/^(['"])([\s\S]*)\1$/, '$2').trim())) return unsafe('a link to an outside resource');
   }
-  let animated = /<style\b[^>]*>[\s\S]*?(?:@keyframes|animation)[\s\S]*?<\/style\s*>/i.test(body);
+  const style = /<style\b[^>]*>/i.exec(body.slice(0, body.lastIndexOf('>') + 1));
+  const css = style ? body.slice(style.index + style[0].length) : '';
+  const moves = css.search(/@keyframes|animation/i);
+  let animated = moves >= 0 && /<\/style\s*>/i.test(css.slice(moves));
   for (const m of body.matchAll(TAG_RE)) {
     const name = localName(m[2]);
     if (UNSAFE_TAGS.includes(name)) return unsafe(`<${name}>`);
@@ -134,12 +121,6 @@ function checkSvgFile(bytes) {
   return scanSvg(text) || { ok: true, mime: 'image/svg+xml', kind: 'image' };
 }
 
-/**
- * Accept or refuse an uploaded file. The type comes from the CONTENT only: a
- * renamed file, or a lying `declaredMime`, changes nothing.
- * `maxBytes` raises the cap for an original the picker will shrink (ICON_SOURCE_MAX_BYTES); what is stored keeps the default.
- * @param {{bytes:Uint8Array, maxBytes?:number, fileName?:string, declaredMime?:string}} file
- */
 export function checkIconFile({ bytes, maxBytes = ICON_IMAGE_MAX_BYTES } = {}) {
   if (!(bytes instanceof Uint8Array)) return unreadable(true);
   if (bytes.length > maxBytes) return refuse(maxBytes === ICON_SOURCE_MAX_BYTES ? 'ICON_SOURCE_TOO_BIG' : 'ICON_TOO_BIG');
@@ -148,10 +129,8 @@ export function checkIconFile({ bytes, maxBytes = ICON_IMAGE_MAX_BYTES } = {}) {
   return checkSvgFile(bytes) || refuse('ICON_TYPE');
 }
 
-// ── pasted markup ────────────────────────────────────────────────────────────
 const fmt = (n) => String(Math.round(n * 10000) / 10000);
 
-/** The `<g transform>` that fits a non-24 viewBox into 24×24 (centred), or ''. */
 function viewBoxTransform(viewBox) {
   if (typeof viewBox !== 'string') return '';
   const n = viewBox.trim().split(/[\s,]+/).map(Number);
@@ -172,7 +151,6 @@ function paintOf(value) {
   return v === 'none' || v === 'transparent' ? 'none' : 'currentColor';
 }
 
-/** The allowlisted, paint-normalised attributes of one tag, first occurrence wins. */
 function cleanAttrs(rawAttrs, allowed) {
   const seen = [];
   const out = [];
@@ -185,17 +163,11 @@ function cleanAttrs(rawAttrs, allowed) {
   return out;
 }
 
-/**
- * Normalise pasted markup into a clean glyph fragment. A non-allowlisted TAG is
- * refused (never silently dropped: a dropped <image> would paste as a blank icon).
- */
 export function checkPastedMarkup(raw) {
   if (typeof raw !== 'string' || !raw.trim()) return unreadable(false);
-  if (/<!ENTITY/i.test(raw) || /<!DOCTYPE[^>]*\[/i.test(raw)) return unsafe('an entity declaration');
-  const src = raw
-    .replace(COMMENT_RE, '')
-    .replace(/<\?[\s\S]*?\?>/g, '')
-    .replace(/<!DOCTYPE[^>]*>/gi, '')
+  if (raw.length > ICON_IMAGE_MAX_BYTES) return refuse('ICON_TOO_BIG');
+  if (/<!ENTITY/i.test(raw) || DOCTYPE_SUBSET_RE.test(raw)) return unsafe('an entity declaration');
+  const src = replaceUpTo(replaceUpTo(replaceUpTo(raw, '-->', COMMENT_RE, ''), '?>', /<\?[\s\S]*?\?>/g, ''), '>', /<!DOCTYPE[^>]*>/gi, '')
     .replace(/<(title|desc|metadata)\b[^>]*?(?:\/>|>[\s\S]*?<\/\1\s*>)/gi, '');
   const out = [];
   const stack = [];
@@ -243,7 +215,6 @@ export function checkPastedMarkup(raw) {
     const viewBox = rootAttrs.find((a) => a.name === 'viewbox');
     const transform = viewBoxTransform(viewBox?.value);
     const presentation = cleanAttrs(root, PRESENTATION_ATTRS);
-    // the unwrapped root's SVG defaults (fill black, stroke none) must not fall to the tile's outline style
     if (!rootAttrs.some((a) => a.name === 'stroke')) presentation.unshift('stroke="none"');
     if (!rootAttrs.some((a) => a.name === 'fill')) presentation.unshift('fill="currentColor"');
     const wrapper = [...(transform ? [`transform="${transform}"`] : []), ...presentation];
@@ -253,7 +224,6 @@ export function checkPastedMarkup(raw) {
   return { ok: true, svg };
 }
 
-/** A usable glyph from whatever was stored, or '' — never throws. */
 export function coerceAgentIcon(raw) {
   try {
     if (typeof raw !== 'string' || !raw) return '';
@@ -265,8 +235,6 @@ export function coerceAgentIcon(raw) {
   }
 }
 
-/** A shallow copy of an agent draft whose `icon` is coerced and whose `iconImage` is gone
- *  (a model never authors an image). Never mutates the argument. */
 export function coerceDraftIcon(meta) {
   if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return meta;
   const out = { ...meta };
@@ -278,7 +246,6 @@ export function coerceDraftIcon(meta) {
   return out;
 }
 
-// ── names ────────────────────────────────────────────────────────────────────
 export function fileNameToIconName(fileName) {
   if (typeof fileName !== 'string') return '';
   const base = fileName.slice(Math.max(fileName.lastIndexOf('/'), fileName.lastIndexOf('\\')) + 1);
@@ -288,20 +255,17 @@ export function fileNameToIconName(fileName) {
 
 export function checkIconName(name) {
   const clean = typeof name === 'string'
-    // eslint-disable-next-line no-control-regex
     ? name.replace(/\s+/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim().slice(0, ICON_NAME_MAX).trim()
     : '';
   return clean ? { ok: true, name: clean } : refuse('NAME_REQUIRED');
 }
 
-// ── image data URLs ──────────────────────────────────────────────────────────
 export function imageDataUrl(mime, bytes) {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return `${IMAGE_PREFIXES[mime] || `data:${mime};base64,`}${btoa(binary)}`;
 }
 
-/** The cheap shape check: exact prefix, base64 alphabet, within the length cap. */
 export function isIconImageUrl(raw) {
   return typeof raw === 'string' && raw.length <= ICON_IMAGE_URL_MAX && IMAGE_URL_RE.test(raw);
 }
@@ -315,7 +279,6 @@ function decodeBase64(b64) {
   }
 }
 
-/** The deep check: the shape, AND the decoded bytes pass `checkIconFile` as the mime the prefix claims. */
 export function sanitizeIconImage(raw) {
   if (!isIconImageUrl(raw)) return '';
   const comma = raw.indexOf(',');
@@ -326,7 +289,6 @@ export function sanitizeIconImage(raw) {
   return r.ok && r.mime === mime ? raw : '';
 }
 
-/** The string the store hashes: the normalised fragment for a glyph, the data URL for an image. */
 export function canonicalIconContent(entry) {
   if (!entry || typeof entry !== 'object') return '';
   return entry.kind === 'image'

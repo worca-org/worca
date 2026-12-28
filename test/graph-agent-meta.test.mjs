@@ -90,7 +90,6 @@ test('outputs: filenames, tokens, stores, when + verdict, shared templates', () 
     .includes('outputs.o: when "blocking" requires the agent to declare verdict: { filename }'));
   assert.ok(errs(base({ outputs: [{ id: 'a', type: 'md', filename: 'p.md' }, { id: 'b', type: 'json', filename: 'p.md' }] }))
     .includes('outputs: filename template "p.md" is shared by ports of different types'));
-  // the refiner's two arms legitimately share ONE template (same type => one path)
   assert.deepEqual(errs(base({ verdict: { filename: 'r.json' },
     outputs: [{ id: 'plan', type: 'md', when: 'clean', filename: '{base}{vsuffix}.md' },
       { id: 'revise', type: 'md', when: 'blocking', filename: '{base}{vsuffix}.md', artifactKind: 'plan' }] })), []);
@@ -167,8 +166,6 @@ test('derivePortSummary and indexByKey', () => {
 });
 
 test('agentFile is a path field: plain basename only (C-1)', () => {
-  // Same rule as verdict.filename / outputs[].filename — the registry joins
-  // agentFile onto the layer dir and reads it as the agent's system prompt.
   assert.ok(errs(base({ agentFile: '../../../etc/passwd' }))
     .includes('agentFile "../../../etc/passwd" must be a plain basename'));
   assert.ok(errs(base({ agentFile: '/etc/passwd' }))
@@ -177,8 +174,6 @@ test('agentFile is a path field: plain basename only (C-1)', () => {
     .includes('agentFile "sub/docs.md" must be a plain basename'));
   assert.ok(errs(base({ agentFile: 'sub\\docs.md' }))
     .includes('agentFile "sub\\docs.md" must be a plain basename'));
-  // a plain basename that is NOT <key>.md stays legal (the built-ins use
-  // worca-cc-<role>.md), and an absent agentFile is legal too.
   assert.deepEqual(errs(base({ agentFile: 'worca-cc-docs.md' })), []);
   assert.deepEqual(errs(base({ agentFile: undefined })), []);
   assert.equal(normalizeAgentMeta(base({ agentFile: 'worca-cc-docs.md' })).meta.agentFile, 'worca-cc-docs.md');

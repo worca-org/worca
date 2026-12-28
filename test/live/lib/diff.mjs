@@ -1,9 +1,3 @@
-// test/live/lib/diff.mjs
-// Build-vs-build wire comparison: the same scenario ran on the baseline build
-// and on the build under test; every harness spawn is grouped by call site and
-// its argv / env keys / system prompt compared after masking what legitimately
-// differs per run (paths, ids, pids, dates).
-
 export function makeMask(sb) {
   const pairs = [[sb.base, '<SB>'], [sb.repo, '<REPO>'], [process.execPath, '<NODE>']].filter(([p]) => p).sort((a, b) => b[0].length - a[0].length);
   return (s) => {
@@ -17,7 +11,7 @@ export function makeMask(sb) {
       .replace(/PID \d+/g, 'PID <PID>')
       .replace(/\b(?=[0-9a-f]*[a-f])[0-9a-f]{8}\b/g, '<ID>')
       .replace(/(askm_|ask_|msg)[0-9a-z]{6,}/gi, '$1<ID>')
-      .replace(/(?<=-)\d{8}(?=[/"'\s:]|$)/g, '<ID>')            // an all-digit 8-char id suffix (project keys)
+      .replace(/(?<=-)\d{8}(?=[/"'\s:]|$)/g, '<ID>')
       .replace(/(127\.0\.0\.1|localhost):\d{2,5}/g, '$1:<PORT>');
   };
 }
@@ -65,9 +59,6 @@ function lineDiff(a, b, max = 12) {
   return out.slice(0, max);
 }
 
-/**
- * @returns {{sites: Array<{site:string, status:'same'|'differs'|'only-base'|'only-test', details:string[]}>}}
- */
 export function diffBuilds(profile, base, test) {
   const gA = group(profile, base.taps, makeMask(base.sb));
   const gB = group(profile, test.taps, makeMask(test.sb));

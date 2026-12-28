@@ -1,10 +1,6 @@
-// test/run-dir-ownership.test.mjs — G19: under the agent pool, a run's own folders (the
-// store's pipelines/<run> dir and runs/<id>) belong to the run owner's agent group, which only
-// worca and that one agent user are in, so another person's agent cannot edit its verdicts or
-// outputs. Their parents are sticky: an agent cannot rename or delete a run folder it does not own.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, fchmodSync, mkdtempSync, mkdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, chownSync, existsSync, fchmodSync, mkdtempSync, mkdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { agentPool, agentIdentityFor, claimRunDir } from '../src/core/agent-pool.mjs';
 import { claimForAgent, claimFileForAgent, claimExtraFile, claimExtrasDir } from '../src/core/agent-user.mjs';
@@ -22,7 +18,8 @@ const ENV = {
   WORCA_AGENT_RUN_GIDS: 'worca-agent-01:1101,worca-agent-02:1102',
 };
 const POSIX = { skip: process.platform === 'win32' ? 'POSIX modes' : false };
-// claimExtrasDir lists extras/ through /proc/self/fd (agent isolation runs only on Linux): no such path elsewhere.
+const otherGroup = process.getgroups?.().find((g) => g !== process.getgid() && g !== statSync(dir).gid);
+const OTHER_GROUP = { skip: otherGroup === undefined ? 'this user is in one group only' : false };
 const LINUX = { skip: process.platform !== 'linux' ? '/proc/self/fd (Linux only)' : false };
 
 test('pool: each pool user carries its own run group; the shared user and a pool without groups do not', () => {
@@ -51,9 +48,6 @@ test('claimForAgent: run group, setgid 2770 on the run dir, sticky parent; a no-
   assert.equal(statSync(parent).mode & 0o7777, 0o1770, 'the parent is sticky');
 });
 
-// 1.1: runs/ and the store are sticky and group-writable for every pool user, and a run's id shows in the store before
-// runs/<id> exists, so an agent can make the name first. A link there would hand worca's home to the run's agent, a
-// folder the agent made would keep another person's run in it. Both are refused, and the refusal throws.
 test('1.1: claimForAgent refuses a link or a folder worca does not own, and changes nothing behind it', POSIX, () => {
   const own = process.getgid();
   const id = { user: 'worca-agent-01', gid: own, runGid: own };
@@ -69,7 +63,6 @@ test('1.1: claimForAgent refuses a link or a folder worca does not own, and chan
   mkdirSync(theirs, { mode: 0o755 });
   assert.throws(() => claimForAgent(theirs, id, { uid: process.getuid() + 1 }), /not worca/);
   assert.equal(statSync(theirs).mode & 0o7777, 0o755);
-  // claimRunDir passes the refusal on: the run stops.
   withBillTo('ada@acme.dev', () => assert.throws(() => claimRunDir(planted, { env: { ...ENV, WORCA_AGENT_RUN_GIDS: `worca-agent-01:${own}` }, file: join(dir, 'pool3.json') })));
 });
 
@@ -93,6 +86,18 @@ test('V10: claimFileForAgent gives a relayed turn\'s MCP config to the agent use
   assert.throws(() => claimFileForAgent(file, id, { uid: process.getuid() + 1 }), /not worca/);
 });
 
+test('a run folder and a chat\'s token file go to the group of the run, never to the one all agents share', OTHER_GROUP, () => {
+  const id = { user: 'worca-agent-01', gid: process.getgid(), runGid: otherGroup };
+  const run = join(mkdtempSync(join(dir, 'runs-')), 'r1');
+  mkdirSync(run);
+  claimForAgent(run, id);
+  const file = join(run, 'mcp-m1.json');
+  writeFileSync(file, '{}');
+  chownSync(file, -1, process.getgid());
+  claimFileForAgent(file, id);
+  assert.deepEqual([statSync(run).gid, statSync(file).gid], [otherGroup, otherGroup]);
+});
+
 test('claimRunDir: the owner of the current run decides the group (real fs, own gid)', POSIX, () => {
   const own = process.getgid();
   const env = { ...ENV, WORCA_AGENT_RUN_GIDS: `worca-agent-01:${own},worca-agent-02:${own}` };
@@ -105,14 +110,10 @@ test('claimRunDir: the owner of the current run decides the group (real fs, own 
 
   const other = join(dir, 'store', 'k', 'pipelines', 'p2');
   mkdirSync(other, { recursive: true, mode: 0o755 });
-  claimRunDir(other, { env, file: join(dir, 'pool2.json') });      // no owner: the shared user, untouched
+  claimRunDir(other, { env, file: join(dir, 'pool2.json') });
   assert.equal(statSync(other).mode & 0o7777, 0o755);
 });
 
-// Design P8 (L8.28): a design folder is 2750 (its owner's agent can traverse and read, never rename work/), and with
-// no pool the one shared agent user gets it through the shared group, or a design the entrypoint's .design-share
-// marker closed (0700) would stay closed. Under a pool every agent user is in that shared group: an identity without a
-// run group (no owner, 'local', a pool without run groups) changes nothing, so no other person's agent is let in.
 test('the design folder is not group-writable; the shared agent group only when there is no pool (real fs, own gid)', POSIX, () => {
   const own = process.getgid();
   const fresh = (mode) => {
@@ -139,7 +140,6 @@ test('the design folder is not group-writable; the shared agent group only when 
   claimForAgent(noGid, { gid: String(own) }, { sharedFallback: true });
   assert.equal(statSync(noGid).mode & 0o7777, 0o700, 'no shared group known, or not a number: untouched');
 
-  // claimRunDir passes both through; the shared group only when no pool is configured.
   const noPool = { WORCA_AGENT_USER: 'worca-agent', WORCA_AGENT_HOME: '/data/agent-home', WORCA_AGENT_GID: String(own) };
   const solo = fresh(0o700);
   withBillTo('ada@acme.dev', () => claimRunDir(solo, { env: noPool, file: join(dir, 'pool-design.json'), mode: 0o2750, sharedFallback: true }));
@@ -161,8 +161,6 @@ test('the design folder is not group-writable; the shared agent group only when 
   }
 });
 
-// The call sites (PR #854 review: reverting each left the suite green): the store's pipeline folder and every
-// runs/<id> root a run makes go to the run owner's group, on the real fs with this process's own gid as that group.
 async function withPool(fn) {
   const own = process.getgid();
   const env = { ...ENV, WORCA_AGENT_HOME: join(dir, 'agent-home'), WORCA_AGENT_GID: String(own), WORCA_AGENT_RUN_GIDS: `worca-agent-01:${own},worca-agent-02:${own}` };
@@ -258,8 +256,6 @@ test('claimExtrasDir: an agent swapping the folder for a link mid-claim cannot r
   for (const n of ['a.md', 'settings.json']) assert.equal(statSync(join(outside, n)).mode & 0o777, 0o600, `${n} behind the link is untouched`);
 });
 
-// createPipeline copies each attachment with copyFile, which keeps the source's mode and group: under isolation each
-// copy must end up in the agent's group, 0640, in the pool and the shared-user layouts, and stay as it was without.
 async function withEnv(env, fn) {
   const prev = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
   Object.assign(process.env, env);
@@ -375,6 +371,16 @@ test('G19 call sites: createPipeline and the no-project run root are claimed for
   assert.equal(statSync(orch.runRoot).mode & 0o7777, 0o2770, 'runs/<id> of a no-project run');
 });
 
+test('work/ of a no-project run belongs to the run group, so that the run\'s agent can write in it', OTHER_GROUP, async () => {
+  const { createOrchestrator } = await import('../src/core/orchestrator.mjs');
+  const orch = createOrchestrator({ projectDir: mkdtempSync(join(dir, 'proj-')) });
+  orch.pipeline = { id: 'grouped1', dir: mkdtempSync(join(dir, 'pipe-')) };
+  orch._persist = async () => {};
+  const groups = `worca-agent-01:${otherGroup},worca-agent-02:${otherGroup}`;
+  await withEnv({ ...ENV, WORCA_AGENT_HOME: join(dir, 'agent-home'), WORCA_AGENT_RUN_GIDS: groups }, () => orch._setupNoProjectRoot());
+  assert.equal(statSync(orch.runCwd).gid, otherGroup);
+});
+
 test('1.1 call site: a no-project run whose runs/<id> an agent planted as a link stops, and the link target is untouched', POSIX, async () => {
   const { createOrchestrator } = await import('../src/core/orchestrator.mjs');
   const { worcaHome } = await import('../src/core/projects.mjs');
@@ -398,7 +404,6 @@ test('G19 call sites: a detached git run root and a folder run root are claimed 
     git.pipeline = { id: 'detgit01', dir: mkdtempSync(join(dir, 'pipe-')) };
     git.state.id = 'detgit01';
     git._persist = async () => {};
-    // Stop right after the claim: no git runs under the pool env.
     git._resolveSingleBranches = async () => { throw new Error('stop after claim'); };
     await withPool(() => git._setupRunRoot()).catch(() => {});
     assert.equal(statSync(git.runRoot).mode & 0o7777, 0o2770, 'runs/<id> of a detached git run');

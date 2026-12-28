@@ -1,6 +1,3 @@
-// test/helpers/prompt-ctx.mjs
-// The ctx `runAgentExecution` hands buildAgentPrompt, assembled from the REAL agents/*.meta.json sidecars —
-// shared by the prompt parity pin and the prompt behaviour tests. Never a fixture.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,18 +6,12 @@ import { registryPortsFn } from '../../src/core/graph/registry-ports.mjs';
 import { allocateOutputs, allocateVerdict, expandsOutputPort } from '../../src/core/graph/executor.mjs';
 
 export const AGENTS_DIR = fileURLToPath(new URL('../../agents/', import.meta.url));
-/** Builtin layer only — the eight presentation-domain builtins (wf_presentation) are not part of the
- *  coding-prompt pin, so they are excluded. */
 const RAW_REGISTRY = loadAgentRegistry(AGENTS_DIR, { userAgentsDir: null, includePlugins: false });
 export const REGISTRY = Object.fromEntries(Object.entries(RAW_REGISTRY).filter(([, m]) => m.domain !== 'presentation'));
 export const portsFn = registryPortsFn(REGISTRY);
 
 export const TASK_PROMPT = 'BUILD THE THING';
-export const ORDINAL = 2;                       // proves {cycle} still renders the cycle
-
-// Only two wire facts matter to the prompt: which ports a `kind:'task'` node feeds
-// (the request/attachments gate), and which output lands on an `expands` input (the
-// decomposer's contract block + MOCK markers). Everything else is sidecar data.
+export const ORDINAL = 2;
 
 export const nodeId = (key) => `n_${key}`;
 export const BUILTIN_KEYS = Object.keys(REGISTRY).sort();
@@ -38,8 +29,6 @@ export const PARITY_TPL = {
   ],
 };
 
-/** The frontmatter `tools:` line of an agent .md — what resolveGraph stamps onto
- *  `node.tools` in production (workflows.mjs#parseFrontmatterTools, private). */
 export function frontmatterTools(key) {
   const file = REGISTRY[key].agentFile;
   const text = readFileSync(join(AGENTS_DIR, file), 'utf8');
@@ -50,19 +39,11 @@ export function frontmatterTools(key) {
 
 const tok = (over = {}) => ({ seq: 1, type: 'md', ...over });
 
-/** Bind a port to a plausible absolute artifact path; a void port binds a
- *  payload-free token (which is exactly what an `as:'worktree'` input gets). */
 function bind(port) {
   if (port.type === 'void') return tok({ type: 'void' });
   return tok({ type: port.type, path: `/abs/${port.id}.${port.type === 'json' ? 'json' : 'md'}` });
 }
 
-/**
- * `ctxFor(key, opts)` over the given scratch dirs: the ctx `runAgentExecution` hands its builder, assembled
- * the way `prepare` does — real sidecar meta, real allocation, graph-derived expands port. `only` names the
- * ports to bind; absent it, every REQUIRED input is bound (the steady-state first execution). Optional
- * inputs (the reviewer's `as:'worktree'` `done`, the planner's `answers`/`revise`) are bound only when named.
- */
 export function makeCtxFor({ pipelineDir, projectDir }) {
   return function ctxFor(key, { only = null, workspace = null, extras = [], slice = null, runRoot = null } = {}) {
     const meta = REGISTRY[key];
@@ -70,7 +51,7 @@ export function makeCtxFor({ pipelineDir, projectDir }) {
       id: nodeId(key), kind: 'agent', key, x: 0, y: 0, config: {},
       fanOut: !!meta.fanOut, agentPrompt: `You are ${meta.displayName}.`, tools: frontmatterTools(key),
     };
-    const ports = portsFn(node);                 // spreads the meta: ports.verdict IS the sidecar block
+    const ports = portsFn(node);
     let v = 0;
     const runCtx = {
       pipelineDir, projectDir, baseName: 'feature', datePrefix: '01-01-26',

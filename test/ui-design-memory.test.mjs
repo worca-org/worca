@@ -1,5 +1,3 @@
-// test/ui-design-memory.test.mjs — the bounded localStorage memory of a design chat's seen markers and stage views
-// (ui/public/design/design-memory.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createDesignMemory, DESIGN_KEY, MAX_SEEN, MAX_VIEWS } from '../ui/public/design/design-memory.mjs';

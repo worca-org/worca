@@ -1,7 +1,3 @@
-// test/docs-site-changelog.test.mjs
-// The docs.worca.dev changelog build (docs-site/changelog.mjs): the entries.json
-// contract and a full build of the repo's real entries into a temp dir. The
-// worca-release skill runs this file before --publish-changelog.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

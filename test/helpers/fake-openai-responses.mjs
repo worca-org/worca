@@ -1,18 +1,7 @@
-// test/helpers/fake-openai-responses.mjs
-// A stand-in OpenAI-compatible endpoint for Codex custom endpoints: serves the
-// streaming Responses API (POST /v1/responses) that `codex exec` speaks with
-// `wire_api = "responses"`, plus GET /v1/models. Every request is recorded, and a
-// request without the expected bearer key gets a 401, so a test can prove which
-// key codex sent.
 import http from 'node:http';
 
 export const FAKE_RESPONSES_KEY = 'sk-fake-responses-0123456789';
 
-/**
- * @param {{key?:string|null, reply?:string, usage?:{input_tokens:number, output_tokens:number}}} [o]
- *   key: the bearer token the server accepts (null accepts any, including none)
- * @returns {Promise<{url:string, requests:object[], close:()=>Promise<void>}>}
- */
 export async function startFakeResponses({ key = FAKE_RESPONSES_KEY, reply = 'hello from the fake endpoint', usage = { input_tokens: 120, output_tokens: 8 } } = {}) {
   const requests = [];
   const server = http.createServer((req, res) => {

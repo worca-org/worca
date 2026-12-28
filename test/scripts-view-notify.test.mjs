@@ -1,5 +1,3 @@
-// test/scripts-view-notify.test.mjs — #555 §7.1: without an injected `notify`, the Scripts controller
-// falls back to today's inline line for its results.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

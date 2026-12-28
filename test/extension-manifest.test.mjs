@@ -31,7 +31,7 @@ test('both browsers declare the two rebindable commands with their default keys'
     assert.equal(m.commands[COMMANDS.pinpoint].suggested_key.default, 'Alt+Shift+W');
     assert.equal(m.commands[COMMANDS.capture].suggested_key.default, 'Alt+Shift+S');
     assert.match(m.commands[COMMANDS.pinpoint].description, /Pinpoint/);
-    assert.equal(m.host_permissions, undefined);                 // production: still no host permissions
+    assert.equal(m.host_permissions, undefined);
   }
 });
 test('test builds add only the fixture host (<all_urls> would strip the Origin the pairing gate needs)', () => {

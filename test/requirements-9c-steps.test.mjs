@@ -1,4 +1,3 @@
-// test/requirements-9c-steps.test.mjs — rounds and code looks run on the feature's harness (9c Task 7); fake runner only.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -182,8 +181,6 @@ test('a NULL-model feature runs on Claude Code with today\'s options', async () 
   assert.deepEqual([...r.calls[0].tools].sort(), ['Glob', 'Grep', 'Read']);
 });
 
-// ---------------------------------------------------------------- Task 8: Feature chat, file reads, the brief
-
 const CHAT = { text: 'Cancelling until pick-up covers it.', drafts: [], proposals: [] };
 const sha = (b) => createHash('sha256').update(b).digest('hex');
 const textFile = (name, text) => { const data = Buffer.from(text); return { name, kind: 'text', mime: 'text/plain', data, text, bytes: data.length, sha256: sha(data) }; };
@@ -300,7 +297,6 @@ test('a brief made with a Codex choice runs read-only with the files server and 
   const b = getBrief('project', KEY);
   assert.equal(b.engine, 'codex');
   assert.equal(b.model, 'gpt-x');
-  // no choice with Default engine gemini: made on Claude
   const KEY2 = 'brief-9c0002';
   setContext('project', KEY2, { lookAtCode: true });
   const r3 = fakeRunner([reply]);
@@ -361,7 +357,7 @@ test('a pre-9c brief (engine NULL, model set) reads a document exactly as a pre-
   const rf = fakeRunner([{ summary: 'Policy.' }]);
   addAttachments(own(f), [textFile('policy.md', 'Refunds in 14 days.')], { by: 'po' }, deps(rf));
   await readsSettled(own(f));
-  const strip = (o) => { const { signal, onEvent, prompt, ...rest } = o; return rest; };   // the prompt names the owner
+  const strip = (o) => { const { signal, onEvent, prompt, ...rest } = o; return rest; };
   assert.deepEqual(strip(rb.calls[0]), strip(rf.calls[0]));
   assert.equal(rb.calls[0].model, 'claude-sonnet-5-5');
   assert.equal(rb.calls[0].effort, 'medium');
@@ -385,9 +381,7 @@ test('an ask about a skipped PNG on a Codex feature makes no call', async () => 
   addAttachments(own(f), [pngFile()], { by: 'po' }, deps(r));
   await readsSettled(own(f));
   const row = listAttachments('feature', f.seq)[0];
-  // a skipped file cannot be asked about: refused up front, no call
   assert.throws(() => askAttachment(own(f), row.id, 'What is on it?', { by: 'po' }, deps(r)), (e) => e.code === 'CONFLICT');
-  // a file read earlier, then the feature moved to Codex: the ask is skipped with the same words, as an ask error, no call
   updateAttachment(row.id, { status: 'done', error: null, summary: 'A screen.' });
   askAttachment(own(f), row.id, 'What is on it?', { by: 'po' }, deps(r));
   await readsSettled(own(f));
@@ -418,14 +412,11 @@ test('a brief whose harness is not signed in fails with the NOT_READY sentence: 
   assert.equal(prepare('SELECT count(*) AS n FROM req_cost_ledger WHERE brief_id = ?').get(brief.id).n, 0);
 });
 
-// ---------------------------------------------------------------- Task 9: every row books its harness, step, cost kind and tokens
-
 import { unknownCostCount } from '../src/core/requirements/store.mjs';
 import { requirementsWindowedSpendUsd } from '../src/core/cost-budget.mjs';
 import { requirementsSpend } from '../src/core/requirements/routes.mjs';
 
 const ROWS = (seq) => prepare('SELECT * FROM req_cost_ledger WHERE feature_seq = ? ORDER BY id').all(seq).map((r) => ({ ...r }));
-/** A runner whose one result event carries `event`, then the next reply. */
 function eventRunner(replies, event) {
   const calls = [];
   const runClaudeImpl = async (opts) => {
@@ -558,8 +549,6 @@ test('a brief look books step brief with its harness and tokens', async () => {
   assert.deepEqual([rows[0].engine, rows[0].step, rows[0].cost_kind, rows[0].input_tokens, rows[0].output_tokens], ['codex', 'brief', 'billed', 700, 70]);
 });
 
-// ---------------------------------------------------------------- Task 14: a whole feature on each harness (fake runner stands in for the harness)
-
 import express from 'express';
 import { registerRequirementsRoutes } from '../src/core/requirements/routes.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -613,21 +602,17 @@ for (const [engine, w] of Object.entries(WHOLE)) {
       await readsSettled(own(f));
       await sendMessage(seq, { text: 'Who may cancel?' }, { by: 'po' }, d);
 
-      // each launch: the harness, never Claude's options
       assert.equal(calls.length, w.repo ? 4 : 3);
       assert.ok(calls.every((c) => c.engine === engine));
       const [look, round, read, chat] = w.repo ? calls : [null, ...calls];
-      // the look is the repo profile (the classifier's read-only look shape: sandbox read-only + files server + REPO_LOOK_TOOLS), not the lockdown
       if (w.repo) { assert.equal(look.sandbox, 'read-only'); assert.equal(look.askLockdown, undefined); assert.equal(look.envScrub, undefined); assert.ok(look.mcpConfigPath); assert.equal(configs.at(-1).roots.length, 1); }
       for (const c of [round, read, chat]) { assert.equal(c.askLockdown, true); assert.equal(c.envScrub, true); assert.equal(c.sandbox, 'read-only'); assert.equal(c.mcpConfigPath, undefined); assert.equal(c.model, w.model); }
       assert.equal(read.readGuard, undefined);
-      // the PNG is skipped with its words and never sent: only policy.md was read
       const png = listAttachments('feature', seq).find((x) => x.name === 'screen.png');
       assert.equal(png.status, 'failed');
       assert.equal(png.error.code, 'SKIPPED_ENGINE');
       assert.equal(png.error.message, `screen.png skipped: ${w.label} gets files as text only.`);
 
-      // the stored notices
       const turns = listTurns(seq);
       const lookTurn = turns.find((t) => t.kind === 'orientation');
       if (!w.repo) assert.deepEqual(lookTurn.notices, [`Repo not read: ${w.label} can't read the repo.`]);
@@ -636,7 +621,6 @@ for (const [engine, w] of Object.entries(WHOLE)) {
       assert.equal(listHelperMessages(seq).at(-1).notices.includes(kept), w.keeps);
       if (w.estimated) assert.ok(turns.find((t) => t.kind === 'round').notices.includes(`Cost estimated: ${w.label} reports none.`));
 
-      // GET …/costs
       const costs = (await call('GET', `/api/requirements/${seq}/costs`)).json;
       assert.deepEqual(costs.rows.map((r) => r.step), w.repo ? ['look', 'round', 'read', 'chat'] : ['round', 'read', 'chat']);
       assert.ok(costs.rows.every((r) => r.ranOn === `${w.model} on ${w.label}`));
@@ -652,7 +636,6 @@ for (const [engine, w] of Object.entries(WHOLE)) {
   });
 }
 
-// ---- 9c fix B2: the brief keeps the cost of its own make (and whether it was unknown); a refresh replaces it ----
 test('B2: a brief stores the cost of its last make: a Copilot refresh of a Claude brief is "unknown", never the Claude cost', async () => {
   const repo = tmpDir('req-9c-brief-b2-');
   const g = (...a) => spawnSync('git', a, { cwd: repo, encoding: 'utf8' });
@@ -660,7 +643,7 @@ test('B2: a brief stores the cost of its last make: a Copilot refresh of a Claud
   writeFileSync(join(repo, 'README.md'), 'hi'); g('add', '.'); g('commit', '-q', '-m', 'init');
   const lookDir = tmpDir('req-9c-lookdir-b2-');
   const text = JSON.stringify({ product: 'A shop.', users: [], terms: [], areas: [], files: [] });
-  const costs = [0.0946, null, null];   // Claude bills; Copilot reports nothing
+  const costs = [0.0946, null, null];
   const calls = [];
   const runClaudeImpl = async (opts) => {
     calls.push(opts);
@@ -683,20 +666,16 @@ test('B2: a brief stores the cost of its last make: a Copilot refresh of a Claud
   assert.equal(calls.at(-1).engine, 'copilot');
   assert.deepEqual([b.engine, b.model, b.madeCostUsd, b.madeCostKind], ['copilot', 'cop-1', 0, 'unknown'], 'the refresh replaced the Claude cost');
   assert.equal(b.costUsd, 0.0946, 'what the brief cost in all is kept (A7)');
-  // a fresh brief made on Copilot: unknown from the start
   const KEY2 = 'brief-9c00b3';
   setContext('project', KEY2, { lookAtCode: true });
   await (await makeBrief('project', KEY2, { by: 'po', choice: { engine: 'copilot', model: 'cop-1', effort: null } }, bd(KEY2))).job;
   await briefSettled('project', KEY2);
   b = getBrief('project', KEY2);
   assert.deepEqual([b.engine, b.madeCostUsd, b.madeCostKind], ['copilot', 0, 'unknown']);
-  // a brief saved without a booked make (a pre-9c brief, a mock make) has none
   const pre = beginBrief('project', 'brief-9c00b4', { by: 'po' });
   saveBriefResult(pre.id, { model: 'claude-opus-5-5' }, { by: 'po' });
   assert.deepEqual([getBrief('project', 'brief-9c00b4').madeCostUsd, getBrief('project', 'brief-9c00b4').madeCostKind], [null, null]);
 });
-
-// ---------------------------------------------------------------- I1: the credential broker locks every non-Claude step (§4, D13, §9, §8.2)
 
 const BROKER_OFF = 'OpenAI Codex is off while the credential broker is on. Change the model.';
 async function withBroker(fn) {

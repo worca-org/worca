@@ -1,33 +1,37 @@
 #!/usr/bin/env node
-// tools/railway/worca-railway.mjs — operate a hosted worca on Railway (docs/deploy-railway.md,
-// "Operate your deployment"). Generic: every deployment detail comes from a local TARGET file,
-// ~/.config/worca/targets/<name>.env (tools/railway/targets.example.env), never from the repo.
-//
-//   node tools/railway/worca-railway.mjs <command> <target> [args]
-//
-// Read-only:  targets | status <t> | logs <t> [--lines N] | verify <t> [--in-container] [--clone <url>]
-//             | ssh <t> [-- <command>]
-// Changes (need --yes):
-//             upgrade <t> <image ref | version> | rollback <t> | deploy-branch <t> --tag <tag>
-//             | redeploy <t> | set <t> <KEY> [--from-file <path>] [--skip-deploys]
-//             | unset <t> <KEY> [--skip-deploys] | mock <t> on|off
-// With a credential broker in the target (RAILWAY_BROKER_SERVICE[_ID], KEYS_URL): upgrade,
-// rollback and deploy-branch move both services to one image (broker first); logs, redeploy,
-// set and unset take --service broker; status and verify cover the broker and its key page.
-//
-// Secret rules (enforced here, not left to the caller):
-//  - a secret VALUE never appears on a command line, in output or in this process's logs:
-//    `set` reads it from stdin or a file and hands it to `railway variable set --stdin`;
-//  - variables are listed by NAME only (`railway variable list --json` includes raw values,
-//    so its output is parsed here and only the keys are printed);
-//  - every line printed from Railway or from the container passes through redact();
-//  - --service is always explicit: a folder linked to the cloudflared service must never
-//    receive the worca service's variables.
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, appendFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+const HELP = `Operate a hosted worca on Railway (docs/deploy-railway.md, "Operate your deployment").
+
+  node tools/railway/worca-railway.mjs <command> <target> [args]
+
+A target is ~/.config/worca/targets/<name>.env (template: tools/railway/targets.example.env).
+
+Read-only:
+  targets
+  status <target>
+  logs <target> [--lines N] [--service broker]
+  verify <target> [--in-container] [--clone <url>]
+  ssh <target> [-- <command>]
+
+Changes the deployment (needs --yes):
+  upgrade <target> <image ref | version>
+  rollback <target>
+  deploy-branch <target> --tag <tag>
+  redeploy <target> [--service broker]
+  set <target> <KEY> [--from-file <path>] [--skip-deploys] [--service broker]
+  unset <target> <KEY> [--skip-deploys] [--service broker]
+  mock <target> on|off
+
+With a credential broker in the target (RAILWAY_BROKER_SERVICE[_ID], KEYS_URL), upgrade, rollback and
+deploy-branch move both services to one image, broker first; status and verify cover the broker too.
+
+Secrets: set reads the value from stdin or --from-file, never from the command line. Variables are listed
+by name only, and tokens and keys are redacted from everything printed.`;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const TARGETS_DIR = process.env.WORCA_TARGETS_DIR || join(homedir(), '.config', 'worca', 'targets');
@@ -36,9 +40,6 @@ const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const IMAGE_RE = /^[a-z0-9.-]+(?::\d+)?\/[a-z0-9._/-]+(?::[A-Za-z0-9._-]{1,128}|@sha256:[0-9a-f]{64})$/;
 const REQUIRED = ['RAILWAY_PROJECT_ID', 'RAILWAY_ENVIRONMENT_ID', 'RAILWAY_WORCA_SERVICE', 'RAILWAY_WORCA_SERVICE_ID', 'WORCA_URL'];
 
-// ── pure helpers (exported for tests) ─────────────────────────────────────────
-
-/** KEY=VALUE lines -> object (comments, blanks and malformed lines ignored; no expansion). */
 export function parseEnvFile(text) {
   const out = {};
   for (const raw of String(text).split(/\r?\n/)) {
@@ -56,7 +57,6 @@ export function parseEnvFile(text) {
 
 const tilde = (p) => (p && p.startsWith('~/') ? join(homedir(), p.slice(2)) : p);
 
-/** Load and validate a target; throws a message naming the missing keys. */
 export function loadTarget(name, { dir = TARGETS_DIR, read = readFileSync, exists = existsSync } = {}) {
   if (!NAME_RE.test(String(name || ''))) throw new Error(`a target name is required (letters, digits, - and _), e.g. "status mydeploy"`);
   const file = join(dir, `${name}.env`);
@@ -65,7 +65,6 @@ export function loadTarget(name, { dir = TARGETS_DIR, read = readFileSync, exist
   const missing = REQUIRED.filter((k) => !t[k]);
   if (missing.length) throw new Error(`target "${name}" is missing ${missing.join(', ')} (${file})`);
   if (!/^https:\/\/[a-z0-9.-]+\/?$/i.test(t.WORCA_URL)) throw new Error(`WORCA_URL must be https://<host> (${file})`);
-  // The credential broker (docs/credential-broker.md): optional; both ids or neither.
   if (!!t.RAILWAY_BROKER_SERVICE_ID !== !!t.RAILWAY_BROKER_SERVICE) throw new Error(`set both RAILWAY_BROKER_SERVICE and RAILWAY_BROKER_SERVICE_ID, or neither (${file})`);
   if (t.KEYS_URL && !/^https:\/\/[a-z0-9.-]+\/?$/i.test(t.KEYS_URL)) throw new Error(`KEYS_URL must be https://<host> (${file})`);
   return {
@@ -83,8 +82,6 @@ export function loadTarget(name, { dir = TARGETS_DIR, read = readFileSync, exist
   };
 }
 
-/** Remove secrets from text shown to a person: JWTs, GitHub/Anthropic/Cloudflare-looking tokens,
- *  PEM blocks, credentials in URLs, and any exact values passed in `known`. */
 export function redact(text, known = []) {
   let s = String(text);
   for (const v of known) if (typeof v === 'string' && v.length >= 8) s = s.split(v).join('<redacted>');
@@ -98,7 +95,6 @@ export function redact(text, known = []) {
     .replace(/(https?:\/\/)[^\s/@:]+:[^\s/@]+@/g, '$1<redacted>@');
 }
 
-/** "1.5.0" -> "<imageRepo>:1.5.0"; a full reference is validated as is. */
 export function imageRef(target, spec) {
   const s = String(spec || '').trim();
   const ref = /^[0-9][0-9A-Za-z.-]*$/.test(s) ? `${target.imageRepo}:${s}` : s;
@@ -107,10 +103,6 @@ export function imageRef(target, spec) {
   return ref;
 }
 
-/**
- * The service a command acts on: worca (default) or, with `--service broker`, the credential
- * broker. Returns a target-shaped object whose service/serviceId name that service.
- */
 export function forService(t, which) {
   if (!which || which === true || which === 'worca') return t;
   if (which !== 'broker') throw new Error('--service must be worca or broker');
@@ -118,7 +110,6 @@ export function forService(t, which) {
   return { ...t, service: t.brokerService, serviceId: t.brokerServiceId };
 }
 
-/** Parse argv: command, target, positionals, and --flags (value flags listed in VALUE_FLAGS). */
 const VALUE_FLAGS = new Set(['--lines', '--clone', '--from-file', '--tag', '--service']);
 export function parseArgs(argv) {
   const out = { cmd: argv[0] || null, target: null, pos: [], flags: {}, rest: [] };
@@ -137,9 +128,6 @@ export function parseArgs(argv) {
   return out;
 }
 
-// ── process runner (injectable for tests) ────────────────────────────────────
-
-/** Run a command; stdin is a string or null. Resolves { code, stdout, stderr }. Never throws. */
 export function defaultExec(cmd, args, { input = null, env = process.env, cwd } = {}) {
   return new Promise((done) => {
     let child;
@@ -153,8 +141,6 @@ export function defaultExec(cmd, args, { input = null, env = process.env, cwd } 
     if (input != null) child.stdin.end(input);
   });
 }
-
-// ── Railway calls ────────────────────────────────────────────────────────────
 
 async function gql(ctx, query, variables) {
   const r = await ctx.exec('railway', ['api', query, '--variables', JSON.stringify(variables), '--compact']);
@@ -182,7 +168,6 @@ async function variableNames(ctx, t, service = t.service) {
   if (r.code !== 0) throw new Error(`railway variable list failed: ${redact(r.stderr).trim().split('\n').pop()}`);
   let j;
   try { j = JSON.parse(r.stdout); } catch { throw new Error('railway variable list returned no JSON'); }
-  // Values are parsed and dropped here: only names (and whether a value is sealed) leave this function.
   return Object.keys(j).sort().map((k) => ({ name: k, sealed: j[k] === null }));
 }
 
@@ -209,11 +194,11 @@ async function deploymentLogs(ctx, deploymentId, lines = 40) {
 
 function historyFile(t) { return join(dirname(t.file), `${t.name}.history`); }
 function recordImage(t, image) {
-  try { appendFileSync(historyFile(t), `${new Date().toISOString()} ${image}\n`, { mode: 0o600 }); } catch { /* history is a convenience */ }
+  try { appendFileSync(historyFile(t), `${new Date().toISOString()} ${image}\n`, { mode: 0o600 }); } catch {}
 }
 function previousImage(t, current) {
   let lines = [];
-  try { lines = readFileSync(historyFile(t), 'utf8').trim().split('\n').filter(Boolean); } catch { /* none */ }
+  try { lines = readFileSync(historyFile(t), 'utf8').trim().split('\n').filter(Boolean); } catch {}
   const images = lines.map((l) => l.split(' ')[1]).filter(Boolean);
   for (let i = images.length - 1; i >= 0; i--) if (images[i] !== current) return images[i];
   return null;
@@ -234,11 +219,6 @@ async function setImage(ctx, t, image, { record = true } = {}) {
   return dep;
 }
 
-/**
- * Move worca AND its credential broker to one image (they ship together: the broker's
- * internal API and worca's client change in the same release). The broker goes first:
- * worca waits for it at boot, and a new worca may need the new broker's endpoints.
- */
 async function setImageBoth(ctx, t, image) {
   if (t.brokerService) {
     const b = await setImage(ctx, forService(t, 'broker'), image, { record: false });
@@ -246,8 +226,6 @@ async function setImageBoth(ctx, t, image) {
   }
   return setImage(ctx, t, image);
 }
-
-// ── verify through Access ────────────────────────────────────────────────────
 
 function accessHeaders(t, read = readFileSync) {
   if (!t.accessTokenFile) return null;
@@ -267,7 +245,7 @@ async function verifyAccess(ctx, t, { clone = null } = {}) {
   const known = Object.values(H);
   const get = async (path, init = {}) => {
     const r = await ctx.fetch(`${t.url}${path}`, { ...init, redirect: 'manual', headers: { ...H, 'Content-Type': 'application/json', ...(init.headers || {}) } });
-    let body = null; try { body = await r.json(); } catch { /* not JSON */ }
+    let body = null; try { body = await r.json(); } catch {}
     return { status: r.status, body };
   };
   const health = await get('/api/health');
@@ -294,10 +272,6 @@ async function verifyAccess(ctx, t, { clone = null } = {}) {
   return fails;
 }
 
-/**
- * The credential broker from outside (docs/credential-broker.md §9.6): the key page is behind
- * its own Access application, its broker answers, and worca names it. Returns the FAIL count.
- */
 async function verifyBroker(ctx, t) {
   if (!t.brokerService && !t.keysUrl) return 0;
   let fails = 0;
@@ -309,7 +283,7 @@ async function verifyBroker(ctx, t) {
   if (!H) { ctx.out('skip  key page checks through Access (no ACCESS_SERVICE_TOKEN_FILE)'); return fails; }
   const get = async (url) => {
     const r = await ctx.fetch(url, { redirect: 'manual', headers: H });
-    let body = null; try { body = await r.json(); } catch { /* not JSON */ }
+    let body = null; try { body = await r.json(); } catch {}
     return { status: r.status, body };
   };
   const hz = await get(`${t.keysUrl}/healthz`);
@@ -319,8 +293,6 @@ async function verifyBroker(ctx, t) {
     cred.status === 200 ? `enabled=${cred.body?.enabled} keyPage=${cred.body?.keyPage}` : String(cred.status));
   return fails;
 }
-
-// ── ssh ──────────────────────────────────────────────────────────────────────
 
 async function sshConfig(ctx, t) {
   if (!t.sshKey) throw new Error('SSH_KEY is not set in the target');
@@ -333,7 +305,6 @@ async function sshConfig(ctx, t) {
   return { cfg, known: join(dir, 'known_hosts'), alias: `worca-${t.name}` };
 }
 
-/** ssh joins its remote arguments with spaces for the remote shell: quote each one. */
 export const shellQuote = (a) => (/^[A-Za-z0-9_./:=@%+-]+$/.test(a) ? a : `'${String(a).replace(/'/g, `'\\''`)}'`);
 
 async function sshRun(ctx, t, remoteArgs, input = null) {
@@ -342,17 +313,15 @@ async function sshRun(ctx, t, remoteArgs, input = null) {
     remoteArgs.map(shellQuote).join(' ')], { input });
 }
 
-// ── commands ─────────────────────────────────────────────────────────────────
-
 const needYes = (a, what) => { if (!a.flags.yes) throw new Error(`${what} changes the deployment: re-run with --yes`); };
 
 export async function main(argv, ctx) {
   const a = parseArgs(argv);
   const cmd = a.cmd;
-  if (!cmd || cmd === 'help' || a.flags.help) { ctx.out(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 25).map((l) => l.replace(/^\/\/ ?/, '')).join('\n')); return 0; }
+  if (!cmd || ['help', '--help', '-h'].includes(cmd) || a.flags.help) { ctx.out(HELP); return 0; }
   if (cmd === 'targets') {
     let names = [];
-    try { names = readdirSync(TARGETS_DIR).filter((f) => f.endsWith('.env')).map((f) => f.slice(0, -4)); } catch { /* none */ }
+    try { names = readdirSync(TARGETS_DIR).filter((f) => f.endsWith('.env')).map((f) => f.slice(0, -4)); } catch {}
     ctx.out(names.length ? names.join('\n') : `no targets in ${TARGETS_DIR} (copy tools/railway/targets.example.env)`);
     return 0;
   }
@@ -435,12 +404,11 @@ export async function main(argv, ctx) {
       } else value = await ctx.stdin();
       value = String(value).replace(/\r?\n$/, '');
       if (!value) throw new Error(`no value for ${key} on stdin${a.flags['from-file'] ? ' / in the file' : ''}`);
-      // A model key never goes to worca once it has a broker: that is exactly what the broker is for.
       if (s === t && t.brokerService && /^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|OPENAI_API_KEY|OPENROUTER_API_KEY)$/.test(key)) {
         throw new Error(`${key} does not belong on worca: it has a credential broker (each person adds their key on the key page; single mode: set WORCA_BROKER_KEY_* on --service broker)`);
       }
       const r = await ctx.exec('railway', ['variable', 'set', key, '--stdin', ...svcArgs(s), ...(a.flags['skip-deploys'] ? ['--skip-deploys'] : [])], { input: value });
-      if (r.code !== 0) throw new Error(`railway variable set ${key} failed (exit ${r.code})`);   // no stderr: it could echo the value
+      if (r.code !== 0) throw new Error(`railway variable set ${key} failed (exit ${r.code})`);
       ctx.out(`set ${key} on ${s.service}${a.flags['skip-deploys'] ? ' (no deploy; run redeploy when done)' : ' (deploying)'}; seal it in the dashboard if it is a secret`);
       return 0;
     }
@@ -450,8 +418,6 @@ export async function main(argv, ctx) {
       const key = a.pos[0];
       if (!KEY_RE.test(String(key || ''))) throw new Error('unset <target> <KEY>');
       if (a.flags['skip-deploys']) {
-        // `railway variable delete` has no --skip-deploys (and refuses the flag); the API's
-        // variableDelete removes the variable without deploying, which is exactly that.
         const d = await gql(ctx, 'mutation($i:VariableDeleteInput!){ variableDelete(input:$i) }',
           { i: { projectId: t.projectId, environmentId: t.environmentId, serviceId: s.serviceId, name: key } });
         if (d?.variableDelete !== true) throw new Error(`railway api did not remove ${key}`);
@@ -497,8 +463,6 @@ export async function main(argv, ctx) {
       throw new Error(`unknown command "${cmd}" (run: help)`);
   }
 }
-
-// ── entry ────────────────────────────────────────────────────────────────────
 
 function readStdin() {
   return new Promise((done) => {

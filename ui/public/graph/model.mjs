@@ -1,12 +1,3 @@
-// ui/public/graph/model.mjs                                          (depth 3)
-// The browser's door to the ONE graph model. ui/public cannot import src/core,
-// but src/shared/** is pure ESM served at /src/shared, so these specifiers
-// resolve to the SAME module instance in Node, jsdom and Chrome alike: three
-// `..` because this file sits three levels below the repo root. Absolute
-// specifiers ('/src/shared/...') are FORBIDDEN — they break the Node ESM
-// resolver the UI tests use. NOTHING may be redefined here: this file is
-// re-exports only, and test/shared-graph-single-source.test.mjs asserts the
-// function IDENTITY against the shared modules.
 export {
   flowPorts, portsFnFor, portsOf, findPort, typeCompatible, resolveOrOutType,
   inboundWires, outboundWires, firedOutputs,
@@ -26,7 +17,7 @@ export {
 export {
   routeWire, routeAll, separateRoutes, routePathD, routeMid, hitRoute,
   ROUTE_CLEARANCE, ROUTE_STUB, ROUTE_RADIUS, ROUTE_LANE_GAP,
-} from '../../../src/shared/graph/route.mjs'; // depth 3: ui/public/graph -> repo root
+} from '../../../src/shared/graph/route.mjs';
 export { wireCurve, ghostCurve, CURVE_SAMPLES, SWOOP_DROP } from '../../../src/shared/graph/curves.mjs';
 export { rankNodes, autoLayout } from '../../../src/shared/graph/layout.mjs';
 export { thumbnailSvg } from '../../../src/shared/graph/thumbnail.mjs';

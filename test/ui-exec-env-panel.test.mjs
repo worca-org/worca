@@ -1,5 +1,3 @@
-// test/ui-exec-env-panel.test.mjs — the project page's sandbox environment panel (ui/public/exec-env-project-view.mjs)
-// and the "Runs in" picker list (ui/public/exec-envs.mjs), under jsdom.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -115,15 +113,14 @@ test('fillExecEnvSelect lists registered backends and keeps a listed value; unkn
 test('a saved backend painted before the list arrives survives the fill (no silent clear on Save)', async () => {
   const { window } = new JSDOM('<!doctype html><select id="s"><option value="local">Local</option><option value="e2b">E2B sandbox</option></select>');
   const select = window.document.getElementById('s');
-  setExecEnvListForTests(null);                          // back to the Local + E2B fallback
-  setExecEnvSelectValue(select, 'modal');                // the saved default names a backend not listed yet
-  assert.equal(select.value, 'local');                   // displayed as Local until the list arrives …
+  setExecEnvListForTests(null);
+  setExecEnvSelectValue(select, 'modal');
+  assert.equal(select.value, 'local');
   await loadExecEnvs(async () => ({ ok: true, json: async () => ({ execEnvs: [{ name: 'local', label: 'Local' }, { name: 'modal', label: 'Modal sandbox' }] }) }));
   fillExecEnvSelect(select);
-  assert.equal(select.value, 'modal');                   // … then shown, so a Save sends 'modal', not null
+  assert.equal(select.value, 'modal');
 });
 
-// ── The spec form (ui/public/exec-env-spec-editor.mjs) ──
 const settle = async () => { for (let i = 0; i < 4; i++) await tick(); };
 
 test('the spec form: one form above two building backends; Add tool, Remove, Save PUTs { tools, apt } and repaints', async () => {

@@ -1,11 +1,3 @@
-// ui/public/models/model-columns.mjs — the cascading-columns model picker (spec 2026-11-26 "The picker"): one step's
-// model, picked as harness › provider › model in three columns, with inherit on top. A value is { model, engine } or
-// null (inherit); a pick always names the harness of the column it was picked in, and effort stays with each surface.
-// The data half (harnessTree, initialColumns, selectColumn, stepColumns, columnsValue, columnsLabel, pickHarness,
-// pickEfforts, nodeModelPatch, columnHeight) is pure and loads under node; only openModelColumns and modelTrigger touch
-// a document, the one they are given. modelTrigger is the button that opens it on the Chat run card, New run's Agents
-// rows and the Requirements run setup; the Workflows view brings its own. Readiness comes in as rows (GET /api/engines,
-// through a getter the host serves) and is never fetched here.
 import { runsOn, harnessesOf, modelGroups, effortsOn, HARNESS_EFFORTS, SIGNIN_LABELS } from '../../../src/shared/connections.mjs';
 import { MODEL_ENGINE_NAMES, engineLabel } from '../../../src/shared/engine-switch.mjs';
 import { modelName } from './model-picker.mjs';
@@ -13,12 +5,9 @@ import { markTile } from './brand-marks.mjs';
 import { openPicker } from './open-picker.mjs';
 import { placeFlyout } from '../side-flyout.mjs';
 import { icon } from '../icons.mjs';
+import { checkMark } from '../ask/composer-parts.mjs';
 import { notReadyWord } from './harness-state.mjs';
-
-/** @typedef {{ id: string, name: string, note: string, blocked: boolean, title: string }} ColumnModel */
-/** @typedef {{ key: string, name: string, status: { word: string, tone: 'ok'|'need'|'off', title: string } | null, models: ColumnModel[] }} ColumnProvider */
-/** @typedef {{ engine: string, name: string, isDefault: boolean, locked: string, providers: ColumnProvider[] }} ColumnHarness */
-/** @typedef {{ col: 'inherit'|'harness'|'provider'|'model', harness: string, provider: string, model: string, tick: { engine: string, model: string } | null }} ColumnsState */
+import { h as make } from '../dom.mjs';
 
 const str = (v) => (typeof v === 'string' && v ? v : '');
 const rowsOf = (catalog) => (Array.isArray(catalog) ? catalog : []).filter((m) => m && typeof m.id === 'string' && m.id);
@@ -26,7 +15,6 @@ const modelOf = (value) => (value && typeof value === 'object' ? str(value.model
 const missingText = (id) => `${id} (not in the catalog)`;
 const NO_SETUP = 'Its provider is not set up yet. Set it up on the Providers tab.';
 
-/** The status word of one provider of `engine` (the table in the plan, in order). */
 function providerStatus(engine, name, models, rawRows, engines) {
   if (name === SIGNIN_LABELS[engine]) {
     if (!models.length) return { word: 'No models yet', tone: 'off', title: '' };
@@ -38,10 +26,6 @@ function providerStatus(engine, name, models, rawRows, engines) {
   return { word: 'Ready', tone: 'ok', title: '' };
 }
 
-/** One entry per listed model harness (MODEL_ENGINE_NAMES order): its providers (modelGroups of the rows it runs, its
- *  own sign-in first when no group is), each provider's models and status word. A harness whose readiness row says not
- *  ready is left out, unless it is the default harness or the one `current` runs on; with no rows (not read yet), or no
- *  row for it, nothing is known and it is listed. → ColumnHarness[] */
 export function harnessTree(catalog, { defaultEngine = 'claude', engines = null, current = null } = {}) {
   const rows = rowsOf(catalog);
   const curModel = modelOf(current);
@@ -72,8 +56,6 @@ export function harnessTree(catalog, { defaultEngine = 'claude', engines = null,
   });
 }
 
-/** The harness a value runs on: its own engine when pinned; a soft one on the default harness when its row runs there,
- *  else the row's first harness; no value or no row: the default harness. */
 export function pickHarness(value, { catalog, defaultEngine = 'claude' } = {}) {
   if (value && typeof value === 'object' && str(value.engine)) return value.engine;
   const model = modelOf(value);
@@ -85,23 +67,18 @@ export function pickHarness(value, { catalog, defaultEngine = 'claude' } = {}) {
 const harnessOf = (tree, engine) => tree.find((h) => h.engine === engine) || null;
 const providerOf = (h, key) => (h ? h.providers.find((p) => p.key === key) || null : null);
 
-/** A provider's stop: the ticked model when the tick is on this harness and the row is there and open, else its first
- *  open model, else ''. */
 function stopOf(h, p, tick) {
   if (!h || !p) return '';
   if (tick && tick.engine === h.engine && p.models.some((m) => m.id === tick.model && !m.blocked)) return tick.model;
   return (p.models.find((m) => !m.blocked) || { id: '' }).id;
 }
 
-/** The provider a shown harness opens on: the one listing the tick (on this harness), else the first with a model,
- *  else the first. */
 function openProvider(h, tick) {
   if (!h || !h.providers.length) return null;
   return (tick && tick.engine === h.engine && h.providers.find((p) => p.models.some((m) => m.id === tick.model)))
     || h.providers.find((p) => p.models.length) || h.providers[0];
 }
 
-/** The columns as a value opens them. → ColumnsState */
 export function initialColumns(tree, value, { catalog, defaultEngine = 'claude' } = {}) {
   const model = modelOf(value);
   const tick = model ? { engine: pickHarness(value, { catalog, defaultEngine }), model } : null;
@@ -112,7 +89,6 @@ export function initialColumns(tree, value, { catalog, defaultEngine = 'claude' 
   return { col: tick && stop === tick.model ? 'model' : 'inherit', harness, provider: p ? p.key : '', model: stop, tick };
 }
 
-/** Shows a harness or a provider, or moves the model stop; `col` becomes the given one. → ColumnsState */
 export function selectColumn(tree, state, col, key) {
   if (col === 'harness') {
     const h = harnessOf(tree, key);
@@ -127,7 +103,6 @@ export function selectColumn(tree, state, col, key) {
   return { ...state, col };
 }
 
-/** The index a key moves to in a list of `n`, from `at` (clamped, never wraps); -1 when the key does not move. */
 function moveIndex(key, at, n) {
   if (!n) return -1;
   if (key === 'ArrowDown') return Math.min(at < 0 ? 0 : at + 1, n - 1);
@@ -138,8 +113,6 @@ function moveIndex(key, at, n) {
 }
 const MOVES = new Set(['ArrowDown', 'ArrowUp', 'Home', 'End']);
 
-/** The two-axis focus reducer (clamped; unlocked harnesses and unblocked models only).
- *  → { state, picked, value? } */
 export function stepColumns(tree, state, key) {
   const same = { state, picked: false };
   const h = harnessOf(tree, state.harness);
@@ -187,7 +160,6 @@ export function stepColumns(tree, state, key) {
   return same;
 }
 
-/** A stored pick ({ model, effort?, engine? }) as the picker's value: { model, engine? }, or null with no model. */
 export function columnsValue(sel) {
   const model = modelOf(sel);
   if (!model) return null;
@@ -195,7 +167,6 @@ export function columnsValue(sel) {
   return engine ? { model, engine } : { model };
 }
 
-/** A trigger's content: { text, engine, inherit, missing }. Only a pinned value has an engine (draws a mark). */
 export function columnsLabel(value, catalog) {
   const model = modelOf(value);
   if (!model) return { text: 'inherit', engine: '', inherit: true, missing: false };
@@ -204,7 +175,6 @@ export function columnsLabel(value, catalog) {
   return row ? { text: modelName(row), engine, inherit: false, missing: false } : { text: missingText(model), engine, inherit: false, missing: true };
 }
 
-/** The efforts a value takes where it runs: effortsOf(row, its harness) for a catalog row, else the harness's list. */
 export function pickEfforts(value, { catalog, defaultEngine = 'claude', effortsOf = effortsOn } = {}) {
   const engine = pickHarness(value, { catalog, defaultEngine });
   const model = modelOf(value);
@@ -212,8 +182,6 @@ export function pickEfforts(value, { catalog, defaultEngine = 'claude', effortsO
   return row ? effortsOf(row, engine) : [...(HARNESS_EFFORTS[engine] || [])];
 }
 
-/** A node config patch for a pick: model and engine always (null = delete the key), and effort: null when the
- *  picked model on its harness lacks the stored effort. */
 export function nodeModelPatch(value, { catalog, effort = '', defaultEngine = 'claude', effortsOf = effortsOn } = {}) {
   const model = modelOf(value);
   if (!model) return { model: null, engine: null };
@@ -223,32 +191,14 @@ export function nodeModelPatch(value, { catalog, effort = '', defaultEngine = 'c
   return out;
 }
 
-/** The columns' height: min(420px, the larger room below or above the trigger, less the panel's own chrome); no floor.
- *  14 = placeFlyout's 6px gap and 8px margin. */
 export function columnHeight({ viewportHeight, anchorTop, anchorBottom, chrome = 0 }) {
   return Math.max(0, Math.min(420, Math.max(viewportHeight - anchorBottom - 14, anchorTop - 14) - chrome));
 }
 
-// ---- the open panel --------------------------------------------------------------------------------------------------
 const COLS = ['harness', 'provider', 'model'];
 const HEADS = { harness: 'Harness', provider: 'Provider', model: 'Model' };
 const PICK_KEYS = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter', ' ']);
 
-function make(doc, tag, cls, text) {
-  const node = doc.createElement(tag);
-  if (cls) node.className = cls;
-  if (text != null) node.textContent = text;
-  return node;
-}
-
-/** span.ask-model-check: the Chat picker's tick. */
-function checkMark(doc) {
-  const c = make(doc, 'span', 'ask-model-check');
-  c.append(icon(doc, 'check', 12));
-  return c;
-}
-
-/** An option row of one column. */
 function optionRow(doc, cls, key, { selected, stop, disabled = false, title = '' }) {
   const b = make(doc, 'button', `menu-item mdl-cols-row${cls ? ` ${cls}` : ''}`);
   b.type = 'button';
@@ -264,11 +214,6 @@ function optionRow(doc, cls, key, { selected, stop, disabled = false, title = ''
   return b;
 }
 
-/** Opens the columns panel under `anchor` (open-picker.mjs: one open picker per document, a second open on the same
- *  trigger closes it). engines: a readiness getter in app.js's readyEngines style, (onLoad) => rows | null: called once
- *  on open with an onLoad that repaints when fresh rows land; the picker never fetches. defaultEngine: the harness
- *  this row's inherit and soft picks run on (a run card role row passes its node's harness). onAddModel: (engine) =>
- *  void, or null for no button. onPick(value) runs after the trigger has the focus. → { close() } */
 export function openModelColumns({ doc, win, anchor, catalog, value, defaultEngine = 'claude', engines = () => null, inheritHint = '',
   label = 'Model', onPick, onAddModel = null, refocus = () => null }) {
   const view = win || doc.defaultView;
@@ -307,7 +252,6 @@ export function openModelColumns({ doc, win, anchor, catalog, value, defaultEngi
   function onRows() {
     if (!root.isConnected) return;
     tree = build(engines());
-    // The shown harness turned out not ready and left the list: show the first one still listed.
     if (tree.length && !tree.some((h) => h.engine === state.harness)) {
       const next = tree.find((h) => !h.locked) || tree[0];
       state = { ...selectColumn(tree, state, 'harness', next.engine), col: state.col === 'inherit' ? 'inherit' : 'harness' };
@@ -387,7 +331,7 @@ export function openModelColumns({ doc, win, anchor, catalog, value, defaultEngi
     const target = state.col === 'inherit' ? inherit
       : state.col === 'model' ? rowIn('model', state.model) || rowIn('provider', state.provider)
         : rowIn(state.col, state.col === 'harness' ? state.harness : state.provider);
-    if (target) { try { target.focus(); } catch { /* detached */ } }
+    if (target) { try { target.focus(); } catch {} }
   }
   const colOf = (t) => {
     if (!t || t.nodeType !== 1) return '';
@@ -429,10 +373,6 @@ export function openModelColumns({ doc, win, anchor, catalog, value, defaultEngi
   return { close: () => shell.close(false) };
 }
 
-/** button.mdl-pick: the columns picker's trigger with a <select>'s contract. `value` = model id ('' = inherit),
- *  `data-engine` = the harness a pick names ('' = soft), one bubbling `change` per pick (fired after both are set and
- *  the focus is back on it). It draws itself from its value and again after each pick. A click opens
- *  openModelColumns on the value the button holds at that moment. */
 export function modelTrigger({ doc, win, value, catalog, label, cls = '', defaultEngine = 'claude',
   engines = () => null, inheritHint = '', onAddModel = null, refocus = () => null, disabled = false, title = '' }) {
   const btn = make(doc, 'button', 'mdl-pick');

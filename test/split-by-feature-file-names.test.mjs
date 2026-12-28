@@ -1,4 +1,3 @@
-// test/split-by-feature-file-names.test.mjs — #919 mechanical names: route areas, CSS headings, markup ids; reruns give the same names.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { NAMING_DEFAULTS, NameError, checkName, routeKeys, pathOf, routeFiles, slugWords, cssTitle, uniqueNames, markupName, nameProblems } from '../tools/split-by-feature/file-names.mjs';
@@ -57,8 +56,8 @@ test('an unmapped area under areaMinLines joins the dominant area of its segment
 });
 
 test('the cap is measured as the emitted file (head included), and a small area that would push the dominant over stays its own file', () => {
-  const measure = (us) => sum(us) + 30;   // a 30-line import head
-  const units = [u(0, '/api/runs', 968, 1, '/api/runs'), u(0, '/api/runs/:id/stop', 5, 2, '/api/runs')];   // alone 998 and 35; merged 1003
+  const measure = (us) => sum(us) + 30;
+  const units = [u(0, '/api/runs', 968, 1, '/api/runs'), u(0, '/api/runs/:id/stop', 5, 2, '/api/runs')];
   assert.deepEqual(routeFiles('runs', units, { cap: 1000, ...N, measure }).map((f) => f.name), ['runs', 'stop']);
 });
 

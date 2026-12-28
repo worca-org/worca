@@ -1,5 +1,3 @@
-// test/nogit-stub.test.mjs — SEAMS S6: darwin without git puts worca's git stub first on every engine spawn's PATH;
-// Linux / Windows and darwin with git get nothing. The platform is injected, so every row runs on every host.
 import { test, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, statSync, existsSync, writeFileSync, chmodSync } from 'node:fs';
@@ -79,10 +77,8 @@ test('the no-git stub', async (t) => {
       }
     } },
     { name: 'preflight claude probes (S66) carry it on darwin, not on Linux', run: async () => {
-      if (process.platform === 'win32') return;   // a scripted claude needs a POSIX shell (checkRows ignores skip:)
+      if (process.platform === 'win32') return;
       const bin = join(home, 'fake-claude');
-      // A fixed answer per case: preflight keeps the FIRST x.y.z of the output, so an echoed $PATH breaks on a
-      // version-named folder (CI's setup-node /opt/hostedtoolcache/node/22.x.y, nvm, a Homebrew Cellar).
       writeFileSync(bin, '#!/bin/sh\n[ "$1" = "--version" ] || exit 0\ncase ":$PATH:" in *nogit-bin*) echo 9.9.9 ;; *) echo 1.1.1 ;; esac\n'); chmodSync(bin, 0o755);
       stub.setPlatform('darwin');
       assert.equal((await probeClaudeCapabilities(bin)).version, '9.9.9');
@@ -107,13 +103,13 @@ test('the no-git stub', async (t) => {
   ]);
 });
 
-import { probeClaudeAuth } from '../src/core/preflight.mjs';   // ESM hoists it; the lines above stay byte-identical
+import { probeClaudeAuth } from '../src/core/preflight.mjs';
 
 test('the no-git stub: the claude auth probe, and a PATH that is empty or spelled Path', async (t) => {
   withNoGit(t);
   await checkRows([
     { name: 'claude auth status (S66, execAnyExit) carries it on darwin, not on Linux', run: async () => {
-      if (process.platform === 'win32') return;   // a scripted claude needs a POSIX shell (checkRows ignores skip:)
+      if (process.platform === 'win32') return;
       const bin = join(home, 'fake-claude-auth');
       writeFileSync(bin, '#!/bin/sh\ncase ":$PATH:" in *nogit-bin*) echo \'{"loggedIn":true}\' ;; *) echo \'{"loggedIn":false}\' ;; esac\n'); chmodSync(bin, 0o755);
       stub.setPlatform('darwin');
@@ -129,7 +125,7 @@ test('the no-git stub: the claude auth probe, and a PATH that is empty or spelle
   ]);
 });
 
-import { rmSync } from 'node:fs';   // ESM hoists it; the lines above stay byte-identical
+import { rmSync } from 'node:fs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 test('the no-git stub: an unwritable home, a PATH that is the stub dir alone, a stub without its exec bit', async (t) => {
@@ -138,7 +134,7 @@ test('the no-git stub: an unwritable home, a PATH that is the stub dir alone, a 
   t.after(() => { for (const d of made) { chmodSync(d, 0o755); rmSync(d, { recursive: true, force: true }); } });
   await checkRows([
     { name: 'a home the stub cannot be written to answers null, and the spawn env goes out unchanged', run: () => {
-      if (process.platform === 'win32' || process.getuid?.() === 0) return;   // a mode-555 dir stops neither Windows nor root
+      if (process.platform === 'win32' || process.getuid?.() === 0) return;
       const ro = tmpDir('worca-p0-rohome-'); made.push(ro); chmodSync(ro, 0o555);
       assert.equal(ensureNoGitStub({ home: ro, platform: 'darwin', available: false }), null);
       const env = { PATH: '/usr/bin:/bin' };

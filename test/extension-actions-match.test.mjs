@@ -1,4 +1,3 @@
-// test/extension-actions-match.test.mjs — the extension's "which running worca Action serves this page?" (D7, D8).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pageOrigin, instanceOrigins, matchRunningAction } from '../src/core/extension-actions.mjs';

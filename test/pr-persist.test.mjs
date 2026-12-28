@@ -1,8 +1,3 @@
-// test/pr-persist.test.mjs
-// Task 12 — PR facts (url/number/state/checked_at) are persisted onto the pipelines
-// row at three write points: POST /api/pr, the History PR enrichment pass, and the
-// archive-time final refresh. persistPrState is best-effort and NEVER touches
-// updated_at (the stats layer uses updated_at as the terminal-write proxy).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -17,17 +12,12 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
-// A throwaway repo dir: only its projectKey + the store_meta `path` matter, every
-// git/gh call goes through the stubbed runner below.
 const repo = tmpDir('worca-cc-prp-repo-');
 after(() => {
   gitInfo.reset();
   rmSync(repo, { recursive: true, force: true });
 });
 
-// gh present; `gh pr list` answers with `rows`. Local branch lookups deliberately
-// FAIL so branchExists() is false and the archive path never reaches removeWorktree
-// (there is no real worktree/branch to clean in a bare tmpdir).
 function stubGhList(rows) {
   gitInfo.setRunner((cmd, args) => {
     if (cmd === 'gh' && args[0] === '--version') {
@@ -43,9 +33,6 @@ function stubGhList(rows) {
   });
 }
 
-// enrichPipelinesPr only targets rows where BOTH projectDir AND branch resolve, and
-// projectDir comes from the store_meta row (not the pipelines row) — so seeding the
-// branch JSON is only half the recipe; the store_meta path pin is the other half.
 async function seedPipelineWithBranch({ feature, status = 'done' }) {
   const { id, key } = await seedPipeline(repo, {
     status, branch: { source: 'main', feature, branchKept: true },
@@ -83,10 +70,10 @@ test('enrichPipelinesPr persists positive observations only', async () => {
   await runEnrichment();
   let row = getDb().prepare('SELECT pr_state FROM pipelines WHERE id = ?').get(id);
   assert.equal(row.pr_state, 'MERGED');
-  stubGhList([]);                                        // now gh finds nothing
+  stubGhList([]);
   await runEnrichment();
   row = getDb().prepare('SELECT pr_state FROM pipelines WHERE id = ?').get(id);
-  assert.equal(row.pr_state, 'MERGED');                  // null observation never clears
+  assert.equal(row.pr_state, 'MERGED');
 });
 
 test('readPrState returns the persisted facts or null', async () => {
@@ -106,14 +93,12 @@ test('enrichPipelinesPr resolves a row with a persisted pr_url via gh pr view <u
     seen.push([cmd, ...args]);
     if (cmd === 'gh' && args[0] === '--version') return Promise.resolve({ ok: true, stdout: 'gh 2.x', stderr: '', code: 0 });
     if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'view') {
-      // Answer ONLY this row's url. Other rows in the shared DB (feat/x from the test
-      // above carries its own pr_url) get an empty view → branch search → [] → null.
       return args[2] === URL21
         ? Promise.resolve({ ok: true, stdout: JSON.stringify({ number: 21, state: 'MERGED', url: URL21 }), stderr: '', code: 0 })
         : Promise.resolve({ ok: true, stdout: '', stderr: '', code: 0 });
     }
     if (cmd === 'git' && args[0] === 'rev-parse') return Promise.resolve({ ok: false, stdout: '', stderr: '', code: 1 });
-    return Promise.resolve({ ok: true, stdout: '', stderr: '', code: 0 });   // gh pr list → '' → [] → null
+    return Promise.resolve({ ok: true, stdout: '', stderr: '', code: 0 });
   });
   await runEnrichment();
   assert.equal(getDb().prepare('SELECT pr_state FROM pipelines WHERE id = ?').get(id).pr_state, 'MERGED');

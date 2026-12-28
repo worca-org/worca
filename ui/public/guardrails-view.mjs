@@ -1,21 +1,6 @@
-// ui/public/guardrails-view.mjs
-// Pure DOM renderers for the Guardrails view. Every function takes the target
-// `document` via opts (defaults to the browser global) and returns DETACHED
-// elements — no fetch, no listeners outside the returned tree. app.js owns
-// endpoint calls, the modal shell, and mounting; node:test drives these via jsdom.
-// Interactive elements carry data-id / data-value / data-list + a routing class
-// (grv-edit, grv-delete, grv-back, grv-save, grv-discard, gr-rm, gr-add-btn) so
-// app.js wires ONE delegated listener on the list container.
 import { icon } from './icons.mjs';
+import { h } from './dom.mjs';
 
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-
-// settings -> "2 deny · 1 paths · scrub on" (raw 5-key counts, NOT the Read/Edit expansion).
 export function guardrailSummary(s) {
   const n = (v) => (Array.isArray(v) ? v.length : 0);
   return `${n(s && s.deny)} deny · ${n(s && s.protectedPaths)} paths · scrub ${s && s.envScrub ? 'on' : 'off'}`;
@@ -24,7 +9,6 @@ export function guardrailSummary(s) {
 function originBadge(doc, origin) {
   if (origin === 'builtin') return h(doc, 'span', 'badge waiting grv-origin', 'built-in');
   if (typeof origin === 'string' && origin.startsWith('plugin:')) return h(doc, 'span', 'badge slate grv-origin', origin);
-  // Team policy sets (gp:<id>): blue, like every policy origin; the title names the home.
   if (typeof origin === 'string' && origin.startsWith('policy:')) {
     const b = h(doc, 'span', 'badge slate grv-origin', 'policy');
     b.title = `Shipped by the team policy on ${origin.slice(7)}. Edit it on the Team policy page`;
@@ -33,12 +17,10 @@ function originBadge(doc, origin) {
   return h(doc, 'span', 'badge green grv-origin', 'user');
 }
 
-/** Built-ins and team-policy sets are read-only here: View, Save as new set, never Delete. */
 export function isReadOnlyGuardrailSet(s) {
   return !!s && (s.origin === 'builtin' || (typeof s.origin === 'string' && s.origin.startsWith('policy:')));
 }
 
-// renderGuardrailList(sets) -> <div.card.grv-list.drows> of divided rows; built-ins get View + no Delete.
 export function renderGuardrailList(sets, { doc = globalThis.document } = {}) {
   const root = h(doc, 'div', 'card grv-list drows');
   for (const s of sets || []) {
@@ -53,15 +35,11 @@ export function renderGuardrailList(sets, { doc = globalThis.document } = {}) {
     card.appendChild(body);
     if (!isReadOnlyGuardrailSet(s)) {
       const del = h(doc, 'button', 'btn grv-delete', 'Delete');
-      del.dataset.minLevel = 'expert';                    // authoring sets is expert (docs/ui-levels.md)
+      del.dataset.minLevel = 'expert';
       del.type = 'button';
       del.dataset.id = s.id;
       card.appendChild(del);
     }
-    // Open affordance: a "Details" button on the card's right edge. Keeps the
-    // .grv-edit routing class so app.js's one delegated listener still opens
-    // the editor. Built-ins open a read-only view; user sets open for editing
-    // (the title reflects that; the visible label is the accessible name).
     const open = h(doc, 'button', 'btn grv-edit grv-details', 'Details');
     open.type = 'button';
     open.dataset.id = s.id;
@@ -75,8 +53,6 @@ export function renderGuardrailList(sets, { doc = globalThis.document } = {}) {
   return root;
 }
 
-// Wizard Step 1: choose a starting point (Blank, a built-in, or a saved set).
-// sources: [{id, name, origin}]. Returns detached DOM; app.js wires .grv-next/.grv-cancel.
 export function renderStartStep(sources, { doc = globalThis.document, selectedId = '' } = {}) {
   const root = h(doc, 'div', 'grv-wizard grv-step1');
   root.appendChild(h(doc, 'p', 'hint', 'Choose a starting point'));
@@ -84,8 +60,6 @@ export function renderStartStep(sources, { doc = globalThis.document, selectedId
   list.setAttribute('role', 'radiogroup');
   list.setAttribute('aria-label', 'Starting point');
   const addRow = (id, label, builtin) => {
-    // .opt-row carries the selection on the WHOLE row (the name and its badge
-    // travel together); .grv-source-row stays for this view's own layout.
     const row = h(doc, 'label', 'grv-source-row opt-row');
     const radio = h(doc, 'input', 'grv-source');
     radio.type = 'radio';
@@ -135,7 +109,7 @@ function listEditor(doc, cls, entries, placeholder, readOnly = false) {
   }
   if (!entries || !entries.length) list.appendChild(h(doc, 'div', 'gr-empty', 'none'));
   wrap.appendChild(list);
-  if (readOnly) return wrap; // no add-row in read-only view
+  if (readOnly) return wrap;
   const add = h(doc, 'div', 'path-row gr-add');
   add.dataset.list = cls;
   const input = h(doc, 'input', 'input');
@@ -171,9 +145,6 @@ function field(doc, label, child) {
   return f;
 }
 
-// renderGuardrailEditor(set, {mode}) -> detached editor card (wizard Step 2).
-// mode: 'create' (Back-to-step-1 + "Create set") | 'edit' ("Save") | 'view'
-// (read-only built-in + "Save as new set"). app.js owns state; mutations re-render.
 export function renderGuardrailEditor(set, { doc = globalThis.document, mode = 'edit', dirty = false, msg = '', msgErr = false } = {}) {
   const s = set.settings || {};
   const readOnly = mode === 'view';
@@ -214,8 +185,6 @@ export function renderGuardrailEditor(set, { doc = globalThis.document, mode = '
   root.appendChild(msgEl);
   const actions = h(doc, 'div', 'actions grv-editor-actions');
   if (!readOnly) {
-    // The way out next to the primary action: leaves the wizard at once, edits and all (app.js
-    // `.grv-cancel` → grvExitWizard). Discard only reverts the editor in place.
     const cancel = h(doc, 'button', 'btn btn-sm grv-cancel', 'Cancel');
     cancel.type = 'button';
     actions.appendChild(cancel);
@@ -233,7 +202,6 @@ export function renderGuardrailEditor(set, { doc = globalThis.document, mode = '
   return root;
 }
 
-// The inverse of renderGuardrailEditor: read the live DOM back into {name, settings}.
 export function collectGuardrailEditor(rootEl) {
   const nameInput = rootEl.querySelector('.grv-name-input');
   const nameEl = rootEl.querySelector('.grv-name');
@@ -251,8 +219,6 @@ export function collectGuardrailEditor(rootEl) {
   };
 }
 
-// 409 body: who still pins the set ([{id, referencedBy: string[]}] flattened —
-// referencedBy entries are "pipeline <id>" resume-point pins).
 export function renderGuardrailReferences409(references, { doc = globalThis.document } = {}) {
   const root = h(doc, 'div', 'grv-refs409');
   root.appendChild(h(doc, 'p', 'hint err', 'Cannot delete: still referenced by'));

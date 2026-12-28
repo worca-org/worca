@@ -1,5 +1,3 @@
-// test/ui-tool-views.test.mjs — the Files and Changes tools (issue 1064): what they fetch for a scope, what they draw,
-// and how they keep their place; a gone scope closes the tab.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -7,7 +5,6 @@ import { createFilesKind, fmtSize } from '../ui/public/tool-files.mjs';
 import { createChangesKind } from '../ui/public/tool-changes.mjs';
 
 const tick = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((r) => setTimeout(r, 0)); };
-/** The file view paints after mount returns (the shared viewer loads on its own): wait until it left "Loading…". */
 async function settle(host) {
   for (let i = 0; i < 400; i++) {
     const s = host.querySelector('.tool-file-stage');
@@ -60,7 +57,7 @@ test('Files: lists the folder, opens a sub folder and a file, and goes back thro
   assert.equal(tab.state.path, 'src');
   assert.equal(kind.title(tab), 'src');
   assert.equal(h.host.querySelector('.tool-files-size').textContent, '2.0 KB');
-  h.host.querySelector('.tool-files-row.is-file').click();   // the first row in a sub folder is Up one folder
+  h.host.querySelector('.tool-files-row.is-file').click();
   await tick();
   assert.equal(tab.state.file, 'src/a.js');
   await settle(h.host);
@@ -69,7 +66,7 @@ test('Files: lists the folder, opens a sub folder and a file, and goes back thro
   h.host.querySelector('.tool-file-back').click();
   await tick();
   assert.equal(tab.state.file, undefined);
-  h.host.querySelector('.tool-crumb').click();                  // the root crumb
+  h.host.querySelector('.tool-crumb').click();
   await tick();
   assert.equal(tab.state.path, undefined);
 });

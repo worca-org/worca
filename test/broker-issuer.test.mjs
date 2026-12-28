@@ -1,7 +1,3 @@
-// test/broker-issuer.test.mjs
-// The key page behind a gate with its own identity issuer (W1): the broker's config accepts
-// WORCA_IDENTITY_ISSUER for multi mode, and the key page verifies X-Worca-Identity itself with
-// the key page's host as the audience. The Access cases stay in test/broker-ui.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';

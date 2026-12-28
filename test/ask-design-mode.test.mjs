@@ -1,5 +1,3 @@
-// test/ask-design-mode.test.mjs — a chat with a design is a plain chat (docs/design.md "In the chat"): its design points
-// at it (designs.thread_id), and no thread carries a 'design' mode any more.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -49,14 +47,12 @@ test('turnHelperFlags: a person\'s turn titles the chat while its title is still
   assert.deepEqual(turnHelperFlags(on), { firstTurn: true, suggest: true });
   assert.deepEqual(turnHelperFlags({ ...on, synthetic: true }), { firstTurn: false, suggest: false });
   assert.deepEqual(turnHelperFlags({ ...on, titleWasAuto: false }), { firstTurn: false, suggest: true }, 'a title the person or the design gave stays');
-  // The row seq is not an input: a link's scope notice before the first message puts that message at seq 2, and a chat
-  // left untitled by it heals on any later message.
   assert.deepEqual(turnHelperFlags({ ...on, userSeq: 2 }), { firstTurn: true, suggest: true }, 'a notice before the first message changes nothing');
   assert.deepEqual(turnHelperFlags({ ...on, userSeq: 9 }), { firstTurn: true, suggest: true }, 'an untitled chat is titled on its next message');
   assert.deepEqual(turnHelperFlags(), { firstTurn: false, suggest: true }, 'no title known to be automatic: no title call');
 });
 
-test('the boot sweep of empty threads keeps a chat with a design (its design points at it)', () => {   // last: it sweeps the file's threads
+test('the boot sweep of empty threads keeps a chat with a design (its design points at it)', () => {
   const { thread: des } = withDesign('idle');
   const plain = store.createThread({ title: 'idle plain' });
   store.sweepEmptyThreads({ olderThanMs: 0, now: Date.now() + 1000 });

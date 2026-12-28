@@ -1,6 +1,3 @@
-// test/night-harness.test.mjs
-// Night mode in the harness: _ask arms a decision timer (fake clock), the decision goes
-// through answer(id, payload, 'night-mode'), guardrails pause, and the per-run switch.
 import { test, after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile, mkdir } from 'node:fs/promises';
@@ -15,8 +12,8 @@ import { writeNightDecision } from '../src/core/night/store.mjs';
 import { recordCostDelta } from '../src/core/cost-budget.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-useTempHome(after);                                  // sqlite under WORCA_HOME
-let home; const prev = {};                           // settings.json under HOME
+useTempHome(after);
+let home; const prev = {};
 before(async () => {
   home = tmpDir('worca-night-h-');
   for (const k of ['HOME', 'USERPROFILE']) { prev[k] = process.env[k]; process.env[k] = home; }
@@ -25,7 +22,6 @@ after(async () => {
   for (const k of ['HOME', 'USERPROFILE']) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
   await rm(home, { recursive: true, force: true, maxRetries: 3 });
 });
-// Every test resets the user layer first so tests do not leak settings into each other.
 beforeEach(async () => { await setNightMode(null); await setNightModeToggle('auto'); });
 
 function fakeClock(start = Date.parse('2026-09-27T12:00:00Z')) {
@@ -42,8 +38,6 @@ function fakeClock(start = Date.parse('2026-09-27T12:00:00Z')) {
     pending: () => timers.size,
   };
 }
-/** Tick the fake clock until `done()` holds. The analysis starts after real file reads, so a fixed
- *  number of ticks is not enough on a loaded machine: give it up to 5 s of wall time. */
 async function settle(clock, done) {
   for (const end = Date.now() + 5000; !done() && Date.now() < end;) {
     await clock.tick(0);
@@ -111,7 +105,7 @@ test('global toggle on decides immediately; neverDecide waits', async () => {
   const clock = fakeClock();
   const orch = createOrchestrator({ projectDir: '/tmp/night-h5', nightClock: clock });
   const p5 = orch._ask({ id: 'c5', kind: 'clarify', questions: Q });
-  await clock.tick(0);                  // delay 0 still goes through the (fake) timer
+  await clock.tick(0);
   await p5;
   orch._ask({ id: 'g5', kind: 'gate', issues: [] }).catch(() => {});
   await clock.tick(10 * 60_000);
@@ -120,13 +114,13 @@ test('global toggle on decides immediately; neverDecide waits', async () => {
 
 test('"I\'m here" inside the away hours: the open question waits until the next stretch', async () => {
   await setNightMode({ enabled: true, window: '10:00-14:00', timeZone: 'UTC', graceMinutes: null });
-  const clock = fakeClock();                                     // 12:00 UTC: inside the hours
+  const clock = fakeClock();
   await setNightModeToggle('here', { now: clock.now() });
   const orch = createOrchestrator({ projectDir: '/tmp/night-h-here', nightClock: clock });
   const p = orch._ask({ id: 'c-here', kind: 'clarify', questions: Q });
   await clock.tick(60 * 60_000);
   assert.equal(orch.pendingQuestion?.id, 'c-here', 'not answered in the skipped stretch');
-  await clock.tick(21 * 60 * 60_000);                            // the next day, 10:00
+  await clock.tick(21 * 60 * 60_000);
   await p;
   assert.equal(orch.answeredBy('c-here'), 'night-mode');
 });
@@ -136,13 +130,12 @@ test('max decisions reached → the run pauses with night_guardrail', async () =
   await setNightModeToggle('on');
   const clock = fakeClock();
   const orch = createOrchestrator({ projectDir: '/tmp/night-h6', nightClock: clock });
-  orch._nightCount = () => 1;          // seam: pretend one decision was already made (no pipeline row here)
-  // pause() is a no-op unless the run is 'running' (a fresh harness is 'idle').
+  orch._nightCount = () => 1;
   orch.state.status = 'running';
   const p6 = orch._ask({ id: 'c6', kind: 'clarify', questions: Q });
-  const rejected = assert.rejects(p6, (e) => isPause(e));   // attach before the tick rejects it
+  const rejectsDuringTheTick = assert.rejects(p6, (e) => isPause(e));
   await clock.tick(0);
-  await rejected;
+  await rejectsDuringTheTick;
   assert.equal(orch.pauseReason, 'night_guardrail');
   assert.match(orch.pauseDetail, /worca answered 1 times on this run, the limit you set/);
   assert.equal(orch._night.override, 'off', 'a guardrail pause turns night mode off for this run');
@@ -153,7 +146,7 @@ test('a refused pause (run not running) leaves the question waiting for the user
   await setNightModeToggle('on');
   const clock = fakeClock();
   const orch = createOrchestrator({ projectDir: '/tmp/night-h6b', nightClock: clock });
-  orch._nightCount = () => 1;          // state.status stays 'idle' → pause() refuses
+  orch._nightCount = () => 1;
   orch._ask({ id: 'c6b', kind: 'clarify', questions: Q }).catch(() => {});
   await clock.tick(0);
   assert.equal(orch.pendingQuestion?.id, 'c6b');
@@ -164,10 +157,10 @@ test('a night-owned --yes run never hangs: refused pause → the --yes answer, f
   await setNightMode({ enabled: true, maxDecisions: 1, graceMinutes: 1 });
   const clock = fakeClock();
   const orch = createOrchestrator({ projectDir: '/tmp/night-h6c', nightClock: clock, auto: true });
-  orch._nightCount = () => 1;          // guardrail hit; state 'idle' → pause() refuses
+  orch._nightCount = () => 1;
   const p = orch._ask({ id: 'c6c', kind: 'clarify', questions: Q });
   await clock.tick(0);
-  assert.deepEqual(await p, { answers: [{ id: 'a', choice: 'x' }] });   // autoChoice → recommended
+  assert.deepEqual(await p, { answers: [{ id: 'a', choice: 'x' }] });
   assert.equal(orch.answeredBy('c6c'), 'night-mode');
   assert.equal(orch.nightDecision('c6c').strategy, 'auto');
   assert.equal(orch.nightDecision('c6c').flagged, true);
@@ -186,16 +179,15 @@ test('a question armed while an earlier decision is still running is decided aft
   let release; const gate = new Promise((r) => { release = r; });
   const orch = createOrchestrator({ projectDir: '/tmp/night-h11', nightClock: clock });
   const realDecide = orch._nightDecide.bind(orch);
-  // Seam: the FIRST decision is slow (stands in for a 5-minute analysis call).
   orch._nightDecide = async (q, c) => { if (q.id === 'c11a') await gate; return realDecide(q, c); };
   const p1 = orch._ask({ id: 'c11a', kind: 'clarify', questions: Q });
-  await clock.tick(0);                                   // decision 1 starts and blocks on `gate`
-  orch.answer('c11a', { answers: [{ id: 'a', choice: 'y' }] }, 'local');   // the user answers first
+  await clock.tick(0);
+  orch.answer('c11a', { answers: [{ id: 'a', choice: 'y' }] }, 'local');
   await p1;
   const p2 = orch._ask({ id: 'c11b', kind: 'clarify', questions: Q });
-  await clock.tick(0);                                   // fires while decision 1 is still "deciding"
+  await clock.tick(0);
   assert.equal(orch.pendingQuestion?.id, 'c11b', 'not decided yet');
-  release();                                             // decision 1 ends → c11b is re-armed
+  release();
   for (let i = 0; i < 20 && orch.pendingQuestion; i++) await clock.tick(0);
   await p2;
   assert.equal(orch.answeredBy('c11b'), 'night-mode');
@@ -214,9 +206,19 @@ test('per-run override off: never decided even with the global toggle on', async
   assert.throws(() => orch.setNightOverride('maybe'), (e) => e.code === 'BAD_NIGHT_MODE');
 });
 
+test('a try of a workflow test is never answered by Away mode, not even with the global toggle on and the run opted in', async () => {
+  await setNightMode({ enabled: true, graceMinutes: 1 });
+  await setNightModeToggle('on');
+  const clock = fakeClock();
+  const orch = createOrchestrator({ projectDir: '/tmp/night-try', nightClock: clock, nightMode: true, workflowTest: true });
+  orch._ask({ id: 't1', kind: 'clarify', questions: Q }).catch(() => {});
+  await clock.tick(10 * 60_000);
+  assert.equal(orch.pendingQuestion?.id, 't1');
+});
+
 test('window-only config (grace null) wakes the open question at the window start', async () => {
   await setNightMode({ enabled: true, graceMinutes: null, window: '13:00-14:00', timeZone: 'UTC', strategy: 'weights' });
-  const clock = fakeClock();                         // 12:00Z
+  const clock = fakeClock();
   const orch = createOrchestrator({ projectDir: '/tmp/night-h9', nightClock: clock });
   const p = orch._ask({ id: 'c9', kind: 'clarify', questions: Q });
   await clock.tick(59 * 60_000);
@@ -269,7 +271,7 @@ test('the review reads task.md and only the newest plan from the store, never su
   await writeFile(join(dir, 'task.md'), '# task');
   const { root } = artifactPaths(projectDir);
   await mkdir(join(root, 'plans'), { recursive: true });
-  for (const name of ['01-01-26-x.md', '01-01-26-x-v2.md']) {       // usually the same millisecond
+  for (const name of ['01-01-26-x.md', '01-01-26-x-v2.md']) {
     await writeFile(join(root, 'plans', name), name);
     recordArtifact(id, 'plan', `plans/${name}`);
   }
@@ -278,8 +280,6 @@ test('the review reads task.md and only the newest plan from the store, never su
   assert.deepEqual(await orch._nightPlanPaths(), [join(dir, 'task.md'), join(root, 'plans', '01-01-26-x-v2.md')]);
   await rm(projectDir, { recursive: true, force: true });
 });
-
-// ── Robustness: errors, stop, switching off, resume (review cycle 1: M1-M4) ────────────
 
 test('a night-owned --yes run never hangs when the decider throws: the --yes answer, flagged', async () => {
   await setNightMode({ enabled: true, graceMinutes: 1 });
@@ -314,7 +314,6 @@ test('a throwing decider in an attended run leaves the question for the user', a
   assert.equal(orch.pendingQuestion?.id, 'c15');
 });
 
-/** A nightDecider call that blocks until released or aborted (reports the signal it got). */
 function blockingAnalysis() {
   const seen = { signal: null }; let release;
   const run = (o) => new Promise((res, rej) => {
@@ -389,7 +388,7 @@ test('night counters continue from the DB (a resumed run does not restart them a
     const clock = fakeClock();
     const orch = createOrchestrator({ projectDir: '/tmp/night-h19', nightClock: clock });
     orch.pipeline = { id: pid, dir, promptText: '' };
-    orch._nightSyncCounts();                         // what _resume() does once the row is known
+    orch._nightSyncCounts();
     assert.deepEqual([orch.state.night.decisions, orch.state.night.flagged], [2, 1]);
     const p = orch._ask({ id: 'c19', kind: 'clarify', questions: Q });
     await clock.tick(0);
@@ -403,8 +402,8 @@ test('the night spend cap ignores attended daytime spend and counts the unattend
   try {
     const { id: pid } = await seedPipeline(dir);
     const at = (iso) => Date.parse(iso);
-    recordCostDelta({ pipelineId: pid, amountUsd: 5, tsMs: at('2026-09-27T10:00:00Z') });   // attended morning spend
-    await setNightMode({ enabled: true, graceMinutes: 1, strategy: 'weights', window: '22:00-08:00', timeZone: 'UTC', spendCapUsd: 1 });
+    recordCostDelta({ pipelineId: pid, amountUsd: 5000, tsMs: at('2026-09-27T10:00:00Z') });
+    await setNightMode({ enabled: true, graceMinutes: 1, strategy: 'weights', window: '22:00-08:00', timeZone: 'UTC', spendCapUsd: 1000 });
     const clock = fakeClock(at('2026-09-27T15:00:00Z'));
     const orch = createOrchestrator({ projectDir: '/tmp/night-h20', nightClock: clock, nightMode: true });
     orch.state.status = 'running';
@@ -412,14 +411,14 @@ test('the night spend cap ignores attended daytime spend and counts the unattend
     await clock.tick(61_000);
     assert.deepEqual(await p1, { answers: [{ id: 'a', choice: 'x' }] }, 'a grace decision at 15:00 is not charged the morning');
 
-    recordCostDelta({ pipelineId: pid, amountUsd: 2, tsMs: clock.now() });                   // spent while unattended
+    recordCostDelta({ pipelineId: pid, amountUsd: 2000, tsMs: clock.now() });
     const p2 = orch._ask({ id: 'c20b', kind: 'clarify', questions: Q });
-    const rejected = assert.rejects(p2, (e) => isPause(e));
+    const rejectsDuringTheTick = assert.rejects(p2, (e) => isPause(e));
     await clock.tick(61_000);
-    await rejected;
+    await rejectsDuringTheTick;
     assert.equal(orch.pauseReason, 'night_guardrail');
-    assert.match(orch.pauseDetail, /spending while away reached \$1\.00/);
-    assert.ok(Math.abs(orch._nightSpentUsd({ window: '22:00-08:00', timeZone: 'UTC', graceMinutes: 1 }) - 2) < 1e-9, 'only the unattended $2 counts');
+    assert.match(orch.pauseDetail, /spending while away reached \$1,000\.00\. /);
+    assert.ok(Math.abs(orch._nightSpentUsd({ window: '22:00-08:00', timeZone: 'UTC', graceMinutes: 1 }) - 2000) < 1e-9, 'only the unattended $2,000 counts');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -444,7 +443,7 @@ test('a night-owned --yes run never hangs when its open kind joins neverDecide: 
   const p = orch._ask({ id: 'c22', kind: 'clarify', questions: Q });
   assert.ok(orch.pendingQuestion, 'night mode owns the ask');
   await setNightMode({ enabled: true, graceMinutes: 1, strategy: 'weights', neverDecide: ['clarify'] });
-  orch._nightArm();                    // what a settings change (or a dropped decision's 'rearm') does
+  orch._nightArm();
   await clock.tick(0);
   assert.equal(orch.pendingQuestion, null, 'answered, not left waiting in an unattended run');
   assert.deepEqual(await p, { answers: [{ id: 'a', choice: 'x' }] });
@@ -588,8 +587,6 @@ test('openedAt follows the always-wait list while the question is open', async (
   assert.equal(orch.state.night.openedAt, '2026-09-27T12:00:00.000Z', 'the re-arm publishes the open time');
 });
 
-// Shaper small runs C3 (D16) went with the old Shaper (08-11): a `stop` field on an ask changes nothing; a gate carrying one
-// is Away's like any gate, and a --yes run keeps dev's automatic answer.
 const STOP = { reason: 'objection', run: 8, pick: 'another', options: [{ value: 'another', payload: { decision: 'another' } }, { value: 'continue', payload: { decision: 'continue' } }] };
 test('C3 gone: a stop field leaves nothing to the person; away mode decides the gate, and the ask carries no stop', async () => {
   await setNightMode({ enabled: true, graceMinutes: 1, strategy: 'weights', window: null });
@@ -617,9 +614,7 @@ test('C3: under --yes a gate stop gets dev\'s continue and no "decided by you" l
   assert.equal(orch.pendingQuestion, null);
 });
 
-// Shaper small runs slice 10 (D3, R-arch-8): may Away mode decide this ask right now? An engine seam, no Shaper state.
 const NOW_Q = { id: 'g-now', kind: 'gate' };
-/** A plain, hand-built harness. */
 const nowHarness = (dir, opts = {}) => {
   const orch = createOrchestrator({ projectDir: dir, nightClock: fakeClock(), ...opts });
   assert.equal(typeof orch.nightMayDecideNow, 'function', 'the harness has nightMayDecideNow(q)');

@@ -1,4 +1,3 @@
-// test/ui-cost-breakdown-session.test.mjs — hand-off overhead is shown apart from, never instead of, the steps.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -18,21 +17,16 @@ test('one aux line, the agents line excludes it, the total is untouched', () => 
   assert.equal(b.total, 2.41);
 });
 
-// Deviation (correction 8): the master matched /Session hand-offs[\s\S]*5 hand-offs[\s\S]*\$0\.06/, but every row of the
-// panel is label · value · note, so the figure comes BEFORE the count; the row's own cells are asserted instead.
 test('the breakdown panel renders the row', () => {
   const doc = new JSDOM('<!doctype html><body></body>').window.document;
-  const el = costBreakdownEl(doc, runCostBreakdown(steps, 2.41), { fmtUsd: (n) => `$${n.toFixed(2)}` });   // ui/public/cost-breakdown.mjs:32
+  const el = costBreakdownEl(doc, runCostBreakdown(steps, 2.41), { fmtUsd: (n) => `$${n.toFixed(2)}` });
   const row = el.querySelector('.cost-bd-row[data-kind="session"]');
   assert.deepEqual([...row.children].map((c) => c.textContent), ['Session hand-offs', '$0.06', '5 hand-offs · main agent\'s own share']);
 });
 
-// ── v2: an engine without cost, the member card's tooltip, and what a plain card keeps ──
 const trackDom = useDomRelease(afterEach);
 const fmt = (n) => `$${n.toFixed(2)}`;
 
-// v4: Copilot books no hand-off at all (costSource 'none', so no row). The row meets an engine without cost when a run's
-// Claude turns booked hand-offs and the run was resumed on Cursor or Copilot: the panel then knows no agent cost.
 test('v2 — hand-offs booked, then the run resumed on an engine without cost: the row keeps its count and reads "—", never a figure (the mock\'s tile)', () => {
   const doc = new JSDOM('<!doctype html><body></body>').window.document;
   const resumed = [{ key: 'x:n_impl:1', costUsd: 0.9, auxCosts: { session: { usd: 0.03, calls: 3 } } }];

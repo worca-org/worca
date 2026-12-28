@@ -1,10 +1,3 @@
-// scripts/workspace-map-render.mjs — the `workspaceMapRender` card (wsmap spec §6.7), stage 7 of
-// wf_workspace_scan: the workspace description from the map + the synthesis, held to the HARD line
-// budget scanDescriptionBudget(member count) (D6) -> workspace-scan.md, the file the run's finalize
-// saves as the workspace's description. A missing map renders the minimal document; a missing or
-// invalid synthesis renders the fallbacks (P1 renderWorkspaceDescription). A run that spans no
-// workspace (ctx.workspace null) writes the minimal document and says why. The card fails only when
-// it cannot write its output at all.
 import { renderWorkspaceDescription, countLines } from '../src/shared/workspace-map/render.mjs';
 import { checkSynthesis } from '../src/shared/workspace-map/schema.mjs';
 import { rekeyOverrides } from '../src/shared/workspace-map/overrides.mjs';
@@ -14,7 +7,6 @@ import { outPath, readJsonInput, writeText, workspaceOf, isObj } from './workspa
 export default async function ({ inputs, outputs, ctx, log }) {
   const outFile = outPath(outputs, 'workspace');
   const ws = workspaceOf(ctx);
-  /** The minimal description: the fixed sections, the members as listed, the reason under Coverage. */
   const degrade = async (why, level = 'warn') => {
     log(level, why);
     const members = ws ? ws.members : [];
@@ -52,9 +44,6 @@ export default async function ({ inputs, outputs, ctx, log }) {
     const count = Math.max(ws.members.length, memberKeys.length);
     const budget = scanDescriptionBudget(count);
     const name = ws.name || (typeof map?.workspace?.name === 'string' && map.workspace.name) || 'Workspace';
-    // M15: the overrides the run froze at start (ctx.workspace.overrides, absent on a first scan), moved first as the
-    // join card (liveEdges) and finalize move them: this file shows the map's stored change order and the order notes
-    // beside it, and a rejection whose edge an agent reworded this scan stays rejected.
     const overrides = isObj(ctx?.workspace?.overrides) ? rekeyOverrides(ctx.workspace.overrides, map) : null;
     const text = String(renderWorkspaceDescription({ name, map, synthesis, overrides, budget }));
     await writeText(outFile, text.endsWith('\n') ? text : `${text}\n`);

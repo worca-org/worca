@@ -1,20 +1,13 @@
-// src/core/ask/mcp-import.mjs
-// The chat's side of discovering and importing other tools' MCP servers (docs/mcp-servers.md "Import from other
-// tools"). discover.mjs reads the files and keeps no secret value; this module turns its result into
-// discover_mcp_servers' output (every env / header value masked), maps a discovered server onto the
-// propose_mcp_change input slice 1 builds and screens, and validates kind "import" into ONE MCP card.
-// Everything here came from other programs' files: names are clipped and cleaned, no free text is passed on.
 import { validateMcpDefinition, SERVER_NAME_RE } from '../mcp/definitions.mjs';
 import { DISCOVER_TOOLS, DISCOVER_LIMITS } from '../mcp/discover.mjs';
-import { buildDefinition, defLines, effectsOf, cardLeaks, scrub, clip, MCP_ERRORS, MCP_PAGE, MASK } from './mcp-proposal.mjs';
+import { buildDefinition, defLines, effectsOf, cardLeaks, scrub, MCP_ERRORS, MCP_PAGE, MASK } from './mcp-proposal.mjs';
+import { clip, plainTags } from './card-event-text.mjs';
+import { isObj } from '../../shared/is.mjs';
 
 export const MCP_IMPORT_MAX = 10;
-/** discover_mcp_servers lists at most this many servers; moreServers counts the rest (import still finds them by id). */
 export const MCP_VIEW_MAX = 100;
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
-/** Text from another program's file, one line, no context markers. */
-const clean = (s, n) => clip(s, n).replace(/\[(\/?)worca context\]/gi, '($1worca context)');
+const clean = (s, n) => plainTags(clip(s, n));
 const idText = (v) => clean(v, 100);
 
 export const MCP_IMPORT_ERRORS = Object.freeze({
@@ -25,7 +18,6 @@ export const MCP_IMPORT_ERRORS = Object.freeze({
   taken: (n, id) => `${MCP_ERRORS.taken(n)}: pass {"id": "${idText(id)}", "as": "<new name>"}`,
   nothing: 'nothing to import: every picked server is already in worca or cannot be imported (see alreadyPresent and skipped)',
 });
-/** The same errors in a person's words, for Connectors › MCP servers' import (no chat tool, no JSON). */
 export const MCP_IMPORT_UI_ERRORS = Object.freeze({
   picks: `pick 1–${MCP_IMPORT_MAX} servers to import`,
   unknown: (id) => `a picked server is no longer in the other tools' files (${idText(id)}); list them again`,
@@ -35,7 +27,6 @@ export const MCP_IMPORT_UI_ERRORS = Object.freeze({
   nothing: 'nothing to import: every picked server is already in worca or cannot be imported',
 });
 
-/** A worca name for a file's server name, or '' when none can be made. */
 export function suggestName(name) {
   const s = String(name ?? '').slice(0, 200).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/-+/g, '-')
     .replace(/^[^a-z]+/, '').slice(0, 20).replace(/-+$/, '');
@@ -47,14 +38,12 @@ const defTarget = (def) => (def?.type === 'stdio' ? `stdio\n${literal(def.comman
   : `remote\n${(Array.isArray(def?.url) ? def.url : [def?.url]).map(literal).join('')}`);
 const rawTarget = (raw) => (raw.type === 'stdio' ? `stdio\n${raw.command || ''}` : `remote\n${raw.url || ''}`);
 
-/** The registry entry this discovered server already is: one of `names` AND the same command (stdio) or URL. */
 export function worcaMatch(raw, names, catalog) {
   const want = names.filter(Boolean);
   const t = rawTarget(raw);
   return catalog.find((e) => want.some((n) => e.base === n || e.name === n) && defTarget(e.def) === t) || null;
 }
 
-/** A discovered server → propose_mcp_change add input, plus problems (block the import) and notes (card warnings). */
 export function importInput(raw) {
   const problems = [...(raw.problems || [])];
   const notes = [...(raw.notes || [])];
@@ -87,7 +76,6 @@ export function importInput(raw) {
     else if ((raw.url || '').includes('${')) problems.push('its URL uses ${…}; worca does not expand variables in a URL');
     return { input: { type: raw.type, url: raw.url || '', headers: map(raw.headers, 'header') }, problems, notes };
   }
-  // discover.mjs already named an unknown transport (a fixed word list, never the file's text).
   if (!problems.length) problems.push('it names no transport worca has (stdio, http, sse)');
   return { input: null, problems, notes };
 }
@@ -95,7 +83,6 @@ export function importInput(raw) {
 const fromLabel = (raw) => `${DISCOVER_TOOLS[raw.tool] || raw.tool} · ${raw.source}${raw.scope === 'local' ? ` (local to ${raw.project})` : ''}`;
 const plain = (s) => (isObj(s) ? MASK : clean(scrub(s), DISCOVER_LIMITS.argChars));
 
-/** discover_mcp_servers: what was found, with every env / header value masked and no free text. */
 export function discoveryView(disc, catalog) {
   const values = (m) => Object.fromEntries(Object.entries(m || {}).map(([k, v]) => [clean(scrub(k), 80),
     { value: MASK, secret: !!(v && v.secret), ...(v && v.ref ? { ref: clean(v.ref, 80) } : {}) }]));
@@ -127,12 +114,6 @@ export function discoveryView(disc, catalog) {
   };
 }
 
-/**
- * kind "import" of propose_mcp_change (bound as createMcpChangeValidator's importChange).
- * @param {{ discover: (o:{pin:object|null}) => Promise<{servers:object[], files:object[]}>, catalog: () => Promise<object[]>,
- *   nameTaken: (name:string) => Promise<boolean>, engines: (name:string, def:object) => {on:string[], off:object[]},
- *   errors?: typeof MCP_IMPORT_ERRORS }} r  errors: the wording table (default the chat's; MCP_IMPORT_UI_ERRORS for Settings)
- */
 export function createMcpImportValidator(r) {
   const E = r.errors ?? MCP_IMPORT_ERRORS;
   const fail = (errors, extra) => ({ ok: false, errors: errors.map(scrub), ...extra });

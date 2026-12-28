@@ -1,5 +1,3 @@
-// test/secrets-status.test.mjs — the status and reset core, in process over the memory OS-store fake: the state
-// mapping, read-only status, every reset outcome, the lock, the aside name, the single-flight cache and the wording.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -25,7 +23,6 @@ const NOW = new Date('2026-11-21T10:00:00.000Z');
 const ASIDE = `${VAULT_FILE}.unreadable-2026-11-21T10-00-00-000Z`;
 const setKeys = (fake) => fake.calls.filter((c) => c.op === 'setKey').length;
 
-// A home with a vault written by `fake`, then put into `kind`.
 async function homeWith(kind) {
   const home = newHome();
   const fake = createFakeOsStore();
@@ -119,7 +116,7 @@ test('reset: nothing for an absent vault, and when the vault turns readable befo
   fake.setState('item-missing');
   const healed = await resetVault({
     home, env: ENV, store: fake, now: NOW,
-    confirm: async () => { fake.setState('available'); await fake.setKey(key); return true; }, // the key came back
+    confirm: async () => { fake.setState('available'); await fake.setKey(key); return true; },
   });
   assert.deepEqual(healed, { outcome: 'nothing' });
   assert.ok(existsSync(file));

@@ -1,8 +1,3 @@
-// test/ask-models.test.mjs
-// The chat's model catalog = the composed catalog minus legacy per-project entries
-// (D8, ask-worca-design.md §6.9). Plugin models are IN, carrying plugin/hasEnv/
-// costUnreliable/secretsMissing; composeCatalog's precedence (global > plugin >
-// built-in) is inherited, not re-implemented here.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir, writeFile } from 'node:fs/promises';
@@ -13,9 +8,6 @@ import { PREDEFINED_MODELS, EFFORTS, _setRoleAuthForTests, _resetRoleAuthForTest
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// The real catalog reads settings.json under HOME (global models) and the
-// model_cost_flags table under WORCA_HOME — sandbox both so the bound-defaults
-// test never sees the developer's own models.
 useTempHome(after);
 let sandboxHome;
 const prevEnv = {};
@@ -32,8 +24,6 @@ after(async () => {
   await rm(sandboxHome, { recursive: true, force: true });
 });
 
-// What composeCatalog() would emit: the plugin has already won/lost its shadows,
-// so every entry here carries id/label/efforts/custom/hasEnv (config.mjs:188-218).
 const FAKE = [
   { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['medium', 'high', 'xhigh', 'max'], custom: false, hasEnv: false },
   { id: 'claude-haiku-4-5', label: 'Haiku (via plugin)', efforts: ['medium', 'high'], custom: 'plugin', plugin: 'p', hasEnv: true },
@@ -41,12 +31,10 @@ const FAKE = [
   { id: 'plugin-only-model', label: 'Plug', efforts: ['medium'], custom: 'plugin', plugin: 'p', hasEnv: true },
   { id: 'legacy-project-model', label: 'Legacy', efforts: ['medium', 'high'], custom: 'project', hasEnv: false },
 ];
-// listPluginModels() shape (plugin-models.mjs:49-53): `secrets` is always present.
 const PLUGIN_MODELS = [
   { plugin: 'p', id: 'claude-haiku-4-5', label: 'Haiku (via plugin)', efforts: ['medium', 'high'], env: { A: { secret: 'TOKEN' } }, secrets: ['TOKEN'] },
   { plugin: 'p', id: 'plugin-only-model', label: 'Plug', efforts: ['medium'], env: { A: { secret: 'MISSING' } }, secrets: ['MISSING'] },
 ];
-// pluginModelSecretStatus(plugin) shape (plugin-models.mjs:96).
 const SECRET_STATUS = {
   p: [{ key: 'TOKEN', label: 'Token', set: true }, { key: 'MISSING', label: 'Missing', set: false }],
 };
@@ -88,15 +76,12 @@ test('askCatalog: the Claude default is the Chat job pick (Worca\'s Everyday def
   const cat = await catalogOf([...FAKE, SONNET55]).askCatalog();
   assert.deepEqual(cat.default, { model: 'claude-sonnet-5-5', effort: 'high' });
 
-  // Worca's default not in the catalog: the first entry stands in, effort clamped to what that entry offers.
   const gone = catalogOf([{ id: 'only-one', label: 'One', efforts: ['medium'], custom: 'global', hasEnv: false }]);
   assert.deepEqual((await gone.askCatalog()).default, { model: 'only-one', effort: 'medium' });
-  // A stored Everyday role the catalog lacks: no default, never another model.
   await withHome({ modelRoles: { claude: { everyday: { model: 'claude-opus-5-5' } } } }, async () => {
     assert.equal((await catalogOf([{ id: 'only-one', label: 'One', efforts: ['medium'], custom: 'global', hasEnv: false }]).askCatalog()).defaults.claude, null);
   });
 
-  // Empty catalog -> no default at all (the client keeps its own cold-start pick).
   const empty = createAskModels({ listModels: async () => [], pluginModels: () => [], secretStatus: () => [] });
   const cat3 = await empty.askCatalog();
   assert.deepEqual(cat3.models, []);
@@ -115,7 +100,6 @@ test('the Claude default is the Everyday role, else Worca\'s default Sonnet 5.5'
 test('signed out + empty role: defaults.claude null, refusals.claude names the Everyday role, askEngine stays claude', async () => {
   await withHome({}, async () => {
     let warmed = 0;
-    // A ready Codex row: an engine flip would have somewhere to go.
     const CODEX = { id: 'gpt-5.5', label: 'GPT-5.5', efforts: ['low', 'medium', 'high'], custom: false, hasEnv: false, engine: 'codex', harnesses: ['codex'] };
     const cat = await catalogOf([...FAKE, SONNET55, CODEX], { codexAvailable: () => true, notInstalled: () => null,
       warmAuth: async () => { warmed += 1; _setRoleAuthForTests('signed-out'); return 'signed-out'; } }).askCatalog();
@@ -155,9 +139,6 @@ test('validateModelEffort: widens to plugin models; effort must belong to the en
 });
 
 test('validateModelEffort: no secret probe on the per-message path', async () => {
-  // Every POST …/messages validates, and validation keeps only id/efforts. Building
-  // secretsMissing there costs a second listPluginModels() plus a manifest + two
-  // config-bucket reads per plugin — all discarded, and all synchronous.
   let plugins = 0;
   let secrets = 0;
   const probed = createAskModels({
@@ -170,7 +151,6 @@ test('validateModelEffort: no secret probe on the per-message path', async () =>
   assert.equal(plugins, 0, 'no second listPluginModels() per chat message');
   assert.equal(secrets, 0, 'no per-plugin manifest/secrets read per chat message');
 
-  // …and the picker's own fetch still gets the warning.
   const cat = await probed.askCatalog();
   assert.deepEqual(cat.models.find((m) => m.id === 'plugin-only-model').secretsMissing, ['MISSING']);
   assert.equal(plugins, 1, 'the catalog path still probes, once');
@@ -195,15 +175,13 @@ test('askCatalog: Codex models are offered with their engine and validate (Plan 
     pluginModels: () => PLUGIN_MODELS,
     secretStatus: (name) => SECRET_STATUS[name] || [],
     askPrefs: () => ({ engine: 'claude', slots: {} }),
-    codexAvailable: () => true,   // a lockable codex (Task 0 (a) was NOT CONFIRMED on 0.146, so the real catalog hides Codex)
+    codexAvailable: () => true,
   });
   const cat = await withCodex.askCatalog();
   assert.equal(cat.models.find((m) => m.id === 'gpt-5.5').engine, 'codex');
   assert.deepEqual(await withCodex.validateModelEffort('gpt-5.5', 'low'), { ok: true, model: 'gpt-5.5', effort: 'low' });
 });
 
-// An engine whose CLI is not installed here (its chat descriptor's notInstalled: a stat, never a spawn) is named in
-// `notReady`; its rows stay, so a chat already on it still validates and its turn says why it cannot run.
 const CODEX_ROW = { id: 'gpt-5.5', label: 'GPT-5.5', efforts: ['minimal', 'low', 'medium', 'high'], custom: false, hasEnv: false, engine: 'codex' };
 const codexCatalog = (deps = {}) => createAskModels({
   listModels: async () => [...FAKE, CODEX_ROW],
@@ -224,7 +202,6 @@ test('askCatalog: Codex not installed — notReady names it, a new chat starts o
   assert.deepEqual(cat.default, cat.defaults.claude);
   assert.equal(cat.defaults.codex.model, 'gpt-5.5', "a chat already on Codex keeps its engine's default");
   assert.ok(cat.models.some((x) => x.id === 'gpt-5.5' && x.engine === 'codex'), 'the rows stay for a chat already on Codex');
-  // A chat already on Codex is not refused by validation: its turn says why Codex cannot run (the chat engine gate).
   assert.deepEqual(await m.validateModelEffort('gpt-5.5', 'low', { engine: 'codex' }), { ok: true, model: 'gpt-5.5', effort: 'low' });
   assert.deepEqual(await m.eventPick({ model: 'gpt-5.5', effort: 'low' }, 'codex'), { ok: true, model: 'gpt-5.5', effort: 'low' });
 });
@@ -307,7 +284,6 @@ test('askCatalog default notInstalled: mock mode has every engine', async () => 
   } finally { if (prev === undefined) delete process.env.WORCA_MOCK; else process.env.WORCA_MOCK = prev; }
 });
 
-// A bridged row that is not ready names the Providers row that fixes it (Models › Providers › <row>).
 const needsKey = (id, extra = {}) => ({ id, label: id, efforts: ['medium', 'high'], custom: 'global', hasEnv: false, bridged: 'openai', upstreamApi: 'openai-chat', needsSignIn: true, signInReason: 'no_key', ...extra });
 const signInOf = async (deps, id) => (await createAskModels({ pluginModels: () => [], secretStatus: () => [], askPrefs: () => ({ engine: 'claude', slots: {} }), ...deps }).askCatalog()).models.find((m) => m.id === id).signInMessage;
 
@@ -336,8 +312,6 @@ test('signInMessage: the default reader finds an OpenRouter model by its catalog
   }
 });
 
-// A model its engine's chat descriptor rules out (OpenCode Zen's free models) is not a row a chat can take, but the
-// picker shows it greyed out with the reason (`unavailable`), so the model the Models page lists is not just missing.
 const ZEN_ROW = { id: 'opencode/deepseek-v4.1-flash-free', label: 'deepseek-v4.1-flash-free (OpenCode)', efforts: [], custom: 'global', hasEnv: false, engine: 'opencode' };
 const zenCatalog = (rows, deps = {}) => createAskModels({
   listModels: async () => [...FAKE, ...rows], pluginModels: () => PLUGIN_MODELS, secretStatus: (name) => SECRET_STATUS[name] || [],

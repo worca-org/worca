@@ -1,5 +1,3 @@
-// test/requirements-attach-target.test.mjs — the shared target helper (target.mjs) and start.mjs's liveRunId export,
-// both reused by attach.mjs without it importing routes.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';

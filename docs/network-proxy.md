@@ -10,7 +10,9 @@ with that flag on gets `networkProxy.enabled: true` on first start.
 With the proxy on, Worca starts a local proxy on `127.0.0.1`. That proxy logs in to your corporate
 proxy. Every process Worca starts (agents, git, MCP servers, plugins, chat channels) and Worca's own
 outbound requests get `HTTPS_PROXY` / `HTTP_PROXY` = `http://127.0.0.1:<port>`, a URL with no
-credentials in it. Hosts in your `NO_PROXY` list and loopback go direct.
+credentials in it. Hosts in your `NO_PROXY` list and loopback go direct. `no_proxy` and `NO_PROXY` both count,
+and an entry `example.com`, `.example.com` or `*.example.com` covers that name and every name under it
+(`api.example.com`), for Worca's own requests, the local proxy and E2B alike.
 
 The local proxy accepts connections from this machine only, like Px and CNTLM. It asks for no
 token, so any local process can use your corporate login through it. On a shared multi-user host,
@@ -104,7 +106,7 @@ You can also set the same values by hand in `settings.json` under `networkProxy`
   A hand edit of `settings.json` is applied without a test: the file is yours.
 - A host that does not resolve leaves the running proxy in place; the save says why.
 - A `settings.json` that is not valid JSON, or is deleted, is ignored by running processes until
-  the next start. A valid file without a `networkProxy` key reads as off, and every running process
+  the next start. Saving over one that is not valid JSON is refused until you correct it. A valid file without a `networkProxy` key reads as off, and every running process
   goes direct.
 - "Saved. New connections use it now." covers new connections from Worca itself and new agent steps;
   an agent step that is already running keeps its route until it ends.
@@ -121,7 +123,7 @@ You can also set the same values by hand in `settings.json` under `networkProxy`
 ## Settings reference
 
 - **Who it is for:** a network with one fixed corporate proxy (host and port known) that asks for an NTLMv2 (also inside Negotiate), Digest or Basic login. A network that publishes a PAC or WPAD script works when that script picks one fixed HTTP proxy: **Auto-detect** reads it and fills in the host and port.
-- **`networkProxy` in `settings.json`:** `upstream` (an `http://host:port` URL; default: the `HTTPS_PROXY`/`HTTP_PROXY` that was set), `auth` (default `auto` when the URL carries a login, else `none`), `noProxy` (a comma-separated string or a list; default: the `NO_PROXY` that was set; `*.x` means `.x`, `*` sends everything direct, CIDR entries never match; loopback always goes direct) `timeouts` `{ connectMs, authMs, idleMs }` (defaults 60000, 60000 and 300000, each clamped to 500–3600000) and `fixedPort` (1024–65535: the local proxy listens on `127.0.0.1:<fixedPort>` instead of a free port picked at each start, which is what an empty field means, so an IDE or shell outside Worca can use it; read only with the proxy on), and `enabled` (`true` turns the proxy on). Edit them in Settings › Network proxy or by hand; a change applies to new connections at once; a new `fixedPort` is listened on at once too, and the old port keeps answering until the next start.
+- **`networkProxy` in `settings.json`:** `upstream` (an `http://host:port` URL; default: the `HTTPS_PROXY`/`HTTP_PROXY` that was set), `auth` (default `auto` when the URL carries a login, else `none`), `noProxy` (a comma-separated string or a list; default: `no_proxy` and `NO_PROXY` together; a name, `.name` or `*.name` covers the name and its subdomains, an entry's `:port` is ignored here, `*` sends everything direct, CIDR entries never match; loopback always goes direct) `timeouts` `{ connectMs, authMs, idleMs }` (defaults 60000, 60000 and 300000, each clamped to 500–3600000) and `fixedPort` (1024–65535: the local proxy listens on `127.0.0.1:<fixedPort>` instead of a free port picked at each start, which is what an empty field means, so an IDE or shell outside Worca can use it; read only with the proxy on), and `enabled` (`true` turns the proxy on). Edit them in Settings › Network proxy or by hand; a change applies to new connections at once; a new `fixedPort` is listened on at once too, and the old port keeps answering until the next start.
 - **Where the login comes from:** from `worca proxy login` / Settings › Network proxy (saved NT hash), else `DOMAIN%5Cuser:password@` in `HTTP(S)_PROXY` (`http://ACME%5Cjdoe:password@proxy.acme.example:8080`). A saved login wins over the URL's, with a warning. A user name or password in `settings.json` is ignored with a warning, because a password never goes into `settings.json`. See [Network proxy](network-proxy.md).
 - **`auth` values:** `auto` (the default, NTLMv2 only, sent inside `Negotiate` when the proxy offers only that), `ntlm` (the same), `digest`, `basic` and `none`. `basic` sends the password base64-encoded, in cleartext, to the proxy on every connection; use it only when the proxy offers nothing else. `digest` (RFC 7616: SHA-256 or MD5, `qop=auth`) needs the password from the `HTTPS_PROXY` URL, which Worca then keeps in memory; a saved login cannot be used. `auto` never falls back to Basic or Digest: a proxy that offers only one of them gets a 502 that says to set `networkProxy.auth`.
 - **The "proxy needs login" stop:** after one rejected login (or a connection dropped or left unanswered right after one) Worca stops sending credentials, and clients get a 407 with `x-worca-proxy: needs-login`. Log in again (`worca proxy login` or Settings › Network proxy). For a saved login, the rejection is saved with the login, so a restart does not try the same password again; a new login clears it, in every running Worca within a few seconds. A login in `HTTPS_PROXY` keeps no such memory: correct the URL, then restart Worca, because each restart with the old password spends one attempt against the account lockout limit.
@@ -342,10 +344,27 @@ reads the status again. Check that the sidecar runs (`worca container logs`).
 user name, NT hash, never the password), with the same file guards, in
 `/worca/egress/proxy-login.json` on its own volume `egress-data`. Only the
 sidecar mounts that volume. The record also names the proxy it was saved for.
-A change of the proxy host or port deletes the login, so it never goes to
-another proxy. The lockout breaker ("proxy needs login") works as in the
-native install. A Basic or Digest login in the `.env` `HTTPS_PROXY` URL goes to
-the sidecar's environment only.
+A change of the proxy host or port, or turning the proxy off, deletes the login,
+so it never goes to another proxy. The lockout breaker ("proxy needs login")
+works as in the native install. A Basic or Digest login in the `.env`
+`HTTPS_PROXY` URL goes to the sidecar's environment only.
+
+**Editing `proxy-settings.json` by hand.** The sidecar reads the file once a
+second, and what stands there counts, without a restart, when it reads the same
+twice (three times for a file that is empty or gone). So a read that fails, or a
+file that is empty for a moment while an editor saves it, changes nothing. Save
+and Log in go by what the file says at that time. To put a login for another
+proxy in place by hand as well, copy `proxy-settings.json` first and then
+`proxy-login.json`: a login for another proxy than the one in the settings is
+deleted.
+
+While the file cannot be read (a missing comma), or names a proxy that cannot be
+used, its log and the status say why, the login is kept, and Save and Log in are
+refused. A running sidecar goes on with the last settings it could read, also
+after a logout or when the proxy rejects the login. One that starts then does not
+know them. It uses the proxy of the `.env`, and sends the login only if it was
+saved for that proxy. With no proxy there it connects to nothing, and each
+request gets a 502 with the reason, until you correct the file or move it away.
 
 **The sidecar's internal API.** Worca's box reaches it at
 `http://egress:3129` with the shared secret `WORCA_EGRESS_SECRET` (or

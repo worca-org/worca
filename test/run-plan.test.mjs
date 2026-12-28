@@ -1,7 +1,3 @@
-// A run takes a plan (plan 03 C2, README S13): the request's `plan` is checked, read once through safe readers only
-// (another run's indexed file, a file inside the project, or text), and copied into a folder worca owns. An agent of
-// the planning run may have planted a link or a hard link where its plan was; a project's `plans/` may be a link out
-// of the project. Each is refused before a byte of the target is read.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -30,7 +26,6 @@ const sha = (s) => createHash('sha256').update(s).digest('hex');
 const scratch = async (tag) => { const d = await mkdtemp(join(tmpdir(), `worca-run-plan-${tag}-`)); dirs.push(d); return d; };
 const setRow = (id, sql, ...args) => getDb().prepare(`UPDATE pipelines SET ${sql} WHERE id = ?`).run(...args, id);
 
-/** A refusal: a RunPlanError with this code and exactly this text. */
 const refused = (code, message) => (e) => {
   assert.ok(e instanceof RunPlanError, `a RunPlanError, got ${e}`);
   assert.equal(e.code, code);
@@ -38,7 +33,6 @@ const refused = (code, message) => (e) => {
   return true;
 };
 
-/** An ended planning run of a project, with `p1t1-plan.md` in its run folder, indexed, and three attached files. */
 async function planningRun({ projectDir = null, text = PLAN, status = 'done' } = {}) {
   const dir = projectDir || gitDir('run-plan');
   if (!projectDir) dirs.push(dir);
@@ -55,7 +49,6 @@ async function planningRun({ projectDir = null, text = PLAN, status = 'done' } =
   return { ...p, projectDir: dir, key: projectKey(dir) };
 }
 
-/** A file outside every project and run folder that no agent could read. */
 async function secretFile(body = 'not for the agent\n') {
   const d = await scratch('secret');
   const f = join(d, 'secret.md');
@@ -133,7 +126,6 @@ test('readRunPlan artifact: reads the indexed file of an ended run of the same p
     });
     assert.deepEqual(planRefOf(got), { from: 'run', run: src.id, path: 'p1t1-plan.md', name: 'p1t1-plan.md', bytes: Buffer.byteLength(PLAN), sha256: sha(PLAN) });
   }
-  // A plan in a subfolder of the run keeps its path; the name is the basename.
   await mkdir(join(src.dir, 'out'));
   await writeFile(join(src.dir, 'out', 'p2-plan.md'), 'two\n');
   recordArtifact(src.id, 'plan', 'out/p2-plan.md');
@@ -163,7 +155,6 @@ test('readRunPlan artifact: refusals', async () => {
     await assert.rejects(readRunPlan(plan, at), refused('notEnded', E.notEnded(src.id)), status);
   }
   setRow(src.id, 'status = ?', 'done');
-  // A workspace run is not a run of its primary member's project; read under its workspace it is.
   const wsDirs = [gitDir('run-plan-ws-a'), gitDir('run-plan-ws-b')];
   dirs.push(...wsDirs);
   const ws = await createWorkspace({ name: 'plan ws', projectPaths: wsDirs });
@@ -174,12 +165,10 @@ test('readRunPlan artifact: refusals', async () => {
   await assert.rejects(readRunPlan(wsPlan, { projectDir: wsDirs[0], projectKey: projectKey(wsDirs[0]) }), refused('otherProject', E.otherProject));
   assert.equal((await readRunPlan(wsPlan, { workspaceId: ws.id })).sha256, sha(PLAN));
   await assert.rejects(readRunPlan(plan, { workspaceId: ws.id }), refused('otherProject', E.otherProject), 'a project run under a workspace');
-  // M3: a run of workspace B is never read under workspace A.
   const otherDirs = [gitDir('run-plan-ws-c'), gitDir('run-plan-ws-d')];
   dirs.push(...otherDirs);
   const wsA = await createWorkspace({ name: 'other plan ws', projectPaths: otherDirs });
   await assert.rejects(readRunPlan(wsPlan, { workspaceId: wsA.id }), refused('otherProject', E.otherProject), "another workspace's run");
-  // Too long: counted in characters once read; a file far over the limit is refused without reading it.
   await writeFile(join(src.dir, 'p1t1-plan.md'), 'a'.repeat(RUN_PLAN_MAX_CHARS + 1));
   await assert.rejects(readRunPlan(plan, at), refused('tooLong', E.tooLong(524289)));
   await writeFile(join(src.dir, 'p1t1-plan.md'), 'a'.repeat(4 * RUN_PLAN_MAX_CHARS + 1));
@@ -218,7 +207,6 @@ test('readRunPlan artifact: a link, a hard link or a FIFO in the source run fold
   execFileSync('mkfifo', [file]);
   await assert.rejects(readRunPlan(plan, at), no, 'a FIFO, refused at once');
   await unlink(file);
-  // A link above the file: the plan's folder in the run is a link out of it.
   const outside = await scratch('outside');
   await writeFile(join(outside, 'p2-plan.md'), 'outside\n');
   await symlink(outside, join(src.dir, 'out'));
@@ -237,16 +225,13 @@ test('readRunPlan file: reads plans/x.md from the working copy; a link to a fold
   assert.deepEqual(got, { text: PLAN, name: 'x.md', bytes: Buffer.byteLength(PLAN), sha256: sha(PLAN), from: 'file', path: 'plans/x.md', files: [] });
   assert.deepEqual(planRefOf(got), { from: 'file', path: 'plans/x.md', name: 'x.md', bytes: Buffer.byteLength(PLAN), sha256: sha(PLAN) });
   const no = refused('fileNotThere', E.fileNotThere('plans/x.md'));
-  // A hard link to a file outside the project.
   const secret = await secretFile();
   await unlink(join(dir, 'plans', 'x.md'));
   await link(secret, join(dir, 'plans', 'x.md'));
   await assert.rejects(readRunPlan({ file: 'plans/x.md' }, at), no, 'a hard link');
-  // The file itself a link.
   await unlink(join(dir, 'plans', 'x.md'));
   await symlink(secret, join(dir, 'plans', 'x.md'));
   await assert.rejects(readRunPlan({ file: 'plans/x.md' }, at), no, 'a link');
-  // `plans` a link to a folder outside the project.
   await rm(join(dir, 'plans'), { recursive: true });
   const outside = await scratch('outside');
   await writeFile(join(outside, 'x.md'), 'outside\n');
@@ -272,7 +257,6 @@ test('readRunPlan file: a project folder replaced by a link to another folder is
   await mkdir(join(dir, 'plans'));
   await writeFile(join(dir, 'plans', 'x.md'), PLAN);
   assert.equal((await readRunPlan({ file: 'plans/x.md' }, at)).text, PLAN);
-  // An agent renames the registered folder and puts a link to a private folder in its place.
   const secret = await scratch('private');
   await mkdir(join(secret, 'plans'));
   await writeFile(join(secret, 'plans', 'x.md'), 'SECRET-TOKEN\n');
@@ -296,7 +280,6 @@ test('readRunPlan: no read takes more than one byte past the byte limit, even wh
   await mkdir(join(dir, 'plans'));
   const file = join(dir, 'plans', 'x.md');
   await writeFile(file, 'a'.repeat(RUN_PLAN_MAX_BYTES + 4096));
-  // The stat says the file is small (it grew after it), and every read is counted.
   const fh = await open(file, 'r');
   const FH = Object.getPrototypeOf(fh);
   await fh.close();
@@ -315,7 +298,6 @@ test('readRunPlan: no read takes more than one byte past the byte limit, even wh
   assert.equal(lied, true, 'the stat was asked');
   assert.equal(whole, 0, 'never read whole');
   assert.ok(bytes <= RUN_PLAN_MAX_BYTES + 1, `read ${bytes} bytes`);
-  // A stat that tells the truth refuses before a byte is read.
   bytes = 0;
   FH.read = async function (...a) { const r = await realRead.apply(this, a); bytes += r.bytesRead; return r; };
   try {
@@ -384,23 +366,19 @@ test('stageRunPlan: writes worca-plan-<sha8>.md and the files, mode 0600; nothin
     assert.equal(relative(base, p).split(sep).includes('plans'), false, `${p} is under no folder named plans`);
   }
   assert.deepEqual((await readdir(dir)).sort(), ['notes.md', 'team-accounts.fig', planCopyName(sha(PLAN))].sort());
-  // Archiving the source changes nothing: the copies are worca's.
   await rm(src.dir, { recursive: true, force: true });
   assert.equal(await readFile(got.planPath, 'utf8'), PLAN);
 
-  // A text plan has no files.
   const textRead = await readRunPlan({ text: 'Just do it.' });
   const textDir = join(base, 'stage-text');
   assert.deepEqual(await stageRunPlan(textRead, textDir), { planPath: join(textDir, planCopyName(sha('Just do it.'))), filePaths: [] });
 
-  // A file that went missing since the read: refused, and the folder it made is gone.
   const src2 = await planningRun();
   const read2 = await readRunPlan({ artifact: { run: src2.id, path: 'p1t1-plan.md' }, files: ['notes.md', 'shot.png'] }, { projectKey: src2.key });
   await unlink(join(src2.dir, 'extras', 'shot.png'));
   const gone = join(base, 'stage-2');
   await assert.rejects(stageRunPlan(read2, join(gone, 'extras')), refused('noFile', E.noFile(src2.id, 'shot.png')));
   assert.equal(existsSync(gone), false, 'no folder is left');
-  // A folder that was there before keeps what it held; only what staging wrote is removed.
   const kept = join(base, 'stage-3');
   await mkdir(kept);
   await writeFile(join(kept, 'upload.txt'), 'mine\n');

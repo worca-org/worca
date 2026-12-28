@@ -1,8 +1,3 @@
-// test/ui-run-proposal-advanced.test.mjs — plan 05 (05-6, C14): Advanced carries everything. The card's prefill
-// (prefillFromProposal over a stub card ctx) handed to the real New run form: the models as the run-only lane (a hold with
-// no run id, never rerunOf), the PR choice, the schedule, the preset, the plan, the requirements; and the card link, so a
-// start there marks the card started (the server's flip for askThreadId/askCardId is pinned in test/ask-api-cards). The
-// link belongs to the visit: leaving the form, another hand-off, a start, or a card answered elsewhere drops it.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { GRAPH_DEFAULT_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs';
@@ -28,7 +23,6 @@ const CARD = Object.freeze({
   title: 'Rewrite the invite token signer', brief: 'Replace the HMAC signer with Ed25519 keys.',
   sourceBranch: 'main', featureBranch: 'feat/ed25519-invites',
 });
-/** A workflow that takes a plan (Default writes its own, and New run refuses a plan for it). */
 const TAKES_PLAN = { id: 'wf_build_plan', name: 'Build a plan', version: 2, nodes: [{ id: 'n_task', kind: 'task', config: { planStoreSeed: true } }, { id: 'n_impl', kind: 'agent', key: 'implementer' }], wires: [] };
 const PRESET = { id: 'rp_0a1b2c3d', name: 'Careful', scope: { kind: 'project', ref: 'shareloom-app-0a1b2c3d' }, workflowName: 'Default',
   setup: { workflowId: 'wf_default', guardrailsId: 'normal', engine: 'claude', overlay: { nodes: { n_impl: { model: 'claude-opus-5-5', effort: 'high' } } } } };
@@ -39,8 +33,6 @@ const waitFor = async (pred, ms = 4000) => {
 };
 const ok = (body, status = 200) => Promise.resolve({ ok: status < 300, status, json: async () => body });
 
-/** The fetch arms a card's prefill meets, for the boot (the project list is read once, at boot) and every test.
- *  `box` is the current test's: `box.presets`, and `box.replies` answers the next POSTs in order. */
 let box = { posts: [], replies: [], presets: [] };
 const handler = (url, opts) => {
   const method = (opts && opts.method) || 'GET';
@@ -64,7 +56,6 @@ const handler = (url, opts) => {
 };
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: handler });
 
-/** The New run form, fresh, with this test's presets. */
 async function bootNew({ presets = [], flags = null } = {}) {
   box = { posts: [], replies: [], presets };
   await app.fresh({ hash: '#new', ...(flags ? { flags } : {}) });
@@ -72,7 +63,6 @@ async function bootNew({ presets = [], flags = null } = {}) {
   return { box, doc: app.document, win: app.window };
 }
 
-/** The card's own prefill, through the card module (the stub ctx of a card in chat TID). */
 async function prefillOf(card, { requirements = [] } = {}) {
   const ctx = { threadId: () => TID, runDefaults: async () => ({ guardrails: 'normal' }), requirementsFor: () => requirements };
   return prefillFromProposal(proposalBlock(card, { id: CARD_ID }), ctx);
@@ -130,7 +120,6 @@ test('the PR choice, and the schedule through scheduleFieldsOf (08-7b: a card\'s
   assert.deepEqual(body.repeat, scheduleFieldsOf(schedule).repeat);
   assert.deepEqual(body.pr, { open: 'ready' });
 
-  // A later card that names neither leaves neither from the first one.
   await openWith(t, await prefillOf({ ...CARD, title: 'Second card' }));
   assert.equal(t.doc.querySelector('#new-sched').hidden, true);
   const plain = await submit(t);
@@ -184,7 +173,6 @@ test("a preset that differs from the card: the card's own picks win, the preset 
   assert.equal(body.askCardId, CARD_ID);
 });
 
-/** A project preset that differs from the card (Permissive, its own workflow or branches). */
 const loosePreset = (setup) => ({ id: 'rp_0e0f0a0c', name: 'Loose', scope: { kind: 'project', ref: 'shareloom-app-0a1b2c3d' }, workflowName: 'X',
   setup: { workflowId: 'wf_default', guardrailsId: 'permissive', engine: 'claude', ...setup } });
 
@@ -238,7 +226,6 @@ test('a start from New run marks the card started: the link and the Runs in pick
   assert.equal(body.askThreadId, TID);
   assert.equal(body.askCardId, CARD_ID);
   assert.equal(body.execEnv, 'local', 'named even at the default: the server would take the card\'s otherwise');
-  // The start used the link: the next Start from the same form is a plain run.
   t.doc.querySelector('#title').value = 'Again';
   t.doc.querySelector('#prompt').value = 'Once more.';
   const again = await submit(t);

@@ -1,6 +1,3 @@
-// test/ask-turn-run-event.test.mjs — plan 06 C11 and C13 in AskTurn: a turn a run event woke (`turnOrigin: 'run-event'`)
-// runs under capped limits with the chat's own built-in tools and only the worca grant, and the parent never applies
-// the four actions it refuses (RUN_EVENT_PARENT_REFUSED), whatever the tool child answered.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -20,8 +17,6 @@ const callTool = (onEvent, n, name, input, content) => {
   push(onEvent, { type: 'user', parent_tool_use_id: null, message: { content: [{ type: 'tool_result', tool_use_id: `toolu_${n}`, content }] } });
 };
 
-/** One Claude turn whose model makes `calls` ([name, input, result] on the main stream); returns the spawn's options and
- *  the reply's card and notice blocks as stored. */
 async function runWith({ deps = {}, calls = [], ...over } = {}) {
   const thread = createThread();
   const user = appendMessage(thread.id, { role: 'user', text: 'hello there' });

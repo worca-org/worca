@@ -1,4 +1,3 @@
-// test/run-report.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -14,19 +13,15 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import {
   buildRunReport, countIssues, workflowShape, cyclesByNode, renderIssueBody,
 } from '../src/core/run-report.mjs';
+import { REPORT_REASON_IDS } from '../src/shared/report-reasons.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-// Module top level, like the other 169 files: WORCA_HOME must be set before any
-// lazy getDb() can migrate the developer's real ~/.worca-cc.
 const home = useTempHome(after);
 const WORCA_VERSION = createRequire(import.meta.url)('../package.json').version;
 
 const STARTED = '2026-06-01T00:00:00.000Z';
-const ENDED   = '2026-06-01T00:30:00.000Z';   // +30 min => wallClockMs 1_800_000
+const ENDED   = '2026-06-01T00:30:00.000Z';
 
-// The graphify instruction the runner really writes is ~700 chars of boilerplate;
-// this fixture keeps a DISTINCTIVE substring so the redaction guard below is not
-// vacuous (v1 asserted /graphify-out/, which its own fixture never contained).
 const TOOLS_INSTRUCTION =
   'A code knowledge-graph CLI named "graphify" is available, and a fresh graph for ' +
   'THIS worktree has been built at graphify-out/ (relative to your working directory).';
@@ -40,7 +35,6 @@ const STEPPER_V2 = {
     nodes: [
       { id: 'n_plan', kind: 'agent', key: 'planner', label: 'Planner', x: 0, y: 0,
         uiPhase: 'plan', color: 'red', icon: '<circle/>',
-        // The authored config: a custom agent can put ANYTHING here (manifest.mjs:133).
         config: { secretNote: 'ping me at ddprinov@gmail.com', apiBase: 'https://internal.acme' },
         model: 'claude-opus-5-5', effort: 'high', fanOut: true, askQuestions: false,
         awaitAll: false, subagentModel: '' },
@@ -51,12 +45,6 @@ const STEPPER_V2 = {
   steps: [], feedbacks: [],
 };
 
-/**
- * seedPipeline CANNOT set a run's clock: `started_at` is INSERT-arm only
- * (artifacts.mjs:890) and writeState overwrites `updated_at` with now on every call
- * (artifacts.mjs:1037) — neither column is in the UPSERT list (artifacts.mjs:1051-1060).
- * Stamp them directly so wallClockMs / waitingMs are assertable at all.
- */
 function stampClock(pipelineId, startedAt, updatedAt) {
   getDb().prepare('UPDATE pipelines SET started_at = ?, updated_at = ? WHERE id = ?')
     .run(startedAt, updatedAt, pipelineId);
@@ -82,7 +70,7 @@ before(async () => {
   }));
   stampClock(id, STARTED, ENDED);
 
-  await mkdir(dir, { recursive: true });   // seedPipeline creates it; belt and braces
+  await mkdir(dir, { recursive: true });
   await persistResults(dir, {
     summary: { filesNew: 2, filesChanged: 19, filesDeleted: 0,
                linesAdded: 634, linesRemoved: 95, blockingIssues: 1, nitpicks: 1 },
@@ -93,12 +81,6 @@ before(async () => {
     nitpicks: [{ severity: 'minor', title: 'rename x', kind: 'refine' }],
   });
 
-  // The cached overview. Without this on disk readRunArtifacts returns overview:null
-  // and EVERY narrative assertion below passes no matter what the builder does — the
-  // `paths` gate on the narrative is the highest-value redaction gate in the feature,
-  // so it is pinned against a real file. Shape per normalizeOverview
-  // (overview-agent.mjs:70-74); the narrative deliberately names a file, because a
-  // model writes it FROM the diff and that is exactly why D7 gates it behind `paths`.
   await writeFile(join(dir, OVERVIEW_FILE), JSON.stringify({
     narrative: 'Rewrote src/acme/billing.mjs end to end.',
     diffFindings: [{ severity: 'major', file: 'src/acme/billing.mjs', line: 42,
@@ -106,8 +88,6 @@ before(async () => {
     diffCheckTruncated: false,
   }, null, 2));
 
-  // writeReview is ASYNC and swallows every error (artifacts.mjs:245): an unawaited
-  // call shows up later as "every issue count is 0", never as a rejection.
   await writeReview(id, 'refine', 1, {
     summary: 'one blocker',
     issues: [
@@ -124,9 +104,6 @@ before(async () => {
     runModel: 'claude-opus-5-5', skills: ['acme-internal-skill'],
   });
 
-  // ── a WORKSPACE run: different results.json top level (run-harness.mjs:2810) ──
-  // seedWorkspacePipeline only round-trips the workspace superset when `state`
-  // carries workspaceId/workspaceName/projectKeys (artifacts.mjs:1364-1380).
   ({ id: wsId, dir: wsDir } = await seedWorkspacePipeline(
     join(home, 'alpha'), 'wks-demo',
     { status: 'done', phase: 'done', title: 'WS rework',
@@ -147,7 +124,6 @@ before(async () => {
   });
 });
 
-// ── the contract that matters most ────────────────────────────────────────────
 test('the DEFAULT payload is metadata + names only: no prompt, no paths, no diff', async () => {
   const p = await buildRunReport(id, { reason: 'poor-quality' });
   const blob = JSON.stringify(p);
@@ -156,11 +132,8 @@ test('the DEFAULT payload is metadata + names only: no prompt, no paths, no diff
   assert.deepEqual(p.included, { paths: false, prompt: false },
     'the receipt says nothing was opted in');
 
-  // Each excluded class, asserted by the very string that would leak it.
   assert.doesNotMatch(blob, /rewrite the billing module/, 'the prompt text is absent');
   assert.doesNotMatch(blob, /src\/acme\/billing\.mjs/, 'no file path leaks (incl. an issue location)');
-  // Identity is ALWAYS in the report — it is what makes a bug report actionable —
-  // so the branch and title are asserted PRESENT here, not absent.
   assert.equal(p.run.branch.feature, 'feat/acme-billing', 'the branch name always ships');
   assert.equal(p.run.title, 'Secret Project rework', 'so does the run title');
   assert.doesNotMatch(blob, /secret\/wt/, 'the worktree path never leaks, under any option');
@@ -168,13 +141,9 @@ test('the DEFAULT payload is metadata + names only: no prompt, no paths, no diff
   assert.doesNotMatch(blob, /internal\.acme/, 'no unknown config key rides along either');
   assert.doesNotMatch(blob, /investigate ACME billing/, 'a sub-agent label is free text and is dropped');
   assert.doesNotMatch(blob, /acme-internal-skill/, 'a sub-agent skill name is dropped too');
-  // A substring that IS in the seeded tools.instruction — v1 asserted one that was not.
   assert.doesNotMatch(blob, /fresh graph for THIS worktree/,
     'the tools instruction blob is dropped (D12)');
   assert.equal('prompt' in p.run, false, 'run.prompt is ABSENT, not null');
-  // A real overview.json IS on disk for this run (see before()), so this is a live
-  // gate, not a vacuous truth: move the assignment out of `if (include.paths)` and
-  // this fails.
   assert.equal('narrative' in p, false, 'the narrative is absent without the paths opt-in');
   assert.doesNotMatch(blob, /unchecked write to billing/,
     'and the overview\'s diffFindings ship under NO option — only its narrative, behind paths');
@@ -273,16 +242,11 @@ test('each reason attaches its own evidence block', async () => {
   assert.deepEqual(failed.evidence.failedSteps, [], 'a clean run reports no failed steps');
 });
 
-// `activeMs` is the SUM of per-step active time; `wallClockMs` is elapsed time. Fan-out
-// is a first-class feature, so on a parallel run the sum EXCEEDS the elapsed time and
-// the gap is not a measurement of anything. Refuse to assert rather than publish an
-// inverted number to a public issue tracker.
 test('a PARALLEL run refuses to assert a waiting gap instead of inverting it', async () => {
   const OVERLAP_START = '2026-06-01T00:00:00.000Z';
-  const OVERLAP_END   = '2026-06-01T00:01:00.000Z';   // +60s wall clock
+  const OVERLAP_END   = '2026-06-01T00:01:00.000Z';
   const parallel = await seedPipeline(join(home, 'fanout'), {
     status: 'done', phase: 'done', cycle: 1,
-    // Two 50s steps inside a 60s run: 100_000 active against 60_000 elapsed.
     totalActiveMs: 100000, totalCostUsd: 1,
     steps: [
       { key: 'x:n_a:1', nodeId: 'n_a', phase: 'implementer', agentKey: 'implementer',
@@ -310,17 +274,11 @@ test('a PARALLEL run refuses to assert a waiting gap instead of inverting it', a
   assert.match(body, /\| wall clock \| 1m 0s \|/, 'the measured facts still ship');
 });
 
-// The fixture run is `done` with a clean step set, so the block above only ever sees
-// an EMPTY failure evidence. Seed a run that actually failed: this is the one reason
-// whose source row routinely carries a resume_point, because the `error` branch does
-// NOT clear it (run-harness.mjs:1196) the way `done` and `stopped` do.
 test('a FAILED run carries its failure evidence — and never the raw pause detail (D10)', async () => {
   const failed = await seedPipeline(join(home, 'broken'), {
     status: 'error', phase: 'implement', cycle: 1,
     resumePoint: { version: 2, pauseReason: 'error',
                    pauseDetail: 'ENOENT: no such file or directory, open /Users/dp/secret.md' },
-    // endReached + warnings ride the `outcome` blob, which toPipelineRow writes only
-    // for engine 2 (artifacts.mjs:1407); without it both read null, not false/0.
     engine: 2, endReached: false,
     warnings: ['the worktree was left in place', 'no results.json was written'],
     steps: [
@@ -351,6 +309,18 @@ test('a FAILED run carries its failure evidence — and never the raw pause deta
   assert.doesNotMatch(blob, /worktree was left in place/, 'nor a warning string');
 });
 
+test('no report carries the key of a step: it can hold a task id made from the user\'s words', async () => {
+  const sliced = await seedPipeline(join(home, 'sliced'), {
+    status: 'error',
+    steps: [{ key: 'x:n_impl:1:acme-invoice-export', nodeId: 'n_impl', phase: 'implementer', cycle: 1, status: 'error', costUsd: 0.4, activeMs: 4000 }],
+  });
+  for (const reason of REPORT_REASON_IDS) {
+    const p = await buildRunReport(sliced.id, { reason });
+    assert.equal(p.steps.length, 1, reason);
+    assert.doesNotMatch(JSON.stringify(p), /acme-invoice-export/, reason);
+  }
+});
+
 test('a legacy row with NULL guardrails_id reports "not recorded", it does not throw', async () => {
   const p = await buildRunReport(id, { reason: 'wrong-or-unsafe' });
   assert.equal(p.evidence.guardrails.legacy, true, 'NULL guardrails_id is reported honestly');
@@ -360,10 +330,6 @@ test('a legacy row with NULL guardrails_id reports "not recorded", it does not t
   assert.equal('instruction' in p.evidence.tools, false, 'minus its boilerplate instruction');
 });
 
-// The legacy branch above returns four fixed keys and touches none of the reduction.
-// This is the block that turns a custom set into counts: protectedPaths are user
-// globs, envAllowlist is env var names, and the set id is gr_<slug of the user's own
-// name for it> (D14). None of the three may appear in a public issue.
 test('a CUSTOM guardrail set ships its NAME and COUNTS — never its globs or env names', async () => {
   const set = await writeGuardrailSet({
     name: 'ACME internal policy',
@@ -377,17 +343,12 @@ test('a CUSTOM guardrail set ships its NAME and COUNTS — never its globs or en
   assert.equal(set.id, 'gr_acme-internal-policy', 'the id is a slug of the user-chosen name');
 
   const guarded = await seedPipeline(join(home, 'guarded'), { status: 'done' });
-  // guardrails_id is creation-immutable: it is on writeState's INSERT arm but NOT in
-  // its ON CONFLICT list (artifacts.mjs:1051-1060), and seedPipeline never forwards it
-  // to createPipeline. Stamp it directly, the same trick stampClock uses.
   getDb().prepare('UPDATE pipelines SET guardrails_id = ? WHERE id = ?').run(set.id, guarded.id);
 
   const p = await buildRunReport(guarded.id, { reason: 'wrong-or-unsafe' });
   const g = p.evidence.guardrails;
   assert.equal(g.legacy, false, 'the row records a set, so this is not the legacy branch');
   assert.equal(g.builtin, false);
-  // NOT 'plugin': nothing writes a non-null `origin` today, so every stored set is
-  // 'user' and that arm is unreachable (D14) — a test that expected it would be a lie.
   assert.equal(g.origin, 'user', 'a stored set with NULL origin classifies as user');
   assert.equal(g.denyCount, 2);
   assert.equal(g.protectedPathCount, 1);
@@ -422,8 +383,6 @@ test('opting in adds exactly its own class and nothing else', async () => {
 });
 
 test('the run identity is unconditional, but the worktree path still never ships', async () => {
-  // There is no opt-in to turn these off, so the only way they can regress is by
-  // going missing — and the absolute worktree path must stay out regardless.
   for (const include of [{}, { paths: true }, { prompt: true }]) {
     const p = await buildRunReport(id, { reason: 'poor-quality', include });
     assert.equal(p.run.title, 'Secret Project rework');
@@ -435,11 +394,6 @@ test('the run identity is unconditional, but the worktree path still never ships
   }
 });
 
-// On an AUTO run the template name is written by the classifier FROM the task text
-// (auto/classify.mjs:156 -> orchestrator.mjs:361) and the id is a slug of that same
-// name (auto/proposal.mjs:127). It is a NAME, and names are unconditional — so it
-// ships, in the payload and in the issue body, exactly like the run title (which is
-// prompt-derived in the same way).
 test('an AUTO-minted workflow name and id ship — in the payload AND the issue body', async () => {
   const auto = await seedPipeline(join(home, 'auto'), {
     status: 'done', phase: 'done', title: 'ACME billing webhook fix',
@@ -459,7 +413,6 @@ test('an AUTO-minted workflow name and id ship — in the payload AND the issue 
     { status: 'decided', via: 'created', rounds: 1, humanInLoop: false },
     'the auto block itself is workflow vocabulary and still ships');
 
-  // metricRows puts the template in the issue BODY too — both mouths say the same thing.
   assert.match(renderIssueBody(p), /\| workflow \| ACME billing webhook fix \(manifest v2, 1 nodes\) \|/,
     'the body names the recipe rather than calling every custom run "custom"');
   assert.doesNotMatch(JSON.stringify(p), /drops Stripe refunds/,
@@ -489,12 +442,9 @@ test('a run whose dir was deleted still builds; files is null, nothing throws', 
   const p = await buildRunReport(gone.id, { reason: 'poor-quality', include: { paths: true } });
   assert.ok(p, 'the payload still builds');
   assert.equal(p.files, null, 'no results.json => files is null, not a throw');
-  // NOT gate coverage — there is no overview.json on disk here, so this only says a
-  // missing file is absorbed. The gate itself is pinned in the DEFAULT-payload test.
   assert.equal('narrative' in p, false, 'no overview.json on disk => no narrative, not a throw');
 });
 
-// ── pure helpers ──────────────────────────────────────────────────────────────
 test('pure helpers: countIssues folds unknown severities to major; cyclesByNode takes the max cycle per node', async () => {
   await checkRows([
     { name: 'countIssues tallies the four severities and folds unknowns to major', run: () => {
@@ -547,8 +497,6 @@ test('workflowShape: stock ids ship canonical names, minted/user-saved names are
       assert.deepEqual(shape({ id: 'wf_acme-secrets', name: 'ACME secrets' }),
         { builtin: false, id: 'wf_acme-secrets', name: 'ACME secrets' },
         'a user-saved template names itself; only the builtin DISCRIMINATOR is derived');
-      // mintAutoWorkflowId avoids the two reserved ids but not a seed id, and on a fresh
-      // home no seed row exists at all — so `via: 'created'` is the authority, not the slug.
       assert.deepEqual(shape({ id: 'wf_quick-fix', name: 'Quick Fix' }, { status: 'decided', via: 'created' }),
         { builtin: false, id: 'wf_quick-fix', name: 'Quick Fix' },
         'a template minted THIS run is never stock, whatever it slugs to');
@@ -578,11 +526,6 @@ test('workflowShape: stock ids ship canonical names, minted/user-saved names are
   ]);
 });
 
-// Only the stock IDS are fixed vocabulary. The NAMES on the manifest are the workflow
-// ROW's name, and writeGraphWorkflow reserves only wf_default and wf_auto — every V17
-// seed id is an ordinary renameable row whose upsert does `SET name = excluded.name`
-// (workflows.mjs:295-345). So a composer Save over `wf_full` keeps the id and replaces
-// the name with whatever the user typed.
 test('a renamed stock workflow does not leak through the payload or the issue body', async () => {
   const renamed = await seedPipeline(join(home, 'renamed'), {
     status: 'done', phase: 'done', cycle: 1,
@@ -591,7 +534,6 @@ test('a renamed stock workflow does not leak through the payload or the issue bo
                steps: [], feedbacks: [] },
   });
 
-  // Every opt-in off: the modal promises metadata only.
   const p = await buildRunReport(renamed.id, { reason: 'something-else' });
   assert.deepEqual(p.workflow.template, { builtin: true, id: 'wf_full', name: 'Full' });
   assert.doesNotMatch(JSON.stringify(p), /PZ_RENAMED_BY_USER/,

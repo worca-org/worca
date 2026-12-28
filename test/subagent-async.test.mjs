@@ -1,8 +1,3 @@
-// test/subagent-async.test.mjs — background (async) sub-agent lifecycle.
-// Probed (claude 2.1.251, 2026-08-31): a backgrounded Task/Agent's tool_result is
-// only a LAUNCH ACK (frame-level tool_use_result {isAsync:true, status:
-// 'async_launched'}); the real completion arrives later as a main-stream
-// {type:'system', subtype:'task_notification', tool_use_id, status} frame.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -17,7 +12,6 @@ const spawnEvt = (id, model) => ({
   ] } },
 });
 
-// Launch ack: tool_use_result sits on the FRAME (top level), not in the block.
 const ackEvt = (id, tur = { isAsync: true, status: 'async_launched', agentId: 'a1' }) => ({
   type: 'user',
   raw: { type: 'user', tool_use_result: tur, message: { content: [
@@ -25,14 +19,11 @@ const ackEvt = (id, tur = { isAsync: true, status: 'async_launched', agentId: 'a
   ] } },
 });
 
-// Background completion frame (system/task_notification). No usage field here —
-// the usage-bearing variant is built inline where a test needs it.
 const noteEvt = (id, status = 'completed') => ({
   type: 'system',
   raw: { type: 'system', subtype: 'task_notification', task_id: 'a1', tool_use_id: id, status, output_file: '/x', summary: 's' },
 });
 
-// Foreground completion: tool_result plus telemetry-bearing tool_use_result.
 const syncEvt = (id, tur) => ({
   type: 'user',
   raw: { type: 'user', ...(tur ? { tool_use_result: tur } : {}), message: { content: [
@@ -110,7 +101,6 @@ test('a repeated task_notification is a no-op (resumable agents may notify twice
 test('task_notification: usage fills durationMs/tokens when sent; a usage-less one leaves them null (no fabricated figure)', async () => {
   await checkRows([
     { name: 'task_notification usage fills durationMs/tokens when the CLI sends them', run: () => {
-      // Real shape: test/fixtures/ask/task-subagent.jsonl:41 (2.1.239 capture).
       const orch = fresh();
       orch._onAgentEvent('planner', spawnEvt('toolu_A'), ATTR);
       orch._onAgentEvent('planner', ackEvt('toolu_A'));
@@ -128,11 +118,11 @@ test('task_notification: usage fills durationMs/tokens when sent; a usage-less o
       const orch = fresh();
       orch._onAgentEvent('planner', spawnEvt('toolu_A'), ATTR);
       orch._onAgentEvent('planner', ackEvt('toolu_A'));
-      orch._onAgentEvent('planner', noteEvt('toolu_A')); // noteEvt builds no usage field
+      orch._onAgentEvent('planner', noteEvt('toolu_A'));
       const r = orch.state.subAgents[0];
       assert.equal(r.status, 'finished');
       assert.equal(r.durationMs ?? null, null, 'no fabricated figure');
-      assert.ok(r.finishedAt, 'hdSubDuration falls back to finishedAt − startedAt (real wall time here)');
+      assert.ok(r.finishedAt, 'subDuration (agent-groups.mjs) falls back to finishedAt − startedAt (real wall time here)');
     } },
   ]);
 });
@@ -142,9 +132,9 @@ test('unrelated task frames (unknown/absent tool_use_id, task_started, task_upda
     { name: 'a task_notification for an unknown or absent tool_use_id is ignored, not crashed', run: () => {
       const orch = fresh();
       orch._onAgentEvent('planner', spawnEvt('toolu_A'), ATTR);
-      orch._onAgentEvent('planner', noteEvt('toolu_ZZZ'));               // unknown id
+      orch._onAgentEvent('planner', noteEvt('toolu_ZZZ'));
       const bare = { type: 'system', raw: { type: 'system', subtype: 'task_notification', status: 'completed' } };
-      orch._onAgentEvent('planner', bare);                               // no tool_use_id
+      orch._onAgentEvent('planner', bare);
       assert.equal(orch.state.subAgents[0].status, 'running');
     } },
     { name: 'other task system frames (task_started/task_updated) do not touch records', run: () => {
@@ -178,7 +168,7 @@ test('resolvedModel on the ack fills a null runModel (update delta, still runnin
       const orch = fresh();
       const evts = [];
       orch.on('subagent', (m) => evts.push(m));
-      orch._onAgentEvent('planner', spawnEvt('toolu_A'), ATTR); // no input.model, no attr.model → runModel null
+      orch._onAgentEvent('planner', spawnEvt('toolu_A'), ATTR);
       assert.equal(orch.state.subAgents[0].runModel, null);
       orch._onAgentEvent('planner', ackEvt('toolu_A', { isAsync: true, status: 'async_launched', resolvedModel: 'claude-haiku-4-5-20251001' }));
       assert.equal(orch.state.subAgents[0].runModel, 'claude-haiku-4-5-20251001');
@@ -187,7 +177,7 @@ test('resolvedModel on the ack fills a null runModel (update delta, still runnin
     } },
     { name: 'resolvedModel never overwrites a runModel the spawn already set', run: () => {
       const orch = fresh();
-      orch._onAgentEvent('planner', spawnEvt('toolu_A', 'opus'), ATTR); // Task input names model:'opus'
+      orch._onAgentEvent('planner', spawnEvt('toolu_A', 'opus'), ATTR);
       orch._onAgentEvent('planner', ackEvt('toolu_A', { isAsync: true, resolvedModel: 'claude-opus-5-5[1m]' }));
       assert.equal(orch.state.subAgents[0].runModel, 'opus', 'clean alias kept for the UI pill');
     } },
@@ -196,7 +186,7 @@ test('resolvedModel on the ack fills a null runModel (update delta, still runnin
 
 test('the execution backstop still force-closes an ack’d record that never notified', () => {
   const orch = fresh();
-  const stepKey = 'x:n1:1'; // graph engine: attr.stepKey IS the executionId
+  const stepKey = 'x:n1:1';
   orch._onAgentEvent('planner', spawnEvt('toolu_A'), { nodeId: 'n1', stepIndex: null, cycle: 1, stepKey });
   orch._onAgentEvent('planner', ackEvt('toolu_A'));
   orch._execStep({ executionId: stepKey, nodeId: 'n1', ordinal: 1, uiPhase: 'plan', node: { id: 'n1', key: 'planner' } }, 'done');

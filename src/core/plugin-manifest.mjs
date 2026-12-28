@@ -1,13 +1,8 @@
-// src/core/plugin-manifest.mjs
-// Parse + validate `worca-cc-plugin.json` (plugin spec §4.1) and whole plugin
-// dirs (§6.6 `worca plugin validate [--strict]`). Pure: fs reads only, no
-// writes, no DB, no worcaHome — callers pass absolute dirs.
-
 import { readFileSync, readdirSync, readlinkSync, existsSync, statSync } from 'node:fs';
 import { join, resolve, dirname, sep, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WORCA_PLUGIN_API, WORCA_PLUGIN_APIS, WORCA_AGENT_DATA_API, WORCA_ASK_FORMS_API, WORCA_MCP_API } from './plugin-api.mjs';
-import { EFFORTS, MODEL_ENGINES, OWN_SIGNIN_ENGINES, aModelOf, ownSignInNote, modelIdProblem, effortsForEngine, defaultEffortsFor, isReservedModelEnvKey, isMcpRegistryEnvKey, assertModelCost, assertModelUpstream, upstreamEnvConflict, codexUpstreamProblem } from './model-env.mjs';
+import { MODEL_ENGINES, OWN_SIGNIN_ENGINES, aModelOf, ownSignInNote, modelIdProblem, effortsForEngine, defaultEffortsFor, isReservedModelEnvKey, isMcpRegistryEnvKey, assertModelCost, assertModelUpstream, upstreamEnvConflict, codexUpstreamProblem } from './model-env.mjs';
 import { validateMetaV2, normalizeAgentMeta, indexByKey } from '../shared/graph/agent-meta.mjs';
 import { engineList } from '../shared/engine-switch.mjs';
 import { portsFnFor } from '../shared/graph/ports.mjs';
@@ -18,37 +13,18 @@ import { normalizeAskBlock, validateFormDef } from '../shared/forms/form-def.mjs
 import { ASK_LIMITS } from '../shared/forms/catalog.mjs';
 import { validateMcpDefinition } from './mcp/definitions.mjs';
 
-/** Plugin names are kebab-case, machine-unique, dir-name safe (spec §4.1). */
 export const PLUGIN_NAME_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
-/** `taskSources[].timeoutMs`: the op time limit a source may ask for, in milliseconds. */
 export const SOURCE_TIMEOUT_MIN_MS = 5_000;
 export const SOURCE_TIMEOUT_MAX_MS = 120_000;
-/** The limit of a source op when neither the caller nor the source sets one. */
 export const DEFAULT_OP_TIMEOUT_MS = 30_000;
-/** Private copy of agent-registry.mjs:175 AGENT_KEY_RE (module-private there;
- *  agent-store.mjs:15 duplicates it the same way). */
 const KEY_RE = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const SOURCE_ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
 const FIELD_TYPES = new Set(['text', 'select']);
 const INPUT_TYPES = new Set(['text', 'select', 'remote-select', 'task-browser']);
-// `worca` is a free-form tool-metadata block (the workflow exporter records
-// `worca.exports` there — issue #421); the loader never reads it.
 const KNOWN_TOP = new Set(['name', 'version', 'description', 'author', 'homepage', 'license', 'engines', 'taskSources', 'chatChannels', 'setup', 'models', 'modelSecrets', 'mcpServers', 'worca']);
 
-/** The built-in agent layer (repo agents/). Same URL math as agent-registry's
- *  DEFAULT_AGENTS_DIR, duplicated because agent-registry imports THIS module
- *  (declaredApi) and a back-import would be a cycle. */
 const BUILTIN_AGENTS_DIR = fileURLToPath(new URL('../../agents/', import.meta.url));
 
-/**
- * Normalized meta v2 sidecars of the built-in layer, for the plugin-template
- * isolation rule (#421): a template may reference built-ins (immutable, always
- * present on every host) plus the plugin's own agents — never the user layer
- * or another plugin. A sidecar that fails the v2 gate is skipped: it ships no
- * ports, so a template naming it gets the same V4 the runtime would raise.
- * @param {string} [dir]
- * @returns {object[]}
- */
 export function builtinAgentMetas(dir = BUILTIN_AGENTS_DIR) {
   const out = [];
   let files = [];
@@ -62,11 +38,8 @@ export function builtinAgentMetas(dir = BUILTIN_AGENTS_DIR) {
   }
   return out;
 }
-/** The built-in script layer (repo scripts/, D20). Same URL math as script-registry's DEFAULT_SCRIPTS_DIR. */
 const BUILTIN_SCRIPTS_DIR = fileURLToPath(new URL('../../scripts/', import.meta.url));
 
-/** Normalized built-in script sidecars, for the plugin-template isolation rule: a
- *  template may reference built-in scripts (present on every host) plus the plugin's own. */
 export function builtinScriptMetas(dir = BUILTIN_SCRIPTS_DIR) {
   const out = [];
   let files = [];
@@ -84,8 +57,6 @@ export function builtinScriptMetas(dir = BUILTIN_SCRIPTS_DIR) {
 
 const KNOWN_SOURCE = new Set(['id', 'displayName', 'module', 'configSchema', 'inputs', 'multiProfile', 'timeoutMs']);
 const KNOWN_CHANNEL = new Set(['id', 'displayName', 'platform', 'module', 'ingress', 'capabilities', 'configSchema', 'attachmentHosts']);
-/** chatChannels[].attachmentHosts: the CDN host names the HOST may download a chat message's files from (exact match,
- *  https only). DNS names with a letter TLD: no IP, port, scheme or wildcard. */
 const ATTACHMENT_HOST_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const MAX_ATTACHMENT_HOSTS = 8;
 function normAttachmentHosts(v, at, errors) {
@@ -101,29 +72,13 @@ const KNOWN_FIELD = new Set(['key', 'type', 'label', 'secret', 'required', 'defa
 const KNOWN_INPUT = new Set(['key', 'type', 'label', 'default', 'optionsFrom', 'options']);
 const KNOWN_MODEL = new Set(['id', 'label', 'efforts', 'env', 'cost', 'upstream', 'engine']);
 const KNOWN_MODEL_SECRET = new Set(['key', 'label']);
-/** A manifest env value that defers to the plugin's secrets store (design §9.1). */
 const isSecretRef = (v) => !!v && typeof v === 'object' && !Array.isArray(v)
   && typeof v.secret === 'string' && Object.keys(v).length === 1;
 
-/**
- * Tiny '>=N <M' / '>=N' / exact 'N' range check against the integer host APIs.
- * NO npm semver dep (repo rule: runtime deps are express+ws only). Clauses are
- * whitespace-separated and AND-ed; minor/patch digits are tolerated but ignored
- * (the API version is an integer). The host advertises an API SET
- * (WORCA_PLUGIN_APIS) — the range is satisfied if ANY member satisfies all
- * clauses, so old ">=1 <2" manifests keep installing after an API bump.
- * Unset/blank -> true (no constraint); any unparseable token -> false (fail
- * CLOSED: an unintelligible constraint must not install). A number `apis` arg
- * is accepted for back-compat with callers/tests that pass a single API.
- */
 export function apiSatisfies(range, apis = WORCA_PLUGIN_APIS) {
   return negotiatedApi(range, apis) !== null;
 }
 
-/**
- * Highest host API satisfying `range`, or null. Drives the apiVersion handed
- * to plugin children: an API-1 connector keeps receiving 1 after a host bump.
- */
 export function negotiatedApi(range, apis = WORCA_PLUGIN_APIS) {
   const list = typeof apis === 'number' ? [apis] : apis;
   const spec = typeof range === 'string' ? range.trim() : '';
@@ -131,7 +86,7 @@ export function negotiatedApi(range, apis = WORCA_PLUGIN_APIS) {
   if (spec) {
     for (const tok of spec.split(/\s+/)) {
       const m = /^(>=|<=|>|<|=)?(\d+)(?:\.\d+){0,2}$/.exec(tok);
-      if (!m) return null; // fail closed
+      if (!m) return null;
       clauses.push({ op: m[1] || '=', n: Number(m[2]) });
     }
   }
@@ -145,49 +100,26 @@ export function negotiatedApi(range, apis = WORCA_PLUGIN_APIS) {
   return best;
 }
 
-/** The ONE per-file sentence for each half of the data contract. `validatePluginDir`
- *  prefixes `agents/<f>: ` / `workflows/<f>: `; `agent-registry.scanLayer` prefixes the
- *  layer and appends ` — ignored`; `plugin-workflows` uses NOT_GRAPH_V2 verbatim as a
- *  skip reason. Exported so those three sites can never drift apart — never re-word
- *  either string in a second place. */
 export const NOT_META_V2 = 'not a meta v2 sidecar (declare "metaVersion": 2 with typed inputs/outputs); plugin API 3 no longer reads channel sidecars';
 export const NOT_GRAPH_V2 = 'not a version-2 graph template (nodes/wires); port the "steps" pipeline';
 
-/** The ONE sentence for a plugin that ships agent ask forms without negotiating
- *  the API that honours them. Used verbatim by `agent-registry.scanLayer` (the
- *  load-time strip) and by `validatePluginDir` (the author-time warning), so the
- *  two can never drift — never re-word it in a second place. */
 export const ASK_NEEDS_API_4 = `ask forms need plugin API ${WORCA_ASK_FORMS_API}`
   + ' (declare "engines": { "worca-cc-api": ">=4 <5" }); the ask block is ignored and the agent keeps generic questions';
 
-/** The ONE sentence for a plugin that declares MCP servers without negotiating
- *  WORCA_MCP_API: validatePluginDir's warning and ignoredContributions' reason. */
 export const MCP_NEEDS_API_5 = `MCP servers need plugin API ${WORCA_MCP_API}`
   + ' (declare "engines": { "worca-cc-api": ">=5 <6" }); the mcpServers block is ignored';
 
-/** True when a RAW manifest declares at least one MCP server that this host
- *  strips because the plugin negotiates below WORCA_MCP_API. */
 export function mcpBlockIgnored(raw) {
   const block = raw && raw.mcpServers;
   return !!block && typeof block === 'object' && Object.keys(block).length > 0
     && !(Number(negotiatedApi(raw.engines ? raw.engines['worca-cc-api'] : '')) >= WORCA_MCP_API);
 }
 
-/** The host API a range was BUILT FOR: the lowest integer it accepts. ">=1 <2"
- *  and "1" both answer 1; an unconstrained range answers 0; null when nothing
- *  satisfies it (an unparseable range fails closed in apiSatisfies too).
- *  @param {string} range  @returns {number|null} */
 export function declaredApi(range) {
   for (let n = 0; n <= 99; n += 1) if (apiSatisfies(range, n)) return n;
   return null;
 }
 
-/** Which files in a plugin dir are still on the API-2 data contract: sidecars
- *  without metaVersion 2, templates without version 2. Pure fs read; an absent
- *  or unreadable dir/file contributes nothing (validatePluginDir reports those
- *  separately as parse errors). Basenames only — the caller prefixes them.
- *  @param {string} absDir
- *  @returns {{agentsV1: string[], workflowsV1: string[]}} */
 export function dataContractIssues(absDir) {
   const agentsV1 = [];
   const workflowsV1 = [];
@@ -217,35 +149,16 @@ export function dataContractIssues(absDir) {
   return { agentsV1, workflowsV1, scriptsV1 };
 }
 
-/**
- * The Plugins-view / doctor payload for a plugin whose DATA is still on the old
- * contract, or null when it has nothing the host would ignore. The bump is
- * gated by CONTENT, not by the range: a connector-only plugin declaring
- * ">=1 <2" ships no agents and no templates, so it is never "incompatible" —
- * it simply keeps negotiating API 1.
- * @param {string} range   engines['worca-cc-api']
- * @param {{agentsV1: string[], workflowsV1: string[]}} issues
- * @returns {{builtFor: number|null, host: number, agents: number, workflows: number, message: string}|null}
- */
 export function apiMismatch(range, issues) {
   const agents = (issues && issues.agentsV1 ? issues.agentsV1 : []).length;
   const workflows = (issues && issues.workflowsV1 ? issues.workflowsV1 : []).length;
   const scripts = (issues && issues.scriptsV1 ? issues.scriptsV1 : []).length;
   if (!agents && !workflows && !scripts) return null;
-  // declaredApi('') is 0 (an unconstrained range accepts everything); report that
-  // as null so the message reads "built for an older version", never "API 0".
   const mismatch = { builtFor: declaredApi(range) || null, host: WORCA_PLUGIN_API, agents, workflows, ...(scripts ? { scripts } : {}) };
   mismatch.message = apiMismatchMessage(mismatch);
   return mismatch;
 }
 
-/**
- * THE per-plugin sentence (spec §9 wording, "worca" is the product name) —
- * rendered verbatim by the Plugins view (`p.apiMismatch.message`), the doctor's
- * `agents-api` check and `worca plugin list`. An API-outdated plugin is NOT
- * corrupt: it installed fine and its connector or chat channel still works —
- * worca simply ignores the agents and pipeline templates it ships.
- */
 export function apiMismatchMessage(mismatch) {
   if (!mismatch) return '';
   const { builtFor, agents, workflows, scripts } = mismatch;
@@ -271,9 +184,6 @@ function collectUnknown(obj, known, where, warnings) {
   }
 }
 
-/** Shared configSchema field normalizer — identical semantics for taskSources
- *  and chatChannels, so plugin-config.mjs (secrets, $env, defaults) needs no
- *  per-contribution knowledge. Appends to errors/warnings, returns the list. */
 function normConfigSchema(rawList, at, errors, warnings) {
   const configSchema = [];
   (Array.isArray(rawList) ? rawList : []).forEach((f, j) => {
@@ -303,37 +213,19 @@ function badModulePath(mod) {
   return null;
 }
 
-/**
- * `agentFile` is a PATH, not a label: agent-registry.mjs stamps
- * `agentPath = join(<layer>/agents, meta.agentFile)` and workflows.mjs reads
- * THAT file as the agent's system prompt AND for its `tools:` frontmatter. So
- * it is gated exactly like `module` — relative, no "..", and it must still
- * resolve inside the agents dir. Absent/empty is legal (the agent then has no
- * prompt file). Returns a reason clause or null, like badModulePath.
- */
 function badAgentFile(agentFile, agentsDir) {
   if (agentFile === undefined || agentFile === null || agentFile === '') return null;
   if (typeof agentFile !== 'string') return 'must be a string';
-  const af = agentFile.trim();                       // the normalizer trims: judge the string the runtime will use
+  const af = agentFile.trim();
   if (!af) return null;
   if (isAbsolute(af) || /\\/.test(af)) return 'must be a relative path inside agents/';
   if (af.split('/').includes('..')) return 'must not contain ".."';
   const root = resolve(agentsDir);
   if (!resolve(root, af).startsWith(root + sep)) return 'must be a relative path inside agents/';
-  // A contained agentFile must also EXIST: consent and the runtime both read it,
-  // so a name with no file behind it says one thing at consent time ("none
-  // declared") and another at run time (workflows.loadAgentFile used to fall
-  // back into the BUILT-IN agents dir for the same basename).
   if (!existsSync(join(root, af))) return `${af} not found in agents/`;
   return null;
 }
 
-/**
- * Normalize a parsed worca-cc-plugin.json (spec §4.1). Only `name` is required.
- * Unknown fields are ignored and collected as warnings (validatePluginDir
- * promotes them to errors under --strict).
- * @returns {{ok:true, manifest:object, warnings:string[]}|{ok:false, errors:string[]}}
- */
 export function normalizeManifest(raw, { dir = '' } = {}) {
   const where = dir ? `${dir}/worca-cc-plugin.json` : 'worca-cc-plugin.json';
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -349,7 +241,7 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
     errors.push(`${where}: "name" must be kebab-case (e.g. "github-source"), got "${name}"`);
   }
 
-  const version = str(raw.version) || null; // absent -> null: pinned SHA is the version (§4.1)
+  const version = str(raw.version) || null;
 
   const enginesRaw = raw.engines && typeof raw.engines === 'object' ? raw.engines : {};
   const worcaApi = str(enginesRaw['worca-cc-api']) || null;
@@ -406,17 +298,11 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
       if (browsers !== 1) {
         errors.push(`${at} ("${id}"): must declare exactly ONE input of type "task-browser" (found ${browsers}); it is what produces the task (spec §7.4)`);
       }
-      // timeoutMs: the source's own op time limit. A bad value is dropped with a
-      // warning (strict makes it an error), so it never reaches callSource.
       const timeoutOk = Number.isInteger(s.timeoutMs)
         && s.timeoutMs >= SOURCE_TIMEOUT_MIN_MS && s.timeoutMs <= SOURCE_TIMEOUT_MAX_MS;
       if (s.timeoutMs !== undefined && !timeoutOk) {
         warnings.push(`${at} ("${id}"): "timeoutMs" must be an integer from ${SOURCE_TIMEOUT_MIN_MS} to ${SOURCE_TIMEOUT_MAX_MS} (milliseconds), got ${JSON.stringify(s.timeoutMs).slice(0, 40)} — ignored, the default limit applies`);
       }
-      // multiProfile: the source can hold several independent configurations
-      // (two Jira servers, two GitHub orgs), each bound to a project/workspace.
-      // Opt-in, because it changes the settings UI from one form to a roster —
-      // a single-instance source should not pay that.
       taskSources.push({
         id, displayName: str(s.displayName) || id, module, configSchema, inputs,
         multiProfile: s.multiProfile === true,
@@ -429,8 +315,6 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
     errors.push(`${where}: duplicate taskSources id "${dup}"`);
   }
 
-  // chatChannels (API 2): persistent channel workers. Same configSchema field
-  // semantics as taskSources; deliberately NO task-browser/inputs machinery.
   const channelsRaw = raw.chatChannels ?? [];
   const chatChannels = [];
   if (!Array.isArray(channelsRaw)) {
@@ -457,11 +341,7 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
       const capabilities = {
         inbound: capsRaw.inbound !== false,
         outbound: capsRaw.outbound !== false,
-        // v2 additive (#freeform chat): native controls + message edits + threads. Present only when declared, so
-        // every existing manifest normalizes byte-identically.
         ...(capsRaw.interactive === true ? { interactive: true } : {}),
-        // v2 additive (live status, discord-chat 0.5.0): the host posts a "working" message per turn and edits it into the
-        // answer, and drives the `typing` frame. Edits need the interactive capability; present only when declared.
         ...(capsRaw.liveStatus === true && capsRaw.interactive === true ? { liveStatus: true } : {}),
       };
       if (capsRaw.liveStatus === true && capsRaw.interactive !== true) {
@@ -472,7 +352,6 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
       }
       const configSchema = normConfigSchema(c.configSchema, at, errors, warnings);
       const attachmentHosts = normAttachmentHosts(c.attachmentHosts, `${at} ("${id}")`, errors);
-      // Present only when declared (like capabilities.interactive): every other manifest normalizes byte-identically.
       chatChannels.push({ id, displayName: str(c.displayName) || id, platform, module, ingress, capabilities, configSchema,
         ...(attachmentHosts && attachmentHosts.length ? { attachmentHosts } : {}) });
     });
@@ -481,10 +360,6 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
   for (const dup of new Set(chIds.filter((v, i) => v && chIds.indexOf(v) !== i))) {
     errors.push(`${where}: duplicate chatChannels id "${dup}"`);
   }
-  // models + modelSecrets (design §9.1). Manifest-only contribution: no files
-  // to check, so ALL validation lives here. Write-time env rules mirror the
-  // global-catalog setters (settings.mjs assertEnvPairs): reserved keys are a
-  // hard error — the spawn-time prepareModelEnv drop stays as the second gate.
   const secretsRaw = raw.modelSecrets ?? [];
   const modelSecrets = [];
   if (!Array.isArray(secretsRaw)) {
@@ -528,7 +403,7 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
         for (const e of m.efforts) {
           if (!allowedEfforts.includes(e)) { errors.push(`${at} ("${id}"): unknown effort ${JSON.stringify(e)}; must be one of ${allowedEfforts.join(' | ')}`); return; }
         }
-        efforts.push(...allowedEfforts.filter((e) => m.efforts.includes(e))); // canonical order, deduped
+        efforts.push(...allowedEfforts.filter((e) => m.efforts.includes(e)));
       }
       const env = {};
       const envRaw = m.env && typeof m.env === 'object' && !Array.isArray(m.env) ? m.env : {};
@@ -537,12 +412,6 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
         return;
       }
       for (const [k, v] of Object.entries(envRaw)) {
-        // Reserved keys degrade, never reject: a published manifest is a
-        // third-party artifact its user cannot edit, and the spawn-time filter
-        // (model-env.mjs prepareModelEnv) drops these defensively anyway — so a
-        // host that grows the reserved list (e.g. CLAUDE_CODE_SUBAGENT_MODEL)
-        // must not retroactively brick installed/marketplace plugins. The
-        // user's own catalog (settings.mjs) still hard-rejects: that author CAN fix it.
         if (isReservedModelEnvKey(k) || isMcpRegistryEnvKey(k)) { warnings.push(`${at} ("${id}"): env key ${JSON.stringify(k)} is reserved; ignored`); continue; }
         if (isSecretRef(v)) {
           if (!secretKeys.has(v.secret)) { errors.push(`${at} ("${id}"): env ${k} references undeclared modelSecrets key ${JSON.stringify(v.secret)}`); continue; }
@@ -553,11 +422,6 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
           errors.push(`${at} ("${id}"): env value for ${JSON.stringify(k)} must be a non-empty string or {"secret": "<key>"}`);
         }
       }
-      // A plugin that ships a model routed at its OWN endpoint is exactly the
-      // case that needs a price pinned (the CLI would price it by NAME), so a
-      // manifest may carry `cost` — same shape, same validator as a global
-      // catalog entry (model-env.mjs). A user's global entry for the same id
-      // still wins, as it does for label/efforts/env (§9.3).
       let cost;
       try {
         cost = assertModelCost(m.cost);
@@ -565,10 +429,6 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
         errors.push(`${at} ("${id}"): ${e.message}`);
         return;
       }
-      // A bridged model (model-bridge-design.md §6.4): same shape and validator
-      // as a global entry. A plugin cannot ship provider credentials — a
-      // `copilot` entry resolves against the user's own sign-in, and an
-      // `openai`/`anthropic` apiKey may only be a ${VAR} ref, never a literal.
       let upstream;
       try {
         upstream = assertModelUpstream(m.upstream);
@@ -581,12 +441,10 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
         errors.push(`${at} ("${id}"): ${e.message}`);
         return;
       }
-      // §3.1a: codex ignores routing env; its upstream may only be an OpenAI-compatible Responses endpoint.
       if (engine === 'codex' && Object.keys(env).length) {
         errors.push(`${at} ("${id}"): a codex model takes no env; codex ignores routing env`);
         return;
       }
-      // A model of an own-sign-in engine (Cursor, Gemini CLI, Goose, OpenCode, Qwen Code) runs through the engine's own sign-in: no routing env, no upstream.
       if (OWN_SIGNIN_ENGINES.includes(engine) && Object.keys(env).length) {
         errors.push(`${at} ("${id}"): ${aModelOf(engine)} takes no env; ${ownSignInNote(engine)}`);
         return;
@@ -600,7 +458,6 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
         errors.push(`${at} ("${id}"): ${idWhy}`);
         return;
       }
-      // A copilot model runs through the Copilot CLI's own sign-in: no routing env, no upstream.
       if (engine === 'copilot' && (Object.keys(env).length || upstream)) {
         errors.push(`${at} ("${id}"): a copilot model takes no ${upstream ? 'upstream' : 'env'}; the Copilot CLI connects with its own sign-in`);
         return;
@@ -613,7 +470,7 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
       models.push({
         id, label: str(m.label) || id,
         ...(engine !== 'claude' ? { engine } : {}),
-        efforts: efforts.length ? efforts : [...defaultEffortsFor(engine)],   // absent: Codex's four defaults, else every effort
+        efforts: efforts.length ? efforts : [...defaultEffortsFor(engine)],
         ...(Object.keys(env).length ? { env } : {}),
         ...(cost ? { cost } : {}),
         ...(upstream ? { upstream } : {}),
@@ -625,11 +482,6 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
     }
   }
 
-  // mcpServers (API 5, MCP registry §4.1): name -> definition, checked by the
-  // registry's own validator. Honoured only when the plugin NEGOTIATES
-  // WORCA_MCP_API; below it the block is stripped HERE, unvalidated, so every
-  // reader (consent, catalog, update delta) sees none and it can never break
-  // an older plugin. mcpBlockIgnored names it for validate and the card.
   const mcpServers = Object.create(null);
   if (raw.mcpServers !== undefined && Number(negotiatedApi(worcaApi ?? '')) >= WORCA_MCP_API) {
     if (!raw.mcpServers || typeof raw.mcpServers !== 'object' || Array.isArray(raw.mcpServers)) {
@@ -656,12 +508,6 @@ export function normalizeManifest(raw, { dir = '' } = {}) {
   };
 }
 
-/**
- * Depth-first scan for symlinks whose target resolves OUTSIDE `root`.
- * Returns root-relative link paths. Does not follow symlinked dirs (no loops).
- * Used here for validate, and by plugin-repo.mjs exportVersion (which deletes
- * them — git archive preserves symlinks, spec §4.3/§6.1).
- */
 export function findEscapingSymlinks(root) {
   const rootAbs = resolve(root);
   const out = [];
@@ -684,13 +530,6 @@ export function findEscapingSymlinks(root) {
   return out;
 }
 
-/**
- * Validate a plugin DIRECTORY (spec §6.6): manifest parse/normalize, module
- * files exist, agents md/meta pairing + key regex, workflows reference only
- * the plugin's own agent keys, skills have SKILL.md, escaping symlinks.
- * strict: unknown-field warnings become errors.
- * @returns {{ok:boolean, manifest:object|null, problems:Array<{level:'error'|'warn', message:string}>}}
- */
 export function validatePluginDir(absDir, { strict = false, builtinMetas } = {}) {
   const problems = [];
   const push = (level, message) => problems.push({ level, message });
@@ -718,9 +557,6 @@ export function validatePluginDir(absDir, { strict = false, builtinMetas } = {})
     for (const c of manifest.chatChannels) {
       if (!existsSync(join(absDir, c.module))) push('error', `chatChannels "${c.id}": module ${c.module} not found`);
     }
-    // MCP stdio `./` paths resolve against the plugin dir at spawn (§4.1): same
-    // containment as a module path, and it must ship — the command as a file, an
-    // arg may name a dir (`uv run --directory ./`).
     for (const [n, def] of Object.entries(manifest.mcpServers)) {
       for (const [p, isCommand] of [[def.command, true], ...(def.args || []).map((a) => [a, false])]) {
         if (typeof p !== 'string' || !p.startsWith('./')) continue;
@@ -733,23 +569,9 @@ export function validatePluginDir(absDir, { strict = false, builtinMetas } = {})
   }
   if (mcpBlockIgnored(raw)) push('warn', `worca-cc-plugin.json: ${MCP_NEEDS_API_5}`);
 
-  // agents/: <key>.md + <key>.meta.json pairs, existing dual-file format (§4.2).
-  // API 3: the sidecar must pass the SAME meta v2 gate the agent-store save path
-  // applies, every failed rule named. ALL capability fields are open to plugins
-  // (verdict, sideEffect, mockRole, workspace*, placeable, …) — the gate is the
-  // schema, not an allow-list.
   const agentKeys = new Set();
-  // Keys whose sidecar EXISTS but was rejected by a gate below. They are not
-  // shipped (no ports), yet they are not foreign either — the workflows block
-  // owes a template that references one a single accurate cause rather than
-  // "this plugin does not ship it" or the derived V4/V5/V20/V21 cascade.
   const ungatedKeys = new Set();
   const ownMetas = [];
-  // A range that admits the DATA-CONTRACT API (or no engines at all) claims to
-  // ship meta v2 sidecars and v2 graphs, so v1-shaped data is a hard error;
-  // --strict promotes it for everyone else, because that flag is the plugin
-  // AUTHOR's gate. Compared against WORCA_AGENT_DATA_API, never the newest host
-  // API: an API-5 host must not make today's ">=3 <4" plugins soft again.
   const hardData = raw !== null
     && (strict || (negotiatedApi(raw && raw.engines ? raw.engines['worca-cc-api'] : '') ?? -1) >= WORCA_AGENT_DATA_API);
   const dataLevel = hardData ? 'error' : 'warn';
@@ -765,35 +587,17 @@ export function validatePluginDir(absDir, { strict = false, builtinMetas } = {})
       if (!KEY_RE.test(key)) { push('error', `agents/${f}: "${key}" must be a valid agent key (letters/digits/_-)`); continue; }
       if (key !== stem) push('error', `agents/${f}: key "${key}" must match the filename stem "${stem}"`);
       if (!files.includes(`${stem}.md`)) push('error', `agents/${f}: missing sibling ${stem}.md`);
-      // Path traversal is never softened by dataLevel: an escaping agentFile is
-      // a security defect in a v1 sidecar exactly as in a v2 one, and it is
-      // checked BEFORE the meta gate so exactly one cause is reported.
       const afErr = badAgentFile(meta.agentFile, agentsDir);
       if (afErr) { push('error', `agents/${f}: "agentFile" ${afErr}`); ungatedKeys.add(key); continue; }
       if (Number(meta.metaVersion) !== 2) { push(dataLevel, `agents/${f}: ${NOT_META_V2}`); ungatedKeys.add(key); continue; }
       const { errors } = validateMetaV2(meta);
       for (const e of errors) push('error', `agents/${f}: ${e}`);
       if (errors.length) { ungatedKeys.add(key); continue; }
-      // BELOW every gate: a rejected sidecar ships no ports, so counting its key
-      // as shipped is what let a ports-less node reach validateGraph.
       agentKeys.add(key);
       ownMetas.push(normalizeAgentMeta(meta).meta);
 
-      // ── ask forms (spec §10) ────────────────────────────────────────────────
-      // The SAME gate 1 the registry, the agent store and the Agents view run.
-      // Level: a bad form is a WARNING, because the host's behaviour for one is
-      // already defined (it is dropped at load and the agent keeps generic
-      // questions), and a plugin whose connector is fine must stay installable.
-      // --strict is the AUTHOR's gate, so there it is an error. This split is
-      // keyed on `strict` alone, NOT on dataLevel: a form's validity has nothing
-      // to do with which API the plugin negotiates.
       if (meta.ask !== undefined && meta.ask !== null) {
         const askLevel = strict ? 'error' : 'warn';
-        // normalizeAskBlock is used ONLY for what it alone knows: a whole-block
-        // refusal (id '*'). Its per-form `reason` is a collapsed one-liner of the
-        // first three errors — right for a registry log line, wrong here, where
-        // the author wants every failed rule with its path. So each form goes
-        // through validateFormDef directly.
         const blockDrops = normalizeAskBlock(meta.ask).dropped.filter((d) => d.id === '*');
         let declaredForms = 0;
         if (blockDrops.length) {
@@ -806,19 +610,11 @@ export function validatePluginDir(absDir, { strict = false, builtinMetas } = {})
             push(askLevel, `agents/${f}: ask.forms: at most ${ASK_LIMITS.formsPerAgent} forms per agent`);
           }
           for (const id of ids) {
-            // P1 addresses layout items as `layout#<n>` (depth-first, 1-based);
-            // print the path exactly as it comes so the Plugins card, the 422
-            // body and this line all name the same item.
             for (const e of validateFormDef(declared[id], { id }).errors) {
               push(askLevel, `agents/${f}: ask.forms."${id}"${e.path ? ` ${e.path}` : ''}: ${e.message}`);
             }
           }
         }
-        // A plugin may ship forms it knows an older host will ignore; say so
-        // once, by name, and never fail the validate for it. ONE sentence,
-        // exported so the load-time strip and this line can never drift. Only
-        // when the block DECLARES a form: an empty `forms` map loads as "no
-        // forms" (normalizeAgentMeta drops it) and the host ignores nothing.
         if (declaredForms && !(Number(negotiatedApi(raw && raw.engines ? raw.engines['worca-cc-api'] : '')) >= WORCA_ASK_FORMS_API)) {
           push('warn', `agents/${f}: ${ASK_NEEDS_API_4}`);
         }
@@ -832,9 +628,6 @@ export function validatePluginDir(absDir, { strict = false, builtinMetas } = {})
     }
   }
 
-  // scripts/: <key>.meta.json + the program it names (spec §9.3). The SAME meta
-  // v2 gate the registry loader applies, every failed rule named; every platform
-  // entry of `file` must exist inside scripts/ and never escape it.
   const scriptKeys = new Set();
   const ungatedScriptKeys = new Set();
   const ownScriptMetas = [];
@@ -854,7 +647,6 @@ export function validatePluginDir(absDir, { strict = false, builtinMetas } = {})
       for (const e of errors) push('error', `scripts/${f}: ${e}`);
       if (errors.length) { ungatedScriptKeys.add(key); continue; }
       const norm = normalizeScriptMeta(meta).meta;
-      // Every platform's program must be a contained, existing file.
       const entries = typeof norm.file === 'string' ? [norm.file] : norm.file ? Object.values(norm.file) : [];
       let fileOk = true;
       for (const rel of entries) {
@@ -866,9 +658,6 @@ export function validatePluginDir(absDir, { strict = false, builtinMetas } = {})
       if (!fileOk) { ungatedScriptKeys.add(key); continue; }
       scriptKeys.add(key);
       ownScriptMetas.push(norm);
-      // <key>.tests.json is optional; when it ships it goes through the SAME
-      // normalizer the store, the bench and the UI use, as a SHIPPED set — a
-      // case that names a project folder cannot travel to a recipient (W9).
       const casesFile = join(scriptsDir, `${key}.tests.json`);
       if (existsSync(casesFile)) {
         let rawCases = null;
@@ -879,15 +668,12 @@ export function validatePluginDir(absDir, { strict = false, builtinMetas } = {})
         }
       }
     }
-    // A tests file with no sidecar beside it: the W18 overlay is a USER-layer
-    // idea, so inside a plugin it is a file nothing will ever read.
     for (const f of files.filter((x) => x.endsWith('.tests.json'))) {
       const stem = f.slice(0, -'.tests.json'.length);
       if (!files.includes(`${stem}.meta.json`)) push('error', `scripts/${f}: no ${stem}.meta.json beside it`);
     }
   }
 
-  // skills/<name>/SKILL.md required (rides the existing injection mechanism, §9.2)
   const skillsDir = join(absDir, 'skills');
   if (existsSync(skillsDir)) {
     for (const d of readdirSync(skillsDir, { withFileTypes: true })) {
@@ -897,15 +683,6 @@ export function validatePluginDir(absDir, { strict = false, builtinMetas } = {})
     }
   }
 
-  // workflows/*.json are v2 GRAPHS (API 3), validated by the SAME shared
-  // validator the composer and POST /api/workflows use, over a ports function
-  // built from the BUILT-IN sidecars plus this plugin's OWN, plus the engine's
-  // flow-card ports. The isolation rule (#421): a template may reference
-  // built-ins (immutable, present on every host) and keys this plugin ships —
-  // never the user layer or another plugin — so a host rename or a deleted
-  // user agent can never break it. The plugin's own sidecar wins the index on
-  // a key it shares with a built-in (the registry drops such a plugin agent at
-  // load; the template still validates against the ports it will run with).
   const wfDir = join(absDir, 'workflows');
   if (existsSync(wfDir)) {
     const hostMetas = Array.isArray(builtinMetas) ? builtinMetas : builtinAgentMetas();
@@ -925,9 +702,6 @@ export function validatePluginDir(absDir, { strict = false, builtinMetas } = {})
       for (const k of new Set(agentRefs)) {
         if (agentKeys.has(k) || hostKeys.has(k)) continue;
         if (ungatedKeys.has(k)) {
-          // The sidecar is this plugin's, it just did not pass. Report at the
-          // DATA level so an API-1 plugin keeps installing (spec §9) instead of
-          // being refused for a template that is fine.
           push(dataLevel, `workflows/${f}: references agent key "${k}" whose sidecar is not a valid meta v2 sidecar`);
         } else {
           push('error', `workflows/${f}: references agent key "${k}" which is neither a built-in nor shipped by this plugin`);
@@ -940,8 +714,6 @@ export function validatePluginDir(absDir, { strict = false, builtinMetas } = {})
         else push('error', `workflows/${f}: references script key "${k}" which is neither a built-in nor shipped by this plugin`);
         unresolved = true;
       }
-      // An unresolved key has no ports, so every wire touching it would also
-      // fire V4/V5 — one clear cause beats five derived ones.
       if (unresolved) continue;
       const { errors, warnings } = validateGraph(
         { ...tpl, nodes, wires: Array.isArray(tpl.wires) ? tpl.wires : [] }, portsFn,

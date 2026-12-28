@@ -1,10 +1,3 @@
-// test/ui-settings-budget.test.mjs
-// Settings "Budget & cost limits" card: the GET paint, the exact save POST body,
-// client-side validation, server error surfacing, and Clear limits. Boots the
-// REAL app.js against the REAL index.html under jsdom (harness from
-// test/ui-settings.test.mjs; budget fixture from test/ui-budget-indicator.test.mjs).
-// Everything is a fetch stub — nothing touches disk, so this suite deliberately
-// does NOT sandbox HOME/WORCA_HOME.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -14,14 +7,12 @@ import { fieldErrorText, cardAlertOf, edit } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 
 const DAY = 86400000;
 
-// $41.23 of a $50 weekly cap — the /api/budget snapshot the readout renders.
 const okBudget = () => ({
   pipelineLimitUsd: null, totalLimitUsd: 50, resetPeriod: 'weekly',
   windowStartMs: Date.now() - 3 * DAY, windowEndMs: Date.now() + 4 * DAY,
@@ -29,7 +20,6 @@ const okBudget = () => ({
   remainingUsd: 8.77, blocked: false,
 });
 
-// GET /api/settings: no per-pipeline limit, a $50 total, weekly reset.
 const okSettings = () => ({
   root: '', projectsRoot: '', projectsRootDefault: '/home/me', default: '/home/me',
   pipelineCostLimitUsd: null, totalCostLimitUsd: 50, costLimitResetPeriod: 'weekly',
@@ -47,7 +37,6 @@ async function boot({ onPost } = {}) {
       if ((opts.method || 'GET').toUpperCase() === 'POST') {
         const body = JSON.parse(opts.body);
         posts.push(body);
-        // Default: echo the merged state back, exactly as the real route does.
         return (onPost && onPost(body))
           || Promise.resolve({ ok: true, status: 200, json: async () => ({ ...okSettings(), ...body }) });
       }
@@ -60,7 +49,7 @@ async function boot({ onPost } = {}) {
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
@@ -103,7 +92,6 @@ test('save posts exactly the three keys; Saved on the button; readout refresh', 
   assert.equal($('#budgetSave').textContent, 'Saved');
   assert.ok($('#budgetSave').classList.contains('is-done'));
   assert.equal($('#budgetMsg').textContent, '', 'the old status line is no longer written');
-  // refreshBudget() re-ran, so the readout is still live after the save.
   assert.match($('#budgetReadout').textContent, /Spent \$41\.23 of \$50\.00/);
   assert.equal($('#budgetReset').disabled, false, 'Reset is never locked');
   assert.equal($('#budget-settings-card .dirty-mark').hidden, true, 'saved: the card is clean');
@@ -125,7 +113,6 @@ test('client validation: 0.001 -> no POST + an error on each bad field', async (
   assert.equal(window.document.activeElement, $('#budgetTotal'), 'focus on the first bad field');
 });
 
-// Each response boots its own page (cuts the count, not the time).
 test('a server 400 naming a field lands verbatim on it (Save re-enabled); a field-less error is a card alert', async () => {
   await checkRows([
     { name: 'server 400 error text lands verbatim on the field it names', run: async () => {

@@ -1,11 +1,8 @@
-// test/ui-run-decor.test.mjs
-// P6a — the pure run-decor reducer: state tables in, one decor bag out. No DOM.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { decorFromState, applyDecor, fmtDur, fmtUsd, manifestAgents, execBandLayout, QUIESCENCE_WARNING } from '../ui/public/graph/run-decor.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
-// ── fixture builders ────────────────────────────────────────────────────────
 const agent = (id, key, over = {}) => ({
   id, kind: 'agent', key, x: 0, y: 0, label: key[0].toUpperCase() + key.slice(1),
   color: 'violet', ports: { inputs: [{ id: 'task', type: 'md', loop: false }], outputs: [{ id: 'out', type: 'md', when: 'always' }], await: true },
@@ -27,13 +24,11 @@ const MANIFEST = {
   },
   bookends: { preflight: true, done: true },
 };
-// A ledger row as the graph engine writes it (`key === executionId`, `ordinal === cycle`).
 const step = (over) => ({ key: over.executionId, stepIndex: null, cycle: over.ordinal ?? 1,
   status: 'done', activeMs: 1000, costUsd: 0.1, startedAt: '2026-08-26T10:00:00Z', ...over });
 const S = (over = {}) => ({ stepper: MANIFEST, status: 'running', steps: [], active: [],
   endReached: false, result: null, warnings: [], wireDeliveries: {}, tokens: {}, gate: null, ...over });
 
-// ── statuses ────────────────────────────────────────────────────────────────
 test('a node with no ledger rows is pending on a live run and skipped on a done run', () => {
   assert.equal(decorFromState(S()).status.n_plan, 'pending');
   assert.equal(decorFromState(S({ status: 'done', endReached: true })).status.n_plan, 'skipped');
@@ -64,7 +59,6 @@ test('error anywhere in a node\'s rows beats a later done', () => {
 });
 
 test('membership in active wins FIRST — even before the node has a ledger row (the parent exec `start` lands before the row)', () => {
-  // The scheduler names a node in `state.active` before `_execStep` writes its row.
   assert.equal(decorFromState(S({ active: [{ nodeId: 'n_plan', executionId: 'x:n_plan:1' }] })).status.n_plan, 'active');
   const rows = [step({ executionId: 'x:n_plan:1', nodeId: 'n_plan', status: 'start' })];
   assert.equal(decorFromState(S({ steps: rows, active: [{ nodeId: 'n_plan', executionId: 'x:n_plan:1' }] })).status.n_plan, 'active');
@@ -73,8 +67,6 @@ test('membership in active wins FIRST — even before the node has a ledger row 
 });
 
 test('an active entry whose OWN row is already terminal is ignored: the row wins (state precedes the scheduler sync)', () => {
-  // `_execStep(ctx,'done')` emits the state snapshot BEFORE `_syncSchedulerState`
-  // drops the execution from `active`, so one frame names a finished execution.
   const st = S({ active: [{ nodeId: 'n_plan', executionId: 'x:n_plan:1' }],
     steps: [step({ executionId: 'x:n_plan:1', nodeId: 'n_plan', status: 'done' })] });
   const d = decorFromState(st);
@@ -101,7 +93,7 @@ test('quiescence: only a DONE run with an explicit endReached === false is quies
     } },
   ]);
 });
-// ── progress / active nodes / End chip / formatters ─────────────────────────
+
 test('progress counts AGENT nodes only, done over total', () => {
   const st = S({ steps: [step({ executionId: 'x:n_plan:1', nodeId: 'n_plan', status: 'done' })] });
   assert.deepEqual(decorFromState(st).progress, { done: 1, total: 2 }, 'End is not an agent node');
@@ -123,8 +115,6 @@ test('activeNodes is most-recently-started first and carries label + colour', ()
 });
 
 test('a composite (fan-out) parent has NO row of its own: its start time comes from its slices', () => {
-  // `state.active` names the PARENT id (x:n_impl:1); the ledger holds only the
-  // kind:'task' slices (parentExecutionId), so the fallback keeps the sort honest.
   const st = S({
     steps: [
       step({ executionId: 'x:n_plan:1', nodeId: 'n_plan', status: 'start', startedAt: '2026-08-26T10:00:00Z' }),
@@ -146,15 +136,11 @@ test('the End chip links a path by basename and says "completed" for a void resu
   assert.equal(voidRes.endResult.text, 'completed');
   assert.equal(voidRes.endResult.path, null);
   assert.equal(decorFromState(S()).endResult, null, 'no chip until End binds');
-  // A recorded result on a run that never bound End (endReached false) shows nothing.
   assert.equal(decorFromState(S({ status: 'done', endReached: false, result: { type: 'md', path: '/tmp/run/plan.md' } })).endResult, null,
     'a quiescent run carries no result chip');
 });
 
 test('executions and loopDeliveries exclude BOTH bookend shapes and count only loop wires', () => {
-  // Today's bookends: run-harness `_bookend` -> `_recordStep(name, 0, …)` -> a row
-  // `{ key:'preflight'|'done', phase, cycle:0 }` with NO nodeId and NO executionId.
-  // P8's bookends: real executions keyed `x:preflight:1` / `x:done:1`.
   const st = S({
     status: 'done', endReached: true,
     steps: [
@@ -197,7 +183,6 @@ test('manifestAgents copies iconImage when the cell carries one and adds no key 
   assert.equal('iconImage' in out.implementer, false);
 });
 
-// ── executions footer / totals / ants / badges / gate ───────────────────────
 const impl = (n, over = {}) => step({ executionId: `x:n_impl:${n}`, nodeId: 'n_impl', ordinal: n, ...over });
 
 test('footer rows label a loop-port re-fire "cycle N · <port>" and a plain re-fire "cycle N"', () => {
@@ -245,7 +230,6 @@ test('the collapsed summary reads "N runs · $X" and drops the cost when it is z
 
 test('header totals sum the node\'s rows — money rounded to cents past IEEE-754 drift', () => {
   const st = S({ steps: [impl(1, { activeMs: 63000, costUsd: 0.1 }), impl(2, { activeMs: 67000, costUsd: 0.32 })] });
-  // 0.1 + 0.32 === 0.42000000000000004 in doubles; the bag carries 0.42.
   assert.deepEqual(decorFromState(st).totals.n_impl, { durMs: 130000, dur: '2m 10s', costUsd: 0.42, cost: '$0.42', hasStep: true });
 });
 
@@ -262,7 +246,6 @@ test('ants light the trigger wires of ACTIVE executions and nothing on a resolve
   assert.deepEqual(decorFromState(live).liveWireIds, ['w3']);
   assert.deepEqual(decorFromState({ ...live, status: 'done' }).liveWireIds, [], 'resolved runs never march');
   assert.deepEqual(decorFromState(live, { live: false }).liveWireIds, []);
-  // An `active` entry whose own row is already terminal lights nothing (the row wins).
   const stale = S({ steps: [impl(2, { status: 'done', trigger: { wireIds: ['w3'], freshPorts: ['fix'] } })],
     active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:2' }] });
   assert.deepEqual(decorFromState(stale).liveWireIds, [], 'a finished execution never marches');
@@ -278,9 +261,6 @@ test('a composite parent (no row of its own) marches on its slices\' trigger wir
 });
 
 test('an OR-valve re-fire marches on the VALVE\'s out wire while the badge sits on the LOOP wire', () => {
-  // Through an OR valve the re-fire's trigger.wireIds names the valve's (non-loop)
-  // out wire; wireDeliveries is keyed by LOOP wire ids only. Ants are never
-  // restricted to loop wires; badges always are.
   const st = S({ steps: [impl(2, { status: 'start', trigger: { wireIds: ['w1'], freshPorts: ['fix'] } })],
     active: [{ nodeId: 'n_impl', executionId: 'x:n_impl:2' }], wireDeliveries: { w3: 1 } });
   const d = decorFromState(st);
@@ -300,7 +280,7 @@ test('loop badges come from wireDeliveries on loop wires only; zero deliveries g
     { name: 'a loop wire with zero deliveries gets no badge, and maxCycles defaults to 3', run: async () => {
       assert.deepEqual(decorFromState(S({ wireDeliveries: { w3: 0 } })).loopBadges, {}, 'never fired ⇒ no badge');
       const noMax = JSON.parse(JSON.stringify(MANIFEST));
-      delete noMax.graph.wires[2].maxCycles;                       // w3 loses its explicit cap
+      delete noMax.graph.wires[2].maxCycles;
       const badges = decorFromState(S({ stepper: noMax, wireDeliveries: { w3: 2 } })).loopBadges;
       assert.deepEqual(badges.w3, { n: 2, max: 3, text: '2×', title: '2 of 3 cycles' }, 'DEFAULT_MAX_CYCLES');
     } },
@@ -322,13 +302,9 @@ test("a row's led maps the wire word 'start' onto 'active'", () => {
 });
 
 test('execBandLayout bills 1 line for a compact row, 2 with dur · cost stacked, 3 with a two-line label', () => {
-  // The short-cycle common case shares one line.
   assert.deepEqual(execBandLayout('cycle 1', '43m 11s · $142.62'), { units: 1, stack: false, l2: false });
-  // A loop re-fire label pushes dur · cost onto its own line.
   assert.deepEqual(execBandLayout('cycle 2 · revise', '20m 42s · $31.98'), { units: 2, stack: true, l2: false });
-  // A fan-out slice title takes two clamped lines above the dur · cost line.
   assert.deepEqual(execBandLayout('Link FirebaseAI, plist setup + smoke tes…', '12m 28s · $1.45'), { units: 3, stack: true, l2: true });
-  // A flow row has no dur · cost and always fits its one line.
   assert.deepEqual(execBandLayout('cycle 1', ''), { units: 1, stack: false, l2: false });
 });
 
@@ -341,7 +317,6 @@ test('script rows: keyed like agents (duration, no cost, an exit chip), progress
   const st = { stepper: SCRIPT_MANIFEST, status: 'done', endReached: true, active: [], steps: [
     step({ executionId: 'x:n_plan:1', nodeId: 'n_plan', ordinal: 1, status: 'done', activeMs: 4000, costUsd: 0.5 }),
     step({ executionId: 'x:n_tests:1', nodeId: 'n_tests', ordinal: 1, status: 'done', activeMs: 1200, costUsd: 0, nodeKey: 'runTests', runtime: 'node', exitCode: 1 }),
-    // An execution ERROR (any other exit) throws before the row is stamped: no exit code on the row, the error text carries it.
     step({ executionId: 'x:n_tests:2', nodeId: 'n_tests', ordinal: 2, status: 'error', activeMs: 300, costUsd: 0, nodeKey: 'runTests' }),
   ] };
   const d = decorFromState(st, { live: false, now: 0 });
@@ -367,11 +342,7 @@ test('the live line: an ACTIVE script node with a captured line gets footers[nod
   assert.equal(decorFromState({ ...st, status: 'done', active: [] }, { live: false, now: 0, lastLines }).footers.n_tests.live, undefined, 'a frozen run shows none');
 });
 
-// ── Away mode: worca's own review spend on the graph (Expert) ────────────────
 const OPUS = (id) => (id === 'claude-opus-5-5' ? 'Opus 5.5' : id);
-// The review rows as the harness writes them (subagentType 'night-decider', stepKey === executionId,
-// runModel = the model the review ran on). The Explore row is an ordinary sub-agent of execution 2: its
-// model must never name a review.
 const REVIEW_SUBS = [
   { id: 'night-decider-0a0b0c0d', subagentType: 'night-decider', nodeId: 'n_impl', stepKey: 'x:n_impl:1', status: 'finished', runModel: 'claude-opus-5-5', costUsd: 0.07 },
   { id: 'night-decider-1a2b3c4d', subagentType: 'night-decider', nodeId: 'n_impl', stepKey: 'x:n_impl:1', status: 'stopped', runModel: 'claude-opus-5-5', costUsd: null },
@@ -460,7 +431,6 @@ test('a run on an engine that reports no cost (Cursor): no $0.00 pill, no $ in t
   assert.equal(c.footers.n_impl.summary, '2 runs · $0.60');
 });
 
-// ── E9 scope notices: one quiet line for the whole run ──────────────────────
 test('E9: scope notices fold into decor.scope by step; legacy "outside its checkout" warnings fold too and leave the banners', async () => {
   const { scopeSummaryText } = await import('../ui/public/graph/run-decor.mjs');
   const n = (nodeId, executionId, notable, extra = {}) => ({ nodeId, executionId, count: notable.length, expectedCount: 2, cross: false, notable, ...extra });
@@ -474,7 +444,7 @@ test('E9: scope notices fold into decor.scope by step; legacy "outside its check
       const d = decorFromState(S({ scopeNotices: [
         n('n_impl', 'x:n_impl:1', [p('/etc/hosts'), p('/Users/me/.zshrc', 'Read')]),
         n('n_impl', 'x:n_impl:2', [p('/etc/hosts')]),
-        n('n_plan', 'x:n_plan:1', [p('/opt/a')], { count: 3 }),        // 2 more than it carries
+        n('n_plan', 'x:n_plan:1', [p('/opt/a')], { count: 3 }),
       ] }));
       assert.deepEqual(d.scope, { steps: 2, files: 5, cross: false, groups: [
         { nodeId: 'n_impl', label: 'Implementer', count: 2, paths: [p('/etc/hosts'), p('/Users/me/.zshrc', 'Read')] },

@@ -1,6 +1,3 @@
-// test/ask-widget-tools.test.mjs
-// The chat's widget tools (plan 01 C8, README S7) through createAskToolServer, the relay's way (no child process):
-// set_widgets and get_widgets on a temp home, the families joined after every spread, and deps.turnOrigin.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -15,7 +12,8 @@ import { createAskToolServer, turnOriginOf } from '../src/core/ask/mcp-stdio.mjs
 import { securityToolFamily } from '../src/core/ask/security-tools.mjs';
 import { chatWidgetsToolFamily } from '../src/core/ask/widget-tools.mjs';
 import { RUN_EVENT_NOT_APPLIED } from '../src/core/ask/run-events.mjs';
-import { readWidgetDoc, setWidgetFolded, setWidgetHidden } from '../src/core/chat-widgets/store.mjs';
+import { readWidgetDoc, setWidgetFolded, setWidgetHidden, writeWidgetList } from '../src/core/chat-widgets/store.mjs';
+import { defaultWidgetDeps } from '../src/core/ask/widget-deps.mjs';
 import { getDb } from '../src/core/db.mjs';
 
 useTempHome(after);
@@ -24,7 +22,6 @@ after(() => rmSync(projectDir, { recursive: true, force: true }));
 
 const ON = { WORCA_ASK_WIDGETS: '1', WORCA_ASK_TURN: 'person' };
 
-/** One tool server of a chat, called over JSON-RPC lines as the relay does. */
 function toolServer({ threadId, env = ON, extraDeps, turnOrigin } = {}) {
   const out = [];
   const srv = createAskToolServer({ threadId, env, write: (s) => out.push(s), log: () => {},
@@ -48,7 +45,6 @@ function toolServer({ threadId, env = ON, extraDeps, turnOrigin } = {}) {
   };
 }
 
-/** A test family: its own tool, whose handler reads deps.turnOrigin. */
 function originFamily({ deps, SCHEMA }) {
   return {
     defs: [{ name: 'read_turn_origin', description: 'test', inputSchema: SCHEMA.obj({}) }],
@@ -56,7 +52,6 @@ function originFamily({ deps, SCHEMA }) {
   };
 }
 
-// A neutral run: task → a → b → end (as test/chat-widgets-server-facts.test.mjs seeds it).
 const OUT = { id: 'out', type: 'md', when: 'always' };
 const node = (id, kind, label, inputs, outputs) => ({
   id, kind, key: kind === 'agent' ? `key_${id.slice(2)}` : null, x: 0, y: 0, label, color: '',
@@ -101,8 +96,6 @@ test('deps.turnOrigin: a test family in extraDeps.toolFamilies reads it in its h
   const t = createThread();
   const fam = { toolFamilies: [originFamily] };
   assert.deepEqual(await toolServer({ threadId: t.id, extraDeps: fam }).call('read_turn_origin'), { turnOrigin: 'person' }, 'from WORCA_ASK_TURN');
-  // A run-event turn calls only the tools of RUN_EVENT_TOOLS_ALLOWED (plan 06-3, README S22): the test tool is refused,
-  // and that refusal is what reading 'run-event' from WORCA_ASK_TURN gives.
   const refused = await toolServer({ threadId: t.id, env: { ...ON, WORCA_ASK_TURN: 'run-event' }, extraDeps: fam }).raw('read_turn_origin');
   assert.equal(refused.result.isError, true);
   assert.ok(refused.result.content[0].text.includes(RUN_EVENT_NOT_APPLIED), refused.result.content[0].text);
@@ -208,14 +201,12 @@ test('a set_widgets with a button checks it as the tool would', async () => {
   const P = (input) => ({ id: 'plans', title: 'Plans', rows: [{ label: 'Draft', state: 'done' }, { label: 'Review' }],
     buttons: [{ id: 'build', label: 'Build all in a row', propose: { tool: 'propose_run', input } }] });
   const pinned = (projectKey) => { const t = createThread(); updateThread(t.id, { context: { pinned: true, projectKey } }); return t.id; };
-  // propose_run on a missing project: refused with the tool's own words.
   const missing = pinned('gone-00000009');
   const r = await toolServer({ threadId: missing }).call('set_widgets', { widgets: [P({ title: 'Build all', brief: 'Build the plans' })] });
   assert.equal(r.ok, false);
   assert.deepEqual(r.errors.map((e) => e.code), ['proposal_refused']);
   assert.match(r.errors[0].message, /^The button "build" of "plans" carries a proposal that does not hold: .*gone-00000009.*\.$/);
   assert.equal(readWidgetDoc(missing).rev, 0);
-  // replaces is only for a turn's own proposals.
   const repo = mkdtempSync(join(tmpdir(), 'worca-widget-tools-repo-'));
   after(() => rmSync(repo, { recursive: true, force: true }));
   const g = (a) => spawnSync('git', a, { cwd: repo });
@@ -229,7 +220,6 @@ test('a set_widgets with a button checks it as the tool would', async () => {
   assert.deepEqual(replaces.errors.map((e) => [e.code, e.message]), [['proposal_refused',
     'The button "build" of "plans" carries a proposal that does not hold: replaces is only for the chat\'s own proposals.']]);
   assert.equal(readWidgetDoc(t).rev, 0);
-  // A valid one is stored, its proposal kept as written.
   const ok = await srv.call('set_widgets', { widgets: [P({ title: 'Build all', brief: 'Build the plans' })] });
   assert.equal(ok.ok, true, JSON.stringify(ok));
   assert.deepEqual(ok.shown, ['plans']);
@@ -269,12 +259,10 @@ test('a stored widget is not checked again: its run was deleted since, and it is
   const whole = await srv.call('set_widgets', { widgets: [bound, other] });
   assert.deepEqual([whole.ok, whole.changed], [true, false], JSON.stringify(whole));
   assert.equal((await srv.call('set_widgets', { widgets: [{ id: 'run' }, other] })).ok, true);
-  // Hidden (its record kept for Undo, not among the shown): an id-only entry is still not checked again.
   setWidgetHidden(t.id, 'run', true);
   const hid = await srv.call('set_widgets', { widgets: [{ id: 'run' }, other] });
   assert.equal(hid.ok, true, JSON.stringify(hid));
   assert.deepEqual(hid.hidden, ['run']);
-  // A new widget bound to it is checked.
   const fresh = await srv.call('set_widgets', { widgets: [other, { ...bound, id: 'run-2', title: 'Again' }] });
   assert.deepEqual(codes(fresh), ['bind_missing']);
 });
@@ -293,6 +281,19 @@ test('an id-only entry for a hidden widget whose Undo ended keeps it hidden in a
   assert.deepEqual(r.hidden, ['todo']);
   assert.deepEqual(readWidgetDoc(t.id).hidden.map((h) => h.id), ['todo']);
   assert.deepEqual(readWidgetDoc(t.id).widgets.map((w) => w.id), ['notes']);
+});
+
+test('a widget sent by id only keeps the change that a run made while the call was checked', async () => {
+  const t = createThread();
+  const { chatWidgets } = defaultWidgetDeps({ threadId: t.id, env: ON });
+  const notes = { id: 'notes', title: 'Notes', rows: [{ label: 'One' }, { label: 'Two' }] };
+  await chatWidgets.set({ widgets: [checklist(), notes] }, { turnOrigin: 'person' });
+  const pending = chatWidgets.set({ widgets: [{ id: 'todo' }, { ...notes, title: 'Notes 2' }] }, { turnOrigin: 'person' });
+  writeWidgetList(t.id, [checklist('done'), notes]);
+  assert.equal((await pending).ok, true);
+  const doc = readWidgetDoc(t.id);
+  assert.equal(doc.widgets.find((w) => w.id === 'todo').rows[1].state, 'done');
+  assert.equal(doc.widgets.find((w) => w.id === 'notes').title, 'Notes 2');
 });
 
 test('get_widgets reads the fold and the hidden ids', async () => {

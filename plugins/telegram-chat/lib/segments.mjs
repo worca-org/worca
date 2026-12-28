@@ -1,14 +1,5 @@
-/**
- * Shared NormalizedMessage segment renderer — one walk over msg.body with a
- * per-platform style table. Replaces six hand-rolled copies of the same
- * loop+switch across the telegram/slack/discord/webhook_out adapters
- * (arch review 2026-06).
- * @module render-segments
- */
-
 import { toSlackMrkdwn, toTelegramHtml, escapeSlackText } from './markdown.mjs';
 
-/** Shared 429-retry backoff schedule for adapter send() loops. */
 export const SEND_BACKOFF_DELAYS = [1000, 5000, 30000];
 
 export function escapeHtml(text) {
@@ -19,21 +10,6 @@ export function escapeHtml(text) {
     .replace(/"/g, '&quot;');
 }
 
-/**
- * A style table maps segment kinds to formatter functions.
- * `title` formats msg.title; `text` is the fallback for unknown kinds.
- * @typedef {{
- *   title: (t: string) => string,
- *   markdown: (v: string) => string,
- *   bold: (v: string) => string,
- *   code: (v: string) => string,
- *   code_block: (v: string) => string,
- *   link: (v: string, seg: {href?: string}) => string,
- *   text: (v: string) => string,
- * }} SegmentStyle
- */
-
-/** @type {SegmentStyle} Slack mrkdwn (all text escaped — <!channel> etc. are control sequences). */
 export const SLACK_STYLE = {
   title: (t) => `*${escapeSlackText(t)}*\n`,
   markdown: (v) => toSlackMrkdwn(v),
@@ -44,7 +20,6 @@ export const SLACK_STYLE = {
   text: (v) => escapeSlackText(v),
 };
 
-/** @type {SegmentStyle} Discord markdown (standard markdown passes through). */
 export const DISCORD_STYLE = {
   title: (t) => `**${t}**\n`,
   markdown: (v) => v ?? '',
@@ -55,7 +30,6 @@ export const DISCORD_STYLE = {
   text: (v) => v,
 };
 
-/** @type {SegmentStyle} Telegram HTML (parse_mode: HTML, escaped). */
 export const TELEGRAM_HTML_STYLE = {
   title: (t) => `<b>${escapeHtml(t)}</b>\n`,
   markdown: (v) => toTelegramHtml(v),
@@ -67,12 +41,6 @@ export const TELEGRAM_HTML_STYLE = {
   text: (v) => escapeHtml(v),
 };
 
-/**
- * Render a NormalizedMessage with the given style table.
- * @param {import('./adapter.js').NormalizedMessage} msg
- * @param {SegmentStyle} style
- * @returns {string}
- */
 export function renderSegments(msg, style) {
   const parts = [];
   if (msg.title) {

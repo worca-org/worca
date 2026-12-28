@@ -1,6 +1,3 @@
-// test/opencode-helpers.test.mjs — on an OpenCode run worca's helper jobs (title, night decider) run on Claude
-// (model-env.mjs helperEngineFor): Claude's engine, no opencode bin, never the OpenCode run's model. The memory defrag
-// is an agent node of the run and stays on OpenCode. The node prompt: OpenCode's fan-out directive and skills hint.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';

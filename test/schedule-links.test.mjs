@@ -1,6 +1,3 @@
-// test/schedule-links.test.mjs
-// The Schedules page's hash links: one place builds `#schedules/t:<id>` / `#schedules/s:<id>` and reads them back,
-// so the Runs list, search, chat and app.js never spell the route by hand.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { scheduleHref, parseScheduleParam, SCHEDULE_ROUTE } from '../ui/public/scheduled-runs/schedule-links.mjs';
@@ -26,7 +23,6 @@ test('parseScheduleParam: empty, activity, once, repeating, t:, s:, a bad id, a 
   assert.deepEqual(parseScheduleParam('repeating'), { open: null, done: false, legacy: true });
   assert.deepEqual(parseScheduleParam('t:abc_DEF-123'), { open: { kind: 'ticket', id: 'abc_DEF-123' }, done: false, legacy: false });
   assert.deepEqual(parseScheduleParam('s:sch_0badbeef'), { open: { kind: 'series', id: 'sch_0badbeef' }, done: false, legacy: false });
-  // An encoded id that decodes to a valid one is read back (what scheduleHref writes).
   assert.deepEqual(parseScheduleParam('t:ab%2Dc'), { open: { kind: 'ticket', id: 'ab-c' }, done: false, legacy: false });
   for (const bad of ['t:', 's:', 't:a b', 't:a/b', `t:${'x'.repeat(81)}`, 'x:abc', 't:%E0%A4%A', 's:<img>']) {
     assert.deepEqual(parseScheduleParam(bad), { open: null, done: false, legacy: true }, bad);

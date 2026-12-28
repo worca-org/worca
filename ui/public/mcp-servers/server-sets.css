@@ -1,8 +1,3 @@
-
-/* Connectors › Sets and Servers (mcp-view.mjs, mcp-definition-form.mjs): layout only; cards, chips, badges,
-   switches and buttons are the shared ones. */
-/* The page frame is Marketplace's (.mk-head, .mk-tabs, .mk-browse, .mk-rail) and Models' (.mdl-toolbar): this file only
-   places the Connectors parts. Row, state and chip colours come from .drow, .mdl-st and .mk-chip-*. */
 .cx-sets-page{flex-wrap:nowrap;}
 .cx-sets-page > .cx-rail{flex:0 0 232px;max-width:232px;}
 .cx-sets-page > .cx-detail{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:18px;}
@@ -45,14 +40,11 @@
 }
 @media (max-width:760px){.cx-sets-page{flex-wrap:wrap;}.cx-sets-page > .cx-rail{flex-basis:100%;max-width:none;}}
 .mcp-usedby{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0;}
-/* The row's inline notes read as labels beside the chips: --ink-2 keeps them at AA on the card. */
 .mcp-usedby .hint{margin-top:0;color:var(--ink-2);}
 .mcp-usedby > .chip{display:inline-flex;align-items:center;gap:6px;}
-.mcp-usedby > .chip:has(> .btn){padding-block:0;}   /* the 28px remove button sets the height */
-/* The rail keeps a set's name and its Built-in chip on one line; a fold's Status line wraps long errors. */
+.mcp-usedby > .chip:has(> .btn){padding-block:0;}
 .cx-rail .mk-facet-name{flex-direction:row;align-items:center;flex-wrap:wrap;gap:4px 8px;}
 .cx-sec-head .mk-count{margin-right:4px;}
-/* Errors and warnings stay one line on the Connectors page: an ellipsis, the full text in the tooltip (clipped()). */
 .cx-clip{display:block;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .cx-row > .mdl-st{min-width:0;max-width:min(280px,40%);}
 .cx-kv dd > .cx-clip{margin:0;}

@@ -1,170 +1,204 @@
-// test/ui-guide-hops.test.mjs — every onboarding-guide hop rings a control that exists.
-// The guides are hop objects in app.js's "// ── Guides ──" section: NAV(view, …) rings
-// `.nav button[data-nav="<view>"]` (NAV('new', …) rings the Runs page's #runs-new, which app.js draws in #runs-new-slot: New run has
-// no sidebar row); every other hop carries `target:` — a string, an array
-// of fallbacks, a helper call (`on('.rov-nums')`) or a named list (`card`). A hop whose
-// target never shows "gives up" (guide-spot), so a renamed selector kills a tour silently.
-import { test } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { JSDOM } from 'jsdom';
-import { checkRows } from './helpers/rows.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
+import { styleRules, zIndexOf } from './helpers/css-rules.mjs';
+import { GETTING_STARTED_STEPS } from '../ui/public/getting-started.mjs';
 
-const read = (p) => readFileSync(new URL(`../ui/public/${p}`, import.meta.url), 'utf8');
-const app = read('app.js');
-const start = app.indexOf('// ── Guides ─');
-const end = app.indexOf('\n// ── ', start + 12);            // the next banner ("Interface mode")
-const section = app.slice(start, end);
-const lineOf = (i) => app.slice(0, start + i).split('\n').length;
-const { document } = new JSDOM(readIndexHtml()).window;
-const roots = [document, ...[...document.querySelectorAll('template')].map((t) => t.content)];
-const resolves = (sel) => { try { return roots.some((r) => r.querySelector(sel)); } catch { return false; } };
+const TOURS = GETTING_STARTED_STEPS.map((s) => s.id).filter((id) => id !== 'claude');
+const PAIR = [
+  { key: 'alpha-00000001', name: 'alpha', path: '/a/alpha', exists: true, vcs: 'git' },
+  { key: 'beta-00000002', name: 'beta', path: '/a/beta', exists: true, vcs: 'git' },
+];
+const GRAPH = { version: 2, domain: 'coding', wires: [],
+  nodes: [{ id: 'n_task', kind: 'task', x: 60, y: 200, config: {} }, { id: 'n_end', kind: 'end', x: 960, y: 200, config: {} }] };
+const WORKFLOWS = [{ ...GRAPH, id: 'wf_default', name: 'Default' }, { ...GRAPH, id: 'wf_memory_defrag', name: 'Memory defragment', domain: 'general' }, { ...GRAPH, id: 'wf_mine', name: 'Mine' }];
+const AGENTS = [{ key: 'planner', displayName: 'Plan', origin: 'builtin', domain: 'coding', color: 'blue', metaVersion: 2,
+  inputs: [{ id: 'task', type: 'md', required: true }], outputs: [{ id: 'plan', type: 'md', when: 'always' }] }];
+const TEAM = { ...PAIR[0], slug: 'acme/alpha', hasOrigin: true, origin: 'github.com/acme/alpha' };
+const POLICY = { scope: { kind: 'project', id: TEAM.key, name: 'alpha', path: TEAM.path }, rows: [], local: {}, deviations: [], requirements: [], blockedPlugins: [], registry: [], canPublish: true,
+  policy: { home: TEAM.slug, homeKey: TEAM.key, sha: '3f2a1bc0', delegated: false, from: TEAM.slug, warnings: [], checkedAt: '2026-10-12T10:00:00.000Z', caps: null, workspaceRun: false,
+    doc: { schema: 1, title: '', notes: '', fields: {}, workspaceRuns: {}, catalogs: { guardrailSets: [], models: [] } } } };
 
-// Painted at runtime, so absent from index.html: selector -> [file, its painter (string or RegExp)].
-// The painter must still be in that file, and a leading `#id` scope must exist in the page.
-const RUNTIME = new Map([
-  ['#runs-list [data-run-id]', ['runs-list.mjs', 'a.dataset.runId = r.runId']],                 // the Runs list card
-  ['#projects-list .pl-item', ['app.js', /function buildProjectRow\(p\) \{\s*const item = document\.createElement\('div'\);\s*item\.className = 'pl-item';/]],
-  ['#projects-list .pl-row', ['app.js', /function buildProjectRow\(p\) \{[\s\S]{0,300}row\.className = 'pl-row';/]],
-  ['#wfv-library .wfl-wf', ['workflows/library.mjs', /wfl-wf/]],                                // the Library's Workflows rows
-  ['#wfv-library #wfl-tab-workflows', ['workflows/library.mjs', 'b.id = `wfl-tab-${t}`']],   // the selector's Workflows tab
-  ['#wfv-library .wfl-folder[data-folder][aria-expanded="false"]', ['workflows/library.mjs', 'row.dataset.folder = key']],   // a folded folder on Default's path
-  ['#wfv-library .wfl-head.is-searching #wfl-close', ['workflows/library.mjs', /closeBtn\.id = 'wfl-close';[\s\S]*head\.classList\.toggle\('is-searching'/]],   // ✕ on an open search
-  ['.ask-input', ['ask-panel.mjs', "el.input.className = 'ask-input'"]],
-  ['.ask-send', ['ask-panel.mjs', "make('button', 'btn btn-primary btn-icon ask-send')"]],
-  ['.ask-transcript', ['ask-panel.mjs', "make('div', 'ask-transcript')"]],
-  ['#pd-tab-team', ['app.js', /btn\.id = `\$\{idPrefix\}-tab-\$\{t\.key\}`/]],                  // initDetailTabs, idPrefix 'pd' + PD_TABS key 'team'
-  ['#proj-detail .pd-team-metrics', ['app.js', 'card.className = `card pd-team-card pd-team-${which}`']],  // buildPdTeam, which = metrics | policy
-  ['#proj-detail .pd-team-policy', ['app.js', 'card.className = `card pd-team-card pd-team-${which}`']],
-  ['#proj-detail .tm-enable', ['team-metrics-surfaces.mjs', "btn(doc, 'tm-enable',"]],
-  ['#plugin-modal .tm-enable-submit', ['app.js', "'btn btn-primary btn-sm tm-enable-submit'"]],
-  ['#proj-detail .tp-cell', ['team-policy-view.mjs', "'tm-cell tp-cell'"]],
-  ['#proj-detail .tp-enable', ['team-policy-view.mjs', "btn(doc, 'tp-enable',"]],
-  ['#plugin-modal .tp-enable-submit', ['app.js', "'btn btn-primary btn-sm tp-enable-submit'"]],
-  ['#plugin-modal .pl-needs-git', ['team-metrics-surfaces.mjs', "sub.append(' · ', h(doc, 'span', 'badge waiting pl-needs-git', 'Needs git'))"]],   // the setup dialogs' origin line (P6; team-policy-view.mjs paints the same)
-  ['#tp-body .tp-edit', ['team-policy-view.mjs', "'btn btn-sm tp-edit'"]],
-  ['#mode-cards [data-level-choice]', ['ui-level.mjs', 'data-level-choice="${id}"']],            // the mode dialog's cards
-  ['#lvl-menu [data-level-choice]', ['ui-level.mjs', "if (!side.querySelector('[data-level-choice]')) side.innerHTML = levelMenuHtml(lvl);"]],   // the account menu's Interface mode side menu
-]);
-// `target:` keys in the section that are not hop definitions.
-const NOT_HOPS = new Set(['null', 'hop.target']);              // runGuideFor's state object; runGuide's createGuideSpot call
-
-function painted(sel) {
-  if (!RUNTIME.has(sel)) return false;
-  const [file, painter] = RUNTIME.get(sel);
-  const src = read(file);
-  assert.ok(typeof painter === 'string' ? src.includes(painter) : painter.test(src), `${sel}: its painter is gone from ${file}`);
-  const scope = sel.match(/^#[\w-]+(?=\s)/);
-  assert.ok(!scope || resolves(scope[0]), `${sel}: ${scope?.[0]} is not in index.html`);
-  return true;
-}
-// One JS expression: read to the first top-level `,` `;` newline or unmatched closer.
-function readExpr(src, i) {
-  const close = { '[': ']', '(': ')', '{': '}' }; const stack = []; let quote = null;
-  for (let j = i; j < src.length; j++) {
-    const ch = src[j];
-    if (quote) { if (ch === '\\') j++; else if (ch === quote) quote = null; continue; }
-    if (ch === "'" || ch === '"' || ch === '`') quote = ch;
-    else if (close[ch]) stack.push(close[ch]);
-    else if (stack.length && ch === stack[stack.length - 1]) stack.pop();
-    else if (!stack.length && /[,;\n)\]}]/.test(ch)) return src.slice(i, j);
-  }
-  return src.slice(i);
-}
-// String literals in an expression; a template's `="${x}"` becomes attribute presence, any other `${}` drops it.
-const literals = (expr) => [...expr.matchAll(/'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g)]
-  .map((m) => (m[3] !== undefined ? m[3].replace(/="\$\{[^}]*\}"/g, '') : m[1] ?? m[2]))
-  .filter((s) => !s.includes('${'));
-// A hop whose target is a name (`target: card`) reads that const's own literals.
-const named = (name) => { const m = section.match(new RegExp(`const ${name} = `)); return m ? readExpr(section, m.index + m[0].length) : ''; };
-
-test('every guide hop has at least one target that exists in the page', async () => {
-  const hops = [];
-  for (const m of section.matchAll(/\bNAV\(\s*'([\w-]+)'/g)) hops.push({ line: lineOf(m.index), expr: m[0], targets: [m[1] === 'new' ? '#runs-new-slot' : `.nav button[data-nav="${m[1]}"]`] });   // #runs-new: app.js draws it in this slot
-  for (const m of section.matchAll(/\btarget:\s*/g)) {
-    const expr = readExpr(section, m.index + m[0].length).trim();
-    if (NOT_HOPS.has(expr)) continue;
-    const targets = /^[A-Za-z_$][\w$]*$/.test(expr) ? literals(named(expr)) : literals(expr);
-    hops.push({ line: lineOf(m.index), expr, targets });
-  }
-  assert.ok(hops.length > 40, `parsed ${hops.length} hops from the guides section (bounds wrong?)`);
-  await checkRows([
-    ...hops.map(({ line, expr, targets }) => ({
-      name: `app.js:${line} ${targets.join(' | ') || expr}`,
-      run: () => {
-        assert.ok(targets.length, `cannot read the target expression ${expr} (extend the parser or NOT_HOPS)`);
-        assert.ok(targets.some((s) => resolves(s) || painted(s)), 'no target resolves in index.html, a <template> or RUNTIME');
-      },
-    })),
-    { name: 'every RUNTIME entry is still a hop target', run: () => {
-      const used = new Set(hops.flatMap((h) => h.targets));
-      assert.deepEqual([...RUNTIME.keys()].filter((s) => !used.has(s)), []);
-    } },
-  ]);
+const box = { projects: [], team: {} };
+let phone = false;
+const ok = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+const app = useSharedApp({ before, beforeEach, after }, {
+  matchMedia: (query) => ({ media: query, get matches() { return phone && query.includes('max-width'); }, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }),
+  fetchHandler: (url, opts) => {
+    const path = url.split('?')[0];
+    if (path === '/api/onboarding') return ok({ steps: { claude: true }, claude: { bin: 'claude', hint: null }, hidden: false, welcomeSeen: true, setupFinished: true, fresh: false });
+    if (path === '/api/settings' && opts.method === 'POST') return ok(JSON.parse(opts.body));
+    if (path === '/api/projects') return ok({ projects: box.projects });
+    if (path === '/api/workflows') return ok({ workflows: url.includes('archived') ? [] : WORKFLOWS });
+    if (path === '/api/agents') return ok({ agents: AGENTS });
+    if (path === '/api/scripts') return ok({ scripts: [] });
+    if (path === '/api/workspaces') return ok({ workspaces: [] });
+    if (path === '/api/team-metrics/scopes') return ok({ projects: [{ ...TEAM, enabled: false, record: true, recordsLocally: false, ...box.team }], workspaces: [], scopes: { projects: [], workspaces: [] }, anyEnabled: false });
+    if (path === '/api/policy/scopes') {
+      return ok({ projects: [{ ...TEAM, present: false, carries: false, ...box.team }], workspaces: [], homes: [], requirements: [], blockedPlugins: [], anyEnabled: true,
+        scopes: { projects: [{ id: `project:${TEAM.key}`, label: TEAM.slug, name: 'alpha', home: TEAM.slug, follows: null }], workspaces: [] } });
+    }
+    if (path === '/api/policy') return ok(POLICY);
+    return null;
+  },
 });
+const $ = (sel) => app.document.querySelector(sel);
+const show = async (hash) => { app.go(hash); await app.settle(12); };
+const press = async (sel) => { assert.ok($(sel), `no ${sel} to press`); $(sel).click(); await app.settle(12); };
+const type = async (sel, value) => { $(sel).value = value; $(sel).dispatchEvent(new app.window.Event('input', { bubbles: true })); await app.settle(6); };
+const setProjects = async (list) => { box.projects = list; app.recv({ type: 'projects-changed' }); await app.settle(12); };
+const shown = (node) => !!node && !node.closest('[hidden], .hidden');
 
-// The Workflows view's stage (`.wfv-stage{…isolation:isolate}`) and its floating bars (`.wfv-float{position:absolute;
-// z-index:20}`) are stacking contexts: a ringed control inside one (`.guide-target`, z 45) stays UNDER the guide's
-// scrim (z 44) unless the hop also lifts each of them (`.guide-lift`). Chrome then sends the click to the scrim and
-// the tour sticks on that hop ("Leave the editor" never leaves); jsdom has no cascade, so this pins the hop text.
-test('a hop ringing a control inside the Workflows stage lifts every stacking context around it', () => {
-  const css = readStyleCss();
-  assert.match(css, /\.wfv-float\{[^}]*position:absolute;[^}]*z-index:\d+/, 'the floating bars are a stacking context');
-  assert.match(css, /\.wfv-stage\{[^}]*isolation:isolate/, 'the stage is a stacking context');
-  const rows = [];
-  for (const m of section.matchAll(/\btarget:\s*/g)) {
-    const expr = readExpr(section, m.index + m[0].length).trim();
-    if (NOT_HOPS.has(expr) || /^[A-Za-z_$][\w$]*$/.test(expr)) continue;
-    for (const sel of literals(expr)) {
-      let node = null; try { node = document.querySelector(sel); } catch { /* not a selector */ }
-      const traps = node ? ['.wfv-float', '.wfv-stage'].map((c) => node.closest(c)).filter(Boolean) : [];
-      if (!traps.length) continue;
-      const hop = readExpr(section, section.lastIndexOf('{ id:', m.index));
-      const lift = literals((hop.match(/\blift:\s*(\[[^\]]*\])/) || [])[1] || '');
-      for (const t of traps) rows.push({ at: `app.js:${lineOf(m.index)} ${sel} under .${t.className.split(' ')[0]}`, ok: lift.some((l) => t.matches(l)) });
+test('every stop of every tour rings a control the page shows, and lifts what would keep it under the tour\'s shade', async () => {
+  const unseen = new Map(); const seen = new Set(); const unlifted = new Set(); const trapped = new Set();
+  const look = (tour = {}) => {
+    for (const step of TOURS) {
+      for (const hop of app.window.__np.gsHops(step, { passed: new Set(), ...tour }).filter(Boolean)) {
+        for (const sel of [hop.target].flat()) {
+          const node = $(sel);
+          if (shown(node)) { seen.add(sel); unseen.delete(sel); } else if (!seen.has(sel)) unseen.set(sel, `${step} › ${hop.id}`);
+          for (let up = node?.closest('.wfv-float, .wfv-stage, .wfl'); up; up = up.parentElement.closest('.wfv-float, .wfv-stage, .wfl')) {
+            const at = `${step} › ${hop.id} in .${up.classList[0]}`;
+            trapped.add(at);
+            if (!(hop.lift || []).some((l) => up.matches(l))) unlifted.add(at);
+          }
+        }
+      }
+    }
+  };
+
+  await setProjects([]);
+  await show('projects');
+  look();
+  await press('#project-add-btn');
+  for (const way of ['new', 'folder', 'clone']) { await press(`#proj-add-tab-${way}`); look(); }
+  await press('#proj-add-tab-new');
+  app.document.getElementById('project-add-modal').classList.add('hidden');
+  await setProjects(PAIR);
+  for (const hash of ['projects', 'new', 'chat', 'workspaces', 'workspace-create']) { await show(hash); look(); }
+
+  await show('workflows');
+  if (!shown($('#wfv-library'))) await press('#wfv-lib-toggle');
+  await press('#wfl-tab-workflows');
+  const folded = (key) => {
+    const row = $(`#wfv-library .wfl-folder[data-folder="${key}"][aria-expanded="false"]`);
+    const hop = app.window.__np.gsHops('workflows', { passed: new Set() }).find((h) => h?.id === 'folder');
+    assert.ok(row, `${key} is folded`);
+    assert.equal(hop.target.map((sel) => $(sel)).find(shown)?.dataset.folder, key, 'so it is the one to open');
+    look();
+    return row;
+  };
+  folded('workflows/_builtin/coding').click();
+  await app.settle(12);
+  look();
+  await press('#wfv-library .wfl-folder[data-folder="workflows/_builtin"]');
+  folded('workflows/_builtin');
+  await press('#wfl-filter-btn');
+  await type('#wfl-filter', 'zzz');
+  look();
+  await press('#wfl-close');
+
+  const runId = app.uid();
+  app.recv({ type: 'hello', runs: [{ runId, title: 'Demo run', status: 'running', projectDir: PAIR[0].path, kind: 'run' }] });
+  await show('runs');
+  look();
+  await show(`running/${runId}`);
+  look();
+  app.recv({ type: 'question', runId, id: 'q-1', kind: 'questions', payload: { questions: [{ id: 'q1', question: 'Which store?', options: ['a', 'b'], allowFreeText: true }] } });
+  await app.settle(12);
+  look();
+
+  await show(`projects/${TEAM.key}`);
+  look();
+  for (const team of [{}, { needsGit: true, slug: 'gitlab.com/acme/alpha', origin: 'gitlab.com/acme/alpha' }, { hasOrigin: false, slug: null, origin: null }]) {
+    box.team = team;
+    await show(`projects/${TEAM.key}/team`);
+    for (const type of ['team-metrics-changed', 'team-policy-changed']) app.recv({ type });
+    await app.settle(12);
+    look();
+    for (const cls of team.hasOrigin === false ? [] : ['tm', 'tp']) {
+      await press(`#proj-detail .${cls}-enable`);
+      look();
+      await press('#plugin-modal-close');
     }
   }
-  assert.ok(rows.length >= 4, `found ${rows.length} trapped hops (the Library toggle, the canvas, the chat and Back at least)`);
-  assert.deepEqual(rows.filter((r) => !r.ok).map((r) => r.at), []);
+  box.team = {};
+  look({ enabled: true });
+  await show('team-policy');
+  look({ enabled: true });
+
+  assert.deepEqual([...unseen].map(([sel, by]) => `${by}: ${sel}`), []);
+  assert.deepEqual([...unlifted], []);
+  assert.ok(trapped.size >= 7, `the walk met ${[...trapped].join(', ')}`);
 });
 
-// At <= 760 px the Library is an overlay (Task C1: `@media (max-width:760px){.wfl{position:absolute;…z-index:35…}}`):
-// a stacking context under the guide's scrim (z 44). A hop ringing a control inside it (the selector's Workflows tab,
-// Default's folder, ✕ on an open search, a saved workflow's row) must lift `.wfl` too, or Chrome sends the click to the
-// scrim and the tour sticks on "Switch the Library to Workflows" — on a narrow window only (wider, the Library is a
-// plain flex column). Its rows are painted at runtime: resolve them by their `#id` scope.
-test('a hop ringing a control inside the Library lifts the Library (its narrow-screen overlay is a stacking context)', () => {
-  const rows = [];
-  for (const m of section.matchAll(/\btarget:\s*/g)) {
-    const expr = readExpr(section, m.index + m[0].length).trim();
-    if (NOT_HOPS.has(expr) || /^[A-Za-z_$][\w$]*$/.test(expr)) continue;
-    for (const sel of literals(expr)) {
-      const scope = (sel.match(/^#[\w-]+/) || [])[0];
-      let node = null; try { node = document.querySelector(sel) || (scope ? document.querySelector(scope) : null); } catch { /* not a selector */ }
-      const lib = node ? node.closest('.wfl') : null;
-      if (!lib) continue;
-      const hop = readExpr(section, section.lastIndexOf('{ id:', m.index));
-      const lift = literals((hop.match(/\blift:\s*(\[[^\]]*\])/) || [])[1] || '');
-      rows.push({ at: `app.js:${lineOf(m.index)} ${sel}`, ok: lift.some((l) => lib.matches(l)) });
-    }
+test('the Workflows page\'s bars and stage are the stacking contexts those stops lift', () => {
+  const css = styleRules();
+  const body = (sel) => css.filter((r) => r.sel === sel && !r.media).map((r) => r.body).join(';');
+  assert.match(body('.wfv-float'), /position:\s*absolute/);
+  assert.ok(zIndexOf(body('.wfv-float')) > 0, 'a number, not auto');
+  assert.match(body('.wfv-stage'), /isolation:\s*isolate/);
+});
+
+test('a ringed control and its lifted bar lie above the scrim whatever their own z-index', () => {
+  const css = styleRules();
+  const body = (sel) => css.filter((r) => r.sel === sel && !r.media).map((r) => r.body).join(';');
+  for (const sel of ['.guide-target', '.guide-lift']) {
+    assert.ok(zIndexOf(body(sel)) > zIndexOf(body('.guide-scrim')), sel);
+    assert.match(body(sel), /z-index:[^;]+!important/, sel);
   }
-  assert.ok(rows.length >= 5, `found ${rows.length} hop targets inside the Library (the Workflows tab, Default's folder, ✕ on an open search and the two Open Default targets at least)`);
-  assert.deepEqual(rows.filter((r) => !r.ok).map((r) => r.at), []);
 });
 
-// The Library's selector switches sections and its folders open in place: the Workflows tour picks the Workflows tab,
-// opens the folder holding Default, then Default itself. The folder comes from the Library (`folderOf`), never a
-// hard-coded domain. A search query lists flat (no folder rows), so the folder hop falls back to ✕ on the open search,
-// which closes it and clears it.
-test('the Workflows tour reaches Default through the Library\'s selector and folders', () => {
-  const at = section.indexOf("case 'workflows': {");
-  assert.ok(at > 0, 'the Workflows tour is in the guides section');
-  const tour = section.slice(at, section.indexOf("\n    case '", at + 1));
-  assert.deepEqual([...tour.matchAll(/\{ id: '([\w-]+)'/g)].map((m) => m[1]).slice(0, 4), ['library', 'tab', 'folder', 'open']);
-  assert.match(tour, /id: 'tab', target: '#wfv-library #wfl-tab-workflows'/);
-  assert.match(tour, /id: 'folder', target: \[\.\.\.defFolders\.map\(\(f\) => `#wfv-library \.wfl-folder\[data-folder="\$\{f\}"\]\[aria-expanded="false"\]`\), '#wfv-library \.wfl-head\.is-searching #wfl-close'\]/);
-  assert.match(tour, /const defPath = wfvLibrary \? wfvLibrary\.folderOf\('workflow', 'wf_default'\) : \['workflows'\];/);
-  assert.match(tour, /const defFolders = folderKeys\(defPath\);/);
+async function startTour(t, { level, step = 'workspace' }) {
+  await app.fresh({ level });
+  await setProjects(PAIR);
+  restoreAfter(t, app.window.Element.prototype, 'getBoundingClientRect');
+  app.window.Element.prototype.getBoundingClientRect = function () { const n = shown(this) ? 20 : 0; return { x: 10, y: 10, top: 10, left: 10, width: n, height: n, right: 10 + n, bottom: 10 + n }; };
+  t.after(async () => { app.document.dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape' })); await app.settle(6); });
+  await show('getting-started');
+  await press(`.gs-tile[data-step="${step}"]`);
+  const rings = async (sel) => {
+    for (let i = 0; i < 100 && $('.guide-layer')?.dataset.target !== sel; i++) await new Promise((r) => setTimeout(r, 20));
+    assert.equal($('.guide-layer')?.dataset.target, sel);
+    assert.ok(shown($(sel)), `${sel} is on the page`);
+  };
+  return { rings };
+}
+
+test('a mode lowered mid-tour in the Interface mode dialog: the tour rings the card to choose, then Done, then goes on', async (t) => {
+  const { rings } = await startTour(t, { level: 'advanced' });
+  await rings('.nav button[data-nav="workspaces"]');
+  await show('settings/general');
+  await press('#modeSettingsChange');
+  await press('#mode-cards [data-level-choice="simple"]');
+  await rings('#mode-cards [data-level-choice="advanced"]');
+  await press('#mode-cards [data-level-choice="advanced"]');
+  await rings('#mode-done');
+  await press('#mode-done');
+  await rings('.nav button[data-nav="workspaces"]');
+});
+
+test('on a phone the tour first rings the menu button, then the entry in the open drawer', async (t) => {
+  t.after(() => { phone = false; });
+  phone = true;
+  const { rings } = await startTour(t, { level: 'expert' });
+  await rings('#mbar-menu');
+  assert.ok($('.topnav').classList.contains('guide-lift'), 'the bar holding it is lifted');
+  await press('#mbar-menu');
+  await rings('.nav button[data-nav="workspaces"]');
+  assert.ok($('.sidebar').classList.contains('guide-lift'), 'and so is the drawer');
+});
+
+test('the Workflows tour, once its user leaves the editor, goes on to New run and never sends them back', async (t) => {
+  const { rings } = await startTour(t, { level: 'expert', step: 'workflows' });
+  await rings('.nav button[data-nav="workflows"]');
+  await show('workflows');
+  await type('#wfv-name', 'Mine');
+  for (let i = 0; i < 10 && $('.guide-layer').dataset.target !== '#wfv-back'; i++) {
+    await press($('.guide-next') ? '.guide-next' : $('.guide-layer').dataset.target);
+  }
+  await press('#wfv-back');
+  await rings('.nav button[data-nav="runs"]');
+  await show('new');
+  await rings('#projectSelect');
 });

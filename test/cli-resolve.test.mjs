@@ -1,6 +1,3 @@
-// test/cli-resolve.test.mjs — the shared engine-CLI resolver (src/core/cli-resolve.mjs):
-// a Windows npm `.cmd` shim becomes a spawnable program (native .exe or `node <script>`),
-// never a shell. Everything is injected (platform/PATH/fs), so no Windows host is needed.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -46,7 +43,7 @@ test('b. only the npm shim, native copilot.exe nested under it: source npm with 
   assert.equal(explainUnspawnableCli('copilot', COPILOT_CLI, { ...WIN, exists: has(SHIM, COPILOT_NESTED), isNativeExe: has(COPILOT_NESTED) }), null);
 });
 
-test('c. hoisted layout; the host arch is tried first; the first shim WITH a candidate wins while `shim` names the first', () => {
+test('c. hoisted layout; the host arch is tried first; an unresolvable first shim loses to a later candidate while `shim` names the first', () => {
   assert.equal(resolveCliBin('copilot', COPILOT_CLI, { ...WIN, exists: has(SHIM, COPILOT_HOISTED), isNativeExe: () => true }).bin, COPILOT_HOISTED);
   const arm = join(NPM, 'node_modules', '@github', 'copilot', 'node_modules', '@github', 'copilot-win32-arm64', 'copilot.exe');
   const both = resolveCliBin('copilot', COPILOT_CLI, { ...WIN, arch: 'arm64', exists: has(SHIM, COPILOT_NESTED, arm), isNativeExe: () => true });
@@ -54,7 +51,7 @@ test('c. hoisted layout; the host arch is tried first; the first shim WITH a can
   const other = 'D:\\other';
   const shim2 = join(other, 'copilot.cmd');
   const cand2 = join(other, 'node_modules', '@github', 'copilot-win32-x64', 'copilot.exe');
-  const r = resolveCliBin('copilot', COPILOT_CLI, { ...WIN, pathEnv: `${NPM};${other}`, exists: has(SHIM, shim2, cand2), isNativeExe: () => true });
+  const r = resolveCliBin('copilot', COPILOT_CLI, { ...WIN, pathEnv: `${NPM};${other}`, exists: has(SHIM, shim2, cand2), isNativeExe: () => true, readFile: () => '' });
   assert.equal(r.bin, cand2);
   assert.equal(r.shim, SHIM);
 });
@@ -68,11 +65,111 @@ test('d. codex vendor layout expands {triple} for x64 and arm64', () => {
   assert.equal(arm.bin, vendor('arm64', 'aarch64-pc-windows-msvc'));
 });
 
-test('e. a real .exe later on PATH beats a shim earlier on PATH', () => {
+test('e. PATH order: a usable shim earlier on PATH beats a .exe later; within one folder the .exe wins', () => {
   const exe = join('D:\\bin', 'copilot.exe');
   const r = resolveCliBin('copilot', COPILOT_CLI, { ...WIN, pathEnv: `${NPM};D:\\bin`, exists: has(SHIM, COPILOT_NESTED, exe), isNativeExe: () => true });
-  assert.equal(r.source, 'exe');
-  assert.equal(r.bin, 'copilot');
+  assert.equal(r.source, 'npm');
+  assert.equal(r.bin, COPILOT_NESTED);
+  const same = resolveCliBin('copilot', COPILOT_CLI, { ...WIN, exists: has(SHIM, COPILOT_NESTED, join(NPM, 'copilot.exe')), isNativeExe: () => true });
+  assert.deepEqual([same.source, same.bin], ['exe', 'copilot']);
+});
+
+test('e2. a folder with only an unresolvable shim (placeholder, unknown interpreter) does not win over a later .exe', () => {
+  const exists = has(SHIM, COPILOT_NESTED, join('D:\\bin', 'copilot.exe'));
+  const o = { ...WIN, pathEnv: `${NPM};D:\\bin`, exists, isNativeExe: () => false };
+  for (const readFile of [() => '', () => NODE_SHIM('x.sh').replace('SET "_prog=node"', 'SET "_prog=sh"')]) {
+    const r = resolveCliBin('copilot', COPILOT_CLI, { ...o, readFile });
+    assert.deepEqual([r.source, r.bin], ['exe', 'copilot']);
+    assert.equal(explainUnspawnableCli('copilot', COPILOT_CLI, { ...o, readFile }), null);
+  }
+});
+
+test('e3. a later folder whose shim names a node script wins over an earlier unresolvable one', () => {
+  const later = join('D:\\n', 'copilot.cmd');
+  const script = join('D:\\n', 'x', 'c.js');
+  const readFile = (p) => (p === later ? NODE_SHIM('x\\c.js') : '');
+  const r = resolveCliBin('copilot', COPILOT_CLI, { ...WIN, pathEnv: `${NPM};D:\\n`, exists: has(SHIM, later, script), readFile });
+  assert.equal(r.source, 'node');
+  assert.deepEqual(r.prefixArgs, [script]);
+});
+
+const VSCODE = 'C:\\Users\\u\\AppData\\Local\\Programs\\Microsoft VS Code\\bin';
+const LAUNCHER_DIR = 'c:\\Users\\u\\AppData\\Roaming\\Code\\User\\globalStorage\\github.copilot-chat\\Copilot-Shim';
+const LAUNCHER = join(LAUNCHER_DIR, 'copilot.exe');
+const STANDALONE = join('D:\\bin', 'copilot.exe');
+const at = (dirs, ...files) => ({ ...WIN, pathEnv: dirs.join(';'), exists: has(...files), isNativeExe: () => true });
+
+test('v1. the issue PATH (npm, then copilot-shim) and the reverse order both run the npm binary', () => {
+  for (const dirs of [[NPM, VSCODE, LAUNCHER_DIR], [LAUNCHER_DIR, NPM], [`"${LAUNCHER_DIR}\\"`, NPM]]) {
+    const quoted = join(`${LAUNCHER_DIR}\\`, 'copilot.exe');
+    const r = resolveCliBin('copilot', COPILOT_CLI, at(dirs, SHIM, COPILOT_NESTED, LAUNCHER, quoted));
+    assert.deepEqual([r.source, r.bin], ['npm', COPILOT_NESTED], dirs.join(';'));
+  }
+});
+
+test('v2. copilot-shim before a standalone .exe: the full path, since the bare name would start the launcher', () => {
+  const o = at([LAUNCHER_DIR, 'D:\\bin'], LAUNCHER, STANDALONE);
+  const r = resolveCliBin('copilot', COPILOT_CLI, o);
+  assert.deepEqual([r.source, r.bin, r.prefixArgs], ['exe', STANDALONE, []]);
+  assert.ok(r.note.includes(STANDALONE));
+  assert.deepEqual(cliReady('copilot', COPILOT_CLI, o), { ready: true, bin: STANDALONE, hint: null });
+  assert.equal(explainUnspawnableCli('copilot', COPILOT_CLI, o), null);
+  assert.equal(resolveCliBin('copilot', COPILOT_CLI, at(['D:\\bin', LAUNCHER_DIR], LAUNCHER, STANDALONE)).bin, 'copilot');
+});
+
+test('v3. the launcher is used when it is the only usable Copilot', () => {
+  for (const o of [
+    at([LAUNCHER_DIR], LAUNCHER),
+    { ...at([LAUNCHER_DIR, NPM], LAUNCHER, SHIM), readFile: () => '' },
+  ]) {
+    const r = resolveCliBin('copilot', COPILOT_CLI, o);
+    assert.deepEqual([r.source, r.bin], ['exe', 'copilot']);
+    assert.deepEqual(cliReady('copilot', COPILOT_CLI, o), { ready: true, bin: 'copilot', hint: null });
+    assert.equal(explainUnspawnableCli('copilot', COPILOT_CLI, o), null);
+  }
+});
+
+test('v4. an explicit path to the launcher stays as given; other CLIs have no last-resort folder', () => {
+  const o = at([NPM], SHIM, COPILOT_NESTED, LAUNCHER);
+  assert.equal(resolveCliBin(LAUNCHER, COPILOT_CLI, o).bin, LAUNCHER);
+  const codex = at([LAUNCHER_DIR, 'D:\\bin'], join(LAUNCHER_DIR, 'codex.exe'), join('D:\\bin', 'codex.exe'));
+  assert.equal(resolveCliBin('codex', CODEX_CLI, codex).bin, 'codex');
+});
+
+test('v5. a copilot.com earlier on PATH would take the bare name: the full path of the chosen .exe', () => {
+  const r = resolveCliBin('copilot', COPILOT_CLI, at(['D:\\com', 'D:\\bin'], join('D:\\com', 'copilot.com'), STANDALONE));
+  assert.equal(r.bin, STANDALONE);
+});
+
+test('v6. memo: neither a launcher fallback nor a bare-name .exe is served once PATH would pick another file', () => {
+  const root = tmpDir('worca-cc-launcher-');
+  const [shimDir, npm, bin] = ['copilot-shim', 'npm', 'bin'].map((d) => join(root, d));
+  for (const d of [shimDir, join(npm, 'x'), bin]) mkdirSync(d, { recursive: true });
+  _testing.set({ readFile: () => NODE_SHIM('x\\c.js') });
+  const savedPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  const savedPath = process.env.PATH;
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  try {
+    process.env.PATH = `${shimDir};${npm};${bin}`;
+    const resolve = () => resolveCliBin('copilot', COPILOT_CLI);
+    writeFileSync(join(shimDir, 'copilot.exe'), '');
+    assert.equal(resolve().bin, 'copilot');
+    writeFileSync(join(bin, 'copilot.exe'), '');
+    assert.equal(resolve().bin, join(bin, 'copilot.exe'));
+    rmSync(join(shimDir, 'copilot.exe'));
+    assert.equal(resolve().bin, 'copilot');
+    writeFileSync(join(shimDir, 'copilot.exe'), '');
+    assert.equal(resolve().bin, join(bin, 'copilot.exe'));
+    rmSync(join(shimDir, 'copilot.exe'));
+    assert.equal(resolve().bin, 'copilot');
+    rmSync(join(bin, 'copilot.exe'));
+    writeFileSync(join(npm, 'copilot.cmd'), '');
+    writeFileSync(join(npm, 'x', 'c.js'), '');
+    assert.equal(resolve().source, 'node');
+  } finally {
+    Object.defineProperty(process, 'platform', savedPlatform); process.env.PATH = savedPath;
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('f. a pure-JS shim resolves to node + the entry script; node.exe next to the shim wins, else PATH, else execPath', () => {
@@ -143,12 +240,12 @@ test('m. memo: a second uninjected call does no probing; a PATH change re-probes
     process.env.PATH = empty;
     assert.equal(resolveCliBin('zzmemo', GENERIC_CLI).source, 'as-is');
     process.env.PATH = dir;
-    assert.equal(resolveCliBin('zzmemo', GENERIC_CLI).source, 'node');   // as-is was not cached
+    assert.equal(resolveCliBin('zzmemo', GENERIC_CLI).source, 'node');
     assert.equal(reads, 1);
     assert.equal(resolveCliBin('zzmemo', GENERIC_CLI).source, 'node');
-    assert.equal(reads, 1);                                              // served from the memo
+    assert.equal(reads, 1);
     process.env.PATH = empty;
-    assert.equal(resolveCliBin('zzmemo', GENERIC_CLI).source, 'as-is');  // another PATH, another key
+    assert.equal(resolveCliBin('zzmemo', GENERIC_CLI).source, 'as-is');
   } finally {
     Object.defineProperty(process, 'platform', savedPlatform); process.env.PATH = savedPath;
     rmSync(dir, { recursive: true, force: true }); rmSync(empty, { recursive: true, force: true });
@@ -202,7 +299,7 @@ test('p. memo: a resolution whose target vanished is dropped and probed again', 
     process.env.PATH = dir;
     assert.equal(resolveCliBin('zzstale', GENERIC_CLI).source, 'node');
     rmSync(join(dir, 'x', 'z.js'));
-    assert.equal(resolveCliBin('zzstale', GENERIC_CLI).source, 'as-is');   // stale entry not served
+    assert.equal(resolveCliBin('zzstale', GENERIC_CLI).source, 'as-is');
     assert.equal(reads, 2);
   } finally {
     Object.defineProperty(process, 'platform', savedPlatform); process.env.PATH = savedPath;
@@ -223,4 +320,23 @@ test('cliNotInstalled: a missing binary in words, naming its env var; null when 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('cliReady on POSIX: a folder or a file that is not executable is not ready', { skip: process.platform === 'win32' }, async () => {
+  const { chmodSync } = await import('node:fs');
+  const dir = tmpDir('worca-cc-ready-');
+  const folder = join(dir, 'claude-dir');
+  const plain = join(dir, 'claude-plain');
+  const prog = join(dir, 'claude-prog');
+  mkdirSync(folder);
+  writeFileSync(plain, '#!/bin/sh\n');
+  writeFileSync(prog, '#!/bin/sh\n');
+  chmodSync(plain, 0o644);
+  chmodSync(prog, 0o755);
+  assert.equal(cliReady(folder, GENERIC_CLI, { platform: 'linux' }).ready, false);
+  assert.equal(cliReady(plain, GENERIC_CLI, { platform: 'linux' }).ready, false);
+  assert.equal(cliReady(prog, GENERIC_CLI, { platform: 'linux' }).ready, true);
+  assert.equal(cliReady('claude', GENERIC_CLI, { platform: 'linux', pathEnv: dir, exists: (p) => p === join(dir, 'claude') }).ready, true);
+  assert.equal(cliReady('claude-plain', GENERIC_CLI, { platform: 'linux', pathEnv: dir }).ready, false);
+  assert.equal(cliReady('claude-prog', GENERIC_CLI, { platform: 'linux', pathEnv: dir }).ready, true);
 });

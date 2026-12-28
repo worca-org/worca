@@ -1,5 +1,3 @@
-// test/wsmap-graphql-client-copy-slow.test.mjs — the 1 MiB ReDoS and size-cap rows of wsmap-graphql-client-copy, in the
-// slow tier (test/tiers.json): they spend their CPU budget on adversarial input, so the fast tier leaves them out.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import detector from '../src/core/workspace-map/detectors/api-graphql.mjs';
@@ -10,7 +8,7 @@ const ROOTS = ['Mutation.pay', 'Query.invoice', 'Query.invoices'];
 
 test('the server-evidence scans stay linear on 1 MiB adversarial code and paths (2 s a row)', () => {
   const MB = 1024 * 1024;
-  const js = (s) => `${'// ok\n'.repeat(700)}${s}`.slice(0, MB); // short first lines: no bundle, so the file is read
+  const js = (s) => `${'// ok\n'.repeat(700)}${s}`.slice(0, MB);
   const fill = (unit) => unit.repeat(Math.ceil(MB / unit.length)).slice(0, MB);
   const member = { key: 'm', name: 'm', dir: '/w/m', projectDir: '/w/m' };
   for (const [rel, text] of [
@@ -29,7 +27,6 @@ test('the server-evidence scans stay linear on 1 MiB adversarial code and paths 
     const ms = performance.now() - t0;
     assert.ok(ms < loadBudget(2000), `${rel} ${JSON.stringify(text.slice(4200, 4230))}: ${ms.toFixed(0)} ms`);
   }
-  // and the listing's server files, over paths of near misses (a schema to decide makes finish() read them)
   const files = [`${'app/GraphQL/'.repeat(87000)}x.rb`, `${'app/graphql/'.repeat(87000)}schema.r`, `${'x.gqlgen.y/'.repeat(95000)}`, 'schema.graphql'];
   const ctx = { member, members: [member], files, state: {} };
   const t0 = performance.now();

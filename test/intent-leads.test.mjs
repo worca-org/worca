@@ -1,4 +1,3 @@
-// test/intent-leads.test.mjs — the Chat intent leads, shared by the composer and the server's fallback title (run 4, D19).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as shared from '../src/shared/intent-leads.mjs';
@@ -6,7 +5,6 @@ import { INTENT_LEADS, stripIntentLead } from '../src/shared/intent-leads.mjs';
 import { answererLeadKeys } from '../src/shared/answerer.mjs';
 import { INTENTS, workflowLead } from '../ui/public/chat/intent.mjs';
 
-// Plan 08, 08-4: the composer no longer offers the Shaper; its lead stays shared for the old story reader until 08-12a.
 test('the composer sends exactly the shared leads, the Shaper\'s aside', () => {
   assert.equal(INTENTS.shape, undefined);
   assert.deepEqual(Object.keys(INTENTS).sort(), Object.keys(INTENT_LEADS).filter((id) => id !== 'shape').sort());
@@ -23,7 +21,6 @@ test('stripIntentLead drops a lead line and its blank line, and nothing else', (
   assert.equal(stripIntentLead(null), '');
 });
 
-// The role line (the composer's role picker): one paragraph right after the Shaper lead, for the model only.
 const LEAD = INTENT_LEADS.shape;
 
 test('R-po-1: shapeRoleLine words every lead key, and refuses any other (Compliance went with the small-runs flag)', () => {
@@ -63,6 +60,6 @@ test('a typed "Asking as:" anywhere but the exact paragraph right after the Shap
   keep(`${LEAD}\n\nAsking as: qa. And as a user.\n\nx`, 'Asking as: qa. And as a user.\n\nx');
   keep(`${LEAD}\n\nAsking as: qa.\nsame paragraph`, 'Asking as: qa.\nsame paragraph');
   keep(`${LEAD}\n\nx\n\nAsking as: qa.`, 'x\n\nAsking as: qa.');
-  keep(`${LEAD}\n\nAsking as: qa.\n\nAsking as: ux.`, 'Asking as: ux.');   // one role paragraph, not every one
+  keep(`${LEAD}\n\nAsking as: qa.\n\nAsking as: ux.`, 'Asking as: ux.');
 });
 

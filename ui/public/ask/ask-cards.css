@@ -1,7 +1,5 @@
-/* ---------- Questions panel: the question cards' shared parts (plan 08, slice 08-2: moved out of shape/shape-it.css) ---------- */
 .plan-body{display:flex;flex-direction:column;gap:10px;padding-top:10px;font-size:var(--fs-body);}
 .plan-check-ok{padding:3px 9px;border-radius:var(--r-sm);background:var(--green-bg);color:var(--green-ink);font-size:var(--fs-meta);font-weight:500;}
-/* Wraps on a narrow card: the detail's basis sends it to its own line rather than shrinking it to nothing under Fix. */
 .plan-check-bad{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;width:100%;padding:6px 10px;border-radius:var(--r-ctrl);background:var(--red-bg);color:var(--red-ink);}
 .plan-check-label{font-weight:600;}
 .plan-check-detail{flex:1 1 12em;min-width:0;color:var(--ink-2);}
@@ -24,21 +22,17 @@
 .srows .plan-check-id{flex:none;width:var(--row-id);color:var(--ink-2);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .srows .plan-check-text{flex:1 1 0;min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--row-gap);}
 .srows .plan-check-text > :is(.plan-check-label,.plan-check-detail){flex:0 0 auto;max-width:100%;min-width:0;overflow-wrap:anywhere;}
-.srows .plan-check-label{font-weight:400;color:var(--ink);}   /* a check is a sentence: 600 is for role and run names only */
-.srows .plan-chev{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-block:calc((var(--row-line) - 16px) / 2);}   /* square: it turns in place */
-/* A row with an action: the text keeps at least 12em; on a narrow card the action wraps under it, still right-aligned. */
+.srows .plan-check-label{font-weight:400;color:var(--ink);}
+.srows .plan-chev{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-block:calc((var(--row-line) - 16px) / 2);}
 .srows .plan-check-row:has(> .btn){flex-wrap:wrap;row-gap:4px;}
 .srows .plan-check-row:has(> .btn) > .plan-check-text{flex-basis:12em;}
-/* The Split's fold lines (checks, challenge) wrap their text inside the card instead of running past it on a phone. */
 .srows > .plan-check-line{max-width:100%;white-space:normal;text-align:left;}
 .srows > .plan-check-line .plan-fold-text{min-width:0;overflow-wrap:anywhere;}
-/* Slice 4: role review rows: Show unfolds the findings; a 2px severity chip (D14) */
 .plan-check-show{margin-left:auto;}
 .plan-findings{list-style:none;margin:0 0 4px;padding:0 0 0 calc(1em + 8px);display:flex;flex-direction:column;}
 .plan-finding{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;min-width:0;padding:4px 0;border-top:1px solid var(--line);font-size:12px;color:var(--ink);}
 .plan-finding-fix{flex:1 1 12em;min-width:0;overflow-wrap:anywhere;}
 .plan-finding-section,.plan-finding-status{color:var(--ink-2);}
-/* #990 slice 3: a disputed finding names its status and, on its own line, the sink's reason */
 .plan-finding-status.disputed{color:var(--amber-ink);}
 .plan-finding-reason{flex:1 1 100%;min-width:0;color:var(--ink-2);overflow-wrap:anywhere;}
 .plan-sev{flex:none;padding:0 6px;border-radius:var(--r-xs);font-size:11px;font-weight:600;}
@@ -64,6 +58,5 @@
 .shape-cl-earlier{display:flex;flex-direction:column;gap:6px;align-self:stretch;}
 @media (max-width:480px){.shape-cl-evidence{padding-left:0;}}
 @media (prefers-reduced-motion:reduce){.shape-cl-toggle .chev{transition:none;}}
-/* Shaper step cards (shaper-cards spec §2.2): the metrics card head, inside a question panel. */
 .qpanel .step-head{height:auto;min-height:24px;flex-wrap:wrap;margin-bottom:8px;}
 .qpanel .step-head .ask-mcard-title{white-space:normal;min-width:0;flex:1 1 auto;overflow-wrap:anywhere;}

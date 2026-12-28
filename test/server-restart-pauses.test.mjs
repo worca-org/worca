@@ -1,4 +1,3 @@
-// test/server-restart-pauses.test.mjs — Known bug 11: stop and start the server with a live run; it reads Paused, then resumes.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -7,9 +6,9 @@ import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { gitDir } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { sleep } from './helpers/wait.mjs';
 
 const SERVER = fileURLToPath(new URL('../ui/server.mjs', import.meta.url));
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const freePort = () => new Promise((res, rej) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); s.on('error', rej); });
 
 function startServer(env, port) {
@@ -43,8 +42,6 @@ test('a live run is paused by a restart and resumes on the next start', { skip: 
     await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   await until(ok, 30000, `first start:\n${child.log}`);
-  // resumeRun maps the run's project_key back through the registry (ui/server.mjs resumeTargetDirs): without this
-  // the second start logs "stays paused: project for this pipeline is not onboarded on this machine".
   const reg = await fetch(`${base}/api/projects`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base },
     body: JSON.stringify({ name: 'restart-probe', path: project }) });
   assert.ok(reg.ok, `POST /api/projects answered ${reg.status}: ${await reg.clone().text()}`);
@@ -52,12 +49,12 @@ test('a live run is paused by a restart and resumes on the next start', { skip: 
     body: JSON.stringify({ projectDir: project, workflowId: 'wf_default', guardrailsId: 'normal', prompt: 'restart probe' }) });
   assert.ok(r.ok, `POST /api/run answered ${r.status}: ${await r.clone().text()}`);
 
-  process.env.WORCA_HOME = worcaHome;   // this process reads the same DB once the child is gone / beside it
+  process.env.WORCA_HOME = worcaHome;
   const { getDb } = await import('../src/core/db.mjs');
   const row = () => getDb().prepare('SELECT id, status, owner_pid, resume_point FROM pipelines ORDER BY started_at DESC LIMIT 1').get();
-  const asking = () => getDb().prepare("SELECT 1 AS ok FROM pipeline_steps WHERE pipeline_id = ? AND node_id = 'n_clarify'").get(row()?.id);
+  const asking = () => getDb().prepare(`SELECT 1 AS ok FROM pipelines p JOIN pipeline_steps s ON s.pipeline_id = p.id AND s.node_id = 'n_clarify'
+    WHERE p.id = ? AND p.elapsed_ms > 0 AND p.elapsed_since IS NULL`).get(row()?.id);
   await until(() => row()?.status === 'running' && asking(), 60000, `the run waits on clarify:\n${child.log}`);
-  await sleep(1000);   // the clarify execution is past its start and asking
 
   child.kill('SIGTERM');
   await child.exited;

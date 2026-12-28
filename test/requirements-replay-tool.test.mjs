@@ -1,4 +1,3 @@
-// test/requirements-replay-tool.test.mjs — the interview cost replay tool, with a fake spawn; never a real claude and never a real model call.
 import { test, after, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -26,10 +25,9 @@ const logger = () => { const lines = []; return { lines, log: (s) => lines.push(
 const USAGE_OBJ = { input_tokens: 10, cache_creation_input_tokens: 600, cache_read_input_tokens: 4000, output_tokens: 200,
   cache_creation: { ephemeral_5m_input_tokens: 500, ephemeral_1h_input_tokens: 100 } };
 
-/** A fake spawn: a raw init frame, the spawn-debug stderr line, and a raw result. `reply(i)` gives call i's text. */
 function fakeSpawn({ cost = 0.1, reply, fail = [] } = {}) {
   const calls = [];
-  const debugSpawn = [];   // process.env.WORCA_DEBUG_SPAWN as each call saw it
+  const debugSpawn = [];
   const spawn = async (opts) => {
     const i = calls.length;
     calls.push(opts);
@@ -87,7 +85,6 @@ test('replayPlan: 3 rounds carry the earlier answers and the previous spec', () 
   const firstAnswer = FIXTURE.rounds[0].answers[0].answer;
   assert.doesNotMatch(plan[0].options.prompt, new RegExp(firstAnswer));
   assert.match(plan[1].options.prompt, new RegExp(firstAnswer));
-  // round 1 starts from an empty spec; round 2 from round 1's specAfter
   assert.doesNotMatch(plan[0].options.prompt, /R-po-1/);
   assert.match(plan[1].options.prompt, /R-po-1/);
   assert.match(plan[1].options.prompt, new RegExp(FIXTURE.rounds[0].specAfter.criteria[0].text.slice(0, 30)));
@@ -108,7 +105,7 @@ test('replayPlan: --look adds a first look call with the look tools', () => {
 });
 
 test('splitCost: prompt and output weights add up to the cost', () => {
-  const s = splitCost(1, { input_tokens: 100, output_tokens: 20 });   // P = 100, O = 100
+  const s = splitCost(1, { input_tokens: 100, output_tokens: 20 });
   assert.equal(s.promptCostUsd, 0.5);
   assert.equal(s.outputCostUsd, 0.5);
   const t = splitCost(0.3, USAGE_OBJ);
@@ -158,7 +155,7 @@ test('--yes: the report adds up, sets WORCA_DEBUG_SPAWN, and --out writes the JS
   const code = await main(['--rounds', '3', '--model', MODEL, '--yes', '--label', 'before', '--out', out], { spawn: f.spawn, log, env: noMock, userSignIn: () => false });
   assert.equal(code, 0);
   assert.deepEqual(f.debugSpawn, ['1', '1', '1'], 'WORCA_DEBUG_SPAWN is 1 during every call');
-  assert.equal(process.env.WORCA_DEBUG_SPAWN, undefined);   // restored after the run
+  assert.equal(process.env.WORCA_DEBUG_SPAWN, undefined);
   assert.equal(f.calls.length, 3);
   assert.match(lines.join('\n'), /^TOTAL/m);
   const rep = JSON.parse(readFileSync(out, 'utf8'));
@@ -254,7 +251,6 @@ test('a call without a result frame is not ok; --yes without a resolvable model 
   assert.equal(f.calls.length, 0);
 });
 
-// ── A1.1 Task 3: the calls are the interview's (replace mode, hermetic), and the system-stable variant ──
 test('replayPlan: every call is replace mode and hermetic unless the user settings carry sign-in; the look names its directory', () => {
   const plan = replayPlan(FIXTURE, { rounds: 2, lookDir: work, roundCwd: work, model: MODEL });
   for (const c of plan) {
@@ -309,7 +305,6 @@ test('--variant system-stable and the kept user settings are recorded in the rep
   assert.equal(await main(['--rounds', '1', '--model', MODEL, '--variant', 'nope'], { spawn: fakeSpawn().spawn, log, env: noMock, userSignIn: () => false }), 2);
 });
 
-// ── the tool's defaults follow the interview's model and effort (A1.1 Task 5) ──
 test('no --model / --effort: the replay uses interviewModel()\'s pair', async () => {
   const { log } = logger();
   const f = fakeSpawn();

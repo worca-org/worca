@@ -1,7 +1,3 @@
-// v113: seed AND refresh the shipped Build a plan workflow (wf_build_plan, plan 03 C8, README S15) as a v2 row — the
-// V60 (Promo video) shape for a fifth shipped graph. A fresh DB and a DB stamped at v112 both gain it; an archived row
-// or a user's own live row holding the id is never resurrected or rewritten; a user-edited seed is left alone by the
-// refresh that runs on every later bump.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -11,9 +7,8 @@ import { validateGraph } from '../src/shared/graph/validate.mjs';
 import { realPortsFn } from './helpers/graph-ports.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
-import {
-  GRAPH_BUILD_PLAN_WORKFLOW as CUR, BUILD_PLAN_WORKFLOW_ID as ID, buildPlanGraphFingerprint,
-} from '../src/core/graph/build-plan-workflow.mjs';
+import { GRAPH_BUILD_PLAN_WORKFLOW as CUR, BUILD_PLAN_WORKFLOW_ID as ID } from '../src/core/graph/build-plan-workflow.mjs';
+import { presentationGraphFingerprint } from '../src/core/graph/presentation-workflow.mjs';
 
 useTempHome(after);
 
@@ -35,7 +30,7 @@ test('a fresh home lists wf_build_plan under the coding domain, and the stored g
     assert.equal(row.origin, null, 'a worca seed, not a plugin row');
     assert.equal(row.archived_at, null);
     const graph = JSON.parse(row.graph);
-    assert.equal(buildPlanGraphFingerprint(graph), buildPlanGraphFingerprint(CUR));
+    assert.equal(presentationGraphFingerprint(graph), presentationGraphFingerprint(CUR));
     const { errors } = validateGraph({ ...CUR, nodes: graph.nodes, wires: graph.wires }, realPortsFn());
     assert.deepEqual(errors, [], JSON.stringify(errors, null, 1));
   } finally { db.close(); }
@@ -56,7 +51,7 @@ test('v113: a v112 DB gains the Build a plan row and keeps its rows', () => {
     assert.ok(row, 'seeded on the ladder');
     assert.equal(row.name, 'Build a plan');
     assert.equal(row.domain, 'coding');
-    assert.equal(buildPlanGraphFingerprint(JSON.parse(row.graph)), buildPlanGraphFingerprint(CUR));
+    assert.equal(presentationGraphFingerprint(JSON.parse(row.graph)), presentationGraphFingerprint(CUR));
     assert.deepEqual(db.prepare('SELECT * FROM workflows WHERE id <> ? ORDER BY id').all(ID), before,
       'the other seeds and the user row are byte-identical');
   } finally { db.close(); }
@@ -71,7 +66,17 @@ test('a database dev stamped 113 (its v113 was pipelines.started_by_source, with
     assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
     const row = rowFor(db);
     assert.ok(row, 'seeded: it has started_by_source, so dev stamped it');
-    assert.equal(buildPlanGraphFingerprint(JSON.parse(row.graph)), buildPlanGraphFingerprint(CUR));
+    assert.equal(presentationGraphFingerprint(JSON.parse(row.graph)), presentationGraphFingerprint(CUR));
+  } finally { db.close(); }
+});
+
+test('a Build a plan row the user deleted stays deleted when a database of this ladder, stamped 113, goes on', () => {
+  const db = freshMigrated();
+  try {
+    db.prepare('DELETE FROM workflows WHERE id = ?').run(ID);
+    db.exec('ALTER TABLE pipelines DROP COLUMN started_by_source; PRAGMA user_version = 113');
+    migrate(db);
+    assert.equal(rowFor(db), undefined);
   } finally { db.close(); }
 });
 

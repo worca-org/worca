@@ -1,4 +1,3 @@
-// test/requirements-helper-proposals.test.mjs — Accept, Reject, Ask again and Clear chat (plans/requirements-a3-design.md D7–D11, D14–D16).
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -26,12 +25,10 @@ const R = 'a reason';
 const SPEC = () => ({ ...emptySpec(), goal: { text: 'Customers cancel before it ships', measure: '' }, rules: ['Refund to the card'],
   criteria: [{ id: 'R-po-3', text: 'The confirm dialog is clear' }],
   assumptions: [{ id: 'A-1', text: 'Refunds are full', status: 'open' }, { id: 'A-2', text: 'A cancelled order frees its stock at once', status: 'open' }] });
-/** A feature whose interview is done (no pending round), criteria counter at 5. */
 function feature() {
   const f = createFeature({ scopeType: 'project', scopeKey: 'shop-1234abcd', title: 'Cancel order', description: 'Before it ships' });
   return updateFeature(f.seq, { status: 'done', rounds: 2, criteriaSeq: 5, assumptionSeq: 2, spec: SPEC() });
 }
-/** A Worca row holding the proposals `raw` gives against the feature's spec now: what a call would have stored. */
 function propose(f, raw) {
   const { proposals } = normalizeHelperReply({ text: 'I suggest this.', proposals: raw },
     { spec: getFeature(f.seq).spec, pending: null, removed: removedCriteria(listTurns(f.seq)) });

@@ -1,13 +1,11 @@
-// src/core/results.mjs
-// Layer 1 (mechanical) results view: pure deterministic assembler + git-backed
-// builder + persistence/read accessors. No model call in this path — rebuilding
-// assembleResults on the same patch + reviews yields byte-identical JSON.
-import { writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { recordArtifact, resolvePipelineId, readPipelineExtras } from './artifacts.mjs';
+import { recordArtifact } from './runs/artifact-index.mjs';
+import { resolvePipelineId } from './runs/run-rows.mjs';
+import { readPipelineExtras } from './runs/run-record.mjs';
 import { latestChecklist, checklistTally } from '../shared/review/checklist.mjs';
 import { CHANGES_PATCH_FILE } from './project-kind.mjs';
-import { readRegularText } from './folder-copy.mjs';
+import { writeFileAtomic } from './fs-atomic.mjs';
+import { readRegularText } from './regular-file.mjs';
 
 const NEW_STATUS = new Set(['A', 'C']);
 
@@ -15,13 +13,11 @@ export const RESULTS_FILE = 'results.json';
 export const DIFF_PATCH_FILE = 'diff-patch.patch';
 export const OVERVIEW_FILE = 'overview.json';
 
-/** Canonical retained-work patch filename; a null/empty key yields the bare name. */
 export function retainedWorkPatchName(projectKey = null) {
   const suffix = projectKey ? `-${String(projectKey).replace(/[^a-zA-Z0-9._-]+/g, '-')}` : '';
   return `retained-work${suffix}.patch`;
 }
 
-/** Bucket name-status rows into new/changed and sum line counts from numstat. */
 export function bucketFiles(nameStatus, numstat) {
   const newFiles = [];
   const changedFiles = [];
@@ -55,7 +51,6 @@ export function bucketFiles(nameStatus, numstat) {
   };
 }
 
-/** Keep only the highest-cycle review row per kind. */
 function latestPerKind(reviews) {
   const byKind = new Map();
   for (const r of reviews) {
@@ -67,10 +62,9 @@ function latestPerKind(reviews) {
 
 const SEV_RANK = { critical: 0, major: 1 };
 
-/** Critical+major issues, latest cycle per kind, deduped by severity|title, sorted. */
 export function selectKeyChecks(reviews) {
   const latest = latestPerKind(reviews);
-  const seen = new Map(); // key -> check
+  const seen = new Map();
   let seq = 0;
   for (const row of latest) {
     for (const iss of row.issues || []) {
@@ -97,7 +91,6 @@ export function selectKeyChecks(reviews) {
     (Number(a.id.slice(6)) - Number(b.id.slice(6))));
 }
 
-/** Minor+suggestion issues from the latest cycle per kind. */
 export function splitNitpicks(reviews) {
   const out = [];
   for (const row of latestPerKind(reviews)) {
@@ -112,7 +105,6 @@ export function splitNitpicks(reviews) {
 
 function basename(p) { const i = p.lastIndexOf('/'); return i < 0 ? p : p.slice(i + 1); }
 
-/** Best-effort substring link of checks to changed/new files. Mutates both. */
 export function linkIssues(checks, files) {
   const all = [...files.changedFiles, ...files.newFiles];
   for (const c of checks) {
@@ -125,13 +117,12 @@ export function linkIssues(checks, files) {
   }
 }
 
-/** Build the full single-project results object. Pure + deterministic. */
 export function assembleResults({ nameStatus, numstat, reviews }) {
   const files = bucketFiles(nameStatus, numstat);
   const keyThingsToCheck = selectKeyChecks(reviews);
   const nitpicks = splitNitpicks(reviews);
   linkIssues(keyThingsToCheck, files);
-  const latest = latestChecklist(reviews);   // spec D7: a shaped run's last checklist, for the Chat tally
+  const latest = latestChecklist(reviews);
   return {
     summary: {
       ...files.counts,
@@ -146,14 +137,32 @@ export function assembleResults({ nameStatus, numstat, reviews }) {
   };
 }
 
-/** Map [{projectKey, results}] -> { <projectKey>: results }. */
 export function buildPerProject(members) {
   const out = {};
   for (const m of members) out[m.projectKey] = m.results;
   return out;
 }
 
-/** Sum member summaries into one workspace-level summary. */
+export const joinMemberPatches = (parts) => parts.map((p) => `# ${p.key}\n${p.patch}`).join('\n\n');
+
+export function splitMemberPatches(text) {
+  const heads = [...text.matchAll(/(?<![^\n])# (\S+)\n/g)];
+  return new Map(heads.map((h, i) => {
+    const start = h.index + h[0].length;
+    return [h[1], text.slice(start, i + 1 < heads.length ? Math.max(start, heads[i + 1].index - 2) : undefined)];
+  }));
+}
+
+export async function savedMemberParts(pipelineDir, keys) {
+  if (!keys.length) return [];
+  const read = async (file) => { try { return await readRegularText(join(pipelineDir, file)); } catch { return ''; } };
+  let saved = null;
+  try { saved = JSON.parse(await read(RESULTS_FILE))?.perProject; } catch {}
+  const patches = splitMemberPatches(await read(DIFF_PATCH_FILE));
+  return keys.filter((k) => saved && Object.hasOwn(saved, k) && saved[k]?.summary)
+    .map((k) => ({ projectKey: k, results: { ...saved[k], carriedOver: true }, patch: patches.get(k) ?? null }));
+}
+
 export function rollupSummary(perProject) {
   const keys = ['filesNew', 'filesChanged', 'filesDeleted', 'linesAdded', 'linesRemoved', 'blockingIssues', 'nitpicks'];
   const s = Object.fromEntries(keys.map((k) => [k, 0]));
@@ -161,34 +170,27 @@ export function rollupSummary(perProject) {
   return s;
 }
 
-/** Write results.json into the pipeline dir and index it (best-effort index). */
 export async function persistResults(pipelineDir, results) {
   if (!pipelineDir || !results) return;
-  await writeFile(join(pipelineDir, RESULTS_FILE), JSON.stringify(results, null, 2));
+  await writeFileAtomic(join(pipelineDir, RESULTS_FILE), JSON.stringify(results, null, 2));
   const id = resolvePipelineId(pipelineDir);
   if (id) recordArtifact(id, 'results', RESULTS_FILE);
 }
 
-/** Write the unified diff patch into the pipeline dir and index it. */
 export async function persistDiffPatch(pipelineDir, patch) {
   if (!pipelineDir || patch == null) return;
-  await writeFile(join(pipelineDir, DIFF_PATCH_FILE), String(patch));
+  await writeFileAtomic(join(pipelineDir, DIFF_PATCH_FILE), String(patch));
   const id = resolvePipelineId(pipelineDir);
   if (id) recordArtifact(id, 'diff-patch', DIFF_PATCH_FILE);
 }
 
-/**
- * Spec §6 shared context bundle for a finished run — the substrate for the
- * overview agent and a future Q&A agent. `dir` is the absolute pipeline dir.
- */
 export async function readRunContextBundle(dir, pipelineId) {
-  const read = async (f) => { try { return await readFile(join(dir, f), 'utf8'); } catch { return null; } };
+  const read = async (f) => { try { return await readRegularText(join(dir, f)); } catch { return null; } };
   const resultsTxt = await read(RESULTS_FILE);
   return {
-    // a Folder run's changes.patch sits in the agent-writable pipeline dir: never read through a link planted there
-    diffPatch: (await read(DIFF_PATCH_FILE)) ?? (await readRegularText(join(dir, CHANGES_PATCH_FILE)).catch(() => null)),
+    diffPatch: (await read(DIFF_PATCH_FILE)) ?? (await read(CHANGES_PATCH_FILE)),
     results: resultsTxt ? JSON.parse(resultsTxt) : null,
     reviews: readPipelineExtras(pipelineId).reviews || [],
-    audit: null, // audit markdown is rebuilt by buildAuditMarkdown at the API layer
+    audit: null,
   };
 }

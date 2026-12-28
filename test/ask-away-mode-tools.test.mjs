@@ -1,9 +1,8 @@
-// test/ask-away-mode-tools.test.mjs — Ask Worca's Away mode tools: get_away_mode reads it in the
-// user's words (the Settings card's own summary lines), with a run line when asked about a run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAskTools, AskToolError } from '../src/core/ask/tools.mjs';
+import { createAskTools, AskToolError } from './helpers/ask-tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
+import { pin as awayPin } from '../src/core/ask/away-proposal.mjs';
 import { createAwayReader } from '../src/core/ask/away-deps.mjs';
 import { resolveNightConfig } from '../src/core/night/config.mjs';
 import { describeAwayMode } from '../src/shared/away-mode/describe.mjs';
@@ -42,6 +41,15 @@ test('get_away_mode: Settings-card summary lines, "I\'m here" inside the hours, 
   ]);
 });
 
+test('get_away_mode names the project of a run whose key is not the one the project was registered with', async () => {
+  const read = reader({ keyOf: (path) => (path === '/p/shop' ? 'shop-moved' : null) });
+  for (const by of [{ projectKey: 'shop-moved' }, { row: { status: 'done', project_key: 'shop-moved' } }]) {
+    const out = await read(by);
+    assert.match(out.summary[0], /^For Shop: /);
+    assert.equal(out.config.enabled, true, 'its own settings count');
+  }
+});
+
 test('the run line: live, finished, paused, and a live run this process cannot see', async () => {
   const live = { status: 'running', projectDir: null, night: { optIn: true, override: 'auto', decisions: 0, flagged: 0, openedAt: '2026-09-28T15:00:00.000Z' } };
   assert.deepEqual((await reader()({ live })).run, { state: 'after', pill: 'answers after 30 min', reason: 'A marked run is answered by day once a question has waited long enough.', answersAfterMin: 30 });
@@ -70,7 +78,6 @@ test('the tool: validates, resolves the run, prefers the live reader, and is una
 
 test('away writers: set_away_now mapping, set_run_away_mode run resolution/refusal, propose_away_mode_change validation + pin', async () => {
   await checkRows([
-    // Task 10: the two live switches. The child validates only; the parent applies.
     { name: 'set_away_now: away | back | pause map to the toggle; anything else is an AskToolError', run: async () => {
       const tools = createAskTools({ limits: ASK_LIMITS });
       assert.deepEqual(await tools.call('set_away_now', { mode: 'away' }), { ok: true, requested: { kind: 'global', toggle: 'on' } });
@@ -93,10 +100,9 @@ test('away writers: set_away_now mapping, set_run_away_mode run resolution/refus
       await assert.rejects(tools.call('set_run_away_mode', { runId: 'eeee0005', mode: 'on' }), /set_run_away_mode: run not found/);
       await assert.rejects(tools.call('set_run_away_mode', { runId: 'aaaa0001', mode: 'maybe' }), /"auto", "on" or "off"/);
     } },
-    // Task 11: the stored-settings card. The child validates; the parent re-validates and mints the card.
     { name: 'propose_away_mode_change: validates through deps, fills the pinned project, unavailable without deps', run: async () => {
       const seen = [];
-      const tools = createAskTools({ limits: ASK_LIMITS, pinnedScope: () => ({ projectKey: 'shop-1' }),
+      const tools = createAskTools({ limits: ASK_LIMITS, redact: (s) => s, pinnedScope: () => ({ projectKey: 'shop-1' }), pins: { away: awayPin },
         away: { validateChange: async (i) => { seen.push(i); return { ok: true, card: { type: 'away' } }; } } });
       assert.deepEqual(await tools.call('propose_away_mode_change', { level: 'project', set: { enabled: true } }), { ok: true, card: { type: 'away' } });
       assert.equal(seen[0].projectKey, 'shop-1', 'the pinned project');

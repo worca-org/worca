@@ -1,4 +1,3 @@
-// test/wsmap-detectors-p1.test.mjs — the two P1 detectors (wsmap P1).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -86,8 +85,6 @@ test('identity: README first paragraph → role; names → aliases', () => {
 });
 
 test('pkg-npm and identity stay linear on 1 MiB adversarial input (the index\'s scan hygiene)', () => {
-  // v2 re-scanned the manifest once per dependency and ran the README link regexes over the whole
-  // paragraph: 16 s for the 40 000-dependency manifest, minutes for the README runs.
   const deps = Object.fromEntries(Array.from({ length: 40000 }, (_, i) => [`dep-${i}`, '1.0.0']));
   const inputs = [
     ['package.json', JSON.stringify({ name: 'x', dependencies: deps }, null, 2)],
@@ -126,17 +123,14 @@ test('pkg-npm: an escaped dependency name still cites its own line (v4)', () => 
 
 test('pkg-npm: an escaped or padded package name still provides; a huge name never throws (probe D)', () => {
   const B = String.fromCharCode(92);
-  // The serializer that writes "@acme\/x" as a dependency key writes the package's own name the same way.
   for (const v of [`@acme${B}/billing`, ' @acme/billing ', `${B}u0040acme/billing`]) {
     const text = ['{', `  "name": "${v}",`, '  "dependencies": {', `    "@acme${B}/shared": "1"`, '  }', '}'].join('\n');
     const r = pkgNpm.detect({ rel: 'package.json', text }, ctx());
     assert.deepEqual(r.facts.map((f) => [f.dir, f.key, f.line]), [['provides', 'npm:@acme/billing', 2], ['consumes', 'npm:@acme/shared', 4]], v);
     assert.ok(text.split('\n')[1].includes(r.facts[0].match), 'the match is on its line');
   }
-  // …and cites the top-level name's line, never an earlier nested "name" (an author, a contributor) (v6).
   const nested = ['{', '  "author": { "name": "Jane" },', `  "name": "@acme${B}/billing"`, '}'].join('\n');
   assert.deepEqual(pkgNpm.detect({ rel: 'package.json', text: nested }, ctx()).facts.map((f) => [f.key, f.line]), [['npm:@acme/billing', 3]]);
-  // A name too long for a RegExp (V8: "Regular expression too large" at ~32 KiB) cost every fact of the manifest.
   const r = pkgNpm.detect({ rel: 'package.json', text: JSON.stringify({ name: 'a'.repeat(40000), dependencies: { react: '18' } }) }, ctx());
   assert.deepEqual(r.facts.filter((f) => f.dir === 'consumes').map((f) => f.key), ['npm:react']);
 });

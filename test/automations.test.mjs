@@ -1,5 +1,3 @@
-// test/automations.test.mjs — Git event automations (#711): the pure decisions, the store's "never twice"
-// guarantee, and the engine against an in-memory GitHub and run launcher.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
@@ -11,7 +9,7 @@ import {
   issueEvent, prEvent, subjectFor, buildTask, buildReview, foldReview, isApproval, planComment, createRule, updateRule, listRules,
   claimEvent, getEvent, listEvents, recordDelivery, hasTriggerLabel, labelGoAhead, setAutoHandle, autoHandleState, pollTargets, createAutomationEngine, createAutomationRunner,
   setCursor, trustOf, hasUntrustedLabel, skipWords, automationsWasOn, graduateAutomations, getRule,
-  AUTOMATION_MARKER, MISSED_GRACE_MS, DEFAULT_GUARDRAILS, MAX_QUEUED_PER_RULE,
+  AUTOMATION_MARKER, MISSED_GRACE_MS, getCursor, DEFAULT_GUARDRAILS, MAX_QUEUED_PER_RULE,
 } from '../src/core/automations.mjs';
 import { WATCH_MARKER } from '../src/core/pr-watch.mjs';
 
@@ -70,7 +68,6 @@ test('decide: trusted authors act; outsiders wait for the trigger label; own, ol
   assert.equal(decide(r, ev, { now: T0, ownLogins: ['ALICE'] }).reason, 'own');
   assert.equal(decide({ ...r, enabledAt: iso(T0 + 3_600_000) }, ev, { now: T0 }).reason, 'before-rule');
   assert.equal(decide(r, ev, { now: T0 + MISSED_GRACE_MS + 120_000 }).reason, 'missed');
-  // A look again (a label added later) is not a backlog replay.
   assert.equal(decide(r, ev, { now: T0 + MISSED_GRACE_MS + 120_000, seen: true }).act, true);
   assert.equal(decide(r, { ...ev, state: 'closed' }, { now: T0 }).reason, 'closed');
 });
@@ -83,11 +80,9 @@ test('decide: the trigger label added since the rule is the go-ahead for an issu
   const missed = issueEvent(REPO, issue(2, { labels: [{ name: 'worca' }] }));
   assert.equal(decide(r, missed, { now: T0 + MISSED_GRACE_MS + 120_000 }).reason, 'missed');
   assert.equal(decide(r, missed, { now: T0 + MISSED_GRACE_MS + 120_000, labelGo: true }).act, true);
-  // The go-ahead lifts only the age checks: closed, Worca's own and a skip label still win.
   assert.equal(decide(r, { ...old, state: 'closed' }, { now: T0, labelGo: true }).reason, 'closed');
   assert.equal(decide(r, { ...old, body: AUTOMATION_MARKER }, { now: T0, labelGo: true }).reason, 'own');
   assert.equal(decide(r, { ...old, labels: ['worca', 'wontfix'] }, { now: T0, labelGo: true }).reason, 'filtered');
-  // Which label, and when it counts.
   assert.equal(hasTriggerLabel(old, r.filter), true);
   assert.equal(hasTriggerLabel({ ...old, labels: ['Triage'] }, normalizeFilter({ triggerLabel: 'triage' })), true);
   assert.equal(hasTriggerLabel({ ...old, labels: ['bug'] }, r.filter), false);
@@ -108,10 +103,8 @@ test('decide: an item with an untrusted label starts only with the trigger label
   const go = { ...synced, labels: ['source: users', 'worca'] };
   assert.deepEqual(decide(r, go, { now: T0 + 120_000 }), { act: true });
   assert.equal(trustOf(go, r.filter), 'label');
-  // A comment round is checked the same way: once the trigger label is gone, the label holds the item again.
   assert.equal(decide(r, synced, { now: T0 + 120_000, seen: true, round: true }).reason, 'needs-label');
   assert.equal(decide(r, go, { now: T0 + 120_000, seen: true, round: true }).act, true);
-  // A skip label still wins over the trigger label; without the untrusted label nothing changes.
   assert.equal(decide(r, { ...go, labels: ['source: users', 'worca', 'wontfix'] }, { now: T0 + 120_000 }).reason, 'filtered');
   assert.equal(decide(r, issueEvent(REPO, issue(2)), { now: T0 + 120_000 }).act, true);
   assert.equal(hasUntrustedLabel(synced, normalizeFilter()), false);
@@ -207,6 +200,12 @@ test('isApproval: a collaborator\'s /worca approve, never Worca\'s own comment',
   assert.equal(isApproval(c('Looks right.\n/worca approve please')), true);
   assert.equal(isApproval(c('/worca approve', 'NONE')), false);
   assert.equal(isApproval(c('please /worca approve')), false);
+  assert.equal(isApproval(c('Fine.\r\n\r\n  /worca  approve')), true);
+  for (const blank of ['\n', '\r']) {
+    const t = performance.now();
+    assert.equal(isApproval(c(`${blank.repeat(200_000)}x`)), false);
+    assert.ok(performance.now() - t < 1000, `${Math.round(performance.now() - t)} ms`);
+  }
   assert.equal(isApproval(c(`${AUTOMATION_MARKER}\n/worca approve`)), false);
   assert.equal(isApproval(c('/worca approve', 'OWNER', 'worca-bot'), { ownLogins: ['worca-bot'] }), false);
   assert.match(planComment({ plan: '## Root cause\nx' }), /\/worca approve/);
@@ -249,10 +248,9 @@ test('pollTargets: only projects with an enabled rule', () => {
   assert.deepEqual(pollTargets(), []);
 });
 
-/** An in-memory GitHub and run launcher. */
 function harness({ clock = { t: T0 + 120_000 } } = {}) {
   const gh = { items: [], prs: new Map(), issues: new Map(), comments: [], posted: [], reviews: [], reviewStatus: [], files: ['src/a.js'] };
-  const runs = new Map();   // runId -> { pipelineId, status, cost }
+  const runs = new Map();
   const calls = { start: [], notify: [], stop: [], draft: [] };
   let seq = 0;
   const deps = {
@@ -295,17 +293,20 @@ function harness({ clock = { t: T0 + 120_000 } } = {}) {
   return { engine, gh, runs, calls, clock, finish, deps };
 }
 
-test('engine: the first poll only stores a cursor (no backlog); a new issue starts ONE run, on Strict, unattended', async () => {
+test('engine: the first poll reads from the rule\'s enabledAt; an issue opened before the rule is neither started nor logged; a new issue starts ONE run', async () => {
   const h = harness();
-  const r = rule();
-  h.gh.items.push(issue(1, { created_at: iso(T0 - 86_400_000), updated_at: iso(T0 + 1000) }));   // old: before the rule
-  assert.deepEqual(await h.engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' }), { first: true });
-  assert.equal(h.calls.start.length, 0);
+  const r = rule({ limits: normalizeLimits({ maxConcurrent: 5 }) });
+  h.gh.items.push(issue(1, { created_at: iso(T0 - 86_400_000), updated_at: iso(T0 + 1000) }));
+  h.gh.items.push(issue(3, { created_at: iso(T0 + 30_000), updated_at: iso(T0 + 30_000) }));
+  const first = await h.engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });
+  assert.deepEqual([first.first, first.ok], [true, true]);
+  assert.equal(h.calls.start.length, 1);
+  assert.match(h.calls.start[0].opts.trigger, /issue #3/);
   h.clock.t += 60_000;
   h.gh.items.push(issue(2, { created_at: iso(h.clock.t), updated_at: iso(h.clock.t) }));
   await h.engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });
-  assert.equal(h.calls.start.length, 1);
-  const { body, opts } = h.calls.start[0];
+  assert.equal(h.calls.start.length, 2);
+  const { body, opts } = h.calls.start[1];
   assert.equal(body.workflowId, 'wf_default');
   assert.equal(body.guardrailsId, 'secure');
   assert.equal(body.humanInLoop, false);
@@ -313,15 +314,56 @@ test('engine: the first poll only stores a cursor (no backlog); a new issue star
   assert.equal(body.source.url, `https://github.com/${REPO}/issues/2`);
   assert.equal(opts.startedBy, 'github:alice');
   assert.match(opts.trigger, /issue #2, opened by @alice/);
-  // A restart or a repeated poll never starts it again; the old issue was never logged.
   await h.engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });
   await h.engine.handleEvent(issueEvent(REPO, issue(2, { created_at: iso(h.clock.t) })), { via: 'webhook' });
+  assert.equal(h.calls.start.length, 2);
+  assert.equal(listEvents().length, 2);
+  h.finish(2);
+  await h.engine.tick();
+  assert.equal(listEvents().find((e) => e.number === 2).status, 'done');
+  assert.equal(listEvents().find((e) => e.number === 2).pipelineId, 'pipe-2');
+});
+
+const target = (r) => ({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });
+const recordSince = (h) => {
+  const seen = []; const orig = h.deps.host.listIssues;
+  h.deps.host.listIssues = async (a) => { seen.push(a.since); return orig(a); };
+  return seen;
+};
+
+test('engine: a rule turned on long ago reads back no further than the missed window on the first poll', async () => {
+  const h = harness();
+  const r = rule({ now: h.clock.t - 2 * 86_400_000 });
+  const seen = recordSince(h);
+  h.gh.items.push(issue(1, { created_at: iso(h.clock.t - 3 * 3_600_000), updated_at: iso(h.clock.t - 3 * 3_600_000) }));
+  h.gh.items.push(issue(2, { created_at: iso(h.clock.t - 7 * 3_600_000), updated_at: iso(h.clock.t - 3_600_000) }));
+  await h.engine.poll(target(r));
+  assert.deepEqual(seen, [iso(h.clock.t - MISSED_GRACE_MS)]);
+  assert.equal(h.calls.start.length, 1);
+  assert.match(h.calls.start[0].opts.trigger, /issue #1/);
+  const e2 = listEvents().find((e) => e.number === 2);
+  assert.deepEqual([e2.status, e2.reason], ['skipped', 'missed']);
+});
+
+test('engine: the first poll with no readable enabledAt only stores a cursor at now', async () => {
+  const h = harness();
+  const r = rule();
+  getDb().prepare("UPDATE automation_rules SET enabled_at = 'not a date'").run();
+  const seen = recordSince(h);
+  assert.deepEqual(await h.engine.poll(target(r)), { first: true });
+  assert.deepEqual(seen, []);
+  assert.equal(getCursor(r.projectKey, 'issues').since, iso(h.clock.t));
+});
+
+test('engine: an issue a webhook already started is not started again by the first poll', async () => {
+  const h = harness();
+  const r = rule();
+  const it = issue(3, { created_at: iso(T0 + 30_000), updated_at: iso(T0 + 30_000) });
+  h.gh.items.push(it);
+  await h.engine.handleEvent(issueEvent(REPO, it), { via: 'webhook' });
+  await h.engine.poll(target(r));
   assert.equal(h.calls.start.length, 1);
   assert.equal(listEvents().length, 1);
-  h.finish(1);
-  await h.engine.tick();
-  assert.equal(listEvents()[0].status, 'done');
-  assert.equal(listEvents()[0].pipelineId, 'pipe-1');
 });
 
 test('engine: an outsider\'s issue costs nothing and is logged once; a maintainer\'s label starts it', async () => {
@@ -346,14 +388,13 @@ test('engine: the concurrency cap queues until a slot frees; the daily cap queue
   assert.equal(h.calls.start.length, 1);
   assert.equal(listEvents({ status: 'queued' })[0].reason, 'concurrency');
   h.finish(1);
-  await h.engine.tick();          // the first run settles, the queued one starts (re-read from GitHub)
+  await h.engine.tick();
   assert.equal(h.calls.start.length, 1, 'a queued issue is re-read before it starts');
   h.gh.issues.set(2, issue(2));
   await h.engine.tick();
   assert.equal(h.calls.start.length, 2);
   h.finish(2);
   await h.engine.tick();
-  // Two runs today: the third waits for tomorrow instead of being dropped.
   await h.engine.handleEvent(issueEvent(REPO, issue(3)));
   assert.equal(h.calls.start.length, 2);
   const waiting = listEvents({ status: 'queued' });
@@ -362,7 +403,7 @@ test('engine: the concurrency cap queues until a slot frees; the daily cap queue
   h.gh.issues.set(3, issue(3));
   await h.engine.tick();
   assert.equal(h.calls.start.length, 2, 'still today');
-  h.clock.t = Date.parse('2026-10-23T00:05:00Z');      // the next day (UTC)
+  h.clock.t = Date.parse('2026-10-23T00:05:00Z');
   await h.engine.tick();
   assert.equal(h.calls.start.length, 3);
   assert.equal(getEvent(waiting[0].id).status, 'starting');
@@ -378,7 +419,6 @@ test('engine: a queued run counts on the day it STARTS; the queue starts oldest 
   h.clock.t = Date.parse('2026-10-23T00:05:00Z');
   await h.engine.tick();
   await h.engine.tick();
-  // One a day: issue #2 (the oldest waiting) started, and it counts today, so nothing else does.
   assert.deepEqual(h.calls.start.slice(1).map((c) => c.body.source.number), [2]);
   h.clock.t = Date.parse('2026-10-24T00:05:00Z');
   await h.engine.tick();
@@ -398,7 +438,6 @@ test('engine: Start now skips the line and the limits; Remove takes an item out;
   assert.equal(h.calls.start.at(-1).body.source.number, 3);
   assert.equal(h.calls.start.at(-1).opts.startedBy, 'carol');
   assert.equal((await h.engine.startNow(three.id)).code, 'NOT_QUEUED');
-  // Closed meanwhile: Start now drops it instead.
   h.gh.issues.set(2, issue(2, { state: 'closed' }));
   assert.equal((await h.engine.startNow(two.id)).code, 'CLOSED');
   assert.equal(getEvent(two.id).reason, 'closed');
@@ -410,7 +449,6 @@ test('engine: Start now skips the line and the limits; Remove takes an item out;
   h.gh.issues.set(4, issue(4));
   await h.engine.tick();
   assert.equal(h.calls.start.filter((c) => c.body.source.number === 4).length, 0, 'a removed item never starts');
-  // A flood: past MAX_QUEUED_PER_RULE waiting, a new event is skipped as queue-full.
   for (let n = 100; n < 100 + MAX_QUEUED_PER_RULE; n++) await h.engine.handleEvent(issueEvent(REPO, issue(n)));
   await h.engine.handleEvent(issueEvent(REPO, issue(500)));
   assert.equal(listEvents({ limit: 500 }).find((e) => e.number === 500).reason, 'queue-full');
@@ -419,13 +457,14 @@ test('engine: Start now skips the line and the limits; Remove takes an item out;
 
 test('engine: the cost cap stops a run and fails the event', async () => {
   const h = harness();
-  rule({ limits: normalizeLimits({ maxCostUsd: 1 }) });
+  rule({ limits: normalizeLimits({ maxCostUsd: 1000 }) });
   await h.engine.handleEvent(issueEvent(REPO, issue(1)));
   await h.engine.tick();
-  h.runs.get('run-1').cost = 1.5;
+  h.runs.get('run-1').cost = 1000.145;
   await h.engine.tick();
   assert.deepEqual(h.calls.stop, ['pipe-1']);
   assert.match(listEvents()[0].reason, /^cost-cap/);
+  assert.ok(listEvents()[0].reason.includes('$1,000.14 of $1,000.00'), listEvents()[0].reason);
   assert.equal(listEvents()[0].status, 'failed');
 });
 
@@ -441,10 +480,8 @@ test('engine: propose a fix posts the plan, waits, and a collaborator\'s /worca 
   assert.equal(ev.status, 'awaiting-approval');
   assert.match(h.gh.posted[0].body, /## Root cause\nplan of pipe-1/);
   assert.match(h.gh.posted[0].body, /\/worca approve/);
-  // No code change starts until a person approves: more ticks change nothing.
   await h.engine.tick();
   assert.equal(h.calls.start.length, 1);
-  // An outsider's approval does nothing; a member's starts the fix.
   h.gh.issues.set(5, issue(5));
   h.clock.t += 60_000;
   h.gh.comments.push({ body: '/worca approve', author_association: 'NONE', user: { login: 'mallory' }, issue_url: `https://api.github.com/repos/${REPO}/issues/5`,
@@ -464,6 +501,35 @@ test('engine: propose a fix posts the plan, waits, and a collaborator\'s /worca 
   assert.equal(getEvent(ev.id).status, 'done');
   assert.equal(getEvent(ev.id).prUrl, `https://github.com/${REPO}/pull/77`);
   assert.match(h.gh.posted.at(-1).body, /draft pull request.*pull\/77/);
+});
+
+test('engine: a plan is posted once although the id of its comment cannot be stored', async () => {
+  const h = harness();
+  rule({ action: 'propose', workflowId: null });
+  h.deps.host.comment = async (a) => { h.gh.posted.push(a); return { ok: true, id: h.gh.posted.length }; };
+  await h.engine.handleEvent(issueEvent(REPO, issue(5)));
+  h.finish(1);
+  getDb().exec("CREATE TEMP TRIGGER no_id BEFORE INSERT ON automation_posted_comments BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+  try {
+    await h.engine.tick();
+    await h.engine.tick();
+  } finally { getDb().exec('DROP TRIGGER no_id'); }
+  assert.equal(h.gh.posted.length, 1);
+  assert.equal(listEvents()[0].status, 'awaiting-approval');
+});
+
+test('engine: an outsider\'s pictures stay out of the fix when the trigger label is gone at the approval', async () => {
+  const h = harness();
+  const trusted = [];
+  h.deps.issuePictures = async (a) => { trusted.push(a.issueTrusted); return { files: [], skipped: [] }; };
+  rule({ action: 'propose', workflowId: null });
+  const outsider = (labels) => issue(5, { author_association: 'NONE', user: { login: 'mallory' }, labels });
+  await h.engine.handleEvent(issueEvent(REPO, outsider([{ name: 'worca' }])));
+  h.finish(1);
+  await h.engine.tick();
+  h.gh.issues.set(5, outsider([]));
+  assert.equal((await h.engine.approve(listEvents()[0].id)).ok, true);
+  assert.deepEqual(trusted, [true, false]);
 });
 
 test('engine: approve in Worca refuses an item that is not waiting', async () => {
@@ -490,7 +556,7 @@ test('engine: automatic review posts one COMMENT review per head, skips drafts a
   const h = harness();
   rule({ event: 'pr.opened', action: 'review', workflowId: null });
   h.gh.prs.set(4, pull(4));
-  await h.engine.handleEvent(prEvent(REPO, { ...pull(4), head: undefined }));   // a list item: the head is read
+  await h.engine.handleEvent(prEvent(REPO, { ...pull(4), head: undefined }));
   assert.equal(h.calls.start.length, 1);
   assert.equal(h.calls.start[0].body.sourceBranch, 'origin/worca-pr-4');
   await h.engine.handleEvent(prEvent(REPO, pull(4)), { via: 'webhook' });
@@ -501,7 +567,6 @@ test('engine: automatic review posts one COMMENT review per head, skips drafts a
   assert.equal(h.gh.reviews[0].review.event, 'COMMENT');
   assert.equal(h.gh.reviews[0].commitId, 'abc1234def');
   assert.deepEqual(h.gh.reviews[0].review.comments.map((c) => c.path), ['src/a.js']);
-  // A new head is a new review; a draft and Worca's own PR are not.
   await h.engine.handleEvent(prEvent(REPO, pull(4, { head: { sha: 'fff0000', ref: 'feat/x' } })), { via: 'webhook', headOnly: true });
   assert.equal(h.calls.start.length, 2);
   await h.engine.handleEvent(prEvent(REPO, pull(6, { draft: true })));
@@ -519,7 +584,6 @@ test('engine: a new push on a PR reviewed long ago is reviewed, not skipped as m
   h.clock.t += MISSED_GRACE_MS * 3;
   await h.engine.handleEvent(prEvent(REPO, pull(4, { head: { sha: 'later01', ref: 'feat/x' } })), { via: 'webhook', headOnly: true });
   assert.equal(h.calls.start.length, 2);
-  // A PR Worca never saw, opened long ago, is still not replayed.
   await h.engine.handleEvent(prEvent(REPO, pull(12)));
   assert.equal(h.calls.start.length, 2);
   assert.equal(listEvents().find((e) => e.number === 12).reason, 'missed');
@@ -540,7 +604,7 @@ test('engine: a review GitHub refuses for an inline line is posted again without
 test('engine: a webhook delivery and the poll share one decision', async () => {
   const h = harness();
   const r = rule();
-  await h.engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });   // cursor
+  await h.engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });
   const payload = { action: 'opened', repository: { full_name: REPO }, issue: issue(11) };
   assert.equal(await h.engine.handleWebhook('issues', payload), 1);
   h.gh.items.push(issue(11));
@@ -559,6 +623,12 @@ test('engine: a refused start fails the event with the reason, once', async () =
   assert.match(listEvents()[0].reason, /start-refused: unknown workflowId/);
   await engine.handleEvent(issueEvent(REPO, issue(1)));
   assert.equal(notified.filter((n) => n.kind === 'failed').length, 1);
+  const leaky = createAutomationEngine({ now: () => T0 + 120_000, host: {}, ownLogins: async () => [],
+    startRun: async () => ({ status: 400, body: { error: `push refused ${'x'.repeat(270)} ghp_${'A1b2'.repeat(9)}` } }), notify: (n) => notified.push(n) });
+  await leaky.handleEvent(issueEvent(REPO, issue(2)));
+  const stored = listEvents().find((e) => /push refused/.test(e.reason || ''));
+  assert.ok(stored);
+  assert.doesNotMatch(JSON.stringify([stored, notified]), /A1b2/);
 });
 
 test('engine: runs are followed every tick, GitHub is read at most every pollEveryMs (or when forced)', async () => {
@@ -567,7 +637,8 @@ test('engine: runs are followed every tick, GitHub is read at most every pollEve
   const engine = createAutomationEngine({ now: () => h.clock.t, pollEveryMs: () => 300_000, ownLogins: async () => [],
     host: { listIssues: async () => { reads++; return { ok: true, items: [] }; }, listComments: async () => ({ ok: true, items: [] }) } });
   const r = rule();
-  await engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });   // cursor
+  await engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });
+  reads = 0;
   await engine.tick();
   assert.equal(reads, 1);
   h.clock.t += 60_000;
@@ -630,16 +701,33 @@ test('triage: the issue type, then labels; the classifier\'s reply; mock mode', 
   assert.match(pc({ plan: 'x', triage: 'feature' }), /### Proposed plan[\s\S]*To start building it/);
 });
 
-/** A minimal engine for triage: records starts, comments and labels; `kind` is what the classifier answers. */
-function triageHarness({ kind = 'bug', classifyThrows = false } = {}) {
-  const io = { starts: [], comments: [], labels: [], templates: [], classified: 0, kind };
+function triageHarness({ kind = 'bug', classifyThrows = false, commentFails = 0, commentThrows = 0, answers = [] } = {}) {
+  const clock = { t: T0 + 120_000 };
+  const io = { starts: [], comments: [], labels: [], templates: [], notices: [], classified: 0, kind, failsLeft: commentFails, throwsLeft: commentThrows,
+    clock, commentAnswers: [...answers], calls: 0, onIssue: [], own: [], readFails: false, hostCalls: [] };
   const engine = createAutomationEngine({
-    now: () => T0 + 120_000,
-    ownLogins: async () => [],
+    now: () => clock.t,
+    ownLogins: async () => io.own,
     host: {
-      comment: async (a) => { io.comments.push(a); return { ok: true }; },
+      comment: async (a) => {
+        io.calls++;
+        io.hostCalls.push(a);
+        const scripted = io.commentAnswers.shift();
+        if (scripted === 'throw') throw new Error('host down');
+        if (scripted) {
+          if (scripted.store) { io.comments.push(a); io.onIssue.push({ id: io.onIssue.length + 1, body: a.body, user: { login: io.own[0] || 'worca-bot' }, created_at: new Date(clock.t).toISOString() }); }
+          return scripted.answer;
+        }
+        if (io.throwsLeft > 0) { io.throwsLeft--; throw new Error('host down'); }
+        if (io.failsLeft > 0) { io.failsLeft--; return { ok: false, error: 'denied' }; }
+        io.comments.push(a); return { ok: true };
+      },
+      issueComments: async () => (io.readFails ? { ok: false, error: 'down' } : { ok: true, items: io.onIssue }),
       addLabels: async (a) => { io.labels.push(...a.labels); return { ok: true }; },
+      listIssues: async () => ({ ok: true, items: [] }),
+      listComments: async () => ({ ok: true, items: [] }),
     },
+    notify: (n) => io.notices.push(n),
     classify: async () => { io.classified++; if (classifyThrows) throw new Error('no model'); return { kind: io.kind, reason: 'because' }; },
     ensureTemplate: async (action, { triage }) => { io.templates.push(`${action}:${triage}`); return `wf_${action}_${triage}`; },
     startRun: async (body) => { io.starts.push(body); return { status: 200, body: { runId: `r${io.starts.length}` } }; },
@@ -680,15 +768,217 @@ test('engine triage: a question gets one comment and no run, until someone label
   assert.match(io.comments[0].body, /reads as a question/);
   assert.deepEqual(io.labels, ['question']);
   assert.deepEqual([listEvents()[0].status, listEvents()[0].reason], ['skipped', 'question']);
-  // Seen again (a comment, an edit, the next poll): nothing, and no second model call.
   await engine.handleEvent(issueEvent(REPO, q));
   await engine.handleEvent(issueEvent(REPO, { ...q, labels: ['question'] }));
   assert.deepEqual([io.starts.length, io.comments.length, io.classified], [0, 1, 1]);
-  // A maintainer says it is a bug: now it runs, on the label's word.
   await engine.handleEvent(issueEvent(REPO, { ...q, labels: [{ name: 'bug' }] }));
   assert.equal(io.starts.length, 1);
   assert.deepEqual(io.templates, ['propose:bug']);
   assert.equal(listEvents().length, 1);
+});
+
+const triaged = (io) => io.notices.filter((n) => /Triaged/.test(n.message || n.text || JSON.stringify(n)));
+
+test('engine triage: a question whose comment fails stays unposted and the next tick posts it once, with no second triage', async () => {
+  const { engine, io } = triageHarness({ kind: 'question', commentFails: 1 });
+  rule({ action: 'propose', workflowId: null });
+  await engine.handleEvent(issueEvent(REPO, issue(4, { title: 'How do I log in?' })));
+  let e = listEvents()[0];
+  assert.deepEqual([e.status, e.reason, e.posted], ['skipped', 'question', false]);
+  assert.equal(triaged(io).length, 0);
+  await engine.tick();
+  assert.equal(io.comments.length, 0, 'not before the first wait');
+  io.clock.t += 60_000;
+  await engine.tick();
+  e = listEvents()[0];
+  assert.deepEqual([e.status, e.reason, e.posted], ['skipped', 'question', true]);
+  assert.deepEqual([io.comments.length, io.classified, io.starts.length, io.labels.length, triaged(io).length], [1, 1, 0, 1, 1]);
+});
+
+test('engine triage: an unclear issue whose comment call throws stays unposted and is posted on the next tick', async () => {
+  const { engine, io } = triageHarness({ kind: 'unclear', commentThrows: 1 });
+  rule({ action: 'propose', workflowId: null });
+  await engine.handleEvent(issueEvent(REPO, issue(5)));
+  let e = listEvents()[0];
+  assert.deepEqual([e.status, e.reason, e.posted], ['skipped', 'needs-info', false]);
+  io.clock.t += 60_000;
+  await engine.tick();
+  e = listEvents()[0];
+  assert.equal(e.posted, true);
+  assert.match(io.comments[0].body, /could not tell whether this issue is a bug or a feature request/);
+  assert.equal(io.classified, 1);
+});
+
+test('engine triage: a posted triage comment is not posted again by later ticks or looks', async () => {
+  const { engine, io } = triageHarness({ kind: 'question' });
+  rule({ action: 'propose', workflowId: null });
+  const q = issue(4);
+  await engine.handleEvent(issueEvent(REPO, q));
+  await engine.tick(); await engine.tick(); await engine.tick();
+  await engine.handleEvent(issueEvent(REPO, q));
+  await engine.handleEvent(issueEvent(REPO, q));
+  assert.equal(io.comments.length, 1);
+});
+
+test('engine triage: no comment is retried for a rule that was turned off', async () => {
+  const { engine, io } = triageHarness({ kind: 'question', commentFails: 1 });
+  const r = rule({ action: 'propose', workflowId: null });
+  await engine.handleEvent(issueEvent(REPO, issue(4)));
+  updateRule(r.id, { enabled: false });
+  io.clock.t += 60_000;
+  await engine.tick();
+  assert.deepEqual([io.comments.length, io.calls, listEvents()[0].posted], [0, 1, false]);
+});
+
+const ok = { answer: { ok: true } };
+const refuse = (status, extra = {}) => ({ answer: { ok: false, status, error: 'no', ...extra } });
+const fails = (n, status = 503) => Array.from({ length: n }, () => refuse(status));
+
+test('triageCommentRefusal: 4xx refusals, rate-limit 403, 408, 429, 5xx and no status', async () => {
+  const { triageCommentRefusal: f } = await import('../src/core/automations.mjs');
+  assert.deepEqual([f({ ok: false, status: 403 }), f({ ok: false, status: 404 }), f({ ok: false, status: 422 })], [403, 404, 422]);
+  assert.equal(f({ ok: false, status: 403, class: 'rate-limit' }), null);
+  for (const r of [{ status: 408 }, { status: 429 }, { status: 500 }, { status: 503 }, { status: null }, {}, { status: '403' }]) assert.equal(f({ ok: false, ...r }), null);
+  assert.equal(f({ ok: true, status: 404 }), null);
+  assert.equal(f(undefined), null);
+});
+
+test('triage comment: retries wait 1, 5, 15, 60 minutes, then hourly, and stop after 10 attempts', async () => {
+  const { engine, io } = triageHarness({ kind: 'question', answers: fails(12) });
+  rule({ action: 'propose', workflowId: null });
+  await engine.handleEvent(issueEvent(REPO, issue(4)));
+  assert.equal(io.calls, 1);
+  const waits = [1, 5, 15, 60, 60, 60, 60, 60, 60];
+  for (const [i, w] of waits.entries()) {
+    io.clock.t += w * 60_000 - 1000; await engine.tick();
+    assert.equal(io.calls, i + 1, `no post before ${w} min`);
+    io.clock.t += 1000; await engine.tick();
+    assert.equal(io.calls, i + 2, `post after ${w} min`);
+  }
+  const e = listEvents()[0];
+  assert.deepEqual([e.commentAttempts, e.commentStopped, e.commentRetryAt, e.status, e.reason, e.posted], [10, 'attempts', null, 'skipped', 'question', false]);
+  io.clock.t += 24 * 3_600_000; await engine.tick();
+  assert.equal(io.calls, 10, 'no 11th call');
+});
+
+test('triage comment: a 403 or a 404 stops at once', async () => {
+  for (const status of [403, 404]) {
+    getDb().exec('DELETE FROM automation_events; DELETE FROM automation_rules');
+    const { engine, io } = triageHarness({ kind: 'question', answers: [refuse(status)] });
+    rule({ action: 'propose', workflowId: null });
+    await engine.handleEvent(issueEvent(REPO, issue(4)));
+    io.clock.t += 3_600_000; await engine.tick(); await engine.tick();
+    const e = listEvents()[0];
+    assert.equal(io.calls, 1);
+    assert.deepEqual([e.commentStopped, e.commentAttempts, e.status, e.reason, e.posted, e.runId], [String(status), 1, 'skipped', 'question', false, null]);
+  }
+});
+
+test('triage comment: a 429, a 503 and a throw are tried again after the wait', async () => {
+  const { engine, io } = triageHarness({ kind: 'question', answers: [refuse(429), refuse(503), 'throw', ok] });
+  rule({ action: 'propose', workflowId: null });
+  await engine.handleEvent(issueEvent(REPO, issue(4)));
+  for (const w of [1, 5, 15]) {
+    const e = listEvents()[0];
+    assert.equal(e.commentStopped, null);
+    io.clock.t += w * 60_000; await engine.tick();
+  }
+  const e = listEvents()[0];
+  assert.deepEqual([e.posted, e.commentAttempts, io.calls], [true, 3, 4]);
+});
+
+test('triage comment: 205 waiting or given-up rows do not hold back a due one', async () => {
+  const { engine, io } = triageHarness({ kind: 'question' });
+  rule({ action: 'propose', workflowId: null });
+  await engine.handleEvent(issueEvent(REPO, issue(900)));
+  const base = listEvents()[0];
+  const future = new Date(io.clock.t + 3_600_000).toISOString();
+  const db = getDb();
+  db.prepare('UPDATE automation_events SET posted = 0 WHERE id = ?').run(base.id);
+  const ins = db.prepare(`INSERT INTO automation_events (id, rule_id, project_key, repo, subject, kind, number, url, title, author, action, via, status, reason, posted, comment_attempts, comment_retry_at, comment_stopped, created_at, updated_at)
+    SELECT ?, rule_id, project_key, repo, ?, kind, number, url, title, author, action, via, status, reason, 0, 1, ?, ?, '2000-01-01T00:00:00.000Z', updated_at FROM automation_events WHERE id = ?`);
+  for (let i = 0; i < 205; i++) ins.run(`w${i}`, `issue#${1000 + i}`, i % 2 ? future : null, i % 2 ? null : '404', base.id);
+  const before = io.calls;
+  await engine.tick();
+  assert.equal(io.calls, before + 1);
+  assert.equal(getEvent(base.id).posted, true);
+});
+
+test('triage comment: a post whose answer was lost is found on the issue and not posted again', async () => {
+  const { engine, io } = triageHarness({ kind: 'question', answers: [{ store: true, answer: { ok: false, status: 502, error: 'bad gateway' } }] });
+  io.own = ['worca-bot'];
+  rule({ action: 'propose', workflowId: null });
+  await engine.handleEvent(issueEvent(REPO, issue(4)));
+  assert.equal(listEvents()[0].posted, false);
+  io.clock.t += 60_000; await engine.tick();
+  assert.deepEqual([io.calls, io.comments.length, listEvents()[0].posted, triaged(io).length], [1, 1, true, 1]);
+});
+
+test('triage comment: with an incomplete own-account list ("push as me") a lost answer is still found, not posted again', async () => {
+  const { engine, io } = triageHarness({ kind: 'question', answers: [{ store: true, answer: { ok: false, status: 502, error: 'bad gateway' } }] });
+  io.own = { logins: ['worca-bot'], complete: false };
+  rule({ action: 'propose', workflowId: null });
+  await engine.handleEvent(issueEvent(REPO, issue(4)));
+  io.onIssue[0].user.login = 'alice';
+  io.clock.t += 60_000; await engine.tick();
+  assert.deepEqual([io.calls, io.comments.length, listEvents()[0].posted], [1, 1, true]);
+});
+
+test('triage comment: comments that cannot be read post nothing and count as a temporary failure', async () => {
+  const { engine, io } = triageHarness({ kind: 'question', answers: [refuse(503)] });
+  rule({ action: 'propose', workflowId: null });
+  await engine.handleEvent(issueEvent(REPO, issue(4)));
+  io.readFails = true;
+  io.clock.t += 60_000; await engine.tick();
+  let e = listEvents()[0];
+  assert.deepEqual([io.calls, e.commentAttempts, e.posted, e.commentStopped !== 'attempts', !!e.commentRetryAt], [1, 2, false, true, true]);
+  io.readFails = false;
+  io.clock.t += 5 * 60_000; await engine.tick();
+  e = listEvents()[0];
+  assert.deepEqual([io.calls, e.posted], [2, true]);
+});
+
+test('triage comment: a bug label starts an issue whose comment gave up', async () => {
+  const { engine, io } = triageHarness({ kind: 'question', answers: [refuse(404)] });
+  rule({ action: 'propose', workflowId: null });
+  const q = issue(4);
+  await engine.handleEvent(issueEvent(REPO, q));
+  assert.equal(listEvents()[0].commentStopped, '404');
+  await engine.handleEvent(issueEvent(REPO, { ...q, labels: [{ name: 'bug' }] }));
+  assert.equal(io.starts.length, 1);
+});
+
+test('triage comment: a row a label re-claimed while the post was in flight is not overwritten', async () => {
+  const { engine, io } = triageHarness({ kind: 'question', answers: [refuse(503)] });
+  rule({ action: 'propose', workflowId: null });
+  const q = issue(4);
+  await engine.handleEvent(issueEvent(REPO, q));
+  io.clock.t += 60_000;
+  io.commentAnswers.push('throw');
+  const orig = io.hostCalls;
+  const handleDuring = engine.handleEvent(issueEvent(REPO, { ...q, labels: [{ name: 'bug' }] }));
+  await Promise.all([engine.tick(), handleDuring]);
+  const e = listEvents()[0];
+  assert.notEqual(e.reason, 'question', 'the label won');
+  assert.ok(orig.length >= 1);
+  assert.equal(e.commentStopped, null);
+});
+
+test('isPostedTriageComment: marker, same text, own login or a comment after the event; Azure text without the marker', async () => {
+  const { isPostedTriageComment: f, triageComment: tc } = await import('../src/core/automations.mjs');
+  const mk = (over = {}) => ({ body: tc('question'), user: { login: 'Worca-Bot' }, created_at: '2026-01-02T00:00:00Z', ...over });
+  const o = { kind: 'question', forge: 'github', own: ['worca-bot'], after: '2026-01-01T00:00:00Z' };
+  assert.equal(f(mk(), o), true);
+  assert.equal(f(mk({ body: tc('question').replace('<!-- worca:automation -->\n', '') }), o), false, 'no marker');
+  assert.equal(f(mk({ body: `${tc('question')} extra` }), o), false, 'other text');
+  assert.equal(f(mk({ body: tc('unclear') }), o), false, 'other kind');
+  assert.equal(f(mk({ user: { login: 'someone' } }), o), false, 'other author');
+  assert.equal(f(mk({ user: { login: 'someone' } }), { ...o, own: [] }), true, 'unknown account: created after the event');
+  assert.equal(f(mk({ created_at: '2025-12-31T00:00:00Z' }), { ...o, own: [] }), false);
+  assert.equal(f(mk({ user: { login: 'someone' } }), { ...o, own: ['worca-bot'], complete: false }), true, 'incomplete list ("push as me"): created after the event');
+  assert.equal(f(mk({ user: { login: 'someone' }, created_at: '2025-12-31T00:00:00Z' }), { ...o, own: ['worca-bot'], complete: false }), false);
+  const az = tc('unclear', { forge: 'azure' }).replace('<!-- worca:automation -->\n', '').replaceAll('`', '');
+  assert.equal(f(mk({ body: ` ${az}\n` }), { ...o, kind: 'unclear', forge: 'azure' }), true);
 });
 
 test('engine triage: unclear asks for details; no classifier answer keeps the root-cause plan', async () => {
@@ -714,12 +1004,10 @@ test('skipWords: plain sentences with no colon forms (design system status lines
   }
 });
 
-/** Let pending promise callbacks run until `cond` holds (a handler parked on an await). */
 async function until(cond) {
   for (let i = 0; i < 200 && !cond(); i++) await new Promise((r) => setImmediate(r));
   assert.ok(cond(), 'condition never held');
 }
-/** A startRun that waits for release(): a start still in flight. */
 function holdStarts(h) {
   let release; const gate = new Promise((r) => { release = r; });
   const orig = h.deps.startRun;
@@ -736,7 +1024,6 @@ test('runner: one tick at a time; a forced run waits for the tick in flight, the
   assert.equal(most, 1, 'never two ticks at once');
   assert.deepEqual(seen, [false, true]);
   await runner.stop();
-  // With polling off the runner never starts, and Check now still runs one tick.
   const off = createAutomationRunner({ tick, env: { WORCA_AUTOMATIONS_POLL: '0' } });
   off.start();
   await off.run({ force: true });
@@ -790,8 +1077,8 @@ test('engine: approvals are read from the oldest waiting plan on, not from a cur
   const sinces = [];
   const list = h.deps.host.listComments;
   h.deps.host.listComments = async (a) => { sinces.push(a.since); return list(a); };
-  await h.engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });   // the issues cursor
-  setCursor(r.projectKey, 'comments', { since: iso(T0 - 30 * 86_400_000) });             // a month old: nothing waited since
+  await h.engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });
+  setCursor(r.projectKey, 'comments', { since: iso(T0 - 30 * 86_400_000) });
   await h.engine.handleEvent(issueEvent(REPO, issue(5)));
   h.finish(1);
   await h.engine.tick({ force: true });
@@ -809,12 +1096,10 @@ test('engine: the trigger label covers the head it was given for, not a later pu
   assert.equal(h.calls.start.length, 1, 'a maintainer labelled it: the first head is reviewed');
   h.finish(1);
   await h.engine.tick();
-  // The author pushes again; the label is still on the PR but was given for the old code.
   h.clock.t += 60_000;
   await h.engine.handleEvent(prEvent(REPO, outsider('bbb2222')), { via: 'webhook', headOnly: true });
   assert.equal(h.calls.start.length, 1);
   assert.equal(listEvents()[0].reason, 'label-stale');
-  // A label added before that review still counts for nothing; one added after it starts the new head.
   h.deps.host.labeledAt = async () => ({ ok: true, at: iso(T0) });
   await h.engine.handleEvent(prEvent(REPO, outsider('bbb2222')));
   assert.equal(h.calls.start.length, 1);
@@ -832,31 +1117,26 @@ test('engine: the trigger label starts an issue from before the rule, once; a la
   let labelAt = null;
   h.deps.host.labeledAt = async (a) => { asked.push(a); return { ok: true, at: labelAt }; };
   const old = (over = {}) => issue(1, { created_at: iso(T0 - 86_400_000), updated_at: iso(h.clock.t), ...over });
-  // Unlabelled: skipped for its age, never logged, and the host is not asked about labels.
   await h.engine.handleEvent(issueEvent(REPO, old()));
   assert.equal(h.calls.start.length, 0);
   assert.equal(listEvents().length, 0);
   assert.equal(asked.length, 0);
-  // Labelled before the rule was turned on: still nothing.
   labelAt = iso(T0 - 1000);
   await h.engine.handleEvent(issueEvent(REPO, old({ labels: [{ name: 'triage' }] })));
   assert.equal(h.calls.start.length, 0);
   assert.equal(listEvents().length, 0);
   assert.deepEqual(asked.map((a) => [a.number, a.label]), [[1, 'triage']]);
-  // A skip label wins over the go-ahead.
   labelAt = iso(h.clock.t);
   await h.engine.handleEvent(issueEvent(REPO, old({ labels: [{ name: 'triage' }, { name: 'no-triage' }] })));
   assert.equal(h.calls.start.length, 0);
   assert.equal(listEvents()[0].reason, 'filtered');
-  // Labelled since: one run, through the poll as for a new issue.
-  await h.engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });   // the first poll stores a cursor
+  await h.engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });
   h.clock.t += 60_000;
   h.gh.items.push(old({ labels: [{ name: 'triage' }], updated_at: iso(h.clock.t) }));
   labelAt = iso(h.clock.t);
   await h.engine.poll({ repo: REPO, projectKey: r.projectKey, projectDir: '/repo' });
   assert.equal(h.calls.start.length, 1);
   assert.equal(listEvents()[0].status, 'starting');
-  // Later edits with the label still on never start it again.
   h.clock.t += 60_000;
   await h.engine.handleEvent(issueEvent(REPO, old({ labels: [{ name: 'triage' }] })));
   h.finish(1);
@@ -900,7 +1180,15 @@ test('engine: an issue skipped as missed starts once the trigger label is added;
   assert.equal(h.calls.start.length, 1);
 });
 
-// ── the graduated gitAutomations flag: the one-time upgrade step ────────────────────────────────────────────
+test('engine: an issue skipped as missed starts no run when it is only seen again', async () => {
+  const h = harness();
+  rule();
+  h.clock.t = T0 + MISSED_GRACE_MS + 120_000;
+  for (let look = 0; look < 2; look++) await h.engine.handleEvent(issueEvent(REPO, issue(2)));
+  assert.equal(h.calls.start.length, 0);
+  assert.deepEqual(listEvents().map((e) => [e.status, e.reason]), [['skipped', 'missed']]);
+});
+
 const markerOf = () => { const r = getDb().prepare("SELECT data FROM store_meta WHERE key = 'automations-graduated'").get(); return r ? JSON.parse(r.data) : null; };
 const seedOpenEvents = (r) => ['debouncing', 'queued', 'starting', 'running', 'awaiting-approval', 'done'].map((status, i) => claimEvent(r, issueEvent(REPO, issue(10 + i)), { via: 'poll', status, now: T0 }).event);
 
@@ -938,15 +1226,16 @@ test('graduation: stored true or WORCA_FLAGS=gitAutomations leaves everything as
   assert.equal(listEvents({ status: 'running' }).length, 1);
 });
 
-test('graduation runs once: a second call is ran:false and a rule turned on in between stays on', () => {
+test('graduation runs once: a second call is ran:false, reads no settings, and a rule turned on in between stays on', () => {
   const r = rule();
-  assert.equal(graduateAutomations({ settings: {}, env: '' }).rulesOff, 1);
+  assert.equal(graduateAutomations({ settings: () => ({}), env: '' }).rulesOff, 1);
   updateRule(r.id, { enabled: true }, { now: T0 + 10_000 });
+  assert.deepEqual(graduateAutomations({ settings: () => assert.fail('read again'), env: '' }), { ran: false });
   assert.deepEqual(graduateAutomations({ settings: {}, env: '' }), { ran: false });
   assert.equal(listRules()[0].enabled, true);
 });
 
-test('graduation: no rules changes nothing but the marker; no store_meta is ran:false; a throwing write leaves rules on and no marker', () => {
+test('graduation: no rules changes nothing but the marker; no store_meta or no rules table is ran:false; a throwing write leaves rules on and no marker', () => {
   assert.deepEqual(graduateAutomations({ settings: {}, env: '' }), { ran: true, wasOn: false, rulesOff: 0, eventsSettled: 0 });
   assert.equal(markerOf().rulesOff, 0);
   getDb().exec("DELETE FROM store_meta WHERE key = 'automations-graduated'");
@@ -955,11 +1244,15 @@ test('graduation: no rules changes nothing but the marker; no store_meta is ran:
   db.exec('ALTER TABLE automation_events RENAME TO automation_events_gone');
   try { assert.throws(() => graduateAutomations({ settings: {}, env: '' })); }
   finally { db.exec('ALTER TABLE automation_events_gone RENAME TO automation_events'); }
+  const unreadable = () => { throw new Error('settings.json is not valid JSON'); };
+  assert.throws(() => graduateAutomations({ settings: unreadable, env: '' }), /not valid JSON/);
   assert.equal(getRule(r.id).enabled, true);
   assert.equal(markerOf(), null);
-  db.exec('ALTER TABLE store_meta RENAME TO store_meta_gone');
-  try { assert.deepEqual(graduateAutomations({ settings: {}, env: '' }), { ran: false }); }
-  finally { db.exec('ALTER TABLE store_meta_gone RENAME TO store_meta'); }
+  for (const table of ['store_meta', 'automation_rules']) {
+    db.exec(`ALTER TABLE ${table} RENAME TO ${table}_gone`);
+    try { assert.deepEqual(graduateAutomations({ settings: {}, env: '' }), { ran: false }, table); }
+    finally { db.exec(`ALTER TABLE ${table}_gone RENAME TO ${table}`); }
+  }
 });
 
 test('after graduation a tick polls no host; an approval of a formerly waiting event starts nothing; turning a rule on does not replay', async () => {
@@ -981,10 +1274,10 @@ test('server boot: graduateAutomations runs after migrateSecretVaultFlag, before
   const src = readServerSource(undefined, { routes: false });
   const at = (needle, from = 0) => { const i = src.indexOf(needle, from); assert.ok(i >= 0, needle); return i; };
   const vault = at('await migrateSecretVaultFlag();');
-  const grad = at('graduateAutomations({ settings: readSettings() })', vault);
+  const grad = at('graduateAutomations({ settings: settingsToChange })', vault);
   assert.ok(at('automationsHeld = true;', grad) > grad);
   const runner = at('if (!automationsHeld) automations.runner.start()', grad);
   assert.ok(at('server.listen(PORT', grad) > grad && at('server.listen(PORT', grad) < runner);
   assert.equal(src.split('if (automationsHeld) return notFound();').length - 1, 2);
-  assert.ok(!src.includes("flagEnabled('gitAutomations')"));
+  assert.ok(!readServerSource().includes("flagEnabled('gitAutomations')"));
 });

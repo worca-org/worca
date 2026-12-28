@@ -1,13 +1,3 @@
-// src/core/design/sound.mjs
-// Design sound (SPEC D8-D11, §5 "Design sound"): a video's voice and music in `work/assets/sound/`. One clip per scene
-// that has words (`voice-<sectionId>.<ext>`), one music track (`music.<ext>`) and the manifest that lists them
-// (`sound.json`). The folder is in work/, an agent's to write, so the manifest is read as untrusted: never through a
-// link, never past SOUND_LIMITS.manifestBytes, and a name in it is only ever one checked bare name. Every write goes
-// through inWorkFolder + placeWorkBytes (P8), so a planted link is replaced and never written through.
-// `makeSound` is the round's sound stage: it makes what is missing, reuses the rest, grows a scene its voice needs, and
-// books every call that answered. `speak` and `compose` are passed in: nothing here reaches a network, and nothing
-// imports assemble.mjs or build.mjs (both import this module).
-
 import { createHash } from 'node:crypto';
 import { closeSync, constants as fsc, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,25 +8,21 @@ import {
 import { isSectionId } from './ids.mjs';
 import { inWorkFolder, placeWorkBytes, readFolder, removeWorkEntry } from './paths.mjs';
 import { createSemaphore } from './semaphore.mjs';
+import { abortError, isAbort } from '../async-util.mjs';
+import { isObj } from '../../shared/is.mjs';
 
-/** The sound's folder in work/, with `/` on every system. */
 export const SOUND_DIR = 'assets/sound';
-/** The manifest's name in SOUND_DIR. */
 export const SOUND_MANIFEST = 'sound.json';
 
 const SOUND_PARTS = SOUND_DIR.split('/');
-/** The longest a scene may be, in seconds: plan.mjs's MAX_DURATION, which it does not export. */
 const MAX_SCENE = 600;
-/** The manifest is an agent's file: never followed (no such flag on Windows: lstat first), never waited on as a FIFO. */
 const OPEN_MANIFEST = fsc.O_RDONLY | (fsc.O_NOFOLLOW ?? 0) | (fsc.O_NONBLOCK ?? 0);
 const SOUND_EXTS = Object.freeze(['mp3', 'wav']);
 const CLIP_FILE_RE = /^voice-[a-z][a-z0-9-]{0,31}\.(mp3|wav)$/;
 const MUSIC_FILE_RE = /^music\.(mp3|wav)$/;
 const KEY_RE = /^[0-9a-f]{64}$/;
-/** A word that ends a sentence (sentenceCues). */
 const SENTENCE_END_RE = /[.!?…]$/;
 
-/** The reasons the stage writes itself (SPEC §7, word for word); a SoundError's message is P1's. */
 const REASONS = Object.freeze({
   unreachable: 'ElevenLabs could not be reached',
   notSound: 'ElevenLabs answered with something that is not sound',
@@ -44,32 +30,23 @@ const REASONS = Object.freeze({
   tooLong: (id) => `the voice for ${id} is longer than a scene can be`,
 });
 
-const isRecord = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const finite = Number.isFinite;
 const durationOf = (section) => (finite(section?.duration) ? section.duration : 0);
 const hasSay = (section) => typeof section?.say === 'string' && section.say.trim() !== '';
-const isAbort = (err) => err?.name === 'AbortError';
-const abortError = () => new DOMException('This operation was aborted', 'AbortError');
+const stopError = () => abortError('This operation was aborted');
 const otherExt = (ext) => (ext === 'mp3' ? 'wav' : 'mp3');
 const warn = (what, err) => console.warn(`[worca-design] sound: ${what} (${err?.code ?? err?.message ?? err})`);
 
 const sha256 = (parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 
-/** A clip's key: the same voice, model and words make the same clip (SPEC D8). */
 export function clipKey({ voiceId, model, text }) {
   return sha256(['voice', voiceId, model, text]);
 }
 
-/** The music's key: the same description and model make the same track (SPEC D10). */
 export function musicKey({ prompt, model }) {
   return sha256(['music', prompt, model]);
 }
 
-/**
- * The manifest file at `path` (in a held folder) parsed, or null: read only when it is a regular file of at most
- * SOUND_LIMITS.manifestBytes (lstat; then opened without following a link or waiting on a FIFO, fstat, and read no
- * further than one byte past the bound).
- */
 function readManifestFile(path) {
   const max = SOUND_LIMITS.manifestBytes;
   let fd;
@@ -95,34 +72,30 @@ function readManifestFile(path) {
   }
 }
 
-/** A clip as the manifest may list it, a fresh object; null for anything else. */
 function cleanClip(c) {
-  if (!isRecord(c) || !isSectionId(c.id)) return null;
+  if (!isObj(c) || !isSectionId(c.id)) return null;
   if (typeof c.file !== 'string' || !CLIP_FILE_RE.test(c.file) || !c.file.startsWith(`voice-${c.id}.`)) return null;
   if (!finite(c.at) || c.at < 0 || !finite(c.seconds) || c.seconds <= 0) return null;
   if (typeof c.key !== 'string' || !KEY_RE.test(c.key) || typeof c.text !== 'string' || !Array.isArray(c.cues)) return null;
   const cues = [];
   for (const q of c.cues) {
-    if (!isRecord(q) || !finite(q.t) || typeof q.text !== 'string') return null;
+    if (!isObj(q) || !finite(q.t) || typeof q.text !== 'string') return null;
     cues.push({ t: q.t, text: q.text });
   }
   return { id: c.id, file: c.file, key: c.key, at: c.at, seconds: c.seconds, text: c.text, cues };
 }
 
-/** The music as the manifest may list it, a fresh object; null for anything else. */
 function cleanMusic(m) {
-  if (!isRecord(m) || typeof m.file !== 'string' || !MUSIC_FILE_RE.test(m.file)) return null;
+  if (!isObj(m) || typeof m.file !== 'string' || !MUSIC_FILE_RE.test(m.file)) return null;
   if (!finite(m.seconds) || m.seconds <= 0 || !finite(m.gain) || m.gain <= 0) return null;
   if (typeof m.key !== 'string' || !KEY_RE.test(m.key)) return null;
   return { file: m.file, key: m.key, seconds: m.seconds, gain: m.gain, prompt: typeof m.prompt === 'string' ? m.prompt : '' };
 }
 
-/** The parsed manifest checked: exactly `{ v: 1, voice, clips, music }`, each part fresh; null when it is not `v: 1`.
- *  A second clip of one scene is left out. */
 function cleanManifest(raw) {
-  if (!isRecord(raw) || raw.v !== 1) return null;
+  if (!isObj(raw) || raw.v !== 1) return null;
   const v = raw.voice;
-  const voice = isRecord(v) && typeof v.id === 'string' && typeof v.name === 'string' && typeof v.model === 'string'
+  const voice = isObj(v) && typeof v.id === 'string' && typeof v.name === 'string' && typeof v.model === 'string'
     ? { id: v.id, name: v.name, model: v.model }
     : null;
   const clips = [];
@@ -136,7 +109,6 @@ function cleanManifest(raw) {
   return { v: 1, voice, clips, music: cleanMusic(raw.music) };
 }
 
-/** Whether `<base>/<file>` is a regular file (lstat in the held folder: a link is not there). */
 function isThere(base, file) {
   try {
     return lstatSync(join(base, file)).isFile();
@@ -145,11 +117,6 @@ function isThere(base, file) {
   }
 }
 
-/**
- * The manifest of `<workDir>/assets/sound/` and which of the files it lists are there, read in one held folder
- * (readFolder: a level that is a link or missing reads as nothing). Any throw (EACCES on a level) reads as nothing.
- * @returns {{ manifest: object, there: Set<string> }|null}
- */
 function look(workDir) {
   try {
     return readFolder(workDir, SOUND_PARTS, (base) => {
@@ -163,25 +130,10 @@ function look(workDir) {
   }
 }
 
-/**
- * The design's sound manifest (SPEC §5), read as an agent may have written it: null when `assets/sound` or the
- * manifest is not there, is a link, a FIFO or another non-file, is bigger than SOUND_LIMITS.manifestBytes, is not JSON
- * or not `v: 1`. Otherwise a fresh `{ v: 1, voice, clips, music }` holding only the clips and music that check out.
- * @param {string} workDir the design's work/ (designWorkDir)
- */
 export function readSoundManifest(workDir) {
   return look(workDir)?.manifest ?? null;
 }
 
-/**
- * What a video plays (SPEC §5 Tracks): the manifest's clips whose scene is in `plan`, whose scene's `say` is the clip's
- * `text` (a clip plays only for the words the plan now holds) and whose file is there, in plan order, each starting at
- * film time `round3(the scenes before it + at)`; and the music when its file is there.
- * @param {string} workDir
- * @param {object|null} plan
- * @returns {{ clips: { id, file, start, seconds }[], music: { file, seconds, gain }|null }|null} null for a plan that
- *   is not a video's, no manifest, or nothing to play
- */
 export function soundTracks(workDir, plan) {
   if (plan?.kind !== 'video') return null;
   const seen = look(workDir);
@@ -202,14 +154,6 @@ export function soundTracks(workDir, plan) {
   return clips.length || music ? { clips, music } : null;
 }
 
-/**
- * A clip's captions: one cue per sentence (a word ending in `.`, `!`, `?` or `…` ends one), starting at its first
- * word's time plus `at`; words after the last sentence's end make a last cue. No words: one cue of the whole text.
- * @param {string} text
- * @param {{ w: string, t0: number }[]} words
- * @param {number} at where the clip starts in its scene
- * @returns {{ t: number, text: string }[]}
- */
 export function sentenceCues(text, words, at) {
   const list = Array.isArray(words) ? words.filter((w) => typeof w?.w === 'string' && finite(w.t0)) : [];
   if (!list.length) return [{ t: at, text }];
@@ -227,13 +171,6 @@ export function sentenceCues(text, words, at) {
   return cues;
 }
 
-/**
- * Makes each scene fit its voice (SPEC D9): it needs VOICE_LEAD + the clip + VOICE_TAIL, rounded up to 0.1 s. A scene
- * shorter than that grows; one that would pass 600 s keeps its length and its id is listed in `dropped`.
- * @param {object} plan
- * @param {Map<string, { seconds: number }>} clips by section id
- * @returns {{ plan: object, grown: { id, from, to }[], dropped: string[] }} a new plan; the input is not changed
- */
 export function fitDurations(plan, clips) {
   const grown = [];
   const dropped = [];
@@ -253,7 +190,6 @@ export function fitDurations(plan, clips) {
   return { plan: { ...plan, sections }, grown, dropped };
 }
 
-/** Removes `<base>/<file>`, setting aside what cannot be removed; a throw is logged and the write goes on. */
 function removeQuietly(designId, base, file) {
   try {
     removeWorkEntry(designId, base, file, { aside: true });
@@ -262,15 +198,6 @@ function removeQuietly(designId, base, file) {
   }
 }
 
-/**
- * One write of `work/assets/sound/` (P8): the folder made a real folder of worca's (a link or file planted at `assets`
- * or `sound` is replaced, never written through), then in that one held folder `drop`'s files removed, `put`'s file
- * placed whole with its other type removed, and the manifest placed last, so a file and the manifest that lists it land
- * together. Synchronous: the held folders close when the callback returns.
- * @param {string} designId
- * @param {string} text the manifest's JSON
- * @param {{ put?: { file: string, bytes: Uint8Array, other: string }|null, drop?: string[] }} [what]
- */
 function writeSound(designId, text, { put = null, drop = [] } = {}) {
   inWorkFolder(designId, SOUND_PARTS, { create: true }, (base) => {
     for (const file of drop) removeQuietly(designId, base, file);
@@ -278,26 +205,13 @@ function writeSound(designId, text, { put = null, drop = [] } = {}) {
       placeWorkBytes(designId, base, put.file, put.bytes);
       removeQuietly(designId, base, put.other);
     }
+    // Why: The manifest goes last: a crash in between must not list new words over an old voice file.
     placeWorkBytes(designId, base, SOUND_MANIFEST, Buffer.from(text));
   });
 }
 
-/** Whether a call's answer is sound worca keeps: an mp3 or wav of some length. */
 const isSound = (got) => SOUND_EXTS.includes(got?.ext) && got.bytes instanceof Uint8Array && finite(got.seconds) && got.seconds > 0;
 
-/**
- * The round's sound stage (SPEC D8-D10, D16, D17): prunes the clips the plan no longer wants, and the music set to
- * none or to another description (one write, before any call), reuses each clip whose key is unchanged and whose file is there, makes the others (at most `atOnce` calls at
- * once), books each answer as it arrives and writes it with the manifest, grows the scenes their voices need, then
- * keeps or makes the music for the film's length. A refusal is a reason in `failed`, never a throw: 401 stops every
- * call left, 402 and 403 the voice calls left. Only an abort rejects, once every call in flight has settled and been
- * written; what was made stays listed.
- * @param {{ designId: string, workDir: string, plan: object, sound: object,
- *   speak: (o: object) => Promise<object>, compose: (o: object) => Promise<object>, signal?: AbortSignal,
- *   book: (usd: number, model: string) => void, atOnce?: number }} o
- * @returns {Promise<{ plan: object, grown: { id, from, to }[], clips: Map<string, object>, music: object|null,
- *   made: { voice: number, reused: number, music: boolean }, failed: { what: string, id?: string, reason: string }[] }>}
- */
 export async function makeSound({ designId, workDir, plan, sound, speak, compose, signal, book, atOnce = SOUND_LIMITS.atOnce }) {
   const voiceId = sound?.voice?.id;
   const voice = { id: voiceId, name: sound?.voice?.name, model: SOUND_SERVICE.voiceModel };
@@ -315,9 +229,7 @@ export async function makeSound({ designId, workDir, plan, sound, speak, compose
   const musicWanted = prompt === null ? null : musicKey({ prompt, model: SOUND_SERVICE.musicModel });
   const failed = [];
   const made = { voice: 0, reused: 0, music: false };
-  /** The scenes whose clip was made by this call. */
   const madeNow = new Set();
-  /** A voice failure, each reason listed once. */
   const voiceFail = (id, reason) => {
     if (failed.some((f) => f.what === 'voice' && f.reason === reason)) return;
     failed.push(id == null ? { what: 'voice', reason } : { what: 'voice', id, reason });
@@ -330,7 +242,6 @@ export async function makeSound({ designId, workDir, plan, sound, speak, compose
     }
   };
 
-  // 1. What is there. `clips` and `music` are what the manifest lists from here on, files there only.
   const seen = look(workDir);
   const there = seen?.there ?? new Set();
   let clips = new Map();
@@ -344,9 +255,6 @@ export async function makeSound({ designId, workDir, plan, sound, speak, compose
     last = text;
   };
 
-  // 2. Prune first: only a wanted scene's own clip of its wanted key stays, so a remake that fails or is cut never
-  // leaves a stale voice; the music goes the same way once it is set to none or to another description. A listed
-  // file that is gone leaves the list too, so the manifest names only what is there.
   const pruned = [];
   let gone = false;
   for (const c of seen?.manifest.clips ?? []) {
@@ -371,7 +279,6 @@ export async function makeSound({ designId, workDir, plan, sound, speak, compose
     }
   }
 
-  // 3-4. Reuse what is there; make the rest.
   const sem = createSemaphore(atOnce);
   let stop = null;
   let aborted = null;
@@ -398,8 +305,6 @@ export async function makeSound({ designId, workDir, plan, sound, speak, compose
         }
         return;
       }
-      // The bytes arrived and were paid for: booked, checked and written whatever the signal says meanwhile (a booking
-      // may itself pause the round).
       bookQuietly(got, `the voice for ${job.id}`);
       if (!isSound(got)) {
         voiceFail(job.id, REASONS.notSound);
@@ -431,9 +336,8 @@ export async function makeSound({ designId, workDir, plan, sound, speak, compose
   };
   await Promise.all(todo.map(makeClip));
   if (aborted) throw aborted;
-  if (signal?.aborted) throw abortError();
+  if (signal?.aborted) throw stopError();
 
-  // 5. Each scene fits its voice; a voice no scene can hold goes, with its file.
   const fit = fitDurations(plan, clips);
   if (fit.dropped.length) {
     const next = new Map(clips);
@@ -448,9 +352,6 @@ export async function makeSound({ designId, workDir, plan, sound, speak, compose
     for (const id of fit.dropped) failed.push({ what: 'voice', id, reason: REASONS.tooLong(id) });
   }
 
-  // 6. The music follows the film. Music set to none or to another description went in step 2: what is left is the
-  // wanted description's track, kept while the film is not more than MUSIC_KEEP_SLACK longer (or it is a whole
-  // musicMaxSec track, which loops).
   const length = round3(fit.plan.sections.reduce((t, s) => t + durationOf(s), 0));
   if (prompt !== null && stop !== 'all') {
     const max = SOUND_LIMITS.musicMaxSec;
@@ -487,7 +388,6 @@ export async function makeSound({ designId, workDir, plan, sound, speak, compose
     }
   }
 
-  // 7. Written last once more, when it says something new; nothing made where there was nothing.
   if (textOf(clips, music) !== last && (last !== null || clips.size || music)) {
     try {
       save(clips, music);
@@ -496,9 +396,7 @@ export async function makeSound({ designId, workDir, plan, sound, speak, compose
       voiceFail(null, REASONS.notSaved);
     }
   }
-  // A pause the music's booking raised rejects as the voice's does (after step 4): the track paid for stays listed.
-  if (signal?.aborted) throw abortError();
-  // What the film has now: a clip step 5 dropped is neither made nor reused.
+  if (signal?.aborted) throw stopError();
   made.voice = [...madeNow].filter((id) => clips.has(id)).length;
   made.reused = clips.size - made.voice;
   return {
@@ -511,9 +409,6 @@ export async function makeSound({ designId, workDir, plan, sound, speak, compose
   };
 }
 
-/** Removes `work/assets/sound/` and what it holds, never a link's target (inWorkFolder, removeWorkEntry: the
- *  removeSectionDir idiom). Nothing there is no error; a folder worca cannot empty (an agent's locked folder inside it)
- *  is set aside, as every other removal of an agent-writable folder is. */
 export function removeSound(designId) {
   inWorkFolder(designId, ['assets'], {}, (assets) => removeWorkEntry(designId, assets, 'sound', { aside: true }));
 }

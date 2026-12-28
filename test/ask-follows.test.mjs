@@ -1,6 +1,3 @@
-// test/ask-follows.test.mjs — what a chat follows (chat flow plan C10, D10, D13): one group per followed RUN, always (a run
-// sequence's runs each their own, never the sequence as one), keyed so a group never moves, live ones first, the three
-// newest ended ones kept. Pure: links, views and rows are plain.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FOLLOWS_ENDED_KEPT, FOLLOWS_MAX, followsOf, memberKey } from '../src/core/ask/follows.mjs';
@@ -13,7 +10,6 @@ const seq = (id, at, over = {}) => ({ id, title: `Sequence ${id}`, state: 'worki
     { position: 2, title: 'Two', state: 'waiting', run: null, dependsOn: [], attempts: 0 }],
   pr: { open: 'none', mode: 'one', url: null }, sourceBranch: 'main', projectKey: 'acme-0000', askThreadId: 'ath_000000000001',
   askCardId: null, stop: null, canceledAt: null, endedAt: null, createdAt: T(at), ...over });
-/** The probes: `rows` by pipeline id, the live set by live id or pipeline id. */
 function follows({ links = [], sequences = [], rows = {}, live = [] } = {}) {
   const liveSet = new Set(live);
   return followsOf({
@@ -75,8 +71,8 @@ test('a member keeps its key when a retry gives it a new run, and a member with 
 test("a sequence's runs are listed from its view, and none of its members' links is, the old link of a retried member included", () => {
   const fs = follows({
     links: [
-      link('uuid-old', 1, { pipelineId: 'e0000101', origin: 'sequence', status: 'error' }),     // the retried member's old run
-      link('uuid-new', 2, { pipelineId: 'e0000102', origin: 'sequence', status: 'running' }),   // its new run
+      link('uuid-old', 1, { pipelineId: 'e0000101', origin: 'sequence', status: 'error' }),
+      link('uuid-new', 2, { pipelineId: 'e0000102', origin: 'sequence', status: 'running' }),
       link('uuid-two', 3, { pipelineId: 'e0000103', origin: 'sequence', status: 'running' }),
       link('uuid-card', 4, { cardId: 'card_00000001', origin: 'card', status: 'running' }),
     ],
@@ -119,7 +115,6 @@ test('never more than 12', () => {
   });
   assert.equal(fs.length, 12);
   assert.deepEqual(keys(fs), ids.slice(0, 12).map((id) => `run:${id}`), 'the oldest live ones');
-  // Live ones fill the column: no ended one is kept past the cap.
   const more = follows({
     links: [...ids.map((id, i) => link(id, i + 1, { pipelineId: id })), link('g0000001', 30, { pipelineId: 'g0000001' })],
     rows: { ...Object.fromEntries(ids.map((id) => [id, { title: id, status: 'running' }])), g0000001: { title: 'g', status: 'done' } },
@@ -137,7 +132,6 @@ test('a sequence with no run yet lists its first run, which starts', () => {
   assert.deepEqual(keys(fs), ['seq:seq_00000000000a:1']);
   assert.equal(fs[0].ended, false);
   assert.equal(fs[0].run, null);
-  // Once one of its runs has a row, a member with none is no group; a canceled sequence that never ran lists nothing.
   assert.deepEqual(keys(follows({ sequences: [{ ...v, state: 'working', members: [member(1, 'working', 'e0000501'), member(2, 'waiting', null)] }] })),
     ['seq:seq_00000000000a:1']);
   assert.deepEqual(follows({ sequences: [{ ...v, state: 'canceled' }] }), []);
@@ -156,7 +150,6 @@ test("a card's follow keeps its key when its run gets a pipeline id, and when it
     rows: { e0000001: { title: 'Seats', status: 'running' } }, live: ['uuid-2'] });
   assert.equal(resumed[0].key, 'card:card_00000001');
   assert.equal(resumed[0].liveId, 'uuid-2');
-  // A tracked run is keyed by its pipeline id, which a resume keeps.
   const tracked = follows({ links: [link('uuid-9', 1, { pipelineId: 'e0000009' })], rows: { e0000009: { title: 'T', status: 'running' } },
     live: ['uuid-9'] });
   assert.equal(tracked[0].key, 'run:e0000009');
@@ -174,12 +167,10 @@ test("a failed run is ended, a paused one is not; a sequence's run that it stopp
     live: ['e0000000'] });
   assert.equal(finishing[0].ended, false, 'a done run still committing its work is live');
   const endedOf = (v) => Object.fromEntries(follows({ sequences: [v] }).map((f) => [f.key.split(':')[2], f.ended]));
-  // Stopped on run 2: it waits on an answer, so its group stays up; run 1 is finished.
   assert.deepEqual(endedOf(seq('seq_000000000001', 1, { state: 'stopped', stop: { position: 2, title: 'Run 2', reason: 'failed' },
     members: [member(1, 'done', 'e0000601'), member(2, 'failed', 'e0000602'), member(3, 'waiting', null)] })), { 1: true, 2: false });
   assert.deepEqual(endedOf(seq('seq_000000000002', 2, { state: 'done', members: [member(1, 'done', 'e0000603'), member(2, 'skipped', 'e0000604')] })),
     { 1: true, 2: true });
-  // Canceled: the stop no longer waits on anybody.
   assert.deepEqual(endedOf(seq('seq_000000000003', 3, { state: 'canceled', stop: { position: 1, title: 'Run 1', reason: 'failed' },
     members: [member(1, 'failed', 'e0000605'), member(2, 'canceled', null)] })), { 1: true });
   assert.deepEqual(endedOf(seq('seq_000000000004', 4, { state: 'needs-you', members: [member(1, 'done', 'e0000606'), member(2, 'needs-you', 'e0000607')] })),

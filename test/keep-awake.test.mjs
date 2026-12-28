@@ -1,5 +1,3 @@
-// test/keep-awake.test.mjs — the idle-sleep inhibitor (src/core/keep-awake.mjs): one OS child
-// while any pipeline run has agents working. Spawn is injected; no real OS tool runs here.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';

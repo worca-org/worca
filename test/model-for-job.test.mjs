@@ -1,6 +1,3 @@
-// test/model-for-job.test.mjs — the one job model resolver (src/core/model-roles.mjs resolveJobModel / modelForJob):
-// explicit > own slot > role > the run's model > Worca's role default > a refusal on Claude Code and Codex, else the
-// tool decides. Roles, owners and the Claude sign-in are injected; slot reads hit a temp HOME.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -25,7 +22,6 @@ beforeEach(() => writeUser({}));
 const { resolveJobModel, modelForJob, requireJobModel, JobModelRefusal, ROLE_UNSET_CODE, roleUnsetMessage } = await import('../src/core/model-roles.mjs');
 const { writeStoreMeta } = await import('../src/core/artifacts.mjs');
 
-// claude-* ids run on Claude Code, gpt-* on Codex; anything else is an id no catalog knows.
 const owners = (id) => (/^claude-/.test(id) ? ['claude'] : /^gpt-/.test(id) ? ['codex'] : null);
 const base = { owners, claudeAuth: 'signed-in', roles: {} };
 const R = (jobId, ctx = {}) => resolveJobModel(jobId, { ...base, ...ctx });
@@ -201,7 +197,12 @@ test('20. a stored getter-slot id the catalog lost is stale and the role applies
   assert.deepEqual([naming.model, naming.source, naming.stale, naming.effort], ['claude-haiku-5-5', 'role', 'plugin-gone', 'medium'], 'the role\'s effort; the stale pair\'s (high) stays with it');
   const summary = R('commandSummary', { inCatalog, roles });
   assert.deepEqual([summary.model, summary.source, summary.stale], ['claude-sonnet-5', 'slot', null], 'a carried id still wins');
-  // A helper slot read by the cascade (utilityModelFor) is not checked again here.
   writeUser({ titleModel: 'claude-haiku-4-5' });
   assert.equal(R('title', { inCatalog: () => false, roles }).source, 'slot');
+});
+
+test('a Chat pick the catalog lost stays the pick: the chat never runs on the role\'s model unasked', () => {
+  writeUser({ askModels: { claude: { model: 'plugin-gone', effort: 'high' } } });
+  const hit = R('chat', { inCatalog: () => false, roles: { claude: { everyday: SONNET_HIGH } } });
+  assert.deepEqual([hit.model, hit.source, hit.stale], ['plugin-gone', 'slot', null]);
 });

@@ -1,5 +1,3 @@
-// test/mcp-store.test.mjs — MCP registry storage discipline (design §4.2, §4.5): implicit General, reads that
-// never write, schema > 1 refused, orphan sweep before any allocation, the lock (never nested, FIFO, busy), 0600.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync, existsSync, statSync, chmodSync, mkdtempSync } from 'node:fs';
@@ -10,8 +8,6 @@ import { checkRows } from './helpers/rows.mjs';
 import { readMcpStore, withMcpLock, createSet, mcpDir, McpStoreError } from '../src/core/mcp/store.mjs';
 
 freshHomes(after);
-// freshHomes gives each test its own home; each row of a merged test takes its own too,
-// under the same root (useTempHome removes it), so no row reads an earlier row's files.
 const rowHome = () => { process.env.WORCA_HOME = mkdtempSync(join(dirname(process.env.WORCA_HOME), 'h-')); };
 
 test('a fresh home reads an implicit General and writes nothing', async () => {
@@ -49,7 +45,7 @@ test('schema: > 1 (number or text) reads nothing and writes nothing; a schema th
       assert.deepEqual(plain(s.sets), { general: { name: 'General', members: [] } });
       await assert.rejects(createSet('Shop'), { status: 409, message: 'MCP registry files need a newer Worca' });
       assert.deepEqual(Object.keys(disk('sets').sets), ['billing']);
-      put('sets', { schema: 2, sets: [] }); // a newer file's own shape is not damage
+      put('sets', { schema: 2, sets: [] });
       await assert.rejects(createSet('Shop'), { status: 409, message: 'MCP registry files need a newer Worca' });
     } },
     { name: 'a schema that is not a number or text never makes a read throw', run: async () => {
@@ -71,7 +67,6 @@ test('orphans are ignored on read and swept by the next locked write, before it 
     members: { [GH]: { enabled: true, values: {}, seeded: {}, consent: 'h' } } } } });
   put('secrets', { sets: {
     billing: { 'manual:pg': { password: { value: 'old-secret', updatedAt: 't' } } },
-    // gone: a Forget or uninstall interrupted after its sets.json write — its token must never come back
     [TEAM]: { [GH]: { token: { value: 'tok', updatedAt: 't' } }, 'policy:acme/platform/gone': { token: { value: 'old', updatedAt: 't' } } },
   } });
   put('tests', { tests: { 'general|manual:pg': { ok: true }, [`${TEAM}|policy:acme/platform/gone`]: { ok: true }, [`${TEAM}|${GH}`]: { ok: true } } });
@@ -118,13 +113,13 @@ test('hand-edited or corrupt files never throw on read; a locked write refuses a
   assert.deepEqual([plain(s.teams), s.retired, plain(s.bases), plain(s.secrets)], [{}, [], {}, {}]);
   const fixed = [['secrets', { sets: {} }], ['servers', { bases: {} }],
     ['sets', { sets: { billing: 5, shop: { name: 'Shop', slug: 'shop', members: [null] } }, teams: { 'acme/x': 'oops' }, retired: [] }]];
-  for (const [name, obj] of fixed) { // each damaged file stops every locked write until it is fixed
+  for (const [name, obj] of fixed) {
     await assert.rejects(createSet('Billing'), { status: 409, message: `MCP registry file mcp/${name}.json is damaged; fix it or remove it` });
     put(name, obj);
   }
   assert.equal((await createSet('Billing')).id, 'billing');
   assert.deepEqual(Object.keys(disk('sets').sets), ['shop', 'billing']);
-  assert.deepEqual([disk('sets').teams, disk('sets').sets.shop.members], [{}, []]); // junk below the top level is dropped
+  assert.deepEqual([disk('sets').teams, disk('sets').sets.shop.members], [{}, []]);
 });
 
 test('hand edits below the top level (incl. secret / Test leaves of the wrong type) read as absent; the next locked write drops them', async () => {
@@ -154,12 +149,12 @@ test('hand edits below the top level (incl. secret / Test leaves of the wrong ty
       const teamSecrets = { [TEAM]: { 'manual:c': { key: { value: 'v', updatedAt: 't' } } } };
       assert.deepEqual([plain(s.secrets), plain(s.tests)], [teamSecrets, {}]);
       await withMcpLock(async (tx) => { await tx.write('sets'); await tx.write('servers'); });
-      assert.deepEqual([disk('secrets').sets, disk('tests').tests], [teamSecrets, {}]); // swept before fn ran
+      assert.deepEqual([disk('secrets').sets, disk('tests').tests], [teamSecrets, {}]);
       assert.deepEqual(disk('sets').projects, projects);
       assert.deepEqual([disk('servers').bases, disk('servers').policy], [{ 'manual:a': 'a' }, {}]);
       put('sets', { sets: { odd: { name: {}, slug: 'odd', members: [] }, bare: { slug: 'bare', members: [] } } });
       assert.deepEqual([(await readMcpStore()).sets.odd.name, (await readMcpStore()).sets.bare.name], ['odd', 'bare']);
-      assert.equal((await createSet('Shop')).id, 'shop'); // name checks never trip on a hand-edited name
+      assert.equal((await createSet('Shop')).id, 'shop');
     } },
     { name: 'a secret or Test result with a leaf of the wrong type reads as absent, and the next locked write drops it', run: async () => {
       rowHome();
@@ -191,7 +186,7 @@ test('a damaged file (sets/servers/secrets that does not parse, a top-level key 
       put('secrets', secrets);
       for (const n of ['sets', 'secrets']) writeFileSync(file(n), String.fromCharCode(0xfeff) + readFileSync(file(n), 'utf8'));
       assert.equal((await readMcpStore()).secrets.billing['manual:b'].k.value, 'tokB');
-      await withMcpLock((tx) => tx.write('secrets')); // rewritten from the snapshot: whole
+      await withMcpLock((tx) => tx.write('secrets'));
       assert.deepEqual(disk('secrets'), secrets);
       assert.equal((await createSet('Shop')).id, 'shop');
       const typo = JSON.stringify(secrets).replace('"tokB"', '"tokB",');
@@ -206,7 +201,7 @@ test('a damaged file (sets/servers/secrets that does not parse, a top-level key 
       for (const [name, text] of damaged) {
         put('sets', { sets: { billing: { name: 'Billing', slug: 'billing', members: [{ server: 'manual:pg', enabled: true, values: {} }] } }, retired: ['old'] });
         writeFileSync(file(name), text);
-        assert.equal(typeof (await readMcpStore()).sets, 'object'); // a read never throws
+        assert.equal(typeof (await readMcpStore()).sets, 'object');
         await assert.rejects(createSet('Old'), { status: 409, message: `MCP registry file mcp/${name}.json is damaged; fix it or remove it` });
         assert.equal(disk('secrets').sets.billing['manual:pg'].password.value, 'keep', name);
         assert.equal(readFileSync(file(name), 'utf8'), text, `${name}.json is left as it was`);
@@ -259,11 +254,11 @@ test('a server listed twice in a set reads once; a slug, Team id or Team name th
   assert.deepEqual(rec, { id: TEAM, slug: 'team-platfor', name: 'Team · acme/platform' });
   assert.deepEqual(Object.keys(members), ['manual:a']);
   assert.equal(s.secrets[TEAM]['manual:a'].k.value, 'tokT');
-  await createSet('Next'); // the next locked write persists what was computed; nothing is swept
+  await createSet('Next');
   assert.deepEqual(disk('sets').sets.billing, plain(s.sets.billing));
   assert.deepEqual(Object.keys(disk('secrets').sets), ['billing', TEAM]);
   put('sets', { sets: { shop: { name: 'Shop', slug: '', members: [] } }, teams: { 'acme/platform': { id: TEAM, slug: '', name: 'Team · acme/platform', members: {} } } });
-  const e = await readMcpStore(); // an empty slug is computed again too
+  const e = await readMcpStore();
   assert.deepEqual([e.sets.shop.slug, e.teams['acme/platform'].slug], ['shop', 'team-platfor']);
 });
 
@@ -275,7 +270,7 @@ test('a set id a project assignment still names is never allocated again (a set 
 
 test('a lock left by a crashed process does not block the next write', async () => {
   const dead = spawnSync(process.execPath, ['-e', '']).pid;
-  await withMcpLock(async () => {}); // creates mcp/
+  await withMcpLock(async () => {});
   writeFileSync(join(mcpDir(), '.lock'), JSON.stringify({ pid: dead, token: 'x', at: new Date().toISOString() }));
   assert.equal((await createSet('After crash')).id, 'after-crash');
 });
@@ -285,8 +280,8 @@ test('a file that exists but cannot be read aborts the write instead of being re
   put('secrets', { sets: { general: { 'manual:pg': { password: { value: 'keep', updatedAt: 't' } } } } });
   chmodSync(file('secrets'), 0);
   try {
-    assert.deepEqual(plain((await readMcpStore()).secrets), {}); // a read never throws
-    await assert.rejects(withMcpLock((tx) => tx.write('secrets')), { code: 'EACCES' });
+    assert.deepEqual(plain((await readMcpStore()).secrets), {});
+    await assert.rejects(withMcpLock((tx) => tx.write('secrets')), { code: 'EACCES', status: 409, message: 'MCP registry file mcp/secrets.json cannot be read (EACCES)' });
   } finally { chmodSync(file('secrets'), 0o600); }
   assert.equal(disk('secrets').sets.general['manual:pg'].password.value, 'keep');
 });

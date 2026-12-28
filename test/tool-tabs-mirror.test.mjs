@@ -1,4 +1,3 @@
-// test/tool-tabs-mirror.test.mjs — the server's copy of the tool panel's tabs (issue 1064 slice 3).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
@@ -28,14 +27,13 @@ test('a page list replaces the scope; who opened a tab is the server\'s record, 
 test('an assistant tab survives a page that never saw it, leaves once the page saw and closed it', () => {
   const a = mirror.add('', C, { kind: 'browser', url: 'http://localhost:4400/x' });
   assert.equal(a.delivered, false);
-  mirror.replace('', C, [{ id: 'tab_u1', kind: 'files' }]);                      // a stale page: it has not taken the tab in
+  mirror.replace('', C, [{ id: 'tab_u1', kind: 'files' }]);
   assert.deepEqual(ids(mirror.list('', C)), ['tab_u1', a.id]);
   mirror.replace('', C, [{ id: 'tab_u1', kind: 'files' }, { id: a.id, kind: 'browser', url: 'http://localhost:4400/x' }]);
   const got = mirror.list('', C).find((t) => t.id === a.id);
   assert.deepEqual([got.openedBy, got.delivered], ['assistant', true], 'taken in: delivered, still marked as the assistant\'s');
-  mirror.replace('', C, [{ id: 'tab_u1', kind: 'files' }], { seen: [a.id] });  // closed in the page
+  mirror.replace('', C, [{ id: 'tab_u1', kind: 'files' }], { seen: [a.id] });
   assert.deepEqual(ids(mirror.list('', C)), ['tab_u1']);
-  // `seen` on its own: a page took an undelivered tab in and closed it before any PUT listed it.
   const b = mirror.add('', C, { kind: 'files' });
   mirror.replace('', C, [{ id: 'tab_u1', kind: 'files' }]);
   assert.deepEqual(ids(mirror.list('', C)), ['tab_u1', b.id], 'not seen: kept');
@@ -57,7 +55,7 @@ test('owners, caps and bad input', async () => {
 });
 
 test('a Files tab keeps its target; a bad one is dropped; a Browser tab never has one', () => {
-  const m = mirror;   // the file's mirror from before() (createToolTabsMirror is imported inside before(), not in scope here)
+  const m = mirror;
   const S = 'chat:ask_0000c0de';
   m.replace('', S, [
     { id: 'tab_f1', kind: 'files', target: { path: 'src/a.js', line: 3, endLine: 9, root: 'run:abcd1234' }, at: 1 },
@@ -87,4 +85,15 @@ test('root out kept; a junk root dropped', () => {
     const b = mirror.add('', S, { kind: 'files', target: { path: 'a.md', root } });
     assert.deepEqual(b.target, { path: 'a.md' }, root);
   }
+});
+
+test('a terminal tab keeps only a valid member as its target; other kinds keep none', async () => {
+  const { cleanTarget } = await import('../src/core/tool-tabs-mirror.mjs');
+  assert.deepEqual(cleanTarget('terminal', { member: 'app-1', path: 'x', line: 3 }), { member: 'app-1' });
+  assert.equal(cleanTarget('terminal', { member: '../x' }), null);
+  assert.equal(cleanTarget('terminal', {}), null);
+  assert.equal(cleanTarget('browser', { member: 'app-1' }), null);
+  assert.deepEqual(cleanTarget('files', { path: '.', dir: true, member: 'app-1' }), { path: '.', dir: true, member: 'app-1' });
+  const t = mirror.add('', 'chat:ask_0000dddd', { kind: 'terminal', target: { member: 'app-1' } });
+  assert.deepEqual(mirror.list('', 'chat:ask_0000dddd').find((x) => x.id === t.id).target, { member: 'app-1' });
 });

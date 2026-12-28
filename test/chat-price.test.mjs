@@ -1,5 +1,3 @@
-// test/chat-price.test.mjs — worca's prices for a locked-down chat's model, the same rule on every engine
-// (ask/chat-price.mjs): the Models page price, else the list price the engine's provider bills.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chatModelRates } from '../src/core/ask/chat-price.mjs';

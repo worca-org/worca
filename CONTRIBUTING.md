@@ -164,6 +164,36 @@ with no recorded time is priced at the mean recorded time, and a tier run prints
 hand: `gh run download <run-id> --pattern 'test-timings-*' --dir .test-timings`, then
 `npm run test:timings:merge -- .test-timings`.
 
+To add a browser proof, write `tools/verify-<name>-cdp.mjs` on the shared harness
+`tools/lib/cdp.mjs`, give it a `verify:<name>` script, and list it in
+`tools/proofs.json` and in that group of the `cdp` job in `ci.yml`;
+`test/proofs-manifest.test.mjs` names whatever is missing. A whole proof:
+
+```js
+import { arg, connectCdp, createProof, launchChrome, proofChecks, startProofServer } from './lib/cdp.mjs';
+
+const proof = createProof({ checks: proofChecks(import.meta.url), capMs: 20 * 60_000 });
+const home = await proof.tempDir('worca-x-home-');
+const { base, load } = await startProofServer({ root: arg('--root', undefined), home, env: { WORCA_FLAGS: 'design' } });
+const { addProject } = await load('src/core/projects.mjs');
+const chrome = await launchChrome({ args: ['--headless=new', '--window-size=1440,900', '--use-mock-keychain'] });
+const cdp = await connectCdp(chrome);
+const errors = [];
+cdp.on('Runtime.exceptionThrown', (p) => errors.push(p.exceptionDetails.exception?.description));
+await cdp.send('Page.enable'); await cdp.send('Runtime.enable');
+await cdp.send('Page.navigate', { url: `${base}/#runs` });
+proof.check('no page errors', errors.length === 0, errors);
+await proof.shutdown();
+```
+
+- `checks` in `tools/proofs.json` is how many checks the proof must pass; a proof that
+  checks less fails. Raise the number when you add checks. A run with any flag may cover
+  a part of the proof, so the number does not count for it.
+- Seed data with the server's own modules, through `load`.
+- To stop early, throw: the last line names the error, the exit code is 1, and Chrome,
+  the server and the temp folders end by themselves. Hand anything else the proof starts
+  (a CLI child, a run) to `proof.atEnd(fn)`.
+
 A test file, extension Playwright spec or CDP proof that fails at random can be
 quarantined: add it to `test/quarantine.json` with three fields, `path`,
 `reason` (why it is distrusted) and `exitCondition` (what lets it come back). A
@@ -190,6 +220,9 @@ figure includes the file's top-level `before`/`after` hooks, which forceExit
 cannot cut. CI's tail lengths are in the
 Quarantined tests workflow, in the `tail measure` job summary; they cover the
 fast tier only.
+
+A test file whose last results never reach the runner fails the run, with a line that
+names it: otherwise its missing tests would look like none.
 
 ### Checks that gate merges
 
@@ -242,6 +275,54 @@ time is in that file, so run `npm run test:timings` and commit the result. `node
 tools/suite-guard.mjs` runs the check by hand; `--list` prints the files that boot
 per test today.
 
+It also refuses a top-level `await` below a file's first test: the runner may end the file before the tests below it are
+registered, and they are lost without a word. Await above the first test, or inside a test or a hook.
+
+The same guard keeps tests off the text of product source. A test that reads
+`ui/public/app.js` and matches a regex fails when code moves or gets a new name,
+and says nothing about what the code does. So a new test file may not read source
+as text: check the behaviour (boot the app, call the function), and check CSS with
+`styleRules()` from `test/helpers/css-rules.mjs`, which gives the rules of the
+assembled sheet. The files that still read source are the keys of `sourceText` in
+`test/suite-guard-offenders.json`, a second list that only shrinks.
+
+- **What counts:** reading a `.js`, `.mjs`, `.cjs` or `.css` file under `ui/` or
+  `src/` (`readFileSync`, `readFile`, `createReadStream`), a call of
+  `readStyleCss` or `readServerSource`, and an import of a `test/helpers` module
+  that does either. The guard follows a path through constants, `join` pieces,
+  `new URL`, a local or helper function's arguments and a loop over a literal list.
+- **What does not:** importing product code, `styleRules()`, and reading `.html`,
+  `.json` or files outside `ui/` and `src/`.
+- **What it can't see:** a path that comes from a folder listing (`readdirSync`) or
+  from a loop over `ui/public/parts.json`, and source read by another program
+  (`git show`, `grep`). A pass on such a test means nothing: apply the rule by hand.
+- **To take a file off:** rewrite its last read, then delete its entry. The guard
+  fails while a listed file no longer reads source, is gone, or has a new name, so
+  convert a file before you rename it.
+- **To keep a read on purpose:** some have no behaviour to test (a static import, a
+  state jsdom can't reach). Write one line saying why as the entry's value. `""`
+  means nobody has judged the file yet. A reason does not let a new file in.
+
+`node tools/suite-guard.mjs --list sourceText` prints the files that read source
+today.
+
+The same guard counts test seams, the things a product module exports only so that a
+test can reach in. `seams` in `test/suite-guard-offenders.json` is one number for the
+whole repo, and it only shrinks. A new seam fails the check: test what the module
+gives its callers, or hand in what the test needs as an argument.
+
+- **What counts:** each member of an exported `_testing` object, and each other export
+  named `_…`, `…ForTest` or `…ForTests`, in `src`, `ui`, `plugins` and `extension`.
+- **What does not:** a `_testing` property inside another object, a class field, and
+  `materializeForTest` and `projectsForTests`, which are product features.
+- **The server's context:** tests read what the running server holds through one seam,
+  `_testing.ctx` of `ui/server.mjs`. The guard does not count what stands on the
+  context, so put a name there for a route or a server module, never for a test alone.
+- **To move a seam:** move it. It costs one wherever it sits.
+- **To lower the number:** delete the seam, run `node tools/suite-guard.mjs` and set
+  `seams` to the number it prints. Run it again after you merge `dev`: when both sides
+  lowered the number, git can keep a wrong one without a conflict.
+
 ### In a container
 
 The container image ([`docs/docker.md`](docs/docker.md)) is built from the
@@ -265,13 +346,69 @@ docker compose -f compose.yml -f compose.dev.yml run --rm worca npm test
 The Claude Code version baked into the image is pinned in
 `docker/CLAUDE_CODE_VERSION`; bump it by PR.
 
+## Comments
+
+Write no comments, in code or in tests. A name, a type or a smaller function says what the code does. A test title says
+what must hold, and the commit message says why the code changed. Every comment costs each agent that reads the file
+tokens, and an agent can take an old one for an instruction.
+
+Two forms may stay:
+
+- `// Why: ` and one short line, where correct code would look wrong and a good engineer could break it. Two lines when
+  data could be lost or security is at stake. In a stylesheet it is `/* Why: … */`.
+- `// Usage: ` in a file that is started from the command line.
+
+Neither holds a plan, task, review or issue code, a line number, a date or the history of the change. Tool directives
+that a program reads and licence lines are not comments in this sense.
+
+`test/comments.test.mjs` refuses everything else in JavaScript, CSS and HTML. `node tools/comments.mjs --changed` lists
+what it refuses in the files you changed, and `node tools/comments.mjs --fix --changed` deletes it. In shell, Python,
+Docker and workflow files nothing checks the rule: apply it by hand.
+
+If your branch was cut before the comments were removed from `dev`, catch it up before you merge `dev`:
+`git fetch --tags origin`, then `node tools/comments-catch-up.mjs`. It removes them on your branch too, so the merge has
+no conflict from them. A branch without the tool can use the one of a `dev` checkout: start it from your branch's folder.
+
+## Guards over the source
+
+Some tests read the source tree and fail on a pattern, not on a behaviour. Their message names the file, and often
+what to do. The table has the ones that a change is most likely to meet; the guards for the suite, comments,
+`src/shared/`, UI levels, looks and flags are described in their own sections.
+
+| Test | It fails on |
+|---|---|
+| `test/size-caps.test.mjs` | A code file under `src`, `ui` or `tools` that is over 1,000 lines without a cap, or over its cap in `tools/split-by-feature/size-caps.json`. Move code out, then run `node tools/split-by-feature.mjs --write-caps`, which lowers the cap. |
+| `test/no-duplicate-imports.test.mjs` | Two import statements for one module in one file, or an imported name that the file does not use. |
+| `test/deps-passed.test.mjs` | A `create…({ deps })` function under `ui/public` that is not handed a dep it reads, or is handed one that nobody reads. |
+| `test/core-import-floor.test.mjs`, `test/runs-import-floor.test.mjs` | A module at the bottom of `src/core/` (the data folder, the database, the run store) that imports one standing on it, or product code that imports the run store through `src/core/artifacts.mjs`. |
+| `test/server-package-files.test.mjs` | A module of the web server that the npm package or the `engine` filter of `ci.yml` leaves out, or one that imports `ui/server.mjs` back. |
+| `test/route-errors.test.mjs` | A route that answers a 5xx with an error's own text, unscrubbed. |
+| `test/git-raw-spawn-lint.test.mjs` | A git call in `src/` that starts git by itself, turns the git guard off or adds a worktree past `guardedWorktreeAdd`, and is not listed there with its reason. Use `runGit` (`src/core/git-run.mjs`). |
+| `test/engine-cli-guard.test.mjs` | An engine under `src/core/engines/` that starts its CLI past the shared resolver, or through a shell. |
+| `test/secrets-doors.test.mjs` | A module that opens a secret file which belongs to another store, or that loads the vault from outside `src/core/secrets/`. |
+| `test/ask-redact.test.mjs` | Text that is cut before its credentials are masked: half a key is no longer recognised. |
+| `test/run-log-tail.test.mjs` | A plain `readFile` on a file that a run left behind: it would follow a link. |
+| `test/public-assets.test.mjs` | A test or a tool that reads `ui/public/style.css`, `ui/public/index.html` or `ui/server.mjs` by its path instead of through `readStyleCss`, `readIndexHtml` or `readServerSource`. (A new test reads no source as text, see Testing.) |
+| `test/windows-paths.test.mjs` | `new URL(…, import.meta.url).pathname` used as a file path in code that runs in Node: it is wrong on Windows. |
+| `test/gate-audit-actor.test.mjs` | `.catch(() => {})` after `appendAudit(…)` or `_persist()` in `src` or `ui`: they never reject. |
+| `test/ui-css-collisions.test.mjs` | Two stylesheets that give one property of one selector different values. |
+| `test/ui-stacking-layers.test.mjs` | A `z-index` of 10 or more that is not one of the `--z-*` layers. |
+| `test/comments.test.mjs` | A comment in JavaScript, CSS or HTML that is not a short `Why: ` or `Usage: ` line, a tool directive or a licence. See Comments. |
+| `test/issue-number-names.test.mjs` | An issue number in the name of a tool, a test, an npm script, a workflow or a job. |
+
 ## Project structure
 
 ```
-src/core/        engine: protocol, store (SQLite), artifacts, preflight,
+src/core/        engine: protocol, store (SQLite), runs/ (the run store), preflight,
                  claude-runner, phases, orchestrator
-src/cli/         worca-cc.mjs — the `worca` bin
-ui/              server.mjs (express + ws) + public/ (vanilla single-page UI)
+src/cli/         worca-cc.mjs — the `worca` bin; commands.mjs — its commands, one file each
+src/shared/      rules and tables that more than one side reads (server, CLI, browser)
+src/broker/      `worca broker`: the credential broker, which holds the keys apart from the runs
+src/egress/      `worca egress`: the sidecar that holds a corporate proxy's login
+ui/              server.mjs (express + ws), server/ (its parts), routes/<feature>/ (its HTTP routes) and
+                 public/ (vanilla single-page UI); a feature's JS lives in public/<feature>/
+plugins/         the plugins that ship with Worca: task sources, chat channels, MCP servers
+extension/       the browser extension's source
 agents/          data-driven agent set: prompt (worca-cc-<role>.md)
                  + metadata sidecar (<key>.meta.json) per agent
 skills/          worca/SKILL.md — the installable /worca skill
@@ -280,6 +417,15 @@ tools/           install.mjs (copy agents + skill into a project), smoke runners
 test/            node:test suite
 docs/            RELEASING.md and other docs
 ```
+
+Put a new UI module in `ui/public/<feature>/`, beside the feature's CSS and markup. Many older ones still sit
+directly in `ui/public/`: move such a module into its folder in the change that reworks it, not in a move of its own.
+
+`src/shared/` is pure ESM that the server, the CLI and the browser can all load; the server serves it at `/src/shared`.
+A module there imports only other modules of `src/shared/`: no `node:` built-in, nothing of `src/core/`, no package. It
+reads no DOM, no `process` and no network, and has no top-level `let` or `var`. A rule that both sides need lives
+there once, and `src/core/` may re-export it; a rule that only one side uses may live there too. Nothing outside
+`ui/public/` imports a module of `ui/public/`. `test/shared-graph-purity.test.mjs` checks all of this.
 
 Note: `agents/` (the shipped, data-driven agent set) is **not** the same thing
 as `.claude/agents/` (Claude Code agents used to develop this repo). Changes to
@@ -296,6 +442,25 @@ permission), how to tag an element, and the catalogue to update.
 `test/ui-levels.test.mjs` fails on a nav item, Settings tab or card, or detail
 tab with no level.
 
+A UI change also follows [`docs/design-system.md`](docs/design-system.md) › The rule: feature CSS may place a
+library component but not change how it looks (`test/ui-library-look.test.mjs` fails a new violation; the `worca-ui`
+skill says which class to use).
+
+### The UI kit and the jig
+
+Two developer tools draw the UI library from `tools/kit/registry.mjs`. Both are off by default and read `WORCA_KIT` once,
+when the server starts: unset, empty, `0` and `false` are off, anything else is on.
+
+```bash
+WORCA_KIT=1 HOME=/tmp/worca-kit WORCA_HOME=/tmp/worca-kit PORT=4401 npm start
+# /kit            every component, light and dark, side by side
+# /?jig=1#runs    any page with the inspector (hold Shift) and the token dock
+```
+
+The code is in `tools/kit/`, which the npm package and the published image do not ship, so a hosted install answers `/kit`
+like any unknown route. Use a scratch `HOME` and `WORCA_HOME`, as in "Trying a change a Worca run made". What each tool
+shows and its known gaps are in [`docs/design-system.md`](docs/design-system.md) › The kit and The jig.
+
 ## Feature flags
 
 New experimental UI ships behind a flag, off by default: one entry in
@@ -311,7 +476,7 @@ graduate and remove one: [`docs/feature-flags.md`](docs/feature-flags.md).
   and say what the change is for. The **Linked issue** check fails without it, and it is required to merge; a
   maintainer can add the `no-issue` label for a PR that needs none (a typo fix, a release).
 - Area labels (`area:chat`, `area:runs`, `area:requirements`, …) are added automatically from the
-  feature folders the PR touches. The mapping is the `AREAS` list in
+  feature folders and page modules the PR touches. The mapping is the `AREAS` list in
   [`.github/scripts/pr-context.cjs`](.github/scripts/pr-context.cjs).
 - Branch from `dev`, open the PR with **base `dev`**.
 - PRs are integrated with **merge commits** (no squash, no rebase-merge).

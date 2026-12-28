@@ -1,7 +1,3 @@
-// test/ui-team-people.test.mjs — step 4: team metrics actors and the policy publisher may be full
-// emails now (the person who started the run / published, on a shared deployment). They render as
-// text, clipped by class, with the whole name in a tooltip. Team data shows teammates on every
-// install, so these are NOT gated on the shared-sign-in display rule.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

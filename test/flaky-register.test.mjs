@@ -1,4 +1,3 @@
-// test/flaky-register.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
@@ -19,8 +18,6 @@ test('every row names an existing file that contains the test title, a symptom a
   }
 });
 
-// The spec reporter's tail, as tools/test-run.mjs prints it (checked on Node 26.5.0 with one failing test and one
-// file that fails to load): "✖ failing tests:", then per failure "test at FILE:L:C" and "✖ TITLE (ms)".
 const SPEC_TAIL = (pairs, fail = pairs.length) => [
   '✔ passes (0.3ms)', `ℹ tests ${fail + 1}`, 'ℹ pass 1', `ℹ fail ${fail}`, '', '✖ failing tests:', '',
   ...pairs.flatMap(([file, title]) => [`test at ${file}:3:1`, `✖ ${title} (0.07ms)`, '  Error: boom', '']),

@@ -1,9 +1,3 @@
-// test/naming-model-setting.test.mjs
-// The Models page's Claude tab › Run naming: the { model, effort } pair behind Smart run naming's one
-// cheap call (naming.mjs suggestNames). Copies test/agent-gen-model.test.mjs: catalog-validated before
-// any write, cleared by an empty value, reported with its effective pair. Unset (or stale) resolves to the
-// cheapest ready Claude model (resolveNamingModel), not a CLI default. settings.json lives under HOME, so
-// HOME is sandboxed and the test runner's HOME guard lifted.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -23,8 +17,8 @@ before(async () => {
   process.env.HOME = home; process.env.USERPROFILE = home;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_MOCK = '1';
-  const mod = await import('../ui/server.mjs');       // imported ⇒ no port bind
-  ({ runs } = mod);
+  const mod = await import('../ui/server.mjs');
+  ({ _testing: { ctx: { runs } } } = mod);
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -34,7 +28,7 @@ after(async () => {
     new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
     new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); }),
   ]);
-  for (const r of runs?.values() || []) { try { r.orch?.stop?.(); } catch { /* best-effort */ } }
+  for (const r of runs?.values() || []) { try { r.orch?.stop?.(); } catch {} }
   for (const k of Object.keys(prev)) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
   await rm(home, { recursive: true, force: true });
 });
@@ -43,7 +37,6 @@ const post = (body) => fetch(`${base}/api/settings`, { method: 'POST', headers: 
 const settingsJson = async () => JSON.parse(await readFile(join(home, '.worca-cc', 'settings.json'), 'utf8'));
 const UNSET = { model: null, effort: null };
 
-/** What an unset (or stale) setting resolves to in this sandbox: the cheapest ready Claude model, or none. */
 async function unsetEffective(stale = null) {
   const { resolveNamingModel } = await import('../src/core/naming.mjs');
   const { listModels, modelCostConfig } = await import('../src/core/config.mjs');
@@ -54,7 +47,7 @@ async function unsetEffective(stale = null) {
 async function writeStored(value) {
   await mkdir(join(home, '.worca-cc'), { recursive: true });
   let cur = {};
-  try { cur = await settingsJson(); } catch { /* none yet */ }
+  try { cur = await settingsJson(); } catch {}
   await writeFile(join(home, '.worca-cc', 'settings.json'), JSON.stringify({ ...cur, namingModel: value }));
 }
 
@@ -74,7 +67,6 @@ test('settings: namingModel round-trips through the API, validates BEFORE any wr
   assert.deepEqual(j.namingModelEffective, { model: 'claude-opus-5-5', effort: 'high', source: 'settings', stale: null, refusal: null });
   assert.deepEqual((await settingsJson()).namingModel, { model: 'claude-opus-5-5', effort: 'high' });
   assert.deepEqual(namingModel(), { model: 'claude-opus-5-5', effort: 'high' });
-  // Refusals change nothing on disk.
   for (const [bad, re] of [
     [{ model: 'no-such-model' }, /The model “no-such-model” is not in the catalog/],
     [{ model: 'gpt-5.5', effort: 'high' }, /"gpt-5\.5" runs on OpenAI Codex\. This setting picks a model Claude Code can run\.$/],
@@ -103,7 +95,6 @@ test('settings: namingModel round-trips through the API, validates BEFORE any wr
     assert.deepEqual(j.namingModelEffective, DEFAULT);
     assert.equal('namingModel' in (await settingsJson()), false, 'cleared tidily');
   }
-  // A POST naming no SETTINGS_POST_KEYS key clears root — pin that this key is not such a POST.
   const rootDir = tmpDir('worca-cc-namingmodel-root-');
   try {
     assert.equal((await (await post({ root: rootDir })).json()).root, rootDir);

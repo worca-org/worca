@@ -1,6 +1,3 @@
-// test/ui-pause-model-confirm.test.mjs — the run page's Resume menu for #1450: a model_confirm pause offers "Continue on <model>"
-// (POST /api/resume confirmModel) and "Switch model and continue…"; a usage limit scoped to one model family offers
-// the other families on the same sign-in and never the spent one.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -121,8 +118,6 @@ test('a model-scoped usage limit ("Fable limit"): the switch leads the menu and 
   assert.equal(ctx.resumes.at(-1).model, 'claude-sonnet-5-5');
 });
 
-// The caret is Advanced and up (data-min-level); jsdom applies no stylesheet, so "shown in Simple" is the levelKeep
-// mark ui-level.mjs#minLevelFor reads.
 test('Simple mode: a model_confirm pause and a model-scoped limit keep the Resume caret at every level; a plain pause does not', async () => {
   const ctx = await boot('simple');
   const page = await pausedRun(ctx, CONFIRM);

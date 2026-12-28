@@ -1,6 +1,3 @@
-// The Shaper is an ordinary seeded workflow (plan 07 C15, README S23; the owner's O6, O7): nothing is keyed on its id,
-// its id constant or its agents' keys. Only its own graph file, the seed lines in db.mjs and the three agent sidecars
-// name them; the agents' prompts, every other source file and the tools do not. The scan is plan-not-keyed's.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -15,7 +12,6 @@ const ALLOWED = new Set([
   'agents/planWriter.meta.json',
   'agents/planSweep.meta.json',
 ]);
-// Whole words: OLD_SHAPER_WORKFLOW_IDS (the old Shaper's ids) is not SHAPER_WORKFLOW_ID.
 const NAMES = [/\bwf_plans\b/, /\bSHAPER_WORKFLOW_ID\b/, /\bplanSizer\b/, /\bplanWriter\b/, /\bplanSweep\b/];
 const SKIP_DIRS = new Set(['node_modules', '.git', 'vendor']);
 const TEXT_RE = /\.(mjs|js|cjs|json|html|css|md|py|sh)$/;
@@ -43,7 +39,6 @@ test('only the graph file, the three agent files and db.mjs name wf_plans, the t
   }
   assert.ok(scanned > 100, `scanned ${scanned} files`);
   assert.deepEqual(hits, [], hits.join('\n'));
-  // The allowed files really are the ones that name it (a moved seed or a renamed key would leave this scan blind).
   const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
   assert.match(read('src/core/graph/shaper-workflow.mjs'), /SHAPER_WORKFLOW_ID = 'wf_plans'/);
   assert.match(read('src/core/db.mjs'), /GRAPH_SHAPER_WORKFLOW/);

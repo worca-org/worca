@@ -40,7 +40,6 @@ pubsub.subscription('billing-events-sub').on('message', h);
 pubsub.topic('audit').createSubscription('audit-sub');
 res.send({ topic: 'General', posts });
 `,
-  // CRLF (Windows checkout): same keys, lines and evidence
   'py/workers.py': `import redis
 from kafka import KafkaConsumer, KafkaProducer
 consumer = KafkaConsumer('payments', 'refunds', bootstrap_servers='kafka:9092')
@@ -93,7 +92,6 @@ export class OrdersController {
   'functions/index.js': "exports.onOrder = functions.pubsub.topic('orders-fn').onPublish((m) => {});\nexports.onPay = onMessagePublished('payments-fn', (e) => {});\n",
   'js/consts.js': "const TOPIC = 'orders.created';\nawait consumer.subscribe({ topics: [TOPIC] });\n",
   'web/chat.js': "client.subscribe({ query: ON_MESSAGE, variables: { topic: 'general' } });\n",
-  // a template's `${env}` and a nested call's argument are no list constants, even when a same-file literal names them
   'js/tpl.js': "const env = 'prod';\nawait producer.send({ topic: `${env}.orders`, messages });\nawait consumer.subscribe({ topics: [`${env}.payments`, topicFor(env)] });\n",
   'py/fstr.py': "PREFIX = 'acme'\nc.subscribe([f'{PREFIX}.orders'])\n",
   'js/prefix.js': "const TOPIC_PREFIX = 'acme.';\nconst SQS_BASE = 'https://sqs.eu-west-1.amazonaws.com/123456789012';\nconst ARN = 'arn:aws:sns:eu-west-1:123456789012';\nawait producer.send({ topic: TOPIC_PREFIX + 'orders', messages });\nawait consumer.subscribe({ topic: 'payments.' + env });\nawait sqs.send(new SendMessageCommand({ QueueUrl: SQS_BASE + '/orders', MessageBody }));\nawait sqs.send(new ReceiveMessageCommand({ QueueUrl: SQS_BASE + '/' + name }));\nawait sns.send(new PublishCommand({ TopicArn: ARN + ':order-events', Message }));\n",
@@ -117,7 +115,6 @@ export class OrdersController {
   'py/boto.py': "import boto3\nsqs.send_message(QueueUrl=f\"https://sqs.us-east-1.amazonaws.com/{ACCOUNT}/boto-orders\", MessageBody=\"x\")\n",
   'py/klass.py': "class Topics:\n    ORDERS = 'orders.v3'\nc = KafkaConsumer(Topics.ORDERS)\n",
   'java/Placeholders.java': 'class Placeholders {\n    private static final String orders = "legacy-orders";\n    @KafkaListener(topics = {"${app.topic.orders}"})\n    public void a(String m) {}\n}\n',
-  // implementation review cycle 1: interpolation placeholders, Python self./cls. attributes, clashing names, rabbit positions, topic= keyword
   'py/fqueue.py': 'def send(queue_name, b):\n    sqs.send_message(QueueUrl=f"https://sqs.{REGION}.amazonaws.com/{ACCOUNT}/{queue_name}", MessageBody=b)\n    sns.publish(TopicArn=f"{TOPIC_ARN}-dlq", Message=b)\n    sqs.send_message(QueueUrl=f"{QUEUE_BASE}/f-orders", MessageBody=b)\n',
   'cs/FQueue.cs': 'await client.SendMessageAsync(new SendMessageRequest { QueueUrl = $"{_baseUrl}/{queueName}", MessageBody = "x" });\n',
   'py/selfattr.py': 'class OrderProducer:\n    def __init__(self):\n        self.topic = "order.events.self"\n\n    def publish(self, order):\n        self.producer.send(self.topic, order)\n\n\ndef tail(topic):\n    consumer = KafkaConsumer(topic)\n',
@@ -139,7 +136,6 @@ let r;
 before(async () => {
   ws = await makeWorkspace({ app: FILES });
   r = await runDetector(detector, ws.members[0], ws.members);
-  // two front ends talking over an in-process event bus: no broker import, so no topics
   buses = await makeWorkspace({ admin: { 'src/auth.js': "bus.publish('logout', {});\n" }, spa: { 'src/session.js': "bus.subscribe('logout', onLogout);\nconst r = cache.publish('x');\n" } });
 });
 after(async () => { await ws.cleanup(); await buses.cleanup(); });

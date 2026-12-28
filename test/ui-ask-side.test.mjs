@@ -1,6 +1,3 @@
-// test/ui-ask-side.test.mjs — Ask worca beside the page (Task 6): the side column's controller on a minimal shell (a
-// button, div.main-row with main.main and aside#ask-side): width and tier math, remembered show/hide, availability,
-// the resize grip, re-layout on a tier crossing, reduced motion.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -47,9 +44,9 @@ test('clampWidth, sideTier and railForced', () => {
   assert.equal(clampWidth(451.6), 452);
   assert.equal(clampWidth('500'), 500);
   assert.deepEqual([1440, 1081, 1080, 761, 760, 390].map(sideTier), ['push', 'push', 'over', 'over', 'full', 'full']);
-  assert.equal(railForced({ innerWidth: 1440, sideW: 440, shown: true }), false);      // a 776px page
-  assert.equal(railForced({ innerWidth: 1280, sideW: 440, shown: true }), true);       // 616 < 640
-  assert.equal(railForced({ innerWidth: 1304, sideW: 440, shown: true }), false);      // exactly 640
+  assert.equal(railForced({ innerWidth: 1440, sideW: 440, shown: true }), false);
+  assert.equal(railForced({ innerWidth: 1280, sideW: 440, shown: true }), true);
+  assert.equal(railForced({ innerWidth: 1304, sideW: 440, shown: true }), false);
   assert.equal(railForced({ innerWidth: 1440, sideW: 440, termW: 460, shown: true }), true);
   assert.equal(railForced({ innerWidth: 1000, sideW: 440, shown: true }), false, 'over tier: the page is not narrowed');
   assert.equal(railForced({ innerWidth: 1280, sideW: 440, shown: false }), false);
@@ -61,7 +58,7 @@ test('show and hide are remembered; availability hides without forgetting', () =
   assert.equal(s.aside.querySelectorAll('.ask-side-grip').length, 1, 'the grip is built inside the column');
   side.setAvailable(true);
   assert.equal(side.shown(), false, 'hidden by default');
-  s.button.click();                                                 // the header button toggles
+  s.button.click();
   assert.equal(side.shown(), true);
   assert.equal(s.map.get(OPEN_KEY), '1');
   assert.equal(s.button.getAttribute('aria-expanded'), 'true');
@@ -211,7 +208,7 @@ test('a hide still sliding out when the route takes the column away goes at once
   s.runTimers();
   side.hide();
   assert.ok(s.aside.classList.contains('is-leaving'), 'sliding out');
-  side.setAvailable(false);                                         // Chat or Workflows within the 320ms
+  side.setAvailable(false);
   assert.equal(s.aside.hidden, true, 'gone at once, beside the next page');
   assert.equal(s.doc.body.classList.contains('ask-side-open'), false);
   assert.equal(s.aside.classList.contains('is-leaving'), false);
@@ -286,8 +283,8 @@ test('showing a shown column does nothing; a quick hide then show keeps the colu
   assert.equal(s.aside.classList.contains('is-entering'), false, 'the slide does not replay');
   side.hide();
   assert.equal(s.button.getAttribute('aria-expanded'), 'false', 'collapsed at once');
-  side.show();                                                      // a double click inside the 320ms
-  s.runTimers();                                                    // the leave timer would fire here
+  side.show();
+  s.runTimers();
   assert.equal(side.shown(), true);
   assert.equal(s.aside.hidden, false);
   assert.ok(s.doc.body.classList.contains('ask-side-open'));
@@ -374,13 +371,13 @@ test('destroy tears the controller down: the button, the resize listener, the gr
 test('onShow learns who showed the column: a route, an entry point, or the header button', () => {
   const s = shell({ stored: { [OPEN_KEY]: '1' } });
   const side = s.make();
-  side.setAvailable(true);                                          // a route
+  side.setAvailable(true);
   side.hide();
   s.runTimers();
-  side.show({ focus: true });                                       // an entry point (openChat)
+  side.show({ focus: true });
   side.hide();
   s.runTimers();
-  s.button.click();                                                 // the person's toggle
+  s.button.click();
   assert.deepEqual(s.calls.filter((c) => c[0] === 'show').map((c) => c[1]), [{ focus: false, button: false }, { focus: true, button: false }, { focus: true, button: true }]);
 });
 
@@ -395,12 +392,12 @@ test('uncover: where the column covers the page it steps aside for a page the ch
   assert.equal(side.shown(), false);
   assert.equal(s.aside.hidden, true);
   assert.equal(s.map.get(OPEN_KEY), '1', 'the choice is kept');
-  side.setAvailable(true);                                          // the route to the page the chat opened
+  side.setAvailable(true);
   assert.equal(side.shown(), false, 'the page shows: the column stays aside');
   s.button.click();
   assert.equal(side.shown(), true, 'the button brings it back');
   side.uncover();
-  side.setAvailable(false);                                         // Chat or Workflows
+  side.setAvailable(false);
   side.setAvailable(true);
   assert.equal(side.shown(), true, 'a page without the column ends it: the next page shows it again (L8)');
   side.uncover();
@@ -421,7 +418,7 @@ test('uncover from inside the column gives the focus to the header button, as Hi
   link.href = '#runs';
   s.aside.querySelector('[data-ask-side-host]').appendChild(link);
   link.focus();
-  side.uncover();                                                   // a run card or a link in an answer, opened by keyboard
+  side.uncover();
   s.runTimers();
   assert.equal(s.aside.hidden, true);
   assert.equal(s.doc.activeElement, s.button, 'never <body>: the focus goes where Hide chat sends it');
@@ -441,7 +438,7 @@ test('uncover after the opener took the focus with it (a menu row its own close 
   const row = s.doc.createElement('button');
   s.aside.querySelector('[data-ask-side-host]').appendChild(row);
   row.focus();
-  row.remove();                                                     // a topic row: its menu closes before it routes
+  row.remove();
   assert.equal(s.doc.activeElement, s.doc.body, 'precondition: the focus fell to <body>');
   side.uncover();
   s.runTimers();

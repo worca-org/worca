@@ -1,4 +1,3 @@
-// test/cost-tag-suggest.test.mjs — cost tag autocomplete order and the New run auto-fill (slice s2).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { suggestKeys, suggestValues, autoFillTags } from '../src/shared/cost-tag-suggest.mjs';

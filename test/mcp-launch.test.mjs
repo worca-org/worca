@@ -1,7 +1,3 @@
-// test/mcp-launch.test.mjs
-// MCP registry §5.5.1: every registry stdio copy starts through src/core/mcp/launch.mjs, which gives
-// the server a keep-list env plus the copy's declared env (sent as MCPCHILD_<K>) and nothing else,
-// never writes to stdout, forwards signals and passes the exit status on.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -18,7 +14,6 @@ const POSIX = { skip: process.platform === 'win32' ? 'POSIX signals and env casi
 const dir = tmpDir('worca-mcp-launch-');
 after(() => rmSync(dir, { recursive: true, force: true }));
 
-/** Run the launcher with exactly `env`; resolves { code, stdout, stderr }. `onStdout` sees each chunk. */
 function launch(argv, env, { onStdout } = {}) {
   return new Promise((resolve) => {
     const p = spawn(process.execPath, [LAUNCH, ...argv], { env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -52,7 +47,6 @@ test('childEnv: keep-list + only the --env keys renamed from MCPCHILD_*; every M
     MCPCHILD_PATH: '/declared', MCPCHILD_MCPSECRET_X: 'v', MCPCHILD_mcpsecret_y: 'v', MCPSECRET_AAAA1111: 's', mcpsecret_bbbb2222: 's', ANTHROPIC_API_KEY: 'sk' };
   assert.deepEqual(childEnv(env, ['JIRA_URL', 'JIRA_TOKEN', 'PATH', 'MCPSECRET_X', 'mcpsecret_y', 'UNSET', 'ANTHROPIC_API_KEY'], 'linux'),
     { HOME: dir, PATH: '/declared', TERM: 'xterm', JIRA_URL: 'https://j', JIRA_TOKEN: 'tok' });
-  // win32: a declared key replaces the keep-list entry whatever its casing
   assert.deepEqual(childEnv({ Path: 'C:\\bin', MCPCHILD_PATH: 'C:\\mine' }, ['PATH'], 'win32'), { PATH: 'C:\\mine' });
 });
 
@@ -60,7 +54,6 @@ test('parseLaunchArgs / spawnPlan / winShimLine: the verbatim cmd.exe line for a
   const o = parseLaunchArgs(['--copy', 'pw', '--env', 'A,B', '--win-shim', '--', 'C:\\Program Files\\nodejs\\npx.cmd', '-y', 'pkg', 'a b']);
   assert.deepEqual(o, { copy: 'pw', envKeys: ['A', 'B'], envPrefix: 'MCPCHILD_', winShim: true, command: 'C:\\Program Files\\nodejs\\npx.cmd', args: ['-y', 'pkg', 'a b'] });
   assert.equal(winShimLine(o.command, o.args), '"C:\\Program Files\\nodejs\\npx.cmd" -y pkg "a b"');
-  // an empty argument stays (quoted); a quoted argument's trailing backslashes are doubled, else `\"` reads as a quote
   assert.equal(winShimLine('x.cmd', ['C:\\a b\\', '', 'C:\\t\\']), 'x.cmd "C:\\a b\\\\" "" C:\\t\\');
   assert.deepEqual(spawnPlan(o, { ComSpec: 'C:\\Windows\\system32\\cmd.exe' }), {
     file: 'C:\\Windows\\system32\\cmd.exe',
@@ -81,7 +74,7 @@ test('the server sees exactly the keep-list (every LC_*, names compared case-sen
     'process.stdout.write(JSON.stringify(process.env))'], env);
   assert.equal(r.code, 0, r.stderr);
   const seen = JSON.parse(r.stdout);
-  delete seen.__CF_USER_TEXT_ENCODING;   // macOS adds it to every process it starts
+  delete seen.__CF_USER_TEXT_ENCODING;
   assert.deepEqual(seen, { ...BASE, LANG: 'C', TMPDIR: '/t', LC_CTYPE: 'UTF-8', REQUESTS_CA_BUNDLE: '/ca.pem',
     https_proxy: 'http://proxy:3128', JIRA_URL: 'https://acme.atlassian.net', JIRA_TOKEN: 'tok' });
 });
@@ -100,7 +93,6 @@ test('scopeLauncherEnv: a copy reads its declared env from its own MCPCHILD_<TAG
   assert.deepEqual(scopeLauncherEnv(work), work, 'scoped once');
   const plain = { command: 'x', args: ['a'], env: { MCPCHILD_K: 'v' } };
   assert.equal(scopeLauncherEnv(plain), plain, 'not a launcher entry: as it was');
-  // The launcher reads the scoped name and nothing else.
   const o = parseLaunchArgs(work.args.slice(1));
   assert.deepEqual(childEnv({ [wk]: 'w', [pk]: 'p', MCPCHILD_GITHUB_TOKEN: 'shared' }, o.envKeys, 'linux', o.envPrefix), { GITHUB_TOKEN: 'w' });
 });
@@ -152,7 +144,6 @@ test('the launcher never detaches: a kill of its process group ends the server t
   assert.equal(survived, false);
 });
 
-// The three launchers run at once; each server writes its own got-<sig> file.
 test('SIGINT, SIGTERM and SIGHUP to the launcher reach the server', POSIX, async () => {
   const runs = await Promise.all(['SIGINT', 'SIGTERM', 'SIGHUP'].map(async (sig) => {
     const got = join(dir, `got-${sig}`);

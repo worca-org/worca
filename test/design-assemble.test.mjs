@@ -1,8 +1,6 @@
-// test/design-assemble.test.mjs
-// Plan Task 10: the Design assembler for build, run and dist (SPEC C-7), and its html-scan helpers.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, rmSync, existsSync, readFileSync, readdirSync, symlinkSync, chmodSync } from 'node:fs';
+import { mkdirSync, writeFileSync, realpathSync, rmSync, existsSync, readFileSync, readdirSync, symlinkSync, chmodSync } from 'node:fs';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -180,6 +178,11 @@ test('the bridge: must carry its marker; dist and standalone refuse it and never
   }
 });
 
+test('the bridge goes into the real head, not into one written in a comment', () => {
+  const html = assembleDesign({ workDir: world({ ...BASE, 'shell.html': SHELL.replace('<head>', '<!-- <head> --><head>') }), plan: PLAN, mode: 'run', bridge: BRIDGE }).html;
+  assert.ok(html.startsWith(`<!doctype html><html><!-- <head> --><head>${BRIDGE}`), html.slice(0, 120));
+});
+
 test('dist: writes index.html and assets only, no dot folders, replaces what was there', () => {
   const work = world({ ...BASE, 'assets/logo.png': 'L', 'sections/hero/assets/a.svg': 'A', '.kit/k.js': 'K', '.asks/a_1.json': '{}', 'assets/.hidden': 'H' });
   const dist = join(dirname(work), 'dist');
@@ -202,6 +205,20 @@ test('confinement: what links out of work never reaches the page or dist', { ski
   assert.equal(readConfined(work, 'sections'), null, 'a folder is not a file');
   const r = assembleDesign({ workDir: work, plan: PLAN, mode: 'dist' });
   assert.deepEqual([r.files, r.sections[2].state, r.html.includes('TOKEN-abc')], [['assets/logo.png', 'index.html'], 'missing', false]);
+});
+
+test('confinement: a file swapped for a link once its path was looked up is not read', { skip: process.platform === 'win32' ? 'POSIX' : false }, () => {
+  const work = world();
+  const file = join(work, 'global.css');
+  const secret = join(dirname(work), 'secret.txt'); writeFileSync(secret, 'TOKEN-abc');
+  const { native } = realpathSync;
+  realpathSync.native = (p, ...rest) => {
+    const real = native(p, ...rest);
+    if (p === file) { rmSync(file); symlinkSync(secret, file); }
+    return real;
+  };
+  try { assert.equal(readConfined(work, 'global.css'), null); } finally { realpathSync.native = native; }
+  assert.equal(readFileSync(file, 'utf8'), 'TOKEN-abc', 'the link was in place');
 });
 
 test('section text survives assembly verbatim', () => {
@@ -280,17 +297,12 @@ test('build: markup that becomes an active element only where a fill meets the s
   const crew = (...ids) => JSON.stringify(ids.map((id) => ({ id, status: 'done', summary: '' })));
   const pricing = (head) => `${head}<section data-section="pricing">P</section>`;
   const cases = [
-    // the shell alone: build fills the foot with ''
     { 'shell.html': '<!doctype html><html><head><!--worca:head--></head><body><!--worca:sections-->a<<!--worca:foot-->script>alert(1)</script></body></html>' },
-    // a done section ending `<scr` in a slot, the shell going on `ipt>`
     { 'shell.html': bodied('<div data-worca-slot="hero"></div>ipt>alert(2)</script>'), 'sections/hero/index.html': '<section data-section="hero">x</section><scr', '.crew.json': crew('hero') },
-    // two adjacent slots
     { 'shell.html': bodied('<div data-worca-slot="hero"></div><div data-worca-slot="pricing"></div>'), 'sections/hero/index.html': '<section data-section="hero">x</section><scr',
       'sections/pricing/index.html': pricing('ipt>alert(3)</script>'), '.crew.json': crew('hero', 'pricing') },
-    // a slot, then the marker
     { 'shell.html': bodied('<div data-worca-slot="hero"></div>'), 'sections/hero/index.html': '<section data-section="hero">x</section><ifr',
       'sections/pricing/index.html': pricing('ame src="https://x.dev/"></iframe>'), '.crew.json': crew('hero', 'pricing') },
-    // an active open tag cut off by the end of the text
     { 'shell.html': `${SHELL}<script` },
   ];
   for (const files of cases) {
@@ -354,7 +366,6 @@ test('dist: a failed copy throws IO, leaves no temp folder and keeps the old dis
   const work = world({ ...BASE, 'assets/locked/x.png': 'X', 'assets/ok.png': 'O' });
   const dist = join(dirname(work), 'dist');
   mkdirSync(dist); writeFileSync(join(dist, 'old.html'), 'x');
-  // A copy that fails (a full disk) fails the whole dist. node:fs writeSync, for every ESM importer (the asset copy's).
   const fs = createRequire(import.meta.url)('node:fs');
   const write = fs.writeSync;
   fs.writeSync = () => { throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }); };
@@ -367,8 +378,6 @@ test('dist: a failed copy throws IO, leaves no temp folder and keeps the old dis
   }
   assert.deepEqual(readdirSync(dirname(work)).sort(), ['dist', 'work']);
   assert.ok(existsSync(join(dist, 'old.html')));
-  // P8 review cycle 4 (major 2): an agent's folder worca cannot read is skipped and logged, as a link is, never failing
-  // this dist and every later one.
   chmodSync(join(work, 'assets', 'locked'), 0);
   const warn = console.warn;
   const lines = [];

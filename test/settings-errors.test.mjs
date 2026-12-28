@@ -1,14 +1,10 @@
-// test/settings-errors.test.mjs
-// POST /api/settings answers (#555): settingsErrorReply maps a src/core validator message, given
-// the body key being validated, to { error: <the user's words>, field: <body path> }.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { settingsErrorReply, SETTINGS_FIELD_LABELS } from '../src/core/settings-errors.mjs';
+import { settingsErrorReply, SETTINGS_FIELD_LABELS, userLine } from '../src/core/settings-errors.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { CHAT_SOURCE_BRANCH_SETTING, SOURCE_BRANCH_TEXT } from '../src/shared/chat-source-branch.mjs';
 
 const NO_KEY = /\b[a-z]+[A-Z][a-z]\w*\b|\b(?:askWeb|memoryDefrag|workspaceScan|nightMode|actions|sync|schedule|criteria|chat|search)\.\w+/;
-// [raw validator message (verbatim from src/core), ctx, field, error]
 const cases = [
   ['actions: the low port must not be above the high port', 'actions', 'actions.portRange', 'The low port can’t be higher than the high port.'],
   ['actions.portLow must be a whole number from 1024 to 65535', 'actions', 'actions.portLow', '“Low port” must be a whole number from 1024 to 65535.'],
@@ -30,6 +26,11 @@ const cases = [
   ['actions must be an object', 'actions', 'actions', '“Actions” got a value Worca can’t read. Reload the page and try again.'],
   ['claude-sonnet-4-5 does not offer effort "max"', 'memoryDefrag', 'memoryDefrag', 'claude-sonnet-4-5 does not offer effort "max".'],
   ['theme must be system, light or dark', 'theme', 'theme', '“Theme” must be system, light or dark.'],
+  ['dockerMaxSandboxes must be a whole number in 1–64', 'dockerMaxSandboxes', 'dockerMaxSandboxes', '“Sandboxes at once” must be a whole number in 1–64.'],
+  ['dockerSandbox must be { memory, cpus, pids, runtime }', 'dockerSandbox', 'dockerSandbox', '“Local sandbox (Docker)” must be { memory, cpus, pids, runtime }.'],
+  ['keepAwake must be true or false', 'keepAwake', 'keepAwake', '“Keep awake” must be true or false.'],
+  ['updateCheck must be true or false', 'updateCheck', 'updateCheck', '“Check for new Worca versions” must be true or false.'],
+  ['designModels.codex.lead: unknown field "cost"', 'designModels', 'designModels.codex.lead', '“Design models”: unknown field "cost".'],
   ['uiLevel must be simple, advanced or expert', 'uiLevel', 'uiLevel', '“Interface mode” must be simple, advanced or expert.'],
   ['resumeAfterUsageLimit must be true or false', 'resumeAfterUsageLimit', 'resumeAfterUsageLimit', '“Resume after a usage limit” must be true or false.'],
   ['autoGeneratePrDescription must be true or false', 'autoGeneratePrDescription', 'autoGeneratePrDescription', '“Draft the PR description automatically” must be true or false.'],
@@ -77,4 +78,10 @@ test('the per-project refusal maps to field chat.sourceBranch and names the proj
   const reply = settingsErrorReply(new Error(SOURCE_BRANCH_TEXT.perProject), 'chat');
   assert.equal(reply.field, 'chat.sourceBranch');
   assert.equal(reply.error, '“Chat runs: source branch” is set per project. Set in this project\'s Settings › Chat › Chat runs: source branch.');
+});
+
+test('a login in an address is taken out also where the text is cut to length', () => {
+  const line = userLine(`${'word '.repeat(56)}https://bob:${'pw9'.repeat(10)}@git.test/x`);
+  assert.match(line, /https:\/\/git\.test\/x\.$/);
+  assert.doesNotMatch(line, /bob|pw9/);
 });

@@ -1,4 +1,3 @@
-// test/readiness-cli.test.mjs — `worca readiness` end to end through the real CLI process.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
@@ -150,7 +149,6 @@ describe('worca readiness', () => {
   });
 
   it('--engine repeats: every named engine is judged, and either one not ready exits 2', async () => {
-    // Copilot reads CLAUDE.md; Codex does not.
     const claudeOnly = gitRepo({ files: { 'CLAUDE.md': '# c\n' } });
     const r = await runCli(['readiness', '--project', claudeOnly, '--engine', 'codex', '--engine', 'copilot']);
     assert.equal(r.code, 2, r.stderr);
@@ -195,10 +193,20 @@ describe('worca readiness', () => {
     assert.match(r.stderr, /not found|does not exist/);
   });
 
-  it('exits 1 for an unknown option', async () => {
-    const r = await runCli(['readiness', '--bogus']);
-    assert.equal(r.code, 1);
-    assert.match(r.stderr, /--bogus/);
+  it('exits 1 for an unknown option and for an option without its value', async () => {
+    for (const [argv, re] of [[['--bogus'], /--bogus/], [['stray'], /unknown option "stray"/], [['--json=no'], /unknown option "--json=no"/],
+      [['--project', '--json'], /--project needs a value/], [['--engine='], /--engine needs a value/]]) {
+      const r = await runCli(['readiness', ...argv]);
+      assert.equal(r.code, 1, argv.join(' '));
+      assert.match(r.stderr, re);
+    }
+  });
+
+  it('takes --project=<path> and --engine=<name> too', async () => {
+    const r = await runCli(['readiness', `--project=${ready}`, '--engine=codex', '--engine=copilot', '--json']);
+    const spaced = await runCli(['readiness', '--project', ready, '--engine', 'codex', '--engine', 'copilot', '--json']);
+    assert.equal(r.code, spaced.code, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout).engines, JSON.parse(spaced.stdout).engines);
   });
 
   it('honors the kill switch unless --force', async () => {

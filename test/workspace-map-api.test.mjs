@@ -1,9 +1,3 @@
-// test/workspace-map-api.test.mjs
-// The workspace map routes in ui/server.mjs: GET /map (payload + effective edges), PUT / POST /
-// DELETE on edges (status mapping, x_/m_ id rules, validation), POST /map/render, the
-// workspaces-changed{map} broadcasts (every change, never a duplicate add), and the list payload
-// (mapSummary, never the map).
-// No run is started, so no cwd sandbox is needed. WORCA_HOME is a temp dir.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -44,7 +38,6 @@ function freshRepo() {
 }
 const call = (method, p, body) => fetch(`${base}${p}`, { method, headers: JSONH, body: body === undefined ? undefined : JSON.stringify(body) });
 let seq = 0;
-/** A workspace created over HTTP whose scan result (sample map) is stored. */
 async function scanned() {
   const a = await freshRepo();
   const b = await freshRepo();
@@ -58,7 +51,7 @@ async function scanned() {
 function openWs() {
   const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const opened = new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   return { ws, msgs, opened };
 }
@@ -79,7 +72,6 @@ test('GET /map: 404 for a malformed or unknown id; the payload carries map, synt
   for (const p of ['/api/workspaces/..%2F..%2Fetc/map', '/api/workspaces/wks-nope-00000000/map']) {
     const r404 = await call('GET', p);
     assert.equal(r404.status, 404, p);
-    // The route's own JSON answer — Express's HTML 404 page (no route at all) must not pass.
     assert.deepEqual(await r404.json(), { error: 'workspace not found' }, p);
   }
   const { ws, map, ids } = await scanned();
@@ -150,7 +142,6 @@ test('POST a manual edge: 201 with the edge, 200 for the same edge again, 400 fo
   assert.equal((await add({ ...input, display: 'y', detail: 'd'.repeat(201) })).status, 400);
   assert.equal((await call('POST', '/api/workspaces/wks-nope-00000000/map/edges', input)).status, 404);
 
-  // No stored map yet: the Map tab could neither show nor delete the edge.
   const a = await freshRepo();
   const b = await freshRepo();
   const bare = (await (await call('POST', '/api/workspaces', { name: 'Api No Map', projectPaths: [a, b] })).json()).workspace;
@@ -194,7 +185,6 @@ test('every successful map change broadcasts workspaces-changed{map}; a duplicat
   const sock = openWs();
   await sock.opened;
   const frames = () => sock.msgs.filter((m) => m.type === 'workspaces-changed' && m.action === 'map').length;
-  // A frame of another action is the barrier: one socket delivers frames in send order.
   const barrier = async (n) => {
     await call('PATCH', `/api/workspaces/${ws.id}`, { metricsProject: null });
     await waitFor(() => sock.msgs.filter((m) => m.action === 'metrics-home').length === n);
@@ -214,13 +204,11 @@ test('every successful map change broadcasts workspaces-changed{map}; a duplicat
   assert.equal((await call('POST', `/api/workspaces/${ws.id}/map/render`)).status, 200);
   await barrier(4);
   assert.equal(frames(), 3, 'render');
-  // A rename re-renders a generated description (its title line): open tabs must re-read it.
   const renamed = await call('PATCH', `/api/workspaces/${ws.id}`, { name: `${ws.name} renamed` });
   assert.equal(renamed.status, 200);
   assert.match((await renamed.json()).workspace.description, new RegExp(`^# Workspace: ${ws.name} renamed\\n`));
   await barrier(5);
   assert.equal(frames(), 4, 'PATCH with a name');
-  // A hand edit flips the origin to 'edited' (Regenerate appears, overrides stop re-rendering).
   assert.equal((await call('PATCH', `/api/workspaces/${ws.id}`, { description: 'hand' })).status, 200);
   await barrier(6);
   assert.equal(frames(), 5, 'PATCH with a description');

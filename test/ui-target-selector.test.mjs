@@ -1,6 +1,3 @@
-// test/ui-target-selector.test.mjs — jsdom boot tests for the New-Pipeline
-// target selector (Project vs Workspace): mutual exclusivity, incomplete-disabled
-// options, member chips, and the mutually-exclusive submit body (§5.4).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -9,7 +6,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -17,10 +13,8 @@ const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 const WORKSPACES = [
   { id: 'wks-alpha-00000001', name: 'Alpha WS', description: '# x', projectPaths: ['/a/svc-iam', '/a/svc-ui'], projectKeys: ['k1', 'k2'], exists: [true, true], createdAt: 'x', updatedAt: 'x' },
   { id: 'wks-beta-00000002', name: 'Beta WS', description: '', projectPaths: ['/b/api', '/b/web'], projectKeys: ['k3', 'k4'], exists: [true, false], createdAt: 'x', updatedAt: 'x' },
-  // P5: a Git member and a Folder member (annotated vcs, aligned with projectPaths).
   { id: 'wks-gamma-00000003', name: 'Gamma WS', description: '', projectPaths: ['/g/api', '/g/notes'], projectKeys: ['k5', 'k6'],
     exists: [true, true], vcs: ['git', 'none'], createdAt: 'x', updatedAt: 'x' },
-  // P5: every member a Folder project.
   { id: 'wks-folders-00000004', name: 'Folders WS', description: '', projectPaths: ['/f/notes', '/f/docs'], projectKeys: ['k7', 'k8'],
     exists: [true, true], vcs: ['none', 'none'], createdAt: 'x', updatedAt: 'x' },
 ];
@@ -74,7 +68,6 @@ test('selecting a workspace renders its member chips (missing flagged) and swaps
   const doc = window.document;
   click(window, doc.querySelector('#target-seg button[data-target="workspace"]'));
   await new Promise((r) => setTimeout(r, 0));
-  // Select a complete workspace so its members render.
   const wsel = doc.querySelector('#workspaceSelect');
   wsel.value = 'wks-alpha-00000001';
   wsel.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -87,11 +80,9 @@ test('selecting a workspace renders its member chips (missing flagged) and swaps
       assert.equal(chips[1].textContent, 'svc-ui');
     } },
     { name: 'workspace mode swaps the single source dropdown for per-project dropdowns', run: async () => {
-      // Single project row hidden; one table row per member shown instead (design v3).
       assert.equal(doc.querySelector('#bt-project-row').hidden, true);
       assert.equal(doc.querySelector('#ws-source-branches').classList.contains('hidden'), false);
       assert.equal(doc.querySelectorAll('#ws-source-branches select.ws-src-select').length, 2);
-      // The "Source branch" field/header itself is never hidden.
       assert.equal(doc.querySelector('#sourceBranch').closest('.field').classList.contains('hidden'), false);
     } },
   ]);
@@ -102,7 +93,6 @@ test('submit in workspace mode sends {workspaceId} and NO projectDir; project mo
   const window = await boot({ posted });
   const doc = window.document;
 
-  // Project mode (byte-identical): pick project + prompt + submit.
   const psel = doc.querySelector('#projectSelect');
   psel.value = '/a/svc-iam';
   psel.dispatchEvent(new window.Event('change', { bubbles: true }));
@@ -113,7 +103,6 @@ test('submit in workspace mode sends {workspaceId} and NO projectDir; project mo
   assert.equal(posted[0].projectDir, '/a/svc-iam');
   assert.equal('workspaceId' in posted[0], false, 'no workspaceId in project mode');
 
-  // Workspace mode: switch, pick a (complete) workspace, submit.
   click(window, doc.querySelector('#target-seg button[data-target="workspace"]'));
   await new Promise((r) => setTimeout(r, 0));
   const wsel = doc.querySelector('#workspaceSelect');
@@ -130,7 +119,6 @@ test('submit in workspace mode sends {workspaceId} and NO projectDir; project mo
 test('stale remembered workspace id is cleared and falls back to project target', async () => {
   const window = await boot({ local: { 'worca-cc.runTarget': 'workspace', 'worca-cc.lastWorkspace': 'wks-gone-99999999' } });
   await new Promise((r) => setTimeout(r, 0));
-  // The remembered id is not in the fetched list → cleared + fall back to project.
   assert.equal(window.localStorage.getItem('worca-cc.lastWorkspace'), null, 'stale id cleared');
   const doc = window.document;
   assert.equal(doc.querySelector('#target-project-pane').classList.contains('hidden'), false, 'fell back to project pane');
@@ -155,7 +143,6 @@ test('a Folder member of the picked workspace gets a row with its chip and "on a
   assert.equal(rows[1].querySelector('select'), null);
   assert.equal(rows[1].querySelector('.kind-chip').textContent, 'Folder');
   assert.equal(rows[1].querySelector('.bt-outcome').textContent, 'on a copy');
-  // No branch list or sync read ever names the Folder member; the Git member still reads its branches.
   const reads = calls.filter((u) => u.startsWith('/api/branches') || u.startsWith('/api/sync'));
   assert.deepEqual(reads.filter((u) => u.includes(encodeURIComponent('/g/notes'))), []);
   assert.ok(reads.some((u) => u.startsWith('/api/branches') && u.includes(encodeURIComponent('/g/api'))));
@@ -183,10 +170,9 @@ test('an all-Folder workspace has no Branches block (as a Folder project) and po
   const doc = window.document;
   const tick = () => new Promise((r) => setTimeout(r, 0));
   await pickWorkspace(window, 'wks-folders-00000004');
-  // style.css hides #branch-fields (and every git-only control) under #run-form[data-work-mode="folder"]; jsdom loads no CSS.
   assert.equal(doc.querySelector('#run-form').dataset.workMode, 'folder');
   assert.deepEqual([...doc.querySelectorAll('#ws-source-branches .ws-src-row .bt-outcome')].map((c) => c.textContent), ['on a copy', 'on a copy']);
-  doc.querySelector('#featureBranch').value = 'feat/hidden';   // hidden, not removed: the submit still reads it
+  doc.querySelector('#featureBranch').value = 'feat/hidden';
   doc.querySelector('#prompt').value = 'tidy both';
   doc.querySelector('#run-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await tick(); await tick();

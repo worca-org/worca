@@ -1,0 +1,21 @@
+{
+  "key": "promoBrandFetch",
+  "metaVersion": 2,
+  "displayName": "Promo: brand references",
+  "description": "Copies or downloads the brand guide or reference named in the setup form into the run's promo/brand/ folder, so the brand step reads local copies only: https links only, no private addresses, at most 50 MB a file and 5 references; a web page is kept as its text, a YouTube or Vimeo link as a link with its page text; a video gets two contact sheets. Nothing is fetched with creative freedom. Runs with worca's privileges.",
+  "domain": "video",
+  "color": "violet",
+  "icon": "<path d=\"M12 3v11m0 0l-4-4m4 4l4-4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M4 15v4a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-4\" stroke-linecap=\"round\"/>",
+  "order": 69.5,
+  "runtime": "node",
+  "file": "promo-brand-fetch.mjs",
+  "timeoutMs": 1200000,
+  "inputs": [ { "id": "answers", "type": "json" } ],
+  "outputs": [
+    { "id": "refs", "type": "json", "when": "always", "filename": "promo-brand-refs.json", "artifactKind": "promo-brand-refs" }
+  ],
+  "mock": {
+    "summary": "brand: creative freedom, nothing to fetch (mock)",
+    "outputs": { "refs": { "text": "{\n  \"version\": 1,\n  \"mode\": \"freedom\",\n  \"notes\": \"\",\n  \"refs\": [],\n  \"problems\": []\n}\n" } }
+  }
+}

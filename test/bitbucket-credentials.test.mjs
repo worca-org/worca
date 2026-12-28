@@ -1,6 +1,3 @@
-// test/bitbucket-credentials.test.mjs
-// src/core/bitbucket-credentials.mjs: worca's own Bitbucket calls get the token for their role, per call, through a
-// credential helper scoped to https://bitbucket.org (git) or a header (REST); no other host and no child ever gets one.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -49,7 +46,6 @@ test('readBitbucketCredentials / bitbucketEnv / bitbucketAuthHeader', async () =
   ]);
 });
 
-// The helper is a POSIX shell function: skip on Windows, as azure-credentials.test.mjs does.
 const POSIX = { skip: process.platform === 'win32' ? 'the helper is a POSIX shell function' : false };
 const fill = (env, input) => spawnSync('git', ['credential', 'fill'], { input, env, encoding: 'utf8' });
 const gitEnv = (extra) => ({ ...bitbucketEnv('read', { PATH: process.env.PATH, HOME: process.env.HOME, ...extra }),

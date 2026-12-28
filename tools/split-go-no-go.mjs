@@ -1,13 +1,4 @@
 #!/usr/bin/env node
-// tools/split-go-no-go.mjs — #919: the go/no-go, computed from the proofs (verify, T2 real e2e, T3 readiness, the stub
-// smoke) and three local checks; unclear is fail. Writes OUT/split-go-no-go.md and .json. Never posts, never pushes.
-//   npm run split:go-no-go -- --verify DIR [--verify-earlier DIR] --readiness DIR --t2 DIR --stub-smoke FILE [--crawl DIR]
-//     [--masks-crawl DIR] [--reuse FILE] [--renamed FILE] [--row e|f|g=DIR ...] [--waive GATE=OWNER:REASON ...] --out DIR
-// --renamed is tools/parity/reuse.mjs run on the earlier split and the renamed one: when it holds, rows i–l that ran on the
-// earlier split stay valid (the behaviour is byte-identical) and say so; when it does not, they fail.
-// Verify rows a–l come from, in this order: a --row replacement, this round's split-verify.json (a fresh partial run too),
-// T3's row for b, c and d (the renamed split), and the earlier run's split-verify.md, carried only under the crawl reuse rule.
-// A --waive turns a failing gate into WAIVED; its number keeps the computed result after "was:".
 import { existsSync, readFileSync, writeFileSync, mkdirSync, realpathSync, cpSync } from 'node:fs';
 import { join, resolve, dirname, relative, basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -20,13 +11,11 @@ export const SIZE_BASE = 10085;
 const EMFILE = /EMFILE|ENFILE|too many open files|posix_openpt|forkpty/g;
 const T2_FLOWS = ['pages', 'chat', 'run', 'history', 'setting', 'labs'];
 const VERIFY_ROWS = 'abcdefghijkl'.split('');
-const RENAME_KEEPS = new Set(['i', 'j', 'k', 'l']);   // the long rows a rename does not rerun
+const RENAME_KEEPS = new Set(['i', 'j', 'k', 'l']);
 const missing = (gate, what, evidence = '—') => ({ gate, ok: false, number: `missing: ${what}`, evidence });
-/** Verify rows the renamed split changes: T3's row on the renamed split stands in (D4). */
 export const T3_COVERS = Object.freeze({ b: 'split-check', c: 'dry-run-repeatable', d: 'suite-migrated' });
 const statusOf = (r) => r.status ?? (r.ok ? 'pass' : 'fail');
 
-/** `--waive GATE=OWNER:REASON`, repeatable → { gate: { owner, reason } }. */
 export function parseWaivers(argv) {
   const out = {};
   argv.forEach((x, i) => {
@@ -38,7 +27,6 @@ export function parseWaivers(argv) {
   return out;
 }
 
-/** A waiver turns a failing gate into WAIVED; a passing or already-waived gate keeps its status. An unknown gate throws. */
 export function applyWaivers(rows, waivers) {
   const known = new Set(rows.map((r) => r.gate));
   const unknown = Object.keys(waivers).filter((g) => !known.has(g));
@@ -51,7 +39,6 @@ export function applyWaivers(rows, waivers) {
   });
 }
 
-// The verify table split:verify writes as it goes: `| a. fetch | pass | number | evidence |`, one line per finished row.
 export function parseVerifyMd(md) {
   const dev = /origin\/dev ([0-9a-f]{40})/.exec(md)?.[1] ?? null;
   const rows = [...md.matchAll(/^\| ([a-l])\. (.+?) \| (pass|FAIL) \| (.*) \| ([^|]+) \|$/gm)]
@@ -63,10 +50,8 @@ export function parseVerifyMd(md) {
 export function gates({ verify, verifyEarlier = null, crawl, masksCrawl = null, crawlLog, stubSmoke, readiness, t2, tests, raises, ceiling,
   isAncestor, reuse = null, renamed = null, rowOverrides = {}, labels = { verify: 'verify', verifyEarlier: 't1', readiness: 'verify/readiness', crawl: 'verify/crawl', masksCrawl: 'masks-crawl' } }, waivers = {}) {
   const rows = [];
-  // row h waived (on the command line or in this round's split-verify.json): there is no crawl to read
   const hWaived = !!waivers['verify-h'] || !!verify?.rows?.some((r) => r.id === 'h' && r.waived);
-  // stub
-  if (hWaived && stubSmoke) {   // with row h waived the smoke and the stub test decide
+  if (hWaived && stubSmoke) {
     const smoke = stubSmoke.externalApps ?? { stubbed: 0, canary: ['no externalApps'] };
     rows.push({ gate: 'stub', ok: tests.stub === 0 && smoke.canary.length === 0 && smoke.stubbed > 0,
       number: `crawl part: row h waived; ${smoke.stubbed} stubbed in the smoke, ${smoke.canary.length} real; test ${tests.stub === 0 ? 'pass' : 'FAIL'}`,
@@ -80,7 +65,6 @@ export function gates({ verify, verifyEarlier = null, crawl, masksCrawl = null, 
       number: `${crawl.externalApps.stubbed ?? '?'} stubbed in the crawl, ${smoke.stubbed} in the smoke, ${real + smoke.canary.length} real; ${noise} EMFILE/ENFILE/pty lines; test ${tests.stub === 0 ? 'pass' : 'FAIL'}`,
       evidence: `test/parity-stub-apps.test.mjs; stub-smoke-report.json; ${labels.crawl}/report.md` });
   }
-  // verify rows a–l (D4): --row replacement > this round's run > T3 coverage > T1 carried under the reuse rule
   if (!verify && !verifyEarlier) rows.push(missing('verify-rows', 'split-verify.json'));
   else {
     const t3 = readiness?.checks ?? []; const from = {}; let carried = false;
@@ -123,7 +107,6 @@ export function gates({ verify, verifyEarlier = null, crawl, masksCrawl = null, 
     number: renamed.valid === true ? `dev ${String(renamed.dev).slice(0, 9)} unchanged; served CSS, index.html and route table identical on ${renamed.trees.map((t) => t.label).join(', ')}` : renamed.reasons.join('; ') });
   const vDev = verify?.dev ?? verifyEarlier?.dev;
   if ((verify || verifyEarlier) && vDev !== FROZEN_DEV) rows.push({ gate: 'verify-dev', ok: false, number: `origin/dev ${vDev} is not the frozen ${FROZEN_DEV.slice(0, 9)}`, evidence: `${labels.verify}/split-verify.md` });
-  // crawl coverage: a full crawl is the only evidence; a Chat-only crawl never reads as coverage
   const routes = crawl?.coverage?.routes;
   if (!crawl) rows.push(missing('crawl-coverage', hWaived ? 'full crawl report (row h waived)' : 'crawl report (coverage)'));
   else if (!Array.isArray(routes?.unvisited) || !Array.isArray(routes?.unfillable) || !crawl.coverage?.elements) rows.push(missing('crawl-coverage', 'crawl report (coverage)'));
@@ -133,7 +116,6 @@ export function gates({ verify, verifyEarlier = null, crawl, masksCrawl = null, 
       number: `${c.screens} screens; routes ${c.routes.visited}/${c.routes.registered}; elements ${e.found} found, ${e.exercised} exercised, ${e.skipped} skipped (${Object.entries(e.byReason ?? {}).map(([k, n]) => `${k}: ${n}`).join(', ')})`,
       evidence: `${labels.crawl}/report.md` });
   }
-  // masks: --masks-crawl when given, else the full crawl
   const mc = masksCrawl ?? crawl;
   if (!Array.isArray(mc?.masks)) rows.push(missing('masks', 'crawl report (masks)'));
   else {
@@ -143,13 +125,11 @@ export function gates({ verify, verifyEarlier = null, crawl, masksCrawl = null, 
       number: `${mc.masks.length} crawl masks (${Object.entries(by).map(([k, n]) => `${k}: ${n}`).join(', ')}); ${unexplained} unexplained; visual masks ${tests.visualMasksDoc === 0 ? 'documented' : 'NOT documented'}`,
       evidence: `${masksCrawl ? labels.masksCrawl : labels.crawl}/report.md; docs/parity-harness.md (Visual masks)` });
   }
-  // T2
   if (!t2) rows.push(missing('t2', 'T2 report'));
   else for (const f of T2_FLOWS) {
     const x = t2.flows?.find((y) => y.id === f);
     rows.push(x ? { gate: `t2-${f}`, ok: x.ok === true, number: x.detail, evidence: x.evidence ?? 't2/report.md' } : missing(`t2-${f}`, `flow ${f}`, 't2/report.md'));
   }
-  // T3 readiness
   if (!readiness) rows.push(missing('readiness', 'T3 report.json'));
   else if (!Array.isArray(readiness.checks)) rows.push(missing('readiness', 'checks in the T3 report.json', `${labels.readiness}/report.json`));
   else {
@@ -158,7 +138,7 @@ export function gates({ verify, verifyEarlier = null, crawl, masksCrawl = null, 
     if (readiness.checks.length !== 10) rows.push({ gate: 'readiness-count', ok: false, number: `${readiness.checks.length} rows, expected 10`, evidence: `${labels.readiness}/report.md` });
     const p = readiness.checks.find((c) => c.id === 'parity');
     const w = waivers['verify-h'] ?? p?.waived;
-    if (p?.status === 'waived' && !w?.owner) {   // a waived parity row with no owner anywhere: a failing gate, never a crash
+    if (p?.status === 'waived' && !w?.owner) {
       rows.push({ gate: 'readiness-reuse', ok: false, number: 'parity row waived without an owner and reason (no --waive verify-h)', evidence: `${labels.readiness}/report.md` });
     } else if (p?.status === 'waived') {
       rows.push({ gate: 'readiness-reuse', ok: true, status: 'waived', waived: w, number: `no crawl ran (crawl waived); row h waiver: ${w.owner}: ${w.reason}`, evidence: `${labels.readiness}/report.md; ${labels.readiness}/evidence/crawl-waived.txt` });
@@ -167,12 +147,10 @@ export function gates({ verify, verifyEarlier = null, crawl, masksCrawl = null, 
       rows.push({ gate: 'readiness-reuse', ok: !!reused, number: !p ? 'no parity row' : reused ? `parity row reuses verify row h (${reused[1]}; no second crawl)` : 'parity row did NOT reuse verify row h (a second crawl ran)', evidence: `${labels.readiness}/report.md` });
     }
   }
-  // firefox-e2e on Ship
   const ci = (verify?.notLocal ?? verifyEarlier?.notLocal ?? []).some((x) => x.ci === 'firefox-e2e');
   rows.push({ gate: 'firefox-e2e-on-ship', ok: tests.firefoxWorkflow === 0 && ci,
     number: `job firefox-e2e on every PR into dev and push to dev (test/extension-packaging.test.mjs ${tests.firefoxWorkflow === 0 ? 'pass' : 'FAIL'}); verify lists it as CI: ${verify || verifyEarlier ? ci : 'missing split-verify.json'}`,
     evidence: '.github/workflows/firefox-e2e.yml' });
-  // size cap (the residual ui/server.mjs after the split; D17): the renamed split's count first, else row b's line count
   const rowB = [verify, verifyEarlier].map((x) => x?.rows?.find((r) => r.id === 'b' && !r.notRun)).find((r) => /(\d+) lines/.test(r?.number ?? ''));
   const lines = Number(readiness?.risks?.serverLines ?? /(\d+) lines/.exec(rowB?.number ?? '')?.[1]);
   if (!Number.isInteger(lines)) rows.push(missing('size-cap', 'row b line count'));
@@ -215,7 +193,6 @@ export async function main(argv = process.argv.slice(2), { log = console.log, ru
   if (badRow !== undefined) { log(`--row needs e, f or g=DIR, got "${badRow}"\n${USAGE}`); return 2; }
   const v = arg('--verify'); const earlier = arg('--verify-earlier'); const t3 = arg('--readiness'); const t2 = arg('--t2');
   const verify = readJson(v && join(v, 'split-verify.json'));
-  // a waived row h ran no crawl: a crawl left in VERIFY by an earlier run is never read
   const crawlDir = verify?.crawl === 'waived' && !arg('--crawl') ? null : arg('--crawl') ?? (v && join(v, 'crawl'));
   const masksDir = arg('--masks-crawl');
   mkdirSync(out, { recursive: true });

@@ -1,5 +1,3 @@
-// test/ui-workflow-example-project.test.mjs — workflow tests 3a: Edit an example that works on a project (canvas boards 32,
-// 33 and 39): where it starts, the start point, the moved-on note, the uncommitted changes, the setup, the command check.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -48,7 +46,6 @@ test('board 32: where it starts, the start point, the moved-on note, the changes
   const sel = root.querySelector('#wft-ex-project');
   assert.deepEqual([...sel.options].map((o) => o.textContent), ['No project', 'worca-cc', 'docs-site', 'gone']);
   assert.equal(sel.value, 'worca-cc-1a2b3c4d');
-  // U-T14 (F26): branch, date, the commit subject; the commit id only under "For developers".
   assert.equal(root.querySelector('.wft-start > span').textContent, 'main · 28 Oct');
   assert.equal(root.querySelector('.wft-start .code'), null);
   assert.equal(root.querySelector('.wft-dev-commit').textContent, 'Start commit: abc1234');
@@ -104,8 +101,6 @@ test('Start from the latest moves the start point and the note goes', async () =
   assert.equal(root.querySelector('.wft-dev-commit').textContent, 'Start commit: fffffff');
 });
 
-// U-T9 fix round 1 (review Important 2): the store refuses a new pin while a test tries the example (BUSY), so
-// "Save and stop" stops the test first and saves after.
 test('F17: a project, start point or setup change asks, and "Save and stop" stops the test before it saves', async () => {
   const changes = {
     project: (r) => { const s = r.querySelector('#wft-ex-project'); s.value = ''; s.dispatchEvent(new s.ownerDocument.defaultView.Event('change')); },
@@ -149,7 +144,7 @@ test('board 39: no project picked for a workflow that changes a project; a missi
   sel.value = 'gone-1a2b3c4f'; sel.dispatchEvent(new none.doc.defaultView.Event('change'));
   assert.deepEqual(texts(none.root, '.wft-notice > p'), ['The project folder is missing',
     "Worca can't find gone in /code/gone. Move the folder back, or pick where it is now. The start point is kept.",
-    'If the folder moved, add it again under Projects, then pick it here.']);   // P19
+    'If the folder moved, add it again under Projects, then pick it here.']);
   click(byText(none.root, '.wft-notice button', 'Pick the folder'));
   assert.equal(none.doc.activeElement, sel, 'P4: the folder is picked in the Project select');
   assert.equal(none.root.querySelector('.wft-notice .code').textContent, '/code/gone', 'board 39: the folder in code');
@@ -201,8 +196,6 @@ test('board 33: the project checks, the command, read from a file; without a pro
   assert.equal(k3.querySelectorAll('optgroup').length, 0);
   assert.ok(![...k3.options].some((o) => o.value === 'command'), 'no command without a project');
 });
-
-// ── Task 10 review ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 test('review 2: the setup is sent only while "For developers" shows; cleared it is \'\'; the kept setup fills the box', () => {
   const { root, doc, ed } = boot();
@@ -335,7 +328,6 @@ test('U-T8 (F21): a save that pins a start point reads "Copying the project…" 
   const held = [];
   const over = { save: () => new Promise((r) => held.push(() => r({ ok: true }))) };
   const saveBtn = (root) => byText(root, '.wft-acts button', 'Save example') || root.querySelector('.wft-acts .btn-primary');
-  // The changes switch pins again (resolveProjectInput): a copy.
   const changes = boot(example(), { over });
   changes.root.querySelector('.wft-changes-box').checked = true;
   const b1 = saveBtn(changes.root);
@@ -345,7 +337,6 @@ test('U-T8 (F21): a save that pins a start point reads "Copying the project…" 
   held.shift()();
   await tick(); await tick();
   assert.notEqual(b1.textContent, 'Copying the project…', 'the copy is done');
-  // A project picked for the first time: a copy.
   const fresh = boot(example({ project: null, checks: [] }), { over, projectView: null });
   const sel = fresh.root.querySelector('#wft-ex-project');
   sel.value = 'worca-cc-1a2b3c4d';
@@ -356,7 +347,6 @@ test('U-T8 (F21): a save that pins a start point reads "Copying the project…" 
   assert.equal(b2.textContent, 'Copying the project…');
   held.shift()();
   await tick(); await tick();
-  // The kept pin (a request edit): no copy, no busy words.
   const kept = boot(example(), { over });
   const b3 = saveBtn(kept.root);
   click(b3);
@@ -365,7 +355,6 @@ test('U-T8 (F21): a save that pins a start point reads "Copying the project…" 
   held.shift()();
   await tick(); await tick();
   assert.deepEqual([b3.textContent, b3.disabled], ['Save example', false]);
-  // No project: no copy.
   const none = boot(example({ project: null, checks: [] }), { over, projectView: null });
   const b4 = saveBtn(none.root);
   click(b4);
@@ -405,7 +394,7 @@ test('review 9, 15: "A file in the project" with no file name is refused; its bo
 test('U-T8 fix round (review minor 2): Try it once now also reads "Copying the project…" when its save pins a start point, and not when it keeps the pin', async () => {
   const held = [];
   const over = { tryOnce: () => new Promise((r) => held.push(() => r({ ok: true }))) };
-  const tryBtn = (root) => byText(root, '.wft-acts button', 'Try your draft once now');   // U-T9's name
+  const tryBtn = (root) => byText(root, '.wft-acts button', 'Try your draft once now');
   const changes = boot(example(), { over });
   changes.root.querySelector('.wft-changes-box').checked = true;
   const b1 = tryBtn(changes.root);
@@ -434,7 +423,7 @@ test('U-T14 (F26): the start point reads "{branch} · {date} · "{commit subject
     { name: 'release', sha: 'e9f2c47'.padEnd(40, '0'), short: 'e9f2c47', at: '2026-10-20T09:00:00.000Z', subject: null, current: false }] } }) } });
   click(byText(root, '.wft-start button', 'Change'));
   await tick(); await tick();
-  assert.deepEqual(texts(doc, '.wft-pick-text'), ['main · 28 Oct · "Fix the date filter"', 'release · 28 Oct']);   // dateText is a fixed stub here
+  assert.deepEqual(texts(doc, '.wft-pick-text'), ['main · 28 Oct · "Fix the date filter"', 'release · 28 Oct']);
   assert.equal(doc.querySelector('.mk-dialog').textContent.includes('abc1234'), false, 'no commit id outside "For developers"');
 });
 
@@ -450,7 +439,7 @@ test('Part 4 (Task 18, board 32): a project example\'s criteria hint says "what 
 test('#1706: Try your draft once now gets its run icon back after the "Copying the project…" busy state', async () => {
   const held = [];
   const t = boot(example(), { over: { tryOnce: () => new Promise((r) => held.push(() => r({ ok: false, error: 'no' }))) } });
-  t.root.querySelector('.wft-changes-box').checked = true;   // this save copies the project, so the button shows busy
+  t.root.querySelector('.wft-changes-box').checked = true;
   const b = byText(t.root, '.wft-acts button', 'Try your draft once now');
   assertRunIcon(b, 'Try your draft once now');
   click(b);

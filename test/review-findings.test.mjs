@@ -1,16 +1,11 @@
-// test/review-findings.test.mjs — the finding-disposition contract (src/shared/review/findings.mjs, #990 slice 3): every
-// finding comes back fixed or disputed (with a reason), a finding with no answer stays open, every round carries plain
-// counts, old rounds derive them, and two roles contradicting each other on one section make one conflict.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DISPOSITIONS_MAX_BYTES, normalizeDispositions, applyDispositions, roleCounts, reviewCounts, withCounts, roundCounts,
-  findingIds, normalizeConflicts, normalizePicks, conflictClarifications, withClarifications, dispositionsPathFor,
-  dispositionsBlock,
+  findingIds, normalizeConflicts, dispositionsPathFor, dispositionsBlock,
 } from '../src/shared/review/findings.mjs';
 
 const finding = (id, severity, section = 'Testing') => ({ id, severity, title: id, section, fix: 'f', status: 'open' });
-/** 3 findings across 2 roles, plus a role skipped from the last round. */
 const fixtureRound = () => ({ pass: 1, round: 1, plan: '/p/plan.md', roles: [
   { key: 'ux', label: 'UX', skipped: false, findings: [finding('ux-1-1', 'major'), finding('ux-1-2', 'minor', 'Rollout')], checklist: [] },
   { key: 'qa', label: 'QA', skipped: false, findings: [finding('qa-1-1', 'critical', ' rollout ')], checklist: [] },
@@ -131,10 +126,10 @@ test('normalizeConflicts drops same-role, unknown, skipped, different-section, b
   const round = fixtureRound();
   round.roles[0].findings.push(finding('ux-1-3', 'minor', 'Rollout'));
   const bad = [
-    conflict('ux-1-2', 'ux-1-3'),                         // same role
-    conflict('ux-1-2', 'nope-1-1'),                       // unknown
-    conflict('qa-1-1', 'product-0-1'),                    // skipped role
-    conflict('ux-1-1', 'qa-1-1'),                         // Testing vs Rollout
+    conflict('ux-1-2', 'ux-1-3'),
+    conflict('ux-1-2', 'nope-1-1'),
+    conflict('qa-1-1', 'product-0-1'),
+    conflict('ux-1-1', 'qa-1-1'),
     conflict('ux-1-2', 'qa-1-1', { question: '' }),
     conflict('ux-1-2', 'qa-1-1', { question: 'q'.repeat(301) }),
     conflict('ux-1-2', 'qa-1-1', { options: ['only one', 'only one', ' '] }),
@@ -151,36 +146,6 @@ test('normalizeConflicts keeps at most 4 per round; the 5th pair is dropped', ()
   const pairs = [['a', 'b'], ['a', 'c'], ['a', 'd'], ['a', 'e'], ['a', 'f']].map(([x, y]) => conflict(`${x}-1-1`, `${y}-1-1`));
   const out = normalizeConflicts({ conflicts: pairs }, { roles });
   assert.deepEqual(out.map((c) => [c.id, c.findings[1]]), [['conflict-1', 'b-1-1'], ['conflict-2', 'c-1-1'], ['conflict-3', 'd-1-1'], ['conflict-4', 'e-1-1']]);
-});
-
-const CONFLICTS = [{ id: 'conflict-1', findings: ['ux-1-2', 'qa-1-1'], roles: ['ux', 'qa'], section: 'Rollout', question: 'Modal or inline?', options: ['Keep', 'Inline'] }];
-
-test('normalizePicks: unknown and repeated ids are dropped; an option or free text is a choice', () => {
-  const r = normalizePicks([{ id: 'conflict-1', choice: ' Inline ' }, { id: 'conflict-9', choice: 'x' }, { id: 'conflict-1', choice: 'Keep' }], CONFLICTS);
-  assert.deepEqual(r, { ok: true, picks: [{ id: 'conflict-1', choice: 'Inline' }] });
-  assert.deepEqual(normalizePicks([{ id: 'conflict-1', choice: 'Both, behind a flag' }], CONFLICTS).picks, [{ id: 'conflict-1', choice: 'Both, behind a flag' }]);
-  assert.deepEqual(normalizePicks([{ id: 'conflict-1', choice: '  ' }], CONFLICTS), { ok: true, picks: [] });
-  assert.deepEqual(normalizePicks(undefined, CONFLICTS), { ok: true, picks: [] });
-});
-
-test('normalizePicks rejects a 501-character choice and scans at most 16 entries', () => {
-  assert.deepEqual(normalizePicks([{ id: 'conflict-1', choice: 'x'.repeat(501) }], CONFLICTS), { ok: false, error: 'a decision is over 500 characters' });
-  assert.equal(normalizePicks([{ id: 'conflict-1', choice: 'x'.repeat(500) }], CONFLICTS).ok, true);
-  const junk = Array.from({ length: 1000 }, () => ({ id: 'nope', choice: 'x' }));
-  assert.deepEqual(normalizePicks([...junk, { id: 'conflict-1', choice: 'Keep' }], CONFLICTS).picks, []);
-});
-
-test('withClarifications adds a line once, replaces the placeholder and makes the section when missing', () => {
-  const lines = conflictClarifications(CONFLICTS, [{ id: 'conflict-1', choice: 'Inline' }, { id: 'conflict-7', choice: 'x' }]);
-  assert.deepEqual(lines, ['- **conflict-1** — Modal or inline? → **Inline (decided at plan approval)**']);
-  const md = '# Plan\n\n## Testing\n\nx\n\n## Clarifications (Q&A)\n\n- No clarifications were required; the task was unambiguous.\n';
-  const once = withClarifications(md, lines);
-  assert.equal(once, `# Plan\n\n## Testing\n\nx\n\n## Clarifications (Q&A)\n\n${lines[0]}\n`);
-  assert.equal(withClarifications(once, lines), once, 'a re-asked approval never adds the line twice');
-  const kept = '## Clarifications (Q&A)\n\n- **a** — q → **b**\n\n## After\n';
-  assert.equal(withClarifications(kept, lines), `## Clarifications (Q&A)\n\n- **a** — q → **b**\n${lines[0]}\n\n## After\n`);
-  assert.equal(withClarifications('# Plan\n', lines), `# Plan\n\n## Clarifications (Q&A)\n\n${lines[0]}\n`);
-  assert.equal(withClarifications('# Plan\n', []), '# Plan\n');
 });
 
 test('dispositionsBlock names the path and the contract; dispositionsPathFor sits beside the findings file', () => {

@@ -1,4 +1,3 @@
-// test/design-plan.test.mjs — plan, round and integration validators (P1 Task 9).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';

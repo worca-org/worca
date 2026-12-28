@@ -1,8 +1,3 @@
-// test/opencode-models-import.test.mjs — the catalogue's OpenCode list and import: `opencode models` read from the
-// installed CLI (parseOpencodeModels, opencodeModelIds), then brought into the catalog as engine-'opencode' entries
-// (opencodeModelsForImport, importOpencodeModels in provider-ops) and served by the /api/providers/opencode routes.
-// The fake binary answers `models` (test/helpers/fake-opencode.mjs); HOME + WORCA_HOME are sandboxed so the catalog
-// writes land in temp. Tests build on each other in file order, as api-providers.test.mjs does.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -98,16 +93,15 @@ test('an id already held under another engine is skipped, not clobbered', async 
   await addGlobalModel({ id: 'aifarm-msp/DeepSeek-V4-Flash-0731', label: 'Taken by Claude', engine: 'claude' });
   const r = await importOpencodeModels(['aifarm-msp/DeepSeek-V4-Flash-0731']);
   assert.deepEqual(r, { created: [], updated: [], skipped: [{ id: 'aifarm-msp/DeepSeek-V4-Flash-0731', why: '"aifarm-msp/DeepSeek-V4-Flash-0731" already exists and is not an OpenCode model' }] });
-  await removeGlobalModel('aifarm-msp/DeepSeek-V4-Flash-0731');   // free the id for the route test
+  await removeGlobalModel('aifarm-msp/DeepSeek-V4-Flash-0731');
 });
 
 test('a model the catalogue refuses is skipped with its reason; the ones before and after it are still imported and reported', async () => {
-  for (const id of ['openrouter/z-ai/glm-5.3-prime', 'opencode/beam-free']) await removeGlobalModel(id);   // imported above
+  for (const id of ['openrouter/z-ai/glm-5.3-prime', 'opencode/beam-free']) await removeGlobalModel(id);
   const add = async (entry) => { if (entry.id === 'opencode/beam-free') throw new Error('disk full'); return addGlobalModel(entry); };
   const r = await importOpencodeModels(EXPECTED_IDS, { add });
   assert.deepEqual(r.created, ['openrouter/z-ai/glm-5.3-prime', 'aifarm-msp/DeepSeek-V4-Flash-0731']);
   assert.deepEqual(r.skipped, [{ id: 'opencode/beam-free', why: 'disk full' }]);
-  // Back to what the tests below start from.
   await removeGlobalModel('aifarm-msp/DeepSeek-V4-Flash-0731');
   await importOpencodeModels(['opencode/beam-free']);
 });

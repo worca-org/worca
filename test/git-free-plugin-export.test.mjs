@@ -1,4 +1,3 @@
-// test/git-free-plugin-export.test.mjs — a pinned install and an update preview without git (P6 Task 4).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -19,7 +18,6 @@ import { noGitBinDir, _testing as stubTesting } from '../src/core/nogit-stub.mjs
 
 useTempHome(after);
 const POSIX = process.platform !== 'win32';
-// A read-only folder stops a removal half-way (what a killed process leaves) only for a POSIX user other than root.
 const STUCK = { skip: !POSIX || process.getuid?.() === 0 ? 'a read-only folder blocks a removal only for a non-root POSIX user' : false };
 const gh = await fakeGithub();
 ghTesting.setFetch(gh.fetch);
@@ -28,7 +26,6 @@ const MANIFEST = (name) => JSON.stringify({ name, version: '0.1.0',
   taskSources: [{ id: 'src', module: './index.mjs', inputs: [{ key: 'task', type: 'task-browser' }] }] });
 const INDEX = 'export default () => ({ async validateConfig(){return {ok:true};} });\n';
 
-/** rel path → { kind, mode, text | target } for every entry under `dir` (mtimes ignored). */
 function treeOf(dir) {
   const out = {};
   for (const e of readdirSync(dir, { recursive: true, withFileTypes: true })) {
@@ -113,7 +110,7 @@ test('an install whose subdir leaves the repository is refused as git archive re
   mkdirSync(local, { recursive: true });
   writeFileSync(join(local, 'worca-cc-plugin.json'), MANIFEST('local-folder'));
   writeFileSync(join(local, 'index.mjs'), INDEX);
-  const up = relative(join(repoSnapshotRoot(url), sha), local).split(sep).join('/');   // passes the install route's segment rule
+  const up = relative(join(repoSnapshotRoot(url), sha), local).split(sep).join('/');
   await assert.rejects(installPlugin({ repoUrl: bare, subdir: up, name: 'up-git', sha }), /outside repository/);
   withNoGit(t);
   await assert.rejects(installPlugin({ repoUrl: url, subdir: up, name: 'up-https', sha }), { code: 'BAD_REQUEST', message: 'invalid subdir' });
@@ -141,12 +138,12 @@ test('formatDiffstat right-aligns the change counts; a modified agent is not a n
   withNoGit(t);
   await installPlugin({ repoUrl: 'https://github.com/acme/agents', subdir: 'p', name: 'ag-plugin', sha: v1 });
   gh.commit('acme/agents', { message: 'touch agent', files: { 'p/agents/old.meta.json': meta(91) } });
-  rmSync(join(repoSnapshotRoot('https://github.com/acme/agents'), v1), { recursive: true, force: true });   // as if installed with git
+  rmSync(join(repoSnapshotRoot('https://github.com/acme/agents'), v1), { recursive: true, force: true });
   const tarballs = (from) => gh.calls.slice(from).filter((c) => c.path.includes('/tarball/')).length;
   const n = gh.calls.length;
   const pv = await fetchCandidate('ag-plugin');
   assert.deepEqual(pv.manifestDelta.newAgents, []);
-  assert.equal(tarballs(n), 2);   // the pinned commit once (its snapshot then stays while the plugin is pinned to it), the candidate
+  assert.equal(tarballs(n), 2);
   const m = gh.calls.length;
   await fetchCandidate('ag-plugin');
   assert.equal(tarballs(m), 0);
@@ -172,6 +169,7 @@ test('consent inventory parity: a link leaving the plugin folder (still inside t
   const agent = (key) => `${JSON.stringify({ metaVersion: 2, key, agentFile: `${key}.md`, displayName: key, runnerType: 'producer', order: 90,
     inputs: [{ id: 'task', type: 'md' }], outputs: [{ id: 'plan', type: 'md', filename: 'plan.md' }] })}\n`;
   const files = { 'plugins/alpha/worca-cc-plugin.json': MANIFEST('near-alpha'), 'plugins/alpha/index.mjs': INDEX, 'plugins/alpha/agents': { link: '../beta/agents' },
+    'plugins/alpha/scripts/near.meta.json': { link: '../../beta/agents/near.meta.json' },
     'plugins/beta/worca-cc-plugin.json': MANIFEST('near-beta'), 'plugins/beta/index.mjs': INDEX,
     'plugins/beta/agents/near.meta.json': agent('near'), 'plugins/beta/agents/near.md': '---\n---\nn\n' };
   const { bare, sha } = gh.repo('acme/near', { files });
@@ -181,7 +179,7 @@ test('consent inventory parity: a link leaving the plugin folder (still inside t
   await addPluginRepo('https://github.com/acme/near');
   const viaHttps = await inventoryFromCache('https://github.com/acme/near', sha, 'plugins/alpha');
   assert.deepEqual(viaHttps, viaGit);
-  assert.equal(viaHttps.agents.length, 0);
+  assert.deepEqual([viaHttps.agents, viaHttps.scripts], [[], []]);
 });
 
 test('update preview reads the plugin folder of both commits, as git does: an agent moved in is new, a renamed one is not', async (t) => {
@@ -210,7 +208,6 @@ test('update preview reads the plugin folder of both commits, as git does: an ag
   assert.deepEqual(viaGit.manifestDelta.newAgents, ['mover']);
   assert.deepEqual([viaHttps.manifestDelta, viaHttps.commits], [viaGit.manifestDelta, viaGit.commits]);
   assert.deepEqual([viaHttps.commits.map((c) => c.subject), viaHttps.manifestDelta.newTaskSources.length], [['move mover into alpha'], 1]);
-  // worca's diffstat lists a rename as its removal and its addition (git prints {stay.md => renamed.md}); a mode change is a 0 row.
   const rows = viaHttps.diffstat.split('\n').map((l) => l.trim().replace(/ +\| +/, ' | '));
   assert.deepEqual(rows, ['plugins/alpha/agents/mover.md | 3 +++', 'plugins/alpha/agents/mover.meta.json | 1 +', 'plugins/alpha/agents/renamed.md | 3 +++',
     'plugins/alpha/agents/renamed.meta.json | 1 +', 'plugins/alpha/agents/stay.md | 3 ---', 'plugins/alpha/agents/stay.meta.json | 1 -',
@@ -267,7 +264,7 @@ test('update preview: names with a newline, an escape, a tab, a quote or a non-A
   await installPlugin({ repoUrl: 'https://github.com/acme/names', subdir: 'p', name: 'names-https', sha: v1 });
   const viaHttps = await fetchCandidate('names-https', { fullDiff: true });
   assert.equal(viaHttps.diffstat, viaGit.diffstat);
-  assert.match(viaHttps.diffstat, /^ "p\/notes\\n 0 files changed\.md" \| 1 \+$/m);   // one row: the newline cannot forge another
+  assert.match(viaHttps.diffstat, /^ "p\/notes\\n 0 files changed\.md" \| 1 \+$/m);
   const heads = (diff) => diff.split('\n').filter((l) => /^(diff --git|new file mode|--- |\+\+\+ )/.test(l));
   assert.deepEqual(heads(viaHttps.diffFull), heads(viaGit.diffFull));
   assert.deepEqual([viaHttps.manifestDelta.newAgents, viaGit.manifestDelta.newAgents], [['fresh'], ['fresh']]);
@@ -373,10 +370,10 @@ test('an update preview of a plugin pinned by a tag or an abbreviated sha keeps 
     await installPlugin({ repoUrl: url, subdir: 'p', name: repo, sha: pinOf(v1) });
     for (let i = 2; i <= 3; i++) {
       gh.commit(`acme/${repo}`, { files: { 'p/index.mjs': `${INDEX}// ${i}\n` } });
-      await addPluginRepo(url);   // a marketplace refresh reads each new tip
+      await addPluginRepo(url);
     }
     gh.commit(`acme/${repo}`, { files: { 'p/index.mjs': `${INDEX}// 4\n` } });
-    const p = await fetchCandidate(repo);   // the candidate's snapshot is the fourth: its build prunes
+    const p = await fetchCandidate(repo);
     assert.deepEqual([p.pinnedSha, p.diffstat.split('\n').at(-1)], [pinOf(v1), ' 1 file changed, 1 insertion(+)']);
   }
 });
@@ -385,10 +382,8 @@ test('the update review diffs within one time budget, off the server\'s thread: 
   const { _testing: reviewTesting } = await import('../src/core/git-free/plugin-repo.mjs');
   reviewTesting.setReviewBudget(800);
   t.after(() => reviewTesting.setReviewBudget(null));
-  // ~78 kB of alternating lines with an edit every 50 lines: about 250 ms of diffing per file on a laptop, ~6 s for all 24
   const base = Array.from({ length: 40_000 }, (_, i) => (i % 2 ? 'b' : 'a')).join('\n') + '\n';
   const edited = base.split('\n').map((l, i) => (i % 50 === 0 && i < 39_990 ? 'c' : l)).join('\n');
-  // One file's diff on this thread, as the review asks jsdiff for it: the yardstick for a stall, whatever the runner's speed.
   const t0 = performance.now();
   structuredPatch('', '', base, edited, '', '', { context: 3, maxEditLength: PATCH_MAX_EDIT_LENGTH, timeout: PATCH_DIFF_TIMEOUT_MS });
   const oneDiff = performance.now() - t0;
@@ -400,8 +395,6 @@ test('the update review diffs within one time budget, off the server\'s thread: 
   gh.commit('acme/budget', { message: 'regenerate', files: v2 });
   writePluginsLock({ ...readPluginsLock(), 'budget-plugin': { repo: url, subdir: 'p', pinnedSha: sha, version: '0.1.0', enabled: true } });
   withNoGit(t);
-  // The fake server answers with a synchronous git call per request (tree listings, archives, compare): the clock starts at
-  // the review's first yield, once both snapshots are built, so only worca's own work is timed.
   let stall = 0;
   let last;
   let tick;
@@ -414,9 +407,8 @@ test('the update review diffs within one time budget, off the server\'s thread: 
   t.after(() => reviewTesting.setReviewYield(null));
   let p;
   try { p = await fetchCandidate('budget-plugin'); } finally { if (tick) { clearInterval(tick); lap(); } }
-  assert.equal(yields, 24);   // one yield before each file's diff
+  assert.equal(yields, 24);
   assert.ok(stall < oneDiff / 2, `the event loop stalled ${Math.round(stall)} ms; one file's diff takes ${Math.round(oneDiff)} ms`);
-  // A file past the budget is one whole-file hunk, counted as a jsdiff timeout is: every old line out, every new one in.
   assert.match(p.diffstat.split('\n')[23], /^ p\/data\/f23\.txt \| 80000 /);
 });
 
@@ -427,8 +419,6 @@ test('a read of another commit pruning the candidate\'s snapshot while the revie
   withNoGit(t);
   await installPlugin({ repoUrl: url, subdir: 'p', name: 'prunerace', sha });
   const tip = gh.commit('acme/prunerace', { message: 'edit', files: { 'p/index.mjs': `${INDEX}// v2\n`, 'p/a.md': 'b\n' } });
-  // Another process builds a newer commit of this repository during the review, and its prune removes the candidate's
-  // folder (a cache hit, older than the three newest): the meta file first, then the folder.
   let pruned = 0;
   reviewTesting.setReviewYield(async () => {
     if (!pruned++) {
@@ -452,7 +442,7 @@ test('setup commands without git find worca\'s git stub first on PATH (macOS), s
   const manifest = { setup: { node: true, python: 'pyproject' } };
   await runSetup(dir, manifest, { exec });
   if (POSIX) assert.deepEqual(calls, [['npm', { cwd: dir, shell: false }], ['uv', { cwd: dir }]]);
-  else assert.deepEqual(calls.map(([, o]) => o.cwd), [dir, dir]);   // Windows starts npm-cli.js with node, or one command line
+  else assert.deepEqual(calls.map(([, o]) => o.cwd), [dir, dir]);
   calls.length = 0;
   stubTesting.setPlatform('darwin');
   t.after(() => stubTesting.setPlatform(null));
@@ -484,7 +474,7 @@ test('uninstall renames the snapshot root aside before removing it: a removal th
   await installPlugin({ repoUrl: url, subdir: 'p', name: 'unaside', sha });
   const root = repoSnapshotRoot(url);
   const ro = (d) => join(d, sha, 'p');
-  chmodSync(ro(root), 0o555);   // its files cannot be removed
+  chmodSync(ro(root), 0o555);
   try {
     assert.equal((await uninstallPlugin('unaside')).ok, true);
     assert.equal(existsSync(root), false);

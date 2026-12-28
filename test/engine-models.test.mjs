@@ -1,5 +1,3 @@
-// test/engine-models.test.mjs — which engine a model id belongs to (cascading-settings-design.md
-// §3.1a, §4.2): the catalog first (user layers before built-ins), then the Claude alias rule.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -23,7 +21,6 @@ after(() => {
   }
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
-/** settings.json as a user (or an older worca) left it — no validation on the way in. */
 const writeSettings = (obj) => {
   mkdirSync(join(home, '.worca-cc'), { recursive: true });
   writeFileSync(join(home, '.worca-cc', 'settings.json'), JSON.stringify(obj));
@@ -84,7 +81,6 @@ test('modelForEngine keeps an id for its own engine and an unknown id everywhere
 });
 
 test('a user entry with a Codex built-in id stays the user\'s (Review Focus 1)', () => {
-  // An install from before this change: a Claude-engine global named like a Codex built-in.
   writeSettings({ models: [{ id: 'gpt-5.5', label: 'GPT-5.5 via OpenRouter', env: { ANTHROPIC_BASE_URL: 'https://openrouter.ai/api' } }] });
   assert.equal(engineOfModel('gpt-5.5'), 'claude', 'the user layer is read before the built-ins');
   assert.equal(modelForEngine('gpt-5.5', 'claude'), 'gpt-5.5', 'Claude runs keep sending it');

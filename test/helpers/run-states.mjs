@@ -1,5 +1,3 @@
-// test/helpers/run-states.mjs — the 10 spec §2.1 states as raw runs, built from the recorded wf_default replay
-// (test/fixtures/run-replay/wf_default.json): a running frame, the frame with the Clarify question, the final frame.
 import { readFileSync } from 'node:fs';
 
 const REPLAY = JSON.parse(readFileSync(new URL('../fixtures/run-replay/wf_default.json', import.meta.url), 'utf8'));
@@ -11,10 +9,8 @@ const PR = { url: 'https://github.com/acme/app/pull/759', number: 759, state: 'O
 export const NOW = Date.parse('2026-10-18T12:00:00Z');
 export const REPLAY_FRAMES = REPLAY.frames.map(frame);
 
-/** The working frame with its running step turned into an error (the Failed row). */
 const failedSteps = (f) => { const s = [...(f.steps || [])]; const i = s.findLastIndex((x) => x.status === 'start'); if (i >= 0) s[i] = { ...s[i], status: 'error' }; return s; };
 
-/** [{ state, run, dot, symbol, bar }]: `bar` = the current run bar shows (D20). */
 export const RUN_STATE_ROWS = [
   { state: 'starting', run: { ...frame(REPLAY.frames[0]), status: 'starting', steps: [], active: [] }, dot: 'peach', symbol: null, bar: true },
   { state: 'working', run: frame(REPLAY.frames[working]), dot: 'peach', symbol: null, bar: true },

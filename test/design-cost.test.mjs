@@ -1,6 +1,3 @@
-// test/design-cost.test.mjs — the per-agent cost meter, worca's caps and the per-process budget flag (Design P2 Task 5).
-// Settings live under HOME (settings.mjs `settingsFile`), so the file sandboxes HOME and USERPROFILE as well as
-// WORCA_HOME: a bare `node --test` run never reads or writes the real ~/.worca-cc/settings.json.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -83,7 +80,6 @@ test('killed before result books priced usage once; the next running total nets 
   near(m.snapshot().costUsd, 0.05);
 });
 test('sessionUsd seeds the running total of the session a resume continues, apart from the booked total', () => {
-  // A lost session replaced by a fresh one: $0.25 booked before, $0.25 by the session the next --resume continues.
   const m = createAgentMeter({ model: M, costCfg: null, priorUsd: 0.5, sessionUsd: 0.25 });
   near(m.sessionTotalUsd(), 0.25);
   near(m.snapshot().costUsd, 0.5, 'the booked total is every session together');
@@ -138,7 +134,6 @@ test('readDesignCaps with no project and no Settings caps', async () => {
   assert.deepEqual(await readDesignCaps({ projectDir: null }), { perRunCapUsd: null, totalCapUsd: null, period: costLimitResetPeriod() });
 });
 
-// Rows beyond the plan's snippet: each pins a branch the snippet leaves open.
 test('a turn that streams no message id still counts each message once', () => {
   const m = createAgentMeter({ model: M, costCfg: null });
   m.observe(u(null, 'start', { input_tokens: 1000 }));
@@ -290,8 +285,6 @@ test('M2 through the real fold: a project whose team per-run cap warns has none'
     await setPipelineCostLimitUsd('');
   }
 });
-// The fake GitHub (in-process fetch over local bare repos, precedent: test/git-free-team-policy.test.mjs) is the only
-// way to see which discovery readDesignCaps asks for: a cached policy reads the same under every `discover` value.
 test('readDesignCaps discovers over HTTPS a team policy never read, and never runs a Git discovery', async (t) => {
   const gh = await fakeGithub();
   ghTesting.setFetch(gh.fetch);
@@ -310,7 +303,6 @@ test('readDesignCaps discovers over HTTPS a team policy never read, and never ru
     assert.deepEqual(await readDesignCaps({ projectDir: https }), { perRunCapUsd: 2, totalCapUsd: null, period: costLimitResetPeriod() },
       'a Folder project without git reads its team policy at the first build, as a Folder run does');
   } finally { restoreGit(); }
-  // git present for the second half under any runner (tools/test.mjs exports WORCA_GIT=1; a bare run never probed).
   const prevGit = process.env.WORCA_GIT;
   process.env.WORCA_GIT = '1';
   t.after(() => { if (prevGit === undefined) delete process.env.WORCA_GIT; else process.env.WORCA_GIT = prevGit; });

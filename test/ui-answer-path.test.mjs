@@ -1,6 +1,3 @@
-// test/ui-answer-path.test.mjs — Known bug 7: a cycle gate can be approved from the chat's run question card (chat flow
-// plan C18: a run's question is its own card), the run page and the group page; each click sends exactly one answer POST. (The Shaper's plan gate left in plan 08, slice 08-6: a plan ask
-// is now only the attached-requirements agreement, test/ui-ask-renderers.test.mjs.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootApp, helloRun } from './helpers/run-page-boot.mjs';

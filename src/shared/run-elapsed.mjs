@@ -1,12 +1,3 @@
-// src/shared/run-elapsed.mjs
-// The run's headline time. The engine keeps a run clock (`elapsedMs` folded, `elapsedSince`
-// the epoch ms it has been running since): 1 s per real second while the run works, parallel
-// work counted once, parked time (a waiting question, a pause, a crash) excluded. The summed
-// step time (`totalActiveMs`) is "agent time". Runs saved before the clock existed carry no
-// figure and fall back to the summed time. Pure: no imports, no DOM, no clock of its own.
-
-/** The run's elapsed ms, or null when the run carries no figure (absent, or 0 with no anchor).
- *  The running tail is added only when `live` (the caller knows the run is working now). */
 export function runElapsedMs(run, { now = 0, live = false } = {}) {
   const ms = run?.elapsedMs;
   if (typeof ms !== 'number' || !Number.isFinite(ms)) return null;
@@ -15,7 +6,6 @@ export function runElapsedMs(run, { now = 0, live = false } = {}) {
   return ms + (live ? Math.max(0, now - since) : 0);
 }
 
-/** The figure a headline shows: elapsed, else the summed step time (old runs), else null. */
 export function runHeadlineMs(run, opts) {
   const elapsed = runElapsedMs(run, opts);
   if (elapsed != null) return elapsed;

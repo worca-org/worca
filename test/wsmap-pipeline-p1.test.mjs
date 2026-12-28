@@ -1,6 +1,3 @@
-// test/wsmap-pipeline-p1.test.mjs — the P1 modules chained the way the v3 scan will chain them:
-// extract → survey (hand-written) → catalog → usage (confirm every candidate) → join → render,
-// every agent document passing the checker CLI; then a re-scan after a code move (wsmap P1).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, rename, writeFile } from 'node:fs/promises';
@@ -9,7 +6,7 @@ import { join } from 'node:path';
 import { extractWorkspace, surveyBrief } from '../src/core/workspace-map/extract.mjs';
 import identity from '../src/core/workspace-map/detectors/identity.mjs';
 import npm from '../src/core/workspace-map/detectors/pkg-npm.mjs';
-const P1_DETECTORS = Object.freeze([identity, npm]); // pinned: P3/P4 grow DETECTORS
+const P1_DETECTORS = Object.freeze([identity, npm]);
 import { buildCatalog, usageBriefs } from '../src/core/workspace-map/catalog.mjs';
 import { joinMap, synthBrief } from '../src/core/workspace-map/join.mjs';
 import { checkerCommand, main as checkCli } from '../src/core/workspace-map/check-cli.mjs';
@@ -96,7 +93,6 @@ test('re-scan after a code move: same edge ids, overrides still apply, a vanishe
   const pkg = first.map.edges.find((e) => e.from === 'web' && e.kind === 'pkg');
   let ov = setEdgeState(emptyOverrides(), http, 'confirmed', 't1');
   ov = setEdgeState(ov, pkg, 'confirmed', 't1');
-  // Move both ends of the http edge, and drop web's package dependency.
   await mkdir(join(dirOf['billing-api'], 'src', 'http'), { recursive: true });
   await rename(join(dirOf['billing-api'], 'src', 'routes.ts'), join(dirOf['billing-api'], 'src', 'http', 'routes.ts'));
   await mkdir(join(dirOf.web, 'src', 'client'), { recursive: true });
@@ -123,13 +119,10 @@ test('secrets never leave the checkout: no raw secret in extract, catalog, brief
     'billing-api': { 'src/routes.ts': "r.get('/invoices/:id', getInvoice);\n" },
     web: {
       '.env': 'DATABASE_URL=postgres://app:s3cr3t@db:5432/billing\nAPI_TOKEN=abc123\nBILLING_URL=http://svc:pa55w0rd@billing-api:8080/invoices\nREPLICA_URL=postgres://ro:s3cr3t@replica:5432/billing\n',
-      // The candidate scan skips guardrail-protected files (.env*), so the URL a candidate is found
-      // in sits in a source file too.
       'src/config.ts': "export const BILLING_URL = 'http://svc:pa55w0rd@billing-api:8080/invoices';\n",
     },
   });
   after(() => sec.cleanup());
-  // A test-local stand-in for P3's config-env detector: it hands extract RAW secret-bearing text.
   const envDb = {
     id: 'env-db',
     claims: (rel) => rel === '.env',
@@ -147,18 +140,15 @@ test('secrets never leave the checkout: no raw secret in extract, catalog, brief
       return { facts, unresolved, aliases: [{ value: 'redis://:pa55w0rd@cache', source: 'env' }] };
     },
   };
-  // A stand-in manifest detector whose role text carries a secret.
   const roleDet = { id: 'role-det', claims: (rel) => rel === 'migrations/001.sql', detect: () => ({ role: { text: 'Rotates API_TOKEN=abc123 nightly', source: 'manifest' } }) };
   const extract = await extractWorkspace({ name: 'Sec', members: sec.members, detectors: [...P1_DETECTORS, envDb, roleDet] });
   const survey = { version: 1, members: {
     'billing-db': { status: 'investigated', role: 'Billing database', provides: [{ kind: 'db', key: 'db:billing', file: 'migrations/001.sql', line: 1, match: 'CREATE DATABASE billing' }], consumes: [] },
     'billing-api': { status: 'investigated', provides: [{ kind: 'http', key: 'GET /invoices/:id', file: 'src/routes.ts', line: 1, match: "r.get('/invoices/:id'" }], consumes: [] },
-    // An agent-written member key and (below) entry id echoed by the checker's messages: persisted redacted.
     'API_TOKEN=abc123': { status: 'skipped' },
     web: { status: 'investigated', role: 'Uses API_TOKEN=abc123', aliases: ['api_token=abc123'], provides: [], consumes: [
       { kind: 'db', key: 'db:billing', file: '.env', line: 4, match: 'postgres://ro:s3cr3t@replica:5432/billing' },
       { kind: 'other', key: 'token', file: '.env', line: 2, match: 'abc123' },
-      // a cited file that does not exist is rejected — and its agent-written path is stored redacted
       { kind: 'db', key: 'db:billing', file: 'cfg/API_TOKEN=abc123.env', line: 1, match: 'x' },
     ] },
   } };
@@ -174,7 +164,6 @@ test('secrets never leave the checkout: no raw secret in extract, catalog, brief
     briefs.index, ...Object.values(briefs.files), JSON.stringify(map), synthBrief(map, { mapPath: '/p/m.json', checkerCmd: 'CHECK' }), text].join('\n');
   for (const secret of ['s3cr3t', 'abc123', 'pa55w0rd']) assert.ok(!everything.includes(secret), `${secret} leaked`);
   const db = map.edges.find((e) => e.from === 'web' && e.to === 'billing-db');
-  // billing-db's provide is survey-only: `exact` needs static facts on both ends (spec §5.7), so the edge is verified.
   assert.deepEqual([db.kind, db.norm, db.confidence], ['db', 'db:billing', 'verified'], 'the db fact still verifies and the edge forms');
   assert.deepEqual(db.evidence.from.map((x) => x.line), [1, 4], 'static and verified survey evidence, both redacted');
   assert.ok(db.evidence.from.every((x) => x.match.includes('postgres://***@')));

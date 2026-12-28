@@ -1,5 +1,3 @@
-// The paired sidebar's chat scope (Ask's composer pill + popover): empty, failed and pinned states (worca's own lists
-// through the token's routes).
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,8 +26,8 @@ test('a failed project load says so, and Retry re-fetches the lists', async ({ c
   const lists = [];
   sidebar.on('request', (r) => { const p = new URL(r.url()).pathname; if (r.method() !== 'OPTIONS') lists.push(p); });
   await pop(sidebar).getByRole('menuitem', { name: 'Retry' }).click();
-  await expect(pop(sidebar)).toContainText('No projects in this Worca yet');      // this Worca really has none
-  expect(lists.sort()).toEqual(['/api/projects', '/api/workspaces']);             // only the lists
+  await expect(pop(sidebar)).toContainText('No projects in this Worca yet');
+  expect(lists.sort()).toEqual(['/api/projects', '/api/workspaces']);
 });
 
 test('pinned: a project picked before the first message pins the chat, and the pin shows when the chat is reopened', async ({ context, sw, extensionId, freshWorca, site }) => {
@@ -51,7 +49,7 @@ test('pinned: a project picked before the first message pins the chat, and the p
     await expect(sidebar.getByRole('button', { name: 'Send' })).toBeVisible({ timeout: 30_000 });
     const snap = await snapshotOf(freshWorca, sidebar);
     expect(snap.thread.context).toMatchObject({ pinned: true, projectKey: key });
-    await sidebar.reload();                                                       // a fresh sidebar: New chat, No project
+    await sidebar.reload();
     await expect(sidebar.locator('.ask-scope-label')).toHaveText('No project');
     await sidebar.getByRole('combobox', { name: 'Chat' }).selectOption(snap.thread.id);
     await expect(sidebar.locator('.ask-scope-label')).toHaveText('ACME API');

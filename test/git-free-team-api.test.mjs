@@ -1,4 +1,3 @@
-// test/git-free-team-api.test.mjs — the Team metrics / Team policy routes without git (P6 Task 11).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -23,7 +22,7 @@ const NO_CREDS = { GH_TOKEN: undefined, GITHUB_TOKEN: undefined, WORCA_GH_READ_T
 useTempHome(after);
 const gh = await fakeGithub();
 ghTesting.setFetch(gh.fetch);
-const root = tmpDir('worca-gf-api-');   // every fixture folder lives here
+const root = tmpDir('worca-gf-api-');
 let srv, base;
 const post = (p, b) => fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
 before(async () => {
@@ -135,7 +134,7 @@ test('policy: a failed enable forgets the typed repo; GITHUB_* is 502 on both ro
     gh.rateLimitOnce(1_800_000_000);
     r = await post(`/api/projects/${key}/${route}/enable`, { mode: 'here', repo: 'acme/codes' });
     assert.deepEqual([r.status, (await r.json()).code], [502, 'GITHUB_RATE_LIMITED'], route);
-    ghTesting.reset(); ghTesting.setFetch(gh.fetch);   // the rate limit refuses every later request for the hour otherwise
+    ghTesting.reset(); ghTesting.setFetch(gh.fetch);
   }
 });
 
@@ -144,7 +143,6 @@ test('two setup dialogs on one Folder at once never cross repositories: the seco
   gh.repo('acme/cross2', { files: { a: '1' } });
   const { key } = await plainProject('cross');
   withNoGit(t);
-  // The metrics request's repository check answers late: the policy request, unserialized, would store acme/cross2 meanwhile.
   ghTesting.setFetch(async (url, init) => {
     if (new URL(url).pathname === '/repos/acme/cross1') await new Promise((r) => setTimeout(r, 150));
     return gh.fetch(url, init);
@@ -163,7 +161,6 @@ test('a failed setup forgets only the repo it stored: a policy setup at the same
   gh.repo('acme/cross3', { files: { a: '1' } });
   const { key } = await plainProject('cross3');
   withNoGit(t);
-  // The metrics branch is refused late (HTTP 500 after 150 ms); the policy request comes in meanwhile.
   ghTesting.setFetch(async (url, init = {}) => {
     if (init.method === 'POST' && new URL(url).pathname === '/repos/acme/cross3/git/trees' && String(init.body).includes('.worca-metrics')) {
       await new Promise((r) => setTimeout(r, 150));
@@ -218,7 +215,7 @@ test('the Timeline routes read PR events from the snapshot without git', async (
   await addProject({ name: 'tl', path: d });
   withNoGit(t);
   await discoverProject(d, { force: true });
-  await readScope({ kind: 'project', id: projectKey(d) });   // the snapshot, as the Timeline page's first read builds it
+  await readScope({ kind: 'project', id: projectKey(d) });
   const scope = `project:${projectKey(d)}`;
   const events = await (await fetch(`${base}/api/team-metrics/pr-events?scope=${encodeURIComponent(scope)}`)).json();
   assert.deepEqual(events.prs.map((p) => [p.repo, p.number]), [['acme/tl', 7]]);
@@ -242,14 +239,14 @@ test('memberHasTeamRepo with git installed: a Folder member whose .git names an 
   await addProject({ name: 'member-fo', path: fo, vcs: 'none' });
   const { dir: typed, key } = await plainProject('member-typed');
   writeTeamRepo(key, 'acme/member-typed');
-  const { memberHasTeamRepo } = await import('../src/core/workspaces.mjs');   // lazy: a missing export would fail every test in the file, not this one
+  const { memberHasTeamRepo } = await import('../src/core/workspaces.mjs');
   assert.deepEqual([memberHasTeamRepo(fo), memberHasTeamRepo(typed)], [false, true]);
 });
 
 test('a private team repository read without a token: the policy enable answer is one line, no stderr repeating it', async (t) => {
   const d = mkdtempSync(join(root, 'hidden-'));
   mkdirSync(join(d, '.git'));
-  writeFileSync(join(d, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/acme/hidden-api.git\n');   // not on the fake
+  writeFileSync(join(d, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/acme/hidden-api.git\n');
   await addProject({ name: 'hidden-api', path: d });
   withNoGit(t);
   const r = await withEnv(NO_CREDS, () => post(`/api/projects/${projectKey(d)}/policy/enable`, { mode: 'here' }));

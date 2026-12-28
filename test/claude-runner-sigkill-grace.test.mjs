@@ -1,9 +1,3 @@
-// test/claude-runner-sigkill-grace.test.mjs
-// Abort = SIGTERM, then SIGKILL after a grace. Claude Code shuts down with
-// synchronous fsync'd saves of ~/.claude.json; a SIGKILL landing inside one
-// strands ~/.claude.json.tmp.<pid>.<hex> (2026-08-30: 2099 files / 4.4 GB from
-// test runs under IO load). The grace must be generous by default and
-// overridable so a wedged child can still be exercised quickly here.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, chmodSync, rmSync } from 'node:fs';
@@ -35,7 +29,6 @@ test('default SIGTERM→SIGKILL grace is 5 s; WORCA_SIGKILL_GRACE_MS overrides i
 test('a child that ignores SIGTERM is SIGKILLed after the overridden grace, not the old 1.5 s', POSIX, async () => {
   const dir = tmpDir('worca-cc-grace-');
   const bin = join(dir, 'fake-claude-wedged.sh');
-  // exec keeps TERM ignored (SIG_IGN survives exec) and leaves no orphan holding the pipes.
   writeFileSync(bin, '#!/bin/sh\ntrap "" TERM\nexec sleep 30\n');
   chmodSync(bin, 0o755);
   const prevMock = process.env.WORCA_MOCK;

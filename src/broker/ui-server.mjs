@@ -1,8 +1,3 @@
-// src/broker/ui-server.mjs
-// The key page (plans/credential-broker-design.html §5.6, §7.1): each person saves,
-// tests and deletes their own credentials here, at the broker's own hostname, behind
-// its own Access application. The broker checks the identity itself and never trusts
-// worca for it. Keys can be written, never read back.
 import { readFileSync } from 'node:fs';
 import { randomBytes, createHmac } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -20,9 +15,6 @@ const STATIC = Object.freeze({
   '/page.css': { file: 'page.css', type: 'text/css; charset=utf-8' },
 });
 export const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
-// Over https the cookie is `__Host-` prefixed: a proxy in front of several instances on sibling
-// subdomains (the hosted platform's gate) forwards only `__Host-` cookies, since any other cookie
-// could be planted from a sibling host. Plain http (local) can't use the prefix.
 const CSRF_COOKIE_PLAIN = 'wb_csrf';
 const CSRF_COOKIE_HOST = '__Host-wb_csrf';
 
@@ -62,7 +54,6 @@ function readJson(req, limit = 16 << 10) {
   });
 }
 
-/** The identity resolver for the key page: Access JWT, an issuer's JWT, a trusted header, or none. */
 export function createIdentity(config, { fetchImpl } = {}) {
   const id = config.identity;
   if (id?.kind === 'access') {
@@ -85,8 +76,6 @@ export function createIdentity(config, { fetchImpl } = {}) {
     };
   }
   if (id?.kind === 'header') {
-    // Only the identity proxy may vouch for a person: from any other peer the header is
-    // whatever the caller wrote (worca and its agents share the broker's network).
     const trusted = createTrustedPeerCheck(id.trustedProxies);
     return async (req) => {
       if (!trusted(req)) {
@@ -100,10 +89,6 @@ export function createIdentity(config, { fetchImpl } = {}) {
   return async () => null;
 }
 
-/**
- * @param {{config:object, service:object, store:object, identity?:(req)=>Promise<string|null>, now?:()=>number, log?:Function}} o
- * @returns {(req, res) => void}
- */
 export function createUiHandler({ config, service, store, identity = createIdentity(config), now = Date.now, log = () => {} }) {
   const staticCache = new Map();
   const readStatic = (entry) => {
@@ -113,7 +98,7 @@ export function createUiHandler({ config, service, store, identity = createIdent
   const secure = String(config.publicUrl || '').startsWith('https:');
   const secureCookie = secure ? '; Secure' : '';
   const CSRF_COOKIE = secure ? CSRF_COOKIE_HOST : CSRF_COOKIE_PLAIN;
-  const deviceFlows = new Map();   // "<email>|<slot>" -> {deviceCode, expiresAt}: in memory, per sign-in attempt
+  const deviceFlows = new Map();
 
   function usageFor(email) {
     const t = now();
@@ -124,9 +109,6 @@ export function createUiHandler({ config, service, store, identity = createIdent
     return out;
   }
 
-  // The CSRF token is "<nonce>.<mac>", the mac binding the nonce to the person it was issued
-  // to: a matching cookie/header pair is not enough, the broker must have issued it to this
-  // person. The key comes from the vault key, so tokens survive a restart.
   const csrfKey = config.vaultKey
     ? createHmac('sha256', config.vaultKey).update('worca key page csrf').digest()
     : randomBytes(32);
@@ -137,7 +119,6 @@ export function createUiHandler({ config, service, store, identity = createIdent
     return !!m && safeEqual(m[2], csrfMac(email, m[1]));
   }
 
-  /** A state-changing request must come from the key page itself, signed in as this person. */
   function csrfOk(req, email) {
     const origin = String(req.headers.origin || '');
     if (!config.publicUrl || origin !== config.publicUrl) return false;
@@ -180,12 +161,8 @@ export function createUiHandler({ config, service, store, identity = createIdent
     const test = sub === '/test';
     if (!service.slotById.has(slotId)) { send(res, 404, { error: 'unknown slot' }); return; }
 
-    // GitHub device sign-in (Copilot): the broker runs the flow and keeps the resulting
-    // GitHub token sealed; neither the page nor worca ever holds it.
     if (kind === 'slots' && (sub === '/device' || sub === '/device/poll') && req.method === 'POST') {
       const slot = service.slotById.get(slotId);
-      // "Push as me" signs in through the operator's own app only: without its client ID the
-      // slot is paste-only (never Copilot's app, startDeviceFlow's default).
       if (slot.signIn !== 'github-device' || (slot.auth === 'github-user' && !slot.clientId)) { send(res, 404, { error: 'this credential has no sign-in flow' }); return; }
       const key = `${email}|${slotId}`;
       if (sub === '/device') {
@@ -204,7 +181,6 @@ export function createUiHandler({ config, service, store, identity = createIdent
       if (r.pending) { send(res, 200, { pending: true, slowDown: !!r.slowDown }); return; }
       deviceFlows.delete(key);
       if (r.error) { send(res, 422, { error: `GitHub sign-in failed: ${r.error}` }); return; }
-      // A GitHub App user token comes with a refresh token: stored together, renewed by the broker.
       const saved = await service.saveCredential(email, slotId, slot.auth === 'github-user' ? githubSecretOf(r, now()) : r.token, { via: 'device' });
       if (!saved.ok) { send(res, saved.status || 422, { error: saved.error }); return; }
       send(res, 200, { state: 'set', suffix: saved.suffix, kind: saved.kind });

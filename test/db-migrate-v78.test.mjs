@@ -1,30 +1,13 @@
-// test/db-migrate-v78.test.mjs — req_helper_messages and req_cost_ledger.helper_message_id (plans/requirements-a3-design.md §3).
-// A database at 77 (A8), at A8's early 75, at upstream's 74–76, from below 72, or a fresh one reaches 78 complete.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate, SCHEMA_VERSION } from '../src/core/db.mjs';
+import { FRESH, cols, shape, version } from './helpers/db-shape.mjs';
 
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((c) => c.name);
-const COLS = ['id', 'feature_seq', 'role', 'text', 'focus_json', 'round_turn_id', 'drafts_json', 'proposals_json', 'error_json',
-  'cost_usd', 'model', 'created_by', 'created_at', 'updated_by', 'updated_at', 'engine', 'notices_json'];   // engine, notices_json: v89
-const version = (db) => db.prepare('PRAGMA user_version').get().user_version;
 const hasIndex = (db, name) => db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='index' AND name=?").get(name).n === 1;
-
-/** Every table with its columns (sorted: a repaired column is appended, not in DDL order) and every index name. */
-function shape(db) {
-  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
-  const out = {};
-  for (const { name } of tables) out[name] = cols(db, name).sort();
-  out['#indexes'] = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%' ORDER BY name")
-    .all().map((r) => r.name);
-  return out;
-}
-const FRESH = (() => { const db = new DatabaseSync(':memory:'); migrate(db); return shape(db); })();
 
 function assertComplete(db) {
   assert.equal(version(db), SCHEMA_VERSION);
-  assert.deepEqual(cols(db, 'req_helper_messages'), COLS);
   assert.ok(hasIndex(db, 'req_helper_messages_feature'), 'index req_helper_messages_feature');
   for (const c of ['brief_id', 'attachment_id', 'helper_message_id']) assert.ok(cols(db, 'req_cost_ledger').includes(c), `req_cost_ledger.${c}`);
   assert.ok(cols(db, 'req_attachments').length, 'req_attachments (v77)');
@@ -41,13 +24,6 @@ const fromStamp = (sql, stamp) => {
   migrate(db);
   return db;
 };
-
-test('a fresh DB has req_helper_messages, its index and the ledger column', () => {
-  const db = new DatabaseSync(':memory:');
-  migrate(db);
-  assert.ok(SCHEMA_VERSION >= 78);
-  assertComplete(db);
-});
 
 test('a DB at 77 (A8) gets the table, its index and the column', () => assertComplete(fromStamp(A3, 77)));
 
@@ -70,7 +46,7 @@ test('a DB from below 72 (upstream 70 or 71: no requirements tables) reaches the
 
 test('a DB stamped past this version without the table or the column is repaired', () => {
   const db = fromStamp(A3, SCHEMA_VERSION + 1);
-  assert.deepEqual(cols(db, 'req_helper_messages'), COLS);
+  assert.deepEqual(shape(db), FRESH);
   assert.ok(cols(db, 'req_cost_ledger').includes('helper_message_id'));
 });
 

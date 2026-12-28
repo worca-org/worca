@@ -2,10 +2,6 @@
 #
 #   docker compose -f compose.yml -f compose.teams.yml up -d
 #
-# Teams is the one chat channel that needs an inbound HTTPS URL (Bot Framework
-# has no polling mode). A cloudflared sidecar dials OUT to Cloudflare and
-# forwards to worca's token-guarded ingress route; nothing is published.
-#
 #   CLOUDFLARE_TUNNEL_TOKEN   a named tunnel's token (recommended; stable URL)
 #                             unset: a Quick Tunnel with a random trycloudflare.com
 #                             URL printed in `docker compose logs teams-tunnel`

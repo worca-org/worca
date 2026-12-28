@@ -1,5 +1,3 @@
-// test/skills-team.test.mjs — required skills in the Team set (skills registry spec §5, §7, F8): the consent hash,
-// one checklist row per `skills.required` entry, Turn on (the only consent write) and Forget.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
@@ -55,7 +53,6 @@ test('consent hash: sha256 of canonical { plugin, skill } — key order never ch
   for (const bad of ['skill:library:release-notes', 'plugin:acme/sentry', 'skill:plugin:Acme/x', '', null, 7]) assert.equal(isTeamSkillId(bad), false, String(bad));
 });
 
-// A synthetic catalog (the §3.3 entry shape) and snapshot: the rows are pure.
 const entry = (e, over = {}) => ({ id: ID(e), source: 'plugin', plugin: e.plugin, name: e.skill, dir: `/x/${e.skill}`, description: `${e.skill} text`,
   whenToUse: null, frontmatter: { allowedTools: null, hooks: false, shell: false, disableModelInvocation: false, pluginRootRefs: false },
   files: 3, bytes: 1200, scripts: ['scripts/a.sh'], shellBlocks: 1, hash: 'h', code: '3f9a1c2', pluginEnabled: true, valid: true, problems: [], ...over });
@@ -75,16 +72,15 @@ test('checklist rows: one per entry in policy order, the first state that applie
   const catalog = [entry(DEPLOY), entry(NOTES, { code: 'linked', scripts: [], shellBlocks: 0 }), entry(OFF), entry(BAD, { valid: false, problems: ['x'] }), entry(OLD), entry(PEND), entry(BADNEW, { valid: false, problems: ['x'] })];
   const rows = teamSkillRows({ slug: HOME, sha: '8c1d2e0', doc }, { catalog, snapshot, pluginStates: { acme: 'ok', 'acme-qa': 'missing', 'acme-old': 'outdated' } });
   assert.deepEqual(rows.map((r) => [r.name, r.state, r.working]), [
-    ['qa-runbook', 'needs-plugin', false],      // the plugin is not installed: its own required row is the action
-    ['deploy-checklist', 'never-consented', false],   // a consent that is not this entry's hash counts for nothing
+    ['qa-runbook', 'needs-plugin', false],
+    ['deploy-checklist', 'never-consented', false],
     ['release-notes', 'ok', true],
     ['off-one', 'off', false],
     ['bad-one', 'skipped', false],
-    ['x', 'needs-plugin', true],                // below the policy's floor: the plugin row is the action, yet the resolver
-                                                // has no floor, so it still mounts (and counts for "Yours")
-    ['pending-one', 'off', false],              // an interrupted write is off, as the resolver reads it
-    ['not-shipped', 'skipped', false],          // the plugin is ok but ships no skill of that name
-    ['bad-new', 'skipped', false],              // invalid and never consented: never offered Turn on (the resolver's order)
+    ['x', 'needs-plugin', true],
+    ['pending-one', 'off', false],
+    ['not-shipped', 'skipped', false],
+    ['bad-new', 'skipped', false],
   ]);
   const notes = rows[2];
   assert.deepEqual(notes, { home: HOME, sha: '8c1d2e0', setId: TEAM_ID, setName: 'Team · acme/platform', skillId: ID(NOTES), name: 'release-notes',
@@ -139,7 +135,7 @@ test('consent payload: SKILL.md text, scripts, shell blocks, allowed tools, plug
 });
 
 test('consent payload: declared hooks are named; a SKILL.md that is not a regular file is never read (P1 readSkillMd rule)', async () => {
-  const md = join(scratch, 'acme', 'skills', 'release-notes', 'SKILL.md');   // the linked plugin's live folder
+  const md = join(scratch, 'acme', 'skills', 'release-notes', 'SKILL.md');
   const text = readFileSync(md, 'utf8');
   try {
     writeFileSync(md, '---\nname: release-notes\ndescription: Draft release notes\nhooks:\n  PreToolUse: []\n---\n# Notes\nRun ${CLAUDE_PLUGIN_ROOT}/bin/notes first.\n');
@@ -198,7 +194,6 @@ test('reconcile persists the Team record of a home that requires only skills (it
   writeTeamPolicyPrefs(key2, { present: false, docKnown: false, doc: null });
 });
 
-// ---- "Yours", the scopes payload and the routes (Task 4) -----------------------------------------
 import { appServer } from './helpers/app-server.mjs';
 import { skillRequirements, withMcpLocal } from '../src/core/policy/local.mjs';
 
@@ -267,14 +262,13 @@ test('consent route: the dialog\'s payload from the cached policy and the catalo
   assert.equal((await get(`/api/sets/teams/${enc('Acme/Platform')}/skills/${enc(ID(DEPLOY))}/consent`)).status, 400);
 });
 
-// ---- the policy page and the New Pipeline notes carry the Team set's skill deviations (Task 4) ----
 import { addProject } from '../src/core/projects.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 test('the policy page\'s off-policy card and the New Pipeline notes list the skill deviations (§2b-13); never-consented reads as off', async () => {
   await addProject({ name: 'platform', path: DIR });
   cache(policy([]));
-  await teamForget(HOME);   // nothing required: a clean Team set
+  await teamForget(HOME);
   cache(policy([DEPLOY, NOTES, QA]));
   await teamSkillAction('turn-on', HOME, ID(NOTES), { expectHash: skillConsentHash(NOTES) });
   const skillDevs = (list) => list.filter((d) => d.code.startsWith('skill-'));

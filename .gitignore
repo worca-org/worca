@@ -35,3 +35,5 @@ e2e/extension/playwright-report/
 tools/demo/extension-video/out/
 .gstack/
 .test-timings/
+# PowerShell's module-analysis cache: a stray `pwsh` whose cwd is the repo writes Microsoft/Windows/PowerShell/
+Microsoft/Windows/PowerShell/

@@ -1,5 +1,3 @@
-// test/helpers/run-tabs.mjs — open a run page tab the way a person does: its button in the row, or its row in the
-// "More" menu when the tab sits there.
 import assert from 'node:assert/strict';
 
 export function openTab(window, button) {

@@ -1,25 +1,12 @@
-/* Per-agent fan-out switch in the New Pipeline rows: layout only (the switch is the shared .switch). */
 .fanout-toggle{white-space:nowrap;cursor:pointer;user-select:none;}
 
-/* Per-agent questions toggle shares the fan-out look; [hidden] must win over
-   the inline-flex display when the agent has no questions capability. */
 .questions-toggle[hidden] { display: none; }
 
-/* ========================================================================== */
-/* Workspaces — target selector, management cards, creation wizard, scan loader */
-/* (reuses :root tokens --field/--line/--ink/--panel)                         */
-/* ========================================================================== */
-
-/* New-Pipeline target panes (mutually exclusive). */
 .target-pane.hidden{display:none;}
 div.ws-members{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px;}
-/* With no workspace picked the container is empty, but a flex box still holds
-   its margin — 10px of nothing that made the workspace pane taller than the
-   project pane and relaid the form out on every target flip. */
 div.ws-members:empty{display:none;}
 .ws-members .chip{background:var(--field);color:var(--ink-2);font-weight:600;font-size:12px;padding:6px 12px;border-radius:var(--r-xs);border:1px solid var(--line);}
 .ws-members .chip.missing{background:var(--red-bg);color:var(--red-ink);border-color:var(--red);}
-/* Branches (design v3): one table for a project (one row) or a workspace (a row per member). */
 .branches{display:flex;flex-direction:column;gap:16px;}
 .branches-head{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;min-height:42px;}
 .branches-title{font-size:12px;font-weight:600;color:var(--ink);}
@@ -27,7 +14,7 @@ div.ws-members:empty{display:none;}
 .branches-mode{display:inline-flex;align-items:center;gap:10px;margin-left:auto;}
 .branches-mode[hidden]{display:none;}
 .branches-mode-label{font-size:var(--fs-meta);color:var(--ink-2);}
-.branch-table{border:0;border-radius:var(--r-sm);background:var(--field);}   /* one border level in the New run card (B2) */
+.branch-table{border:0;border-radius:var(--r-sm);background:var(--field);}
 .bt-head,.bt-row{display:grid;grid-template-columns:minmax(0,150px) minmax(0,220px) minmax(0,1fr);column-gap:18px;align-items:center;padding:8px 16px;}
 .bt-head{padding-top:10px;padding-bottom:10px;font-size:12px;font-weight:600;color:var(--ink-2);}
 .bt-row{min-height:58px;box-sizing:border-box;border-top:1px solid var(--line);}
@@ -50,7 +37,6 @@ div.ws-members:empty{display:none;}
 .bt-outcome.tone-red{color:var(--red-ink);}
 .bt-outcome.tone-blue .bt-text,.bt-outcome.tone-amber .bt-text,.bt-outcome.tone-red .bt-text{font-weight:600;}
 .bt-outcome.tone-ink .bt-icon,.bt-outcome.tone-muted .bt-icon{color:var(--ink-2);}
-/* Workspace member rows sit directly in the table, row for row with the project row. */
 .ws-source-branches{display:contents;}
 .ws-source-branches.hidden{display:none;}
 .branches-new > label{display:block;font-size:12px;font-weight:600;margin-bottom:5px;}

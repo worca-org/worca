@@ -1,4 +1,3 @@
-// test/secrets-os-store.test.mjs — the OS key store seam: the test switch, the time limit and the error mapping.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -30,8 +29,6 @@ test('unavailableOsStore: kind none, both calls throw unavailable', async () => 
 
 test('the switch is honoured only with the runner marker and an absolute path', async () => {
   assert.equal((await selectOsStore({ env: { [TEST_OS_STORE_ENV]: STATE, NODE_TEST_CONTEXT: 'child-v8' } })).kind, 'fake');
-  // Without the marker the real selection runs: these deps stand in for a machine with no OS key store, so a test
-  // never loads the native binding of a developer machine that has it installed (where this said 'keychain').
   const noStore = { platform: 'darwin', loadKeyring: () => null };
   assert.equal((await selectOsStore({ env: { [TEST_OS_STORE_ENV]: STATE }, deps: noStore })).kind, 'none');
   assert.equal((await selectOsStore({ env: { [TEST_OS_STORE_ENV]: STATE, NODE_TEST_CONTEXT: '' }, deps: noStore })).kind, 'none');
@@ -45,7 +42,6 @@ test('a copy of src/ with no test/ beside it (a published install) gives kind no
   const mod = await import(pathToFileURL(join(tree, 'src/core/secrets/os-store.mjs')).href);
   assert.equal((await mod.selectOsStore({ env: { [TEST_OS_STORE_ENV]: STATE, NODE_TEST_CONTEXT: 'child-v8' } })).kind, 'none');
 
-  // Any other import error is rethrown: a fake present but broken.
   const broken = join(ROOT, 'broken');
   cpSync(join(REPO, 'src'), join(broken, 'src'), { recursive: true });
   mkdirSync(join(broken, 'test/helpers'), { recursive: true });
@@ -82,14 +78,10 @@ test('callStore: the error mapping drops the store\'s own text', async () => {
     assert.equal(err.cause, undefined);
     for (const s of [err.message, err.stack, String(err), JSON.stringify(Object.getOwnPropertyDescriptors(err))]) assert.ok(!s.includes(canary));
   }
-  // A synchronous throw maps the same way.
   const sync = await callStore({ getKey: () => { throw Object.assign(new Error(canary), { code: 'locked' }); } }, 'getKey', [], { timeoutMs: 1000 }).catch((e) => e);
   assert.equal(sync.code, 'store-locked');
 });
 
-// ---- Real selection, through injected deps (no real OS store is ever reached) ----
-
-// A fake @napi-rs/keyring: each entry answers per `mode` (null, a key, 'unavailable', 'locked' or 'never').
 function fakeKeyring(mode = null) {
   const log = { entries: [], gets: 0, sets: 0 };
   class AsyncEntry {
@@ -181,10 +173,13 @@ test('osItemName: stable, distinct per home, one item for a trailing slash and a
   assert.equal(osItemName(HOME_A + '/').account, a.account);
   assert.equal(osItemName(link).account, a.account);
   assert.ok(!a.account.includes('home-a'));
-  // A home that does not exist yet resolves its path; win32 ignores case.
   const missing = join(ROOT, 'Not-Yet');
   assert.equal(osItemName(missing, { platform: 'win32' }).account, osItemName(missing.toLowerCase(), { platform: 'win32' }).account);
   assert.notEqual(osItemName(missing).account, osItemName(missing.toLowerCase()).account);
+});
+
+test('the key item of a home keeps the name it always had: under another one no existing vault opens', { skip: process.platform === 'win32' }, () => {
+  assert.deepEqual(osItemName('/worca-no-such-folder/.worca-cc', { platform: 'linux' }), { service: 'worca-cc', account: 'vault-key-324549dea5e45ef3' });
 });
 
 test('osItemName: a home under a symlinked parent names the same item before and after it is created', () => {

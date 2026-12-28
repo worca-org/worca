@@ -1,9 +1,3 @@
-// src/core/exec-env/backends/e2b-template.mjs
-// The E2B template sources (plans/e2b-execution-design.md §13, §18): worca-agent = docker/e2b/e2b.Dockerfile at the
-// pinned Claude Code (docker/CLAUDE_CODE_VERSION) and engine CLIs (docker/e2b/engine-clis.json), and a project's
-// environment = the same file plus a tool layer, as ONE single-stage Dockerfile (Template.fromDockerfile refuses
-// multi-stage files and COPY --from, ignores SHELL).
-// One renderer for `npm run e2b:build` and the server's builds; both files ship in the package (package.json files).
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -12,15 +6,12 @@ import { renderSpecLayers, MISE_VERSION, MISE_SHA256, MISE_ROOT } from '../spec-
 export const E2B_DOCKERFILE = fileURLToPath(new URL('../../../../docker/e2b/e2b.Dockerfile', import.meta.url));
 export const CLAUDE_CODE_VERSION_FILE = fileURLToPath(new URL('../../../../docker/CLAUDE_CODE_VERSION', import.meta.url));
 export const ENGINE_CLIS_FILE = fileURLToPath(new URL('../../../../docker/e2b/engine-clis.json', import.meta.url));
-// mise's pin and checksums live with the shared spec renderer (spec-dockerfile.mjs); re-exported for the callers here.
 export { MISE_VERSION, MISE_SHA256, MISE_ROOT };
-// E2B's Template.fromDockerfile does not expand `$PATH` in ENV: the shims go before this literal list instead.
-const SYSTEM_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';   // node:22-bookworm's PATH
+const SYSTEM_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 
 export function pinnedClaudeCodeVersion() { return readFileSync(CLAUDE_CODE_VERSION_FILE, 'utf8').trim(); }
 
 const SEMVER = /^\d+\.\d+\.\d+$/;
-// key -> [Dockerfile placeholder, accepted version shape, the CLI's name in logs and the base version]
 const ENGINE_CLI_PINS = Object.freeze({
   codex: ['__CODEX_VERSION__', SEMVER, 'codex'],
   copilot: ['__COPILOT_VERSION__', SEMVER, 'copilot'],
@@ -33,7 +24,6 @@ function checkEngineClis(clis) {
   }
   return Object.freeze(Object.fromEntries(Object.keys(ENGINE_CLI_PINS).map((k) => [k, String(clis[k])])));
 }
-/** The pinned engine CLI versions: { codex, copilot, cursor }, each checked (a pin is interpolated into a RUN line). */
 export function pinnedEngineClis(text = readFileSync(ENGINE_CLIS_FILE, 'utf8')) { return checkEngineClis(JSON.parse(text)); }
 
 export function renderTemplateDockerfile(version, text = readFileSync(E2B_DOCKERFILE, 'utf8'), clis = pinnedEngineClis()) {
@@ -44,10 +34,7 @@ export function renderTemplateDockerfile(version, text = readFileSync(E2B_DOCKER
   return out;
 }
 
-/** What a project build stands on: the pinned CLIs, the base Dockerfile's text and mise. A change to any of them makes
- *  every recorded build stale (the run still uses it, with a warning). */
 export function e2bBaseVersion({ version = pinnedClaudeCodeVersion(), text = readFileSync(E2B_DOCKERFILE, 'utf8'), clis = pinnedEngineClis() } = {}) {
-  // Instructions only: a comment or blank-line edit must not mark every project build stale.
   const instructions = text.split('\n').map((l) => l.trimEnd()).filter((l) => l.trim() && !/^\s*#/.test(l)).join('\n');
   const base = createHash('sha256').update(instructions).digest('hex').slice(0, 12);
   const pins = checkEngineClis(clis);
@@ -55,17 +42,11 @@ export function e2bBaseVersion({ version = pinnedClaudeCodeVersion(), text = rea
   return `claude-code@${version}${engines}+worca-agent@${base}+mise@${MISE_VERSION}`;
 }
 
-/** "claude-code V, codex V, copilot V, cursor-agent V": the e2b:build log line. */
 export function cliVersionsLine({ version = pinnedClaudeCodeVersion(), clis = pinnedEngineClis() } = {}) {
   const pins = checkEngineClis(clis);
   return [`claude-code ${version}`, ...Object.entries(ENGINE_CLI_PINS).map(([key, [, , name]]) => `${name} ${pins[key]}`)].join(', ');
 }
 
-/** worca-agent plus the spec (env-spec.mjs normalizeEnvSpec output, as stored): the shared renderer's layers
- *  (spec-dockerfile.mjs: apt packages, then mise tools under /opt/mise with shims on PATH, through ENV and
- *  /etc/profile.d, since sandbox commands run in a login shell whose /etc/profile resets PATH), run as root.
- *  The renderer re-checks every value and refuses a spec whose hash does not match its content. The Local sandbox
- *  (Docker) backend renders its project image through this function too (docker-image.mjs). */
 export function renderProjectDockerfile(spec, { version = pinnedClaudeCodeVersion(), text, clis } = {}) {
   const [marker, ...layers] = renderSpecLayers(spec, { pathTail: SYSTEM_PATH });
   return [renderTemplateDockerfile(version, text, clis).trimEnd(), '', marker, 'USER root', ...layers, 'USER user', 'WORKDIR /home/user', ''].join('\n');

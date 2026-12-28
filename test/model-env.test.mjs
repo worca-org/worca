@@ -1,32 +1,32 @@
-// test/model-env.test.mjs
-// The zero-import leaf shared by settings.mjs (write-time validation) and
-// claude-runner.mjs (spawn-time filter): effort vocabulary, reserved-key
-// policy, whole-value ${VAR} refs (configurable-models-design.md §4.1/§4.4).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   RESERVED_MODEL_ENV_KEYS, isReservedModelEnvKey, modelEnvRef, prepareModelEnv,
-  envFlag, maskModelEnvValue, isReadableModelEnvKey, describeModelEnvEntry, describeModelEnv,
+  envFlag, envOptIn, isMockEnv, maskModelEnvValue, isReadableModelEnvKey, describeModelEnvEntry, describeModelEnv,
 } from '../src/core/model-env.mjs';
 
 test('isReservedModelEnvKey: exact keys, WORCA_ prefix, and the allowed rest', () => {
   for (const k of RESERVED_MODEL_ENV_KEYS) assert.equal(isReservedModelEnvKey(k), true, k);
-  // The prefix protects every worca runtime knob, present and future.
   for (const k of ['WORCA_MOCK', 'WORCA_CLAUDE_BIN', 'WORCA_EFFORT_FLAG', 'WORCA_ANYTHING']) {
     assert.equal(isReservedModelEnvKey(k), true, k);
   }
-  // Routing env is the point — ANTHROPIC_*/CLAUDE_* must NOT be reserved
-  // (except the explicit scrub landmine, covered above via the exact list).
   for (const k of ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_MODEL', 'CLAUDE_CODE_EXTRA']) {
     assert.equal(isReservedModelEnvKey(k), false, k);
   }
   assert.equal(isReservedModelEnvKey(''), false);
 });
 
+test('a model entry cannot set what would switch off the guard hooks, change the permission mode or change what the CLI loads', () => {
+  const keys = ['PATH', 'HOME', 'TMPDIR', 'SHELL', 'USER', 'LOGNAME', 'TERM', 'NODE_OPTIONS', 'NODE_EXTRA_CA_CERTS',
+    'CLAUDECODE', 'CLAUDE_CODE_SUBPROCESS_ENV_SCRUB', 'CLAUDE_CODE_SUBAGENT_MODEL', 'CLAUDE_CODE_FORK_SUBAGENT',
+    'CLAUDE_CODE_SIMPLE', 'CLAUDE_CODE_SAFE_MODE', 'WORCA_HOME'];
+  assert.deepEqual(prepareModelEnv(Object.fromEntries(keys.map((k) => [k, '1'])), {}), { env: {}, dropped: keys });
+});
+
 test('modelEnvRef: whole-value form only', () => {
   assert.equal(modelEnvRef('${MY_TOKEN}'), 'MY_TOKEN');
   assert.equal(modelEnvRef('${_x1}'), '_x1');
-  assert.equal(modelEnvRef('prefix-${MY_TOKEN}'), null); // embedded = literal
+  assert.equal(modelEnvRef('prefix-${MY_TOKEN}'), null);
   assert.equal(modelEnvRef('${1BAD}'), null);
   assert.equal(modelEnvRef('${}'), null);
   assert.equal(modelEnvRef('plain'), null);
@@ -37,13 +37,13 @@ test('modelEnvRef: whole-value form only', () => {
 test('prepareModelEnv: literals pass, reserved/non-string dropped, refs expand', () => {
   const source = { MY_TOKEN: 'sk-123', EMPTY: '' };
   const { env, dropped } = prepareModelEnv({
-    ANTHROPIC_BASE_URL: 'https://proxy.example/v1', // literal
-    ANTHROPIC_AUTH_TOKEN: '${MY_TOKEN}',            // ref, set
-    X_UNSET: '${NOT_SET}',                          // ref, unset -> dropped
-    X_EMPTY: '${EMPTY}',                            // ref, empty -> dropped
-    PATH: '/evil',                                  // reserved -> dropped
-    WORCA_MOCK: '1',                                // reserved prefix -> dropped
-    X_NUM: 7,                                       // non-string -> dropped
+    ANTHROPIC_BASE_URL: 'https://proxy.example/v1',
+    ANTHROPIC_AUTH_TOKEN: '${MY_TOKEN}',
+    X_UNSET: '${NOT_SET}',
+    X_EMPTY: '${EMPTY}',
+    PATH: '/evil',
+    WORCA_MOCK: '1',
+    X_NUM: 7,
   }, source);
   assert.deepEqual(env, {
     ANTHROPIC_BASE_URL: 'https://proxy.example/v1',
@@ -64,9 +64,7 @@ test('prepareModelEnv: empty/absent input is a no-op', () => {
   assert.deepEqual(prepareModelEnv({}, {}), { env: {}, dropped: [] });
 });
 
-// ── envFlag / masking helpers (shared by claude-runner, plugin-shim, ui/server) ─
-
-test('envFlag: unset/""/0/false are off, anything else on; first SET name wins', () => {
+test('envFlag: unset/""/0/false/no/off are off, anything else on; first SET name wins', () => {
   const saved = { A: process.env.WORCA_T_A, B: process.env.WORCA_T_B };
   const restore = () => {
     for (const [k, v] of Object.entries(saved)) {
@@ -76,13 +74,26 @@ test('envFlag: unset/""/0/false are off, anything else on; first SET name wins',
   try {
     delete process.env.WORCA_T_A; delete process.env.WORCA_T_B;
     assert.equal(envFlag('WORCA_T_A'), false);
-    for (const off of ['', '0', 'false', 'FALSE', 'False']) { process.env.WORCA_T_A = off; assert.equal(envFlag('WORCA_T_A'), false, off); }
-    for (const on of ['1', 'true', 'yes', 'on', '2', 'no']) { process.env.WORCA_T_A = on; assert.equal(envFlag('WORCA_T_A'), true, on); }
+    for (const off of ['', ' ', '0', 'false', 'FALSE', 'False', 'no', 'No', 'off', 'OFF', ' off ']) { process.env.WORCA_T_A = off; assert.equal(envFlag('WORCA_T_A'), false, off); }
+    for (const on of ['1', 'true', 'yes', 'on', '2', 'none']) { process.env.WORCA_T_A = on; assert.equal(envFlag('WORCA_T_A'), true, on); }
     delete process.env.WORCA_T_A; process.env.WORCA_T_B = '1';
     assert.equal(envFlag('WORCA_T_A', 'WORCA_T_B'), true, 'falls through to the fallback name');
     process.env.WORCA_T_A = '0';
     assert.equal(envFlag('WORCA_T_A', 'WORCA_T_B'), false, 'a SET primary (even "0") outranks the fallback');
   } finally { restore(); }
+});
+
+test('isMockEnv: the envFlag rule over any env; WORCA_MOCK wins over ORCH_MOCK once it is set', () => {
+  for (const off of [{}, { WORCA_MOCK: 'off' }, { WORCA_MOCK: 'no' }, { WORCA_MOCK: '0', ORCH_MOCK: '1' }, { WORCA_MOCK: '', ORCH_MOCK: '1' }, { ORCH_MOCK: 'false' }]) {
+    assert.equal(isMockEnv(off), false, JSON.stringify(off));
+  }
+  for (const on of [{ WORCA_MOCK: '1' }, { WORCA_MOCK: '2' }, { ORCH_MOCK: 'yes' }, { WORCA_MOCK: 'on', ORCH_MOCK: '0' }]) assert.equal(isMockEnv(on), true, JSON.stringify(on));
+});
+
+test('envOptIn: on only for 1, true, yes and on (trimmed, any case); every other value leaves the opt-in off', () => {
+  for (const on of ['1', 'true', 'YES', ' On ', 'tRuE']) assert.equal(envOptIn('WORCA_T_A', { WORCA_T_A: on }), true, on);
+  for (const off of [undefined, '', ' ', '0', 'false', 'no', 'off', '2', 'enabled', '1x']) assert.equal(envOptIn('WORCA_T_A', { WORCA_T_A: off }), false, String(off));
+  assert.equal(envOptIn('WORCA_T_A', {}), false);
 });
 
 test('maskModelEnvValue: 6 bullets + last 4 when >8 chars, else 6 bullets (the UI echo contract)', () => {

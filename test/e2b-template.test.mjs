@@ -1,5 +1,3 @@
-// test/e2b-template.test.mjs
-// docker/e2b/: the E2B sandbox template (pinned Claude Code, single stage) and its API build — no network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -107,7 +105,6 @@ test('buildEnvironment sizes the project template like the base template on this
   assert.equal(gets[0].path, '/templates'); assert.equal(gets[0].config.apiUrl, 'http://h:3000'); assert.equal(gets[0].config.apiKey, 'k');
   assert.deepEqual([calls[0].cpuCount, calls[0].memoryMB], [4, 4096]);
   assert.ok(lines.includes('sized like worca-agent on this server: 4 vCPU, 4096 MB'), lines.join('\n'));
-  // WORCA_E2B_TEMPLATE names the base (conn.template, as docker/e2b/build.mjs --name), matched by its namespaced name too.
   await build(sdkWith([{ aliases: [], names: ['team/big-agent'], cpuCount: 8, memoryMB: 8192 }]), { ...conn, template: 'big-agent:v2' });
   assert.deepEqual([calls[1].cpuCount, calls[1].memoryMB], [8, 8192]);
   lines.length = 0;

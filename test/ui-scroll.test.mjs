@@ -1,5 +1,3 @@
-// test/ui-scroll.test.mjs — log-pane scroll behaviour. The live log lives on the run page's
-// Details > Live log tab now (the list row has no log pane), so the pin/freeze cases drive that pane.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -8,7 +6,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath  = fileURLToPath(new URL('../ui/public/app.js',   import.meta.url));
@@ -17,7 +14,7 @@ const PROJECT = '/tmp/proj';
 async function boot() {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
   const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};   // jsdom has no layout
+  window.Element.prototype.scrollIntoView = function () {};
   let lastWs = null;
   window.WebSocket = class {
     constructor() { this.readyState = 1; this._l = {}; lastWs = this; }
@@ -31,10 +28,9 @@ async function boot() {
     try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);  // cache-bust: fresh module each test
-  await new Promise((r) => setTimeout(r, 0));                    // let loadProjects/loadConfig settle
+  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
+  await new Promise((r) => setTimeout(r, 0));
   const np = window.__np;
-  // WS is created at import time (connectWS() at app.js:8054) → lastWs is set now.
   const recv = (obj) => lastWs._l.message.forEach((fn) => fn({ data: JSON.stringify(obj) }));
   const selectProject = () => {
     const s = window.document.querySelector('#projectSelect');
@@ -42,15 +38,10 @@ async function boot() {
     s.dispatchEvent(new window.Event('change', { bubbles: true }));
   };
   const tick = () => new Promise((r) => setTimeout(r, 0));
-  // The bottom-pin is coalesced to one flush per pane per frame (app.js
-  // schedulePinToBottom); with no rAF under this jsdom boot the 16ms timer
-  // fallback runs it, so a pin assertion must outwait that timer.
   const tickPin = () => new Promise((r) => setTimeout(r, 30));
   return { window, np, recv, selectProject, tick, tickPin };
 }
 
-// jsdom has no layout: make scroll geometry observable. scrollTop/scrollLeft become
-// plain stored values; the *Height/*Width readbacks are fixed to the passed values.
 function instrumentScroll(el, { scrollHeight = 1000, clientHeight = 200, scrollWidth = 1000, clientWidth = 200 } = {}) {
   let top = 0, left = 0;
   Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => scrollHeight });
@@ -63,7 +54,6 @@ function instrumentScroll(el, { scrollHeight = 1000, clientHeight = 200, scrollW
 
 const RD = (window) => window.document.querySelector('#run-detail .rd-sec[data-sec="logs"] .log');
 
-// Seed a running pipeline and open its run page on the Live log tab.
 async function openLogs(ctx, runId = 'p1') {
   const { window, recv, selectProject, tick } = ctx;
   selectProject();
@@ -77,8 +67,6 @@ async function openLogs(ctx, runId = 'p1') {
 }
 const logFrame = (ctx, runId, text, extra = {}) => ctx.recv({ type: 'log', runId, source: 'planner', level: 'info', text, ts: Date.now(), ...extra });
 
-// ── 1. ON pins every new line to the bottom (Q1); re-enabling does not jump, the NEXT line follows (Q2).
-//       One boot: the pane opened once, then both cases in order. ─────────────────
 test('Auto-scroll ON pins each new line to the bottom; re-enabling holds the position and only the next line follows', async () => {
   const ctx = await boot();
   const box = await openLogs(ctx);
@@ -95,7 +83,7 @@ test('Auto-scroll ON pins each new line to the bottom; re-enabling holds the pos
       instrumentScroll(box, { scrollHeight: 5000, clientHeight: 300 });
       ctx.np.setAutoscroll(r, false);
       box.scrollTop = 100;
-      ctx.np.setAutoscroll(r, true);                   // re-enable
+      ctx.np.setAutoscroll(r, true);
       assert.equal(box.scrollTop, 100, 'enabling did NOT jump to bottom');
       logFrame(ctx, 'p1', 'after');
       await ctx.tickPin();
@@ -104,25 +92,21 @@ test('Auto-scroll ON pins each new line to the bottom; re-enabling holds the pos
   ]);
 });
 
-// ── 2. OFF holds position through the real dispatch, and survives reopening the run page ─
 test('OFF freezes the log through a WS frame and persists across a run page reopen', async () => {
   const ctx = await boot();
   let box = await openLogs(ctx);
   const r = ctx.np.getRun('p1');
-  // user disables auto-scroll with the pane's own switch (the run page mirrors the model onto it)
   ctx.window.document.querySelector('#run-detail .rd-sec[data-sec="logs"] .switch.autoscroll')
     .dispatchEvent(new ctx.window.MouseEvent('click', { bubbles: true }));
   assert.equal(r.autoscroll, false);
   assert.equal(ctx.window.document.querySelector('#run-detail .rd-sec[data-sec="logs"] .switch.autoscroll').classList.contains('on'), false, 'DOM mirrors OFF');
 
   instrumentScroll(box, { scrollHeight: 5000, clientHeight: 300 });
-  box.scrollTop = 30;                             // user parked here
+  box.scrollTop = 30;
   logFrame(ctx, 'p1', 'x');
   await ctx.tickPin();
   assert.equal(box.scrollTop, 30, 'no scroll while OFF');
 
-  // Leave the run page and come back: the pane is rebuilt and must NOT re-enable.
-  // (Leave through another view: side by side a bare #runs reopens this same run.)
   ctx.window.location.hash = 'new';
   ctx.window.dispatchEvent(new ctx.window.Event('hashchange'));
   await ctx.tick();
@@ -139,9 +123,6 @@ test('OFF freezes the log through a WS frame and persists across a run page reop
   assert.equal(box.scrollTop, 42, 'not re-pinned while OFF after the reopen');
 });
 
-// ── 3. A filter change repaints the pane (rdRepaintLog); with Auto-scroll OFF the
-//       position must survive the repaint. Record writes: the repaint must write the
-//       saved scrollTop back. ──────────────────────────────────────────────────
 test('filter-change repaint keeps the OFF scroll position', async () => {
   const ctx = await boot();
   const { window } = ctx;
@@ -154,7 +135,7 @@ test('filter-change repaint keeps the OFF scroll position', async () => {
   let top = 0; const writes = [];
   Object.defineProperty(box, 'scrollTop', { configurable: true, get: () => top, set: (v) => { top = v; writes.push(v); } });
   box.scrollTop = 42;
-  writes.length = 0;                                   // watch only the repaint
+  writes.length = 0;
 
   const sel = window.document.querySelector('#run-detail .rd-sec[data-sec="logs"] .log-f-source');
   sel.value = 'planner';
@@ -163,14 +144,13 @@ test('filter-change repaint keeps the OFF scroll position', async () => {
   assert.deepEqual(writes, [42], 'repaint restored the saved position (and did not pin to bottom)');
 });
 
-// ── 4. A pin queued before the switch flips OFF never lands (flush re-checks the flag) ──
 test('a pin queued before the switch flips OFF never lands', async () => {
   const ctx = await boot();
   const box = await openLogs(ctx);
   instrumentScroll(box, { scrollHeight: 1000, clientHeight: 200 });
-  box.scrollTop = 42;                                       // user parked mid-log
+  box.scrollTop = 42;
   logFrame(ctx, 'p1', 'x');
-  ctx.np.setAutoscroll(ctx.np.getRun('p1'), false);         // the freeze gesture, same frame
+  ctx.np.setAutoscroll(ctx.np.getRun('p1'), false);
   await ctx.tickPin();
   assert.equal(box.scrollTop, 42, 'the stale pin was dropped at flush');
 });

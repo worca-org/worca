@@ -1,6 +1,3 @@
-// test/ask-panel-page.test.mjs — worca Chat P1: the Ask panel as the Chat page (the harness, no app boot). open/close
-// mean "the page shows / hides", routing (open({threadId}), onRoute), home ↔ thread with the ONE composer moving
-// between the hero slot and the dock, Escape ownership, the unread report, and where popovers live.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { makePanel, key, userScroll } from './helpers/ask-panel-harness.mjs';
@@ -31,7 +28,7 @@ test('open() shows the page and focuses the composer; close() hides it, moves no
   const { panel, doc } = makePanel();
   const input = doc.querySelector('textarea.ask-input');
   assert.equal(panel.appendToComposer('note'), true);
-  assert.equal(panel.isOpen(), false, 'appending routes nowhere: app.js openChat() routes to #chat first');
+  assert.equal(panel.isOpen(), false, 'appending routes nowhere: chat/chat-route.mjs openChat() routes to #chat first');
   panel.open();
   assert.equal(panel.isOpen(), true);
   assert.equal(doc.activeElement, input);
@@ -50,7 +47,7 @@ test('open() shows the page and focuses the composer; close() hides it, moves no
 test('routing: open({threadId}) loads that chat once (the address echo is a no-op) and shows it as a thread, composer in the dock; open({threadId:null}) is home, and the draft waits with its chat', async () => {
   const rec = {};
   const ctx = makePanel({ fetchHandler: api(rec) });
-  ctx.storage.setItem('worca-cc.ask.thread', TID2);                  // a routed open never restores the stored pointer
+  ctx.storage.setItem('worca-cc.ask.thread', TID2);
   ctx.panel.open({ threadId: TID });
   await ticks(ctx);
   ctx.flush();
@@ -62,7 +59,7 @@ test('routing: open({threadId}) loads that chat once (the address echo is a no-o
   assert.equal(page.querySelector('[data-chat-hero-slot] .ask-composer'), null);
   assert.equal(page.querySelector('.ask-title').textContent, 'First');
   assert.equal(ctx.panel.threadId(), TID);
-  ctx.panel.open({ threadId: TID });                                  // what onRoute's hashchange echo does
+  ctx.panel.open({ threadId: TID });
   await ticks(ctx);
   assert.equal(gets(rec, TID), 1, 'no second load');
   const input = ctx.doc.querySelector('textarea.ask-input');
@@ -106,7 +103,7 @@ test('the first send creates the chat — onRoute(id, { replace: true }) — and
   assert.equal(page.dataset.view, 'thread');
   assert.ok(page.querySelector('[data-chat-dock] > .ask-composer'));
   assert.equal(ctx.doc.activeElement, input, 'focus survived the move');
-  ctx.panel.open({ threadId: TID2 });                                 // an echo of that address: no reload
+  ctx.panel.open({ threadId: TID2 });
   await ticks(ctx);
   assert.equal(gets(rec, TID2), 0);
   ctx.doc.querySelector('.chat-head [data-ask-new-btn]').click();
@@ -176,7 +173,7 @@ test('a chat that is still loading is a thread already: home never shows before 
   ctx.panel.open({ threadId: null });
   await ticks(ctx);
   assert.equal(ctx.panel.root.dataset.view, 'home');
-  ctx.panel.open({ threadId: TID });                                   // Back to a chat, or a pasted address
+  ctx.panel.open({ threadId: TID });
   assert.equal(ctx.panel.root.dataset.view, 'thread', 'no home flash while the GET is out');
   assert.ok(ctx.panel.root.querySelector('[data-chat-dock] > .ask-composer'));
   release();
@@ -201,8 +198,8 @@ test('a reconnect while another chat loads never drops the switch', async () => 
   ctx.panel.open({ threadId: A });
   await ticks(ctx);
   ctx.flush();
-  ctx.panel.open({ threadId: X });                                     // its GET is held
-  ctx.panel.onHello([]);                                               // the socket reconnected meanwhile
+  ctx.panel.open({ threadId: X });
+  ctx.panel.onHello([]);
   await ticks(ctx);
   releaseX();
   await ticks(ctx);
@@ -227,18 +224,18 @@ test('a pinned transcript stays at the bottom when its column grows with no fram
   await ticks(ctx);
   ctx.flush();
   const col = ctx.doc.querySelector('.ask-transcript-col');
-  const ro = ctx.resizeObservers.find((o) => o.targets.includes(col)) || ctx.resizeObservers[0];   // the composer's scope button observes its row too
+  const ro = ctx.resizeObservers.find((o) => o.targets.includes(col)) || ctx.resizeObservers[0];
   assert.ok(ro.targets.includes(col), 'the panel observes the transcript column');
   const t = ctx.doc.querySelector('.ask-transcript');
   let sh = 1000;
   Object.defineProperty(t, 'scrollHeight', { configurable: true, get: () => sh });
   Object.defineProperty(t, 'clientHeight', { configurable: true, value: 400 });
-  t.scrollTop = 600;                                                   // at the bottom: pinned
+  t.scrollTop = 600;
   t.dispatchEvent(new ctx.window.Event('scroll'));
-  sh = 1300;                                                           // a card grew after the flush
+  sh = 1300;
   ro.cb([{ target: col }], ro);
   assert.equal(t.scrollTop, 1300, 'followed to the new bottom');
-  userScroll(ctx, t, 200);                                             // the user scrolled up
+  userScroll(ctx, t, 200);
   sh = 1600;
   ro.cb([{ target: col }], ro);
   assert.equal(t.scrollTop, 200, 'not pinned: left where the user put it');
@@ -255,13 +252,13 @@ test('the scroll event of our own pin write never unpins, even when the column g
   Object.defineProperty(t, 'clientHeight', { configurable: true, value: 400 });
   ctx.panel.close();
   ctx.panel.open();
-  ctx.flush();                                                         // showing again: it was following, so it pins (writes the bottom)
+  ctx.flush();
   assert.equal(t.scrollTop, 1000);
-  sh = 1500;                                                           // a card grew before that write's scroll event
+  sh = 1500;
   t.dispatchEvent(new ctx.window.Event('scroll'));
   assert.equal(t.scrollTop, 1500, 'still pinned: followed to the new bottom');
   assert.equal(ctx.doc.querySelector('.ask-jump').hidden, true);
-  userScroll(ctx, t, 300);                                             // the user scrolls up
+  userScroll(ctx, t, 300);
   assert.equal(ctx.doc.querySelector('.ask-jump').hidden, false, 'a real scroll up still unpins');
 });
 
@@ -280,7 +277,7 @@ test('Escape closes an open popover (focus back on its trigger), never under a d
   key(window, input, 'Escape');
   assert.ok(doc.querySelector('.ask-pop-model'), 'a dialog over the page owns Escape');
   modal.classList.add('hidden');
-  panel.root.setAttribute('inert', '');               // the phone drawer is open: app.js makes .main, the page's ancestor, inert
+  panel.root.setAttribute('inert', '');
   const drawerBtn = doc.createElement('button');
   doc.body.appendChild(drawerBtn);
   const ei = key(window, drawerBtn, 'Escape');
@@ -341,17 +338,17 @@ test('unread across chats: a reply in another chat this tab asked in lights the 
     await ticks(ctx, 5);
     ctx.flush();
   };
-  await send('first');                                                // chat a
+  await send('first');
   ctx.doc.querySelector('.chat-head [data-ask-new-btn]').click();
-  await send('second');                                               // chat b
-  ctx.doc.querySelector('.chat-head [data-ask-new-btn]').click();                // home: neither chat is open
+  await send('second');
+  ctx.doc.querySelector('.chat-head [data-ask-new-btn]').click();
   ctx.panel.close();
   const done = (threadId) => ({ type: 'ask-done', threadId, messageId: `askm_${threadId.slice(4)}`, seq: 3 });
   ctx.panel.pushServerFrame(done('ask_0000000a'));
   assert.equal(ctx.panel.unreadThreadId(), 'ask_0000000a');
   ctx.panel.pushServerFrame(done('ask_0000000b'));
   assert.equal(ctx.panel.unreadThreadId(), 'ask_0000000b', 'the most recent reply is the dot\'s chat');
-  ctx.panel.pushServerFrame(done('ask_0000ffff'));                    // another tab's chat, or the Workflows chat
+  ctx.panel.pushServerFrame(done('ask_0000ffff'));
   assert.equal(ctx.panel.unreadThreadId(), 'ask_0000000b');
   assert.deepEqual(calls, [true]);
   ctx.panel.open();
@@ -367,7 +364,7 @@ test('composer popovers ride the composer and stay open across the home → thre
   ctx.doc.querySelector('[data-ask-model-btn]').click();
   const pop = ctx.doc.querySelector('.ask-pop-model');
   assert.equal(pop.parentElement, ctx.doc.querySelector('.ask-composer'));
-  ctx.panel.open({ threadId: TID });                                  // a chat with a message: the composer moves to the dock
+  ctx.panel.open({ threadId: TID });
   await ticks(ctx);
   ctx.flush();
   assert.equal(ctx.doc.querySelector('.ask-pop-model'), pop, 'the same popover, still open');
@@ -417,7 +414,7 @@ test('the conversation column is observed too (the rail, the history column and 
   Object.defineProperty(t, 'clientHeight', { configurable: true, value: 400 });
   t.scrollTop = 600;
   t.dispatchEvent(new ctx.window.Event('scroll'));
-  sh = 1250;                                                           // the column narrowed: the text re-wrapped taller
+  sh = 1250;
   ro.cb([{ target: convo }], ro);
   assert.equal(t.scrollTop, 1250, 'a pinned transcript follows');
 });
@@ -431,12 +428,12 @@ test('Jump to latest records its own write: the scroll event that follows keeps 
   let sh = 1000;
   Object.defineProperty(t, 'scrollHeight', { configurable: true, get: () => sh });
   Object.defineProperty(t, 'clientHeight', { configurable: true, value: 400 });
-  userScroll(ctx, t, 100);                                             // the user scrolled up: unpinned, the pill shows
+  userScroll(ctx, t, 100);
   const jump = ctx.doc.querySelector('.ask-jump');
   assert.equal(jump.hidden, false);
   jump.click();
   assert.equal(t.scrollTop, 1000);
-  sh = 1800;                                                           // a card grew before the jump's scroll event arrived
+  sh = 1800;
   t.dispatchEvent(new ctx.window.Event('scroll'));
   assert.equal(t.scrollTop, 1800, 'still pinned: followed to the new bottom');
   assert.equal(jump.hidden, true);
@@ -461,7 +458,7 @@ test('a reply in another chat this tab asked in lights nothing while Chat is on 
   ctx.doc.querySelector('[data-ask-send]').click();
   await ticks(ctx, 5);
   ctx.flush();
-  ctx.doc.querySelector('.chat-head [data-ask-new-btn]').click();                // home: chat a is not the open chat
+  ctx.doc.querySelector('.chat-head [data-ask-new-btn]').click();
   ctx.panel.pushServerFrame({ type: 'ask-done', threadId: 'ask_0000000a', messageId: 'askm_0000000a', seq: 3 });
   assert.deepEqual(calls, [], 'Chat is on screen: nothing unread');
   assert.equal(ctx.panel.unreadThreadId(), null);
@@ -539,7 +536,7 @@ test('a press in a dialog, the diff comment card, the terminal or the top bar se
     assert.ok(doc.querySelector('.ask-pop-model'), 'opened');
     press(inner);
     assert.ok(doc.querySelector('.ask-pop-model'), `a press inside ${JSON.stringify(attrs)} keeps the popover`);
-    doc.querySelector('[data-ask-model-btn]').click();               // toggles it closed for the next round
+    doc.querySelector('[data-ask-model-btn]').click();
     host.remove();
   }
   doc.querySelector('[data-ask-model-btn]').click();
@@ -569,7 +566,6 @@ test('Escape from the terminal pane, or under a running tour, is never the page\
   assert.ok(doc.querySelector('.ask-pop-model'));
 });
 
-// ---- a chat that is still loading (a History pick, Back to a chat) ----
 const LA_A = 'ask_0000000a';
 const LA_X = 'ask_0000000b';
 const laRow = (id, title) => ({ id, title, createdAt: 't', updatedAt: new Date(1_000_000).toISOString(), model: null, effort: null, sessionId: null, context: null, totals: {} });
@@ -596,7 +592,7 @@ test('a send while another chat loads waits for it: nothing is posted, the draft
     ctx.panel.open({ threadId: from });
     await ticks(ctx);
     ctx.flush();
-    ctx.panel.open({ threadId: LA_X });                                // a History pick / Back: the GET is out
+    ctx.panel.open({ threadId: LA_X });
     const input = ctx.doc.querySelector('textarea.ask-input');
     input.value = 'for chat X';
     ctx.doc.querySelector('[data-ask-send]').click();
@@ -631,9 +627,9 @@ test('a switch the user makes while a first send creates its chat wins: nothing 
   await ticks(ctx);
   const input = ctx.doc.querySelector('textarea.ask-input');
   input.value = 'question';
-  ctx.doc.querySelector('[data-ask-send]').click();                   // POST /api/ask/threads is out
+  ctx.doc.querySelector('[data-ask-send]').click();
   await ticks(ctx);
-  ctx.panel.open({ threadId: LA_A });                                  // Back to chat A meanwhile
+  ctx.panel.open({ threadId: LA_A });
   await ticks(ctx, 3);
   releaseCreate();
   await ticks(ctx, 6);
@@ -670,7 +666,7 @@ test('a reconnect skipped during a switch that then fails is made up once the sh
   const stop = ctx.doc.querySelector('[data-ask-stop]');
   assert.equal(stop.hidden, false, 'streaming');
   ctx.panel.open({ threadId: LA_X });
-  turnOver = true;                                                     // the turn ended while the socket was down
+  turnOver = true;
   ctx.panel.onHello([]);
   await ticks(ctx);
   releaseX();
@@ -721,7 +717,7 @@ test('a composer add-on waits too while a chat loads: a direction never acts on 
     ctx.panel.open({ threadId: LA_A });
     await ticks(ctx);
     ctx.flush();
-    ctx.panel.open({ threadId: LA_X });                                // a History pick / Back: the GET is out
+    ctx.panel.open({ threadId: LA_X });
     const input = ctx.doc.querySelector('textarea.ask-input');
     input.value = 'go left';
     ctx.doc.querySelector('[data-ask-send]').click();
@@ -753,7 +749,7 @@ test('a reconnect resync still out when a failed switch gives its chat back runs
     fetchHandler: (url) => {
       if (url === `/api/ask/threads/${LA_A}`) {
         aGets += 1;
-        if (aGets === 2) return aHeld.then(() => ({ ok: true, status: 200, json: async () => snapA() }));   // the reconnect's resync
+        if (aGets === 2) return aHeld.then(() => ({ ok: true, status: 200, json: async () => snapA() }));
         return { ok: true, status: 200, json: async () => snapA() };
       }
       if (url === `/api/ask/threads/${LA_X}`) return xHeld.then(() => ({ ok: false, status: 500, json: async () => ({ error: 'boom' }) }));
@@ -767,13 +763,13 @@ test('a reconnect resync still out when a failed switch gives its chat back runs
   ctx.flush();
   const stop = ctx.doc.querySelector('[data-ask-stop]');
   assert.equal(stop.hidden, false, 'streaming');
-  turnOver = true;                                                     // the turn ends while the socket is down
-  ctx.panel.onHello([]);                                               // the reconnect's resync: its GET is out
+  turnOver = true;
+  ctx.panel.onHello([]);
   await ticks(ctx);
-  ctx.panel.open({ threadId: LA_X });                                  // a pick meanwhile; X answers 500
+  ctx.panel.open({ threadId: LA_X });
   releaseX();
   await ticks(ctx, 6);
-  releaseA();                                                          // the resync lands, stale: the switch bumped loadGen
+  releaseA();
   await ticks(ctx, 8);
   ctx.flush();
   assert.equal(aGets, 3, 'the given-back chat was loaded once more');
@@ -797,9 +793,9 @@ test('the chat a first send created after the user moved is deleted: History nev
   ctx.panel.open({ threadId: null });
   await ticks(ctx);
   ctx.doc.querySelector('textarea.ask-input').value = 'question';
-  ctx.doc.querySelector('[data-ask-send]').click();                   // POST /api/ask/threads is out
+  ctx.doc.querySelector('[data-ask-send]').click();
   await ticks(ctx);
-  ctx.panel.open({ threadId: LA_A });                                  // Back to chat A meanwhile
+  ctx.panel.open({ threadId: LA_A });
   await ticks(ctx, 3);
   releaseCreate();
   await ticks(ctx, 6);
@@ -828,15 +824,15 @@ test('"Delete all chat history" puts out a Chat row dot lit by a chat it removed
     await ticks(ctx, 5);
     ctx.flush();
   };
-  await send('first');                                                // chat a
+  await send('first');
   ctx.doc.querySelector('.chat-head [data-ask-new-btn]').click();
-  await send('second');                                               // chat b
-  ctx.doc.querySelector('.chat-head [data-ask-new-btn]').click();                // home: neither chat is open
+  await send('second');
+  ctx.doc.querySelector('.chat-head [data-ask-new-btn]').click();
   ctx.panel.close();
   const done = (threadId) => ({ type: 'ask-done', threadId, messageId: `askm_${threadId.slice(4)}`, seq: 3 });
   ctx.panel.pushServerFrame(done('ask_0000000a'));
   assert.equal(ctx.panel.unreadThreadId(), 'ask_0000000a');
-  ctx.panel.pushServerFrame({ type: 'ask-history-cleared', threadIds: ['ask_0000000b'] });   // a shared clear of chat b only
+  ctx.panel.pushServerFrame({ type: 'ask-history-cleared', threadIds: ['ask_0000000b'] });
   assert.equal(ctx.panel.unreadThreadId(), 'ask_0000000a', 'the dot\'s chat was not removed: still lit');
   ctx.panel.pushServerFrame(done('ask_0000000b'));
   assert.equal(ctx.panel.unreadThreadId(), 'ask_0000000a', 'b is forgotten: its late reply never takes the dot');
@@ -878,7 +874,7 @@ test('#958: a resync of the same chat keeps a mid-thread reader\'s scrollTop and
   Object.defineProperty(t, 'clientHeight', { configurable: true, value: 400 });
   userScroll(ctx, t, 700);
   assert.equal(ctx.doc.querySelector('.ask-jump').hidden, false, 'reading mid-thread');
-  ctx.panel.onHello([]);                             // a reconnect: resync → loadThread(same id)
+  ctx.panel.onHello([]);
   await ticks(ctx);
   ctx.flush();
   assert.equal(t.scrollTop, 700, 'not yanked to the bottom');
@@ -896,16 +892,14 @@ test('#958: leaving Chat and coming back restores the place you left (the bottom
   let sh = 2000;
   Object.defineProperty(t, 'scrollHeight', { configurable: true, get: () => sh });
   Object.defineProperty(t, 'clientHeight', { configurable: true, value: 400 });
-  // Mid-thread.
   userScroll(ctx, t, 700);
   ctx.panel.close();
-  t.scrollTop = 0;                                   // display:none drops the offset in a browser
-  sh = 2300;                                         // a reply landed while Chat was hidden
+  t.scrollTop = 0;
+  sh = 2300;
   ctx.panel.open();
   ctx.flush();
   assert.equal(t.scrollTop, 700, 'back where the reader was');
   assert.equal(jump.hidden, false);
-  // At the bottom.
   jump.click();
   ctx.panel.close();
   t.scrollTop = 0;
@@ -914,7 +908,6 @@ test('#958: leaving Chat and coming back restores the place you left (the bottom
   ctx.flush();
   assert.equal(t.scrollTop, 2600, 'following: back at the (new) bottom');
   assert.equal(jump.hidden, true);
-  // Another chat opens at the bottom (clarify answer).
   userScroll(ctx, t, 500);
   ctx.panel.close();
   t.scrollTop = 0;
@@ -938,21 +931,20 @@ test('#958: a scroll with no user input (a layout clamp) never unpins; a wheel, 
   Object.defineProperty(t, 'clientHeight', { configurable: true, value: 400 });
   ctx.flush();
   assert.equal(t.scrollTop, 2000);
-  t.scrollTop = 800;                                 // the browser clamped mid-layout
+  t.scrollTop = 800;
   t.dispatchEvent(new ctx.window.Event('scroll'));
   assert.equal(t.scrollTop, 2000, 'still following: back at the bottom');
   assert.equal(jump.hidden, true);
   userScroll(ctx, t, 800);
   assert.equal(jump.hidden, false, 'the reader\'s own scroll unpins');
-  T += 5_000;                                        // later, a clamp while unpinned changes nothing
+  T += 5_000;
   t.scrollTop = 600;
   t.dispatchEvent(new ctx.window.Event('scroll'));
   assert.equal(jump.hidden, false);
-  t.scrollTop = 1600;                                // momentum reaches the bottom with no input: re-pins
+  t.scrollTop = 1600;
   t.dispatchEvent(new ctx.window.Event('scroll'));
   assert.equal(jump.hidden, true, 'reaching the bottom re-pins');
   T += 5_000;
-  // A Tab on a control in the transcript scrolls it into view: that is the reader's.
   const btn = ctx.doc.createElement('button');
   ctx.doc.querySelector('.ask-transcript-col').lastElementChild.appendChild(btn);
   btn.dispatchEvent(new ctx.window.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
@@ -979,7 +971,7 @@ test('#958: a press on the transcript (a scrollbar drag) counts while it is held
   const repin = () => { jump.click(); T += 5_000; assert.equal(jump.hidden, true, 'pinned again'); };
   const dragUp = () => {
     t.dispatchEvent(ev('pointerdown'));
-    T += 5_000;                                      // the drag outlasts the intent window
+    T += 5_000;
     clamp(500);
     assert.equal(jump.hidden, false, 'a held press, then a scroll, unpins');
   };
@@ -994,7 +986,6 @@ test('#958: a press on the transcript (a scrollbar drag) counts while it is held
     assert.equal(t.scrollTop, 2000, 'released: a clamp no longer unpins');
     assert.equal(jump.hidden, true);
   }
-  // Keys: PageUp on the transcript is the reader's; Enter in a field there is not.
   t.dispatchEvent(new ctx.window.KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
   clamp(500);
   assert.equal(jump.hidden, false, 'PageUp unpins');
@@ -1010,8 +1001,6 @@ test('#958: a press on the transcript (a scrollbar drag) counts while it is held
   ctx.panel.destroy();
 });
 
-// #958 and the dock-scrollbar fix: only the reader's scroll UP leaves the bottom; a scroll down toward an end the
-// stream keeps moving away follows it. Every panel write to scrollTop is the direction baseline.
 async function pinnedAt(T, sh, ch = 400) {
   const ctx = makePanel({ fetchHandler: api({}), now: () => T.now });
   ctx.panel.open({ threadId: TID });
@@ -1029,11 +1018,11 @@ test('a pinned reader scrolling DOWN while a reply grows the column by more than
   const T = { now: 1_000_000 };
   const sh = { v: 1000 };
   const { ctx, t, jump } = await pinnedAt(T, sh);
-  t.scrollTop = 600;                                 // our write's own event: pinWrite consumed
+  t.scrollTop = 600;
   t.dispatchEvent(new ctx.window.Event('scroll'));
   assert.equal(jump.hidden, true);
-  sh.v = 1100;                                       // the reply grew; no frame has followed yet
-  userScroll(ctx, t, 640);                           // the reader scrolls down, short of the moved end
+  sh.v = 1100;
+  userScroll(ctx, t, 640);
   assert.equal(jump.hidden, true, 'a scroll down never unpins');
   assert.equal(t.scrollTop, 1100, 'followed to the new end');
   ctx.panel.destroy();
@@ -1061,10 +1050,10 @@ test('a reader\'s scroll up that lands in the same frame as our pin write still 
   t.scrollTop = 600;
   t.dispatchEvent(new ctx.window.Event('scroll'));
   sh.v = 1500;
-  ctx.flush();                                       // our pin write; its scroll event never arrives
+  ctx.flush();
   const written = t.scrollTop;
   assert.ok(written > 900);
-  userScroll(ctx, t, 900);                           // up from our write, though below the last seen event
+  userScroll(ctx, t, 900);
   assert.equal(jump.hidden, false, 'a scroll up from our own write unpins');
   assert.equal(t.scrollTop, 900);
   ctx.panel.destroy();

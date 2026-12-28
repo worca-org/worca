@@ -1,5 +1,3 @@
-// test/run-landing.test.mjs — where Ask for changes lands on a plain run (plan 08, C5). The plain cases of
-// shape-landing moved here (08-3, Δ4); the feature's landings stay there.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runLanding } from '../src/shared/run-landing.mjs';

@@ -1,7 +1,3 @@
-// test/protocol-ask-payload.test.mjs
-// Spec §4: the ask FILE protocol grows a second payload shape, {form, data}, and
-// the legacy {questions} shape keeps its exact behaviour — same caps, same
-// tolerance, same normalization. The legacy readers are untouched; this pins that.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';

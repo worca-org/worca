@@ -1,12 +1,12 @@
-// test/readiness-projects.test.mjs — src/core/repo-readiness/projects.mjs and the run-start snapshot on a Folder project
-// (vcs 'none', or no git installed): its runs work on a copy of the folder, and worca never runs git in it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { execSync } from 'node:child_process';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { getReadiness } from '../src/core/repo-readiness/projects.mjs';
+import { getDb } from '../src/core/db.mjs';
+import { readinessSummary } from '../src/core/repo-readiness/cache.mjs';
+import { evaluateAddedProject, getReadiness, reevaluateAllReadiness, reevaluateReadiness } from '../src/core/repo-readiness/projects.mjs';
 import { writeReadinessSnapshot } from '../src/core/repo-readiness/snapshot.mjs';
 import { readRunManifest } from '../src/core/run-manifest.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -14,7 +14,6 @@ import { tmpDir } from './helpers/tmp.mjs';
 useTempHome(after);
 const POSIX = { skip: process.platform === 'win32' ? 'the git shim is a POSIX shell script' : false };
 
-/** Runs `fn` with a `git` on PATH that logs each call's cwd, then calls the real git. */
 async function withGitShim(fn) {
   const shim = tmpDir('readiness-gitshim-');
   const log = join(shim, 'calls.tsv');
@@ -59,4 +58,14 @@ test('the run-start snapshot of a Folder project runs no git', POSIX, async () =
   });
   const manifest = await readRunManifest(runRoot).catch(() => null);
   if (manifest && manifest.readiness) assert.notEqual(manifest.readiness.level, 'unknown');
+});
+
+test('checking readiness again never rejects when the projects cannot be read', async () => {
+  const dir = folderProject('unread');
+  await getReadiness({ key: 'unread-00000001', name: 'unread', path: dir, exists: true, vcs: 'none' });
+  assert.ok(readinessSummary('unread-00000001'));
+  getDb().exec('ALTER TABLE projects RENAME TO projects_away');
+  try {
+    for (const again of [() => reevaluateReadiness('unread-00000001'), reevaluateAllReadiness, () => evaluateAddedProject(dir)]) assert.equal(await again(), undefined);
+  } finally { getDb().exec('ALTER TABLE projects_away RENAME TO projects'); }
 });

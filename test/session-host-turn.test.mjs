@@ -1,4 +1,3 @@
-// test/session-host-turn.test.mjs — one host turn end to end on the offline host.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSessionHosts, HOST_CUT_COST_RESTORED, HOST_BUDGET_SUBTYPE, VANISHED_RE } from '../src/core/session-host.mjs';
@@ -87,7 +86,7 @@ test('verify major 1 — close() books an open cut (the LAST member died after i
     mockT.resetSessions();
     const { port, hosts, host } = build();
     mockT.behave = () => 'host-error-after-member';
-    await host.run(mkMember('x:n_b:1', []), member('n_b'));               // kept (C12), but the turn has no result: openCut
+    await host.run(mkMember('x:n_b:1', []), member('n_b'));
     assert.ok(hosts.snapshot()[SID].openCut, 'the cut waits for a later turn');
     await hosts.close(outcome);
     const kinds = port.records.map((r) => r.kind);
@@ -125,7 +124,7 @@ test('C41 — a child that hits 529 or the usage limit fails with the class an u
 
 test('C20 — a plugin-dir refusal before init is the adapter\'s error, unchanged, and its log line reaches the member stream', async () => {
   const { host } = build();
-  await host.run(mkMember('x:n_a:1', []), member('n_a'));                     // a host session exists: the next turn resumes
+  await host.run(mkMember('x:n_a:1', []), member('n_a'));
   mockT.behave = () => 'sideload-refused';
   const ev = [];
   await assert.rejects(host.run(mkMember('x:n_b:1', ev, { pluginDirs: ['/p'] }), member('n_b')),
@@ -156,7 +155,6 @@ test('C26 — a child resolved to another model than its definition: a warn reco
   assert.equal(port.records.filter((r) => r.kind === 'watchdog').length, 1, 'v4: a dated id of the requested model is no mismatch');
 });
 
-// ── v2: the Interfaces sentences and the run 4/5 seams the master's tests leave open ──
 const near = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-9, `${m ?? ''} ${a} vs ${b}`);
 const rec = (port, kind) => port.records.find((r) => r.kind === kind);
 
@@ -389,7 +387,6 @@ test('v2 — paused: the pause record names the cut turn and its tokens', async 
   assert.deepEqual([p.reason, p.turnId, p.dispatchId, p.cutTokens], ['pause', `t:${SID}:1`, 'd:x:n_b:1:a1', { in: 6000, out: 720, cr: 0, cw: 0 }]);
 });
 
-// ── v2 sweep: one assert per rule the mechanical mutation sweep showed unpinned (see the plan's "Mutation sweep") ──
 import { readTraceSync, tracePath } from '../src/core/session-trace.mjs';
 const typeOf = (o) => /subagent_type "([^"]+)"/.exec(o.prompt)[1];
 const hostWith = (transport, { port = fakePort(), settings = {}, limits = {}, dec = decisions() } = {}) => {
@@ -493,9 +490,9 @@ test('sweep — an engine without cost: a pending cut is never carried, no membe
 test('sweep — close: per-node spend includes carried and cut-estimate dollars; reconciled reads the turn checks; the trace is flushed', async () => {
   const { port, hosts, host } = hostWith(runMockSession);
   mockT.behave = ({ turn }) => (turn === 1 ? 'host-error-after-member' : turn === 3 ? 'host-error-after-member' : null);
-  await host.run(mkMember('x:n_a:1', []), member('n_a'));            // cut on n_a
-  await host.run(mkMember('x:n_b:1', []), member('n_b'));            // carries it
-  await host.run(mkMember('x:n_b:2', []), member('n_b', 2));         // cut on n_b, booked at close
+  await host.run(mkMember('x:n_a:1', []), member('n_a'));
+  await host.run(mkMember('x:n_b:1', []), member('n_b'));
+  await host.run(mkMember('x:n_b:2', []), member('n_b', 2));
   await hosts.close('done');
   const costs = port.records.filter((r) => r.kind === 'cost');
   const byNode = {};
@@ -573,22 +570,20 @@ test('sweep — activeMs sums the turns\' wall time', async () => {
   assert.ok(rec(port, 'close').activeMs >= 20);
 });
 
-// ── v3 ──
-
 test('v3 — Stop ends the run before the killed host exits: close waits for the turn, books its cut, then writes close', async () => {
   const ac = new AbortController();
   const slowKill = async (o) => {
     const [init, call, work] = okFrames({ agentType: typeOf(o) });
     for (const raw of [init, call, work]) o.onEvent({ type: raw.type, raw });
     await new Promise((resolve) => o.signal.addEventListener('abort', resolve, { once: true }));
-    await new Promise((r) => setTimeout(r, 30));                          // a real CLI takes a moment to die after the kill
+    await new Promise((r) => setTimeout(r, 30));
     throw Object.assign(new Error('aborted'), { name: 'AbortError' });
   };
   const { port, hosts, host } = hostWith(slowKill);
   const stopped = assert.rejects(host.run(mkMember('x:n_a:1', [], { signal: ac.signal }), member('n_a')), (e) => e.name === 'AbortError');
   await new Promise((r) => setImmediate(r));
   ac.abort();
-  await hosts.close('stopped');                                           // graph/scheduler.mjs finish() does not wait for running steps
+  await hosts.close('stopped');
   await stopped;
   assert.deepEqual(port.records.slice(-3).map((r) => r.kind), ['turn_end', 'cost', 'close']);
   const cut = rec(port, 'cost');
@@ -642,8 +637,6 @@ test('v3 — a turn with a result but no member result books the member\'s usage
   assert.deepEqual(port.booked[0].memberUsage, { in: 5000, out: 700, cr: 0, cw: 0 });
 });
 
-// ── v4: the booking's hookUsd, the cut's unpriceable parts, the bind stamp ──
-
 test('v4 — the booking carries the turn\'s hookUsd (the member\'s PostToolUse figure, Task 48)', async () => {
   const { port, host } = build();
   mockT.behave = () => 'hooks';
@@ -675,8 +668,6 @@ test('v4 — the bind-time row stamp already names the host session (C42 reads i
   assert.match(port.stamped[0].ref.hostSessionId, /^mock-host-/);
   assert.equal('costSource' in port.stamped[0].ref, false, 'the partial ref');
 });
-
-// ── v5: carried records, a result with no cost, the closing tokens ──
 
 test('v5 — a carried record is a harness figure (it comes out of the CLI\'s Δ) and carries its OWN override flag, whatever the carrying turn\'s (C9)', async () => {
   const run = async (shape) => {

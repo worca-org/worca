@@ -1,5 +1,3 @@
-// test/api-workflow-test-criteria.test.mjs — Part 4 end to end on the mock engine (flag workflowTests): criteria on an example, a
-// Try it once now checks them for free, and later tasks' routes. No paid call is possible: WORCA_MOCK=1 makes every judge the mock.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -35,7 +33,6 @@ async function finished(runId, ms = 240000) {
   }
 }
 
-/** Waits for the background check of a test to end (the page's poll). */
 async function checkDone(runId, ms = 60000) {
   const t0 = Date.now();
   for (;;) {
@@ -59,7 +56,6 @@ before(async () => {
   srv = http.createServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
-  // Seeded as Part 2's API test does (test/api-workflow-tests.test.mjs:69): through the route, not a module helper.
   assert.equal((await call('POST', '/api/workflows', graph)).status, 201);
 });
 after(async () => {
@@ -82,7 +78,6 @@ test('criteria saved with an example are checked on Try it once now, for free', 
   assert.equal(js.length, 1);
   assert.equal(js[0].model, 'claude-haiku-4-5');
   assert.equal(prepare('SELECT COUNT(*) AS n FROM wf_test_judge_ledger').get().n, 0, 'the mock books nothing');
-  // Task 24 (P4-M2): the overview offers the finished try, to keep its result as the result you liked.
   const row = (await call('GET', WF)).body.examples.find((e) => e.id === exId);
   assert.deepEqual(row.likedTries.map((x) => [x.id, x.tryNo, x.status]), [[t.id, t.tryNo, t.status]]);
   assert.equal(typeof row.likedTries[0].use, 'string');
@@ -162,7 +157,7 @@ test('by criterion, the overview trust counts and the plan estimate', async () =
   assert.equal(typeof plan.body.b.checkUsd.fresh, 'number', 'M13: Haiku 4.5 has a list price, so the check has one');
   assert.equal(plan.body.criteria.pairsUsd, 0, 'no version to compare with: no pairs');
   assert.equal((await call('POST', `${WF}/runs/${run.id}/criteria/check`)).status, 202);
-  await checkDone(run.id);   // the background check ends before the test does
+  await checkDone(run.id);
 });
 
 test('review: a criterion added after the test is new, one the limit left unchecked is unchecked; the check has a price; reused tries are priced', async () => {
@@ -184,7 +179,6 @@ test('review: a criterion added after the test is new, one the limit left unchec
     [['new', ['Names the users']], ['unchecked', ['Explains the legal reasons']]]);
   assert.equal(compare.body.costUnknown, false, 'P4-Q17: every check of this test has a known cost');
   assert.equal((await call('GET', `${WF}/runs/${run.id}`)).body.criteriaPhase, null, 'P4-M5: the progress read; no criteria phase now');
-  // Test again with every try reused: the plan counts the reused try that still misses criteria, and the estimate prices it.
   const plan = (await call('GET', `${WF}/plan?b=draft&examples=${ex.id}&tries=1`)).body;
   assert.equal(plan.b.reusable, 1);
   const e = estimateOf(plan, { reuseB: true });
@@ -302,7 +296,7 @@ test('review: the overview says whether a check is running, and its latest test 
   const o = await call('GET', WF);
   assert.equal(o.body.checking, false);
   const run = store.listTestRuns('wf_api_c')[0];
-  prepare(`UPDATE wf_test_runs SET kind = 'compare' WHERE id = ?`).run(run.id);   // the once-test stands in for a compare in the list
+  prepare(`UPDATE wf_test_runs SET kind = 'compare' WHERE id = ?`).run(run.id);
   try {
     const ex = store.listExamples('wf_api_c')[0];
     store.updateExample('wf_api_c', ex.id, { criteria: [...ex.criteria, { text: 'Gives a deadline' }] });
@@ -341,7 +335,7 @@ test('PUT and DELETE the result you liked', async () => {
 });
 
 test('the result you liked comes only from this workflow\'s own runs and tries; from-run with liked is all or nothing', { timeout: 300000 }, async () => {
-  const { runs } = await import('../ui/server.mjs');
+  const { _testing: { ctx: { runs } } } = await import('../ui/server.mjs');
   const settle = async (runId) => { const t0 = Date.now(); for (;;) { const e = runs.get(runId); if (e && e.settled) return; if (Date.now() - t0 > 120000) throw new Error('never settled'); await new Promise((r) => setTimeout(r, 50)); } };
   const other = { ...graph, id: 'wf_api_c2', name: 'Other writer' };
   assert.equal((await call('POST', '/api/workflows', other)).status, 201);
@@ -351,16 +345,13 @@ test('the result you liked comes only from this workflow\'s own runs and tries; 
   const ex = (await call('POST', `${WF}/examples`, { name: 'Liked', request: 'R' })).body.example;
   const exB = (await call('POST', `${WF}/examples`, { name: 'Liked B', request: 'R' })).body.example;
   const put = (b, e = ex) => call('PUT', `${WF}/examples/${e.id}/liked`, b);
-  // IDOR: another workflow's run is refused, and keeps nothing.
   const bad = await put({ pipelineId: theirs.body.pipelineId });
   assert.deepEqual([bad.status, bad.body.error], [400, 'this run is of another workflow']);
   assert.equal(cs.readLiked(ex.id), null);
   assert.equal((await put({ pipelineId: 'nosuchrun' })).status, 400);
-  // The pipelineId path, for its own workflow's run.
   const ok = await put({ pipelineId: mine.body.pipelineId });
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
   assert.equal(cs.readLiked(ex.id).fromPipeline, mine.body.pipelineId);
-  // The tryId path: a try of this example works; a try of another example or another workflow does not.
   const runId = store.listTestRuns('wf_api_c')[0].id;
   const mkTry = (workflowId, exampleId, tryNo, pipelineId) => store.updateTry(store.insertTry({ runId, workflowId, exampleId, use: 'draft', fp: 'f', exampleFp: 'e', tryNo }).id, { pipelineId });
   const tB = mkTry('wf_api_c', exB.id, 91, mine.body.pipelineId);
@@ -371,8 +362,6 @@ test('the result you liked comes only from this workflow\'s own runs and tries; 
   assert.equal((await put({ tryId: tX.id }, exB)).status, 400, 'a try of another workflow');
   assert.equal(cs.readLiked(exB.id).fromPipeline, mine.body.pipelineId, 'kept the earlier one');
   assert.equal((await call('PUT', `/api/workflows/wf_api_c2/tests/examples/${exB.id}/liked`, { tryId: tB.id })).status, 404, 'the other workflow does not see this example');
-  // Task 24 (board 3): the past run says it left a result; criteria picked from the suggestions go to the new example, with the
-  // suggested checking model (D87); a wrong one is refused before any example exists.
   assert.equal((await call('GET', `/api/workflow-tests/past-run/${mine.body.pipelineId}`)).body.hasResult, true);
   const n0 = store.listExamples('wf_api_c').length;
   const badCrit = await call('POST', `${WF}/examples/from-run`, { pipelineId: mine.body.pipelineId, name: 'Bad', criteria: [{ text: 'x' }] });
@@ -383,14 +372,12 @@ test('the result you liked comes only from this workflow\'s own runs and tries; 
   assert.deepEqual(withCrit.body.example.criteria.map((c) => c.text), ['Says how many people use filters today']);
   assert.equal(withCrit.body.example.judge, null, 'from-run with criteria stores no judge: it follows the Deep thinking role');
   assert.deepEqual(store.readExample('wf_api_c', withCrit.body.example.id).criteria.map((c) => c.text), ['Says how many people use filters today']);
-  // from-run with liked: success keeps the result; a run with no result is refused before an example exists.
   const before = store.listExamples('wf_api_c').length;
   const fr = await call('POST', `${WF}/examples/from-run`, { pipelineId: mine.body.pipelineId, name: 'From run', liked: true });
   assert.equal(fr.status, 201, JSON.stringify(fr.body));
   assert.ok(fr.body.example.liked);
   assert.equal(cs.readLiked(fr.body.example.id).fromPipeline, fr.body.example.from.pipelineId);
   assert.equal(store.listExamples('wf_api_c').length, before + 1);
-  // Fake pipeline rows (copies of a real run), always removed again.
   const fake = (id, set = '') => {
     prepare('CREATE TEMP TABLE IF NOT EXISTS p_copy AS SELECT * FROM pipelines WHERE 0').run();
     prepare('INSERT INTO p_copy SELECT * FROM pipelines WHERE id = ?').run(mine.body.pipelineId);
@@ -407,11 +394,9 @@ test('the result you liked comes only from this workflow\'s own runs and tries; 
     const wrong = await call('POST', `${WF}/examples/from-run`, { pipelineId: theirs.body.pipelineId, liked: true });
     assert.equal(wrong.status, 400);
     assert.equal(store.listExamples('wf_api_c').length, before + 1);
-    // The workflow is checked before the result is read: another workflow's run with no result says so.
     prepare("UPDATE pipelines SET stepper = (SELECT stepper FROM pipelines WHERE id = ?) WHERE id = ?").run(theirs.body.pipelineId, ids[0]);
     const leak = await call('POST', `${WF}/examples/from-run`, { pipelineId: ids[0], liked: true });
     assert.deepEqual([leak.status, leak.body.error], [400, 'this run is of another workflow']);
-    // A hidden try's pipeline, an unfinished run and an archived run are not kept through { pipelineId }.
     fake(ids[1], ', is_test = 1');
     const hidden = await put({ pipelineId: ids[1] });
     assert.deepEqual([hidden.status, hidden.body.error], [400, 'A test try cannot become a result you liked; pick it as a try instead.']);
@@ -421,7 +406,6 @@ test('the result you liked comes only from this workflow\'s own runs and tries; 
     fake(ids[3], ", archived_at = '2026-01-01T00:00:00Z'");
     assert.equal((await put({ pipelineId: ids[3] })).status, 404);
     assert.equal(cs.readLiked(ex.id).fromPipeline, mine.body.pipelineId, 'none of them replaced the kept result');
-    // The directory-name form of the id: this workflow's own run is accepted, another's is refused.
     const dirForm = (id) => `2026-01-01-run-${id}`;
     assert.equal((await put({ pipelineId: dirForm(theirs.body.pipelineId) })).status, 400);
     assert.equal((await put({ pipelineId: dirForm(mine.body.pipelineId) }, exB)).status, 200);
@@ -471,7 +455,6 @@ test('the generic answer route sends a round card through the round: no undo, no
   const ok = await call('POST', `${WF}/judgements/${card.id}/answer`, { agree: true });
   assert.equal(ok.status, 200);
   assert.equal(ok.body.answer, true);
-  // a round whose only card is answered is done, the same as through the round route
   const r2 = cs.createRound({ workflowId: 'wf_api_c', exampleId: ex.id, criterionId: ex.criteria[0].id, fp: 'f2', model: 'm', source: {} });
   cs.updateRound(r2.id, { status: 'ready' });
   const only = cs.insertJudgement({ workflowId: 'wf_api_c', exampleId: ex.id, criterionId: ex.criteria[0].id, fp: 'f2', model: 'm', purpose: 'real', roundId: r2.id, card: 0, j: { met: true, reason: 'r', proof: 'p', proofFound: true, costUsd: 0, ms: 1 } });
@@ -483,7 +466,7 @@ test('GET trust: the report of the workflow', async () => {
   const r = await call('GET', `${WF}/trust`);
   assert.equal(r.status, 200);
   assert.equal(r.body.tests.length, 6);
-  assert.equal(r.body.tiles.trusted.of, store.listExamples('wf_api_c').reduce((s, e) => s + e.criteria.length, 0));   // the brief's 1 assumed a smaller file
+  assert.equal(r.body.tiles.trusted.of, store.listExamples('wf_api_c').reduce((s, e) => s + e.criteria.length, 0));
 });
 
 test('GET trust fix round 1: only the newest ready round of the current words and model counts; proof and pairs only count live work', async () => {
@@ -499,17 +482,16 @@ test('GET trust fix round 1: only the newest ready round of the current words an
     for (const [i, met] of how.entries()) mk(i === 0 ? 'real' : 'planted', i, met);
     return r;
   };
-  mkRound(fp, model, 'ready', [true, true, false, false]);      // live: 3 planted, 1 missed
-  mkRound(fp, model, 'failed', [true, true, true, true]);       // newer but failed: never counts
-  mkRound('stale-fp', model, 'ready', [true, true, true, true]); // old words: never counts
-  mkRound(fp, 'old-model', 'ready', [true, true, true, true]);   // old model: never counts
+  mkRound(fp, model, 'ready', [true, true, false, false]);
+  mkRound(fp, model, 'failed', [true, true, true, true]);
+  mkRound('stale-fp', model, 'ready', [true, true, true, true]);
+  mkRound(fp, 'old-model', 'ready', [true, true, true, true]);
   const r = await call('GET', `${WF}/trust`);
   assert.equal(r.status, 200);
   assert.equal(r.body.tiles.planted.of, 3);
   assert.equal(r.body.tiles.planted.caught, 2);
   assert.deepEqual(r.body.tiles.planted.missedOn, [crit.text]);
   assert.equal(r.body.tests.find((t) => t.key === 'planted').state, 'bad');
-  // proof counts only the live (words, model) pairs
   const liveKeys = new Set([`${fp}|${model}`]);
   const before = cs.tryProofCounts('wf_api_c', liveKeys);
   const allBefore = cs.tryProofCounts('wf_api_c').of;
@@ -517,7 +499,6 @@ test('GET trust fix round 1: only the newest ready round of the current words an
     j: { met: true, reason: 'r', proof: 'p', proofFound: false, costUsd: 0, ms: 1 } });
   assert.deepEqual(cs.tryProofCounts('wf_api_c', liveKeys), before);
   assert.equal(cs.tryProofCounts('wf_api_c').of, allBefore + 1);
-  // pairs: of a removed example or an old model do not count
   const tid = store.triesOfRun(store.listTestRuns('wf_api_c')[0].id)[0].id;
   const pair = (exId, m) => cs.insertJudgement({ workflowId: 'wf_api_c', exampleId: exId, fp: 'pair', model: m, purpose: 'pair', tryId: tid, otherTryId: tid + 1000,
     j: { winner: 'a', reason: 'r', swapped: 'a', costUsd: 0, ms: 1 } });
@@ -530,15 +511,13 @@ test("fix round 1: criteria a test never checked (Worca's spending limit, or the
   const { registerWorkflowTestRoutes } = await import('../src/core/workflow-tests/routes.mjs');
   const { createCriteriaJudge } = await import('../src/core/workflow-tests/criteria-runner.mjs');
   const { judgeCriterion } = await import('../src/core/workflow-tests/judge.mjs');
-  const deps = (await import('../ui/routes/workflows/workflow-tests.mjs')).workflowTestDeps;
+  const deps = (await import('../ui/routes/workflows/workflow-tests.mjs')).createWorkflowTestDeps({ ...(await import('../ui/server.mjs'))._testing.ctx, serverMockMode: () => true });
   const { JSDOM } = await import('jsdom');
   const { renderCompare } = await import('../ui/public/workflows/test-compare.mjs');
   const LIM = '/api/workflows/wf_api_lim/tests';
   assert.equal((await call('POST', '/api/workflows', { ...graph, id: 'wf_api_lim', name: 'Limit brief' })).status, 201);
   let asked = 0;
   let mode = 'limit';
-  // 'limit': the real judge with Worca's spending limit reached (it refuses before any call); 'cap': the first check costs $1 and
-  // reaches the test's own $0.50 cap, so the second is never asked.
   const criteriaJudge = createCriteriaJudge({
     judgeCriterion: async (args, d) => {
       if (mode === 'limit') {
@@ -566,7 +545,6 @@ test("fix round 1: criteria a test never checked (Worca's spending limit, or the
     const compare = await call('GET', `${LIM}/runs/${run.id}/compare`);
     assert.deepEqual(compare.body.notes.notChecked.map((n) => [n.reason, [...n.criteria].sort()]), [['unchecked', unchecked]], m);
     assert.equal(prepare('SELECT COUNT(*) AS n FROM wf_test_judge_ledger WHERE test_run_id = ?').get(run.id).n, booked, `${m}: only a call made is booked`);
-    // The page as the app paints it (tests-app.mjs wftCompareRead: the compare read with its criteria beside it).
     const { window } = new JSDOM('<!doctype html><div id="r"></div>');
     const root = window.document.getElementById('r');
     renderCompare(root, { ...compare.body, criteria: crit.body }, { back() {}, testAgain() {}, open() {}, tryMore() {}, checkCriteria() {} }, { doc: window.document });
@@ -587,12 +565,8 @@ test("Task 23: the trust report's \"Criteria you can trust\" tile and board 1's 
   assert.deepEqual(r.body.tiles.trusted, { n: o.body.trust.reliable, of: o.body.trust.total, unreliable: o.body.trust.unreliable, waiting: o.body.trust.waiting });
 });
 
-// ── Step 10: an unpinned example follows the Deep thinking role (AC-13, AC-14, AC-15) ──────────────────────────────
-// Its own workflow, so the earlier rows' examples, rounds and trust counts stay as they are.
 const JWF = '/api/workflows/wf_api_j/tests';
 const BRIDGED = 'gw-judge-bridged';
-/** The person's settings in a scratch HOME (roles and a catalog model live in settings.json, which follows HOME), the
- *  role and followed-judge memos forgotten before and after. */
 async function sandboxed(fn) {
   const { _resetRoleAuthForTests } = await import('../src/core/config.mjs');
   const { _resetFollowedJudgeForTests } = await import('../src/core/workflow-tests/judge-models.mjs');
@@ -607,9 +581,6 @@ async function sandboxed(fn) {
     await rm(home, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   }
 }
-/** A COLD role memo whose probe really runs and finds Claude Code signed out: mock off and no auth env for the window
- *  (probeClaudeAuth answers 'unknown' in mock mode), and a fake `claude` first on PATH that answers `auth status`
- *  logged out (POSIX: a shell script). Nothing in `fn` may spawn anything else. */
 async function coldSignedOut(fn) {
   const { clearClaudeAuthCache, CLAUDE_AUTH_ENV_KEYS, CLAUDE_AUTH_ENV_FLAGS } = await import('../src/core/preflight.mjs');
   const { _resetRoleAuthForTests } = await import('../src/core/config.mjs');
@@ -630,7 +601,6 @@ async function coldSignedOut(fn) {
     rmSync(dir, { recursive: true, force: true });
   }
 }
-/** A bridged catalog model that is ready signed out (an entry key: no Claude sign-in pays for it). */
 async function withBridged(fn) {
   const settings = await import('../src/core/settings.mjs');
   await settings.addGlobalModel({ id: BRIDGED, label: 'GW judge', upstream: { provider: 'openai', api: 'openai-chat', model: 'gpt-x', apiKey: 'sk-judge-test-1234' } });
@@ -646,7 +616,6 @@ async function unpinnedExample() {
     criteria: [{ text: 'Names a success metric' }] });
   assert.equal(made.status, 201);
   assert.equal(made.body.example.judge, null, 'no judge is pinned at save time');
-  // A good result for Check the checker (board 11): the result you liked.
   assert.equal((await call('PUT', `${JWF}/examples/${made.body.example.id}/liked`, { name: 'good.md',
     dataBase64: Buffer.from('# Brief\n\nSuccess metric: 30% fewer support tickets about exports.').toString('base64') })).status, 200);
   jEx = store.readExample('wf_api_j', made.body.example.id);
@@ -687,7 +656,7 @@ test('Step 10: GET judge-models from a COLD memo, Claude signed out, only a brid
 test('Step 10: checker from a COLD memo, Claude signed out, only a bridged model ready: the round\'s model is the bridged one', { skip: process.platform === 'win32' && 'the fake claude is a shell script' }, async () => {
   const ex = await unpinnedExample();
   const { createChecker } = await import('../src/core/workflow-tests/checker.mjs');
-  const checker = createChecker({ mock: () => true, inline: true });   // the mock judge: the window has WORCA_MOCK off for the probe
+  const checker = createChecker({ mock: () => true, inline: true });
   await sandboxed(() => withBridged(() => coldSignedOut(async () => {
     const round = await checker.start({ workflowId: 'wf_api_j', exampleId: ex.id, criterionId: ex.criteria[0].id });
     assert.equal(round.model, BRIDGED, 'start read the sign-in before it picked the judge');
@@ -715,7 +684,7 @@ test('Step 10: nothing ready: the checker is 422 with the role message and makes
   assert.match(message, /isn't signed in/);
   const rounds = () => prepare('SELECT COUNT(*) AS n FROM wf_test_checker_rounds WHERE workflow_id = ?').get('wf_api_j').n;
   await sandboxed(async () => {
-    _setRoleAuthForTests('signed-out');   // an empty Deep role, Claude Code signed out, no other model: nothing is ready
+    _setRoleAuthForTests('signed-out');
     const before = rounds();
     const s = await call('POST', `${JWF}/examples/${ex.id}/checker`, { criterionId: ex.criteria[0].id });
     assert.deepEqual([s.status, s.body.error], [422, message]);

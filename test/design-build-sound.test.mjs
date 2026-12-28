@@ -1,8 +1,3 @@
-// test/design-build-sound.test.mjs — Design sound P2 Task B5: the round's sound stage (SPEC D8, D9, D16, D17), between
-// the lead's plan and the builders, on the mock engine with P1's `speak` and `compose` stubbed (no network, no settings).
-// It makes and books the voice and the music behind worca's spend limits, grows a scene its voice needs before any
-// builder is told `S.dur`, rebuilds a built scene that grew, and tells each builder its words. A failure is a line,
-// never a failed round, and a design without sound is unchanged.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -27,7 +22,6 @@ const ON_CALM = { on: true, voice: { id: 'mock-voice-1', name: 'Ana' }, music: {
 const r6 = (x) => Math.round(x * 1e6) / 1e6;
 const abortError = () => new DOMException('This operation was aborted', 'AbortError');
 
-/** Rejects once `signal` aborts, checked before the listener is added (the mock engine's `untilAborted`). */
 function untilAborted(signal) {
   return new Promise((_, reject) => {
     if (signal.aborted) { reject(abortError()); return; }
@@ -35,8 +29,6 @@ function untilAborted(signal) {
   });
 }
 
-/** P1's `speak`, stubbed: records the call, runs `speak.onCall`, honours the abort, hangs the `speak.gate`-th call until
- *  the abort, rejects `speak.fail`, else answers a silent clip of `speak.secondsFor(text)` (2 s) at `speak.costUsd`. */
 async function speak({ text, voiceId, previousText, nextText, signal, mock }) {
   speak.calls.push({ text, voiceId, previousText, nextText, mock });
   speak.onCall?.();
@@ -49,14 +41,12 @@ async function speak({ text, voiceId, previousText, nextText, signal, mock }) {
     chars: text.length, costUsd: speak.costUsd ?? voiceUsd(text.length), model: 'elevenlabs/eleven_multilingual_v2',
   };
 }
-/** P1's `compose`, stubbed: rejects `compose.fail` when set, else a silent track of the asked length at `compose.costUsd`. */
 async function compose({ prompt, seconds, signal, mock }) {
   compose.calls.push({ prompt, seconds, mock });
   if (signal?.aborted) throw abortError();
   if (compose.fail) throw compose.fail;
   return { bytes: silentWav(seconds), ext: 'wav', seconds, costUsd: compose.costUsd ?? musicUsd(seconds), model: 'elevenlabs/music_v2_5' };
 }
-/** Clears every record and every override. */
 function reset() {
   speak.calls = [];
   compose.calls = [];
@@ -66,11 +56,8 @@ function reset() {
 }
 beforeEach(reset);
 
-/** The stubs, ElevenLabs ready, and a test's own deps over them. */
 const soundDeps = (deps = {}) => ({ speak, compose, soundReady: () => true, ...deps });
 
-/** The prompts the fixture's `runClaude` was given: the lead's first process (its plan or change stage), and a builder's
- *  last, found by its folder (a builder's cwd is its section's). Read when asked, so a Continue's calls count. */
 function promptsOf(calls) {
   const role = (c, r) => String(c.systemPrompt ?? '').startsWith(`MOCK_ROLE: design-${r}\n`);
   const lead = () => calls.find((c) => role(c, 'lead'));
@@ -81,8 +68,6 @@ function promptsOf(calls) {
   };
 }
 
-/** A video round with `sound`, run to its end. `until` is asked at each `speak` call, as it is recorded, and `then`
- *  runs on the build when it holds; `onFrame(frame, build)` hears every frame as it is sent. */
 async function round({ sound, brief, deps, until, then, onFrame } = {}) {
   const design = newDesign({ kind: 'video' });
   updateDesign(design.id, { sound });
@@ -97,7 +82,6 @@ async function round({ sound, brief, deps, until, then, onFrame } = {}) {
   return { build, frames, calls, prompts: promptsOf(calls), design };
 }
 
-/** A change round of `first`'s design, run to its end. */
 async function change(first, { instruction, sections, needsLead, deps } = {}) {
   const design = getDesign(first.design.id);
   const { build, frames, calls } = newBuild(design, { kind: 'change', instruction, sections, needsLead, deps: soundDeps(deps) });
@@ -109,12 +93,12 @@ const ledger = (designId) => prepare('SELECT agent_id, amount_usd, model FROM de
 const workDir = (design) => designWorkDir(design.id);
 
 test('sound on: the stage runs between the plan and the builders, and the builders know the words', async () => {
-  speak.secondsFor = (text) => (text.length > 100 ? 9 : 2);                              // MOCK_SAY_LONG's words need 9 s
+  speak.secondsFor = (text) => (text.length > 100 ? 9 : 2);
   const { frames, prompts, design, build } = await round({ sound: ON_CALM, brief: 'A film MOCK_SECTIONS=3 MOCK_SAY MOCK_SAY_LONG=hero' });
   const order = frames.map((f) => f.type === 'design-sound' ? `sound:${f.state}` : f.type === 'design-agent' && f.role === 'builder' && f.status === 'starting' ? 'builder' : f.type === 'design-plan' ? 'plan' : null).filter(Boolean);
   const at = order.indexOf('sound:making');
-  assert.ok(order.indexOf('plan') >= 0 && order.indexOf('plan') < at);                  // the lead's plan comes first
-  assert.deepEqual(order.slice(at, at + 4), ['sound:making', 'plan', 'sound:made', 'builder']);   // this plan frame carries the grown scene
+  assert.ok(order.indexOf('plan') >= 0 && order.indexOf('plan') < at);
+  assert.deepEqual(order.slice(at, at + 4), ['sound:making', 'plan', 'sound:made', 'builder']);
   const made = frames.find((f) => f.type === 'design-sound' && f.state === 'made');
   assert.deepEqual([made.voice, made.music, made.grown], [{ made: 3, reused: 0 }, true, 1]);
   const plan = JSON.parse(readFileSync(join(workDir(design), 'plan.json'), 'utf8'));
@@ -124,7 +108,7 @@ test('sound on: the stage runs between the plan and the builders, and the builde
   assert.match(prompts.lead, /^Sound: voice "Ana"; music: calm$/m);
   const rows = ledger(design.id).filter((r) => r.agent_id === null);
   assert.deepEqual(rows.map((r) => r.model), ['elevenlabs/eleven_multilingual_v2', 'elevenlabs/eleven_multilingual_v2', 'elevenlabs/eleven_multilingual_v2', 'elevenlabs/music_v2_5']);
-  assert.equal(r6(getBuild(build.id).costUsd), r6(rows.reduce((t, r) => t + r.amount_usd, 0)));          // the mock agents book $0
+  assert.equal(r6(getBuild(build.id).costUsd), r6(rows.reduce((t, r) => t + r.amount_usd, 0)));
   assert.equal(build.snapshot().sound.state, 'made');
 });
 test('sound off or never asked: no call, no folder, the prompts of today', async () => {
@@ -133,12 +117,12 @@ test('sound off or never asked: no call, no folder, the prompts of today', async
     assert.equal(speak.calls.length + compose.calls.length, 0);
     assert.equal(frames.some((f) => f.type === 'design-sound'), false);
     assert.equal(existsSync(join(workDir(design), 'assets/sound')), false);
-    assert.equal(prompts.leadSystem, `MOCK_ROLE: design-lead\n${leadSystemPrompt({ kind: 'video' })}`);   // spawn-options.mjs:72 under mock
+    assert.equal(prompts.leadSystem, `MOCK_ROLE: design-lead\n${leadSystemPrompt({ kind: 'video' })}`);
     assert.doesNotMatch(prompts.builder('hero'), /The voice speaks/);
   }
 });
 test('Stop during the stage books nothing for the cut call', async () => {
-  speak.gate = 2;                                                                        // the 2nd call hangs until aborted
+  speak.gate = 2;
   const { build } = await round({ sound: ON_CALM, brief: 'A film MOCK_SECTIONS=3 MOCK_SAY', until: () => speak.calls.length === 2, then: (b) => b.stop() });
   assert.equal(getBuild(build.id).status, 'stopped');
   assert.equal(ledger(build.designId).filter((r) => r.agent_id === null).length, 1);
@@ -151,7 +135,7 @@ test('a pause mid-stage, then Continue: one clip is reused, two are made, none p
   assert.equal(speak.calls.length, 2);
   assert.equal(ledger(build.designId).filter((r) => r.model === 'elevenlabs/eleven_multilingual_v2').length, 3);
 });
-test('the sound that reaches the cost limit pauses the round before any builder', async () => {   // the gate would also pause: not the mutation proof of _bookSound's pause
+test('the sound that reaches the cost limit pauses the round before any builder', async () => {
   const { build, frames } = await round({ sound: ON_CALM, brief: 'A film MOCK_SECTIONS=2 MOCK_SAY', deps: { readCaps: async () => ({ perRunCapUsd: 0.0001, totalCapUsd: null }) } });
   assert.deepEqual([getBuild(build.id).status, getBuild(build.id).reason], ['paused', 'total-limit']);
   assert.equal(frames.some((f) => f.type === 'design-agent' && f.role === 'builder'), false);
@@ -159,16 +143,16 @@ test('the sound that reaches the cost limit pauses the round before any builder'
 test('a spend limit closed before the stage: no call, the round pauses', async () => {
   let blocked = false;
   const { build, frames } = await round({ sound: ON_CALM, brief: 'A film MOCK_SECTIONS=2 MOCK_SAY', deps: { budgetStatus: () => ({ blocked }) },
-    onFrame: (f) => { if (f.type === 'design-plan') blocked = true; } });                // open for the lead, closed once its plan is in
+    onFrame: (f) => { if (f.type === 'design-plan') blocked = true; } });
   assert.deepEqual([speak.calls.length, compose.calls.length], [0, 0]);
   assert.deepEqual([getBuild(build.id).status, getBuild(build.id).reason], ['paused', 'total-limit']);
-  assert.equal(framesOf(frames, 'design-build').some((f) => f.status === 'building'), false);   // the stage paused it, not the builders' gate
+  assert.equal(framesOf(frames, 'design-build').some((f) => f.status === 'building'), false);
   assert.deepEqual(framesOf(frames, 'design-sound').map((f) => f.state), ['making']);
   assert.deepEqual(listAgents(build.id).map((a) => a.role), ['lead']);
 });
 test('sound dollars add to the agents\' on the build and on the design', async () => {
-  speak.costUsd = 0.05; compose.costUsd = 0.06;                                          // three clips and the music: $0.21
-  const { build, design } = await round({ sound: ON_CALM, brief: 'A film MOCK_SECTIONS=3 MOCK_COST=0.2 MOCK_SAY' });   // agents: $1.00
+  speak.costUsd = 0.05; compose.costUsd = 0.06;
+  const { build, design } = await round({ sound: ON_CALM, brief: 'A film MOCK_SECTIONS=3 MOCK_COST=0.2 MOCK_SAY' });
   assert.deepEqual([r6(getBuild(build.id).costUsd), r6(getDesign(design.id).costUsd)], [1.21, 1.21]);
 });
 test('a failure is a line, never a failed round', async () => {
@@ -177,7 +161,7 @@ test('a failure is a line, never a failed round', async () => {
   assert.equal(getBuild(build.id).status, 'done');
   const f = frames.find((x) => x.type === 'design-sound' && x.state === 'failed');
   assert.deepEqual(f.reasons, ['the ElevenLabs account is out of credits']);
-  assert.equal(f.music, true);                                                           // 402 on the voice does not stop the music
+  assert.equal(f.music, true);
 });
 test('not set up: one reason, no call; a throw anywhere in the stage is a line too', async () => {
   const { frames } = await round({ sound: ON_CALM, brief: 'A film MOCK_SECTIONS=2 MOCK_SAY', deps: { soundReady: () => false } });
@@ -189,10 +173,10 @@ test('not set up: one reason, no call; a throw anywhere in the stage is a line t
 });
 test('a grown scene whose builder already ran in this build is reworked on the Continue', async () => {
   const first = await round({ sound: ON_CALM, brief: 'A film MOCK_SECTIONS=2 MOCK_SAY MOCK_FAIL_SECTION=features' });
-  assert.deepEqual([getBuild(first.build.id).status, getBuild(first.build.id).reason], ['paused', 'failed']);   // hero done, its session held
+  assert.deepEqual([getBuild(first.build.id).status, getBuild(first.build.id).reason], ['paused', 'failed']);
   updateDesign(first.design.id, { sound: { ...ON_CALM, voice: { id: 'mock-voice-2', name: 'Ben' } } });
   reset(); speak.secondsFor = (text) => (text.includes('one') ? 12 : 2);
-  await first.build.continue();                                                          // the selection is { features }
+  await first.build.continue();
   assert.equal(speak.calls.length, 2);
   assert.match(first.prompts.builder('hero'), /^Rework: This scene is now 12\.8s long \(it was 4s\) so its voice fits\./);
   assert.equal(getBuild(first.build.id).sections.find((s) => s.id === 'hero').status, 'done');
@@ -200,18 +184,18 @@ test('a grown scene whose builder already ran in this build is reworked on the C
 test('a change round: only the touched words are spoken again; a built scene that grew is rebuilt', async () => {
   const first = await round({ sound: ON_CALM, brief: 'A film MOCK_SECTIONS=3 MOCK_SAY' });
   reset();
-  speak.secondsFor = (text) => (text === 'new words for the second scene.' ? 9 : 2);     // the new words need a longer scene
+  speak.secondsFor = (text) => (text === 'new words for the second scene.' ? 9 : 2);
   const second = await change(first, { instruction: 'Change features MOCK_ROUND_SAY=features:new-words-for-the-second-scene', sections: ['features'], needsLead: true });
   assert.deepEqual(speak.calls.map((c) => c.text), ['new words for the second scene.']);
   assert.match(second.prompts.builder('features'), /S\.dur is 9\.8\.\nThe voice speaks in this scene from 0\.35s to 9\.35s\./);
-  assert.match(second.prompts.builder('features'), /^For this section: Mock new words\.$/m);   // the person's change, not the grown-scene brief
+  assert.match(second.prompts.builder('features'), /^For this section: Mock new words\.$/m);
   assert.doesNotMatch(second.prompts.builder('features'), /This scene is now/);
   assert.deepEqual(getBuild(second.build.id).sections.find((x) => x.id === 'features').todo, { stage: 'change', brief: 'Mock new words.' });
 });
 test('a new voice between rounds: every clip again, and a built scene that grew is rebuilt though the round named another', async () => {
   const first = await round({ sound: ON_CALM, brief: 'A film MOCK_SECTIONS=3 MOCK_SAY' });
   updateDesign(first.design.id, { sound: { ...ON_CALM, voice: { id: 'mock-voice-2', name: 'Ben' } } });
-  reset(); speak.secondsFor = (text) => (text.includes('one') ? 12 : 2);                 // hero's clip is now longer than hero
+  reset(); speak.secondsFor = (text) => (text.includes('one') ? 12 : 2);
   const second = await change(first, { instruction: 'Tidy pricing', sections: ['pricing'], needsLead: false });
   assert.equal(speak.calls.length, 3);
   assert.match(second.prompts.builder('hero'), /For this section: This scene is now 12\.8s long \(it was 4s\) so its voice fits\. Stretch its timeline to the new length and change nothing else\./);
@@ -223,15 +207,13 @@ test('sound turned off after a round with sound: the next round removes the file
   assert.equal(existsSync(join(workDir(first.design), 'assets/sound')), false);
 });
 
-// Beyond the plan's thirteen: each pins a guard the thirteen leave open (the booking's own pause and the settle right
-// after the stage, each arm a Continue meets, the clips a rehydrate and a stage that makes nothing still hand out).
 test('a sound booking that reaches the per-run cap pauses the round itself, before the builders\' stage', async () => {
-  speak.costUsd = 0.05;                                                                  // the gate is open at $0: only the booking reaches the cap
+  speak.costUsd = 0.05;
   const { build, frames, prompts } = await round({ sound: { ...ON_CALM, music: { kind: 'none' } }, brief: 'A film MOCK_SECTIONS=1 MOCK_SAY', deps: { readCaps: async () => ({ perRunCapUsd: 0.01, totalCapUsd: null }) } });
   assert.deepEqual([getBuild(build.id).status, getBuild(build.id).reason], ['paused', 'total-limit']);
   assert.deepEqual(ledger(build.designId).filter((r) => r.agent_id === null).map((r) => r.amount_usd), [0.05]);
-  assert.equal(framesOf(frames, 'design-build').some((f) => f.status === 'building'), false);   // settled right after the stage
-  assert.deepEqual(framesOf(frames, 'design-sound').map((f) => [f.state, f.music]), [['making', false]]);   // the abort cut the stage: no line
+  assert.equal(framesOf(frames, 'design-build').some((f) => f.status === 'building'), false);
+  assert.deepEqual(framesOf(frames, 'design-sound').map((f) => [f.state, f.music]), [['making', false]]);
   assert.match(prompts.lead, /^Sound: voice "Ana"; music: no music$/m);
   assert.match(prompts.lead, /^This design is a video made of HTML and JavaScript\. worca adds a voice\. Aim at the length the brief names\.$/m);
 });
@@ -246,7 +228,6 @@ test('a builder cut off mid-build whose scene grew finishes its build at the new
   assert.equal(first.prompts.builder('hero'), `${continuePrompt({ role: 'builder' })}\nThis scene is now 12.8s long (it was 4s) so its voice fits. Stretch its timeline to the new length and change nothing else.`);
   assert.equal(getBuild(first.build.id).status, 'done');
 });
-/** A round paused the moment its first builder's row exists: that builder never starts a process, so it has no session. */
 const pauseAtFirstBuilder = () => {
   let paused = false;
   return (f, b) => { if (!paused && f.type === 'design-agent' && f.role === 'builder') { paused = true; b.pauseForDrain(); } };
@@ -264,7 +245,7 @@ test('a builder that never started is told its scene\'s new length and its new w
   });
   await first.build.continue();
   assert.match(first.prompts.builder('hero'), /S\.dur is 12\.8\.\nThe voice speaks in this scene from 0\.35s to 12\.35s\./);
-  assert.deepEqual(seen, [['making', true], ['section', 'planned'], ['made', true, 12.8]]);   // the row holds the new length before any builder
+  assert.deepEqual(seen, [['making', true], ['section', 'planned'], ['made', true, 12.8]]);
 });
 test('a rehydrated round tells a builder that never started its words, with ElevenLabs not set up', async () => {
   const first = await round({ sound: ON_CALM, brief: 'A film MOCK_SECTIONS=1 MOCK_SAY', onFrame: pauseAtFirstBuilder() });
@@ -281,13 +262,13 @@ test('a rehydrated round tells a builder that never started its words, with Elev
 test('a built scene that grew is rebuilt from its first prompt when its builder holds no session', async () => {
   const first = await round({ sound: ON_CALM, brief: 'A film MOCK_SECTIONS=2 MOCK_SAY MOCK_FAIL_SECTION=features' });
   const hero = first.build.snapshot().agents.find((a) => a.sectionId === 'hero');
-  updateAgent(hero.agentId, { sessionId: null });                                        // as after a lost session
+  updateAgent(hero.agentId, { sessionId: null });
   updateDesign(first.design.id, { sound: { ...ON_CALM, voice: { id: 'mock-voice-2', name: 'Ben' } } });
   reset(); speak.secondsFor = (text) => (text.includes('one') ? 12 : 2);
   const calls = [];
   const inner = first.build._deps.runClaude;
   const again = DesignBuild.rehydrate({ buildId: first.build.id, deps: soundDeps({ staggerMs: 0, retryDelayMs: 0, runClaude: (o) => { calls.push(o); return inner(o); } }) });
-  await again.continue();                                                                // the selection is { features }
+  await again.continue();
   assert.match(promptsOf(calls).builder('hero'), /^Section: hero\n[\s\S]*S\.dur is 12\.8\.\nThe voice speaks in this scene from 0\.35s to 12\.35s\./);
   assert.equal(getBuild(first.build.id).sections.find((s) => s.id === 'hero').status, 'done');
 });
@@ -295,9 +276,9 @@ test('a builder is told only the words its scene still says, when ElevenLabs is 
   const first = await round({ sound: ON_CALM, brief: 'A film MOCK_SECTIONS=2 MOCK_SAY' });
   reset();
   const second = await change(first, { instruction: 'Change features MOCK_ROUND_SAY=features:new-words-for-the-second-scene', sections: ['features'], needsLead: true, deps: { soundReady: () => false } });
-  assert.match(second.prompts.lead, /^Sound: voice "Ana"; music: calm$/m);                // the change round's lead knows the film has a voice
-  assert.match(second.prompts.builder('hero'),/S\.dur is 4\.\nThe voice speaks in this scene from 0\.35s to 2\.35s\./);   // the same words: its clip stands
-  assert.doesNotMatch(second.prompts.builder('features'), /The voice speaks/);           // its clip says the old words
+  assert.match(second.prompts.lead, /^Sound: voice "Ana"; music: calm$/m);
+  assert.match(second.prompts.builder('hero'),/S\.dur is 4\.\nThe voice speaks in this scene from 0\.35s to 2\.35s\./);
+  assert.doesNotMatch(second.prompts.builder('features'), /The voice speaks/);
   const third = await change(first, { instruction: 'Tidy hero', sections: ['hero'], needsLead: false, deps: { soundReady: () => { throw new Error('settings unreadable'); } } });
   assert.deepEqual(framesOf(third.frames, 'design-sound').map((f) => f.reasons), [['the sound could not be saved']]);
   assert.match(third.prompts.builder('hero'), /S\.dur is 4\.\nThe voice speaks in this scene from 0\.35s to 2\.35s\./);
@@ -326,7 +307,7 @@ test('a halt before the stage starts nothing of it', async () => {
 test('sound on a design that is not a video changes nothing', async () => {
   const design = newDesign();
   updateDesign(design.id, { sound: ON_CALM });
-  const planted = join(workDir(design), 'assets/sound/x.txt');                            // an agent's own folder of that name
+  const planted = join(workDir(design), 'assets/sound/x.txt');
   mkdirSync(dirname(planted), { recursive: true });
   writeFileSync(planted, 'x');
   const { build, frames, calls } = newBuild(design, { brief: 'MOCK_SECTIONS=1', deps: soundDeps() });
@@ -335,19 +316,16 @@ test('sound on a design that is not a video changes nothing', async () => {
   assert.equal(prompts.leadSystem, `MOCK_ROLE: design-lead\n${leadSystemPrompt({ kind: 'web' })}`);
   assert.doesNotMatch(prompts.lead, /^Sound:/m);
   assert.deepEqual([speak.calls.length, frames.some((f) => f.type === 'design-sound'), build.snapshot().sound], [0, false, null]);
-  assert.equal(readFileSync(planted, 'utf8'), 'x');                                      // never removed: only a video's round owns it
+  assert.equal(readFileSync(planted, 'utf8'), 'x');
 });
 
-// Review cycle 1: a grown scene's brief is kept on its record until its builder received it, so no halt, restart or lost
-// session loses it; a design without sound never shows a sound line; the settle after the stage waits for the desk.
-/** A machine slot that runs `drainAt.pauseForDrain()` once while a builder waits in it, so no process starts. */
 const drainInSlot = () => {
   const slot = { at: null };
   slot.acquireGlobal = async () => { const b = slot.at; slot.at = null; b?.pauseForDrain(); };
   return slot;
 };
 const NEW_VOICE = { ...ON_CALM, voice: { id: 'mock-voice-2', name: 'Ben' } };
-const heroGrows = () => { reset(); speak.secondsFor = (text) => (text.includes('one') ? 12 : 2); };   // hero's new clip needs 12.8 s
+const heroGrows = () => { reset(); speak.secondsFor = (text) => (text.includes('one') ? 12 : 2); };
 const heroOf = (build) => getBuild(build.id).sections.find((s) => s.id === 'hero');
 const GROWN = 'This scene is now 12.8s long (it was 4s) so its voice fits. Stretch its timeline to the new length and change nothing else.';
 
@@ -359,12 +337,10 @@ test('a grown scene whose rework the halt cut while it waited for the machine sl
   const n = first.calls.length;
   slot.at = first.build;
   assert.deepEqual(await first.build.continue(), { status: 'paused', reason: 'drain' });
-  assert.deepEqual([first.calls.length, speak.calls.length, heroOf(first.build).duration], [n, 2, 12.8]);   // grown, no process started
-  assert.equal(Object.hasOwn(heroOf(first.build), 'regrow'), true);                      // the build row keeps what hero is owed
+  assert.deepEqual([first.calls.length, speak.calls.length, heroOf(first.build).duration], [n, 2, 12.8]);
+  assert.equal(Object.hasOwn(heroOf(first.build), 'regrow'), true);
   assert.equal(first.build.snapshot().sections.some((x) => Object.hasOwn(x, 'regrow')), false);
   reset();
-  // The row marks the stretch received as hero's process receives it, before the section is judged: a crash then sends
-  // it no more, yet the scene still owes it until it is built.
   const inner = first.build._deps.runClaude;
   let kept = null;
   first.build._deps.runClaude = async (o) => {
@@ -374,10 +350,10 @@ test('a grown scene whose rework the halt cut while it waited for the machine sl
   };
   assert.deepEqual(await first.build.continue(), { status: 'done', reason: null });
   assert.deepEqual(kept, { from: 4, to: 12.8, rework: true, received: true });
-  assert.equal(speak.calls.length, 0);                                                   // plan.json is grown: nothing grows again
+  assert.equal(speak.calls.length, 0);
   assert.match(first.prompts.builder('hero'), /^Rework: This scene is now 12\.8s long \(it was 4s\) so its voice fits\./);
-  assert.equal(Object.hasOwn(heroOf(first.build), 'regrow'), false);                     // gone once hero was built at its length
-  assert.equal(first.frames.some((f) => JSON.stringify(f).includes('"regrow"')), false);   // and it never left the engine
+  assert.equal(Object.hasOwn(heroOf(first.build), 'regrow'), false);
+  assert.equal(first.frames.some((f) => JSON.stringify(f).includes('"regrow"')), false);
 });
 test('a scene that grows again before its builder heard of it is still reworked, from the length it was built for', async () => {
   const slot = drainInSlot();
@@ -385,9 +361,9 @@ test('a scene that grows again before its builder heard of it is still reworked,
   updateDesign(first.design.id, { sound: NEW_VOICE });
   heroGrows();
   slot.at = first.build;
-  assert.deepEqual(await first.build.continue(), { status: 'paused', reason: 'drain' });   // hero: 4 s -> 12.8 s, not yet told
+  assert.deepEqual(await first.build.continue(), { status: 'paused', reason: 'drain' });
   updateDesign(first.design.id, { sound: { ...ON_CALM, voice: { id: 'mock-voice-3', name: 'Cy' } } });
-  reset(); speak.secondsFor = (text) => (text.includes('one') ? 15 : 2);                 // and now 15.8 s
+  reset(); speak.secondsFor = (text) => (text.includes('one') ? 15 : 2);
   assert.deepEqual(await first.build.continue(), { status: 'done', reason: null });
   assert.match(first.prompts.builder('hero'), /^Rework: This scene is now 15\.8s long \(it was 4s\) so its voice fits\./);
 });
@@ -445,11 +421,7 @@ test('a grown scene whose builder still waits on its question is told the new le
   assert.equal(Object.hasOwn(heroOf(first.build), 'regrow'), false);
 });
 
-// Review cycle 2: a stretch a scene is owed outlives the build that grew it. A build that closes before the scene's
-// builder heard of it hands it to the next round as the scene's change todo (`grown`), beside the round's own brief.
 const GROWN_RE = GROWN.replace(/[.()]/g, '\\$&');
-/** A first build whose hero grew from 4 s to 12.8 s on a Continue the drain cut before hero's builder heard of it,
- *  then stopped: the stretch is owed on a closed build. */
 async function grownThenStopped() {
   const slot = drainInSlot();
   const first = await round({ sound: ON_CALM, brief: 'A film MOCK_SECTIONS=2 MOCK_SAY MOCK_FAIL_SECTION=features', deps: { acquireGlobal: slot.acquireGlobal } });
@@ -466,22 +438,21 @@ test('a stretch owed on a closed build is sent in the next lead-less round, whet
   for (const [sections, change1] of [[['features'], 'Tidy features'], [['hero'], 'Tidy hero']]) {
     const first = await grownThenStopped();
     const second = await change(first, { instruction: change1, sections, needsLead: false });
-    assert.deepEqual([speak.calls.length, framesOf(second.frames, 'design-sound').at(-1).grown], [0, 0], change1);   // plan.json is grown: nothing grows again
+    assert.deepEqual([speak.calls.length, framesOf(second.frames, 'design-sound').at(-1).grown], [0, 0], change1);
     const hero = second.prompts.builder('hero');
     assert.match(hero, new RegExp(`^Change: ${change1}\\n`), change1);
     assert.match(hero, /S\.dur is 12\.8\.\nThe voice speaks in this scene from 0\.35s to 12\.35s\./, change1);
     assert.match(hero, new RegExp(`^For this section: ${GROWN_RE}$`, 'm'), change1);
-    assert.deepEqual(heroOf(second.build).todo, { stage: 'change' }, change1);           // built at its length: the stretch is paid
+    assert.deepEqual(heroOf(second.build).todo, { stage: 'change' }, change1);
     assert.equal(heroOf(second.build).status, 'done', change1);
-    assert.equal(second.frames.some((f) => JSON.stringify(f).includes('"grown":{')), false, change1);   // the todo never leaves the engine
+    assert.equal(second.frames.some((f) => JSON.stringify(f).includes('"grown":{')), false, change1);
   }
 });
 test('a lead that touches a scene owed a stretch: its builder gets the touch and the stretch, and a re-applied round keeps one of each', async () => {
   const first = await grownThenStopped();
-  const second = await change(first, { instruction: 'Warmer', needsLead: true });       // the mock lead touches hero: 'Mock touch'
+  const second = await change(first, { instruction: 'Warmer', needsLead: true });
   assert.match(second.prompts.builder('hero'), new RegExp(`^For this section: Mock touch\\n${GROWN_RE}$`, 'm'));
-  assert.deepEqual(heroOf(second.build).todo, { stage: 'change', brief: 'Mock touch' });  // built at its length: the stretch is paid
-  // As after a crash before the lead row went done: the round applied again over the records it was applied to once.
+  assert.deepEqual(heroOf(second.build).todo, { stage: 'change', brief: 'Mock touch' });
   const round2 = { touch: [{ id: 'hero', brief: 'Mock touch' }], add: [], remove: [] };
   Object.assign(second.build._sections.find((s) => s.id === 'hero'), { status: 'planned', todo: { stage: 'change', grown: { from: 4, to: 12.8 } } });
   second.build._applyRound(round2);
@@ -507,7 +478,7 @@ test('a change round that grew a scene it never built, stopped before that build
 test('a stretch owed on a closed build that grows again in the next round is told from the length it was built for', async () => {
   const first = await grownThenStopped();
   updateDesign(first.design.id, { sound: { ...ON_CALM, voice: { id: 'mock-voice-3', name: 'Cy' } } });
-  speak.secondsFor = (text) => (text.includes('one') ? 15 : 2);                          // and now 15.8 s
+  speak.secondsFor = (text) => (text.includes('one') ? 15 : 2);
   const second = await change(first, { instruction: 'Tidy features', sections: ['features'], needsLead: false });
   assert.equal(framesOf(second.frames, 'design-sound').at(-1).grown, 1);
   assert.match(second.prompts.builder('hero'), /^For this section: This scene is now 15\.8s long \(it was 4s\) so its voice fits\./m);
@@ -516,7 +487,6 @@ test('a stretch that reached its builder is not sent again in the next round', a
   const first = await grownThenStopped();
   const second = await change(first, { instruction: 'Tidy features', sections: ['features'], needsLead: false });
   assert.equal(heroOf(second.build).status, 'done');
-  // Features was never built (its first build failed, then the drain cut it), so its change fails: the round pauses.
   assert.deepEqual([getBuild(second.build.id).status, getBuild(second.build.id).reason], ['paused', 'failed']);
   assert.deepEqual(await second.build.stop(), { status: 'stopped', reason: 'user' });
   const third = await change(first, { instruction: 'Tidy features', sections: ['features'], needsLead: false });
@@ -550,7 +520,7 @@ test('a builder in a session whose clip was made again is restarted, should its 
   assert.deepEqual([getBuild(first.build.id).status, getBuild(first.build.id).reason], ['paused', 'drain']);
   const hero = listAgents(first.build.id).find((a) => a.sectionId === 'hero');
   updateDesign(first.design.id, { sound: NEW_VOICE });
-  reset(); speak.secondsFor = () => 3;                                                   // a new clip that still fits hero's 4 s
+  reset(); speak.secondsFor = () => 3;
   const n = first.calls.length;
   mockDesignTesting.lost.add(hero.sessionId);
   try {
@@ -564,13 +534,6 @@ test('a builder in a session whose clip was made again is restarted, should its 
   assert.match(heroCalls[1].prompt, /S\.dur is 4\.\nThe voice speaks in this scene from 0\.35s to 3\.35s\./);
 });
 
-// Review cycle 3: a stretch lasts until its scene is built at the new length. A builder that received it and was cut
-// (a Stop, its agent stopped, a drain) still owes it, and the next round tells it again; once the scene is built the
-// stretch is gone, so neither a later round nor a fresh restart of a later rework is told it again.
-/** Wraps `build`'s runClaude (read at every spawn) so the first hero process whose prompt starts with `start` runs
- *  `act(build)` right after its session event reached the build: the receipt (`_spawnOnce`'s `onReceive`) has run. The
- *  mock checks its abort after every frame, so a halt there ends the process before its next. A listener's throw is
- *  swallowed, so `at.regrow` keeps the row's mark at that moment for the test to assert afterwards. */
 const atHeroReceipt = (build, start, act) => {
   const inner = build._deps.runClaude;
   const at = { done: false, regrow: undefined };
@@ -586,8 +549,6 @@ const atHeroReceipt = (build, start, act) => {
   };
   return at;
 };
-/** A change round with a lead ('Warmer': the mock lead touches hero) whose integrate pass sends hero back ('Rework: Mock
- *  rework'). The integrate prompt carries no brief, so the token the mock reads there first is added to it. */
 function warmerWithRework(first) {
   const second = newBuild(getDesign(first.design.id), { kind: 'change', instruction: 'Warmer', needsLead: true, deps: soundDeps() });
   const inner = second.build._deps.runClaude;
@@ -601,8 +562,8 @@ test('a grown scene whose builder received its stretch, then was stopped (the ro
     heroGrows();
     const heroId = first.build.snapshot().agents.find((a) => a.sectionId === 'hero').agentId;
     const at = atHeroReceipt(first.build, 'Rework: This scene is now', (b) => { if (how === 'round') void b.stop(); else b.stopAgent(heroId); });
-    assert.deepEqual(await first.build.continue(), end, how);                              // L2.22: a stopped agent holds no round up
-    assert.deepEqual(at.regrow, { from: 4, to: 12.8, rework: true, received: true }, how);   // received, written at once, kept
+    assert.deepEqual(await first.build.continue(), end, how);
+    assert.deepEqual(at.regrow, { from: 4, to: 12.8, rework: true, received: true }, how);
     assert.equal(heroOf(first.build).status, 'stopped', how);
     reset();
     const second = await change(first, { instruction: 'Tidy features', sections: ['features'], needsLead: false });
@@ -619,7 +580,7 @@ test('a grown scene\'s builder cut just after it received its stretch resumes on
   reset();
   const n = first.calls.length;
   assert.deepEqual(await first.build.continue(), { status: 'done', reason: null });
-  assert.deepEqual(first.calls.slice(n).filter((c) => basename(c.cwd) === 'hero').map((c) => c.prompt), [continuePrompt({ role: 'builder' })]);   // its session holds the stretch
+  assert.deepEqual(first.calls.slice(n).filter((c) => basename(c.cwd) === 'hero').map((c) => c.prompt), [continuePrompt({ role: 'builder' })]);
   assert.equal(Object.hasOwn(heroOf(first.build), 'regrow'), false);
 });
 test('a scene built at its new length owes nothing: a Stop in its later rework sends no stretch in the next round', async () => {
@@ -647,7 +608,7 @@ test('a scene built at its new length whose later rework loses its session start
     return inner(o);
   };
   try {
-    assert.deepEqual(await second.build.run(), { status: 'done', reason: 'partial' });  // features stays stopped
+    assert.deepEqual(await second.build.run(), { status: 'done', reason: 'partial' });
   } finally {
     mockDesignTesting.lost.delete(lost);
   }
@@ -684,7 +645,7 @@ test('a scene that owes a carried stretch and grows again while its builder hold
   atHeroReceipt(second.build, 'Change: Tidy features', (b) => b.pauseForDrain());
   assert.equal((await second.build.run()).status, 'paused');
   updateDesign(first.design.id, { sound: { ...ON_CALM, voice: { id: 'mock-voice-3', name: 'Cy' } } });
-  reset(); speak.secondsFor = (text) => (text.includes('one') ? 15 : 2);                 // and now 15.8 s
+  reset(); speak.secondsFor = (text) => (text.includes('one') ? 15 : 2);
   await second.build.continue();
   const told = 'This scene is now 15.8s long (it was 4s) so its voice fits. Stretch its timeline to the new length and change nothing else.';
   assert.equal(promptsOf(second.calls).builder('hero'), `${continuePrompt({ role: 'builder' })}\n${told}`);
@@ -695,11 +656,11 @@ test('a scene whose builder received its stretch, then lost its session, grown a
   heroGrows();
   atHeroReceipt(first.build, 'Rework: This scene is now', (b) => b.pauseForDrain());
   assert.deepEqual(await first.build.continue(), { status: 'paused', reason: 'drain' });
-  updateAgent(first.build.snapshot().agents.find((a) => a.sectionId === 'hero').agentId, { sessionId: null });   // as after a lost session
+  updateAgent(first.build.snapshot().agents.find((a) => a.sectionId === 'hero').agentId, { sessionId: null });
   updateDesign(first.design.id, { sound: { ...ON_CALM, voice: { id: 'mock-voice-3', name: 'Cy' } } });
-  reset(); speak.secondsFor = (text) => (text.includes('one') ? 15 : 2);                 // and now 15.8 s
+  reset(); speak.secondsFor = (text) => (text.includes('one') ? 15 : 2);
   const again = DesignBuild.rehydrate({ buildId: first.build.id, deps: soundDeps({ staggerMs: 0, retryDelayMs: 0, runClaude: first.build._deps.runClaude }) });
-  const at = atHeroReceipt(again, 'Section: hero', (b) => { void b.stop(); });          // its fresh first build, at 15.8 s
+  const at = atHeroReceipt(again, 'Section: hero', (b) => { void b.stop(); });
   assert.deepEqual(await again.continue(), { status: 'stopped', reason: 'user' });
   assert.deepEqual(at.regrow, { from: 4, to: 15.8, rework: true, received: true });
   reset();
@@ -710,7 +671,7 @@ test('a stretch owed on a closed build is not sent once plan.json no longer hold
   const first = await grownThenStopped();
   const file = join(workDir(first.design), 'plan.json');
   const plan = JSON.parse(readFileSync(file, 'utf8'));
-  plan.sections.find((s) => s.id === 'hero').duration = 4;                              // as restoreVersion puts back an earlier work/
+  plan.sections.find((s) => s.id === 'hero').duration = 4;
   writeFileSync(file, JSON.stringify(plan));
   updateDesign(first.design.id, { sound: { on: false } });
   const second = await change(first, { instruction: 'Tidy features', sections: ['features'], needsLead: false });
@@ -718,9 +679,6 @@ test('a stretch owed on a closed build is not sent once plan.json no longer hold
   assert.equal(Object.hasOwn(heroOf(second.build), 'todo'), false);
 });
 
-// Review cycle 4: a grown scene is never left to no round. A restored version puts back a length its owed stretch no
-// longer matches, so the next round carries no stretch; should the scene grow again there, that round rebuilds it. A
-// scene no builder ever worked on has no files to change, so a change round never takes it for growing.
 test('a scene whose owed stretch a restored version dropped, grown again by the same voice, is rebuilt with the stretch', async () => {
   const first = await round({ sound: ON_CALM, brief: 'A film MOCK_SECTIONS=2 MOCK_SAY' });
   const v1 = await snapshotVersion({ designId: first.design.id });
@@ -732,7 +690,7 @@ test('a scene whose owed stretch a restored version dropped, grown again by the 
   assert.deepEqual(await second.build.run(), { status: 'paused', reason: 'drain' });
   assert.deepEqual(await second.build.stop(), { status: 'stopped', reason: 'user' });
   assert.deepEqual(heroOf(second.build).todo, { stage: 'change', grown: { from: 4, to: 12.8 } });
-  await restoreVersion({ designId: first.design.id, n: v1 });                             // plan.json and hero's files at 4 s again
+  await restoreVersion({ designId: first.design.id, n: v1 });
   heroGrows();
   const third = await change(first, { instruction: 'Tidy features', sections: ['features'], needsLead: false });
   assert.equal(framesOf(third.frames, 'design-sound').at(-1).grown, 1);
@@ -745,7 +703,7 @@ test('a scene whose owed stretch a restored version dropped, grown again by the 
 test('a scene no builder ever worked on that grows in a change round naming another is not sent a change', async () => {
   const slot = drainInSlot();
   const first = await round({ sound: ON_CALM, brief: 'A film MOCK_SECTIONS=2 MOCK_SAY', deps: { acquireGlobal: slot.acquireGlobal },
-    until: () => !slot.at, then: (b) => { slot.at = b; } });                              // the drain lands in the first builder's slot wait
+    until: () => !slot.at, then: (b) => { slot.at = b; } });
   assert.deepEqual([getBuild(first.build.id).status, getBuild(first.build.id).reason], ['paused', 'drain']);
   assert.deepEqual(await first.build.stop(), { status: 'stopped', reason: 'user' });
   assert.deepEqual([heroOf(first.build).status, heroOf(first.build).agentId], ['planned', null]);
@@ -757,9 +715,7 @@ test('a scene no builder ever worked on that grows in a change round naming anot
   assert.equal(Object.hasOwn(heroOf(second.build), 'todo'), false);
 });
 
-/** POSIX and not root: a folder worca itself cannot empty. */
 const LOCKED = { skip: process.platform === 'win32' || process.getuid?.() === 0 ? 'POSIX, not root: a locked folder' : false };
-/** Every folder below `dir` made writable again, so the design's temp home can be removed. */
 function unlockAll(dir) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     if (!e.isDirectory()) continue;
@@ -768,7 +724,6 @@ function unlockAll(dir) {
   }
 }
 test('a video without sound sends no sound line, even when worca cannot empty or move assets/sound', LOCKED, async () => {
-  // An agent's folder inside it (set aside), then a read-only assets/ (removeSound throws: the stage only logs it).
   for (const locked of ['assets/sound/locked', 'assets']) {
     const design = newDesign({ kind: 'video' });
     mkdirSync(join(workDir(design), 'assets/sound/locked'), { recursive: true });
@@ -798,10 +753,8 @@ test('sound turned off between a pause and a Continue: a builder that never star
   assert.equal(existsSync(join(workDir(first.design), 'assets/sound')), false);
 });
 
-// A halt inside the stage with the picture desk open (design-build-pictures 7, 7c, 8): the settle waits for the desk.
 const kit = (cwd, args) => new Promise((res) => execFile(process.execPath, [join(cwd, '.kit/picture.mjs'), ...args], { cwd }, (err, out) => res({ code: err ? err.code : 0, out })));
 const planning = (o) => o.prompt.startsWith('Plan a new design') && /^Picture kit: \.kit\/picture\.mjs$/m.test(o.prompt);
-/** A `generatePicture` that hangs until its call is aborted, then rejects as an abort `lag` ms later. */
 const hanging = (lag) => {
   const h = { signal: null };
   h.deps = {
@@ -813,7 +766,6 @@ const hanging = (lag) => {
   };
   return h;
 };
-/** The lead's plan stage asks for a picture and waits 200 ms only (exit 3: still in the making), once the call started. */
 const askingLong = (h, seen) => async (o) => {
   if (planning(o)) {
     seen.push(await kit(o.cwd, ['--wait-ms', '200', 'a', 'wide', 'A test picture of a, no text']));
@@ -826,8 +778,8 @@ test('a halt inside the stage settles only once the picture desk closed', async 
     const h = hanging(300);
     const seen = [];
     const t = await round({ sound: ON_CALM, brief: 'A film MOCK_SECTIONS=1 MOCK_SAY', deps: { ...h.deps, runClaude: askingLong(h, seen) }, until: () => true, then: halt });
-    assert.equal(seen[0].code, 3);                                                       // the picture was still in the making
-    assert.deepEqual(framesOf(t.frames, 'design-sound').map((f) => f.state), ['making']);   // the halt landed in the stage
+    assert.equal(seen[0].code, 3);
+    assert.deepEqual(framesOf(t.frames, 'design-sound').map((f) => f.state), ['making']);
     assert.ok(existsSync(join(picturesDir(t.design.id), 'a.done.json')));
     const last = (type) => t.frames.findLastIndex((f) => f.type === type);
     assert.ok(last('design-picture') < last('design-build'), 'no picture frame after the terminal one');

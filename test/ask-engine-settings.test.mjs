@@ -1,4 +1,3 @@
-// test/ask-engine-settings.test.mjs — askEngine and models.<engine>.ask are user-only (cascading-settings-design.md D17).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';

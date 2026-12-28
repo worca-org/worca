@@ -1,6 +1,3 @@
-// test/ui-smart-naming-settings.test.mjs — Settings › Runs › Smart run naming (Labs): the card sits after Away mode, the master
-// switch is the flag, the pattern preview is live, Save and Use defaults post to /api/settings, a server error shows on the
-// card, the last type cannot be switched off, the rows are muted while the flag is off.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -61,7 +58,7 @@ test('the card follows Budget and shows the stored values', async () => {
 test('the Model row has no picker: it links to Models › Helper jobs (Expert only) and names the resolved model and cost', async () => {
   const ctx = await boot();
   assert.equal($(ctx, 'smartNamingModel'), null, 'the model is a helper job now');
-  const link = ctx.doc.querySelector('#smartNamingModelRow a[href="#models/jobs/helpers/claude"]');   // Claude's helper job, whatever the default harness
+  const link = ctx.doc.querySelector('#smartNamingModelRow a[href="#models/jobs/helpers/claude"]');
   assert.equal(link.textContent, 'Models › Jobs › Helper jobs › Run naming');
   assert.ok(link.closest('#smartNamingModelRow [data-min-level="expert"]'), 'the Engines card is Expert-only, so is the link');
   assert.equal($(ctx, 'smartNamingCost').textContent, 'Shown in Statistics as Naming, never billed to the run.');

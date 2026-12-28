@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// scripts/c4-check-cli.mjs — the architect's own check, from a shell: `node scripts/c4-check-cli.mjs <file.c4>`.
-// The c4Check card's rules (checkC4), printed for a terminal. Exit 1 on a blocking finding, 2 on usage.
 import { readFileSync } from 'node:fs';
 import { checkC4, isBlocking } from './c4-check.mjs';
 

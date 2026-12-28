@@ -1,7 +1,3 @@
-// test/ui-run-page-held-answer.test.mjs — Shaper small runs, slice 8 (R-po-5: G11, G12): the styles of a held answer.
-// The run page's held answer (one receipt line, the held head, the still stage bar) left with the old Shaper in plan
-// 08, slice 08-7b, and the receipt panel's look (data-held, set only by ui/public/shape/step-card.mjs) with 08-12a.
-// What stays: the reduced-motion rule of the bar's fill, which every run's bar keeps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

@@ -1,8 +1,3 @@
-// test/agents-ask-forms.test.mjs
-// Every BUILT-IN agent's ask forms must pass gate 1, and their D10 auto answer
-// must pass gate 3 — the guarantee that `--yes` can never produce an invalid
-// answer. Written as a sweep, not as one pin: it guards every future built-in
-// form the same way. Plus the reference form's own shape (spec §10).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -57,8 +52,6 @@ test('the reviewer ships review-findings through the normalizer, and its auto an
       assert.ok(def, 'meta.ask must be in normalizeMeta’s fixed key set, or it is silently dropped');
       assert.equal(def.version, 1);
       assert.equal(def.title, 'Confirm these findings');
-      // The whole point of the form: a per-item verdict over a LIST, which the
-      // legacy `≤8 × single choice` shape cannot express.
       const item = def.layout.find((i) => i.widget === 'review-list');
       assert.ok(item, 'a review-list is what beats generic questions here');
       assert.equal(item.bind, 'data.findings');

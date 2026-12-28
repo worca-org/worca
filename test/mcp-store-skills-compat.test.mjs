@@ -1,8 +1,3 @@
-// test/mcp-store-skills-compat.test.mjs — skills registry §2b-1: mcp/sets.json stays schema 1 and every skills key sits inside
-// an object the store already reads, keeps and writes back verbatim. This file imports only what the store exported before
-// skills, so it also passes against the store as it was before skills (1515292a) — the older Worca a user may go back to.
-// Known limit, by design not tested: an older Worca writes General only while it has an MCP member, so General's skills
-// survive a downgrade only then.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { freshHomes, put, disk } from './helpers/mcp-store-fixtures.mjs';

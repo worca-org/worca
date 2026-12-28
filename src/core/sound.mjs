@@ -1,10 +1,3 @@
-// src/core/sound.mjs
-// Design sound: the one place worca calls ElevenLabs (D6). It lists the account's voices, fetches
-// a voice's sample, speaks a scene's words and composes the film's music, on the plumbing in
-// ./elevenlabs.mjs. The key and every call stay in the server: the key goes only to
-// SOUND_SERVICE.baseUrl, in the `xi-api-key` header, never through a redirect, and a sample is
-// fetched with no key at all. fetch is injectable for tests; mock mode (D18) answers silent WAV
-// files and makes no call.
 import {
   ElevenError, elevenFetch, withRetry, fetchPublic, redactKey, mp3Duration, wordsFromAlignment, estimateWords,
   voiceCandidate, rankVoices,
@@ -13,8 +6,9 @@ import { SOUND_SERVICE, SOUND_LIMITS, voiceUsd, musicUsd } from '../shared/sound
 import { maskStoredSecret, soundConfig, resolveProviderSecret } from './settings.mjs';
 import { modelEnvRef, envFlag } from './model-env.mjs';
 import { brokerEnabled } from './broker-client.mjs';
+import { abortError } from './async-util.mjs';
+import { isMaskedEcho } from '../shared/is.mjs';
 
-// The reasons a SoundError carries (SPEC §7, word for word).
 const NOT_SET_UP = 'ElevenLabs is not set up';
 const KEY_REJECTED = 'ElevenLabs rejected the key';
 const NO_CREDITS = 'the ElevenLabs account is out of credits';
@@ -38,12 +32,11 @@ const MOCK_VOICES = Object.freeze(['Ana', 'Ben', 'Cleo', 'Dan', 'Eva', 'Finn'].m
   id: `mock-voice-${i + 1}`, name, about: i % 2 ? 'male · american · warm' : 'female · british · calm',
 })));
 
-/** A failure with one of SPEC §7's reasons. status: 409 not set up, 401/402/403 the account, 4xx refused, 429/5xx busy, 502 unreachable or not sound, 504 time. */
 export class SoundError extends Error {
   constructor(message, status = 502) { super(message); this.name = 'SoundError'; this.status = status; }
 }
 
-const abortError = () => new DOMException('This operation was aborted', 'AbortError');
+const stopError = () => abortError('This operation was aborted');
 const notSound = () => new SoundError(NOT_SOUND, 502);
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, Number.isFinite(x) ? x : lo));
 const isHttps = (u) => {
@@ -51,20 +44,16 @@ const isHttps = (u) => {
 };
 const nonEmpty = (v) => typeof v === 'string' && v !== '';
 
-/** Voice id → sample address of every voice listed since the server started (`https:` only; SPEC §5). */
 const samples = new Map();
 
-/** `mockEnabled`'s rule, except that a passed fetch turns mock off (D18). */
 const mockOn = (mock, fetch) => mock ?? (fetch ? false : envFlag('WORCA_MOCK', 'ORCH_MOCK'));
 
-/** The key to call with: a typed one (trimmed, as the header sends it), else the stored one resolved; none is a 409 before any call. */
 function keyOf(key) {
   const k = nonEmpty(key) ? key.trim() : resolveProviderSecret(soundConfig().apiKey, process.env, 'providers.sound.apiKey');
   if (!k) throw new SoundError(NOT_SET_UP, 409);
   return k;
 }
 
-/** The retry's wait, which ends early when `signal` aborts (the next attempt then makes no call). */
 function waitFor(signal) {
   return (ms) => new Promise((resolve) => {
     if (signal?.aborted) { resolve(); return; }
@@ -74,7 +63,6 @@ function waitFor(signal) {
   });
 }
 
-/** An ElevenError after the retries as a SoundError with SPEC §7's words (`detail` is already cut and redacted). */
 function soundErrorOf(e) {
   const { status, code, detail } = e;
   if (status === 401) return new SoundError(KEY_REJECTED, 401);
@@ -86,15 +74,11 @@ function soundErrorOf(e) {
   return new SoundError(UNREACHABLE, 502);
 }
 
-/**
- * One keyed ElevenLabs call with the retry: each attempt has its own deadline, which covers
- * reading the body (`read`) too. Rejects with a SoundError, or an AbortError when `signal` stops it.
- */
 async function call(path, { key, method, query, body, read, fetch, signal, sleep, timeoutMs }) {
   const send = fetch ?? globalThis.fetch;
   const fetchImpl = (url, init) => send(url, { ...init, redirect: 'error' });
   const attempt = async () => {
-    if (signal?.aborted) throw abortError();
+    if (signal?.aborted) throw stopError();
     const deadline = AbortSignal.timeout(timeoutMs);
     try {
       const res = await elevenFetch(path, {
@@ -103,7 +87,7 @@ async function call(path, { key, method, query, body, read, fetch, signal, sleep
       });
       return await read(res);
     } catch (e) {
-      if (signal?.aborted) throw abortError();
+      if (signal?.aborted) throw stopError();
       if (deadline.aborted) throw new SoundError(TOO_SLOW, 504);
       if (e instanceof ElevenError || e instanceof SoundError) throw e;
       throw notSound();
@@ -116,9 +100,8 @@ async function call(path, { key, method, query, body, read, fetch, signal, sleep
   }
 }
 
-/** Leave a body unread (frees the connection); never throws. */
 function drop(res) {
-  try { res.body?.cancel().catch(() => {}); } catch { /* a locked or odd body */ }
+  try { res.body?.cancel().catch(() => {}); } catch {}
 }
 
 const readJson = async (res) => {
@@ -127,17 +110,11 @@ const readJson = async (res) => {
   return j;
 };
 
-/** A voice's line under its name: gender, accent and description, the ones it has. */
 const aboutOf = (v) => [v.gender, v.accent, v.description].filter(nonEmpty).join(' · ').slice(0, ABOUT_MAX);
 
-/**
- * The account's voices that have a sample: narration voices first, female and male alternating,
- * at most SOUND_LIMITS.voices. Adds each one's sample address to those voiceSample serves.
- * @returns {Promise<Array<{ id: string, name: string, about: string }>>}
- */
 export async function listVoices({ key, fetch, signal, mock, sleep, timeoutMs = SOUND_LIMITS.voiceCallMs } = {}) {
   if (mockOn(mock, fetch)) {
-    if (signal?.aborted) throw abortError();
+    if (signal?.aborted) throw stopError();
     return MOCK_VOICES.map((v) => ({ ...v }));
   }
   const k = keyOf(key);
@@ -154,7 +131,6 @@ export async function listVoices({ key, fetch, signal, mock, sleep, timeoutMs = 
   return kept.map((v) => ({ id: v.id, name: v.name, about: aboutOf(v) }));
 }
 
-/** A listed voice's sample, fetched with no key. null for a voice never listed or a failed download. */
 export async function voiceSample(id, { fetch, mock } = {}) {
   if (mockOn(mock, fetch)) return MOCK_VOICES.some((v) => v.id === id) ? { bytes: silentWav(MOCK_SAMPLE_SEC), type: 'audio/wav' } : null;
   const url = samples.get(id);
@@ -163,17 +139,12 @@ export async function voiceSample(id, { fetch, mock } = {}) {
   return bytes ? { bytes, type: 'audio/mpeg' } : null;
 }
 
-/**
- * One scene's words in one voice, with each word's timing; the neighbouring scenes' words are
- * context (`previous_text` / `next_text`).
- * @returns {Promise<{ bytes: Buffer, ext: 'mp3'|'wav', seconds: number, words: Array<{ w: string, t0: number, t1: number }>, chars: number, costUsd: number, model: string }>}
- */
 export async function speak({ text, voiceId, previousText, nextText, fetch, signal, mock, key, sleep, timeoutMs = SOUND_LIMITS.voiceCallMs } = {}) {
   const chars = text.length;
   const costUsd = voiceUsd(chars);
   const timing = (words) => words.map(({ w, t0, t1 }) => ({ w, t0, t1 }));
   if (mockOn(mock, fetch)) {
-    if (signal?.aborted) throw abortError();
+    if (signal?.aborted) throw stopError();
     const est = estimateWords(text, MOCK_WPS);
     const bytes = silentWav(est.dur);
     return { bytes, ext: 'wav', seconds: audioInfo(bytes).seconds, words: timing(est.words), chars, costUsd, model: VOICE_MODEL };
@@ -197,16 +168,11 @@ export async function speak({ text, voiceId, previousText, nextText, fetch, sign
   });
 }
 
-/**
- * One instrumental track of `seconds` (3 to 300) for a description; its length and price are
- * read from the bytes ElevenLabs answers.
- * @returns {Promise<{ bytes: Buffer, ext: 'mp3'|'wav', seconds: number, costUsd: number, model: string }>}
- */
 export async function compose({ prompt, seconds, fetch, signal, mock, key, sleep, timeoutMs = SOUND_LIMITS.musicCallMs } = {}) {
   const length = clamp(seconds, SOUND_LIMITS.musicMinSec, SOUND_LIMITS.musicMaxSec);
   const made = (bytes, info) => ({ bytes, ext: info.ext, seconds: info.seconds, costUsd: musicUsd(info.seconds), model: MUSIC_MODEL });
   if (mockOn(mock, fetch)) {
-    if (signal?.aborted) throw abortError();
+    if (signal?.aborted) throw stopError();
     const bytes = silentWav(length);
     return made(bytes, audioInfo(bytes));
   }
@@ -224,7 +190,6 @@ export async function compose({ prompt, seconds, fetch, signal, mock, key, sleep
   return call('/v1/music', { key: k, method: 'POST', body, read, fetch, signal, sleep, timeoutMs });
 }
 
-/** WAV seconds from its `fmt ` byte rate and its `data` size (cut to the bytes there are), or null. */
 function wavSeconds(b) {
   let byteRate = 0;
   for (let i = 12; i + 8 <= b.length;) {
@@ -237,7 +202,6 @@ function wavSeconds(b) {
   return null;
 }
 
-/** What audio `bytes` hold: `wav` or `mp3` and their length in seconds; null for anything else. */
 export function audioInfo(bytes) {
   const b = Buffer.isBuffer(bytes) ? bytes : bytes instanceof Uint8Array ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) : null;
   if (!b || b.length < 4) return null;
@@ -247,7 +211,6 @@ export function audioInfo(bytes) {
   return out && Number.isFinite(out.seconds) && out.seconds > 0 ? out : null;
 }
 
-/** `seconds` of silence: PCM 16-bit mono at 8000 Hz behind a 44-byte header. */
 export function silentWav(seconds) {
   const data = Math.max(0, Math.round((Number.isFinite(seconds) ? seconds : 0) * WAV_RATE)) * 2;
   const b = Buffer.alloc(44 + data);
@@ -255,19 +218,18 @@ export function silentWav(seconds) {
   b.writeUInt32LE(36 + data, 4);
   b.write('WAVE', 8, 'latin1');
   b.write('fmt ', 12, 'latin1');
-  b.writeUInt32LE(16, 16);            // fmt chunk size
-  b.writeUInt16LE(1, 20);             // PCM
-  b.writeUInt16LE(1, 22);             // mono
-  b.writeUInt32LE(WAV_RATE, 24);      // sample rate
-  b.writeUInt32LE(WAV_RATE * 2, 28);  // byte rate
-  b.writeUInt16LE(2, 32);             // block align
-  b.writeUInt16LE(16, 34);            // bits per sample
+  b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20);
+  b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(WAV_RATE, 24);
+  b.writeUInt32LE(WAV_RATE * 2, 28);
+  b.writeUInt16LE(2, 32);
+  b.writeUInt16LE(16, 34);
   b.write('data', 36, 'latin1');
   b.writeUInt32LE(data, 40);
   return b;
 }
 
-/** The Providers row's state: the key's fields, never the key (it reaches the browser and the chat model). */
 export function soundState() {
   const { apiKey } = soundConfig();
   const ref = modelEnvRef(apiKey);
@@ -285,20 +247,18 @@ export function soundState() {
   };
 }
 
-/** Whether a round can make sound: never under the broker; then mock, or a key that resolves. */
 export function soundReady() {
   if (brokerEnabled()) return false;
   return envFlag('WORCA_MOCK', 'ORCH_MOCK') || !!resolveProviderSecret(soundConfig().apiKey, process.env, 'providers.sound.apiKey');
 }
 
-/** The row's Test: the voices the typed key (or the stored one) can list. Never throws. */
 export async function testSound(typed = {}, fetch) {
   let key;
   let stored = '';
   try {
     stored = soundConfig().apiKey;
     const t = typed && typeof typed === 'object' && typeof typed.apiKey === 'string' ? typed.apiKey.trim() : '';
-    if (t && t !== stored && !t.startsWith('••')) {
+    if (t && t !== stored && !isMaskedEcho(t)) {
       if (modelEnvRef(t)) return { ok: false, message: VAR_REFUSED };
       key = t;
     }

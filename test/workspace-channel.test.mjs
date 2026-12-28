@@ -1,8 +1,3 @@
-// test/workspace-channel.test.mjs
-// The run harness's workspace channel — the value every node ctx carries as ctx.workspace — names
-// the workspace and each member's LIVE project dir beside its checkout (wsmap P2). The script
-// envelope's ctx.workspace (script-runner.mjs workspaceEnvelope) is built from it, in both run-root
-// modes, so a map script can tell the checkout it scans from the project it belongs to.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
@@ -49,8 +44,6 @@ test('_workspaceChannel names the workspace and each member\'s live project dir;
   ]);
 });
 
-// P5: a Folder member rides the channel and the node roster with its changes file — except on a read-only Workspace
-// scan, which writes no Changes (S51), so its agents are never pointed at a changes file.
 const withFolder = (workflowId) => {
   const members = [
     { projectKey: 'api-1111', projectName: 'api', projectDir: '/live/api' },
@@ -90,7 +83,6 @@ test('a Folder member carries its changes file on the channel and the node roste
   ]);
 });
 
-// #411: relDir names the checkout dir on disk (a shortened projectKey can differ from the key).
 test('_reposCtx: relDir is the checkout dir name, not the projectKey; null before the checkout exists and on legacy', () => {
   const self = (runRootMode, workDirs) => ({ members: [{ projectKey: 'identity-access-management-1a2b3c4d', projectName: 'iam' }],
     runRootMode, workDirs: new Map(workDirs), checkpointRefs: {}, toolInstructions: new Map(), isWorkspace: false });

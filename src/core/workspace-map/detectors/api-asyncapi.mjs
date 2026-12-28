@@ -1,9 +1,3 @@
-// api-asyncapi: AsyncAPI 2.x and 3.x documents (YAML or JSON, any file name).
-// Direction is from the DESCRIBED APPLICATION's point of view (AsyncAPI spec text; spec §6.1):
-//   2.x  channels.<name>.subscribe = "messages produced by the application"  → provides topic
-//        channels.<name>.publish   = "messages consumed by the application"  → consumes topic
-//   3.x  operations.<id>.action send → provides, receive → consumes; the topic is the
-//        referenced channel's `address` (else the channel key)
 import { splitLines, fact, blankComments, onePerKey, cleanUnresolved, clip } from './lib/text.mjs';
 import { loadYaml, nodeAt, entries, yamlProblem, fileBudget } from './lib/yaml.mjs';
 import { LIMITS } from '../../../shared/workspace-map/limits.mjs';
@@ -17,9 +11,9 @@ function detect({ rel, text }, ctx) {
   const json = /\.json$/i.test(rel);
   const y = loadYaml(json ? blankComments(text, { slash: true, quotes: '"' }) : text, { json, maxBytes: LIMITS.MAX_FILE_BYTES });
   const facts = [];
-  const walk = fileBudget(text); // ONE budget for every walk of this file: `channels` all aliasing one map stay linear
+  const walk = fileBudget(text);
   const unresolved = [];
-  const sent = { provides: new Set(), consumes: new Set() }; // AsyncAPI 3 topics already a fact (onePerKey keeps the first)
+  const sent = { provides: new Set(), consumes: new Set() };
   for (const { doc, root, js } of y.docs) {
     const version = String(js?.asyncapi ?? '');
     if (!/^[23]\./.test(version)) continue;
@@ -37,7 +31,7 @@ function detect({ rel, text }, ctx) {
       continue;
     }
     const address = new Map();
-    const chOfRef = new Map(); // $ref → its channel: a ref aliased by every operation is decoded once, never once per operation
+    const chOfRef = new Map();
     for (const ch of channels) {
       const a = nodeAt(doc, ch.value, ['address'], walk);
       address.set(ch.key, { name: typeof a?.value === 'string' ? a.value : ch.key, line: y.lineOf(a) || y.lineOf(ch.keyNode) });
@@ -46,7 +40,7 @@ function detect({ rel, text }, ctx) {
       const action = nodeAt(doc, op.value, ['action'], walk)?.value;
       const dir = action === 'send' ? 'provides' : action === 'receive' ? 'consumes' : null;
       const ref = nodeAt(doc, op.value, ['channel', '$ref'], walk)?.value;
-      if (walk.n < 0) break; // the walk budget ran out: yamlProblem reports the cut once, never one item per operation
+      if (walk.n < 0) break;
       if (typeof ref === 'string' && !chOfRef.has(ref)) {
         const chKey = decode(ref.replace(/^#\/channels\//, '')).replace(/~1/g, '/').replace(/~0/g, '~');
         chOfRef.set(ref, chKey ? address.get(chKey) ?? null : null);
@@ -56,7 +50,7 @@ function detect({ rel, text }, ctx) {
         unresolved.push({ kind: 'topic', raw: `operations.${op.key}`, file: rel, line: y.lineOf(op.keyNode) || 1, reason: dir ? 'unresolved channel $ref' : 'unknown action' });
         continue;
       }
-      if (sent[dir].has(ch.name)) continue; // one operation per topic builds its fact: a long address is never re-read per operation
+      if (sent[dir].has(ch.name)) continue;
       sent[dir].add(ch.name);
       facts.push(fact({ kind: 'topic', dir, key: ch.name, rel, lines, line: ch.line, needle: ch.name, detail: `AsyncAPI 3 ${action} ${op.key}`, confidence: 'exact' }));
     }

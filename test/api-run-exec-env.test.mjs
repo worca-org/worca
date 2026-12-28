@@ -1,7 +1,3 @@
-// test/api-run-exec-env.test.mjs — the run body's `execEnv` (plans/e2b-execution-design.md §12): GET /api/run-defaults
-// names the resolved default, an e2b start or resume the preflight refuses answers 409 before anything is announced or
-// committed, an accepted e2b start carries the option, and an explicit `local` (the Watch PR / Resolve merge runs)
-// adds nothing to the run options even when the user default is e2b.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir, writeFile } from 'node:fs/promises';
@@ -20,7 +16,7 @@ const post = async (p, b) => { const r = await fetch(`${base}${p}`, { method: 'P
 const get = async (p) => { const r = await fetch(`${base}${p}`); return { status: r.status, body: await r.json() }; };
 const saveUser = async (obj) => {
   await mkdir(join(sandboxHome, '.worca-cc'), { recursive: true });
-  await writeFile(join(sandboxHome, '.worca-cc', 'settings.json'), JSON.stringify({ chat: { replyToRuns: false }, ...obj }));   // the reply stays off
+  await writeFile(join(sandboxHome, '.worca-cc', 'settings.json'), JSON.stringify({ chat: { replyToRuns: false }, ...obj }));
 };
 async function until(pred, ms = 60_000) {
   const t0 = Date.now();
@@ -35,8 +31,8 @@ before(async () => {
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });   // no flag gates the chat's reply to a card's run: off in this HOME
-  ({ runs } = mod);
+  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });
+  ({ _testing: { ctx: { runs } } } = mod);
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -111,8 +107,6 @@ test('an e2b project run is accepted under mock and carries the option', async (
   await stopAndSettle(runs, (e) => e.id === r.body.runId);
 });
 
-// A chat card's stored execEnv: a request from a card that sends none (a tab still running the code from before the
-// card had a Runs in field) runs where the card said; the card's own Default sends '' and keeps the default.
 test('a chat card start without execEnv runs where the card said; an explicit empty or local pick wins', async () => {
   const { createThread, appendMessage } = await import('../src/core/ask/store.mjs');
   let n = 0;
@@ -123,7 +117,6 @@ test('a chat card start without execEnv runs where the card said; an explicit em
       card: { target: 'project', projectDir, workflowId: 'wf_default', guardrailsId: 'normal', brief: 'demo task', title: 'Demo', execEnv: 'e2b' } }] });
     return { askThreadId: t.id, askCardId: id };
   };
-  // A card start names no source branch: "Chat runs: source branch" Current lets it start on the checked-out one.
   const { writeProjectSettings } = await import('../src/core/settings-cascade.mjs');
   writeProjectSettings({ projectDir }, { 'chat.sourceBranch': 'current' });
   try {
@@ -159,7 +152,6 @@ test('a saved e2b default does not refuse runs: a workspace run starts locally, 
     const orch = entry.orch;
     assert.equal(orch.execEnvKind, 'local');
     assert.equal(Object.hasOwn(orch.opts, 'execEnv'), false);
-    // The run's own log says why it runs locally (the live stream and live-log.ndjson), not just the server console.
     const why = 'the saved E2B default does not apply to a workspace run; it runs locally';
     const line = await until(() => entry.events.find((e) => e.type === 'log' && e.text === why));
     assert.equal(line.source, 'exec-env');
@@ -167,7 +159,6 @@ test('a saved e2b default does not refuse runs: a workspace run starts locally, 
     const logFile = join(await until(() => orch.state.pipelineDir), 'live-log.ndjson');
     await until(() => { try { return readFileSync(logFile, 'utf8').includes(why); } catch { return false; } });
     await stopAndSettle(runs, (e) => e.id === r.body.runId);
-    // The Watch PR fix of a codex run sends `engine` and no `execEnv`; a schedule is checked at once.
     const s = await post('/api/run', { projectDir, prompt: 'demo task', mock: true, engine: 'codex', guardrailsId: 'permissive', scheduledFor: new Date(Date.now() + 3600_000).toISOString() });
     assert.equal(s.status, 202, JSON.stringify(s.body));
   } finally { await saveUser({}); }

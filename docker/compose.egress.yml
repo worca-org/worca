@@ -2,11 +2,6 @@
 #
 #   docker compose -f compose.yml -f compose.egress.yml up -d
 #
-# Puts worca on an INTERNAL network (no route to the internet) and adds a
-# forward proxy from the same image that relays only to allowlisted hosts.
-# Tools that honour HTTPS_PROXY (claude, git, gh, npm, pip, curl) work for
-# allowed hosts; a raw socket from `node -e` or `python -c` cannot leave.
-#
 #   WORCA_EGRESS_ALLOW   comma-separated hosts; ".example.com" allows subdomains
 #                        and example.com itself.
 #                        Default: api.anthropic.com, github.com, .github.com,
@@ -29,12 +24,7 @@ services:
     environment:
       HTTPS_PROXY: http://egress:3128
       HTTP_PROXY: http://egress:3128
-      # worca's own fetch() honors these too (src/core/env-proxy.mjs), so a
-      # sidecar it calls on this network (the broker overlay's broker:8080)
-      # must be listed here or the proxy refuses it as not allowlisted.
       NO_PROXY: 127.0.0.1,localhost,broker
-      # The same list the sidecar enforces, for a sandbox run's "Allow listed hosts only" (docs/e2b.md). Its own
-      # name, so Worca's outbound policy (WORCA_EGRESS_MODE) never reads it.
       WORCA_SANDBOX_EGRESS_ALLOW: ${WORCA_EGRESS_ALLOW:-}
       # Playwright downloads Chromium from a CDN; add it to the allowlist or
       # pre-fetch it. Listed here so the failure is legible, not silent.
@@ -46,8 +36,7 @@ services:
     command: []
     environment:
       WORCA_EGRESS_ALLOW: ${WORCA_EGRESS_ALLOW:-}
-      # Keeps the allowlist when compose.proxy.yml (added after this file) starts the sidecar that
-      # also does the corporate proxy login; the plain entry above ignores it.
+      # Why: with compose.proxy.yml the sidecar relays to every host unless this is set.
       WORCA_EGRESS_ALLOWLIST: "1"
     networks:
       - internal

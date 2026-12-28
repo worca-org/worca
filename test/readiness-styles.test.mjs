@@ -1,10 +1,8 @@
-// test/readiness-styles.test.mjs — the project-list readiness chip (.pl-rd), its flyout and the settings card in
-// ui/public/style.css: base chip, count disc, tone variants on the design tokens (no raw hex), popover, settings card.
-// The readiness rules live in the projects stylesheets; their blocks are read from those part files themselves.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { ruleBody as ruleBodyIn } from './helpers/css-rules.mjs';
 
 const css = readStyleCss();
 const strip = (t) => t.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -12,14 +10,14 @@ const bare = strip(css);
 const part = (path) => strip(readFileSync(new URL(`../ui/public/${path}`, import.meta.url), 'utf8'));
 const listPart = part('projects/readiness.css');
 const settingsPart = part('projects/project-settings.css');
-// The readiness block of each part: from its first rule to the end of the file (both blocks close their part).
-const readinessBlocks = [listPart.slice(listPart.indexOf('.pl-rd{')), settingsPart.slice(settingsPart.indexOf('.rs-head{'))];
+const blockFrom = (text, first) => {
+  const at = text.indexOf(first);
+  assert.ok(at >= 0, `${first} starts the readiness block`);
+  return text.slice(at);
+};
+const readinessBlocks = [blockFrom(listPart, '.pl-rd{'), blockFrom(settingsPart, '.rs-set-head{')];
 
-function ruleBody(selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = bare.match(new RegExp('(?:^|[\\s,}])' + escaped + '\\s*\\{([^}]*)\\}'));
-  return m ? m[1] : null;
-}
+const ruleBody = (selector) => ruleBodyIn(bare, selector);
 
 describe('readiness CSS', () => {
   it('the chips are the shared chip: no size, shape or font of their own', () => {

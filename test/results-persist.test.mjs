@@ -1,4 +1,3 @@
-// test/results-persist.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir, readFile } from 'node:fs/promises';
@@ -16,7 +15,6 @@ before(async () => {
   home = tmpDir('worca-cc-resp-');
   prevHome = process.env.WORCA_HOME; process.env.WORCA_HOME = home;
   _resetForTests();
-  // seedPipeline(projectDir) routes through production writers; returns { id, dir, key }.
   ({ id, dir: pipelineDir, key } = await seedPipeline(join(home, 'proj')));
   await mkdir(pipelineDir, { recursive: true });
 });
@@ -53,7 +51,6 @@ test('persistResults + persistDiffPatch write and index their files; readRunCont
   ]);
 });
 
-// The read API on the same seeded run: persisted results come back; there is no overview yet.
 test('readPipelineByKey includes persisted results and null overview', async () => {
   await persistResults(pipelineDir, { summary: { filesNew: 2 }, newFiles: [], changedFiles: [], keyThingsToCheck: [], nitpicks: [] });
   const data = await readPipelineByKey(key, id);

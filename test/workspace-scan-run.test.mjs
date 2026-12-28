@@ -1,7 +1,3 @@
-// test/workspace-scan-run.test.mjs
-// The Workspace scan run's core helpers: create validation shared with the launch
-// (checkNewWorkspace), the run's prompt/title, and the done-time finalizer that
-// creates or updates the workspace from the scanner's output.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
@@ -114,7 +110,7 @@ test('finalize refuses to save a scan of a member set the workspace no longer ha
   const b = await freshRepo();
   const c = await freshRepo();
   const ws = await createWorkspace({ name: 'Moved On', projectPaths: [a, b], description: 'kept' });
-  await addWorkspaceMembers(ws.id, [c]);   // a member change landed while the scan of [a, b] ran
+  await addWorkspaceMembers(ws.id, [c]);
   const res = await finalizeWorkspaceScan({ workspaceId: ws.id, name: 'Moved On', projectPaths: [a, b], pipelineDir: await pipelineDirWith(DESC) });
   assert.equal(res.outcome, 'failed');
   assert.equal(res.code, 'SET_CHANGED');
@@ -134,11 +130,11 @@ test('a partial re-scan of a set that changed again is refused (SET_CHANGED); th
   for (const [p, nm] of [[c, 'c'], [d, 'd']]) s.map.members.push({ ...s.map.members[0], key: key(p), name: nm });
   await saveWorkspaceScanResult(ws.id, { map: s.map, synthesis: s.synthesis });
   await addWorkspaceManualEdge(ws.id, { from: key(a), to: key(b), kind: 'http', display: 'zz-keep' });
-  await removeWorkspaceMember(ws.id, d);                    // the partial run starts for [a, b, c] …
+  await removeWorkspaceMember(ws.id, d);
   const started = await readWorkspace(ws.id);
   const pruned = await readWorkspaceMap(ws.id);
-  await removeWorkspaceMember(ws.id, c);                    // … and another removal lands while it runs
-  const dir = await pipelineDirWith('# Workspace: x\n');   // cleaned up by the file's `after`; writes workspace-scan.md
+  await removeWorkspaceMember(ws.id, c);
+  const dir = await pipelineDirWith('# Workspace: x\n');
   await writeFile(join(dir, 'workspace-map.json'), JSON.stringify(pruned.map));
   await writeFile(join(dir, 'synthesis.json'), JSON.stringify({ ...pruned.synthesis, overview: 'stale partial' }));
   const res = await finalizeWorkspaceScan({ workspaceId: ws.id, name: ws.name, projectPaths: started.projectPaths, pipelineDir: dir });
@@ -156,15 +152,12 @@ test('finalize: a re-scan that skipped another engine\'s pick stores the new pic
   const codex = { engine: 'codex', scanModel: 'gpt-5.5', scanEffort: 'high', agentModel: null, agentEffort: null };
   const ws = await createWorkspace({ name: 'Switch', projectPaths: [a, b], description: 'd', scanModels: old });
   const run = async (models) => finalizeWorkspaceScan({ workspaceId: ws.id, name: 'Switch', projectPaths: [a, b], pipelineDir: await pipelineDirWith(DESC), models });
-  // source 'workspace' without replacesPick: unchanged
   await run({ ...old, source: 'workspace', warning: null });
   assert.deepEqual((await readWorkspace(ws.id)).scanModels, old);
-  // the user saved another pick while the scan ran: not clobbered
   const mid = { ...codex, scanModel: 'other' };
   await setWorkspaceScanPick(ws.id, mid);
   await run({ ...codex, source: 'role', warning: null, replacesPick: true, skippedPick: old });
   assert.deepEqual((await readWorkspace(ws.id)).scanModels, mid);
-  // the stored pick is still the skipped one: replaced
   await setWorkspaceScanPick(ws.id, old);
   await run({ ...codex, source: 'role', warning: null, replacesPick: true, skippedPick: old });
   assert.deepEqual((await readWorkspace(ws.id)).scanModels, codex);

@@ -1,5 +1,3 @@
-// tools/readiness/e2e.mjs — the e2e:* suites of a tree, and the before/after judgement for e2e:extension, whose darwin
-// screenshot baselines fail on this machine on untouched dev: same tests pass, same tests fail, same images.
 import { existsSync, readdirSync, readFileSync, cpSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -7,17 +5,13 @@ import { childEnv } from './proc.mjs';
 import { diffPng } from '../parity/visual.mjs';
 import { STUB_APPS } from '../parity/launch.mjs';
 
-/** Every e2e:* suite in package.json scripts, not the snapshot updaters (`:update-…`), sorted. */
 export const e2eScripts = (scripts = {}) => Object.keys(scripts).filter((k) => /^e2e:/.test(k) && !/:update(?:-|$)/.test(k)).sort();
 export const SAME_RESULTS = new Set(['e2e:extension']);
-/** The job in .github/workflows/firefox-e2e.yml that runs Playwright's Firefox on Linux (pinned by test/extension-packaging). */
 export const FIREFOX_CI_JOB = 'firefox-e2e';
-/** Suites that `--firefox-in-ci` leaves to CI: headless Playwright Firefox hangs on the macOS dev machine (D13). */
 export const CI_ONLY = Object.freeze({ 'e2e:firefox-smoke': FIREFOX_CI_JOB });
 const PW = /\bplaywright test\b/;
 const IMG = /-(?:actual|diff)\.png$/;
 
-/** Playwright JSON report → { 'file › suite › spec[ › project]': status }. */
 export function testResults(rep) {
   if (!rep?.suites) return null;
   const out = {};
@@ -29,17 +23,14 @@ export function testResults(rep) {
   return out;
 }
 
-/** The Playwright outputDir of a script: `-c CONFIG` → CONFIG's dir/test-results (the config's `outputDir`). */
 export const resultsDirOf = (script) => join(dirname(/-c\s+(\S+)/.exec(script)?.[1] ?? 'playwright.config.mjs'), 'test-results');
 
-/** One suite in `dir`. Playwright suites also write a JSON report and copy their actual/diff PNGs into evidence. */
 export function runSuite(d, dir, name, script, E, tag) {
   const file = `${tag}-${name.replace(/:/g, '-')}`;
   const pw = PW.test(script);
   const json = E(`${file}.json`);
   const r = d.runLogged('npm', ['run', name, ...(pw ? ['--', '--reporter=list,json'] : [])], E(`${file}.log`),
     { cwd: dir, env: { ...childEnv(), ...(pw ? { PLAYWRIGHT_JSON_OUTPUT_NAME: json } : {}),
-      // the server the suite's fixture spawns inherits these: external apps are recorded no-ops (D4)
       NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import=${pathToFileURL(STUB_APPS).href}`].filter(Boolean).join(' '),
       WORCA_STUB_APPS_LOG: E(`${file}-stubbed-apps.ndjson`) } });
   const res = { name, code: r.code, skipped: /\bSKIP\b/.test(r.text ?? ''), log: `evidence/${file}.log` };
@@ -70,12 +61,6 @@ export function judgeSameResults(before, after) {
     fail: st.filter((s) => s === 'unexpected').length, images: imgs.length };
 }
 
-/**
- * Every e2e suite of `afterDir`; SAME_RESULTS suites also run in `beforeDir` and are judged against it. `memo` (a Map
- * the caller keeps) holds the "before" run per suite, so split:verify rows i and k run the before suite once, not twice.
- * `ciOnly` ({ suite: CI job }) names suites that are not run here: they are listed as `mode: 'ci'`, `ok: null`, never a
- * pass, and the row is decided by the suites that did run (at least one must).
- */
 export function e2eRow(d, beforeDir, afterDir, tag, E, memo = new Map(), { ciOnly = {} } = {}) {
   const scripts = d.scripts(afterDir);
   const list = e2eScripts(scripts).map((name) => {

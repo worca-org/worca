@@ -1,10 +1,4 @@
 #!/usr/bin/env node
-// tools/ui-boot-speedup.mjs — the summed per-file CI duration of the UI test files moved onto the shared app boot
-// (test/helpers/shared-app-boot.mjs), from 2 ci.yml runs before and 2 after on one runner type, with the run links.
-//   node tools/ui-boot-speedup.mjs record --before A,B          writes test/ui-boot-speedup.json, the "before" snapshot
-//   node tools/ui-boot-speedup.mjs report --after C,D [--write]  prints the report; --write saves docs/ui-boot-speedup.md
-// The snapshot is committed because CI keeps the test-timings-* artifacts for 14 days only. Runs are read with `gh`
-// (a developer machine, never CI). A refusal prints its reason on stderr, writes nothing and exits 1 (2 on usage).
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,10 +10,8 @@ import { LIST_FILE } from './suite-guard.mjs';
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 export const RECORD_FILE = 'test/ui-boot-speedup.json';
 export const REPORT_FILE = 'docs/ui-boot-speedup.md';
-// Slice 11's offender list: the 196 files that booted app.js in every test before any was converted.
 const SLICE_11 = '54ae95625';
 const SHARED_BOOT = './helpers/shared-app-boot.mjs';
-// The Node 24 fast shards upload the fast tier's timings (ci.yml "This shard's per-file seconds").
 const NODE_24_SHARD = /^fast tests \(Node 24, (\d+)\/\d+\)$/;
 
 export class SpeedupError extends Error {
@@ -63,7 +55,6 @@ export function parseRunIds(arg) {
 
 const runGh = (args) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 256 << 20, stdio: ['ignore', 'pipe', 'pipe'] });
 
-/** One ci.yml run: its facts, the Node 24 fast shards' runner, and every file's seconds from its timing artifacts. */
 export async function readRun(runId, { exec = runGh, dir } = {}) {
   const id = String(runId);
   const gh = async (args) => String(await exec(args));
@@ -97,7 +88,6 @@ export async function readRun(runId, { exec = runGh, dir } = {}) {
   }
 }
 
-/** The before snapshot: the listed files' seconds in 2 or more runs on one runner. */
 export function buildRecord(files, runs) {
   checkRunIds(runs.map((r) => String(r.runId)));
   checkRunner(runs);
@@ -111,7 +101,6 @@ export function buildRecord(files, runs) {
   };
 }
 
-/** The record's files that left the offender list. */
 export function convertedFiles(record, offenderList, exists) {
   const listed = new Set(offenderList);
   const out = record.files.filter((f) => !listed.has(f));
@@ -122,11 +111,6 @@ export function convertedFiles(record, offenderList, exists) {
 
 const stemOf = (file) => file.replace(/\.test\.mjs$/, '');
 
-/**
- * The files a converted file's tests moved to: a top-level test file named after it plus `-…`, booting through the
- * shared helper, not excluded (the record's files and the conversions test's BASELINE keys), and counted only for the
- * longest converted stem it starts with.
- */
 export function siblingsOf(file, converted, topLevelFiles, usesSharedBoot, excluded) {
   const owner = (candidate) => converted
     .filter((c) => candidate.startsWith(`${stemOf(c)}-`))
@@ -137,7 +121,6 @@ export function siblingsOf(file, converted, topLevelFiles, usesSharedBoot, exclu
 
 const mean = (xs) => xs.reduce((a, x) => a + x, 0) / xs.length;
 
-/** Each converted file's mean of 2 runs before and after (its siblings added after), the totals and the headline. */
 export function speedupReport(record, afterRuns, converted, siblingsByFile) {
   const before = record.before;
   checkRunIds(afterRuns.map((r) => String(r.runId)));
@@ -147,7 +130,6 @@ export function speedupReport(record, afterRuns, converted, siblingsByFile) {
   checkTimings(before, converted);
   checkTimings(afterRuns, converted.flatMap(family));
   const afterOf = (run, file) => family(file).reduce((a, f) => a + run.seconds[f], 0);
-  // `runs`: the file's seconds in each run (its siblings' added in an after run), for the per-run sums of the page
   const rows = converted.map((file) => ({
     file,
     before: mean(before.map((r) => r.seconds[file])),
@@ -166,7 +148,6 @@ export function speedupReport(record, afterRuns, converted, siblingsByFile) {
   };
 }
 
-/** The report page: headline, the 4 linked runs with their sums, the runner, one row per converted file, the total. */
 export function renderMarkdown(report, record, afterRuns) {
   const s = (n) => `${Math.round(n)} s`;
   const stem = (f) => stemOf(f).replace(/^test\//, '');
@@ -200,7 +181,6 @@ export function renderMarkdown(report, record, afterRuns) {
   return lines.join('\n');
 }
 
-// ── the CLI ─────────────────────────────────────────────────────────────────
 const USAGE = 'usage: ui-boot-speedup record --before A,B | report --after C,D [--write]';
 
 function flag(args, name) {

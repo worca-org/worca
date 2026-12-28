@@ -1,4 +1,3 @@
-// test/workflow-test-exact-checks.test.mjs — Part 4 exact checks (plans/workflow-tests-part4-plan.md D93, D94): counted without AI.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { quotesIn, quotesCheck, numbersIn, numbersCheck, personalData, personalCheck, linksIn, exactAlternative, ibanValid, luhnValid }
@@ -130,7 +129,6 @@ test('fix round 1: two phone numbers separated by a space are both found', () =>
   assert.equal(personalData('Call +49 30 1234567 or +49 30 7654321').phones, 2);
 });
 
-// Fix round 4 (the paid check on a real product brief): the cases below are excerpts of that result and of its notes.
 const BRIEF_FILES = ['Write a one-page product brief for adding a bulk invoice export (CSV) to our billing app.',
   '- In Q3, 38% of all support tickets were requests to export invoices.',
   '- Dana, the finance lead at a customer, said: "I spend two hours every month copying invoices into a spreadsheet."',
@@ -203,7 +201,6 @@ test('fix round 4: every other number is still checked: example values, percenta
   assert.deepEqual(numbersCheck('COVID-19 and 5/day.', BRIEF_FILES).met, false, 'a number in a name or a rate stays checked');
 });
 
-// Fix round 5 (review of board 59, I4–I7 and M1). The cases are the review's own (r4rev\q.mjs, q2.mjs) and the paid brief's lines.
 const DANA_FILES = 'Dana, the finance lead, said: "I spend two hours every month copying invoices into a spreadsheet." Target: 500 customers within 90 days. Tickets 140.';
 
 test('fix round 5 (I5): a result wrapped in a markdown, md or text fence (or one never closed) is prose; a code fence is not', () => {
@@ -224,7 +221,6 @@ test('fix round 5 (I6): prices and rates are numbers of the result, not paths or
   assert.deepEqual(numbersIn('A 30/60/90-day plan.').map((x) => x.n), ['30', '60', '90']);
   assert.deepEqual(numbersIn('Budget USD5000 and EUR1200, or €9.99 and £4.50 a month.').map((x) => x.n), ['5000', '1200', '9.99', '4.5']);
   assert.deepEqual(numbersCheck('Pricing: $12/user/month, a 30/60/90-day plan, USD5000.', DANA_FILES), { met: false, value: 'Not in the files: 12, 30, 60 and 1 more' });
-  // Paths, ids and dates stay skipped.
   assert.deepEqual(numbersIn('Notes in ./work/2026/brief.md, 2026/11/notes.md, ticket ABC123 and build v2; shipped 01/02/2026; 140 tickets.').map((x) => x.n), ['140']);
 });
 
@@ -235,12 +231,10 @@ test('fix round 5 (M1): a quote ending in a digit closes, so it is checked and t
   assert.deepEqual(quotesIn('Dana said: "We will switch vendors in 2026". Lee said: "I would pay double for this."'),
     ['We will switch vendors in 2026', 'I would pay double for this.']);
   assert.deepEqual(quotesIn('Dana said: "Our export stops at 200"'), ['Our export stops at 200']);
-  // Inch marks stay inch marks: no quote open, or followed by "×", "x" or a digit.
   assert.deepEqual(quotesIn('She said "it prints on 8.5" × 11 paper, every page of it" and left.'), ['it prints on 8.5" × 11 paper, every page of it']);
   assert.deepEqual(quotesIn('Paper 8.5" × 11", 1" margins; Dana said: "Exports take forever, honestly."'), ['Exports take forever, honestly.']);
 });
 
-// Fix round 6 (round 5 review I1, I2, M2, M3, M4). The cases are the review's own (r5rev\q.mjs, q2.mjs).
 test('fix round 6 (M2): an inch mark inside a quote does not close it when the real closing mark follows', () => {
   const s = 'Dana said: "We print every invoice on 8.5" paper and file it by hand." Then Lee said: "Exports are slow for us."';
   assert.deepEqual(quotesIn(s), ['We print every invoice on 8.5" paper and file it by hand.', 'Exports are slow for us.']);
@@ -261,7 +255,6 @@ test('fix round 6 (M4): a path that starts with a year, and an id that starts wi
   assert.deepEqual(numbersIn('Pricing: $12/user/month, a 30/60/90-day plan, USD5000.').map((x) => x.n), ['12', '30', '60', '90', '5000'], 'round 5 I6 holds');
 });
 
-// User decision 2026-11-22: a fixed, short, documented quote rule (docs/workflow-tests.md). The cases are round 6's review (r6rev\q.mjs, q2.mjs).
 const Q = '"Exports take forever, honestly."';
 const said = (s) => quotesIn(s).map((q) => q.replace(/[,.]$/, ''));
 

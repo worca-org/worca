@@ -1,6 +1,3 @@
-// test/requirements-attach-attached-body.test.mjs — the run page's attached-requirements card
-// (ui/public/requirements-attach/agreement-card.mjs; its Shaper twins in ui/public/shape/ left in plan 08, 08-12a): the
-// card, its head words, and one Agree that sends `agreedSeqs` for the features still pending.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

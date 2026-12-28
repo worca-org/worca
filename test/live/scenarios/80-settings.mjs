@@ -1,15 +1,9 @@
-// test/live/scenarios/80-settings.mjs
-// Settings on the Claude harness: a settings.json written by the previous build
-// keeps working on this one (read, re-saved unchanged, used by a run), a gateway
-// custom model may use any id its endpoint serves, and sub-agent hook telemetry
-// (WORCA_SUBAGENT_HOOKS) fills the sub-agent rows without disturbing the run.
 import { existsSync, readFileSync } from 'node:fs';
 import { createSandbox } from '../lib/sandbox.mjs';
 import { SUBTRACT_TASK, checkCalcRun, checkRunBookkeeping, checkRunDone } from '../lib/checks.mjs';
 import { flagOf, implementOnly, nodeTaps, rawEvents, settingsOf } from '../lib/scenario-kit.mjs';
 import { BASELINE_REPO } from '../lib/lifecycle.mjs';
 
-// What a user of the previous build had saved: one value per settings family.
 const SAVED = {
   titleModel: 'claude-haiku-4-5',
   autoWorkflowModel: 'claude-sonnet-5-5',
@@ -35,7 +29,6 @@ export default [
     tier: 'core', models: 'cheap',
     async run(t) {
       if (!existsSync(BASELINE_REPO)) t.skip(`no baseline checkout at ${BASELINE_REPO} (set LIVE_BASELINE_REPO)`);
-      // 1. The previous build writes the settings, in this sandbox's HOME.
       const old = createSandbox({ repo: BASELINE_REPO, profile: t.profile, outDir: t.sb.base, label: 'baseline', base: t.sb.base });
       const bsrv = await old.server();
       let before;
@@ -50,7 +43,6 @@ export default [
       } finally { await bsrv.stop(); }
       const fileBefore = JSON.parse(readFileSync(t.sb.settingsFile, 'utf8'));
 
-      // 2. This build reads them.
       const srv = await t.sb.server();
       try {
         const got = await srv.api('GET', '/api/settings');
@@ -67,7 +59,6 @@ export default [
         const ids = JSON.stringify(models.json ?? models.text);
         t.check('the custom model is still in the catalog', ids.includes(CUSTOM.id), ids.slice(0, 300));
 
-        // 3. Saved back unchanged.
         const back = await srv.api('POST', '/api/settings', pick(got.json, Object.keys(SAVED)));
         t.check('POST the same settings back: accepted', back.status === 200, back.text.slice(0, 400));
         const again = await srv.api('GET', '/api/settings');
@@ -77,7 +68,6 @@ export default [
       const lost = Object.keys(fileBefore).filter((k) => !(k in fileAfter));
       t.check('no settings.json key dropped by the re-save', lost.length === 0, lost.join(','));
 
-      // 4. A run on the migrated settings, title on the saved titleModel.
       const r = await implementOnly(t, SUBTRACT_TASK);
       t.check('cli: exit 0', r.res.code === 0, `${r.res.stderr.slice(-400)} ${r.res.stdout.slice(-500)}`);
       if (r.id) { const run = checkRunDone(t, t.sb, r.id); checkCalcRun(t, t.sb, r.proj, run); }
@@ -86,8 +76,6 @@ export default [
     },
   },
 
-  // R6 (a gateway twin of a Codex built-in id) moved to 85-connections.mjs connections.catalog: the id is refused with one
-  // to use instead, which is accepted.
   {
     id: 'telemetry.subagent-rows',
     title: 'a node that fans out sub-agents gets one closed sub_agents row per sub-agent (no hook telemetry)',
@@ -134,12 +122,9 @@ async function fanOut(t, { hooks }) {
   t.check('one sub_agents row per launched sub-agent', rows.length >= tp.wire.subagentSpawns && rows.length > 0, `${rows.length} rows for ${tp.wire.subagentSpawns} launches (${kinds.join(',')})`);
   t.check('every sub-agent row is closed', rows.every((x) => ['finished', 'failed', 'stopped'].includes(x.status)), JSON.stringify(rows.map((x) => x.status)));
   if (hooks) t.check('hook telemetry filled duration and tokens', rows.length > 0 && rows.every((x) => x.duration_ms > 0 && x.tokens > 0), JSON.stringify(rows).slice(0, 500));
-  // Known on both builds: sub-agent rows carry no cost (the hook payload has usage, no price), and
-  // subagent_type is read from the Agent tool input only, so it is null when the model omits it.
   t.note(`sub-agent cost_usd: ${rows.map((x) => x.cost_usd).join(',')}; subagent_type: ${rows.map((x) => x.subagent_type).join(',')}`);
   const titles = t.sb.query("select count(*) n from sub_agents where pipeline_id = ? and subagent_type = 'run-title'", r.id)[0]?.n;
   t.check('one run-title row (the title helper did not run the task itself)', titles === 1, `${titles} run-title rows — the title spawn must run with no tools (--tools "" --strict-mcp-config)`);
-  // R5: the step's recorded model is the main session's, never a sub-agent's init.
   const detail = JSON.stringify(t.sb.runShow(r.id) || {});
   const used = [...new Set([...detail.matchAll(/"modelUsed":"([^"]+)"/g)].map((m) => m[1]))];
   t.note(`child inits on the wire: ${tp.wire.childInits}; main init: ${tp.wire.mainInit?.model}; modelUsed in run detail: ${used.join(',') || '(not exposed)'}`);

@@ -1,37 +1,22 @@
-// test/connections.test.mjs — harness ⟂ provider ⟂ model (src/shared/connections.mjs): a catalog model's harnesses
-// follow from its connection, never from a tag. A sign-in runs only in its own harness; routing env is Claude Code's;
-// a provider is reached by Claude Code through the bridge and, for an OpenAI Responses endpoint, by Codex directly.
-// Also: a gateway twin of a built-in id gets an id of its own (R6). Sandboxes HOME (settings.json) and WORCA_HOME.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm } from 'node:fs/promises';
+import { rmSync } from 'node:fs';
 import {
-  connectionOf, harnessesOf, runsOn, effortOn, effortsOn, effortWithin, HARNESS_DEFAULT_EFFORTS, connectionLabel, connectionKey, suggestModelHandle, runsOnText, codexReaches, pickEffortsOn,
+  connectionOf, harnessesOf, runsOn, effortOn, effortsOn, effortWithin, HARNESS_EFFORTS, HARNESS_DEFAULT_EFFORTS, connectionLabel, connectionKey, suggestModelHandle, runsOnText, codexReaches, pickEffortsOn,
 } from '../src/shared/connections.mjs';
 import { listModels, enginesOfModel, engineOfModel, modelRunsOn, modelForEngine, foreignRunModel, catalogHasModel, modelConnection } from '../src/core/config.mjs';
-import { addGlobalModel } from '../src/core/settings.mjs';
+import { addGlobalModel, settingsFile } from '../src/core/settings.mjs';
 import { findCodexEndpointEntry, codexModelEfforts } from '../src/core/engines/codex-endpoint.mjs';
-import { CODEX_DEFAULT_EFFORTS } from '../src/core/model-env.mjs';
-import { _resetForTests } from '../src/core/db.mjs';
-import { tmpDir } from './helpers/tmp.mjs';
+import { CODEX_DEFAULT_EFFORTS, effortsForEngine, defaultEffortsFor } from '../src/core/model-env.mjs';
+import { MODEL_ENGINE_NAMES } from '../src/shared/engine-switch.mjs';
+import { ENGINE_EFFORTS } from '../ui/public/engine-settings-view.mjs';
+import { useTempHome } from './helpers/temp-home.mjs';
 
-const dirs = [];
-const prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_HOME: process.env.WORCA_HOME, ALLOW: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
-beforeEach(async () => {
-  const home = tmpDir('worca-conn-home-');
-  const whome = tmpDir('worca-conn-whome-');
-  dirs.push(home, whome);
-  _resetForTests();
-  process.env.HOME = home; process.env.USERPROFILE = home; process.env.WORCA_HOME = whome;
-  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
-});
-after(async () => {
-  _resetForTests();
-  for (const [k, v] of [['HOME', prevEnv.HOME], ['USERPROFILE', prevEnv.USERPROFILE], ['WORCA_HOME', prevEnv.WORCA_HOME], ['WORCA_TEST_ALLOW_HOME_FALLBACK', prevEnv.ALLOW]]) {
-    if (v === undefined) delete process.env[k]; else process.env[k] = v;
-  }
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })));
-});
+useTempHome(after);
+const prevAllow = process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
+process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
+after(() => { if (prevAllow === undefined) delete process.env.WORCA_TEST_ALLOW_HOME_FALLBACK; else process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = prevAllow; });
+beforeEach(() => rmSync(settingsFile(), { force: true }));
 
 const RESPONSES = { provider: 'openai', api: 'openai-responses', model: 'gpt-5.5', baseUrl: 'http://127.0.0.1:8000/v1' };
 
@@ -69,12 +54,33 @@ test('efforts: a model on two harnesses keeps its own list; the other harness ta
   assert.equal(effortOn('minimal', 'claude'), 'medium');
   assert.equal(effortOn('medium', 'codex'), 'medium');
   assert.equal(effortOn('high', 'cursor'), null, 'Cursor takes none');
-  // A Claude Code entry on Codex: its support there is unknown, so its efforts map onto Codex's four defaults.
   assert.deepEqual(effortsOn({ efforts: ['medium', 'high', 'xhigh', 'max'] }, 'codex'), ['medium', 'high']);
   assert.deepEqual(effortsOn({ efforts: ['minimal', 'low', 'medium', 'high'] }, 'claude'), ['medium', 'high']);
-  // A Codex entry on Codex keeps its own list, all seven included.
   assert.deepEqual(effortsOn({ engine: 'codex', efforts: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] }, 'codex'), ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
-  assert.deepEqual([...HARNESS_DEFAULT_EFFORTS.codex], CODEX_DEFAULT_EFFORTS, 'kept equal to model-env.mjs');
+});
+
+test('the effort lists: each harness\'s whole vocabulary, and what an entry with no efforts takes on it', () => {
+  assert.deepEqual(HARNESS_EFFORTS, {
+    claude: ['medium', 'high', 'xhigh', 'max'],
+    codex: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+    cursor: [],
+    copilot: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+    gemini: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+    goose: ['low', 'medium', 'high', 'max'],
+    opencode: ['minimal', 'low', 'medium', 'high', 'max'],
+    qwen: ['low', 'medium', 'high', 'xhigh', 'max'],
+  });
+  assert.deepEqual(HARNESS_DEFAULT_EFFORTS, { ...HARNESS_EFFORTS, codex: ['minimal', 'low', 'medium', 'high'] });
+  assert.deepEqual(Object.keys(HARNESS_EFFORTS).sort(), [...MODEL_ENGINE_NAMES].sort(), 'one list per engine that owns models');
+  assert.equal(ENGINE_EFFORTS, HARNESS_EFFORTS);
+  for (const engine of MODEL_ENGINE_NAMES) {
+    assert.equal(effortsForEngine(engine), HARNESS_EFFORTS[engine], engine);
+    assert.equal(defaultEffortsFor(engine), HARNESS_DEFAULT_EFFORTS[engine], engine);
+  }
+  for (const unknown of [undefined, null, '', 'no-such-engine', 'constructor']) {
+    assert.equal(effortsForEngine(unknown), HARNESS_EFFORTS.claude, `no engine is Claude: ${unknown}`);
+    assert.equal(defaultEffortsFor(unknown), HARNESS_EFFORTS.claude, `no engine is Claude: ${unknown}`);
+  }
 });
 
 test('effortWithin: the effort a model takes — itself, else the highest below it, else its lowest; none from an empty list', () => {
@@ -128,7 +134,6 @@ test('catalog: an OpenAI Responses endpoint added once runs on Claude Code and C
   assert.equal(catalogHasModel('openai-gpt-5.5', { engine: 'codex' }), true);
   assert.equal(findCodexEndpointEntry('openai-gpt-5.5')?.upstream.model, 'gpt-5.5', 'Codex connects to it itself');
   assert.equal(modelConnection('openai-gpt-5.5').kind, 'provider');
-  // A sign-in model stays in its own harness; the run-level refusal names where it runs.
   assert.equal(modelRunsOn('gpt-5.6-sol', 'claude'), false);
   assert.match(foreignRunModel('gpt-5.6-sol', 'claude'), /runs on codex, not on claude; .*--engine codex/);
   assert.equal(modelRunsOn('totally-unknown', 'claude'), null, 'an id no catalog knows: undecided');
@@ -146,8 +151,6 @@ test('R6: a gateway twin of a Codex built-in id gets an id of its own; the endpo
   assert.deepEqual(enginesOfModel('gpt-5.5'), ['codex'], 'the built-in stays Codex’s');
 });
 
-// Ask Worca: list_models names every engine a model runs on, and the system prompt says to leave the engine to the
-// user's default and never pick a beta one unasked.
 test('Chat knows the engines: list_models carries harnesses; the prompt keeps beta engines for when the user asks', async () => {
   const { listModelsForAsk } = await import('../src/core/ask/model-deps.mjs');
   const { buildSystemPrompt } = await import('../src/core/ask/prompt.mjs');

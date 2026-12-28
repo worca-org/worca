@@ -1,11 +1,3 @@
-// Collect a whole Discord thread from the open tab.
-// Run it with the Chrome javascript tool on the thread's page. Discord keeps
-// only the messages near the screen in the page, so this scrolls to the top,
-// then down, and keeps every message it sees. The result is stored in
-// window.__wrp; it returns a short summary. Read the text with
-// window.__wrp.chunks[i] — the tool cuts long results at about 1,000
-// characters, so chunks are 800 characters each.
-
 await (async () => {
 const scroller = [...document.querySelectorAll('[class*="scroller"]')].find((e) =>
   e.querySelector('li[id^="chat-messages"]'),
@@ -13,6 +5,7 @@ const scroller = [...document.querySelectorAll('[class*="scroller"]')].find((e) 
 if (!scroller) return 'NO_MESSAGES: the thread is not open or has not loaded yet';
 {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Why: Discord keeps only the messages near the screen in the page: one read at the end misses the rest.
   const seen = new Map();
   const ghRe = /github\.com\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/(\d+)/;
   const grab = () =>

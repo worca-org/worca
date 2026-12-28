@@ -1,8 +1,3 @@
-// test/api-design-preview.test.mjs
-// Design P3 Task 12, local mode: the preview gate mounted in ui/server.mjs after the peer check and before S1,
-// identity and G1, and POST /api/design/:id/preview-token. A sandboxed `Origin: null` frame loads a real design's
-// build doc by token, and every other route still refuses `Origin: null`. Requests go through http.request, so `..`
-// and `%2e` reach the server as typed.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -19,11 +14,8 @@ import { writeDesignWork } from './helpers/design-preview-fixture.mjs';
 
 let srv, port, id;
 
-// P8 Task 8: the local rule (no identity proxy, so no inline) decides here, not a developer's override. tools/test.mjs
-// does not delete it.
 delete process.env.WORCA_DESIGN_PREVIEW_INLINE;
 
-// Registered before useDesignEnv's own hooks, which run after it (FIFO): the server closes before its home goes.
 after(async () => { if (srv) await new Promise((r) => srv.close(r)); });
 useDesignEnv(after);
 
@@ -38,7 +30,6 @@ before(async () => {
   port = srv.address().port;
 });
 
-/** method + raw path + headers -> { status, headers, text, json }. Host is the listener's own `127.0.0.1:<port>`. */
 function req(method, path, headers = {}) {
   return new Promise((resolve, reject) => {
     const r = http.request({ host: '127.0.0.1', port, path, method, headers }, (res) => {
@@ -47,7 +38,7 @@ function req(method, path, headers = {}) {
       res.on('data', (c) => { text += c; });
       res.on('end', () => {
         let json = null;
-        try { json = text ? JSON.parse(text) : null; } catch { /* not json */ }
+        try { json = text ? JSON.parse(text) : null; } catch {}
         resolve({ status: res.statusCode, headers: res.headers, text, json });
       });
     });
@@ -57,7 +48,7 @@ function req(method, path, headers = {}) {
 }
 
 test('the gate sits after the peer check and before S1 and identity', () => {
-  const src = readServerSource();   // src/core/read-server-source.mjs: test/public-assets.test.mjs fails any direct read of ui/server.mjs
+  const src = readServerSource();
   const peer = src.indexOf('if (!isTrustedPeer(req)) return res.status(403)');
   const gate = src.indexOf("app.use('/design-preview'");
   const s1 = src.indexOf('!req.worcaExtensionRoute && !isLocalRequest(req)');
@@ -135,7 +126,7 @@ test('flag off: the mint route and the gate are 404', async (t) => {
   assert.equal((await req('GET', `${base}/build/`)).status, 404);
 });
 test('mint on a local install: a design P2 made here (createdBy "local") mints, and the grant has no owner', async () => {
-  const made = createDesign({ kind: 'web' }, { by: 'local' }).id;   // P2's POST records actorOf(req), 'local' on this box
+  const made = createDesign({ kind: 'web' }, { by: 'local' }).id;
   const r = await req('POST', `/api/design/${made}/preview-token`);
   assert.equal(r.status, 200, 'askViewer is null locally, so the maker is not compared');
   assert.equal(previewGrants.check(r.json.base.split('/').pop()).owner, null);

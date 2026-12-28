@@ -1,4 +1,3 @@
-// The Task tab's Run setup (ui/public/run-setup-view.mjs): the choices a run started with, named as on screen.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

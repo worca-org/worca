@@ -1,5 +1,3 @@
-// test/api-extension-pairing.test.mjs
-// ui/server.mjs + the browser-extension gate (src/core/extension-pairing.mjs), local mode.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -7,16 +5,16 @@ import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { WebSocket } from 'ws';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { waitFor } from './helpers/wait.mjs';
 import { worcaHome } from '../src/core/projects.mjs';
 
 useTempHome(after);
 const CHROME = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop';
-// Pair budget: PAIR_RATE allows 10 requests per origin per 10 min. The tests below the first block pair with this one.
 const CHROME_B = 'chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 let srv, port, mod;
 
 before(async () => {
-  process.env.HOME = process.env.WORCA_HOME;           // settings.json under the temp dir too
+  process.env.HOME = process.env.WORCA_HOME;
   process.env.USERPROFILE = process.env.WORCA_HOME;
   process.env.WORCA_MOCK = '1';
   delete process.env.WORCA_AGENT_USER;
@@ -39,7 +37,7 @@ function call(method, path, { origin, token, body, headers = {} } = {}) {
       let text = '';
       res.setEncoding('utf8');
       res.on('data', (c) => { text += c; });
-      res.on('end', () => { let json = null; try { json = text ? JSON.parse(text) : null; } catch { /* not json */ } resolve({ status: res.statusCode, headers: res.headers, body: json }); });
+      res.on('end', () => { let json = null; try { json = text ? JSON.parse(text) : null; } catch {} resolve({ status: res.statusCode, headers: res.headers, body: json }); });
     });
     r.on('error', reject);
     if (data) r.write(data);
@@ -50,14 +48,13 @@ function call(method, path, { origin, token, body, headers = {} } = {}) {
 async function pair(origin = CHROME) {
   const r = await call('POST', '/api/extension/pair', { origin, body: { name: 'Worca for Chrome', browser: 'chrome' } });
   assert.equal(r.status, 201);
-  const ok = await call('POST', `/api/extension/pair/${r.body.requestId}/approve`);   // the UI: same origin, no Origin header
+  const ok = await call('POST', `/api/extension/pair/${r.body.requestId}/approve`);
   assert.equal(ok.status, 200);
   const got = await call('GET', `/api/extension/pair/${r.body.requestId}`, { origin, headers: { 'x-worca-pair-poll': r.body.pollKey } });
   assert.equal(got.body.status, 'approved');
   return got.body;
 }
 
-/** An open socket plus the frames it received. Extension sockets offer [worca-ext, token]; UI sockets offer nothing. */
 async function openSocket({ origin, token } = {}) {
   const ws = token
     ? new WebSocket(`ws://127.0.0.1:${port}/ws`, ['worca-ext', token], { headers: { origin } })
@@ -96,8 +93,6 @@ test('preflight from an extension origin: exact ACAO, Vary: Origin, never creden
   assert.match(String(x.headers['access-control-allow-headers']), /\bx-worca-extension\b/);
 });
 
-// The sidebar opened on the tab showing Worca: activeTab grants the extension that origin, and Chrome then sends its
-// GETs with no Origin. X-Worca-Extension names it, and the same rules hold (hello, token routes, pairing poll).
 test('no Origin + X-Worca-Extension: hello, the token routes and the pairing poll work as for an Origin; a mismatch is refused', async () => {
   const xh = (o = CHROME) => ({ 'x-worca-extension': o });
   const h = await call('GET', '/api/extension/hello', { headers: xh() });
@@ -133,9 +128,9 @@ test('pair → token reaches the allowlist only; cards, commands, HEAD refused; 
   assert.equal(inst.body.code, 'extension-route');
   assert.equal((await call('POST', '/api/run', { origin: CHROME, token, body: {} })).status, 403);
   const card = await call('POST', '/api/ask/threads/askt_x/cards/card_x', { origin: CHROME, token, body: { action: 'start' } });
-  assert.deepEqual([card.status, card.body.code], [403, 'extension-route']);                       // M2
-  assert.equal((await call('GET', '/api/ask/commands/status', { origin: CHROME, token })).body.code, 'extension-route');   // s2
-  assert.equal((await call('HEAD', '/api/ask/threads', { origin: CHROME, token })).status, 403);   // s2
+  assert.deepEqual([card.status, card.body.code], [403, 'extension-route']);
+  assert.equal((await call('GET', '/api/ask/commands/status', { origin: CHROME, token })).body.code, 'extension-route');
+  assert.equal((await call('HEAD', '/api/ask/threads', { origin: CHROME, token })).status, 403);
   const st = await call('GET', '/api/extension/status', { origin: CHROME, token });
   assert.equal(st.body.paired, true);
 });
@@ -156,7 +151,7 @@ test('approve/deny/revoke/list are refused for an extension caller, a cross-orig
   const r = await call('POST', '/api/extension/pair', { origin: CHROME, body: { browser: 'chrome' } });
   assert.equal((await call('POST', `/api/extension/pair/${r.body.requestId}/approve`, { origin: CHROME })).status, 403);
   assert.equal((await call('POST', `/api/extension/pair/${r.body.requestId}/approve`, { origin: 'http://localhost:9999' })).status, 403);
-  assert.equal((await call('POST', `/api/extension/pair/${r.body.requestId}/maybe`)).status, 404);   // only approve and deny are routes
+  assert.equal((await call('POST', `/api/extension/pair/${r.body.requestId}/maybe`)).status, 404);
   assert.equal((await call('GET', '/api/extension/pairings', { origin: CHROME })).status, 403);
   process.env.WORCA_AGENT_USER = 'worca-agent';
   process.env.WORCA_AGENT_HOME = join(process.env.WORCA_HOME, 'agent-home');
@@ -169,7 +164,7 @@ test('approve/deny/revoke/list are refused for an extension caller, a cross-orig
 
 test('the pairings file holds a hash, not the token, at mode 0600', async () => {
   const { token } = await pair();
-  const file = join(worcaHome(), 'extension-pairings.json');   // exactly the file the server wrote
+  const file = join(worcaHome(), 'extension-pairings.json');
   const raw = readFileSync(file, 'utf8');
   assert.ok(!raw.includes(token));
   if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
@@ -200,7 +195,7 @@ test('re-pair: the old token stops working AND its open socket is closed with 40
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, ['worca-ext', old.token], { headers: { origin: CHROME } });
   await new Promise((r, j) => { ws.once('open', r); ws.once('error', j); });
   const closed = new Promise((r) => ws.once('close', (code) => r(code)));
-  const fresh = await pair();                                   // same origin: rotates the token
+  const fresh = await pair();
   assert.equal(await closed, 4003);
   assert.equal((await call('GET', '/api/ask/threads', { origin: CHROME, token: old.token })).status, 401);
   assert.equal((await call('GET', '/api/ask/threads', { origin: CHROME, token: fresh.token })).status, 200);
@@ -220,6 +215,12 @@ test('WS without a token from an extension origin is refused', async () => {
   assert.equal(status, 401);
 });
 
+test('a caller from the network cannot open the WebSocket, not even with a paired token', async () => {
+  const { token } = await pair();
+  srv.once('connection', (sock) => Object.defineProperty(sock, 'remoteAddress', { value: '192.0.2.7' }));
+  await assert.rejects(openSocket({ origin: CHROME, token }), /Unexpected server response: 403/);
+});
+
 test('approve tells every Worca tab which request was answered (extension-pairings-changed + requestId)', async () => {
   const ui = await openSocket();
   const r = await call('POST', '/api/extension/pair', { origin: CHROME_B, body: { name: 'Worca for Chrome', browser: 'chrome' } });
@@ -236,7 +237,6 @@ test('approve tells every Worca tab which request was answered (extension-pairin
 });
 
 test('composer threads are closed to an extension: list, get, patch, messages, stop, frames; exact paths only', async () => {
-  // A local caller (the Workflows editor) creates the composer thread; the extension's token must never reach it.
   const made = await call('POST', '/api/ask/threads', { body: { mode: 'composer', title: 'ACME flow' } });
   assert.equal(made.status, 201);
   const cid = made.body.thread.id;
@@ -257,7 +257,7 @@ test('composer threads are closed to an extension: list, get, patch, messages, s
   assert.equal((await call('GET', `/api/ask/threads/${cid}`)).body.thread.title, 'ACME flow');
   await refused('POST', `/api/ask/threads/${cid}/messages`, { text: 'hi' });
   await refused('POST', `/api/ask/threads/${cid}/stop`, {});
-  await refused('GET', '/api/ask/threads/');   // Express routing is non-strict; the gate matches paths exactly
+  await refused('GET', '/api/ask/threads/');
 
   const ext = await openSocket(as);
   await tick();
@@ -265,11 +265,17 @@ test('composer threads are closed to an extension: list, get, patch, messages, s
   mod._testing.broadcast({ type: 'ask-delta', threadId: pid, text: 'y' });
   await tick();
   assert.deepEqual(ext.frames.filter((f) => f.type === 'ask-delta').map((f) => f.threadId), [pid]);
+
+  const jobs = mod._testing.askJobs;
+  for (const id of [cid, pid]) jobs.set(id, { status: 'running', messageId: `m-${id}`, events: [{ type: 'ask-start', threadId: id, seq: 1 }] });
+  try {
+    for (const id of [cid, pid]) ext.ws.send(JSON.stringify({ type: 'subscribe', threadId: id }));
+    await waitFor(() => ext.frames.some((f) => f.type === 'ask-start' && f.threadId === pid));
+    assert.deepEqual(ext.frames.filter((f) => f.type === 'ask-start').map((f) => f.threadId), [pid], 'nor does it replay a running turn of one');
+  } finally { for (const id of [cid, pid]) jobs.delete(id); }
   ext.ws.close();
 });
 
-// "A design chat is a normal chat": a chat a design points at (designs.thread_id) carries no mode, so the extension
-// sees it as any plain chat; only the composer (Workflows) stays closed (the test above).
 async function chatWithDesign(title) {
   const { createThread } = await import('../src/core/ask/store.mjs');
   const { createDesign, updateDesign } = await import('../src/core/design/store.mjs');
@@ -309,7 +315,6 @@ test('a chat with a design is a Chat chat: its ref chip resolves and its engine 
   assert.equal(refs.status, 200);
   assert.equal(refs.body.refs[`chat:${did}`].ok, true);
   const sw = await call('POST', `/api/ask/threads/${did}/engine`, { body: { engine: 'codex', dryRun: true } });
-  // It answers as any plain chat with no reply yet would, never the old Design-chat refusal.
   assert.deepEqual([sw.status, sw.body.code], [409, 'no-engine-yet']);
 });
 

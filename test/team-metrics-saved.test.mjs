@@ -1,4 +1,3 @@
-// aggregate(): humanHours and savedUsd (money-saved design §9.2). Records without `human` count 0 h.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { aggregate } from '../src/shared/team-metrics/aggregate.mjs';
@@ -9,8 +8,8 @@ const withHuman = (rec, hours) => ({ ...rec, human: { hours, byPhase: {} } });
 const recs = [
   withHuman(makeRecord({ id: '1', startedAt: '2026-09-07T10:00:00Z', usd: 96.51 }), 74.2),
   withHuman(makeRecord({ id: '2', startedAt: '2026-09-08T10:00:00Z', usd: 51.15, result: 'stopped' }), 21.4),
-  makeRecord({ id: '3', startedAt: '2026-09-09T10:00:00Z', usd: 6.12 }),                     // no human block
-  withHuman(makeRecord({ id: '4', startedAt: '2026-08-05T10:00:00Z', usd: 10 }), 5),           // like-for-like previous window (Aug 1–16)
+  makeRecord({ id: '3', startedAt: '2026-09-09T10:00:00Z', usd: 6.12 }),
+  withHuman(makeRecord({ id: '4', startedAt: '2026-08-05T10:00:00Z', usd: 10 }), 5),
 ];
 
 test('kpis: humanHours = Σ human.hours, savedUsd = hours × rate − spend; deltas vs prev', () => {
@@ -21,7 +20,7 @@ test('kpis: humanHours = Σ human.hours, savedUsd = hours × rate − spend; del
   assert.equal(agg.kpis.savedUsd, Math.round((95.6 * 35 - 153.78) * 100) / 100);
   assert.equal(agg.prev.humanHours, 5);
   assert.equal(agg.prev.humanRuns, 1);
-  assert.equal(agg.prev.savedUsd, 165);                                    // 5×35 − 10
+  assert.equal(agg.prev.savedUsd, 165);
   assert.equal(agg.deltas.humanHoursPct, (95.6 - 5) / 5);
   assert.equal(agg.deltas.savedPct, (agg.kpis.savedUsd - 165) / 165);
 });

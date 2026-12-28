@@ -12,7 +12,6 @@ test('scheduleShortText: the short forms, the rule sentence, once and after', ()
   assert.equal(scheduleShortText(repeat({ freq: 'daily', time: '03:30' }), TZ), 'Daily 03:30');
   assert.equal(scheduleShortText(repeat({ freq: 'weekly', weekdays: ['mo'], time: '09:00' }), TZ), 'Mondays 09:00');
   assert.equal(scheduleShortText(repeat({ freq: 'weekly', weekdays: ['fr'], time: '17:15' }), TZ), 'Fridays 17:15');
-  // Anything else is the rule's own sentence.
   assert.equal(scheduleShortText(repeat({ freq: 'daily', interval: 2, time: '03:30' }), TZ), 'Every 2 days at 03:30');
   assert.equal(scheduleShortText(repeat({ freq: 'weekly', weekdays: ['mo', 'we'], time: '09:00' }), TZ), 'Every Monday and Wednesday at 09:00');
   assert.equal(scheduleShortText(repeat({ freq: 'weekly', weekdays: ['mo', 'tu', 'we', 'th', 'fr'], times: ['09:00', '17:00'] }), TZ),
@@ -57,7 +56,6 @@ test('workflowStepNames: agent and script nodes in graph order, words of their k
     { id: 'w6', from: { node: 'n_rev', port: 'pass' }, to: { node: 'n_end', port: 'result' } },
   ] };
   assert.deepEqual(workflowStepNames(tpl), ['Implementer', 'Run lint', 'Code reviewer'], 'along the wires, not the list');
-  // The review loop never sets the order, whatever the ids are called (a cycle would be ranked in id order).
   const ids = { n_task: 'n_task', n_impl: 'n_z', n_rev: 'n_a', n_end: 'n_end' };
   const renamed = {
     nodes: [...IMPLEMENT_REVIEW.nodes].reverse().map((n) => ({ ...n, id: ids[n.id] })),

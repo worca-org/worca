@@ -1,18 +1,12 @@
-// The sidebar opened on the tab showing Worca itself. activeTab then grants the extension Worca's own origin, and
-// Chrome sends the extension's requests there WITHOUT an Origin header. An E2E build cannot hold that grant (it needs a
-// real toolbar click), so this spec strips Origin from the sidebar's requests to Worca the same way, and the sidebar
-// must still connect through X-Worca-Extension (src/core/extension-pairing.mjs decideExtensionRequest).
 import { test, expect, configure, tokenFor, rawCall } from './fixtures.mjs';
 
 test('opened on Worca\'s own tab, with no Origin on its requests, the sidebar connects and loads its threads', async ({ context, sw, extensionId, worca }) => {
   const token = await tokenFor(worca, extensionId);
-  // A chat the sidebar must list: created as the extension would, so it is an Ask thread.
   const made = await rawCall(worca, 'POST', '/api/ask/threads', { origin: `chrome-extension://${extensionId}`, headers: { authorization: `Bearer ${token}` }, body: {} });
   expect(made.status, JSON.stringify(made.body)).toBe(201);
   await configure(sw, worca, { token });
   const ui = await context.newPage();
   await ui.goto(worca.url);
-  // No host permission for Worca's address, so tabs.query cannot match its URL: take the active tab instead.
   await ui.bringToFront();
   const { tabId, windowId } = await sw.evaluate(async () => { const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); return { tabId: t.id, windowId: t.windowId }; });
   const sidebar = await context.newPage();

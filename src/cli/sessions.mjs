@@ -1,12 +1,5 @@
-// src/cli/sessions.mjs
-// `worca sessions <run>` — a run's sessions from the terminal (session groups, Task 55; spec §6.4).
-//
-// Reads each session's trace FILE (`<runDir>/sessions/<sid>/trace.ndjson`) through the same report the API serves
-// (session-trace.mjs `sessionsReport`), so it works with no `worca ui` up and for runs owned by any process. `--json`
-// prints that report verbatim.
-
 import { getDb } from '../core/db.mjs';
-import { runDirForRow } from '../core/artifacts.mjs';
+import { runDirForRow } from '../core/runs/run-rows.mjs';
 import { sessionsReport } from '../core/session-trace.mjs';
 import { resolveRunRef } from './runs.mjs';
 import { formatSessionsReport, manifestLabelOf } from './render.mjs';
@@ -29,12 +22,11 @@ export async function cmdSessions(rest, { out, c, fail }) {
   const refs = rest.filter((a) => !a.startsWith('-'));
   if (refs.length > 1) fail(`one run id, got ${refs.length} (see: worca sessions help)`);
   const id = resolveRunRef(refs[0], fail);
-  // The columns runDirForRow routes on, plus the manifest the step labels come from.
   const row = getDb().prepare('SELECT id, target, project_key, workspace_key, stepper FROM pipelines WHERE id = ?').get(id);
-  if (!row) fail(`no run matches "${refs[0]}" (see: worca runs list)`);   // resolveRunRef already guarantees the row
+  if (!row) fail(`no run matches "${refs[0]}" (see: worca runs list)`);
   let report;
   try { report = await sessionsReport(await runDirForRow(row)); } catch (err) {
-    fail(`the run's sessions could not be read (${err?.code || err?.message || err})`);   // e.g. a sessions folder made unreadable
+    fail(`the run's sessions could not be read (${err?.code || err?.message || err})`);
   }
   if (json) { out(JSON.stringify(report, null, 2)); return 0; }
   if (!report.sessions.length) { out(`Run ${id} has no sessions.`); return 0; }

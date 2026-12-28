@@ -1,4 +1,3 @@
-// tools/demo/extension-video/lib/args.mjs — the recorder's command line (README.md "Flags").
 export function parseArgs(argv) {
   const o = { size: { width: 1920, height: 1080 }, headed: false, keep: false, webm: false, outDir: null };
   for (let i = 0; i < argv.length; i++) {
@@ -16,7 +15,6 @@ export function parseArgs(argv) {
   return o;
 }
 
-/** worca-extension-demo-20261014-1532.mp4 (local time). */
 export function outputName(d, ext) {
   const p = (n) => String(n).padStart(2, '0');
   return `worca-extension-demo-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.${ext}`;

@@ -1,5 +1,3 @@
-// test/agent-gen.test.mjs — mock-driven agent-builder engine (Mode A full draft,
-// Mode B metadata-only over pasted markdown, exactly-one terminal event, stop()).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -44,10 +42,6 @@ test('Mode A (no userMarkdown): mock drafts a normalized v2 meta + ## Ports mark
       assert.deepEqual(out.draft.meta.inputs.map((p) => p.id), ['plan']);
       assert.deepEqual(out.draft.meta.outputs.map((p) => p.id), ['review']);
       assert.equal(out.draft.meta.outputs[0].filename, 'review-{cycle}.md');
-      // normalizeMeta returns a FIXED key set that KEEPS the v1 channel fields for
-      // the duration of coexistence (P8 deletes them), so `consumes` is present on
-      // EVERY normalized meta, v1 or v2 — asserting it is undefined can never pass.
-      // What proves the mock went v2 is the port surface.
       assert.equal(out.draft.meta.portSummary, 'Reads plan; produces review.');
       assert.match(out.draft.markdown, /## Ports/);
     } },
@@ -110,9 +104,6 @@ test('a generated meta that breaks a v2 rule fails with the rules named', async 
   const gen = createAgentGen({ name: 'Bad Agent', purpose: 'p', claude: { mock: true } });
   const events = collect(gen);
   const { mkdir, writeFile } = await import('node:fs/promises');
-  // Replace the ONE seam that talks to claude, so the read-back sees exactly
-  // this meta: the gate is the subject, not the LLM. `run()` calls
-  // `this._runClaude(...)`, so an OWN property shadows the prototype method.
   gen._runClaude = async () => {
     await mkdir(gen.scratchDir, { recursive: true });
     await writeFile(gen.mdPath, '# Bad Agent\n\nbody\n', 'utf8');

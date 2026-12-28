@@ -1,7 +1,7 @@
-// test/tab-tools.test.mjs — what the chat's tab tools do and refuse (issue 1064 slice 3).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
+import { SELECTOR_MAX } from '../src/shared/element-snippet.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
@@ -9,12 +9,13 @@ let home, mirror, tools, captured, lib, _resetForTests;
 let revoked = 0;
 const DEDUPE = 'ask_0000eeee'; const CAP = 'ask_0000ffff';
 const CHAT = 'ask_0000aaaa'; const OTHER = 'ask_0000bbbb'; const BARE = 'ask_0000cccc';
-const THREADS = { [CHAT]: { owner: '', projectKey: 'app-1' }, [OTHER]: { owner: '', projectKey: 'app-2' }, [BARE]: { owner: '', projectKey: null },
+const WS = 'ask_0000a0a0'; const WS_EMPTY = 'ask_0000a0a1';
+const THREADS = { [WS]: { owner: '', projectKey: null, workspaceId: 'wks-1' }, [WS_EMPTY]: { owner: '', projectKey: null, workspaceId: 'wks-empty' },
+  [CHAT]: { owner: '', projectKey: 'app-1' }, [OTHER]: { owner: '', projectKey: 'app-2' }, [BARE]: { owner: '', projectKey: null },
   [DEDUPE]: { owner: '', projectKey: 'app-3' }, [CAP]: { owner: '', projectKey: 'app-4' } };
 const PNG = Buffer.from('\x89PNG fake');
 let shotOut = { note: null, painted: true, png: PNG, width: 1280, height: 800, title: 'T', text: 'page text', console: ['TypeError: x'] };
 let web = { enabled: true, allowedDomains: ['docs.example.com'] };
-/** A fake resolver: no test reaches the real DNS. rebind.example.com has one private answer among public ones. */
 const RESOLVE = async (h) => {
   if (h === 'rebind.example.com') return [{ address: '93.184.216.34' }, { address: '127.0.0.1' }];
   if (h === 'nxdomain.example.com') throw Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' });
@@ -33,8 +34,8 @@ before(async () => {
   tools = lib.createTabTools({
     mirror,
     thread: (id) => THREADS[id] || null,
+    workspaceMembers: async (id) => ({ 'wks-1': ['app-1', 'api-2'], 'wks-empty': [] })[id] || [],
     web: () => web,
-    // 4400: in the Actions range; 3000: only "All local ports" lets it in, so only for an address the person chose.
     previewRefusal: async (port, { model = false } = {}) => { refusals.push({ port, model });
       return port === 4400 || (port === 3000 && !model) ? null : `Port ${port} is outside the ports Worca previews`; },
     previewBase: async (port) => ({ origin: 'http://127.0.0.1:4317', prefix: `/preview/${port}/tok/`, done: () => { revoked += 1; } }),
@@ -107,6 +108,15 @@ test('addresses: the proxy\'s port rules, and web_fetch\'s allowlist for any oth
   ]);
 });
 
+test('the assistant gets the address of a tab without its query and fragment, which often hold a sign-in token', async () => {
+  const id = mirror.add('', `chat:${CHAT}`, { kind: 'browser', url: 'http://localhost:4400/cb?code=SIGNIN1#token=SIGNIN2' }).id;
+  const shot = await tools.screenshot(CHAT, { tabId: id });
+  const page = await tools.read(CHAT, { tabId: id });
+  assert.match(captured.url, /SIGNIN1/, 'the capture itself opens the whole address');
+  assert.deepEqual([shot.url, shot.caption, page.url],
+    ['http://localhost:4400/cb?…', 'Screenshot of http://localhost:4400/cb?…', 'http://localhost:4400/cb?…']);
+});
+
 test('open_tab: kinds, the project rule, and the assistant mark', async () => {
   await checkRows([
     { name: 'a chat with no project opens nothing', run: () => refuses(tools.open(BARE, { kind: 'files' }), 'NO_PROJECT') },
@@ -154,17 +164,22 @@ test('pick: local previews only, a selector Worca made, the element clipped at 2
   assert.deepEqual([captured.selector, captured.scale, captured.viewport], ['main > h1', 2, { width: 640, height: 480 }]);
   assert.equal(Buffer.from(r.png, 'base64').toString(), PNG.toString());
   assert.equal(revoked, r0 + 1, 'the pick\'s token is revoked too');
+  const longest = 'a'.repeat(SELECTOR_MAX);
+  await tools.pick({ url: 'http://localhost:4400/app', selector: longest, viewport: { width: 640, height: 480 } });
+  assert.equal(captured.selector, longest, 'the longest selector the page makes');
   shotOut = { note: null, painted: true, missing: true };
   await refuses(tools.pick({ url: 'http://localhost:4400/app', selector: '#gone' }), 'NOT_FOUND');
 });
 
 const FILE_ROWS = { 'src/a.js': { type: 'file', lines: 40 }, src: { type: 'dir' } };
 const notes = [];
-const fileTarget = async (threadId, { path, line, endLine }) => {
+const fileCalls = [];
+const fileTarget = async (threadId, { path, line, endLine, member }) => {
+  fileCalls.push({ threadId, path, member });
   const f = FILE_ROWS[path];
-  if (!f) throw new lib.TabToolError(`open_tab: ${path} is not in this chat's project`, 'NOT_FOUND');   // lib: the module before() imports
+  if (!f) throw new lib.TabToolError(`open_tab: ${path} is not in this chat's project`, 'NOT_FOUND');
   if (line != null && (f.type === 'dir' || line > f.lines)) throw new lib.TabToolError('open_tab: bad line', 'BAD_LINE');
-  return { path, type: f.type, ...(line ? { line } : {}), ...(endLine ? { endLine } : {}), root: null };
+  return { path, type: f.type, ...(line ? { line } : {}), ...(endLine ? { endLine } : {}), root: null, ...(member ? { member } : {}) };
 };
 
 test('open_tab files: path and line reach the mirror; refusals and bad input are errors that add nothing', async () => {
@@ -188,32 +203,34 @@ test('open_tab: an open file or address is brought forward, not opened twice; it
 });
 
 test('open_tab: a project-scope Files tab of the same path is NOT the chat\'s file (a new chat tab opens)', async () => {
-  // THREADS gains `[DEDUPE]: { owner: '', projectKey: 'app-3' }` with `const DEDUPE = 'ask_0000eeee';` (NOT ask_0000dddd:
-  // the file's read row uses that as the gone chat; a fresh project keeps the other project-scope fixtures untouched).
-  // The web policy fake allows docs.example.com (line ~84).
   mirror.replace('', 'project:app-3', [{ id: 'tab_proj1', kind: 'files', target: { path: 'src/a.js' }, at: 1 }]);
   const r = await tools.open(DEDUPE, { kind: 'files', path: 'src/a.js' }, { turn: 'T5' });
   assert.notEqual(r.tabId, 'tab_proj1');
   assert.equal(r.focused, undefined);
   assert.equal(mirror.list('', `chat:${DEDUPE}`).length, 1);
   mirror.replace('', 'project:app-3', [{ id: 'tab_proj2', kind: 'browser', url: 'https://docs.example.com/', at: 2 }]);
-  // an address in the project scope IS the same page: brought forward
   const b = await tools.open(DEDUPE, { kind: 'browser', url: 'https://docs.example.com/' }, { turn: 'T5' });
   assert.deepEqual([b.tabId, b.focused], ['tab_proj2', true]);
 });
 
 test('open_tab: at most 3 per turn (refusals free); a new turn starts again; endTurn forgets', async () => {
-  // its own chat (THREADS gains `[CAP]: { owner: '', projectKey: 'app-4' }`, `const CAP = 'ask_0000ffff';`): the five
-  // opens below must not meet the 8-pending limit together with the other rows' tabs of ask_0000aaaa
   const T = 'T3';
-  const base = tools.openCounts();   // the earlier rows' turns (T1, T2, T5) were never ended
+  const base = tools.openCounts();
   await refuses(tools.open(CAP, { kind: 'files', path: 'nope.js' }, { turn: T }), 'NOT_FOUND');
   for (const k of ['files', 'files', 'terminal']) await tools.open(CAP, { kind: k }, { turn: T });
   await refuses(tools.open(CAP, { kind: 'files' }, { turn: T }), 'TOO_MANY');
   assert.equal((await tools.open(CAP, { kind: 'files' }, { turn: 'T4' })).ok, true);
   tools.endTurn(T);
   assert.equal((await tools.open(CAP, { kind: 'files' }, { turn: T })).ok, true);
-  assert.equal(tools.openCounts(), base + 2);   // T3 again and T4
+  assert.equal(tools.openCounts(), base + 2);
+});
+
+test('open_tab: two calls at the same moment cannot share the last place of a turn', async () => {
+  const L = 'ask_0000adad'; THREADS[L] = { owner: '', projectKey: 'app-7' };
+  const open = () => tools.open(L, { kind: 'browser', url: 'http://localhost:4400/app' }, { turn: 'T9' });
+  for (let i = 0; i < 2; i += 1) await tools.open(L, { kind: 'files' }, { turn: 'T9' });
+  const [first, second] = await Promise.allSettled([open(), open()]);
+  assert.deepEqual([first.status, second.reason?.code], ['fulfilled', 'TOO_MANY']);
 });
 
 test('headerTabs: a mirrored files tab with a target lists its path and line', () => {
@@ -247,8 +264,67 @@ test('model-chosen addresses keep to the Actions range: open_tab and captures of
   assert.deepEqual(refusals.at(-1), { port: 3000, model: true });
   const id = (await tools.open(CHAT, { kind: 'browser', url: 'http://localhost:4400/mine' })).tabId;
   const rows = mirror.list('', `chat:${CHAT}`).map((t) => (t.id === id ? { ...t, url: 'http://localhost:3000/x' } : t));
-  mirror.replace('', `chat:${CHAT}`, rows);   // the person moved the assistant's tab to another port: it stays the assistant's
+  mirror.replace('', `chat:${CHAT}`, rows);
   await refuses(tools.screenshot(CHAT, { tabId: id }), 'PREVIEW_REFUSED');
   assert.deepEqual(refusals.at(-1), { port: 3000, model: true });
   assert.match(lib.modelPortRefusal(3000, { low: 4400, high: 4499 }), /Port 3000 .*4400–4499.*Ask the user to open it/);
+});
+
+test('workspace chat: no projectKey is MEMBER_REQUIRED listing the member keys; nothing is added', async () => {
+  const before = mirror.list('', `chat:${WS}`).length;
+  for (const kind of ['files', 'browser', 'terminal']) {
+    await assert.rejects(tools.open(WS, { kind }), (e) => e.code === 'MEMBER_REQUIRED' && /app-1, api-2/.test(e.message));
+  }
+  assert.equal(mirror.list('', `chat:${WS}`).length, before);
+});
+
+test('workspace chat: a key outside the workspace is NOT_MEMBER; an empty workspace is NO_PROJECT', async () => {
+  await assert.rejects(tools.open(WS, { kind: 'files', projectKey: 'zzz' }), (e) => e.code === 'NOT_MEMBER' && /app-1, api-2/.test(e.message));
+  await refuses(tools.open(WS_EMPTY, { kind: 'files', projectKey: 'app-1' }), 'NO_PROJECT');
+  assert.equal(mirror.list('', `chat:${WS}`).length, 0);
+});
+
+test('workspace chat: a Files tab on a member (fileTarget gets member; the mirror target carries it); without path, the member\'s folder', async () => {
+  fileCalls.length = 0;
+  const r = await tools.open(WS, { kind: 'files', path: 'src/a.js', line: 3, projectKey: 'api-2' });
+  assert.equal(r.projectKey, 'api-2');
+  assert.match(r.note, /of api-2/);
+  assert.equal(fileCalls[0].member, 'api-2');
+  assert.deepEqual(mirror.list('', `chat:${WS}`).find((x) => x.id === r.tabId).target, { path: 'src/a.js', line: 3, member: 'api-2' });
+  const d = await tools.open(WS, { kind: 'files', projectKey: 'app-1' });
+  assert.deepEqual(mirror.list('', `chat:${WS}`).find((x) => x.id === d.tabId).target, { path: '.', dir: true, member: 'app-1' });
+});
+
+test('workspace chat: a Terminal tab carries its member; a Browser tab stores none', async () => {
+  const t = await tools.open(WS, { kind: 'terminal', projectKey: 'app-1' });
+  assert.deepEqual(mirror.list('', `chat:${WS}`).find((x) => x.id === t.tabId).target, { member: 'app-1' });
+  assert.match(t.note, /opens in app-1's folder/);
+  const b = await tools.open(WS, { kind: 'browser', url: 'http://localhost:4400/ws', projectKey: 'app-1' });
+  assert.equal(mirror.list('', `chat:${WS}`).find((x) => x.id === b.tabId).target, null);
+});
+
+test('workspace chat: a Browser tab on a member, then screenshot_tab and read_tab on it', async () => {
+  shotOut = { note: null, painted: true, png: PNG, width: 1280, height: 800, title: 'T', text: 'page text', console: [] };
+  const b = await tools.open(WS, { kind: 'browser', url: 'http://localhost:4400/shot', projectKey: 'api-2' });
+  assert.equal((await tools.screenshot(WS, { tabId: b.tabId })).items[0].attId, 'att_00000001');
+  assert.equal((await tools.read(WS, { tabId: b.tabId })).text, 'page text');
+});
+
+test('a No-project chat naming a projectKey is still NO_PROJECT', async () => {
+  await refuses(tools.open(BARE, { kind: 'files', projectKey: 'app-1' }), 'NO_PROJECT');
+});
+
+test('project chat: its own projectKey is accepted, another is OUT_OF_SCOPE', async () => {
+  const r = await tools.open(CHAT, { kind: 'terminal', projectKey: 'app-1' });
+  assert.equal(r.projectKey, undefined);
+  assert.equal(mirror.list('', `chat:${CHAT}`).find((x) => x.id === r.tabId).target, null);
+  await refuses(tools.open(CHAT, { kind: 'terminal', projectKey: 'app-2' }), 'OUT_OF_SCOPE');
+});
+
+test('a refusal takes no slot: three valid opens still pass after one', async () => {
+  const T = 'T-slot';
+  await refuses(tools.open(WS, { kind: 'browser' }, { turn: T }), 'MEMBER_REQUIRED');
+  await refuses(tools.open(WS, { kind: 'browser', projectKey: 'zzz' }, { turn: T }), 'NOT_MEMBER');
+  for (const p of [4400]) for (const q of ['a', 'b', 'c']) await tools.open(WS, { kind: 'browser', url: `http://localhost:${p}/${q}`, projectKey: 'app-1' }, { turn: T });
+  tools.endTurn(T);
 });

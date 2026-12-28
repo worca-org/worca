@@ -1,7 +1,3 @@
-// test/ui-design-sound-card.test.mjs — the Design chat's two sound cards (ui/public/design/sound-card.mjs, buildSoundCard)
-// in the clarifying card's grammar: card 1 (sound or not, and the key when one is needed), card 2 (six voices with a
-// sample button beside each, the music), their answered and closed states. jsdom plays nothing, so play() and pause()
-// are stubbed on the prototype: each gives the element its own `paused` and records it.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -29,8 +25,6 @@ const ask = (over = {}, state = 'asking') => ({ kind: 'card', id: 'card_00000a01
 const pick = (over = {}, state = 'asking') => ({ kind: 'card', id: 'card_00000a02', state,
   card: { type: 'design-sound', step: 'pick', designId: 'd_1', heading: 'Voice and music', summary: 'Voice and music', voices: VOICES, pending: BRIEF, ...over } });
 
-/** The card on the page; `sent` records every onSubmit value; `answers` are what the next submits do, in order (a value
- *  resolves, an Error rejects); once they run out a submit resolves. */
 function mount(r, block, answers = []) {
   const sent = [];
   const el = buildSoundCard(r.doc, {
@@ -46,7 +40,6 @@ const tile = (root, label) => [...root.querySelectorAll('.qopt')].find((t) => t.
 const go = (el) => el.querySelector('.qpanel > .qpanel-foot > button.btn.btn-primary');
 const err = (el) => el.querySelector(':scope > .chat-rc-q-err');
 const type = (r, input, text) => { input.value = text; input.dispatchEvent(new r.win.Event('input', { bubbles: true })); };
-// The two glyphs, by their markup (icons.mjs `play`, `stop-square`): a sample button holds one or the other.
 const glyph = (btn) => btn.querySelector('svg path')?.getAttribute('d') ?? (btn.querySelector('svg rect') ? 'stop' : null);
 const PLAY = 'M8 5.5v13l10.5-6.5z';
 const played = (media) => media.filter(([what]) => what === 'play').map(([, el]) => el);

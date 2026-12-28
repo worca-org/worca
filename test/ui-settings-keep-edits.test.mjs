@@ -1,14 +1,3 @@
-// test/ui-settings-keep-edits.test.mjs
-// FEAT-1 (#1481): a settings-changed frame (another card saved, the theme or screen saver switched,
-// another tab, the CLI) repaints every Settings card from the stored values, EXCEPT a card with
-// unsaved edits: that card keeps all its fields and its Save stays active, with no message.
-// The REAL app.js against the REAL index.html under jsdom, booted once for the file (useSharedApp). Every card is
-// edited in one page, then the frame arrives, so one test checks each card type (and several cards dirty at once).
-// The app outlives a test, and a dirty card is exactly what it refuses to repaint: cleanPage() undoes what a test
-// typed, puts the stored settings back, and fails if any card is still dirty.
-// R-po-5's "Chat runs" has no card on this page: the global Settings page holds no Chat-runs card with a
-// Save button (its source-branch card is per project; the chat links and role cards save on pick and have
-// no unsaved state). The 15 cards with a Save button here, plus Away, are every card that can hold edits.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { edit as editNode, lastToast } from './helpers/feedback.mjs';
@@ -42,8 +31,6 @@ const storedSettings = () => ({
   app: {},
 });
 
-// What the server holds. gates: a path -> promise the fetch waits for, so a test can type while a card's paint is in
-// flight. Each test starts from a new one (cleanPage).
 const storedBox = () => ({ settings: storedSettings(), awayTimeZone: 'UTC', awayToggle: 'auto', gates: {} });
 let box = storedBox();
 let posts = [];
@@ -80,16 +67,13 @@ function fetchHandler(u, opts) {
 
 const app = useSharedApp({ before, beforeEach, after }, {
   fetchHandler, resetHash: 'settings',
-  // app.js makes its own `new Event(…)` (the tags editor), which jsdom takes only from its own window.
   setup: (window) => Object.defineProperty(globalThis, 'Event', { value: window.Event, configurable: true, writable: true }),
 });
 const $ = (sel) => app.document.querySelector(sel);
 const settle = (n = 6) => app.settle(n);
 const frame = async () => { app.recv({ type: 'settings-changed' }); await settle(); };
-/** A change stored elsewhere (another card, tab or the CLI): the server has it, this page has not read it yet. */
 const storeElsewhere = (patch) => { box = { ...box, settings: { ...box.settings, ...patch } }; };
 
-// Every control a test typed in, with the value it showed before: cleanPage puts them back.
 let typedIn = [];
 function edit(node, value) {
   typedIn = [...typedIn, { node, was: shown(node) }];
@@ -97,14 +81,12 @@ function edit(node, value) {
 }
 
 async function cleanPage() {
-  // Undo only in cards still dirty: a saved card is clean on what it saved, and the frame below repaints it.
   for (const { node, was } of [...typedIn].reverse()) {
     const card = node.closest('section.card');
     if (card && dirtyMarkShown(card)) editNode(app.window, node, was);
   }
   typedIn = [];
-  delete $('#night-mode-host').dataset.dirty;    // the Away form's own unsaved flag, which a put-back value leaves set
-  // A Save shows "Saved" for 2 s and does not go grey meanwhile: end that now, as toIdle would.
+  delete $('#night-mode-host').dataset.dirty;
   for (const btn of app.document.querySelectorAll('section.card [data-fb-state="done"]')) btn.removeAttribute('data-fb-state');
   box = storedBox();
   await frame();
@@ -117,7 +99,6 @@ async function cleanPage() {
 }
 beforeEach(cleanPage);
 
-// What a person types into a control: a value that differs from the one it shows.
 function typedValue(node) {
   if (node.type === 'checkbox') return !node.checked;
   if (node.tagName === 'SELECT') return [...node.options].map((o) => o.value).find((v) => v !== node.value);
@@ -125,8 +106,6 @@ function typedValue(node) {
 }
 const shown = (node) => (node.type === 'checkbox' ? node.checked : node.value);
 
-// One row per Settings card type: the control the person edits, a control they leave alone, and the
-// stored change that lands "elsewhere" (a repaint would write it over the card).
 const chatEv = (n) => app.document.querySelectorAll('#chat-settings-host input.chat-ev')[n];
 const CARDS = [
   { name: 'General', save: 'settingsSave', edit: () => $('#settingsRoot'), rest: () => $('#settingsProjectsRoot'), elsewhere: () => ({ projectsRoot: '/p/elsewhere' }) },
@@ -159,7 +138,6 @@ test('every Settings card with unsaved edits keeps them, untouched fields too, t
     edit(target, typed);
     typedCards.push({ typed, restShown: c.rest ? shown(c.rest()) : null });
   }
-  // The Away card: edited like a person does, through its own form.
   const strategy = $('#night-mode-host .night-strategy');
   assert.ok(strategy, 'the Away form is painted');
   const awayTyped = typedValue(strategy);
@@ -169,7 +147,6 @@ test('every Settings card with unsaved edits keeps them, untouched fields too, t
   const toastsBefore = toasts();
   for (const c of CARDS) assert.equal($(`#${c.save}`).disabled, false, `${c.name}: Save is active after typing`);
 
-  // Several frames in a row, each with stored values that differ from every card's fields.
   for (const c of CARDS) storeElsewhere(c.elsewhere(box.settings));
   box = { ...box, awayTimeZone: 'Asia/Tokyo' };
   await frame();
@@ -211,7 +188,7 @@ test('saving a card never cleans another card with unsaved edits; the saved card
   posts = [];
   $('#networkWaitSave').click();
   await settle();
-  await frame();                                 // the broadcast the save caused
+  await frame();
   assert.equal(posts.length, 1);
   assert.equal($('#networkWaitMaxMin').value, '480', 'the saved card shows what was saved');
   assert.equal(dirtyMarkShown(cardOf('networkWaitSave')), false, 'and is clean');
@@ -220,7 +197,6 @@ test('saving a card never cleans another card with unsaved edits; the saved card
   assert.equal($('#runLimitsMaxRuns').value, '6');
   assert.equal($('#runLimitsSave').disabled, false);
 
-  // A kept card still saves normally: its typed values are stored, shown, and Save goes grey.
   posts = [];
   $('#budgetSave').click();
   await settle();
@@ -233,7 +209,7 @@ test('saving a card never cleans another card with unsaved edits; the saved card
 
 test('a card saved in another tab keeps this tab\'s edits, and this tab\'s Save then wins without a warning (R-po-10)', async () => {
   edit($('#budgetPerPipeline'), '25');
-  storeElsewhere({ pipelineCostLimitUsd: 10 });      // the other tab's save of the same card
+  storeElsewhere({ pipelineCostLimitUsd: 10 });
   await frame();
   assert.equal($('#budgetPerPipeline').value, '25');
   assert.equal($('#budgetSave').disabled, false);
@@ -257,7 +233,7 @@ test('the Away card keeps its form but its status summary still refreshes (R-po-
   edit(strategy, typed);
   const summaryBefore = $('#night-mode-host .away-summary').textContent;
   awayReads = 0;
-  box = { ...box, awayTimeZone: 'Asia/Tokyo', awayToggle: 'on' };   // "I'm away now" was pressed elsewhere: the summary line says so
+  box = { ...box, awayTimeZone: 'Asia/Tokyo', awayToggle: 'on' };
   await frame();
   assert.ok(awayReads > 0, 'the Away body is read again');
   assert.notEqual($('#night-mode-host .away-summary').textContent, summaryBefore, 'the status summary is refreshed');
@@ -281,8 +257,6 @@ test('a card edited while its own paint awaits a fetch keeps the edit (Chat, Wor
     box = { ...box, gates: { [path]: gate } };
     return () => { box = { ...box, gates: {} }; release(); };
   };
-  // loadSettings awaits the Workspace scan paint before it starts the Chat paint, so each card gets its own
-  // frame: the gate parks that card's paint on its fetch while the card is still clean, then the person types.
   const releaseChat = gateOn('/api/chat/status');
   await frame();
   const ev = chatEv(0);

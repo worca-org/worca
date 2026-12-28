@@ -1,4 +1,3 @@
-// test/readiness-settings.test.mjs — the project-only `readiness.ignore` setting (a list of check ids to skip).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';

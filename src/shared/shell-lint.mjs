@@ -1,20 +1,8 @@
-// src/shared/shell-lint.mjs
-// A conservative, POSIX-sh lint for the shell Command param. Pure and total: text in,
-// warnings out, never throws, never runs anything. The rule is "when in doubt, no
-// warning" — a warning only ever informs (the validator rule V33 is a warning, Save
-// is gated on errors alone), but a false alarm still teaches authors to ignore it.
-//
-// One O(n) pass over a stack of frames (quotes, substitutions, braces, arithmetic).
-// Keywords (if/fi, do/done, case/esac) count only in the top-level frame and only at
-// command position; heredoc bodies, comments and quoted text are skipped, never read.
-
 export const MAX_SHELL_WARNINGS = 20;
 export const SHELL_LINT_CODES = Object.freeze([
   'quote-single', 'quote-double', 'backtick', 'quote-ansi', 'subst', 'heredoc',
   'if-open', 'fi-stray', 'do-open', 'done-stray', 'case-open', 'esac-stray']);
 
-// A quote pairs with the next one of its kind, so a quote left open earlier shows up at the LAST one the shell
-// reads: the message names both possibilities instead of pointing at the wrong line with certainty.
 const MESSAGES = Object.freeze({
   'quote-single': () => "This single quote (') or an earlier one is never closed.",
   'quote-double': () => 'This double quote (") or an earlier one is never closed.',
@@ -31,7 +19,6 @@ const MESSAGES = Object.freeze({
 });
 
 const BLANK = new Set([' ', '\t', '\r']);
-// Ends a bare word. Quote-ish characters also end it, but glue it to what follows.
 const WORD_BREAK = new Set([' ', '\t', '\r', '\n', ';', '&', '|', '(', ')', '<', '>', "'", '"', '`', '$', '\\']);
 const GLUE = new Set(["'", '"', '`', '$', '\\']);
 const CMD_WORDS = new Set(['then', 'do', 'else', 'elif', 'if', 'while', 'until', 'time']);
@@ -42,7 +29,6 @@ const NORMAL = new Set(['top', 'subst', 'paren', 'bt']);
 const isNameStart = (ch) => /[A-Za-z_]/.test(ch);
 const isNameChar = (ch) => /[A-Za-z0-9_]/.test(ch);
 
-/** @returns {Array<{line:number, code:string, message:string}>} 1-based line, sorted by line then code, at most MAX_SHELL_WARNINGS */
 export function lintShell(text) {
   if (typeof text !== 'string' || text === '') return [];
   const s = text.replace(/\r\n/g, '\n');
@@ -55,9 +41,9 @@ export function lintShell(text) {
   const out = [];
   const report = (line, code, arg) => out.push({ line, code, message: MESSAGES[code](arg) });
   const stack = [{ kind: 'top', line: 1, depth: 0 }];
-  const blocks = [];                 // open if / do / case: { kind, line, then, idx }
-  const byKind = { if: [], do: [], case: [] };   // the same blocks per kind, so a closer finds its opener in O(1)
-  const pending = [];                // heredocs queued for the next newline: { word, strip, line }
+  const blocks = [];
+  const byKind = { if: [], do: [], case: [] };
+  const pending = [];
   const push = (kind, at, extra) => stack.push({ kind, line: lineOf[at], depth: 0, ...extra });
   const open = (kind, at) => {
     const b = { kind, line: lineOf[at], then: false, idx: blocks.length };
@@ -69,11 +55,10 @@ export function lintShell(text) {
     if (b.kind === 'if' && !b.then) return;
     report(b.line, `${b.kind}-open`);
   };
-  let cmd = true;                    // command position (meaningful in the top frame only)
+  let cmd = true;
   let i = 0;
   let stopped = false;
 
-  /** `$` at i in a normal, dq or brace frame: push the frame it opens, or consume a plain `$x`. */
   const dollar = (inQuotes) => {
     const nx = s[i + 1];
     if (nx === '(') {
@@ -85,7 +70,6 @@ export function lintShell(text) {
     else i += 1;
   };
 
-  /** The delimiter word after `<<`, quotes and backslashes stripped. Returns null when there is none. */
   const heredocWord = (from) => {
     let j = from;
     let word = '';
@@ -102,7 +86,6 @@ export function lintShell(text) {
     return word === '' ? null : { word, end: j };
   };
 
-  /** Skip every queued heredoc body, starting at the line after a newline. */
   const skipBodies = () => {
     for (const h of pending) {
       let found = false;
@@ -166,7 +149,6 @@ export function lintShell(text) {
       default:
     }
 
-    // A normal frame: top, subst, paren or bt.
     const top = f.kind === 'top';
     if (c === '\n') {
       i += 1;

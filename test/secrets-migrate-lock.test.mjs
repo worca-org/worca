@@ -1,6 +1,3 @@
-// test/secrets-migrate-lock.test.mjs — the migration lock across processes (test/fixtures/secrets/settings-child.mjs
-// `migrate`): a dead holder's lock is taken over, two overlapping starts migrate once, and a live holder past the wait
-// gives `busy` with nothing written, after which the next start completes.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';

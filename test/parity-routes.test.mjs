@@ -1,4 +1,3 @@
-// test/parity-routes.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -32,7 +31,6 @@ test('routesFromStack throws on a non-string /api path and on a mount it cannot 
   assert.throws(() => routesFromStack([{ name: 'router', mount: null, stack: [] }]), /mount path/);
 });
 
-// A tree whose node_modules/express is Express 4 (the express4 alias) or 5, with the same routes in each major's syntax.
 function expressTree(t, major) {
   const root = tmpDir(`parity-x${major}-`); t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'ui')); mkdirSync(join(root, 'node_modules'));
@@ -79,7 +77,6 @@ test('signed out: 401 everywhere except the public routes (health and the three 
   const ingress = { method: 'POST', path: '/api/ingress/teams/:plugin/:channelId/:token' };
   assert.equal(judgeSignedOut({ ...ingress, status: 404 }, pub), null);
   for (const status of [200, 500, 'crashed']) assert.match(judgeSignedOut({ ...ingress, status }, pub), /not a 4xx/, String(status));
-  // the git automations webhooks (#711) answer 404 to an unsigned call, before any guard
   for (const path of ['/api/ingress/github', '/api/ingress/azure']) assert.equal(judgeSignedOut({ method: 'POST', path, status: 404 }, pub), null, path);
 });
 

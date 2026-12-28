@@ -1,6 +1,3 @@
-// test/extension-e2e-sw-handle.test.mjs — the E2E `sw` fixture's worker resolution (e2e/extension/sw-handle.mjs), on
-// fake Playwright contexts: it must pick the extension's own worker, wait until its chrome.* APIs are bound, and
-// re-resolve the live worker when Chrome restarts it mid-test (CI flake: chrome.storage undefined in theme.spec).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { extensionWorker, extensionWorkerHandle } from '../e2e/extension/sw-handle.mjs';
@@ -9,7 +6,6 @@ const EXT = 'chrome-extension://abcdefghijklmnop/background.js';
 const READY = { chrome: { storage: { local: {} } }, test: {} };
 const CLOSED = 'worker.evaluate: Target page, context or browser has been closed';
 
-/** A fake Playwright Worker: evaluate runs `fn` with this worker's chrome / __worcaTest installed as globals. */
 function fakeWorker(url, env = READY) {
   const w = {
     url: () => url, env, closed: false, calls: 0,
@@ -29,7 +25,6 @@ function fakeWorker(url, env = READY) {
   return w;
 }
 
-/** A fake BrowserContext: serviceWorkers() lists `workers`; waitForEvent hands out `later` in order, filtered. */
 function fakeContext(workers = [], later = []) {
   const ctx = {
     workers, waits: [],
@@ -63,7 +58,7 @@ test('waits for the extension worker with a predicate that skips other workers',
 });
 
 test('polls until chrome.storage.local and the test hooks are bound in the worker', async () => {
-  const ext = fakeWorker(EXT, { chrome: {}, test: undefined });   // chrome exists, chrome.storage does not yet
+  const ext = fakeWorker(EXT, { chrome: {}, test: undefined });
   let polls = 0;
   const evaluate = ext.evaluate;
   ext.evaluate = async (fn, arg) => { if (++polls === 3) ext.env = READY; return evaluate(fn, arg); };
@@ -93,7 +88,7 @@ test('a worker restarted mid-test: the handle re-resolves and evaluates in the n
   const first = fakeWorker(EXT);
   const ctx = fakeContext([first]);
   const sw = await extensionWorkerHandle(ctx, { timeout: 2000, interval: 5 });
-  first.closed = true;                               // Chrome stopped it; Playwright drops it from the list a bit later
+  first.closed = true;
   setTimeout(() => { ctx.workers = [fakeWorker(EXT)]; }, 20);
   const seen = await sw.evaluate(() => globalThis.__worcaTest);
   assert.equal(seen, READY.test);
@@ -108,7 +103,7 @@ test('a closed-target error during the call is retried in the new worker', async
   let ran = 0;
   const evaluate = first.evaluate;
   first.evaluate = async (fn, arg) => {
-    if (fn.length === 1) { first.closed = true; ctx.workers = [second]; throw new Error(CLOSED); }   // the caller's fn, not the probe
+    if (fn.length === 1) { first.closed = true; ctx.workers = [second]; throw new Error(CLOSED); }
     return evaluate(fn, arg);
   };
   assert.equal(await sw.evaluate((x) => { ran += 1; return x * 2; }, 21), 42);

@@ -1,26 +1,10 @@
-// src/core/bridge/translate/responses-request.mjs
-// Anthropic Messages API request -> OpenAI Responses API request
-// (2026-09-23-bridge-openai-responses-design.md §7). Pure, same contract as
-// toChatRequest: `{body, warnings}` or `{error}`. Stateless by design —
-// `store: false` and the full history as `input` items every turn; the
-// model's encrypted reasoning comes back inside the thinking blocks the CLI
-// echoes (the reasoning marker, common.mjs) and is replayed as `reasoning`
-// items for the SAME upstream model only.
-
 import {
   SERVER_TOOL_RE, textOf, imageUrl, flattenToolResult, referencedToolNames,
   requestedEffort, mapEffort, decodeReasoningMarker,
 } from './common.mjs';
 
-/** OpenAI (and Copilot) reject max_output_tokens below this. */
 const MIN_OUTPUT_TOKENS = 16;
 
-/**
- * Translate one Messages API request body.
- * @param {object} body  the Anthropic request as the CLI sent it
- * @param {{upstreamModel:string, capabilities?:{toolCalls?:boolean, vision?:boolean, reasoning?:boolean, maxOutputTokens?:number, reasoningEfforts?:string[]}}} opts
- * @returns {{body?:object, warnings:string[], error?:{type:string,message:string}}}
- */
 export function toResponsesRequest(body, { upstreamModel, capabilities = {} } = {}) {
   const caps = capabilities || {};
   const warnings = [];
@@ -31,18 +15,15 @@ export function toResponsesRequest(body, { upstreamModel, capabilities = {} } = 
   if (!body || typeof body !== 'object') return fail('request body must be an object');
 
   const input = [];
-  // Append a content part to the trailing message item of `role`, or open a new one.
   const pushPart = (role, part) => {
     const last = input[input.length - 1];
     if (last && last.role === role && Array.isArray(last.content)) last.content.push(part);
     else input.push({ role, content: [part] });
   };
 
-  // ── system ──
   const instructions = textOf(body.system);
   if (Array.isArray(body.system) && body.system.some((b) => b && b.cache_control)) warn('cache_control');
 
-  // ── messages → input items ──
   const src = Array.isArray(body.messages) ? body.messages : [];
   for (const m of src) {
     if (!m || typeof m !== 'object') continue;
@@ -50,7 +31,6 @@ export function toResponsesRequest(body, { upstreamModel, capabilities = {} } = 
     if (blocks.some((b) => b && b.cache_control)) warn('cache_control');
 
     if (m.role === 'system') {
-      // The CLI's mid-conversation system message (beta mid-conversation-system).
       const text = textOf(blocks);
       if (text) input.push({ role: 'system', content: [{ type: 'input_text', text }] });
       continue;
@@ -69,19 +49,13 @@ export function toResponsesRequest(body, { upstreamModel, capabilities = {} } = 
           if (mk && mk.model === upstreamModel) {
             const text = b.type === 'thinking' && typeof b.thinking === 'string' ? b.thinking : '';
             input.push({ type: 'reasoning', summary: text ? [{ type: 'summary_text', text }] : [], encrypted_content: mk.encrypted });
-          } else warn('thinking');   // another model's reasoning, or a real Claude signature
+          } else warn('thinking');
         } else warn(b.type);
       }
-      // A reasoning item must be followed by the message / call it was produced
-      // with — the upstream rejects one left dangling (a reasoning-only turn:
-      // output spent on reasoning, or cut by a filter). Drop it; the model
-      // re-reasons, as on the chat path, which drops thinking-only turns.
       while (input.length > turnStart && input[input.length - 1].type === 'reasoning') { input.pop(); warn('thinking'); }
       continue;
     }
 
-    // user: tool outputs first (they answer the calls just made), then the
-    // rest of the message, then images relocated out of the tool results.
     const results = blocks.filter((b) => b && b.type === 'tool_result');
     const rest = blocks.filter((b) => b && b.type !== 'tool_result');
     const relocated = [];
@@ -110,7 +84,6 @@ export function toResponsesRequest(body, { upstreamModel, capabilities = {} } = 
     for (const u of relocated) pushPart('user', { type: 'input_image', image_url: u });
   }
 
-  // ── tools ──
   const referenced = referencedToolNames(src);
   let tools;
   if (Array.isArray(body.tools) && body.tools.length) {
@@ -134,7 +107,6 @@ export function toResponsesRequest(body, { upstreamModel, capabilities = {} } = 
     if (!tools.length) tools = undefined;
   }
 
-  // ── tool_choice ──
   let toolChoice;
   let parallel;
   const tc = body.tool_choice;
@@ -146,7 +118,6 @@ export function toResponsesRequest(body, { upstreamModel, capabilities = {} } = 
     if (tc.disable_parallel_tool_use === true) parallel = false;
   }
 
-  // ── assemble ──
   const reasoning = caps.reasoning === true;
   const out = { model: upstreamModel };
   if (instructions) out.instructions = instructions;
@@ -165,13 +136,9 @@ export function toResponsesRequest(body, { upstreamModel, capabilities = {} } = 
   if (typeof body.temperature === 'number') { if (reasoning) warn('temperature'); else out.temperature = body.temperature; }
   if (typeof body.top_p === 'number') { if (reasoning) warn('top_p'); else out.top_p = body.top_p; }
   if (body.top_k !== undefined) warn('top_k');
-  if (Array.isArray(body.stop_sequences) && body.stop_sequences.length) warn('stop_sequences');   // Responses has no `stop`
+  if (Array.isArray(body.stop_sequences) && body.stop_sequences.length) warn('stop_sequences');
   if (body.metadata !== undefined) warn('metadata');
-  // context_management (the CLI's thinking-clearing edits) is dropped silently:
-  // it rides every turn and has no upstream equivalent.
 
-  // ── reasoning: always ask for the summary and the encrypted reasoning, so
-  // every reasoning item can be replayed next turn (§8) ──
   const effort = requestedEffort(body);
   if (reasoning) {
     out.reasoning = { summary: 'auto' };

@@ -1,12 +1,10 @@
-// test/db-migrate-v53.test.mjs — v53 = ask_threads.engine (#635, the engine an Ask chat is locked to). An INCREMENTAL_COLUMNS
-// entry: a v52 DB without the column gains it on open through the hoisted repairSchemaGaps (no ladder step).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { getDb, SCHEMA_VERSION, _resetForTests } from '../src/core/db.mjs';
+import { cols } from './helpers/db-shape.mjs';
 
 useTempHome(after);
-const cols = (db, t) => db.prepare(`PRAGMA table_info(${t})`).all().map((r) => r.name);
 
 test('a DB stamped 52 without ask_threads.engine gains it; user_version reads the current version', () => {
   let db = getDb();

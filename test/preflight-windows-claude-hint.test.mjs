@@ -1,6 +1,3 @@
-// test/preflight-windows-claude-hint.test.mjs — the actionable explanation for
-// "spawn claude ENOENT" on native Windows with an npm-installed Claude Code
-// (PATH resolves .exe only; Node refuses .cmd/.bat shims without a shell).
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, rmSync } from 'node:fs';
@@ -38,7 +35,6 @@ test('win32 + claude.exe reachable on PATH: not this problem (null)', () => {
 test('win32 + WORCA_CLAUDE_BIN pointing at a .cmd explicitly: explains (Node would EINVAL it)', () => {
   const msg = explainUnspawnableClaude(SHIM, { ...WIN, exists: has(SHIM) });
   assert.ok(msg && msg.includes(SHIM));
-  // …but an explicit .exe path that is missing is a real ENOENT, not the shim story.
   assert.equal(explainUnspawnableClaude('C:\\x\\claude.exe', { ...WIN, exists: () => false }), null);
 });
 
@@ -47,9 +43,6 @@ test('malformed bin falls back to "claude" and never throws', () => {
   assert.equal(explainUnspawnableClaude(undefined, { ...WIN, exists: () => { throw new Error('boom'); } }), null);
 });
 
-// Wiring: runClaude's spawn-failure error on POSIX stays the plain OS error (a real
-// .cmd shim sits in a temp dir). The win32 wiring is pinned in
-// test/preflight-npm-claude-resolve.test.mjs (the same claude-runner ENOENT line).
 let prevMock, prevOrch, prevPath, platformDesc, dir;
 beforeEach(() => {
   prevMock = process.env.WORCA_MOCK; prevOrch = process.env.ORCH_MOCK; prevPath = process.env.PATH;

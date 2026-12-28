@@ -1,6 +1,3 @@
-// test/chat-sender-allowlist.test.mjs — G18: the chat allowlist can name SENDERS
-// (allowedUserIds), not only chats, and /direct is off in group chats unless the
-// sender is listed or the channel opts in (directInGroups).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -28,7 +25,6 @@ function fixture(config, { pending = null } = {}) {
   };
   const chatContext = createChatContext(join(worcaHome(), `chat-context-${Math.random().toString(36).slice(2)}.json`));
   const router = createCommandRouter({ actions, chatContext, logger: () => {} });
-  // `isGroup: undefined` sends no chat type at all (meta: {}); left out, the chat is a group.
   const send = (text, opts = {}) => router.handleIncoming({
     plugin: 'p', channelId: 'main', platform: 'testchat',
     channelConfig: config,

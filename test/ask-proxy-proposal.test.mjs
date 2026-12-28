@@ -1,5 +1,3 @@
-// test/ask-proxy-proposal.test.mjs — src/core/ask/proxy-proposal.mjs: the propose_network_proxy_change /
-// propose_corporate_proxy_on validators and the card's event text. The preview is the real PUT validation + merge.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createProxyChangeValidator, createProxyFlagValidator, proxyEventPrompt, proxyNoticeText, PROXY_LIVE_NOTE } from '../src/core/ask/proxy-proposal.mjs';

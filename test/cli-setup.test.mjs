@@ -1,6 +1,3 @@
-// test/cli-setup.test.mjs
-// `worca setup --from FILE` (src/cli/setup.mjs, D16, AC-5.8): applies the file with one settings write and asks
-// only for the questions it leaves out; a refused file exits 2 with the field named.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
@@ -31,7 +28,6 @@ const run = async (argv, text = '') => {
   return { code, lines, errs, asked };
 };
 const file = (obj) => { const p = join(home, `t-${Math.random().toString(36).slice(2)}.json`); writeFileSync(p, JSON.stringify(obj)); return p; };
-// Every test starts from an empty settings.json, so none depends on what an earlier test wrote (qa-2-7).
 const fresh = (text = '{}') => { mkdirSync(join(home, '.worca-cc'), { recursive: true }); writeFileSync(settingsPath, text); };
 
 test('AC-5.8: applies the file and asks only for what it leaves out', async () => {
@@ -44,7 +40,7 @@ test('AC-5.8: applies the file and asks only for what it leaves out', async () =
   const left = CLI_QUESTIONS.filter((q) => !['work.uiLevel', 'work.runEngine', 'work.pipelineCostLimitUsd', 'models.modelRoles.claude.deep'].includes(q.key));
   const r = await run(['--from', p], `${'\n'.repeat(left.length)}y\n`);
   assert.equal(r.code, 0, r.errs.join('\n'));
-  assert.equal(r.asked.length, left.length + 1);                         // the left-out questions, then the confirm
+  assert.equal(r.asked.length, left.length + 1);
   assert.deepEqual(r.asked.slice(0, -1).map((q) => q.split(' [')[0]), left.map((q) => q.label));
   assert.equal(r.asked.at(-1), 'Apply these changes? [y/N] ');
   assert.ok(r.lines.includes('  Per-run limit ($): not set → 8'), r.lines.join('\n'));
@@ -105,7 +101,7 @@ test('a record field prints each changed sub-key before the confirm', async () =
   assert.equal(r.code, 0, r.errs.join('\n'));
   assert.ok(r.lines.includes('  Sync before run · beforeRun: not set → true'), r.lines.join('\n'));
   assert.ok(r.lines.includes('  Sync before run · onDiverged: not set → ask'), r.lines.join('\n'));
-  assert.equal(r.lines.some((l) => /remote/.test(l)), false);           // an unchanged sub-key is not listed
+  assert.equal(r.lines.some((l) => /remote/.test(l)), false);
 });
 
 test('AC-5.5 in the CLI: a refused file exits 2, names the field and writes nothing', async () => {
@@ -135,7 +131,6 @@ test('the setup assistant\'s repro body plans the same with the CLI\'s deps (sha
   const plan = await planSetupApply({ access: { copilot: { importModels: ['claude-opus-5.5'] } }, models: { modelRoles: roles, testRoles: true } }, CLI_APPLY_DEPS);
   assert.deepEqual(plan.written, ['modelRoles']);
   assert.deepEqual(plan.values.modelRoles, roles);
-  // Every job is tested: deep on the import, the other two on Worca's picks.
   assert.deepEqual(plan.steps.map((s) => [s.id, s.importedBy ?? null]), [['copilot-import', null], ['role-test.claude.deep', 'copilot-import'],
     ['role-test.claude.everyday', null], ['role-test.claude.quick', null]]);
 });

@@ -87,8 +87,6 @@ describe('engines module', () => {
       });
     });
 
-    // A Worca run writes <runRoot>/CLAUDE.md above the checkout, and Claude Code reads AGENTS.md only when no CLAUDE.md is in
-    // its working folder or above it (code.claude.com/docs/en/memory#agents-md): in a run it never reads AGENTS.md by itself.
     it('AGENTS.md alone does not reach Claude Code in a Worca run, so it fails for Claude Code', async () => {
       await withRepo(async (dir) => {
         writeFileSync(join(dir, 'AGENTS.md'), '# a');
@@ -189,7 +187,7 @@ describe('engines module', () => {
         assert.ok(r1.repository.failing.includes('commands.test'));
         const r2 = evaluateEngines(facts, { ignore: ['commands.test'], env: NO_LOCKS });
         assert.ok(!r2.repository.failing.includes('commands.test'));
-        assert.equal(r2.repository.level, 'ready'); // the remaining failures are info-only
+        assert.equal(r2.repository.level, 'ready');
         assert.equal(r2.checks.find((r) => r.id === 'commands.test').status, 'ignored');
       });
     });
@@ -537,7 +535,7 @@ describe('evaluateEngines v2', () => {
     await withRepo(async (dir) => { writeFileSync(join(dir, 'CLAUDE.md'), '# x\n'); commitAll(dir); }, async (dir) => {
       const r = evaluateEngines(await collectFacts(dir), { env: {} });
       assert.equal(r.engines.claude.level, 'ready');
-      assert.equal(r.engines.codex.level, 'not-ready');            // no AGENTS.md
+      assert.equal(r.engines.codex.level, 'not-ready');
       assert.deepEqual(r.engines.codex.failing, ['instructions.present']);
       assert.ok(['ready', 'partial'].includes(r.repository.level));
       assert.ok(r.checks.every((c) => c.scope === 'repository' ? c.engine === undefined : typeof c.engine === 'string'));

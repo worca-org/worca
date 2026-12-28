@@ -1,14 +1,10 @@
-// test/ask-policy-tools.test.mjs
-// The team-policy side of the Ask Worca tools (docs/team-policy.md "Chat") over a fake
-// deps.policy bundle: list_projects' `policy` field, get_team_policy's shape (rows, the
-// workspaceRuns block, catalogs, plugins, deviations, the pinned default, the no-policy answer),
-// propose_policy_change's pin fill, get_run's policy block and a team-cap pause, and the policy
-// fields on the team-metrics tools.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAskTools, AskToolError } from '../src/core/ask/tools.mjs';
+import { createAskTools, AskToolError } from './helpers/ask-tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
+import { pin as policyPin } from '../src/core/ask/policy-proposal.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
+import { pauseDetailLine } from '../src/shared/cli-finding.mjs';
 import { effectiveRows, capSummary } from '../src/core/policy/effective.mjs';
 import { FIELDS } from '../src/core/policy/registry.mjs';
 import { aggregate } from '../src/shared/team-metrics/aggregate.mjs';
@@ -68,7 +64,7 @@ const CATALOG = {
 };
 const RUN_ROW = (over = {}) => ({ id: 'aaaa0001', project_key: 'gw-00000001', title: 'Fix login', status: 'paused', started_at: '2026-09-18T09:00:00Z', branch: '{}', ...over });
 const base = {
-  buildCatalog: async () => CATALOG, pinnedScope: () => pin, redact: redactAskText, limits: ASK_LIMITS,
+  buildCatalog: async () => CATALOG, pinnedScope: () => pin, pins: { policy: policyPin }, redact: redactAskText, pauseDetailLine, limits: ASK_LIMITS,
   readStoreMeta: () => ({ name: 'gateway' }), totalsFor: () => ({ cost: 10.4 }), hasDiffPatch: async () => false,
   findPipelineRowById: (id) => ROWS[id] || null, lookupPipelineRow: () => null,
 };
@@ -77,6 +73,7 @@ const ROWS = {
     resume_point: JSON.stringify({ pauseReason: 'cost_pipeline_policy', pauseDetail: 'team cost cap reached ($10.00 >= $10.00, acme/gateway)' }) }),
   aaaa0002: RUN_ROW({ id: 'aaaa0002', status: 'done', policy_state: JSON.stringify({ home: 'acme/gateway', overrides: ['pipeline'], reason: `release hotfix ${SECRET}` }), resume_point: JSON.stringify({ pauseReason: 'cost_pipeline_policy' }) }),
   aaaa0003: RUN_ROW({ id: 'aaaa0003', status: 'paused', resume_point: JSON.stringify({ pauseReason: 'cost_total_policy', pauseDetail: 'team total cap reached ($160.00 >= $150.00 this month, acme/gateway)' }) }),
+  aaaa0005: RUN_ROW({ id: 'aaaa0005', status: 'paused', resume_point: JSON.stringify({ pauseReason: 'cost_pipeline_policy', pauseDetail: "Claude Code can't run\nThe CLI is missing here.\nInstall it, then Resume." }) }),
   aaaa0004: RUN_ROW({ id: 'aaaa0004', status: 'paused', resume_point: JSON.stringify({ pauseReason: 'cost_pipeline' }) }),
 };
 const tools = createAskTools({ ...base, policy: fakePolicy });
@@ -192,6 +189,9 @@ test('policy state on get_run and on team-metrics rows', async () => {
       assert.ok(!b.policy.reason.includes(SECRET), 'the override reason is redacted');
       const c = await tools.call('get_run', { id: 'aaaa0003' });
       assert.equal(c.policy.home, null); assert.match(c.policy.pause.meaning, /total cap for this period/);
+      const e = await tools.call('get_run', { id: 'aaaa0005' });
+      assert.ok(!e.policy.pause.detail.includes('\n'));
+      assert.match(e.policy.pause.detail, /^Claude Code can't run\. /);
       const d = await tools.call('get_run', { id: 'aaaa0004' });
       assert.equal('policy' in d, false, 'the developer\'s own cap is not a policy pause');
     } },

@@ -1,7 +1,3 @@
-// test/ui-folder-run-history-projects-late.test.mjs — the test of test/ui-folder-run-history.test.mjs that needs the
-// app LOADED with the Runs list grouped by project and its project list still in flight: the Folder chip lands when
-// /api/projects answers after the rows. app.js reads the View and loads the projects when it loads, so this test lives
-// in its own file, booted with them (test/helpers/shared-app-boot.mjs).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { settle, go, ROW, DETAIL, detailOn, historyFetch } from './helpers/history-detail-boot.mjs';
@@ -24,7 +20,7 @@ test('the Runs list in the app: the Folder chip lands when /api/projects answers
   go(ctx.window, 'runs');
   await settle(ctx.window, 8);
   const doc = ctx.window.document;
-  const group = () => doc.querySelector(`#runs-list .runs-sec[data-section="project:${ROW.projectKey}"]`);   // View › Group by Project
+  const group = () => doc.querySelector(`#runs-list .runs-sec[data-section="project:${ROW.projectKey}"]`);
   assert.equal(group().querySelector('.kind-chip'), null, 'no project row yet: no chip');
   assert.match(group().querySelector('.runs-row-sub').textContent, /^Applied/);
   release();

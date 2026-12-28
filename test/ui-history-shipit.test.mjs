@@ -1,4 +1,3 @@
-// test/ui-history-shipit.test.mjs
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp, restoreAfter } from './helpers/shared-app-boot.mjs';
@@ -10,19 +9,6 @@ import {
   PROJECT, settle, go, KEY, WKS_KEY, ROW, row, DETAIL, RESULTS, okBudget, ok, fail, remote, REMOTES,
   historyArms as shipArms, groupsArm, hello,
 } from './helpers/history-shipit-fixtures.mjs';
-
-// Behavior tests for the "Ship it?" confirm modal and the History DETAIL header's
-// PR control: one shared eligibility predicate (histPrEligible), a modal that
-// summarizes the change and POSTs /api/pr, and the tri-state header (Create PR /
-// OPEN link / MERGED link) kept in step with the list card behind it.
-//
-// The run, its detail, the remotes answer and the route table are test/helpers/history-shipit-fixtures.mjs's, shared
-// with test/ui-history-shipit-slice-breadcrumb.test.mjs. prTokens()/dispatchPr() mirror
-// test/ui-history-pr-phase.test.mjs:45-46.
-//
-// The app is booted once for the file (test/helpers/shared-app-boot.mjs) and reset before each test, which closes
-// the modal and the detail screen a test left open. The real marked + DOMPurify for the description's Preview tab
-// are a load-time hook (app.js reads __worcaTestHooks.askMarkdown once), so they are the file's.
 
 const realMarkdown = async () => ({ marked: (await import('marked')).marked, createDOMPurify: (await import('dompurify')).default });
 
@@ -40,9 +26,6 @@ async function boot({ fetchHandler, hooks = null } = {}) {
 
 let DETAIL_URL, WKS_DETAIL_URL, detailHash, wksDetailHash;
 
-// Each test's own run id (D3): the app keeps PR states, slice answers and the open screen by run id for the life of
-// the file. ROW and DETAIL take it, and the addresses built from it follow.
-// newRun() also starts each further boot inside one test (a loop, a second dialog) as a run of its own (C3).
 const newRun = () => {
   ROW.id = app.uid('fcec04e8-');
   DETAIL.state.id = ROW.id;
@@ -54,7 +37,6 @@ const newRun = () => {
 };
 beforeEach(newRun);
 
-// The shared route table, answering the detail at this test's run id (newRun) under History and a workspace.
 const historyArms = (box) => shipArms(box, () => [DETAIL_URL, WKS_DETAIL_URL]);
 
 async function bootShip({ rows = [row()], detail = DETAIL, gh = true, prHosts = null, arms = null, remotes = REMOTES, hooks = null } = {}) {
@@ -86,42 +68,33 @@ const isOpen = (w) => !modalOf(w).classList.contains('hidden');
 const hdPr = (w) => w.document.querySelector('#hist-detail .hd-pr');
 const hdPrLink = (w) => w.document.querySelector('#hist-detail .hd-pr-link');
 const hdMerge = (w) => w.document.querySelector('#hist-detail .hd .hist-merge');
-// `/api/pr/mergeable` does NOT endsWith('/api/pr'), so this counts creates only.
 const prPosts = (ctx) => ctx.calls.filter((c) => c.url.endsWith('/api/pr') && c.opts.method === 'POST');
 
-// Standard happy-path PR arm.
 const prArm = (body) => (url, opts) => (
   url.endsWith('/api/pr') && opts.method === 'POST' ? ok(body) : null);
 const PR_OK = { ok: true, url: 'https://x/pull/7', mergeable: 'MERGEABLE', existed: false };
 
 const FORK_REMOTES = { ok: true,
-  remotes: [remote('origin', 'me', 'https://github.com/me/repo.git'), remote('upstream', 'up', 'git@github.com:up/repo.git')],
+  remotes: [remote('origin', 'me'), remote('upstream', 'up')],
   defaults: { pushRemote: 'origin', baseRemote: 'upstream' }, remembered: null,
   chain: ['feat/log-ux'], defaultBase: 'feat/log-ux',
   branches: { origin: ['feat/log-ux', 'main'], upstream: ['feat/log-ux', 'main'] } };
-// dev -> nb1 -> this run (started from nb1's feature branch `feat/log-ux`): the ROOT is the default.
 const CHAIN_REMOTES = { ...FORK_REMOTES, chain: ['dev', 'nb1', 'feat/log-ux'], defaultBase: 'dev',
   branches: { origin: ['feat/log-ux', 'main', 'mine'], upstream: ['dev', 'main', 'nb1', 'release'] } };
 const baseSelOf = (modal) => modal.querySelector('.shipit-base-branch');
-// The pick's structure: [optgroup label | null for a bare option, [values]].
 const groupsOf = (sel) => [...sel.children].map((c) => (c.tagName === 'OPTGROUP'
   ? [c.label, [...c.children].map((o) => o.value)] : [null, [c.value]]));
-const remotesCalls = (ctx) => ctx.calls.filter((c) => /\/api\/pr\/remotes\?/.test(c.url));   // like prPosts above
+const remotesCalls = (ctx) => ctx.calls.filter((c) => /\/api\/pr\/remotes\?/.test(c.url));
 const optionValues = (sel) => [...sel.options].map((o) => o.value);
 
-// Open the detail screen and press its Create-PR button.
 async function openModal(ctx) {
   await openDetail(ctx);
   const btn = hdPr(ctx.window);
   assert.equal(btn.hidden, false, 'an eligible, resolved run offers Create PR');
   click(ctx.window, btn);
-  await settle(ctx.window);          // let the remotes fetch land before a test confirms
+  await settle(ctx.window);
   return modalOf(ctx.window);
 }
-
-// ---------------------------------------------------------------------------
-// Opening + the summary line
-// ---------------------------------------------------------------------------
 
 test('detail Create PR opens the Create PR dialog with the base pick in Into', async () => {
   const ctx = await bootShip({ detail: { ...DETAIL, results: RESULTS } });
@@ -209,8 +182,6 @@ test('posting shows "Creating…" with the glyph; a failure puts "Create PR" bac
   assert.equal(ok.disabled, false);
 });
 
-// Try it first drives the checkout (screens 7 / 7a). GET /actions and POST /checkout hit actionsRunUrl:
-// /api/runs/ID/actions?… and /api/runs/ID/checkout?…. Same shape as test/actions-view.test.mjs `model`.
 const tryModel = (checkout) => ({ enabled: true, finished: true, workspace: false, estimate: { lastSetupMs: 42000 }, stacks: [], stackStates: [], instances: [],
   members: [{ projectKey: 'p-1', projectName: 'p', branch: 'feat/log-ux', checkout, actions: [], builtins: [] }] });
 
@@ -256,6 +227,23 @@ test('Try it first: disabled while the checkout is out, "Not checked out" on fai
   assert.equal(checkouts.length, 2);
 });
 
+test('Try it first: what a closed Create PR dialog still asked never lands in the dialog opened next', async () => {
+  const answers = [];
+  const ctx = await bootShip({
+    arms: (url, opts) => (/\/api\/runs\/[^/]+\/actions\?/.test(url) && (opts.method || 'GET') === 'GET' ? new Promise((r) => { answers.push(r); }) : null),
+  });
+  await openModal(ctx);
+  pressEscape(ctx.window);
+  const modal = await openModal(ctx);
+  assert.equal(answers.length, 2, 'each dialog asked for its run');
+  answers[0](await ok(tryModel(null)));
+  await settle(ctx.window, 4);
+  assert.equal(modal.querySelector('.shipit-try-btn').hidden, true, 'the closed dialog\'s answer');
+  answers[1](await ok(tryModel(null)));
+  await settle(ctx.window, 4);
+  assert.equal(modal.querySelector('.shipit-try-btn').hidden, false, 'its own answer');
+});
+
 test('#620: no PR yet, the stored base check shows for the chosen base and hides for another', async () => {
   const baseCheck = { status: 'conflicts', base: 'feat/log-ux', fileCount: 2, files: ['a.js', 'b.js'], at: new Date().toISOString() };
   const ctx = await bootShip({ detail: { ...DETAIL, state: { ...DETAIL.state, branch: { ...DETAIL.state.branch, baseCheck } } } });
@@ -280,10 +268,6 @@ test('#620: an up-to-date check shows nothing in the modal', async () => {
   assert.equal(modal.querySelector('.shipit-basecheck').hidden, true);
 });
 
-// ---------------------------------------------------------------------------
-// Confirming
-// ---------------------------------------------------------------------------
-
 test('confirm POSTs /api/pr and swaps the header control to a link + merge pill; existed:true also resolves to View PR', async () => {
   await checkRows([
     { name: 'confirm POSTs /api/pr and swaps the header control to a link + merge pill', run: async () => {
@@ -302,8 +286,6 @@ test('confirm POSTs /api/pr and swaps the header control to a link + merge pill;
       assert.equal(link.href, 'https://x/pull/7');
       assert.equal(link.textContent, 'View PR');
       assert.equal(hdPr(ctx.window).hidden, true, 'the button never coexists with the link');
-      // `.hd .hist-merge` only — the pill is a SIBLING of `.hd-pr` in row 1, so a
-      // `.hd-pr .hist-merge` alternative could never match.
       assert.match(hdMerge(ctx.window).textContent, /can merge/);
     } },
     { name: 'existed:true still resolves to a View PR link', run: async () => {
@@ -329,8 +311,6 @@ test('UNKNOWN mergeability schedules exactly one recheck; a later recheck update
           return null;
         },
       });
-      // prMergeRecheckMs() (app.js:8880) reads the seam at CALL time, so setting it on
-      // the RETURNED window after boot is enough — the helper builds the JSDOM itself.
       restoreAfter(t, ctx.window, '__prMergeRecheckMs');
       ctx.window.__prMergeRecheckMs = 0;
       const modal = await openModal(ctx);
@@ -342,9 +322,6 @@ test('UNKNOWN mergeability schedules exactly one recheck; a later recheck update
     } },
     { name: 'a delayed re-check updates the stuck "checking…" pill to can-merge', run: async () => {
       let recheckBody = null;
-      // The re-check RESPONSE is gated, not its timer: with __prMergeRecheckMs = 0 an
-      // ungated arm resolves inside the same settle() that opens the PR, so the
-      // intermediate "checking…" state would never be observable.
       let releaseRecheck;
       const recheckGate = new Promise((r) => { releaseRecheck = r; });
       const ctx = await bootShip({
@@ -360,15 +337,15 @@ test('UNKNOWN mergeability schedules exactly one recheck; a later recheck update
         },
       });
       restoreAfter(t, ctx.window, '__prMergeRecheckMs');
-      ctx.window.__prMergeRecheckMs = 0;   // fire on the next tick (no fake timers)
+      ctx.window.__prMergeRecheckMs = 0;
       const modal = await openModal(ctx);
       click(ctx.window, modal.querySelector('.shipit-ok'));
-      await settle(ctx.window, 4);         // PR opened -> pill paints "checking…"
+      await settle(ctx.window, 4);
       const pill = hdMerge(ctx.window);
       assert.ok(pill.classList.contains('unknown'), 'pill starts as checking…');
       assert.match(pill.textContent, /checking/);
       releaseRecheck();
-      await settle(ctx.window, 4);         // fetch + json + apply
+      await settle(ctx.window, 4);
       assert.equal(recheckBody.id, ROW.id, 're-check posted the same pipeline id');
       assert.ok(pill.classList.contains('ok'), 'pill updated to can-merge after re-check');
       assert.match(pill.textContent, /can merge/);
@@ -399,12 +376,9 @@ test('UNKNOWN mergeability schedules exactly one recheck; a later recheck update
   ]);
 });
 
-// The header pill is ONE static node reused by every run's detail: it is painted from the open run only, and a
-// merged or closed PR is final (no pill).
 test('the merge pill belongs to its run: another run, a merged PR or a late re-check never shows a stale one', async (t) => {
   const MERGED_PR = { state: 'MERGED', url: 'https://x/pull/9', number: 9 };
   const otherUrl = (id) => `/api/history/${KEY}/${id}`;
-  // A second saved run with its own detail (the arm is ahead of the shared detail arm).
   const bootTwo = (other, recheck) => bootShip({ rows: [row(), other], arms: (url, opts) => {
     if (url.endsWith(otherUrl(other.id))) return ok({ ...DETAIL, state: { ...DETAIL.state, id: other.id } });
     if (url.endsWith('/api/pr/mergeable') && opts.method === 'POST') return recheck();
@@ -433,8 +407,6 @@ test('the merge pill belongs to its run: another run, a merged PR or a late re-c
       await settle(ctx.window, 4);
       assert.equal(hdMerge(ctx.window).hidden, true, 'a reopen paints from the data, which has no mergeability');
     } },
-    // Today a detail hop clones a fresh screen (openHistDetail's `#hist-detail-tpl` clone), so this row holds even
-    // without paintHdMergePill's owner comparison; it pins the behaviour should the header node ever be kept.
     { name: 'a run with its own OPEN PR opened after a run that showed "conflicts" shows no pill of the first', run: async () => {
       const open = row({ id: 'ffff6666', title: 'Open PR run', pr: { state: 'OPEN', url: 'https://x/pull/8', number: 8 } });
       const ctx = await bootTwo(open, () => ok({ ok: true, mergeable: 'CONFLICTING' }));
@@ -504,22 +476,16 @@ test('PR failure shows the error inside the modal and re-enables confirm, Cancel
   assert.equal(modal.classList.contains('hidden'), false, 'a failure keeps the modal open');
   assert.equal(modal.querySelector('.shipit-ok').disabled, false, 'confirm is retryable');
   assert.equal(hdPrLink(ctx.window).hidden, true, 'no link for a PR that was never opened');
-  // The request is no longer out: the way out works again (it waited while the POST was out).
   assert.equal(modal.querySelector('.shipit-cancel').disabled, false, 'Cancel is live again');
   pressEscape(ctx.window);
   await settle(ctx.window);
   assert.equal(modal.classList.contains('hidden'), true, 'and Escape closes it');
 });
 
-// ---------------------------------------------------------------------------
-// Closing, and the handler-stacking guards
-// ---------------------------------------------------------------------------
-
 test('cancel and Escape close an untouched Ship it without POSTing; a backdrop click never closes it', async () => {
   const ctx = await bootShip({ arms: prArm(PR_OK) });
   const { window } = ctx;
   const modal = await openModal(ctx);
-  // The slide layout: there, an Escape that leaked past the modal would send the glance back to the list.
   window.document.getElementById('runs-shell').dataset.layout = 'slide';
   backdropClick(window, modal);
   await settle(window);
@@ -529,7 +495,7 @@ test('cancel and Escape close an untouched Ship it without POSTing; a backdrop c
     escape: () => pressEscape(window),
   };
   for (const [name, close] of Object.entries(closers)) {
-    if (!isOpen(window)) click(window, hdPr(window));      // re-open for the next variant
+    if (!isOpen(window)) click(window, hdPr(window));
     assert.ok(isOpen(window), `${name}: the modal is open first`);
     close();
     await settle(window);
@@ -545,16 +511,13 @@ test('one confirm click is one POST: a second open or a teardown mid-POST never 
     { name: 'a second open does not stack a second confirm handler', run: async () => {
       const ctx = await bootShip({ arms: prArm(PR_OK) });
       const modal = await openModal(ctx);
-      click(ctx.window, hdPr(ctx.window));                     // second open while already open
+      click(ctx.window, hdPr(ctx.window));
       assert.equal(modal.classList.contains('hidden'), false);
       click(ctx.window, modal.querySelector('.shipit-ok'));
       await settle(ctx.window, 6);
       assert.equal(prPosts(ctx).length, 1, 'one confirm click === one POST');
     } },
     { name: 'a teardown from outside while the POST is in flight cannot stack a second confirm handler', run: async () => {
-      // Regression guard: `done()` used to be non-idempotent, so the stale generation hid the freshly-opened
-      // modal, nulled the new generation's teardown handle and left its listeners attached. Cancel and Escape
-      // now wait for the POST (the Stop dialog's rule); leaving the detail screen still tears it down mid-flight.
       let release;
       const hanging = new Promise((r) => { release = r; });
       const ctx = await bootShip({
@@ -562,32 +525,54 @@ test('one confirm click is one POST: a second open or a teardown mid-POST never 
       });
       const { window } = ctx;
       const modal = await openModal(ctx);
-      click(window, modal.querySelector('.shipit-ok'));        // (1) POST hangs
+      click(window, modal.querySelector('.shipit-ok'));
       await settle(window);
       assert.equal(modal.querySelector('.shipit-cancel').disabled, true, 'Cancel waits for the answer');
       pressEscape(window);
       assert.ok(isOpen(window), 'so does Escape');
-      go(window, 'new');                                       // (2) leave the detail screen mid-flight
+      go(window, 'new');
       await settle(window, 6);
       assert.equal(isOpen(window), false, 'closeHistDetail tears the modal down');
       await openDetail(ctx);
-      click(window, hdPr(window));                             // (3) a NEW generation owns the modal
+      click(window, hdPr(window));
       assert.ok(isOpen(window), 'the modal re-opens');
       assert.equal(modal.querySelector('.shipit-cancel').disabled, false, 'a fresh open starts with Cancel live');
-      release({ ok: true, status: 200, json: async () => PR_OK });   // (4) the stale POST lands
+      release({ ok: true, status: 200, json: async () => PR_OK });
       await settle(window, 6);
       assert.ok(isOpen(window), 'the stale generation must not hide the freshly-opened modal');
-      click(window, modal.querySelector('.shipit-ok'));        // (5) exactly ONE more POST
+      click(window, modal.querySelector('.shipit-ok'));
       await settle(window, 6);
       assert.equal(prPosts(ctx).length, 2, 'two confirm clicks === two POSTs, never three');
     } },
   ]);
 });
 
-// closeHistDetail is the only teardown, and a detail->detail hop never goes
-// through it: the screen is swapped underneath a modal whose confirm handler
-// still closes over the PREVIOUS record, i.e. one click would open a PR for the
-// run the user just navigated away from.
+test('a Create PR that fails after its dialog was left changes nothing in the dialog another run has open by then', async () => {
+  const OTHER = row({ id: app.uid('aaaa1111-'), title: 'Another run' });
+  const answers = [];
+  const ctx = await bootShip({ rows: [row(), OTHER], arms: (url, opts) => {
+    if (url.endsWith('/api/pr') && opts.method === 'POST') return new Promise((r) => { answers.push(r); });
+    return url.endsWith(`/api/history/${KEY}/${OTHER.id}`) ? ok({ ...DETAIL, state: { ...DETAIL.state, id: OTHER.id } }) : null;
+  } });
+  const { window } = ctx;
+  const modal = await openModal(ctx);
+  click(window, modal.querySelector('.shipit-ok'));
+  await settle(window);
+  await openDetail(ctx, `history/${KEY}/${OTHER.id}`);
+  click(window, hdPr(window));
+  await settle(window);
+  click(window, modal.querySelector('.shipit-ok'));
+  await settle(window);
+  assert.deepEqual(prPosts(ctx).map((c) => JSON.parse(c.opts.body).id), [ROW.id, OTHER.id], 'both are out');
+  answers[0](await fail(500, { error: 'git push failed: denied' }));
+  await settle(window, 6);
+  assert.deepEqual(['.shipit-ok', '.shipit-cancel'].map((s) => modal.querySelector(s).disabled), [true, true], 'still waiting for its own answer');
+  assert.equal(cardAlertOf(modal.querySelector('.shipit-card')), null);
+  answers[1](await ok(PR_OK));
+  await settle(window, 6);
+  assert.equal(isOpen(window), false);
+});
+
 test('leaving the detail screen or detail->detail navigation tears the modal down, and Create PR still works after', async () => {
   const OTHER = row({ id: 'aaaa1111', title: 'Another run' });
   const ctx = await bootShip({ rows: [row(), OTHER], arms: prArm(PR_OK) });
@@ -595,11 +580,8 @@ test('leaving the detail screen or detail->detail navigation tears the modal dow
   await checkRows([
     { name: 'leaving the detail screen closes the modal, and Create PR still works after', run: async () => {
       await openModal(ctx);
-      // Leave Runs: a bare #history would reopen this same run in the split layout (D6).
       go(window, 'new');
       await settle(window, 6);
-      // The modal is a top-level overlay, not a child of #hist-detail: emptying the
-      // detail host does not dismiss it, so closeHistDetail must tear it down.
       assert.equal(isOpen(window), false, 'navigating away dismisses the overlay');
 
       await openDetail(ctx);
@@ -617,10 +599,6 @@ test('leaving the detail screen or detail->detail navigation tears the modal dow
   ]);
 });
 
-// ---------------------------------------------------------------------------
-// Keeping the list row in step
-// ---------------------------------------------------------------------------
-
 test('a successful ship updates the list row, and PR-enrichment hooks repaint the open detail header', async () => {
   await checkRows([
     { name: 'a successful ship updates the LIST row too (no stale Create PR)', run: async () => {
@@ -634,31 +612,24 @@ test('a successful ship updates the list row, and PR-enrichment hooks repaint th
       click(window, modal.querySelector('.shipit-ok'));
       await settle(window, 6);
 
-      // Row<->row hops do NOT refetch the list, so the ship itself must keep the row current.
       const listFetches = () => ctx.calls.filter((c) => c.url.endsWith('/api/history')).length;
       const before = listFetches();
-      go(window, `history/${KEY}/${OTHER.id}`);                // another saved run...
+      go(window, `history/${KEY}/${OTHER.id}`);
       await settle(window, 6);
-      await openDetail(ctx);                                   // ...and back
+      await openDetail(ctx);
       await settle(window, 6);
       assert.equal(listFetches(), before, 'hopping between saved runs does not refetch /api/history');
 
       assert.ok(window.document.querySelector(rowSel), 'the list row is still there');
       assert.equal(window.document.querySelector(rowSel).dataset.state, 'in-review', 'the row reads the OPEN PR');
       assert.ok(window.document.querySelector(`${rowSel} .runs-pr`), 'its PR chip is on the right');
-      // Re-entering the run must NOT offer Create PR again: that was the stale-button ->
-      // double-POST loop (patchHistoryPr in the ship path + the `if (!record.pr)` gate).
       assert.equal(hdPr(window).hidden, true, 'the Create-PR button was swapped out');
       assert.equal(hdPrLink(window).hidden, false);
       assert.match(hdPrLink(window).textContent, /View PR/);
     } },
     { name: 'the PR-enrichment hooks repaint the OPEN detail header', run: async () => {
-      // A row the list delivered without `pr` (enrichment still in flight): the button
-      // stays hidden until a resolution arrives, and BOTH resolution paths —
-      // finalizeHistoryPr (terminal batch) and patchHistoryPr (per-entry batch) —
-      // must reach the open detail screen.
       const prless = row();
-      delete prless.pr;                                        // enrichment still in flight
+      delete prless.pr;
       const ctx = await bootShip({ rows: [prless] });
       const { window } = ctx;
       await openDetail(ctx);
@@ -666,7 +637,7 @@ test('a successful ship updates the list row, and PR-enrichment hooks repaint th
 
       const token = ctx.prTokens().at(-1);
       assert.ok(token != null, 'the client POSTed a load token');
-      ctx.dispatchPr({ token, done: true, items: [] });        // terminal: row.pr = null
+      ctx.dispatchPr({ token, done: true, items: [] });
       await settle(window);
       assert.equal(hdPr(window).hidden, false, 'the terminal batch reveals Create PR');
 
@@ -682,14 +653,9 @@ test('a successful ship updates the list row, and PR-enrichment hooks repaint th
   ]);
 });
 
-// ---------------------------------------------------------------------------
-// The tri-state header + histPrEligible
-// ---------------------------------------------------------------------------
-
 test('OPEN/MERGED records render links, not the button, even when the merged branch is gone', async () => {
   await checkRows([
     { name: 'OPEN/MERGED records render links, not the button', run: async () => {
-      // PR controls (design system): View PR for an open and a merged PR alike, a secondary .btn led by the state glyph.
       for (const [state, glyph] of [['OPEN', 'pull-request'], ['MERGED', 'merge']]) {
         const ctx = await bootShip({ rows: [row({ pr: { state, url: 'https://x/pull/5' } })] });
         await openDetail(ctx);
@@ -704,7 +670,6 @@ test('OPEN/MERGED records render links, not the button, even when the merged bra
       }
     } },
     { name: 'a MERGED run whose branch is gone still shows the link', run: async () => {
-      // Link-first, matching setupPrButton's order (app.js:8552-8569).
       const ctx = await bootShip({
         rows: [row({ survived: false, pr: { state: 'MERGED', url: 'https://x/pull/5' } })],
       });
@@ -718,8 +683,6 @@ test('OPEN/MERGED records render links, not the button, even when the merged bra
 test('Create PR eligibility: never for workspace runs (detail or list, histPrEligible), hidden when gh is unavailable', async () => {
   await checkRows([
     { name: 'a workspace run with no member facts never shows Create PR', run: async () => {
-      // `members` absent (legacy/lite row) ⇒ no affected member ⇒ not eligible — even
-      // though the row satisfies every primary-only clause (survived/branch/sourceBranch).
       const ctx = await bootShip({
         rows: [row({ projectKey: WKS_KEY, target: 'workspace' })],
       });
@@ -728,17 +691,13 @@ test('Create PR eligibility: never for workspace runs (detail or list, histPrEli
       assert.equal(hdPrLink(ctx.window).hidden, true);
     } },
     { name: 'a workspace run cannot reach the ship-it modal from the LIST either', run: async () => {
-      // The end-to-end half of the predicate test below. Only the saved page's Create-PR
-      // control opens the modal, and the shared predicate never offers it for a workspace
-      // row, so opening that run from its list row can never arm the modal — and
-      // confirming it can never 404 on POST /api/pr.
       const ctx = await bootShip({ rows: [row({ projectKey: WKS_KEY, target: 'workspace' })] });
-      go(ctx.window, 'runs');                                  // nothing remembered: the bare list
+      go(ctx.window, 'runs');
       await settle(ctx.window);
       const listRow = ctx.window.document.querySelector(
         `#runs-list .runs-row[data-project-key="${WKS_KEY}"][data-pipeline-id="${ROW.id}"]`);
       assert.ok(listRow, 'the workspace row is listed');
-      click(ctx.window, listRow);                              // navigate the way the row does
+      click(ctx.window, listRow);
       await settle(ctx.window, 5);
       assert.equal(ctx.window.location.hash, `#${wksDetailHash}`, 'the row opens its saved page');
       assert.equal(hdPr(ctx.window).hidden, true, 'no Create PR on the workspace run');
@@ -747,7 +706,7 @@ test('Create PR eligibility: never for workspace runs (detail or list, histPrEli
     } },
     { name: 'histPrEligible: a workspace row is judged by its members, never the primary-only clauses', run: async () => {
       const ctx = await bootShip();
-      await openDetail(ctx);                                   // state.ghAvailable is true here
+      await openDetail(ctx);
       const { histPrEligible } = ctx.window.__np;
       assert.equal(typeof histPrEligible, 'function', 'the predicate is on the test seam');
       assert.equal(histPrEligible({ survived: true, branch: 'b', sourceBranch: 's' }), true);
@@ -765,10 +724,6 @@ test('Create PR eligibility: never for workspace runs (detail or list, histPrEli
     } },
   ]);
 });
-
-// ---------------------------------------------------------------------------
-// Fork support: the push-remote / base-repo selectors
-// ---------------------------------------------------------------------------
 
 test('the modal loads project remotes into both selects with server defaults and confirm POSTs the chosen push/base remotes', async () => {
   const ctx = await bootShip({ remotes: FORK_REMOTES, arms: prArm(PR_OK) });
@@ -849,13 +804,13 @@ test('remote selects: disabled while the POST is in flight (re-enabled on failur
       });
       const { window } = ctx;
       await openDetail(ctx);
-      click(window, hdPr(window));                                  // (1) first open: remotes hang
+      click(window, hdPr(window));
       click(window, modalOf(window).querySelector('.shipit-cancel'));
-      click(window, hdPr(window));                                  // (2) second open: served by historyArms (origin only)
+      click(window, hdPr(window));
       await settle(window);
       const modal = modalOf(window);
       assert.deepEqual(optionValues(modal.querySelector('.shipit-push-remote')), ['origin']);
-      release({ ok: true, status: 200, json: async () => FORK_REMOTES });   // (3) the stale response lands
+      release({ ok: true, status: 200, json: async () => FORK_REMOTES });
       await settle(window, 3);
       assert.deepEqual(optionValues(modal.querySelector('.shipit-push-remote')), ['origin'],
         'the stale generation must not repopulate the new generation');
@@ -890,7 +845,7 @@ test('remote selects: disabled while the POST is in flight (re-enabled on failur
       await openDetail(ctx);
       click(ctx.window, hdPr(ctx.window));
       const modal = modalOf(ctx.window);
-      click(ctx.window, modal.querySelector('.shipit-ok'));           // confirm before the list arrived
+      click(ctx.window, modal.querySelector('.shipit-ok'));
       releaseRemotes({ ok: true, status: 200, json: async () => FORK_REMOTES });
       await settle(ctx.window, 3);
       assert.equal(modal.querySelector('.shipit-remotes').hidden, false, 'the list still paints');
@@ -905,10 +860,6 @@ test('remote selects: disabled while the POST is in flight (re-enabled on failur
   ]);
 });
 
-// ---------------------------------------------------------------------------
-// Base branch: a run chain defaults to its ROOT; the base remote's branches follow
-// ---------------------------------------------------------------------------
-
 test('base branch: a chained run preselects and POSTs the chain root; an unchained run offers its source first', async () => {
   await checkRows([
     { name: 'a chained run preselects the chain root and POSTs it as baseBranch', run: async () => {
@@ -917,8 +868,8 @@ test('base branch: a chained run preselects and POSTs the chain root; an unchain
       const sel = baseSelOf(modal);
       assert.equal(modal.querySelector('.shipit-base-wrap').hidden, false);
       assert.deepEqual(groupsOf(sel), [
-        ['This chain', ['dev', 'nb1', 'feat/log-ux']],             // root first, ending with the direct source
-        ['Branches on upstream', ['main', 'release']],              // the base remote's OTHER branches, no duplicates
+        ['This chain', ['dev', 'nb1', 'feat/log-ux']],
+        ['Branches on upstream', ['main', 'release']],
       ]);
       assert.equal(sel.value, 'dev', 'the chain ROOT, not the direct source');
       assert.equal(sel.disabled, false);
@@ -963,11 +914,6 @@ test('switching the base remote re-lists its branches and keeps a pick that stil
   assert.equal(JSON.parse(prPosts(ctx)[0].opts.body).baseBranch, 'nb1');
 });
 
-// ---------------------------------------------------------------------------
-// The PR description: Write / Preview, Generate with AI (POST /api/pr/describe),
-// and the optional `body` on the confirm POST
-// ---------------------------------------------------------------------------
-
 const descOf = (modal) => modal.querySelector('.shipit-desc-input');
 const previewOf = (modal) => modal.querySelector('.shipit-desc-preview');
 const genBtnOf = (modal) => modal.querySelector('.shipit-generate');
@@ -978,9 +924,6 @@ const describeCalls = (ctx) => ctx.calls.filter((c) => c.url.endsWith('/api/pr/d
 const typeInto = (window, ta, value) => { ta.value = value; ta.dispatchEvent(new window.Event('input', { bubbles: true })); };
 const confirmOpen = (w) => !w.document.getElementById('confirm-modal').classList.contains('hidden');
 const escape = (w) => w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-// A describe request that hangs until released. With `honorAbort` it rejects the
-// way fetch does once its signal aborts; without, the response can still land
-// late (a server that answered anyway) so the stale-response guards are exercised.
 function gatedDescribe({ honorAbort = true } = {}) {
   const g = { signals: [], releases: [] };
   g.arm = (url, opts) => {
@@ -1067,7 +1010,7 @@ test('Generate with AI locks the description while in flight and unlocks on land
   g.release({ ok: true, body: 'Drafted.' }); await settle(ctx.window, 6);
   assert.equal(descOf(modal).readOnly, false);
   click(ctx.window, genBtnOf(modal)); await settle(ctx.window);
-  click(ctx.window, ctx.window.document.getElementById('confirm-ok')); await settle(ctx.window);   // replace "Drafted."
+  click(ctx.window, ctx.window.document.getElementById('confirm-ok')); await settle(ctx.window);
   assert.equal(descOf(modal).readOnly, true, 'locked again for the second draft');
   click(ctx.window, stopBtnOf(modal)); await settle(ctx.window, 6);
   assert.equal(descOf(modal).readOnly, false, 'Stop lifts the lock');
@@ -1127,15 +1070,14 @@ test('Stop or closing the modal aborts an in-flight generation; a late response 
       await settle(window);
       click(window, modal.querySelector('.shipit-cancel'));
       assert.equal(g.signals[0].aborted, true, 'closing the modal cancels the request');
-      click(window, hdPr(window));                        // re-open: a new generation owns the modal
+      click(window, hdPr(window));
       await settle(window);
       assert.equal(genBtnOf(modal).textContent, 'Generate', 'the new open starts idle');
-      g.release({ ok: true, body: 'stale text' });        // the old response lands anyway
+      g.release({ ok: true, body: 'stale text' });
       await settle(window, 6);
       assert.equal(descOf(modal).value, '', 'the stale response must not fill the new modal');
       assert.equal(genBtnOf(modal).disabled, false);
       assert.equal(descErrOf(modal).hidden, true);
-      // Same for a failure that lands late.
       click(window, genBtnOf(modal));
       await settle(window);
       escape(window);
@@ -1149,8 +1091,6 @@ test('Stop or closing the modal aborts an in-flight generation; a late response 
   ]);
 });
 
-// The draft describes the diff against the target, so another target makes it stale: a draft nobody edited is
-// drafted again for the new one. Words the user wrote, or no draft at all, are left alone.
 const pickBase = (window, modal, v) => { const sel = baseSelOf(modal); sel.value = v; sel.dispatchEvent(new window.Event('change')); };
 const lastDescribe = (ctx) => JSON.parse(describeCalls(ctx).at(-1).opts.body);
 
@@ -1240,7 +1180,6 @@ test('another target while a draft is in flight: that request is dropped and the
   assert.equal(genBtnOf(modal).textContent, 'Generate');
 });
 
-// The autoGeneratePrDescription setting: the dialog runs Generate with AI itself once the remotes load.
 const appSettingsArm = (settings) => (url) => (url.endsWith('/api/settings') ? ok(settings) : null);
 const withArms = (...arms) => (url, opts, box) => arms.reduce((r, a) => r || a(url, opts, box), null);
 
@@ -1294,6 +1233,25 @@ test('autoGeneratePrDescription: closing mid-draft aborts it cleanly; words type
       await settle(window, 6);
       assert.equal(descOf(modal).value, '', 'a late answer writes nothing');
       assert.equal(descErrOf(modal).hidden, true);
+    } },
+    { name: 'a dialog closed before the setting was read asks for no draft; opened again it asks for one', run: async () => {
+      const g = gatedDescribe();
+      const reads = [];
+      const held = (url) => (url.endsWith('/api/settings') ? new Promise((r) => { reads.push(async () => r(await ok({ autoGeneratePrDescription: true }))); }) : null);
+      const ctx = await bootShip({ arms: withArms(held, g.arm) });
+      const { window } = ctx;
+      const land = async () => { for (const read of reads.splice(0)) await read(); await settle(window, 6); };
+      const modal = await openModal(ctx);
+      click(window, modal.querySelector('.shipit-cancel'));
+      await land();
+      assert.deepEqual([describeCalls(ctx).length, descOf(modal).readOnly], [0, false], 'closed: nobody waits for a draft');
+      for (const last of [false, true]) {
+        click(window, hdPr(window));
+        await settle(window);
+        if (!last) click(window, modal.querySelector('.shipit-cancel'));
+      }
+      await land();
+      assert.equal(describeCalls(ctx).length, 1, 'only the dialog on screen asks');
     } },
     { name: 'a description typed before the remotes answer is kept: no draft, no confirm', run: async () => {
       const g = gatedDescribe();
@@ -1360,26 +1318,119 @@ test('Ship it: the remotes it filled in after opening are not a change — a bac
     { name: 'a changed pick asks', run: async () => {
       const { window, modal } = await shipIt();
       const sel = modal.querySelector('.shipit-base-remote');
-      sel.value = 'origin';                                    // the server's default was upstream
+      sel.value = 'origin';
       sel.dispatchEvent(new window.Event('change', { bubbles: true }));
       pressEscape(window);
       assert.ok(discardPrompt(window.document), 'asks first');
       assert.ok(isOpen(window));
     } },
-    { name: 'words typed before the remotes landed still ask', run: async () => {
+    { name: 'words typed before the remotes landed still ask, and not once they are gone again', run: async () => {
       let release;
       const remotesGate = new Promise((r) => { release = r; });
       const ctx = await bootShip({ arms: (url) => (/\/api\/pr\/remotes\?/.test(url) ? remotesGate : null) });
       const { window } = ctx;
       await openDetail(ctx);
       click(window, hdPr(window));
+      click(window, tabOf(modalOf(window), 'preview'));
+      click(window, tabOf(modalOf(window), 'text'));
       typeInto(window, descOf(modalOf(window)), 'my own words');
       release({ ok: true, status: 200, json: async () => FORK_REMOTES });
       await settle(window);
       assert.equal(modalOf(window).querySelector('.shipit-remotes').hidden, false, 'the remotes landed after the typing');
       pressEscape(window);
       assert.ok(discardPrompt(window.document), 'the late fill never hides what was typed');
+      keepEditing(window.document);
+      await settle(window);
+      typeInto(window, descOf(modalOf(window)), '');
+      pressEscape(window);
+      assert.deepEqual([discardPrompt(window.document), isOpen(window)], [null, false], 'nothing is changed any more');
     } },
+  ]);
+});
+
+test('Create PR: a draft the person asked for is their change whatever loads meanwhile; one a setting made is not', async () => {
+  const held = (match, body) => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    return { arm: (url) => (match(url) ? gate.then(() => ok(body)) : null), release };
+  };
+  const isRemotes = (url) => /\/api\/pr\/remotes\?/.test(url);
+  const isSettings = (url) => url.endsWith(`/api/projects/${KEY}/settings`);
+  const WATCH_ON = { effective: { watchNewPrs: { value: true, source: 'project' } } };
+  const open = async (o) => {
+    const ctx = await bootShip(o);
+    await openDetail(ctx);
+    click(ctx.window, hdPr(ctx.window));
+    await settle(ctx.window);
+    return { window: ctx.window, modal: modalOf(ctx.window) };
+  };
+  await checkRows([
+    { name: 'Generate, then the remotes come', run: async () => {
+      const g = gatedDescribe({ honorAbort: false });
+      const remotes = held(isRemotes, FORK_REMOTES);
+      const { window, modal } = await open({ arms: withArms(remotes.arm, g.arm) });
+      click(window, genBtnOf(modal));
+      remotes.release(); await settle(window, 6);
+      g.release({ ok: true, body: 'Drafted.' }); await settle(window, 6);
+      assert.equal(descOf(modal).value, 'Drafted.');
+      pressEscape(window);
+      assert.ok(discardPrompt(window.document) && isOpen(window));
+    } },
+    { name: 'Generate, then the project\'s Watch setting comes', run: async () => {
+      const g = gatedDescribe();
+      const settings = held(isSettings, WATCH_ON);
+      const { window, modal } = await open({ arms: withArms(settings.arm, g.arm) });
+      click(window, genBtnOf(modal));
+      settings.release(); await settle(window, 4);
+      assert.equal(watchBox(modal).checked, true);
+      g.release({ ok: true, body: 'Drafted.' }); await settle(window, 6);
+      pressEscape(window);
+      assert.ok(discardPrompt(window.document) && isOpen(window));
+    } },
+    { name: 'Generate, then the base branch changed and changed back', run: async () => {
+      const g = gatedDescribe({ honorAbort: false });
+      const { window, modal } = await open({ remotes: CHAIN_REMOTES, arms: g.arm });
+      const start = baseSelOf(modal).value;
+      click(window, genBtnOf(modal)); await settle(window);
+      pickBase(window, modal, 'release'); await settle(window);
+      pickBase(window, modal, start); await settle(window);
+      g.release({ ok: true, body: 'Drafted.' }); await settle(window, 6);
+      assert.equal(descOf(modal).value, 'Drafted.');
+      pressEscape(window);
+      assert.ok(discardPrompt(window.document) && isOpen(window));
+    } },
+    { name: 'a tab pressed, then the automatic draft comes: nothing to ask about', run: async () => {
+      const g = gatedDescribe();
+      const { window, modal } = await open({ arms: withArms(appSettingsArm({ autoGeneratePrDescription: true }), g.arm) });
+      await settle(window, 6);
+      for (const mode of ['preview', 'text']) click(window, tabOf(modal, mode));
+      g.release({ ok: true, body: 'Drafted.' }); await settle(window, 6);
+      assert.equal(descOf(modal).value, 'Drafted.');
+      pressEscape(window);
+      assert.deepEqual([discardPrompt(window.document), isOpen(window)], [null, false]);
+    } },
+    { name: 'a tab pressed, then the project\'s Watch setting comes: nothing to ask about', run: async () => {
+      const settings = held(isSettings, WATCH_ON);
+      const { window, modal } = await open({ arms: settings.arm });
+      for (const mode of ['preview', 'text']) click(window, tabOf(modal, mode));
+      settings.release(); await settle(window, 4);
+      assert.equal(watchBox(modal).checked, true);
+      pressEscape(window);
+      assert.deepEqual([discardPrompt(window.document), isOpen(window)], [null, false]);
+    } },
+    ...[false, true].map((early) => ({ name: `a release version confirmed ${early ? 'before' : 'after'} the remotes come`, run: async () => {
+      const remotes = held(isRemotes, FORK_REMOTES);
+      const { window, modal } = await open({ arms: remotes.arm });
+      if (!early) { remotes.release(); await settle(window, 6); }
+      click(window, modal.querySelector('.release-row-add'));
+      const version = modal.querySelector('.release-row-input');
+      version.value = 'v2.0.0';
+      version.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      assert.match(modal.querySelector('.release-row-text').textContent, /v2\.0\.0/);
+      if (early) { remotes.release(); await settle(window, 6); }
+      pressEscape(window);
+      assert.ok(discardPrompt(window.document) && isOpen(window));
+    } })),
   ]);
 });
 
@@ -1390,7 +1441,6 @@ test('every open starts fresh: default base pick, empty description on the Write
   });
   const { window } = ctx;
   const modal = await openModal(ctx);
-  // The second row starts on the modal the first row re-opened.
   await checkRows([
     { name: 'a re-open starts from the fresh default, not the previous pick', run: async () => {
       baseSelOf(modal).value = 'nb1';
@@ -1419,10 +1469,6 @@ test('every open starts fresh: default base pick, empty description on the Write
     } },
   ]);
 });
-
-// ---------------------------------------------------------------------------
-// Sync before run (#527, plan §5.6): the base moved on the remote since the run started
-// ---------------------------------------------------------------------------
 
 test('base warning: shown when baseStatus.movedSinceRun > 0 on the chosen base remote, hidden for another remote, a base change or null', async () => {
   await checkRows([
@@ -1459,11 +1505,6 @@ test('base warning: shown when baseStatus.movedSinceRun > 0 on the chosen base r
     } },
   ]);
 });
-
-// ---------------------------------------------------------------------------
-// Azure DevOps (D8): eligibility by any PR host, the host name on the base remote,
-// no cross-repo PRs, the missing-credential reason, and `forge` on Generate
-// ---------------------------------------------------------------------------
 
 const AZ_BASE = { name: 'origin', slug: 'dev.azure.com/acme/Shop/api', owner: 'acme/Shop', forge: 'azure', prHost: 'Azure DevOps', prSupported: true };
 const AZ_FORK = { name: 'fork', slug: 'dev.azure.com/acme/Shop/api-fork', owner: 'acme/Shop', forge: 'azure', prHost: 'Azure DevOps', prSupported: true };
@@ -1555,16 +1596,12 @@ test('(d) Generate with AI sends forge:azure for an Azure base remote, and no fo
 test('(f) the Azure PR-host flag survives the history cache', async () => {
   const ctx = await bootShip({ gh: false, prHosts: { github: false, azure: true } });
   go(ctx.window, 'runs');
-  await settle(ctx.window, 6);                       // /api/history answered, writeHistoryCache ran
+  await settle(ctx.window, 6);
   const blob = JSON.parse(ctx.window.localStorage.getItem('worca-cc.history.cache.v1'));
   assert.equal(blob.adoAvailable, true);
   assert.equal(blob.ghAvailable, false);
 });
 
-
-// ---------------------------------------------------------------------------
-// Open as draft + the source issue's "Will close" line
-// ---------------------------------------------------------------------------
 const ISSUE_REMOTES = { ...REMOTES, issue: { slug: 'up/repo', number: 42 } };
 const draftBox = (modal) => modal.querySelector('.shipit-draft-input');
 const closesLine = (modal) => modal.querySelector('.shipit-closes');
@@ -1624,10 +1661,6 @@ test('"Will close owner/repo#N" shows only for an issue-sourced run', async () =
   ]);
 });
 
-// ---------------------------------------------------------------------------
-// Watch PR (#619)
-// ---------------------------------------------------------------------------
-
 const watchBox = (modal) => modal.querySelector('.shipit-watch-input');
 const GH_PR = 'https://github.com/me/repo/pull/7';
 const openRow = () => row({ pr: { state: 'OPEN', url: GH_PR } });
@@ -1661,7 +1694,7 @@ const anyArm = (...arms) => (url, opts, box) => { for (const a of arms) { const 
 test('s4 (c): with the project setting on, Ship it opens with Watch PR checked on every open; off or absent, unchecked', async () => {
   let ctx = await bootShip({ arms: anyArm(settingsArm(true), prArm(PR_OK)) });
   let modal = await openModal(ctx);
-  await settle(ctx.window, 4);          // the settings read lands after the remotes settle in openModal
+  await settle(ctx.window, 4);
   assert.equal(watchBox(modal).checked, true, 'setting on');
   watchBox(modal).checked = false;
   watchBox(modal).dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
@@ -1674,7 +1707,7 @@ test('s4 (c): with the project setting on, Ship it opens with Watch PR checked o
   for (const value of [false, undefined]) {
     ctx = await bootShip({ arms: anyArm(settingsArm(value), prArm(PR_OK)) });
     modal = await openModal(ctx);
-    await settle(ctx.window, 4);        // give a wrong 'on' the same chance to land before asserting off
+    await settle(ctx.window, 4);
     assert.equal(watchBox(modal).checked, false, `setting ${value}`);
     click(ctx.window, modal.querySelector('.shipit-ok')); await settle(ctx.window, 6);
     assert.ok(!('watch' in JSON.parse(prPosts(ctx)[0].opts.body)), 'off sends no watch field');
@@ -1689,7 +1722,7 @@ test('s4: a Watch PR pick made before the project setting answers is kept', asyn
   const ctx = await bootShip({ arms: late });
   const modal = await openModal(ctx);
   assert.equal(watchBox(modal).checked, false, 'off until the setting answers');
-  for (const v of [true, false]) {       // the user turns it on, then off again
+  for (const v of [true, false]) {
     watchBox(modal).checked = v;
     watchBox(modal).dispatchEvent(new ctx.window.Event('change', { bubbles: true }));
   }
@@ -1706,15 +1739,11 @@ test('s4: Ship it shows the Watch PR help line, named by the switch', async () =
   assert.equal(watchBox(modal).getAttribute('aria-describedby'), 'shipit-watch-help');
 });
 
-// One level: the Overview has no PR row. The card head reads the PR (its hidden .rd-pr-feed): GitHub's verdict in the
-// status line, the checks and what the watch is doing on the route's pull request row, and the Watch switch in the
-// View PR ▾ menu. One GET /api/pr/checks answers all three.
-let ovHash;   // set with the test's run id (beforeEach above)
+let ovHash;
 const ovPr = (w) => w.document.querySelector('#hist-detail .hd-ov-pr');
 const prRoute = (w) => w.document.querySelector('#hist-detail .rd-route .rd-route-row.is-review');
 const prMenu = (w) => w.document.querySelector('#hist-detail .rd-pr-menu');
 const openPrMenu = async (ctx) => {
-  // Run page restyle 10 (C6): the View PR ▾ is the header group's.
   if (!prMenu(ctx.window)) click(ctx.window, ctx.window.document.querySelector('#hist-detail .rd-bar-result .rd-pr-split .rd-pr-more'));
   await settle(ctx.window, 6);
   return prMenu(ctx.window);
@@ -1729,11 +1758,9 @@ const bootAdvanced = async (opts) => {
   return ctx;
 };
 
-/** The run page's state line (run page restyle run 08: the card has no status block): its state, word and words. */
 const stateOf = (el) => { const l = el.closest('.rd, .hd').querySelector('.run-state-line');
   return { state: l.dataset.state, word: l.querySelector('.run-state-word').textContent, text: l.dataset.text }; };
 test('an open PR: no Overview row; the head words GitHub\'s verdict, the route the watch, the ▾ the switch', async () => {
-  // The route has no switch, so an idle watch still says Watching there; an unwatched PR says nothing.
   for (const [state, label, pressed] of [
     [WATCH(), 'Watching', 'true'],
     [WATCH({ status: 'fixing', activePipelineId: 'f1' }), 'Fixing', 'true'],
@@ -1747,9 +1774,7 @@ test('an open PR: no Overview row; the head words GitHub\'s verdict, the route t
     const ctx = await bootAdvanced({ rows: [openRow()], arms: (url) => (/\/api\/pr\/checks\?/.test(url) ? ok(CHECKS({ watch: state })) : null) });
     await openDetail(ctx, ovHash); await settle(ctx.window, 6);
     assert.equal(ovPr(ctx.window), null, 'no PR row on the Overview');
-    // Run page restyle run 07 (C13): the page's model reads Needs you from a watch that stopped for a person.
     assert.equal(stateOf(ctx.window.document.querySelector('#hist-detail .hd')).text, state.status === 'needs-person' ? 'Needs you' : 'In review · ready to merge');
-    // A stopped watch makes the PR row the one that waits (C13).
     const prRow = state.status === 'needs-person' ? ctx.window.document.querySelector('#hist-detail .rd-route .rd-route-row.is-problem') : prRoute(ctx.window);
     const route = prRow.querySelector('.rd-route-second').textContent;
     assert.match(route, /All 12 checks passed/);
@@ -1763,8 +1788,6 @@ test('an open PR: no Overview row; the head words GitHub\'s verdict, the route t
   }
 });
 
-// Run page restyle 10 (C6): the route's Watching (its pull request row) opens the header's View PR ▾. On the saved page the
-// route is in the glance and the header group is not, so a glance-scoped lookup would only blur the button.
 test('saved: the route\'s Watching opens the View PR ▾ menu inside the header group\'s split', async () => {
   const ctx = await bootAdvanced({ rows: [openRow()], arms: (url) => (/\/api\/pr\/checks\?/.test(url) ? ok(CHECKS()) : null) });
   await openDetail(ctx, ovHash); await settle(ctx.window, 6);
@@ -1843,10 +1866,6 @@ test('Overview: pr-watch-changed rereads only the exact PR', async () => {
   assert.equal(checksGets(ctx).length, before + 1);
 });
 
-// ---------------------------------------------------------------------------
-// D16: a run's group line on the History glance
-// ---------------------------------------------------------------------------
-
 test('a plain run (in no group) shows no group link; at Expert its Group cell reads None and offers Add', async () => {
   const ctx = await bootShip({ arms: groupsArm({ groups: [] }) });
   hello(ctx);
@@ -1858,10 +1877,6 @@ test('a plain run (in no group) shows no group link; at Expert its Group cell re
   assert.equal(line.querySelector('.rd-group-add').textContent, 'Add');
   assert.equal(line.querySelector('.rd-group-add').getAttribute('aria-label'), 'Add to group');
 });
-
-// ---------------------------------------------------------------------------
-// Shaper s4: the release row (the same component as the Ship card's)
-// ---------------------------------------------------------------------------
 
 const RELEASE_REMOTES = { ...REMOTES, release: { version: 'v1.12.0', from: 'tag', lastTag: 'v1.11.0', packageVersion: null } };
 

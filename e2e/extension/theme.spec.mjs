@@ -1,8 +1,5 @@
-// No theme selector: the sidebar and the Pinpoint layer follow the browser's colour scheme, whatever an older build
-// stored in worca.theme (which the sidebar clears at startup).
 import { test, expect, configure, openSidebar, tokenFor } from './fixtures.mjs';
 
-/** The element's background next to --panel resolved under a forced light and dark scheme. */
 const panelColours = (sel) => {
   const probe = (scheme) => { const p = document.createElement('i'); p.style.colorScheme = scheme; p.style.backgroundColor = 'var(--panel)'; document.body.append(p); const c = getComputedStyle(p).backgroundColor; p.remove(); return c; };
   return { got: getComputedStyle(document.querySelector(sel)).backgroundColor, light: probe('light'), dark: probe('dark') };
@@ -29,7 +26,7 @@ test('a stale worca.theme has no effect: the sidebar follows an emulated colour 
 });
 
 test('the Pinpoint layer carries no data-theme and follows the page\'s emulated colour scheme', async ({ context, sw, extensionId, worca, site }) => {
-  await configure(sw, worca, { token: await tokenFor(worca, extensionId), pinpointOnSelect: true });   // the spec selects to open Pinpoint
+  await configure(sw, worca, { token: await tokenFor(worca, extensionId), pinpointOnSelect: true });
   await sw.evaluate(() => chrome.storage.local.set({ 'worca.theme': 'light' }));
   const page = await context.newPage(); await page.emulateMedia({ colorScheme: 'dark' }); await page.goto(site.url);
   const sidebar = await openSidebar(context, sw, extensionId, page);
@@ -38,7 +35,7 @@ test('the Pinpoint layer carries no data-theme and follows the page\'s emulated 
   await expect(page.locator('[data-worca-pinpoint] .pp-bar')).toBeVisible();
   await expect(page.locator('[data-worca-pinpoint]')).not.toHaveAttribute('data-theme', /.*/);
   const scheme = () => page.evaluate(() => {
-    const root = document.querySelector('[data-worca-pinpoint]').shadowRoot;   // open in the test build only (D13)
+    const root = document.querySelector('[data-worca-pinpoint]').shadowRoot;
     const at = (s) => { const p = document.createElement('i'); if (s) p.style.colorScheme = s; p.style.backgroundColor = 'var(--panel)'; root.append(p); const c = getComputedStyle(p).backgroundColor; p.remove(); return c; };
     return { got: at(null), light: at('light'), dark: at('dark') };
   });

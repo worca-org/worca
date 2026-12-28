@@ -1,6 +1,3 @@
-// test/win-command.test.mjs
-// MCP registry §5.4 / §14: what a command reaches on a Windows PATH (PATH × PATHEXT, .exe/.com first),
-// and the cmd.exe metacharacters a shim line refuses. Pure: runs on every host.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveWindowsCommand, WIN_CMD_METACHAR_RE } from '../src/core/win-command.mjs';

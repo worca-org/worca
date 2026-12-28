@@ -1,12 +1,12 @@
-// test/ui-script-bench.test.mjs — the Test tab (scripts-workbench §5.3): the three
-// columns, the request it builds, the frames it consumes and the cases it writes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import {
   renderBench, renderBenchResult, collectBenchRequest, collectCase, createBenchController,
-  caseListFor, caseIdFrom, SCRATCH_LABEL, EXPECT_VERDICTS, MAX_CASES, MAX_CASE_NAME,
+  caseListFor, caseIdFrom, MAX_CASES, MAX_CASE_NAME,
 } from '../ui/public/script-bench-view.mjs';
+import { createCaseRename } from '../ui/public/scripts/case-rename.mjs';
+import { held } from './helpers/fake-host.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 const win = new JSDOM('<!doctype html><body></body>').window;
@@ -151,7 +151,6 @@ test('a config-ported script: the port editor sits above the inputs, + input add
       back.dispatchEvent(new win.Event('change', { bubbles: true }));
       await flush();
       assert.equal(b.root.querySelector('.bench-setup .ins-prow[data-dir="outputs"] .ins-pfile').hidden, false);
-      // An INPUT's type change still keeps every other row's text.
       b.root.querySelector('[data-field="in:in:text"]').value = 'kept';
       const itype = b.root.querySelector('.bench-setup .ins-prow[data-dir="inputs"] [data-field="port:inputs:0:type"]');
       itype.value = 'json';
@@ -225,13 +224,8 @@ test('an execution error is a RESULT: status error, the message and the tail', a
   assert.equal(mount.querySelector('.bench-expect'), null, 'no expectation, no expect line');
 });
 
-// ---- the controller --------------------------------------------------------
-
 const ok = (data) => ({ ok: true, status: 200, data });
 function mountBench(data = DATA, over = {}) {
-  // A fresh clone per mount: the controller writes back into `data.cases` /
-  // `data.userCases` after a successful write, and the module constants must not
-  // drift between tests.
   const live = { ...data, cases: (data.cases || []).map((c) => ({ ...c })), userCases: (data.userCases || []).map((c) => ({ ...c })) };
   const root = render(live, over.caseState ? { caseState: over.caseState } : {});
   doc.body.appendChild(root);
@@ -274,7 +268,6 @@ test('Run posts the request, subscribes by benchId, and streams lines into the L
   b.ctl.onFrame({ type: 'scriptbench-line', benchId: 'other', caseId: null, stream: 'out', text: 'not mine' });
   b.ctl.onFrame({ type: 'scriptbench-line', benchId: 'bench_1', caseId: null, stream: 'out', text: '3 failing' });
   assert.equal(b.root.querySelector('.bench-pane[data-rpane="log"] .bench-log').textContent, '> npm test\n3 failing\n');
-  // An ad-hoc run: the engine has no stored case to check against, so its result carries expect: null.
   b.ctl.onFrame({ type: 'scriptbench-done', benchId: 'bench_1', result: { ...RESULT, expect: null } });
   await flush();
   assert.equal(b.root.querySelector('.bench-status-text').textContent, 'blocking');
@@ -381,8 +374,6 @@ test('Run all sends { all: true }, tags lines per case and aggregates', async ()
   await flush();
   assert.deepEqual(b.states, [['runTests', 'c_failing', 'pass'], ['runTests', 'c_other', 'fail'], ['runTests', 'c_third', 'ran']]);
   assert.equal(b.root.querySelector('.bench-status-text').textContent, 'passed 1 · failed 1 · unchecked 1');
-  // The last case's result is the one on screen, so its truncated output's link
-  // has to name WHICH case the server should read.
   assert.equal(b.root.querySelector('.bench-pane[data-rpane="report"] .bench-open-full').getAttribute('href'),
     '/api/scripts/bench/bench_1/output/report?caseId=c_third');
   b.cleanup();
@@ -406,8 +397,6 @@ test('Use result fills the Expect row from the result on screen, but not for a s
         ['expect:fired:log', 'expect:fired:fail'], 'from result.fired, intersected with the DECLARED output ports');
       assert.equal(b.root.querySelector('[data-field="expect:summaryIncludes"]').value, '', 'the summary is left alone');
       assert.deepEqual(collectCase(b.root, b.data, { id: 'c-x', name: 'x' }).expect, { verdict: 'blocking', fired: ['log', 'fail'] });
-      // The next Run wipes the result pane, so there is nothing on screen to copy any
-      // more: the button must go back to disabled rather than offer the old run's verdict.
       b.root.querySelector('.bench-run').click();
       await flush();
       assert.equal(b.root.querySelector('.bench-status-text').textContent, 'running');
@@ -541,6 +530,20 @@ test('Rename is inline (Enter commits, Escape cancels, only the name moves) and 
   ]);
 });
 
+test('a name half typed when the case list is painted again is not saved, though the box loses the focus: it goes on in the new list', () => {
+  const list = () => { const el = doc.createElement('div'); el.innerHTML = '<div class="bench-case-row" data-case-id="one"><span class="bench-case-name">one</span></div>'; return el; };
+  const saved = [];
+  const rename = createCaseRename({ doc, commit: (...said) => saved.push(said) });
+  const [old, fresh] = [list(), list()];
+  doc.body.append(old);
+  rename.begin(old.firstChild);
+  const box = old.querySelector('input');
+  box.value = 'half a na';
+  rename.moveTo(fresh, () => { box.dispatchEvent(new win.Event('blur')); old.replaceWith(fresh); });
+  assert.deepEqual([saved, fresh.querySelector('input').value], [[], 'half a na']);
+  fresh.remove();
+});
+
 test('Delete asks first then writes the list without it and clears the setup; a cancelled Delete writes nothing', async () => {
   await checkRows([
     { name: 'Delete asks first, then writes the list without it and clears the setup', run: async () => {
@@ -556,8 +559,6 @@ test('Delete asks first then writes the list without it and clears the setup; a 
       assert.equal(b.root.querySelector('.bench-run-all').disabled, true);
       assert.equal(b.root.querySelector('[data-field="bench:caseName"]').value, '', 'the selected case went, so the setup cleared');
       assert.equal(b.root.querySelector('[data-field="expect:verdict"]').value, '');
-      // W15: the list card's dot counts the cases that ran THIS session, so a deleted
-      // one must stop colouring it — the `none` report is what drops the entry.
       assert.deepEqual(b.states, [['runTests', 'c_failing', 'none']]);
       b.cleanup();
     } },
@@ -574,7 +575,6 @@ test('Delete asks first then writes the list without it and clears the setup; a 
 
 test('a rename or a delete of ANOTHER case leaves the Setup column exactly as it is', async () => {
   const b = mountBench({ ...DATA, cases: [CASE, { ...CASE, id: 'c_other', name: 'other' }] });
-  // an ad-hoc setup nobody has saved yet: a write for a different row must not touch it
   b.root.querySelector('[data-field="in:plan:text"]').value = 'TYPED BY HAND';
   b.root.querySelector('[data-field="bench:caseName"]').value = 'my ad hoc';
   b.root.querySelector('.bench-case-row[data-case-id="c_other"] .bench-case-rename').click();
@@ -586,8 +586,6 @@ test('a rename or a delete of ANOTHER case leaves the Setup column exactly as it
   assert.equal(b.root.querySelector('[data-field="in:plan:text"]').value, 'TYPED BY HAND');
   assert.equal(b.root.querySelector('[data-field="bench:caseName"]').value, 'my ad hoc');
 
-  // ...and an EDIT of the selected case survives a delete of a different one (C18:
-  // the italics marker is what says "Run sends what is on screen").
   b.root.querySelector('.bench-case-row[data-case-id="c_failing"] .bench-case').click();
   const ta = b.root.querySelector('[data-field="in:plan:text"]');
   ta.value = '# Plan edited\n';
@@ -600,6 +598,204 @@ test('a rename or a delete of ANOTHER case leaves the Setup column exactly as it
   assert.ok(b.root.querySelector('.bench-case-row[data-case-id="c_failing"] .bench-case').classList.contains('on'),
     'the selection is re-applied to the freshly painted rows');
   b.cleanup();
+});
+
+test('a case write that answers late leaves what was typed meanwhile: the Setup of another case, its edited mark, a name in its row', async () => {
+  const slow = (first = {}) => {
+    const two = { ...DATA, cases: [{ ...CASE, ...first }, { ...CASE, id: 'c_other', name: 'other', inputs: { plan: { text: '# Other\n' } } }] };
+    const [writeCases, release] = held((key, cases) => ({ ok: true, status: 200, data: { cases } }));
+    const b = mountBench(two, { api: { writeCases } });
+    return { b, row: (id) => b.root.querySelector(`.bench-case-row[data-case-id="${id}"]`), land: async () => { release(); await flush(8); } };
+  };
+  const typeIn = (node, value) => { node.value = value; node.dispatchEvent(new win.Event('input', { bubbles: true })); };
+  await checkRows([
+    ['Save as case', '.bench-save-case', (b) => { b.root.querySelector('[data-field="bench:caseName"]').value = 'brand new'; }],
+    ['Update case', '.bench-case-update', () => {}],
+  ].map(([name, press, first]) => ({ name, run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    first(b);
+    b.root.querySelector(press).click();
+    row('c_other').querySelector('.bench-case').click();
+    typeIn(b.root.querySelector('[data-field="in:plan:text"]'), 'TYPED BY HAND');
+    await land();
+    assert.equal(b.root.querySelector('[data-field="in:plan:text"]').value, 'TYPED BY HAND');
+    assert.ok(row('c_other').querySelector('.bench-case').classList.contains('on'), 'the case the person picked stays picked');
+    assert.equal(row('c_other').dataset.edited, 'true', 'and Run still sends what is on screen');
+    b.cleanup();
+  } })).concat({ name: 'Rename', run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    b.root.querySelector('.bench-case-update').click();
+    row('c_other').querySelector('.bench-case-rename').click();
+    const box = b.root.querySelector('.bench-case-rename-input');
+    box.value = 'half a na';
+    box.setSelectionRange(3, 3);
+    await land();
+    const now = row('c_other').querySelector('.bench-case-rename-input');
+    assert.ok(now && now !== box, 'the row was painted anew and the name is still being typed');
+    assert.deepEqual([now.value, now.selectionStart, doc.activeElement === now], ['half a na', 3, true]);
+    now.value = 'half a name';
+    now.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flush(8);
+    assert.equal(row('c_other').querySelector('.bench-case-name').textContent, 'half a name');
+    b.cleanup();
+  } }, { name: 'Save as case, then typing in the same Setup', run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    b.root.querySelector('[data-field="bench:caseName"]').value = 'brand new';
+    b.root.querySelector('.bench-save-case').click();
+    typeIn(b.root.querySelector('[data-field="in:plan:text"]'), 'TYPED AFTER SAVE');
+    await land();
+    assert.equal(b.root.querySelector('[data-field="in:plan:text"]').value, 'TYPED AFTER SAVE');
+    assert.equal(b.root.querySelectorAll('.bench-case-row').length, 3, 'the case was saved');
+    b.cleanup();
+  } }, { name: 'Update case, then typing in the same Setup', run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    b.root.querySelector('.bench-case-update').click();
+    typeIn(b.root.querySelector('[data-field="in:plan:text"]'), 'TYPED AFTER UPDATE');
+    await land();
+    assert.equal(row('c_failing').dataset.edited, 'true', 'Run sends what is on screen, not the stored case');
+    b.cleanup();
+  } }, { name: 'Delete, then typing in the same Setup', run: async () => {
+    const { b, row, land } = slow({ id: 'old-one', name: 'Old one' });
+    row('old-one').querySelector('.bench-case').click();
+    row('old-one').querySelector('.bench-case-delete').click();
+    await flush();
+    typeIn(b.root.querySelector('[data-field="in:plan:text"]'), 'TYPED AFTER DELETE');
+    await land();
+    assert.equal(b.root.querySelector('[data-field="in:plan:text"]').value, 'TYPED AFTER DELETE');
+    assert.equal(b.root.querySelector('.bench-case-update'), null, 'there is no case left to update');
+    b.root.querySelector('[data-field="bench:caseName"]').value = 'Old one';
+    b.root.querySelector('.bench-save-case').click();
+    await flush(8);
+    assert.deepEqual([row('old-one').querySelector('.bench-case').classList.contains('on'), row('old-one').dataset.edited], [true, undefined], 'saved under the old name it is a new case, with nothing unsaved');
+    b.cleanup();
+  } }, { name: 'Update case, another case and back', run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    typeIn(b.root.querySelector('[data-field="in:plan:text"]'), 'THE NEW TEXT');
+    b.root.querySelector('.bench-case-update').click();
+    row('c_other').querySelector('.bench-case').click();
+    row('c_failing').querySelector('.bench-case').click();
+    await land();
+    assert.equal(b.root.querySelector('[data-field="in:plan:text"]').value, 'THE NEW TEXT', 'the Setup shows the case as it is stored now');
+    assert.equal(row('c_failing').dataset.edited, undefined);
+    b.cleanup();
+  } }, { name: 'Update case, another case and back, then typing in one field: Update sends the rest as it was saved', run: async () => {
+    const { b, row, land } = slow({ inputs: { plan: { text: '# Old\n' } } });
+    row('c_failing').querySelector('.bench-case').click();
+    typeIn(b.root.querySelector('[data-field="in:plan:text"]'), 'THE NEW TEXT');
+    b.root.querySelector('.bench-case-update').click();
+    row('c_other').querySelector('.bench-case').click();
+    row('c_failing').querySelector('.bench-case').click();
+    assert.notEqual(b.root.querySelector('[data-field="in:plan:text"]').value, '# Old\n', 'the list still holds the case before the write: it is not shown');
+    await land();
+    assert.equal(b.root.querySelector('[data-field="in:plan:text"]').value, 'THE NEW TEXT');
+    b.cleanup();
+  } }, { name: 'Rename of the case in the Setup, then Update: the old name does not come back, a typed one stays', run: async () => {
+    const { b, row, land } = slow();
+    const name = () => b.root.querySelector('[data-field="bench:caseName"]');
+    const rename = async (to) => {
+      row('c_failing').querySelector('.bench-case-rename').click();
+      const box = b.root.querySelector('.bench-case-rename-input');
+      box.value = to;
+      box.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await land();
+    };
+    row('c_failing').querySelector('.bench-case').click();
+    await rename('renamed');
+    b.root.querySelector('.bench-case-update').click();
+    await flush(8);
+    assert.deepEqual([name().value, row('c_failing').querySelector('.bench-case-name').textContent], ['renamed', 'renamed']);
+    typeIn(name(), 'typed here');
+    await rename('renamed again');
+    assert.equal(name().value, 'typed here');
+    b.cleanup();
+  } }, ...[['once', ['renamed']], ['twice', ['renamed', 'renamed again']]].map(([times, names]) => ({ name: `Rename of the case in the Setup (${times}), then Update before the answer: the last name stays`, run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    for (const to of names) {
+      row('c_failing').querySelector('.bench-case-rename').click();
+      const box = b.root.querySelector('.bench-case-rename-input');
+      box.value = to;
+      box.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    }
+    b.root.querySelector('.bench-case-update').click();
+    await land();
+    assert.deepEqual([b.root.querySelector('[data-field="bench:caseName"]').value, row('c_failing').querySelector('.bench-case-name').textContent], [names.at(-1), names.at(-1)]);
+    b.cleanup();
+  } })), { name: 'Save as case, then Delete of another one', run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    b.root.querySelector('[data-field="bench:caseName"]').value = 'brand new';
+    typeIn(b.root.querySelector('[data-field="in:plan:text"]'), 'THE NEW TEXT');
+    b.root.querySelector('.bench-save-case').click();
+    row('c_other').querySelector('.bench-case-delete').click();
+    await land();
+    assert.equal(b.root.querySelector('.bench-case.on')?.closest('.bench-case-row').querySelector('.bench-case-name').textContent, 'brand new');
+    assert.equal(b.root.querySelector('[data-field="in:plan:text"]').value, 'THE NEW TEXT');
+    b.cleanup();
+  } }, { name: 'Delete, then Update case of the same one', run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    row('c_failing').querySelector('.bench-case-delete').click();
+    await flush();
+    b.root.querySelector('.bench-case-update').click();
+    await land();
+    typeIn(b.root.querySelector('[data-field="in:plan:text"]'), 'NEW TEXT');
+    row('c_other').querySelector('.bench-case-rename').click();
+    const box = b.root.querySelector('.bench-case-rename-input');
+    box.value = 'renamed';
+    box.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await flush(8);
+    assert.equal(row('c_other').querySelector('.bench-case-name').textContent, 'renamed');
+    assert.equal(b.root.querySelector('[data-field="in:plan:text"]').value, 'NEW TEXT');
+    assert.equal(row('c_failing'), null, 'and it stays deleted');
+    b.cleanup();
+  } }, { name: 'Update case, then Use result', run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    b.root.querySelector('.bench-run').click();
+    await flush();
+    b.ctl.onFrame({ type: 'scriptbench-done', benchId: 'bench_1', result: { ...RESULT, status: 'clean', fired: ['log'], expect: null } });
+    await flush();
+    const verdict = () => b.root.querySelector('[data-field="expect:verdict"]').value;
+    assert.notEqual(verdict(), 'clean');
+    b.root.querySelector('.bench-case-update').click();
+    b.root.querySelector('.bench-expect-from-result').click();
+    await land();
+    assert.equal(verdict(), 'clean');
+    b.cleanup();
+  } }, { name: 'Save as case, then Delete of the picked one', run: async () => {
+    const { b, row, land } = slow();
+    row('c_failing').querySelector('.bench-case').click();
+    b.root.querySelector('[data-field="bench:caseName"]').value = 'brand new';
+    typeIn(b.root.querySelector('[data-field="in:plan:text"]'), 'THE NEW TEXT');
+    b.root.querySelector('.bench-save-case').click();
+    row('c_failing').querySelector('.bench-case-delete').click();
+    await land();
+    assert.equal(b.root.querySelector('.bench-case.on')?.closest('.bench-case-row').querySelector('.bench-case-name').textContent, 'brand new');
+    assert.equal(b.root.querySelector('[data-field="in:plan:text"]').value, 'THE NEW TEXT');
+    b.cleanup();
+  } }, { name: 'two Save as case in a row', run: async () => {
+    const { b, land } = slow();
+    const name = b.root.querySelector('[data-field="bench:caseName"]');
+    for (const n of ['first one', 'second one']) { name.value = n; b.root.querySelector('.bench-save-case').click(); }
+    await land();
+    assert.equal(b.root.querySelector('.bench-case.on').closest('.bench-case-row').querySelector('.bench-case-name').textContent, 'second one');
+    b.cleanup();
+  } }, { name: 'Save as case, then typing a name in another row', run: async () => {
+    const { b, row, land } = slow();
+    b.root.querySelector('[data-field="bench:caseName"]').value = 'brand new';
+    b.root.querySelector('.bench-save-case').click();
+    row('c_other').querySelector('.bench-case-rename').click();
+    typeIn(b.root.querySelector('.bench-case-rename-input'), 'half a na');
+    await land();
+    assert.equal(b.root.querySelector('.bench-case.on')?.closest('.bench-case-row').querySelector('.bench-case-name').textContent, 'brand new', 'the Setup was not touched: the new case is picked');
+    b.cleanup();
+  } }));
 });
 
 test('two case writes at once: the second waits and rebases on the first`s list', async () => {
@@ -615,7 +811,7 @@ test('two case writes at once: the second waits and rebases on the first`s list'
     },
   });
   b.root.querySelector('[data-field="bench:caseName"]').value = 'brand new';
-  b.root.querySelector('.bench-save-case').click();                  // held open below
+  b.root.querySelector('.bench-save-case').click();
   await flush();
   b.root.querySelector('.bench-case-row[data-case-id="c_failing"] .bench-case-rename').click();
   const box = b.root.querySelector('.bench-case-rename-input');
@@ -630,7 +826,6 @@ test('two case writes at once: the second waits and rebases on the first`s list'
     ['renamed mid-save', 'brand new']);
   b.cleanup();
 
-  // A double click on Save as case is ONE case, not a duplicate-id refusal.
   const twice = [];
   const d = mountBench(DATA, { api: { writeCases: async (key, cases) => { twice.push(cases.map((c) => c.id)); return { ok: true, status: 200, data: { cases } }; } } });
   d.root.querySelector('[data-field="bench:caseName"]').value = 'brand new';
@@ -651,11 +846,9 @@ test('a write that lands after the tab was left still updates the list the next 
   box.value = 'renamed on the way out';
   box.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   await flush();
-  b.ctl.destroy();                       // a tab hop: scripts-view unmounts the bench mid-write
+  b.ctl.destroy();
   gate();
   await flush(8);
-  // The rename IS stored. `data` is what the Test tab paints on the way back and what
-  // the next case action sends as the whole list, so a stale copy undoes this write.
   assert.deepEqual(b.data.cases.map((c) => c.name), ['renamed on the way out']);
   b.root.remove();
 });
@@ -686,7 +879,6 @@ test('Save as case refuses a nameless case and the 33rd one; Update still works 
   await flush();
   assert.equal(full.calls.some((c) => c[0] === 'writeCases'), false);
   assert.equal(full.root.querySelector('.bench-msg').textContent, '32 cases is the limit.');
-  // Update REPLACES, so the cap must not block it.
   full.root.querySelector('.bench-case-row[data-case-id="c-1"] .bench-case').click();
   full.root.querySelector('.bench-case-update').click();
   await flush();
@@ -780,7 +972,6 @@ test('frames that beat the POST answer are kept, and a frame delivered twice is 
   const b = mountBench(DATA, { api: { bench: () => new Promise((r) => { answer = () => r(ok({ benchId: 'bench_9' })); }) } });
   b.root.querySelector('.bench-run').click();
   await flush();
-  // The server broadcasts the moment the bench starts: a fast script is DONE before the POST resolves.
   b.ctl.onFrame({ type: 'scriptbench-line', benchId: 'bench_9', seq: 1, caseId: null, stream: 'out', text: 'one' });
   b.ctl.onFrame({ type: 'scriptbench-line', benchId: 'other', seq: 1, caseId: null, stream: 'out', text: 'not mine' });
   b.ctl.onFrame({ type: 'scriptbench-done', benchId: 'bench_9', seq: 2, result: { ...RESULT, expect: null } });
@@ -788,7 +979,6 @@ test('frames that beat the POST answer are kept, and a frame delivered twice is 
   await flush();
   assert.equal(b.root.querySelector('.bench-status-text').textContent, 'blocking', 'not stuck on running');
   assert.equal(b.root.querySelector('.bench-pane[data-rpane="log"] .bench-log').textContent, 'one\n');
-  // …and the subscribe replay re-delivers both: seq keeps the second copy out.
   b.ctl.onFrame({ type: 'scriptbench-line', benchId: 'bench_9', seq: 1, caseId: null, stream: 'out', text: 'one' });
   b.ctl.onFrame({ type: 'scriptbench-done', benchId: 'bench_9', seq: 2, result: { ...RESULT, expect: null } });
   await flush();
@@ -806,7 +996,20 @@ test('selecting another case resets every declared param, not only the ones the 
   b.cleanup();
 });
 
-// ---- the bench's own port editor, the orphaned bench and the Run-all draft ----
+test('picking another case draws its command in the code editor, not the command of the case before', async (t) => {
+  const due = [];
+  t.mock.method(win, 'setTimeout', (fn) => due.push(fn));
+  const command = (id) => ({ ...CASE, id, name: id, params: { command: `npm run ${id}` } });
+  const b = mountBench({ ...DATA, cases: [command('lint'), command('build')] });
+  const drawn = async (id) => {
+    b.root.querySelector(`.bench-case-row[data-case-id="${id}"] .bench-case`).click();
+    for (const fn of due.splice(0)) fn();
+    await flush();
+    return b.root.querySelector('.bench-params .code-editor-hl').textContent.trim();
+  };
+  assert.deepEqual([await drawn('lint'), await drawn('build')], ['npm run lint', 'npm run build']);
+  b.cleanup();
+});
 
 const CFG_META = { ...META, ports: 'config', inputs: undefined, outputs: undefined,
   defaultPorts: { inputs: [{ id: 'in', type: 'md', required: false }],
@@ -830,6 +1033,19 @@ test('a config-ported script: editing a port id moves the Inputs row with it, so
   const req = collectBenchRequest(b.root, b.data);
   assert.deepEqual(req.ports.inputs.map((p) => p.id), ['data']);
   assert.deepEqual(req.inputs, { data: { text: 'hello' } }, 'the text typed for that port is not silently dropped');
+  b.cleanup();
+});
+
+test('removing an input port takes its text with it: the port after it keeps its own', async () => {
+  const b = mountBench(CFG);
+  b.root.querySelector('.bench-setup [data-port-add="inputs"]').click();
+  await flush();
+  const text = (port) => b.root.querySelector(`[data-field="in:${port}:text"]`);
+  text('in').value = 'first';
+  text('in2').value = 'second';
+  b.root.querySelector('.bench-setup .ins-prow[data-dir="inputs"][data-index="0"] .ins-prm').click();
+  await flush();
+  assert.deepEqual([text('in'), text('in2').value], [null, 'second']);
   b.cleanup();
 });
 
@@ -876,7 +1092,7 @@ test('destroy or Stop pressed while the POST is in flight stops the bench as soo
       const b = mountBench(DATA, { api: { bench: async () => { await gate; return ok({ benchId: 'bench_late' }); } } });
       b.root.querySelector('.bench-run').click();
       await flush();
-      b.ctl.destroy();                                  // no benchId yet: nothing to stop
+      b.ctl.destroy();
       assert.equal(b.calls.some((c) => c[0] === 'benchStop'), false);
       release();
       await flush(6);
@@ -890,7 +1106,7 @@ test('destroy or Stop pressed while the POST is in flight stops the bench as soo
       b.root.querySelector('.bench-run').click();
       await flush();
       assert.equal(b.root.querySelector('.bench-stop').disabled, false, 'Stop is live from the first frame of the run');
-      b.root.querySelector('.bench-stop').click();       // no benchId yet: nothing to post
+      b.root.querySelector('.bench-stop').click();
       await flush();
       assert.equal(b.calls.some((c) => c[0] === 'benchStop'), false);
       release();
@@ -928,9 +1144,6 @@ test('an output port named verdict or envelope gets its own pane, not the fixed 
     'the fixed verdict tab still shows the sidecar verdict, not the port');
   assert.equal(host.querySelector('.bench-pane[data-rpane="verdict-out"] .bench-raw').textContent, 'Raw',
     'the port`s own md pane, beside the fixed verdict tab');
-  // PORT_ID_RE admits `constructor`, and OUT_PANE is a plain object: an unguarded
-  // lookup answers with Object.prototype.constructor, which stringifies into the
-  // attribute as "function Object() { [native code] }".
   const proto = { ...RESULT, fired: [], expect: null, verdict: null, outputs: {
     constructor: { type: 'json', path: '/b/c.json', bytes: 2, text: '{}', truncated: false } } };
   const protoHost = doc.createElement('div');
@@ -943,22 +1156,20 @@ test('an output port named verdict or envelope gets its own pane, not the fixed 
 });
 
 test('the module`s DEFAULT highlighter ESCAPES: nothing reaches innerHTML raw (C11)', async () => {
-  // the old detail page's default was fixed in cycle 2; this module still defaulted
-  // to the identity, and that default reaches two innerHTML sinks (the params
-  // form's code editor and the json output pane). Not reachable through app.js,
-  // which always injects scriptHighlight — but the default is the guard.
-  const root = renderBench(DATA, { doc, projects: [] });          // no highlight injected
+  const nasty = '<img src=x onerror="window.__pwned=1">';
+  const root = renderBench({ ...DATA, meta: { ...META, params: [{ ...META.params[0], default: nasty }] } }, { doc, projects: [] });
   doc.body.appendChild(root);
   const ctl = createBenchController({
-    root, data: DATA, doc,                                        // no highlight injected
+    root, data: DATA, doc,
     api: { bench: async () => ok({ benchId: 'b1' }), benchStop: async () => ok({ ok: true }),
       benchOutput: () => '#', writeCases: async (k, c) => ok({ cases: c }) },
     ws: { send: () => {} }, onCaseState: () => {}, getDraft: () => null,
     renderMarkdown: async (textValue, host) => { host.textContent = textValue; return host; },
   });
+  await flush();
+  assert.equal(root.querySelector('.bench-params .code-editor-hl').textContent.trim(), nasty, 'a command of the script is text too');
   root.querySelector('.bench-run').click();
   await flush();
-  const nasty = '<img src=x onerror="window.__pwned=1">';
   ctl.onFrame({ type: 'scriptbench-done', benchId: 'b1', result: { ...RESULT, expect: null, fired: [],
     outputs: { report: { type: 'json', path: '/b/r.json', bytes: 9, text: nasty, truncated: false } } } });
   await flush(6);

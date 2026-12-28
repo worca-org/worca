@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { runStack, stopStack, instanceIdFor } from '../src/core/actions/stack.mjs';
 
-// A fake registry: records starts/stops and resolves statuses on demand.
 function fakeRegistry({ readyAfter = 0, exitCodes = {}, failReady = null, alreadyRunning = [], neverReady = [] } = {}) {
   const snaps = new Map();
   const ports = new Map();
@@ -93,7 +92,7 @@ test('Stop during start: later steps never start, started ones are stopped', asy
   const reg = fakeRegistry({ readyAfter: 10 });
   let cancel = false;
   const origStart = reg.start.bind(reg);
-  reg.start = async (spec) => { const s = await origStart(spec); cancel = true; return s; };   // Stop pressed after step 1 started
+  reg.start = async (spec) => { const s = await origStart(spec); cancel = true; return s; };
   const res = await runStack({ runId: 'r1', stack: svcStack(['api-1', 'web-2']), aliases: { 'api-1': 'api', 'web-2': 'web' },
     registry: reg, resolveStep: svcStep, isCancelled: () => cancel });
   assert.equal(res.status, 'stopped');
@@ -102,8 +101,8 @@ test('Stop during start: later steps never start, started ones are stopped', asy
 });
 
 test('Stop during a step\'s ready wait stops that step at once, not after its timeout', async (t) => {
-  const reg = fakeRegistry({ neverReady: ['api-1'] });           // waitFor never resolves for api-1
-  // runStack's cancel poll is unref'd; a never-settling fake wait holds no handle, so keep the loop alive here.
+  const reg = fakeRegistry({ neverReady: ['api-1'] });
+  // Why: On Linux Node may end the test while it waits: every other timer here is unref'd.
   const keepAlive = setInterval(() => {}, 1000);
   t.after(() => clearInterval(keepAlive));
   let cancel = false;

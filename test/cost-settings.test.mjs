@@ -1,4 +1,3 @@
-// test/cost-settings.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -12,9 +11,6 @@ import {
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// settings sandbox: settingsFile() resolves under HOME, not WORCA_HOME.
-// WORCA_HOME (set by useTempHome / npm test) is deliberately left untouched
-// so the DB stays pinned to the temp home for the whole suite.
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
@@ -68,7 +64,7 @@ test('setters throw on invalid input; readers never throw', async () => {
 
 test('corrupt stored values fall back loudly (null / default), never throw', () => {
   const file = settingsFile();
-  mkdirSync(dirname(file), { recursive: true });   // .worca-cc/ absent in a fresh sandbox
+  mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify({
     pipelineCostLimitUsd: 'ten', totalCostLimitUsd: -4, costLimitResetPeriod: 'biweekly',
   }));

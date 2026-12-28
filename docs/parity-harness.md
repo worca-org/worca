@@ -63,8 +63,9 @@ app). No token, SSH agent or host config of the operator reaches a target.
    raster flags (`CRAWL_CHROME_ARGS` in `tools/parity/flows.mjs`); without them anti-aliased rounded corners differed
    by 1 px dev vs dev. The flows
    get reduced motion only, because they wait on the app's own polling. The flows: open every page; send a chat message and see the reply; start a mock run from New run and see it hand
-   off to History; open that run from the Runs list and by a fresh link to it in History; change the theme and see it after a reload; turn on the Labs "Flags demo" switch and see its note
-   after a reload.
+   off to History; open that run from the Runs list and by a fresh link to it in History; change the theme and see it after a reload; turn on the
+   Labs switch of the first Settings card behind an off flag (today Tool panel, for Settings › Chat › Links in answers)
+   and see the card in its pane, also after a reload.
 
 The seed goes through the public API only (settings, onboarding, one project, one chat thread with one mock turn,
 one mock run finished to `done`, one run held at its clarify question), so it works the same in a container.
@@ -188,7 +189,7 @@ readiness parity row runs it as dev against the migrated tree.
   light/simple, dark/simple and light/advanced, so each UI level is covered. All of it runs twice: every Labs flag off,
   then every flag on.
 - **Routes** (`tools/parity/crawl-routes.mjs`), read in the running app: `PAGE_TITLES`, `SETTING_ENTRIES`, `GROUP_TABS`,
-  marketplace `TABS`, and every `const *_TABS = [...]` in the served `app.js` (an unmapped list throws). Hashes found while
+  marketplace `TABS`, and every `const *_TABS = [...]` in the modules `TAB_SOURCES` names (an unmapped list throws). Hashes found while
   crawling (links and the hash after each action) are added when every id in them is a seed id. Routes are patterns
   (`#history/{projectKey}/{pipelineId}`); each worker fills its own template's ids. A route is *visited* when, in some
   variant and flag pass, it renders its own view without the "Unknown address" fallback. An unvisited route, or one

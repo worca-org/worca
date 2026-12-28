@@ -1,7 +1,3 @@
-// test/broker-proxy.test.mjs
-// The credential broker end to end over HTTP, against a fake provider
-// (plans/credential-broker-design.html §8.2): the internal API, the proxy's
-// guarantees K2–K4, streaming, limits and usage.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -16,7 +12,7 @@ const SECRET = 's'.repeat(48);
 let up; let broker; let base;
 
 before(async () => {
-  up = await startFakeUpstream({ validKeys: [GOOD_KEY, ''] });   // '': the keyless `lan` slot
+  up = await startFakeUpstream({ validKeys: [GOOD_KEY, ''] });
   const { config, errors } = readBrokerConfig({
     WORCA_BROKER_MODE: 'single', WORCA_BROKER_SECRET: SECRET, WORCA_BROKER_HOST: '127.0.0.1',
     WORCA_BROKER_PORT: '0', WORCA_BROKER_UI_PORT: '1', WORCA_BROKER_KEY_ANTHROPIC: GOOD_KEY,
@@ -131,9 +127,11 @@ test('proxy: paths off the allowlist, unknown slots and slots outside the token 
   assert.equal(r4.status, 403, 'the token was minted for anthropic only');
 });
 
+test('proxy: the connection probe of the claude CLI gets a 200, though it sends no token', async () => {
+  assert.equal((await fetch(`${base}/p/anthropic/api/hello`, { method: 'HEAD' })).status, 200);
+});
+
 test('proxy: no token, a made-up token, a revoked token, and a token on /internal are all refused', async () => {
-  // 403 with an authentication_error body: the CLI stops at once on a 403, while it
-  // retries a 401 up to ten times.
   const none = await fetch(`${base}/p/anthropic/v1/models`);
   assert.equal(none.status, 403);
   const noneBody = await none.json();
@@ -174,7 +172,7 @@ test('proxy: the Host header cannot change the destination; absolute-form and CO
 
 test('proxy: a spent per-token budget stops spending with a quota error', async () => {
   const { token } = await mint({ budgetUsd: 0.000001 });
-  assert.equal((await messages(token)).status, 200);           // spends a little
+  assert.equal((await messages(token)).status, 200);
   const res = await messages(token);
   assert.equal(res.status, 403);
   assert.match((await res.json()).error.message, /worca-broker: quota reached: this spawn's budget/);
@@ -240,7 +238,7 @@ test('proxy: a client that hangs up mid-stream is still booked for the whole res
       body: JSON.stringify({ model: 'claude-sonnet-5', max_tokens: 10, stream: true, messages: [{ role: 'user', content: 'hi' }] }),
     });
     const reader = res.body.getReader();
-    await reader.read();                     // message_start (1 output token so far)
+    await reader.read();
     ac.abort();
     await reader.read().catch(() => {});
     await new Promise((r) => setTimeout(r, 400));
@@ -276,7 +274,6 @@ test('proxy: a 2xx metadata body that echoes the key is scrubbed; the rest of it
   assert.equal(res.headers.get('content-length'), String(Buffer.byteLength(text)));
 });
 
-/** A raw request whose body is written by the caller; resolves the response once it comes. */
 function rawPost(port, token, headers) {
   const req = http.request({
     host: '127.0.0.1', port, method: 'POST', path: '/p/anthropic/v1/messages',
@@ -323,12 +320,10 @@ test('proxy: request bodies share one in-flight byte budget across tokens; over 
   };
   try {
     const body = JSON.stringify({ model: 'claude-sonnet-5', max_tokens: 10, messages: [{ role: 'user', content: 'x'.repeat(700) }] });
-    // A holds 750+ bytes of the 1000 while its body is still arriving.
     const a = rawPost(port, await mintOn(), { 'content-length': String(Buffer.byteLength(body)) });
     a.req.write(body.slice(0, 20));
     await new Promise((r) => setTimeout(r, 100));
 
-    // B, on another token, declares a body that doesn't fit: refused at once, with a retry.
     const tokenB = await mintOn();
     const b = rawPost(port, tokenB, { 'content-length': String(Buffer.byteLength(body)) });
     b.req.write(body.slice(0, 20));
@@ -340,14 +335,12 @@ test('proxy: request bodies share one in-flight byte budget across tokens; over 
     assert.equal(eb.error.type, 'overloaded_error');
     assert.match(eb.error.message, /worca-broker: .*busy/);
 
-    // C sends chunked (no length): counted as it arrives, refused once it goes over.
     const c = rawPost(port, tokenB, { 'transfer-encoding': 'chunked' });
     c.req.write(body);
     const rc = await within(c.response, 5000, 'chunked over-budget request');
     c.req.destroy();
     assert.equal(rc.status, 503, rc.text);
 
-    // A finishes and frees its bytes; B's retry goes through.
     a.req.end(body.slice(20));
     assert.equal((await within(a.response, 5000, 'held request')).status, 200);
     const again = rawPost(port, tokenB, { 'content-length': String(Buffer.byteLength(body)) });

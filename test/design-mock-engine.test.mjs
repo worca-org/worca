@@ -1,6 +1,3 @@
-// test/design-mock-engine.test.mjs
-// The mock Design roles (plan Task 7): design-lead, design-builder and design-integrate, picked from the system
-// prompt only, write real files and stream the raw frames the normalizer turns into toolInput, tool and toolResult.
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';

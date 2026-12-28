@@ -1,6 +1,3 @@
-// test/workspace-scan-models-engine.test.mjs
-// Workspace scans on any engine: the engine-aware pick validator, the resolver's engine skip and fallbacks, the
-// stored pick shape, and the finalize replace rule. The Claude rows stay in workspace-scan-models.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';

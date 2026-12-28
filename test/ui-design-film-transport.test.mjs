@@ -1,6 +1,3 @@
-// A video's timeline and transport (M9, L5, L7.7, L7.18, L7.21, L7.22): the parent draws one block per scene from the
-// plan's durations; only over the run doc with nothing live does it gain the transport, a playhead, pointer scrub and
-// slider keys, all driven by the frame's `time` messages. Film time travels as `at` on the wire (Contract issue 2).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -104,8 +101,6 @@ test('a live round takes transport and scrub away at once, even mid-play', () =>
   chrome.onFrameMessage({ t: 'time', playing: true, dur: 20, at: 4 });
   assert.equal(doc.querySelector('.dz-transport'), null);
 });
-// Review M8 (Review Focus 3, mid-drag): a press held when a round turns live is let go, so the next run doc's
-// pointer moves seek nothing until a new press.
 test('a press held when a round turns live is let go; the next run doc seeks only on a new press', () => {
   const { tl, of, doc, chrome, time } = atRun();
   const W = doc.defaultView;
@@ -121,7 +116,6 @@ test('a press held when a round turns live is let go; the next run doc seeks onl
   tl.dispatchEvent(new W.MouseEvent('pointerup', { clientX: 16, bubbles: true }));
   assert.deepEqual([of('seek'), of('play').length], [[{ at: 10 }], 0], 'no button is down: a move seeks nothing');
 });
-// Review m4: the run doc's pause during a live round is dropped, so a Stop before any ready must not bring back Pause.
 test('a live round forgets the film played: a Stop before the build doc is ready shows Play', () => {
   const { doc, chrome, time, of } = atRun();
   time(3, true);
@@ -133,8 +127,6 @@ test('a live round forgets the film played: a Stop before the build doc is ready
   assert.equal(btn.getAttribute('aria-label'), 'Play');
   btn.click(); assert.deepEqual([of('play').length, of('pause').length], [1, 1], 'one click plays');
 });
-// SPEC U5: one icon button after the play button, `Mute` / `Unmute`, only when the film has sound. The bar keeps the
-// state, since build mode throws the transport away and run mode makes it again.
 test('the sound button: only with sound, after play, and kept across a build', () => {
   const doc = new JSDOM('<div class="dz-wrap"></div>').window.document;
   const mutes = [];
@@ -182,7 +174,6 @@ test('a failed or missing scene keeps its block; a new plan redraws', () => {
   assert.equal(r.doc.querySelectorAll('.dz-tl-block').length, 4);
 });
 
-// Beyond the plan: the edges the rows above leave open.
 test('beyond the plan: no length is no NaN; sceneAt and fmtClock at their edges', () => {
   const z = filmTimeline([{ id: 'a', job: 'A', status: 'done', duration: 0 }, { id: 'b', job: 'B', status: 'done', duration: null }]);
   assert.deepEqual([z.dur, z.ticks, z.blocks.map((b) => [b.left, b.width])], [0, [], [[0, 0], [0, 0]]]);
@@ -296,6 +287,16 @@ test('beyond the plan: a cancelled press resumes too; keys with a modifier stay 
   tl.dispatchEvent(new W.KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, bubbles: true }));
   assert.deepEqual(of('seek').slice(-2), [{ at: 20 }, { at: 0 }], 'keys stop at the ends');
 });
+test('a pointer that is gone when the press ends: the bar is let go all the same, and the film plays on', () => {
+  const { tl, of, doc, time } = atRun();
+  const fire = (type, clientX) => tl.dispatchEvent(new doc.defaultView.PointerEvent(type, { pointerId: 7, clientX, bubbles: true }));
+  tl.releasePointerCapture = () => { throw new Error('no such pointer'); };
+  time(4, true);
+  fire('pointerdown', 548);
+  fire('pointerup', 548);
+  fire('pointermove', 16);
+  assert.deepEqual([of('seek'), of('play').length], [[{ at: 10 }], 1]);
+});
 test('beyond the plan: destroy takes the bar, the transport and the inputs; a deck has no bar', () => {
   const { doc, chrome, tl, of } = atRun();
   chrome.destroy();
@@ -310,8 +311,6 @@ test('beyond the plan: destroy takes the bar, the transport and the inputs; a de
 test('beyond the plan, the mockup match (p8t1): the bar and its blocks draw their lines inside, so nothing in them shifts', () => {
   const rules = cssRules(readFileSync(new URL('../ui/public/design/design.css', import.meta.url), 'utf8'));
   const body = (sel) => rules.filter((r) => r.sel === sel).map((r) => r.body).join(';');
-  // engine.js _renderTimeline paints the bar's top line and a block's 3 px crew bar inside the box, and its rings centred
-  // on the edge: a border would push the ticks, lane, playhead and name chip down (chip at block + 6, not + 9).
   for (const sel of ['.dz-film-timeline', '.dz-tl-block', '.dz-tl-block.is-planned', '.dz-tl-block.is-writing', '.dz-tl-block.is-done']) {
     assert.doesNotMatch(body(sel), /(^|;)\s*border(-top)?\s*:/, sel);
   }

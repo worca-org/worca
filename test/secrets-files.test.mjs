@@ -1,4 +1,3 @@
-// test/secrets-files.test.mjs — the secret file names every deny rule and later vault slice share.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -54,6 +53,5 @@ test('only src/core/secrets/files.mjs spells the vault name under src/', () => {
 });
 
 test('only the name module, the vault and the vault-in-use gate use VAULT_FILE under src/', () => {
-  // flag.mjs: vaultInUse() is one existsSync, and must not import vault.mjs (a flag-off process never loads it).
   assert.deepEqual(srcHits((t) => /\bVAULT_FILE\b/.test(t)), ['src/core/secrets/files.mjs', 'src/core/secrets/flag.mjs', 'src/core/secrets/vault.mjs']);
 });

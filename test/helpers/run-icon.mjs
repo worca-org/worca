@@ -1,10 +1,7 @@
-// The one shape of the run icon (ui/public/icons.mjs runIcon), asserted the same way by every test.
 import assert from 'node:assert/strict';
 
 export const RUN_PATH = 'M6 4l14 8-14 8V4Z';
 
-/** `btn` leads with the one filled 14px run icon, holds no other drawing, and still reads `label`.
- *  `allowHidden`: another svg may stay when it is `hidden` (#start-btn keeps its schedule clock). */
 export function assertRunIcon(btn, label, { allowHidden = false } = {}) {
   assert.ok(btn, 'the button is rendered');
   const first = btn.firstElementChild;
@@ -25,7 +22,6 @@ export function assertNoRunIcon(btn) {
   assert.equal(btn.querySelector('[data-run-icon]'), null, `no run icon: ${btn.outerHTML}`);
 }
 
-/** A menu row (workflows/menu.mjs): the same glyph in the menu's own 16px leading slot. */
 export function assertRunMenuIcon(row) {
   assert.ok(row, 'the menu row is rendered');
   const slot = row.firstElementChild;

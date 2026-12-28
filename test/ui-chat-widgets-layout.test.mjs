@@ -1,5 +1,3 @@
-// test/ui-chat-widgets-layout.test.mjs — the width rule of the chat's widgets (plan 02 C10, README S8): a column beside
-// the conversation while it keeps 480px, else one chip above the message box; nothing without widgets or off a thread.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -17,13 +15,13 @@ test('layout: the constants are the one place of the numbers', () => {
 
 test('layout: the width rule at 480', () => {
   const rows = [
-    [1216, 340, {}, 'column'], // 556 left
-    [1172, 340, {}, 'column'], // 512
-    [1056, 340, {}, 'chip'], // 396
+    [1216, 340, {}, 'column'],
+    [1172, 340, {}, 'column'],
+    [1056, 340, {}, 'chip'],
     [756, 340, {}, 'chip'],
-    [1056, 0, {}, 'column'], // 736
-    [1140, 340, {}, 'column'], // 480, the edge
-    [1139, 340, {}, 'chip'], // 479
+    [1056, 0, {}, 'column'],
+    [1140, 340, {}, 'column'],
+    [1139, 340, {}, 'chip'],
   ];
   for (const [pageW, chatsW, extra, want] of rows) {
     assert.equal(at(pageW, chatsW, extra), want, `pageW ${pageW}, chatsW ${chatsW}, ${JSON.stringify(extra)}`);
@@ -43,8 +41,6 @@ test('layout: none without widgets or off a thread; chip on a phone (760), in th
 });
 
 test('layout: the measure is taken on the page, so the column\'s own width never changes the decision', async () => {
-  // 02-2a2: the column observes the Chat page and the Chats list, never the conversation, whose width follows the
-  // decision (showing the column narrows it; a measure there would fold the column again, and flap).
   const { JSDOM } = await import('jsdom');
   const { createChatWidgets } = await import('../ui/public/chat/widgets-column.mjs');
   const dom = new JSDOM('<!doctype html><body><div class="chat-page" data-widgets="none"><aside class="chat-history"></aside>'
@@ -115,12 +111,10 @@ test('layout: the closed list keeps 200, newest last, and survives a storage tha
   assert.equal(list.at(-1), id(10 + WIDGETS_CLOSED_MAX + 4), 'the newest last');
   assert.equal(list[0], id(15), 'the oldest dropped first');
   assert.equal(list.includes(id(1)), false);
-  // Garbage reads as nothing.
   for (const bad of ['{', '"x"', '{"v":1,"closed":"ask_1"}', '{"v":1,"closed":[1,null,"ask_00000001"]}']) {
     m.set(WIDGETS_KEY, bad);
     assert.deepEqual(readClosed(storage), bad.includes('ask_00000001"]') ? ['ask_00000001'] : [], bad);
   }
-  // Private mode: the storage throws; the list lives in memory for this page.
   const throwing = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); }, removeItem() {} };
   assert.deepEqual(readClosed(throwing), []);
   assert.doesNotThrow(() => setClosed(throwing, id(3), true));

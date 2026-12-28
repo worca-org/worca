@@ -1,5 +1,3 @@
-// test/ask-html-text.test.mjs
-// Untrusted HTML → readable text for web_fetch (docs/guardrails.md "Web access").
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { htmlToText } from '../src/core/ask/html-text.mjs';
@@ -11,6 +9,13 @@ test('hostile nesting/flooding is bounded by the time budget', async () => {
     assert.ok(performance.now() - t0 < 3000, 'must not stall');
     assert.equal(typeof r.text, 'string');
   }
+});
+
+test('one long run of spaces does not hold up the server', async () => {
+  const t0 = performance.now();
+  const r = await htmlToText(`<pre>a${' '.repeat(150_000)}b</pre>`, null, { maxChars: 1_000_000 });
+  assert.ok(performance.now() - t0 < 3000, 'must not stall');
+  assert.equal(r.text.length, 150_010);
 });
 
 test('svg <title> never leaks into the page title; truncated is reliable', async () => {
@@ -56,4 +61,12 @@ test('yields to the event loop during a large conversion, with the same output',
   assert.ok(immediates > 10, `other work ran ${immediates} times during the conversion`);
   assert.equal(r.truncated, false);
   assert.equal(r.text, Array(20000).fill('para link (https://docs.example.com/x)').join('\n\n'));
+});
+
+test('a secret that the length cap runs through is redacted whole', async () => {
+  const at = (n) => `${'x'.repeat(n - 11)} ghp_A1b2C3d4E5f6G7h8I9j0K1l2`;
+  const r = await htmlToText(`<title>${at(300)}</title><p>${at(100)} and more</p>`, null, { maxChars: 100 });
+  assert.equal(r.text, `${'x'.repeat(89)} ghp_<redac`);
+  assert.equal(r.truncated, true);
+  assert.doesNotMatch(r.title, /ghp_A/);
 });

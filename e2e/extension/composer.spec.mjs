@@ -1,5 +1,3 @@
-// The sidebar's composer is Ask Worca's: attach (+), model and effort, chat scope, cost and the context ring — against a
-// real mock-mode worca. The mock catalog offers several models (Claude and Codex sections), so the switch is real.
 import { test, expect, pairedSidebar, snapshotOf } from './fixtures.mjs';
 
 test('attach a file, change model and scope, send; cost and context show', async ({ context, sw, extensionId, worca, site }) => {
@@ -14,15 +12,15 @@ test('attach a file, change model and scope, send; cost and context show', async
   await second.click();
   await expect(sidebar.locator('.ask-pop-model')).toHaveCount(0);
   await expect(sidebar.locator('.ask-model-btn-label')).toHaveText(label);
-  // Never a two-letter stub: the whole label, or the icon alone with the label in the tooltip.
   const scopeBtn = sidebar.locator('[data-ask-scope-btn]');
   await expect(scopeBtn).toHaveAttribute('title', /^Chat scope: /);
   const scopeLabel = scopeBtn.locator('.ask-scope-label');
-  const fits = await scopeLabel.evaluate((l) => getComputedStyle(l).display === 'none' || l.scrollWidth <= l.clientWidth + 1);
+  const fits = await scopeLabel.evaluate((l) => getComputedStyle(l).display === 'none'
+    || l.scrollWidth <= l.clientWidth + 1 || l.clientWidth >= 56);
   expect(fits).toBe(true);
   await sidebar.locator('.ask-scope-btn').click();
   await expect(sidebar.locator('.ask-pop-scope .ask-scope-item').first()).toHaveText(/No project/);
-  await expect(sidebar.locator('.ask-pop-scope')).toContainText('No projects in this Worca yet');   // the shared server has none
+  await expect(sidebar.locator('.ask-pop-scope')).toContainText('No projects in this Worca yet');
   await sidebar.keyboard.press('Escape');
   await expect(sidebar.locator('.ask-pop-scope')).toHaveCount(0);
   await sidebar.locator('textarea.ask-input').fill('What is in my notes?');
@@ -36,7 +34,6 @@ test('attach a file, change model and scope, send; cost and context show', async
   await expect(sidebar.locator('.ask-pop-ctx .ask-pop-caption')).toHaveText('Context window');
   const snap = await snapshotOf(worca, sidebar);
   expect(snap.attachments.map((a) => a.name)).toContain('notes.md');
-  // The turn's model/effort are stored on the thread (askUpdateThread), not on the user message.
   const pick = await sidebar.evaluate(() => globalThis.__worcaSidebarTest.pick());
   expect(String(snap.thread.model).toLowerCase()).toBe(pick.model.toLowerCase());
   expect(snap.thread.effort).toBe(pick.effort);

@@ -1,9 +1,3 @@
-// src/shared/workspace-map/order.mjs
-// Suggested change order (spec §6.5 step 3): providers first. Tarjan's strongly connected
-// components over "consumer depends on provider", the condensation DAG, then Kahn's algorithm
-// with a SORTED frontier so the same map always yields the same layers. A cycle (an SCC of 2+
-// members) is one group, placed whole in one layer.
-
 const byStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 function tarjan(nodes, deps) {
@@ -40,9 +34,6 @@ function tarjan(nodes, deps) {
   return comps;
 }
 
-/** edges: [{from, to}] (from uses to). Providers first. Tarjan SCCs → condensation → Kahn with a
- *  sorted frontier; an SCC is one group placed in one layer; keys sorted inside a layer.
- *  @returns {{order: string[][], cycles: string[][]}} cycles = SCCs of size > 1, sorted */
 export function changeOrder(memberKeys, edges) {
   const nodes = [...new Set((Array.isArray(memberKeys) ? memberKeys : []).filter((k) => typeof k === 'string' && k))].sort(byStr);
   const known = new Set(nodes);
@@ -55,7 +46,6 @@ export function changeOrder(memberKeys, edges) {
   const comps = tarjan(nodes, deps);
   const compOf = new Map();
   comps.forEach((c, i) => c.forEach((k) => compOf.set(k, i)));
-  // Condensation: provider component → consumer components; indegree = distinct providers.
   const after = comps.map(() => new Set());
   const indeg = comps.map(() => 0);
   for (const [consumer, providers] of deps) {

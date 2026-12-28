@@ -1,5 +1,3 @@
-// test/db-migrate-v81.test.mjs — v81 (G13): a fresh install starts runs on Normal guardrails;
-// an install upgraded from before v81 keeps Permissive as its default (a store_meta row).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';

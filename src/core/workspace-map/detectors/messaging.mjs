@@ -1,38 +1,17 @@
-// messaging: message topics / queues / subjects / channels. Producers → provides topic,
-// consumers → consumes topic (key = the name as written; wildcards kept).
-// ROWS is the whole detector: [id, langs, regex (ends where the arguments start), dir, how]
-//   how: 'arg'        first argument (string literal, list literal, or a same-file constant)
-//        'arg2'       the first argument after a leading ctx / context argument (Go go-redis)
-//        'args'       every leading string literal argument (Redis subscribe('a','b'))
-//        'obj:<k>'    `<k>: …` / `<K>: …` inside the call's object / struct literal
-//        'kw:<k>'     Python keyword argument <k>= (or C# named argument <k>:)
-//        'ann'        annotation args: topics= / queues= / value= / topicPattern=, @Queue/@Exchange
-//        'rabbit'     by position: (exchange, routingKey, message…) / (routingKey, message): the exchange (a literal,
-//                     else a constant) and the key (heuristic); exchange '' → the key names the queue
-//        'amqp-bind'  bindQueue(queue, exchange, key) → the exchange (and key) the queue listens to
-//        'sqs'        a QueueUrl literal in the call → the queue name (last URL segment)
-//        'sns'        a TopicArn literal in the call → the topic name (last ARN segment)
-// Spring Cloud Stream bindings live in application.yml and are owned by config-env (P3);
-// StreamBridge.send("<binding>") names a binding, not a destination, and is not read here.
-// NestJS microservice rows (id 'nest-…') run only in files that import @nestjs/microservices or
-// name a ClientProxy (socket.io's client.emit('x') is not a message topic).
-// A topic that is a variable not bound in the same file → unresolved ('dynamic topic', ≤ 50);
-// a ${…} placeholder → unresolved ('config placeholder').
 import { splitLines, fact, lineIndex } from './lib/text.mjs';
-import { isSource, isMinified, langOf, stripComments, argAt, stringsIn, firstPerKey, fileUnresolved } from './lib/code.mjs';
+import { isSource, isMinified, langOf, stripComments, argAt, spanToClose, stringsIn, firstPerKey, fileUnresolved } from './lib/code.mjs';
 
 const JVM = ['java', 'kotlin'];
 const ANY = ['js', 'py', 'java', 'kotlin', 'go', 'cs', 'rb', 'php'];
 const ARGS = String.raw`(?:[^()]|\([^()]{0,200}\)){0,600}`;
 const ROWS = [
-  // Kafka
   ['kafka-listener', JVM, new RegExp(String.raw`@KafkaListener\s*\((${ARGS})\)`, 'g'), 'consumes', 'ann'],
   ['kafka-template', JVM, /\b(?:\w*[Kk]afka[Tt]emplate|kafkaTemplate|template)\.send\s*\(/g, 'provides', 'arg'],
   ['producer-record', JVM, /new\s+ProducerRecord(?:\s*<[^<>\n]{0,100}>)?\s*\(/g, 'provides', 'arg'],
   ['kafka-streams', JVM, /\b\w*[Bb]uilder\.stream\s*\(/g, 'consumes', 'arg'],
   ['kafka-consumer', JVM, /\b\w*[Cc]onsumer\.subscribe\s*\(\s*(?:Collections\.singletonList|Collections\.singleton|Arrays\.asList|List\.of|Set\.of|listOf|setOf|mutableListOf)\s*\(/g, 'consumes', 'list'],
-  ['kafkajs-send', ['js'], /\b\w{0,60}(?:[Pp]roducer|[Kk]afka\w{0,60})\.send\s*\(\s*(?=\{)/g, 'provides', 'obj:topic'], // not res.send({ … })
-  ['kafkajs-subscribe', ['js'], /\b\w{0,60}(?:[Cc]onsumer|[Kk]afka\w{0,60})\.subscribe\s*\(\s*(?=\{)/g, 'consumes', 'obj:topics|topic'], // not Apollo client.subscribe({ variables })
+  ['kafkajs-send', ['js'], /\b\w{0,60}(?:[Pp]roducer|[Kk]afka\w{0,60})\.send\s*\(\s*(?=\{)/g, 'provides', 'obj:topic'],
+  ['kafkajs-subscribe', ['js'], /\b\w{0,60}(?:[Cc]onsumer|[Kk]afka\w{0,60})\.subscribe\s*\(\s*(?=\{)/g, 'consumes', 'obj:topics|topic'],
   ['rdkafka-produce', ['js', 'py'], /\b(?:p|\w*[Pp]roducer)\.produce\s*\(/g, 'provides', 'arg'],
   ['kafka-python-send', ['py'], /\b\w*[Pp]roducer\.send(?:_and_wait)?\s*\(/g, 'provides', 'arg'],
   ['kafka-python-consumer', ['py'], /\b(?:KafkaConsumer|AIOKafkaConsumer)\s*\(/g, 'consumes', 'args'],
@@ -44,7 +23,6 @@ const ROWS = [
   ['sarama-group', ['go'], /\.Consume\s*\(\s*\w{1,40}\s*,\s*(?=\[\]string)/g, 'consumes', 'arg'],
   ['dotnet-produce', ['cs'], /\.Produce(?:Async)?\s*\((?=\s*["\w])/g, 'provides', 'arg'],
   ['dotnet-subscribe', ['cs'], /\b\w*[Cc]onsumer\.Subscribe\s*\(/g, 'consumes', 'arg'],
-  // RabbitMQ
   ['rabbit-listener', JVM, new RegExp(String.raw`@RabbitListener\s*\(`, 'g'), 'consumes', 'ann'],
   ['rabbit-template', JVM, /\b(?:\w*[Rr]abbit[Tt]emplate|\w*[Aa]mqp[Tt]emplate)\.(?:convertAndSend|send)\s*\(/g, 'provides', 'rabbit'],
   ['amqplib-send', ['js'], /\.sendToQueue\s*\(/g, 'provides', 'arg'],
@@ -57,35 +35,27 @@ const ROWS = [
   ['dotnet-rabbit-publish', ['cs'], /\.BasicPublish(?:Async)?\s*\(/g, 'provides', 'kw:exchange|routingKey'],
   ['dotnet-rabbit-consume', ['cs'], /\.BasicConsume(?:Async)?\s*\(/g, 'consumes', 'kw:queue'],
   ['masstransit', ['cs'], /\.ReceiveEndpoint\s*\(/g, 'consumes', 'arg'],
-  // AWS SQS / SNS
   ['sqs-send', ANY, /\b(?:sendMessage|SendMessageCommand|sendMessageBatch|SendMessageBatchCommand|send_message|send_message_batch|SendMessage|SendMessageAsync|SendMessageBatchAsync)\s*\(/g, 'provides', 'sqs'],
   ['sqs-receive', ANY, /\b(?:receiveMessage|ReceiveMessageCommand|receive_message|ReceiveMessage|ReceiveMessageAsync)\s*\(/g, 'consumes', 'sqs'],
   ['sqs-listener', JVM, new RegExp(String.raw`@SqsListener\s*\((${ARGS})\)`, 'g'), 'consumes', 'ann'],
   ['sqs-template', JVM, /\b\w*[Ss]qs[Tt]emplate\.send\s*\(/g, 'provides', 'arg'],
   ['sns-publish', ANY, /\b(?:publish|PublishCommand|Publish|PublishAsync)\s*\(/g, 'provides', 'sns'],
   ['sns-subscribe', ANY, /\b(?:subscribe|SubscribeCommand|Subscribe|SubscribeAsync)\s*\(/g, 'consumes', 'sns'],
-  // NATS / Redis pub/sub (receiver names that are brokers / connections)
   ['pubsub-publish', ANY, /\b(?:nc|nats|natsConn|js|jetstream|redis|rdb|redisClient|publisher)\.(?:publish|Publish|publishAsync|PublishAsync)\s*\(/g, 'provides', 'arg2'],
   ['pubsub-subscribe', ANY, /\b(?:nc|nats|natsConn|js|jetstream|redis|rdb|redisClient|subscriber|pubsub|ps)\.(?:subscribe|Subscribe|psubscribe|PSubscribe|SubscribeSync|ChanSubscribe|pSubscribe)\s*\(/g, 'consumes', 'args'],
-  // generic receiver names (an in-process event bus, a cache, any client): only in a file that imports a broker
   ['pubsub-publish-generic', ANY, /\b(?:client|conn|pub|bus|r|cache)\.(?:publish|Publish|publishAsync|PublishAsync)\s*\(/g, 'provides', 'arg2'],
   ['pubsub-subscribe-generic', ANY, /\b(?:client|conn|sub|p|bus|r)\.(?:subscribe|Subscribe|psubscribe|PSubscribe|SubscribeSync|ChanSubscribe|pSubscribe)\s*\(/g, 'consumes', 'args'],
   ['nats-queue-subscribe', ANY, /\b(?:nc|nats|natsConn|js|jetstream|conn)\.QueueSubscribe(?:Sync)?\s*\(/g, 'consumes', 'arg'],
-  // GCP Pub/Sub
   ['gcp-topic', ['js', 'go', 'java', 'kotlin'], /\.(?:topic|Topic)\s*\((?=\s*["'`])/g, 'provides', 'gcp-topic'],
   ['gcp-topic-path', ['py'], /\.topic_path\s*\(/g, 'provides', 'arg2'],
   ['gcp-subscription', ['js', 'go', 'java', 'kotlin'], /\.(?:subscription|Subscription)\s*\((?=\s*["'`])/g, 'consumes', 'arg'],
   ['gcp-subscription-path', ['py'], /\.subscription_path\s*\(/g, 'consumes', 'arg2'],
-  ['gcf-v2-pubsub', ['js'], /\bonMessagePublished\s*\((?=\s*["'`])/g, 'consumes', 'arg'], // firebase-functions/v2/pubsub
+  ['gcf-v2-pubsub', ['js'], /\bonMessagePublished\s*\((?=\s*["'`])/g, 'consumes', 'arg'],
   ['gcf-v2-pubsub-opts', ['js'], /\bonMessagePublished\s*\(\s*(?=\{)/g, 'consumes', 'obj:topic'],
-  // NestJS microservices: @EventPattern / @MessagePattern handlers consume; ClientProxy emit / send produce
   ['nest-pattern', ['js'], /@(?:EventPattern|MessagePattern)\s*\(/g, 'consumes', 'arg'],
   ['nest-client', ['js'], /\b(?:client|\w+Client|\w+Proxy)\.(?:emit|send)\s*\((?=\s*['"`])/g, 'provides', 'arg'],
 ];
 
-/** Is offset `i` inside an unclosed `(` — a call's arguments or a parameter list, across lines (≤ 300 chars back;
- *  a `;`, `{` or `}` at depth 0 ends the search)? `send(topic='x')`, `function f(\n  topic = 'x',\n)` are; the second name
- *  of `const A = 'a', B = 'b';` is not, nor is a Go `const ( … )` / `var ( … )` block. */
 function inParens(code, i) {
   let depth = 0;
   for (let j = i - 1; j >= 0 && i - j <= 300; j -= 1) {
@@ -96,13 +66,6 @@ function inParens(code, i) {
   return false;
 }
 
-/** name = "literal" constants in this file (const / final / val / Go const / Python module level) → Map name → value.
- *  A keyword argument or a default parameter (`send(topic='x')`, `f(topic = 'x')`) is no constant. A name bound to
- *  two different values (`const queue` in two functions, `Inbound.ORDERS` / `Outbound.ORDERS`) answers nothing
- *  (`clash`), like a base URL bound twice. Python: `self.x = 'v'` / `cls.x = 'v'` answers only a `self.x` / `cls.x`
- *  use (`map.own`, with its own clash set); any other name that is indented and not UPPER_CASE is a function local,
- *  kept in `map.locals` under the offset of the nearest `def` above it (`map.defs`, ascending), so it answers only a
- *  bare use under that same `def` (`constOf`): name → Map(def → first value), one lookup per use. */
 function constants(code, lang) {
   const py = lang === 'py';
   const map = Object.assign(new Map(), { clash: new Set(), locals: new Map() });
@@ -124,16 +87,12 @@ function constants(code, lang) {
   }
   return map;
 }
-/** Offset of the nearest `def` header above `pos` (binary search), -1 at module level. */
 function defAbove(defs, pos) {
   let lo = 0; let hi = defs.length - 1; let hit = -1;
   while (lo <= hi) { const mid = (lo + hi) >> 1; if (defs[mid] < pos) { hit = mid; lo = mid + 1; } else hi = mid - 1; }
   return hit === -1 ? -1 : defs[hit];
 }
 
-/** Top-level elements of a list literal → [{ text, at }] (`at`: offset in `text`). The list opens at its first
- *  bracket after an optional constructor (`[]string{…}`, `new[] {…}`, `new List<string>{…}`, `arrayOf(…)`);
- *  strings are skipped whole and nesting is counted, so a comma inside a call or a string never splits. */
 function listElems(text) {
   const t = String(text ?? '');
   const open = (/^(?:\[\]string\s*|new\s*\[\]\s*|new\s+List<string>\s*(?:\(\s*\)\s*)?|arrayOf\s*|listOf\s*)?/.exec(t)?.[0] ?? '').length;
@@ -154,7 +113,6 @@ function listElems(text) {
   return out;
 }
 
-/** Leading string-literal arguments at pos (stops at the first non-literal). */
 function literalArgs(code, pos, lang, max = 4) {
   const out = [];
   let i = pos;
@@ -170,16 +128,7 @@ function literalArgs(code, pos, lang, max = 4) {
   return out;
 }
 
-function callText(code, pos) {
-  let depth = 0;
-  let j = pos;
-  for (; j < code.length && j - pos < 800; j += 1) {
-    const c = code[j];
-    if (c === '(' || c === '[' || c === '{') depth += 1;
-    else if (c === ')' || c === ']' || c === '}') { if (depth === 0) break; depth -= 1; }
-  }
-  return code.slice(pos, j);
-}
+const callText = (code, pos) => code.slice(pos, spanToClose(code, pos, { max: 800 }));
 
 function detect({ rel, text }, ctx) {
   const lang = langOf(rel);
@@ -192,9 +141,6 @@ function detect({ rel, text }, ctx) {
   const nestFile = lang === 'js' && /@nestjs\/microservices|\bClientProxy\b/.test(code);
   const brokerFile = /\b(?:nats|@nats-io|redis|ioredis|go-redis|StackExchange\.Redis|mqtt)\b/.test(code);
   const consts = constants(code, lang);
-  // a same-file constant for a name used at `pos`: `self.x` / `cls.x` reads a Python `self.x = 'v'` when the file binds
-  // one; any other qualified name (`Topics.ORDERS`) the module constant of its last segment; a bare name the module
-  // constant, else a Python local of the same function. A clashing name answers nothing.
   const constOf = (name, pos) => {
     const last = name.split('.').pop();
     const pick = (mp) => (mp.clash.has(last) ? undefined : mp.get(last));
@@ -210,12 +156,7 @@ function detect({ rel, text }, ctx) {
     facts.push(fact({ kind: 'topic', dir, key: name, rel, lines, line: lineOf(at), needle: name, detail: id, confidence }));
   };
   const dynamic = (at, raw) => unresolved.push({ kind: 'topic', raw: String(raw).slice(0, 200), file: rel, line: lineOf(at), reason: 'dynamic topic' });
-  // `prefix + '.orders'`, `'orders.' + env`, `getTopic()`, `TOPICS[env]`, `a ? b : c`, `a || b`: the scalar is only the
-  // head of an expression — never keyed by that head (the R2-07 class for concatenation)
   const continued = (tail) => /^\s*(?:\+|\|\||\?|%|\(|\[|\.(?!\.))/.test(tail);
-  // A list literal, element by element: a string literal is a topic, a bare identifier a same-file constant (else
-  // dynamic), and any other element — a concatenation (`PREFIX + 'orders'`), a call (`topicFor(ENV)`), a `%` /
-  // `.format` string — is a dynamic topic: never keyed by a string or identifier inside it (R2-07, R3-05 for list elements).
   const keyList = (text, start, dir, id) => {
     const els = listElems(text);
     for (const e of els) {
@@ -233,7 +174,7 @@ function detect({ rel, text }, ctx) {
   const fromArg = (a, dir, id) => {
     if (!a) return;
     if (a.kind === 'literal') { put(dir, a.value, a.start, id); return; }
-    if (/^\{[^}]*:/.test(a.text)) return; // an options object (kafkajs / SNS rows read it), not a list
+    if (/^\{[^}]*:/.test(a.text)) return;
     if (/^(?:\[\]string\s*)?[[{]|^new\s*(?:\[\]|List<string>)/.test(a.text) && keyList(a.text, a.start, dir, id)) return;
     const c = constOf(a.text, a.start);
     if (c) { put(dir, c, a.start, id, 'heuristic'); return; }
@@ -244,8 +185,6 @@ function detect({ rel, text }, ctx) {
     for (const m of code.matchAll(re)) {
       const pos = m.index + m[0].length;
       if (how === 'arg') {
-        // a Python keyword call (`producer.send(topic='x', value=v)`, confluent `produce(topic=t, …)`) names its topic by
-        // `topic=`; any other keyword first (`send(value=v)`) names none
         const a = argAt(code, pos, lang);
         const kw = lang === 'py' && a?.kind === 'expr' && /^[A-Za-z_]\w*\s*=(?!=)/.test(a.text);
         const t = kw ? /\btopic\s*=(?!=)\s*/.exec(callText(code, pos)) : null;
@@ -260,7 +199,6 @@ function detect({ rel, text }, ctx) {
       } else if (how === 'args') {
         const as = literalArgs(code, pos, lang, 8);
         const skipCtx = as[0]?.kind === 'expr' && /^(ctx|context\.\w+\(\))$/.test(as[0].text);
-        // KafkaConsumer(TOPIC, …): its first argument may be a same-file constant (else a dynamic topic)
         const lits = (skipCtx ? as.slice(1) : as).filter((a, i) => a.kind === 'literal' || /^[[{]/.test(a.text) || (id === 'kafka-python-consumer' && i === 0 && /^[A-Za-z_][\w.]{0,80}$/.test(a.text)));
         for (const a of lits) fromArg(a, dir, id);
       } else if (how.startsWith('obj:')) {
@@ -283,7 +221,7 @@ function detect({ rel, text }, ctx) {
           const mm = new RegExp(String.raw`\b${key}\s*[=:]\s*(?:["']([^"'\n]{0,200})["']|([A-Za-z_][\w.]{0,80}))`).exec(body);
           if (!mm) continue;
           found = true;
-          if (mm[1] === '') continue; // default exchange '' → the routing key names the queue
+          if (mm[1] === '') continue;
           const at = pos + mm.index + mm[0].length - (mm[1] ?? mm[2]).length - (mm[1] !== undefined ? 1 : 0);
           const rest = body.slice(mm.index + mm[0].length, mm.index + mm[0].length + 200);
           if (continued(rest)) { dynamic(at, `${mm[0].replace(/^[^=:]*[=:]\s*/, '')}${rest.split(/[,)\n]/)[0]}`.trim()); if (how.startsWith('kw:exchange') && dir === 'provides') continue; break; }
@@ -313,10 +251,6 @@ function detect({ rel, text }, ctx) {
           else if (ref) fromArg({ kind: 'expr', text: ref[1], start: base + ref.index }, dir, id);
         }
       } else if (how === 'rabbit') {
-        // by POSITION: (exchange, routingKey, message…) from three arguments on, (routingKey, message) with two — never the
-        // literals compacted (`convertAndSend(EXCHANGE, "rk", o)` is no default-exchange queue "rk", and the Spring guide's
-        // payload "Hello from RabbitMQ!" no routing key); `publish(exchange, '', buf)` is a fanout exchange. The key is a
-        // literal or a BARE same-file constant, never a qualified name (`Keys.ROUTING_KEY` is not this file's ROUTING_KEY).
         const as = literalArgs(code, pos, lang, 3);
         const lit = (a) => a?.kind === 'literal';
         const [ex, rk] = as.length >= 3 ? as : [null, as.length === 2 ? as[0] : null];
@@ -332,18 +266,14 @@ function detect({ rel, text }, ctx) {
       } else if (how === 'sqs' || how === 'sns') {
         const body = callText(code, pos);
         const key = how === 'sqs' ? 'QueueUrl' : 'TopicArn';
-        // Go SDK: QueueUrl: aws.String("…") / &queueURL
         const mm = new RegExp(String.raw`\b${key}\s*[:=]\s*(?:aws\.String\(\s*|&)?(?:[fFrR$]?["'\`]([^"'\`\n]{1,300})["'\`]|([A-Za-z_][\w.]{0,80}))`).exec(body);
         if (!mm) continue;
         const at = pos + mm.index + mm[0].length - (mm[1] ?? mm[2]).length - (mm[1] !== undefined ? 1 : 0);
         const last = (v) => (how === 'sqs' ? v.split('/').pop() : v.split(':').pop());
         const rest = body.slice(mm.index + mm[0].length, mm.index + mm[0].length + 300);
         const tailLit = /^\s*\+\s*["'`]([^"'`\n$]{1,300})["'`]\s*(?:\)\s*)?(?:[,}\n]|$)/.exec(rest);
-        // the tail names the queue / topic only when it starts a new segment: a separator up front ('/orders',
-        // ':events') or a same-file head constant ending in one — a suffix (`QUEUE_URL + '-dlq'`, `+ '.fifo'`) is dynamic
         const sep = how === 'sqs' ? '/' : ':';
         const head = mm[1] ?? constOf(mm[2], at) ?? '';
-        // an f-string / C# $"" / str.format placeholder (`{queue_name}`, `{TOPIC_ARN}-dlq`) is no name: SQS / SNS names hold no braces
         const named = (v) => !!v && !/[{}]/.test(v);
         if (tailLit && named(last(tailLit[1])) && (tailLit[1].startsWith(sep) || head.endsWith(sep))) { put(dir, last(tailLit[1]), at, id, 'heuristic'); continue; }
         if (continued(rest)) { dynamic(at, `${mm[1] ?? mm[2]}${rest.split(/[,}\n]/)[0]}`.trim()); continue; }
@@ -351,7 +281,6 @@ function detect({ rel, text }, ctx) {
           const name = last(mm[1]);
           if (named(name)) put(dir, name, at, id); else dynamic(at, mm[1]);
         } else {
-          // a same-file constant holds the whole URL / ARN: key on its last segment like a literal
           const c = constOf(mm[2], at);
           if (c && named(last(c))) put(dir, last(c), at, id, 'heuristic'); else dynamic(at, mm[2]);
         }

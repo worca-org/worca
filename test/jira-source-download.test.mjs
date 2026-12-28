@@ -1,6 +1,3 @@
-// test/jira-source-download.test.mjs — jira-source's downloadAttachment against a fake Jira over real HTTP (plans/requirements-a61-design.md
-// D9, D15, D16, §5): the Authorization header on the site only, Cloud's one redirect to a signed address without it, a second redirect and
-// another origin refused, the size checked before and while streaming, an existing file never overwritten or deleted, nothing left at dest.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

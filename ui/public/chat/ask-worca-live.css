@@ -1,22 +1,14 @@
-/* ---------- Ask Worca: the live thinking row (bottom of the last message) --- */
 .ask-thinking{display:flex;align-items:center;gap:12px;min-width:0;padding:2px 0 0;}
 .ask-orb{flex:0 0 auto;}
-/* The label is painted THROUGH the text: a 220%-wide gradient clipped to the
-   glyphs and swept across them, so the highlight travels word to word. Needs
-   `color:transparent` — which is why the reduced-motion block below has to put
-   a real colour back rather than only stopping the animation. */
 .ask-thinking-label{font-weight:500;font-size:12px;white-space:nowrap;
   background:linear-gradient(100deg,var(--ink-3) 0%,var(--ink-3) 34%,var(--ink) 50%,var(--ink-3) 66%,var(--ink-3) 100%);
   background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;
   animation:ask-shimmer 2.4s linear infinite;}
 .ask-thinking-meter{font-family:var(--mono);font-size:11px;color:var(--seq);white-space:nowrap;}
 @keyframes ask-shimmer{from{background-position:180% 0;}to{background-position:-60% 0;}}
-/* The `.chat-page *` blanket at the end of this file already kills the sweep;
-   this only restores a legible fill under the clipped background. */
 @media (prefers-reduced-motion: reduce){
   .ask-thinking-label{background:none;-webkit-background-clip:border-box;background-clip:border-box;color:var(--ink-2);}
 }
-/* A tool row: a dot, the name (mono ink) and its args (muted) as one text clamped to two lines, the duration right. */
 .ask-tool-row{display:flex;align-items:flex-start;gap:10px;min-width:0;font-family:var(--mono);font-size:11px;line-height:1.55;}
 .ask-tool-dot{flex:0 0 5px;width:5px;height:5px;margin-top:calc(.775em - 2.5px);border-radius:50%;background:var(--seq);}
 .ask-tool-dot.is-running{background:var(--slate);animation:wr-pulse 1.6s ease-in-out infinite;}
@@ -27,8 +19,6 @@
 .ask-tool-args{color:var(--ink-2);word-break:break-all;}
 .ask-tool-note{flex:0 0 auto;margin-left:auto;font-size:11px;color:var(--ink-2);white-space:nowrap;}
 
-/* Inside the activity body: the agent rows' 7px inset (their hover wash) hangs into the panel padding, so their dots
-   line up with the tool rows' dots and their status with the durations. */
 .ask-agents{margin:3px -7px 0;display:flex;flex-direction:column;gap:2px;}
 .ask-agents-cap{display:flex;align-items:center;gap:8px;padding:2px 7px 3px;font-weight:600;font-size:12px;color:var(--seq);}
 .ask-agents-count{padding:1px 6px;border-radius:var(--r-xs);background:var(--panel);color:var(--ink-2);
@@ -78,8 +68,6 @@
 .ask-notice-lead{margin-right:12px;}
 .ask-notice-lead + .ask-notice-text{color:var(--ink-2);}
 .ask-error-line{font-size:12px;color:var(--red-ink);}
-/* The classified-failure notice's raw-detail expander: expert only — the
-   human line is the explanation at every level (ui-levels rule 1 keeps it). */
 .ask-error-details{margin-top:3px;}
 .ask-error-details summary{cursor:pointer;color:var(--ink-3);font-size:11px;user-select:none;}
 .ask-error-detail-text{margin-top:3px;padding:6px 8px;border:1px solid var(--line);border-radius:var(--r-sm);
@@ -88,14 +76,13 @@
 
 .ask-card{margin-top:2px;display:flex;flex-direction:column;gap:10px;padding:13px 15px;
   border:1.5px solid var(--line);border-radius:var(--r-card);background:var(--panel);}
-/* Not inside a chat run card's question: its fields keep the Runs page's own metrics. :where() adds no weight. */
 .ask-card :is(select,input[type="text"],textarea):where(:not(.chat-rc-q *)){font-size:12px;padding:8px 11px;border-radius:var(--r-sm);}
 .ask-card-err{font-size:12px;color:var(--red-ink);min-height:0;}
 .ask-card-err:empty{display:none;}
 .ask-card-open-np{border:0;background:transparent;padding:0;color:var(--blue-ink);font-family:inherit;
   font-size:11px;cursor:pointer;}
 .ask-card .ask-card-open-np:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
-.ask-card-stub{font-size:12px;color:var(--ink-3);}
+.ask-card-stub{font-size:12px;color:var(--ink-3);overflow-wrap:anywhere;}
 .ask-card-failed{color:var(--red-ink);}
 .ask-card-link{color:var(--blue-ink);}
 

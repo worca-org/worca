@@ -1,4 +1,3 @@
-// test/design-build-stop.test.mjs — Design P2 Task 12: stop all, stop one, the drain pause and the kill booking.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, writeFileSync } from 'node:fs';
@@ -16,8 +15,6 @@ const ledger = (b) => prepare('SELECT agent_id, amount_usd FROM design_cost_ledg
 
 const mockRun = (o) => runClaude({ ...o, mock: true });
 const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
-/** A process that runs until its signal aborts, then rejects as the runner does. A ref'd 10 s bound rejects `hung`,
- *  so a missing abort fails the row instead of draining the event loop. */
 function hangUntilAbort(o) {
   return new Promise((resolve, reject) => {
     const bound = setTimeout(() => reject(new Error('hung')), 10_000);
@@ -27,8 +24,6 @@ function hangUntilAbort(o) {
   });
 }
 const agentOf = (build, sectionId) => listAgents(build.id).find((a) => a.sectionId === sectionId);
-/** `p`'s value, or a rejection `hung` after `ms` (ref'd): a park that never resolves fails its row in seconds instead
- *  of hanging the file to its 300 s timeout. */
 function within(p, ms = 5000) {
   return new Promise((resolve, reject) => {
     const bound = setTimeout(() => reject(new Error('hung')), ms);
@@ -49,7 +44,6 @@ test('a builder killed mid-Write leaves no half draft', async () => {
 });
 test('killed before result books its priced usage once', async () => {
   let built = null; let atExit = null;
-  // The last live change is hero's exit, after its kill booking and before the settle writes the row again.
   const { build, frames } = hung('MOCK_SECTIONS=1 MOCK_HANG_SECTION=hero MOCK_PRICED', {
     onLiveChange: () => { if (built.runningCount === 0) atExit = getBuild(built.id).costUsd; },
   });
@@ -96,7 +90,6 @@ test('stopping the lead while it plans stops the build; while it integrates only
   await waitForFrame(a.frames, (f) => f.type === 'design-agent' && f.status !== 'starting');
   a.build.stopAgent(framesOf(a.frames, 'design-agent')[0].agentId);
   assert.deepEqual(await pa, { status: 'stopped', reason: 'user' });
-  // integrate case: deps.runClaude hangs on maxTurns 120 until aborted; stopAgent(lead) -> result { status:'done', reason:null }, dist exists
   const d = newDesign(); let leadAtSnapshot = null; let bid = null;
   const b = newBuild(d, { brief: 'MOCK_SECTIONS=2', deps: {
     runClaude: (o) => (o.maxTurns === 120 ? hangUntilAbort(o) : mockRun(o)),
@@ -174,9 +167,6 @@ test('the drain pause records its end state once: a second call changes nothing;
 });
 
 test('M7: a halt that lands after the last check before a spawn, at any microtask of the gap, starts no process', async () => {
-  // The halt is raised k microtasks after the limits are asked: early ones land before the slot's last check, late ones
-  // while the process runs, and the ones between land while the caller resumes from the slot. The first spawn is the
-  // lead's loop taking its slot; the second a builder's first build, which takes it before its agent row exists.
   const microtasks = (k) => { let p = Promise.resolve(); for (let i = 0; i < k; i += 1) p = p.then(() => {}); return p; };
   for (const nth of [1, 2]) {
     for (let k = 0; k <= 12; k += 1) {
@@ -203,14 +193,13 @@ test('M6: an end state the store cannot write still closes the row, in the drive
   const error = console.error;
   console.error = () => {};
   try {
-    // The drive: the clock breaks as the round finishes, so its _settle throws, and so does the engine-error one.
     let broken = false;
     const now = () => { if (broken) throw new Error('clock gone'); return Date.now(); };
+    const repairClockForPendingFrameTimers = () => { broken = false; };
     const a = hung('MOCK_SECTIONS=1', { now, snapshotVersion: async () => { broken = true; } });
     assert.deepEqual(await within(a.build.run()), { status: 'error', reason: 'engine-error' });
-    broken = false; // the frame throttle's timers read the clock later
+    repairClockForPendingFrameTimers();
     assert.deepEqual([getBuild(a.build.id).status, getBuild(a.build.id).reason], ['error', 'engine-error'], 'the row is closed too');
-    // A Stop of a settled paused build: its close throws, never out of stop(), and the row is closed anyway.
     const b = hung('MOCK_SECTIONS=1 MOCK_ASK_SECTION=hero');
     const p = b.build.run();
     await waitForFrame(b.frames, (f) => f.type === 'design-question');
@@ -221,7 +210,7 @@ test('M6: an end state the store cannot write still closes the row, in the drive
     let s;
     assert.doesNotThrow(() => { s = r.stop('user'); });
     assert.deepEqual(await s, { status: 'error', reason: 'engine-error' });
-    broken = false;
+    repairClockForPendingFrameTimers();
     const row = getBuild(b.build.id);
     assert.deepEqual([row.status, row.reason], ['error', 'engine-error'], 'no longer paused: Delete and Start work');
     assert.equal(agentOf(b.build, 'hero').status, 'stopped', 'its waiting agent ended with it');
@@ -261,12 +250,13 @@ test('a booking writes the agent row\'s cost with its ledger row and sends fresh
     atResult = agentOf(built, 'hero').costUsd;
     sessionAtResult = agentOf(built, 'hero').tokens?.sessionUsd;
     buildAtResult = getBuild(built.id).costUsd;
-    // Past the 2 Hz window, so a throttled frame has gone out; the process has not ended yet.
-    await new Promise((r) => setTimeout(r, 600));
-    framed = {
-      agent: framesOf(frames, 'design-agent').some((f) => f.sectionId === 'hero' && f.status !== 'done' && near(f.costUsd, 0.01)),
-      build: framesOf(frames, 'design-build').some((f) => near(f.stats.costUsd, 0.01)),
-    };
+    await waitUntil(() => {
+      framed = {
+        agent: framesOf(frames, 'design-agent').some((f) => f.sectionId === 'hero' && f.status !== 'done' && near(f.costUsd, 0.01)),
+        build: framesOf(frames, 'design-build').some((f) => near(f.stats.costUsd, 0.01)),
+      };
+      return framed.agent && framed.build;
+    }).catch(() => {});
   } });
   built = build;
   assert.deepEqual(await build.run(), { status: 'done', reason: null });
@@ -286,7 +276,6 @@ test('a process that sent its result books nothing at the exit, even with priced
     writeFileSync(join(o.cwd, 'index.html'), '<section data-section="hero"><h2>Hero</h2></section>\n');
     o.onEvent({ type: 'session', sessionId: 'sess-hero', model: 'claude-sonnet-5-5', init: true });
     o.onEvent({ type: 'result', subtype: 'success', costUsd: 0.01, cumulativeCost: true, parentId: null });
-    // A main-thread message opened after the result: priced usage the meter still holds at the exit.
     o.onEvent({ type: 'usage', messageId: 'late', parentId: null, phase: 'start', usage: { input_tokens: 1000, output_tokens: 500 } });
     openUsd = built._agents.find((a) => a.sectionId === 'hero').meter.snapshot().estimatedUsd;
   } });
@@ -350,7 +339,6 @@ test('L2.31: an abort that lands after an error result keeps the result\'s outco
 });
 
 test('a waiter parked on an agent wakes with null at a halt or a stop; a paused settle keeps a waiting agent waiting', async () => {
-  // The seam the question pass waits on: `_park` parks, `_wake` resolves it, a halt or a stop resolves it with null.
   const parkOn = ({ onParked, stopFirst = false } = {}) => {
     const parked = []; let built = null;
     const box = hung('MOCK_SECTIONS=2', { runClaude: async (o) => {
@@ -368,7 +356,6 @@ test('a waiter parked on an agent wakes with null at a halt or a stop; a paused 
     built = box.build;
     return { ...box, parked };
   };
-  // features finishes first, so each case acts on the waiting hero alone.
   const waiting = (b) => waitUntil(() => agentOf(b, 'hero')?.status === 'waiting' && agentOf(b, 'features')?.status === 'done');
 
   const drain = parkOn();

@@ -1,6 +1,3 @@
-// test/utility-model-slots.test.mjs — helper jobs read the slot of the RUN's engine (plans/cascading-settings-design.md
-// §4.3, §8 test 7): Codex uses models.codex.utility.<job>; Claude keeps today's keys and takes only a project override;
-// a changed default never reaches an older run.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -30,8 +27,6 @@ after(() => {
 });
 const writeUser = (obj) => { mkdirSync(join(home, '.worca-cc'), { recursive: true }); writeFileSync(join(home, '.worca-cc', 'settings.json'), JSON.stringify(obj)); };
 const spy = (seen, text = '{"narrative":"x","diffFindings":[],"diffCheckTruncated":false}') => async (o) => { seen.push(o); return { text }; };
-// A definite sign-in: a real probe under the temp HOME reads 'signed-out' wherever a claude binary is installed, which
-// turns every empty-role pick into a refusal (Worca's default needs the sign-in).
 beforeEach(() => { writeUser({}); _setRoleAuthForTests('signed-in', Date.now() + 3_600_000); });
 after(() => _resetRoleAuthForTests());
 const pickOf = (p) => ({ model: p.model, effort: p.effort });
@@ -120,7 +115,6 @@ test('title: Codex takes its slot; a Claude project override replaces the Settin
   assert.equal((await claudeRun._titleGenOpts()).pick.source, 'worca-default', 'no override: Worca\'s Quick default');
   writeProjectSettings({ projectDir }, { 'models.claude.utility.title': { model: 'claude-haiku-4-5' } });
   assert.deepEqual([(await claudeRun._titleGenOpts()).pick.model, (await claudeRun._titleGenOpts()).pick.source], ['claude-haiku-4-5', 'slot']);
-  // WORCA_TITLE_MODEL beats every setting on a Claude run's title (the operator escape hatch), never on Codex.
   process.env.WORCA_TITLE_MODEL = 'env-title-model';
   try {
     assert.deepEqual([(await claudeRun._titleGenOpts()).pick.model, (await claudeRun._titleGenOpts()).pick.source], ['env-title-model', 'explicit']);

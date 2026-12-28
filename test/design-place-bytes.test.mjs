@@ -1,14 +1,13 @@
-// test/design-place-bytes.test.mjs — Design pictures (P2 Task B3a): placeWorkBytes, placeWorkFile's contract with a
-// buffer for a source. A new dot temp in the held folder is renamed over the name, so a file is replaced whole (a new
-// inode; an open reader keeps the old bytes), never truncated in place nor written through a link (SPEC D16, §8 item 2).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import {
   designWorkDir, ensureDesignFolders, inWorkFolder, placeWorkBytes, placeWorkFile,
 } from '../src/core/design/paths.mjs';
+import { watchPipeOpens } from './helpers/fs-gate.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after, 'worca-design-place-bytes-');
@@ -44,9 +43,17 @@ test('3 a name that is not one part is refused before anything is written; place
   }
   assert.equal(existsSync(join(designWorkDir(D), 'x.bin')), false, 'nothing written above assets/');
   assert.deepEqual(readdirSync(A).filter((n) => n.endsWith('.tmp')), []);
-  // A folder opens for reading on POSIX, so fstat's check is what refuses it (Windows refuses the open itself).
   if (POSIX) {
     assert.throws(() => inWorkFolder(D, ['assets'], {}, (base) => placeWorkFile(D, base, 'd.bin', tmp())), { code: 'EINVAL' });
     assert.equal(existsSync(join(A, 'd.bin')), false);
   }
+});
+test('4 a pipe put in place of the source file is refused, never waited on', { skip: !POSIX }, () => {
+  const pipe = join(tmp(), 'pipe');
+  assert.equal(spawnSync('mkfifo', [pipe]).status, 0);
+  const opens = watchPipeOpens();
+  try {
+    assert.throws(() => inWorkFolder(D, ['assets'], {}, (base) => placeWorkFile(D, base, 'e.bin', pipe)), { code: 'EINVAL' });
+  } finally { opens.undo(); }
+  assert.deepEqual([opens.waits, existsSync(join(A, 'e.bin'))], [[], false]);
 });

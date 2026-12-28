@@ -1,13 +1,7 @@
-// test/live/lib/checks.mjs
-// Engine-neutral invariants. A scenario's outcome is judged on what holds no
-// matter what words the model chose: the run's recorded state, the wire contract
-// (every spawn ended, its result was not an error, the model asked for is the
-// model that answered), and an oracle that executes the work product.
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-/** Every non-probe spawn: exited 0, streamed a result, no unparseable lines. */
 export function checkWire(t, taps, { allowError = () => false, expectModel = null } = {}) {
   t.check('wire: at least one harness spawn', taps.length > 0, `${taps.length} spawns`);
   for (const tp of taps) {
@@ -32,7 +26,6 @@ export function sumWireCost(taps) {
   return c;
 }
 
-/** The run row and its executions, as the CLI reports them. */
 export function checkRunDone(t, sb, runId, { status = 'done' } = {}) {
   const run = sb.runShow(runId);
   t.check('run: detail readable', !!run, runId);
@@ -41,7 +34,6 @@ export function checkRunDone(t, sb, runId, { status = 'done' } = {}) {
   return run;
 }
 
-/** Cost and sessions recorded per agent step; sub-agent rows closed. */
 export function checkRunBookkeeping(t, sb, runId, { expectCost = true } = {}) {
   const steps = sb.query('select node_id, key, status, cost_usd, session_id, exec_meta from pipeline_steps where pipeline_id = ?', runId);
   const agentSteps = steps.filter((s) => s.session_id || (s.cost_usd ?? 0) > 0 || /^n_(?!task)/.test(s.node_id || ''));
@@ -56,7 +48,6 @@ export function checkRunBookkeeping(t, sb, runId, { expectCost = true } = {}) {
   return { steps, total };
 }
 
-/** The work product: check the feature branch out in a scratch worktree and execute it. */
 export function oracle(sb, projectDir, branch, script) {
   const wt = mkdtempSync(join(sb.base, 'oracle-'));
   rmSync(wt, { recursive: true, force: true });
@@ -68,7 +59,7 @@ export function oracle(sb, projectDir, branch, script) {
   } catch (err) {
     return { ok: false, out: String(err.message || err), testsOk: false, testsOut: '' };
   } finally {
-    try { sb.git(projectDir, ['worktree', 'remove', '--force', wt]); } catch { /* best effort */ }
+    try { sb.git(projectDir, ['worktree', 'remove', '--force', wt]); } catch {}
   }
 }
 
@@ -79,7 +70,6 @@ if (subtract(10, 4) !== 6 || subtract(-1, -1) !== 0 || add(2, 3) !== 5) { consol
 console.log('subtract ok');
 `;
 
-/** Standard checks for a finished coding run on the calc fixture. */
 export function checkCalcRun(t, sb, project, run, { oracleScript = SUBTRACT_ORACLE } = {}) {
   const branch = run?.featureBranch;
   t.check('run: feature branch recorded', !!branch, String(branch));
@@ -89,7 +79,6 @@ export function checkCalcRun(t, sb, project, run, { oracleScript = SUBTRACT_ORAC
   t.check('oracle: fixture test suite passes on the branch', o.testsOk, o.testsOut);
 }
 
-/** Parse the run id the CLI printed (pipeline directory suffix) or fall back to the newest run. */
 export function runIdFrom(sb, res) {
   const m = /Pipeline directory: .*-([0-9a-f]{8})\s*$/m.exec(res?.stdout || '');
   if (m) return m[1];

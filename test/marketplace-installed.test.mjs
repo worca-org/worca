@@ -1,8 +1,8 @@
-// test/marketplace-installed.test.mjs — the Installed tab controller against a fake page (CONTRACT §3.5) and fake deps.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createInstalledTab } from '../ui/public/marketplace/installed.mjs';
+import { openTypedForm } from './helpers/popups.mjs';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const settle = async (n = 8) => { for (let i = 0; i < n; i++) await tick(); };
@@ -25,7 +25,7 @@ const dialogShown = (doc) => !!doc.querySelector('#mk-dialog-host.viewer-modal:n
 function world({ plugins = CANVAS, orphans = [], policy = null, catalog = [], channelStatus = [], api = {} } = {}) {
   const { window } = new JSDOM('<!doctype html><body><a class="tab mk-tab" data-tab="installed" href="#marketplace/installed">Installed</a><div id="head"></div><div id="host"></div></body>', { url: 'http://localhost/' });
   const doc = window.document;
-  const log = { calls: [], toasts: [], menus: [], acts: [], loads: [] };
+  const log = { calls: [], asked: [], toasts: [], menus: [], acts: [], loads: [] };
   const provided = {};
   const tabs = {};
   const page = {
@@ -37,8 +37,9 @@ function world({ plugins = CANVAS, orphans = [], policy = null, catalog = [], ch
     setTab: (tab) => log.acts.push(['setTab', tab]),
   };
   const deps = {
-    api: async (method, url, body) => {
+    api: async (method, url, body, opts) => {
       log.calls.push([method, url, body]);
+      if (opts?.asks) log.asked.push(url);
       const h = api[`${method} ${url}`];
       return (typeof h === 'function' ? h(body) : h) || no(404, { error: `no route ${method} ${url}` });
     },
@@ -46,7 +47,6 @@ function world({ plugins = CANVAS, orphans = [], policy = null, catalog = [], ch
     openMenu: (o) => { log.menus.push(o); return { el: null, close() {} }; },
     navigate: (hash) => log.acts.push(['navigate', hash]),
     confirmModal: async () => true,
-    gitOn: () => true,
     invalidateAgentCaches: () => log.acts.push(['invalidateAgentCaches']),
     openSetupChecklist: () => log.acts.push(['openSetupChecklist']),
   };
@@ -104,8 +104,7 @@ test('Nothing installed yet: "Browse {n} plugins" switches tabs through page.set
 
 test('the switch acts at once; a refusal puts it back and says why', async () => {
   let answer = ok({ ok: true, enabled: false });
-  const busy = [];   // the switch's disabled state while its POST is out
-  // A browser's focus fixup drops focus from a control that turns disabled (jsdom keeps it): the fake drops it.
+  const busy = [];
   const drop = () => { sw.disabled = false; sw.blur(); sw.disabled = true; };
   const { doc, window, log } = world({ api: { 'POST /api/plugins/github-source/enable': () => { busy.push(sw.disabled); drop(); return answer; } } });
   const sw = doc.querySelector('input.mk-enable[data-name="github-source"]');
@@ -316,7 +315,6 @@ test('Leftover data: Purge opens its own danger dialog; the delete runs only fro
   let answer = no(409, { error: 'plugin is installed' });
   const { doc, log, click, page, tabs } = world({ orphans: [{ name: 'telegram-chat', dataDir: '/h/.worca-cc/plugins/telegram-chat/data' }],
     catalog: [{ name: 'telegram-chat', iconKind: 'chatChannels' }], api: { 'DELETE /api/plugins/telegram-chat/data': () => answer } });
-  // As the page does: the reload re-renders the tab, and the purged leftover (the dialog's opener) is gone.
   page.load = async (o = {}) => { log.loads.push(o); page.state = { ...page.state, orphans: [] }; tabs.installed.render(page.state, doc.getElementById('host'), page); };
   click('section.mk-leftover [data-act="purge"][data-name="telegram-chat"]');
   await settle();
@@ -358,6 +356,24 @@ test('a later Remove or Purge wins: a slower earlier Remove never replaces its d
   assert.equal(doc.getElementById('mk-dialog').dataset.kind, 'purge', 'a Purge asked for later wins too');
 });
 
+test('Remove read while the person typed in a form opened since: the form stays, no dialog opens over it', async () => {
+  let release;
+  const { doc, provided } = world({ api: {
+    'GET /api/plugins/slack-chat': () => new Promise((r) => { release = () => r(DETAIL({ chatChannels: [{ id: 'slack' }] })); }),
+    'GET /api/plugins/slack-chat/references': ok({ references: [] }),
+  } });
+  const late = provided.openRemove('slack-chat');
+  const form = openTypedForm(doc);
+  release();
+  await late;
+  assert.equal(dialogShown(doc), false);
+  form.close();
+  const again = provided.openRemove('slack-chat');
+  release();
+  await again;
+  assert.equal(dialogShown(doc), true);
+});
+
 test('a 409 holds the dialog until the re-read lands; the Blocked view keeps focus inside; a dialog that took over keeps its own view', async () => {
   let reads = 0;
   let release;
@@ -377,14 +393,13 @@ test('a 409 holds the dialog until the re-read lands; the Blocked view keeps foc
   await settle();
   const p = doc.getElementById('mk-dialog');
   doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-  p.querySelector('[data-dlg="close"] .ic').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));   // a disabled Close’s glyph
+  p.querySelector('[data-dlg="close"] .ic').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   assert.deepEqual([dialogShown(doc), p.getAttribute('aria-busy'), p.querySelector('[data-dlg="cancel"]').disabled], [true, 'true', true],
     'held while the references are re-read');
   release(ok(used));
   await settle();
   assert.equal(p.dataset.kind, 'blocked');
   assert.equal(doc.activeElement, p.querySelector('.mk-dlg-close'), 'the focused Remove left with the old foot: focus stays inside');
-  // Another dialog takes over while a 409 is re-read: the late answer never paints into it.
   const again = world({ api: {
     'GET /api/plugins/github-source': DETAIL({ taskSources: [{ id: 'github' }] }),
     'GET /api/plugins/github-source/references': () => (again.reads++ === 0 ? ok({ references: [] }) : new Promise((r) => { release = r; })),
@@ -494,6 +509,7 @@ test('Team policy card: Install opens the plugin sheet on the snapshot the polic
   click('section.mk-policy [data-act="policy-update"][data-name="jira"]');
   await settle();
   assert.deepEqual([log.calls.at(-1), log.toasts.at(-1)], [['POST', '/api/plugins/jira/update', {}], { tone: 'ok', title: 'jira is up to date.' }]);
+  assert.deepEqual(log.asked, ['/api/plugins/jira/update'], 'a preview stores nothing');
   const ps = click('section.mk-policy [data-act="policy-setup"][data-name="slack-chat"]');
   assert.deepEqual(log.acts.at(-1), ['openManage', 'slack-chat', { section: 'settings', seeds: { notifyChatIds: 'C07Q2M4KD1' }, opener: ps }]);
   click('section.mk-policy button.mk-policy-setup');
@@ -530,7 +546,7 @@ test('a preview that lands after a sheet or dialog opened meanwhile hands nothin
   const noGit = provided.updateOne('slack-chat');
   await settle();
   const sheet = doc.createElement('div');
-  sheet.className = 'viewer-modal mk-sheet-host';      // the person opened a sheet meanwhile (a git fetch can take seconds)
+  sheet.className = 'viewer-modal mk-sheet-host';
   doc.body.append(sheet);
   release();
   await Promise.all([checking, updating, stale, noGit]);

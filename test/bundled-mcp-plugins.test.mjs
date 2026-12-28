@@ -1,7 +1,3 @@
-// test/bundled-mcp-plugins.test.mjs
-// The MCP plugins in the builtin marketplace (worca-cc-marketplace.json): each validates strictly at
-// API 5, consent shows exactly what runs, and each server materializes as docs/mcp-servers.md
-// "Bundled servers" says — secrets only through env, a blank optional field leaves no flag behind.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -21,25 +17,20 @@ const CTX = { env: {}, platform: 'linux', execPath: '/usr/bin/node', worcaRoot: 
 const WIN = { platform: 'win32', execPath: 'C:\\node\\node.exe', worcaRoot: 'C:\\worca' };
 const sec = (value) => ({ value, updatedAt: '2026-09-30T00:00:00Z' });
 
-/** The plugin's manifest, read the way the catalog reads it. */
 function bundled(plugin) {
   const dir = join(ROOT, 'plugins', plugin);
   const r = normalizeManifest(JSON.parse(readFileSync(join(dir, 'worca-cc-plugin.json'), 'utf8')), { dir });
   assert.equal(r.ok, true, JSON.stringify(r.errors));
   return { dir, manifest: r.manifest };
 }
-/** One General copy of a bundled server (copy name = server name), as the resolver builds it. */
 function mat(plugin, name, { values = {}, secrets = {}, ctx = {} } = {}) {
   const { dir, manifest } = bundled(plugin);
   const entry = { id: `plugin:${plugin}/${name}`, source: 'plugin', plugin, name, dir, code: 'abc1234',
     pluginEnabled: true, base: name, provisional: false, def: manifest.mcpServers[name] };
   return materializeCopy({ entry, values, secrets, copy: name, name }, { ...CTX, ...ctx });
 }
-/** The server's own command line: the launcher argv after `--`. */
 const childArgv = (server) => server.args.slice(server.args.indexOf('--') + 1);
-/** The consent rows the Plugins view shows before install. */
 const consent = (plugin) => buildInstallInventory(join(ROOT, 'plugins', plugin)).mcpServers;
-/** Listed in the builtin marketplace, strict-valid at API 5 with exactly these servers, and in the docs table. */
 function assertShipped(plugin, serverNames) {
   assert.ok(MARKET.plugins.includes(`plugins/${plugin}`), `${plugin} is listed in worca-cc-marketplace.json`);
   const { dir, manifest } = bundled(plugin);

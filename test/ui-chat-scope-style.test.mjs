@@ -1,28 +1,16 @@
-// test/ui-chat-scope-style.test.mjs — Projects, any way P4b: the Chat scope CSS block (tokens only; no amber, no edge
-// line, no chip rules: the kind chip is P1b's, SEAMS S11).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { stylePart } from './helpers/style-part.mjs';
+import { ruleBody as ruleBodyIn } from './helpers/css-rules.mjs';
 
-const css = readStyleCss();
-function ruleBody(selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = css.match(new RegExp('(?:^|[\\s,}])' + escaped + '\\s*\\{([^}]*)\\}'));
-  return m ? m[1].replace(/\s+/g, ' ') : null;
-}
-function block() {
-  const a = css.indexOf('/* ===== Chat scope (Projects, any way) ===== */');
-  // The block ends at the next section heading (the chat's run panel, Chat P4, left in chat flow plan D17).
-  const b = css.indexOf('/* ===== ', a + 1);
-  assert.ok(a > css.indexOf('/* ===== Chat P3: run card ===== */') && b > a, 'the block follows Chat P3 (outside the extension cut)');
-  return css.slice(a, b).replace(/\/\*[\s\S]*?\*\//g, '');
-}
+const { css, text: block, start } = stylePart('chat/chat-scope.css');
+const ruleBody = (selector) => ruleBodyIn(css, selector, { collapse: true });
 
 test('the Chat scope block: no amber anywhere, no left edge line, no second kind chip', () => {
-  const b = block();
-  assert.doesNotMatch(b, /amber/);
-  assert.doesNotMatch(b, /border-left/);
-  assert.doesNotMatch(b, /(?:^|[},])\s*\.kind-chip\s*[{.,:]|\.kind-(git|folder|none|ws)\s*\{|ink-strong:/, 'the chip CSS is P1b\'s (S11): placing a chip in a row (`… > .kind-chip`) is fine, restyling it is not');
+  assert.ok(start >= stylePart('chat/chat-run-card.css').end, 'the block follows the run card');
+  assert.doesNotMatch(block, /amber/);
+  assert.doesNotMatch(block, /border-left/);
+  assert.doesNotMatch(block, /(?:^|[},])\s*\.kind-chip\s*[{.,:]|\.kind-(git|folder|none|ws)\s*\{|ink-strong:/, 'the chip CSS is P1b\'s (S11): placing a chip in a row (`… > .kind-chip`) is fine, restyling it is not');
 });
 
 test('the scope menu: two-line project rows, the chip on the right, the path in mono at --ink-2', () => {

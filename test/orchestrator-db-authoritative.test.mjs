@@ -1,7 +1,3 @@
-// test/orchestrator-db-authoritative.test.mjs
-// M1-Backend: the clarify + reviews DB tables are the AUTHORITATIVE store. A full
-// mock run must leave a readable clarify row (questions + answers) and per-cycle
-// review verdicts, and the loop must gate on those — proven by the run finishing.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -25,7 +21,6 @@ after(async () => {
   await Promise.all(tmpDirs.map((d) => rm(d, { recursive: true, force: true })));
 });
 
-// One default mock run (same prompt and options all three former tests used), every assert block.
 test('a full mock run keeps clarify and per-cycle review verdicts in the DB (authoritative), never in clarify-answers.json', async () => {
   const projectDir = await makeTmpDir();
   const orch = createOrchestrator({ projectDir, prompt: 'demo task', auto: true, claude: { mock: true } });
@@ -36,16 +31,12 @@ test('a full mock run keeps clarify and per-cycle review verdicts in the DB (aut
   const id = pipelineId;
   await checkRows([
     { name: 'ctx carries pipelineId to runners (clarify row written by the runner)', run: () => {
-      // The clarify questions were ingested into the DB row by runClarify itself.
       const row = readClarifyRow(pipelineId);
       assert.ok(row.questions, 'clarify row has questions (runner persisted them)');
       assert.ok(Array.isArray(row.questions.questions), 'questions payload shape');
       assert.ok(row.questions.questions.length > 0, 'mock asks at least one question');
     } },
     { name: 'a full mock run persists per-cycle review verdicts authoritatively (impl kind)', run: () => {
-      // The default workflow runs reviewer -> implementer loop; mock yields a major at
-      // cycle 1 then clears at cycle 2 (claude-runner.mjs mockReviewer). Both cycles'
-      // verdicts must be readable from the reviews table (kind 'impl').
       const c1 = readReviewRow(id, 'impl', 1);
       const c2 = readReviewRow(id, 'impl', 2);
       assert.ok(c1, 'cycle 1 impl verdict persisted');

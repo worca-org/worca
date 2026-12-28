@@ -1,5 +1,3 @@
-// src/core/requirements/feature-model.mjs — a feature's harness, model and effort as a step reads it (9c D2, D13), plus the
-// helpers the default pick shares. Split out of model-choice.mjs so interview.mjs can use it without an import cycle.
 import { createAskModels } from '../ask/models.mjs';
 import { resolveRunEngine } from '../settings-cascade.mjs';
 import { modelForJob, resolveRoleModel } from '../model-roles.mjs';
@@ -21,12 +19,10 @@ export const DEFAULTS = Object.freeze({
   catalog: () => real.askCatalog({ withSecrets: false }),
   validate: (model, effort, o) => real.validateModelEffort(model, effort, o),
   interviewModel,
-  // B4: the user's own Claude settings sign the CLI in (as the interview reads them, A1.1 D6), and a model that runs signed out
   userSignIn: () => userClaudeSignIn(),
   runsSignedOut: (id) => claudeModelRunsSignedOut(id),
 });
 export const dd = (d) => ({ ...DEFAULTS, ...d });
-/** dd with the scope the interview's job pick reads (a project's team roles, AC-3): the caller's `d.scope` wins. */
 const withScope = (scope, d) => dd(scope ? { scope, ...d } : d);
 
 export const claudePair = async (x) => {
@@ -34,7 +30,6 @@ export const claudePair = async (x) => {
   return { engine: 'claude', model: m.model ?? null, effort: m.effort ?? null };
 };
 
-/** The engine's own starting pick: the interview role model when the catalog runs it there, else the catalog default. */
 export async function engineDefault(engine, x) {
   if (engine === 'claude') return claudePair(x);
   let cat = null;
@@ -45,8 +40,6 @@ export async function engineDefault(engine, x) {
   return { engine, model, effort: null };
 }
 
-/** D2/D13: a feature's choice as it runs today. NULL = from before 9c (Claude, the A1.1 pair); a model that left the
- *  catalog = the engine's default + a notice; an effort the model no longer takes = no effort, no notice. */
 export async function featureModel(f, d = {}) {
   const x = withScope(f.scopeType && f.scopeKey ? scopeOf(f) : null, d);
   if (!f.model) return { ...(await claudePair(x)), notice: null };
@@ -54,8 +47,6 @@ export async function featureModel(f, d = {}) {
   const r = await x.validate(model, effort ?? 'medium', { engine });
   if (r.ok) return { engine, model: r.model, effort, notice: null };
   if (/^effort /.test(r.error)) return { engine, model, effort: null, notice: null };
-  // Only a model missing from an engine that IS available is removed; an unavailable engine's models are not listed at all,
-  // so the stored pick stays and the step stops with D13's not-ready error.
   let cat = null;
   try { cat = await x.catalog(); } catch { cat = null; }
   const available = engine === 'claude' || !cat || (cat.models || []).some((m) => runsOn(m, engine));
@@ -67,17 +58,11 @@ export async function featureModel(f, d = {}) {
 
 const readinessOf = async (x) => { try { return (await x.readiness()) || []; } catch { return []; } };
 
-/**
- * Can Claude run Requirements (B4)? Signed in (its readiness), or not signed in but the user's Claude settings sign it in, or some of
- * its models run without the sign-in (a model profile env, an endpoint: claudeModelRunsSignedOut). `only` lists those models when
- * only they can run (null: every model); `ready` is false only when none can. `entry` is Claude's readiness row (null: none, ready).
- * `cat` is the catalog when the caller has it already.
- */
 export async function claudeReach(list, x, cat = undefined) {
   const r = (Array.isArray(list) ? list : []).find((e) => e && e.name === 'claude') || null;
   if (!r || (r.ready && !r.broker)) return { ready: true, only: null, entry: r };
   if (r.broker || !/not signed in/i.test(String(r.reason || ''))) return { ready: false, only: null, entry: r };
-  try { if (x.userSignIn()) return { ready: true, only: null, entry: r }; } catch { /* not known: the models decide */ }
+  try { if (x.userSignIn()) return { ready: true, only: null, entry: r }; } catch {}
   let c = cat;
   if (c === undefined) { try { c = await x.catalog(); } catch { c = null; } }
   const ok = (id) => { try { return !!x.runsSignedOut(id); } catch { return false; } };
@@ -85,7 +70,6 @@ export async function claudeReach(list, x, cat = undefined) {
   return only.length ? { ready: true, only, entry: r } : { ready: false, only: null, entry: r };
 }
 
-/** Claude's pick for the form: the interview pair, moved to the first model that can run when only some can (B4). */
 async function claudeChoice(x, reach) {
   const pair = await claudePair(x);
   if (reach && reach.only && !reach.only.some((id) => id.toLowerCase() === String(pair.model || '').toLowerCase())) {
@@ -94,12 +78,10 @@ async function claudeChoice(x, reach) {
   return pair;
 }
 
-/** The scope a feature's settings read at: a project key, or the workspace layer. */
 export function scopeOf(f) {
   return f.scopeType === 'workspace' ? { workspace: true } : { projectKey: f.scopeKey };
 }
 
-/** Why the default engine cannot start a feature (null when it can), as the D4 sentence. */
 async function unreadyReason(engine, x, list) {
   if (!x.engines().includes(engine)) {
     return (engine === 'cursor' || engine === 'gemini') ? notReadyWords(engine, '').startsOn : `${engineLabel(engine)} can't run Requirements, so this starts on Claude.`;
@@ -110,8 +92,6 @@ async function unreadyReason(engine, x, list) {
   return null;
 }
 
-/** The fallback to Claude (D4, B4): its pick, and the line. When Claude can't run either the line is Claude's own sign-in sentence
- *  ("Claude Code isn't signed in. Sign in, or change the model."), never "this starts on Claude". */
 async function onClaude(x, list, reason) {
   const reach = await claudeReach(await list(), x);
   const choice = await claudeChoice(x, reach);
@@ -120,10 +100,8 @@ async function onClaude(x, list, reason) {
   return { choice, fallbackReason: notReadyWords('claude', r.reason, { broker: !!r.broker }).sentence };
 }
 
-/** The readiness list, read at most once per pick (only when a step of the pick needs it). */
 const lazyReadiness = (x) => { let p = null; return () => (p ||= readinessOf(x)); };
 
-/** D4: the New feature form's pick: the project's/workspace's Default engine, or Claude with the reason why. */
 export async function defaultChoice(scope, d = {}) {
   const x = withScope(scope, d);
   const { engine } = x.resolveEngine(scope);
@@ -133,7 +111,6 @@ export async function defaultChoice(scope, d = {}) {
   return { choice: await engineDefault(engine, x), fallbackReason: null };
 }
 
-/** D18: like defaultChoice, but only a harness that reads the repo makes a Product brief. */
 export async function briefDefault(scope, d = {}) {
   const x = withScope(scope, d);
   const { engine } = x.resolveEngine(scope);
@@ -144,12 +121,10 @@ export async function briefDefault(scope, d = {}) {
   return { choice: await engineDefault(engine, x), fallbackReason: null };
 }
 
-/** The harness's recommended (deep) model, or null. */
 export function recommendedModel(engine, d = {}) {
   return dd(d).resolveRole(engine, 'deep')?.model ?? null;
 }
 
-/** D3: is this pick offerable? */
 export async function checkChoice({ engine, model, effort } = {}, d = {}) {
   const x = dd(d);
   if (engine === 'cursor') return { ok: false, error: "Cursor can't run Requirements." };

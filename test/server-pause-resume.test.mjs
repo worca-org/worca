@@ -1,17 +1,15 @@
-// test/server-pause-resume.test.mjs
-// Endpoint guards only (no live claude): unknown ids 400/404, wrong-status 400,
-// paused row with a missing worktree -> 400 with a clear error. Harness mirrors
-// test/history-api.test.mjs (env BEFORE the dynamic server import).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { rm } from 'node:fs/promises';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { addProject } from '../src/core/projects.mjs';
+import { RunHarness } from '../src/core/run-harness.mjs';
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { graphResumePoint } from './helpers/graph-templates.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 let homeDir, srv, base, prevHome, doneId, pausedNoWtId, app, runs, _testing;
 let resumableId, liveWt;
@@ -29,7 +27,7 @@ before(async () => {
 
   const projB = tmpDir('worca-cc-pauseapi-projB-');
   const goneWt = tmpDir('worca-cc-pauseapi-wt-');
-  await rm(goneWt, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); // worktree no longer exists
+  await rm(goneWt, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   ({ id: pausedNoWtId } = await seedPipeline(projB, {
     title: 'paused run', status: 'paused',
     branch: { source: 'main', feature: 'f', worktreeDir: goneWt, reusedExisting: false },
@@ -38,8 +36,6 @@ before(async () => {
       pipelineDir: projB, pausedAt: '2026-06-09T00:00:00Z' },
   }));
 
-  // A RESUMABLE fixture: paused, worktree still on disk, project onboarded — so the
-  // guard chain runs to completion and /api/resume answers its full wire payload.
   const projC = tmpDir('worca-cc-pauseapi-projC-');
   liveWt = tmpDir('worca-cc-pauseapi-livewt-');
   await addProject({ name: 'pauseapi-projC', path: projC });
@@ -50,7 +46,7 @@ before(async () => {
   }));
 
   const mod = await import('../ui/server.mjs');
-  ({ app, runs } = mod);
+  ({ app, _testing: { ctx: { runs } } } = mod);
   ({ _testing } = mod);
   srv = appServer(app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -76,7 +72,6 @@ test('POST /api/pause: unknown runId -> 400', async () => {
   assert.equal(res.status, 400);
 });
 
-// A live run entry the pause action can act on (the seeded rows above are DB-only).
 const pauseEntry = (id, pauseResult) => {
   runs.set(id, { id, orch: { pause: () => pauseResult }, status: 'running', events: [], pendingQuestion: null });
   return id;
@@ -89,7 +84,7 @@ test('pauseRun signals CANNOT_PAUSE via err.code, not message text', async () =>
 
 test('POST /api/pause: a run that is not running -> 400 with code CANNOT_PAUSE and the status it has instead', async () => {
   const runId = pauseEntry('r-cannot-http', false);
-  runs.get(runId).status = 'paused';   // paused from elsewhere first: the browser keeps its Pausing… quietly
+  runs.get(runId).status = 'paused';
   const res = await post('/api/pause', { runId });
   assert.equal(res.status, 400);
   assert.deepEqual(await res.json(), { error: 'cannot pause in the current state', code: 'CANNOT_PAUSE', status: 'paused' });
@@ -101,6 +96,14 @@ test('pauseRun happy path still marks the entry pausing and resolves the pending
   _testing.chatActions.pause(okRunId);
   assert.equal(runs.get(okRunId).status, 'pausing');
   assert.equal(runs.get(okRunId).pendingQuestion, null);
+});
+
+test('a run asked for by its pipeline id is the entry that works now, not an ended one before or after it', () => {
+  const statuses = { 'r-ended': 'error', 'r-works': 'running', 'r-late': 'done' };
+  for (const [id, status] of Object.entries(statuses)) runs.set(id, { id, orch: {}, status, pipelineId: 'pl_thrice', events: [] });
+  try {
+    assert.equal(_testing.liveRunEntry('pl_thrice').id, 'r-works');
+  } finally { for (const id of Object.keys(statuses)) runs.delete(id); }
 });
 
 test('POST /api/resume: unknown pipelineId -> 404', async () => {
@@ -120,9 +123,6 @@ test('POST /api/resume: paused row with missing worktree -> 400', async () => {
   assert.match((await res.json()).error, /worktree/i);
 });
 
-// ── resumeRun(): the guard chain is a function, not an HTTP loopback ─────────
-// Chat used to POST http://127.0.0.1:4317/api/resume to reuse these guards, which
-// breaks under WORCA_HOST and can hit a DIFFERENT instance that happens to own 4317.
 test('chat /resume works without a loopback self-fetch (direct helper call)', async () => {
   const out = await _testing.chatActions.resume(pausedNoWtId);
   assert.equal(out.ok, false);
@@ -138,10 +138,6 @@ test('/api/resume still answers { ok, runId, pipelineId }', async () => {
   assert.equal(body.pipelineId, resumableId);
 });
 
-// Review of PR #376: resumeRun built a NEW orchestrator but never re-attached
-// the Ask follower of a card-linked run, so the link row stayed 'paused' for
-// ever and the thread never heard the outcome. The link must follow the resumed
-// runId and reach a terminal status through a fresh follower.
 test('resumeRun re-attaches the Ask follower of a linked paused run: link moves to the new runId and reaches a terminal status', async () => {
   const { createThread, linkRun, listRunLinks, listMessages, appendMessage, findCard } = await import('../src/core/ask/store.mjs');
   const projD = tmpDir('worca-cc-pauseapi-projD-');
@@ -153,8 +149,6 @@ test('resumeRun re-attaches the Ask follower of a linked paused run: link moves 
     resumePoint: graphResumePoint({ pipelineDir: projD }),
   });
   const t = createThread();
-  // The run card the paused run started: it moves to the resumed run with its link (review of PR #1575), so a failure
-  // of the resumed run still fails it — the follower fails only a card that is still its own run's.
   appendMessage(t.id, { role: 'assistant', blocks: [{ kind: 'card', id: 'card_resumed', state: 'started', runId: 'dead-lineage-uuid', card: { title: 'linked paused run' } }] });
   linkRun(t.id, { runId: 'dead-lineage-uuid', cardId: 'card_resumed', pipelineId: id, status: 'paused' });
 
@@ -168,17 +162,11 @@ test('resumeRun re-attaches the Ask follower of a linked paused run: link moves 
   assert.equal(card.runId, out.runId, 'the card follows the resumed run too');
   assert.ok(listMessages(t.id).some((m) => /Run resumed/.test(m.text)), 'the thread hears about the resume');
 
-  // /api/resume never forwards `auto`, so the mock run parks at HITL gates — answer
-  // them the way test/ask-api-cards.test.mjs does until the follower reports.
   const t0 = Date.now();
   let last = null;
-  const notified = () => listMessages(t.id).some((m) => /Run finished|Run failed/.test(m.text));
-  while (Date.now() - t0 < 15000) {
-    const st = listRunLinks(t.id)[0].status;
-    // The link row turns terminal on the STATE event, which the harness emits before
-    // _buildResults; the follower posts its finish line on the DONE event after it.
-    // Wait for the notice too, or this races whatever _buildResults happens to do.
-    if (/^(done|error|stopped)$/.test(st) && notified()) break;
+  const noticePosted = () => listMessages(t.id).some((m) => /Run finished|Run failed/.test(m.text));
+  const terminalAndThenNoticePosted = () => /^(done|error|stopped)$/.test(listRunLinks(t.id)[0].status) && noticePosted();
+  while (Date.now() - t0 < 15000 && !terminalAndThenNoticePosted()) {
     const pq = runs.get(out.runId)?.pendingQuestion;
     if (pq && pq !== last) {
       last = pq;
@@ -191,13 +179,10 @@ test('resumeRun re-attaches the Ask follower of a linked paused run: link moves 
   }
   const final = listRunLinks(t.id)[0];
   assert.match(final.status, /^(done|error|stopped)$/, `follower reported a terminal status, got ${final.status}`);
-  assert.ok(listMessages(t.id).some((m) => /Run finished|Run failed/.test(m.text)), 'terminal notice posted by the re-attached follower');
+  assert.ok(noticePosted(), 'terminal notice posted by the re-attached follower');
   await rm(wtD, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
-// #1949: a Changes card's run link carries the card's id, and a resume re-attaches the follower from that row. The
-// card is a request that already landed, not the run's card: the resumed run failing must not turn it into `failed`,
-// which the chat draws as a live Start button that the server then refuses.
 test('resumeRun: a resumed run that fails leaves its applied Changes card applied', async () => {
   const { appendMessage, createThread, findCard, linkRun, listMessages } = await import('../src/core/ask/store.mjs');
   const projCard = tmpDir('worca-cc-pauseapi-projCard-');
@@ -213,12 +198,9 @@ test('resumeRun: a resumed run that fails leaves its applied Changes card applie
   appendMessage(t.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', id: cardId, state: 'applied',
     card: { type: 'changes', text: 'smaller legend', landing: { kind: 'follow-up', title: 'Changes to Invites · from main', start: 'Start', target: {} },
       run: { prompt: 'smaller legend', projectDir: projCard }, featureId: null, pipelineId: 'aaaa0001', result: { runId: 'dead-lineage-uuid-card', verb: 'start', where: null } } }] });
-  // The row the card's Start writes (ui/routes/chat/thread-cards.mjs).
   linkRun(t.id, { runId: 'dead-lineage-uuid-card', cardId, pipelineId: id, status: 'paused', origin: 'card' });
 
-  // A `card` link's failed run wakes the chat (ui/routes/chat/run-events.mjs): the seam takes the turn's start, so no chat
-  // turn (and no claude) starts. It reads the seam after a few awaits: the test waits for the wake before putting it back.
-  const wake = await import('../ui/routes/chat/run-events.mjs');
+  const wake = await import('../ui/server/run-events.mjs');
   const prevStart = wake._testing.start;
   const woke = [];
   wake._testing.start = async (o) => { woke.push({ threadId: o.threadId, notice: o.synthetic?.notice }); return { ok: true, assistantMessageId: null, job: null }; };
@@ -229,14 +211,13 @@ test('resumeRun: a resumed run that fails leaves its applied Changes card applie
     assert.equal(out.ok, true);
     runs.get(out.runId).orch.emit('error', { message: 'boom' });
     const failedWakes = () => woke.filter((w) => w.threadId === t.id && / failed$/.test(w.notice || ''));
-    for (let i = 0; i < 200 && !failedWakes().length; i++) await new Promise((r) => setTimeout(r, 25));
+    const wakeReachedTheFakeStart = () => failedWakes().length > 0;
+    await waitFor(wakeReachedTheFakeStart);
     await new Promise((r) => setTimeout(r, 50));
     assert.equal(failedWakes().length, 1, 'the failure wakes the chat once');
     assert.ok(listMessages(t.id).some((m) => /Run failed: boom/.test(m.text)), 'the resumed run is followed: the thread hears the failure');
     assert.equal(findCard(t.id, cardId).block.state, 'applied', 'the card stays applied when its resumed run fails');
   } finally {
-    // The resumed run is a real mock run: stopped and settled here, so it leaves no git process behind. Its follower goes
-    // first, so the stop wakes nothing.
     for (const f of [...(_testing.askFollowers.get(t.id) || [])]) f.detach();
     if (runId) await stopAndSettle(runs, (e) => e.id === runId);
     wake._testing.start = prevStart;
@@ -244,18 +225,12 @@ test('resumeRun: a resumed run that fails leaves its applied Changes card applie
   await rm(wtCard, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
-// P8a: the v1 engine is retired. V24 NULLs the resume points it reaches, but a
-// point a divergent ladder left behind must still be refused HONESTLY (409
-// ENGINE_RETIRED), never replayed on an engine that no longer exists.
-// (Without this test the guard is dead weight — removing it was measured GREEN.)
 test('POST /api/resume: a v1 resume point is refused with 409 ENGINE_RETIRED', async () => {
   const projE = tmpDir('worca-cc-pauseapi-projE-');
   const { id } = await seedPipeline(projE, {
     title: 'v1 point', status: 'paused',
     resumePoint: { version: 1, kind: 'boundary', pipelineDir: projE },
   });
-  // POST /api/resume reads req.body.pipelineId — `{ id }` is refused with 400
-  // "pipelineId is required" long before the guard runs.
   const res = await post('/api/resume', { pipelineId: id });
   assert.equal(res.status, 409);
   const body = await res.json();
@@ -265,7 +240,6 @@ test('POST /api/resume: a v1 resume point is refused with 409 ENGINE_RETIRED', a
     'refusing does not mutate the run');
 });
 
-// #1450: "Continue on <model>" — POST /api/resume { confirmModel } answers a model_confirm pause, and only that one.
 const until = async (fn, ms = 8000) => {
   const end = Date.now() + ms;
   for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) return v; await new Promise((r) => setTimeout(r, 25)); }
@@ -289,9 +263,16 @@ test('POST /api/resume confirmModel: 409 when nothing waits, 400 on a mismatch o
   const both = await post('/api/resume', { pipelineId: id, confirmModel: FABLE, model: 'claude-opus-5-5', mock: true });
   assert.equal(both.status, 400);
   assert.equal((await both.json()).code, 'confirm-and-switch');
-  const notPending = await post('/api/resume', { pipelineId: resumableId, confirmModel: FABLE, mock: true });
+  const waiting = await freshResumable('confirm');
+  const notPending = await post('/api/resume', { pipelineId: waiting.id ?? waiting, confirmModel: FABLE, mock: true });
   assert.equal(notPending.status, 409);
   assert.deepEqual(await notPending.json(), { code: 'confirm-not-pending', error: 'This run is not waiting for a model confirmation.' });
+  const { id: ended } = await seedPipeline(projF, { title: 'ended run', status: 'done', branch: { source: 'main', feature: 'g' } });
+  const said = await Promise.all([{ confirmModel: FABLE }, {}].map(async (extra) => {
+    const r = await post('/api/resume', { pipelineId: ended, mock: true, ...extra });
+    return [r.status, await r.json()];
+  }));
+  assert.deepEqual(said, Array(2).fill([400, { error: 'pipeline is "done", not resumable' }]));
   assert.equal(rpOf(id), before, 'a refused confirm changes nothing');
   assert.equal(getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(id).status, 'paused');
 
@@ -303,7 +284,6 @@ test('POST /api/resume confirmModel: 409 when nothing waits, 400 on a mismatch o
   await rm(wt, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
-// ── a resume that loses the claim never shows as a failed run ───────────────
 async function freshResumable(tag) {
   const proj = tmpDir(`worca-cc-pauseapi-${tag}-`);
   const wt = tmpDir(`worca-cc-pauseapi-${tag}wt-`);
@@ -323,6 +303,43 @@ function fakeSocket() {
 }
 const entriesOf = (id) => [...runs.values()].filter((e) => e.pipelineId === id);
 
+async function pausedRun(name, resumePoint = {}) {
+  const [proj, worktreeDir] = [tmpDir(`worca-cc-pauseapi-${name}-`), tmpDir(`worca-cc-pauseapi-${name}-wt-`)];
+  await addProject({ name: `pauseapi-${name}`, path: proj });
+  return (await seedPipeline(proj, { title: name, status: 'paused', branch: { source: 'main', feature: 'f', worktreeDir, reusedExisting: false },
+    resumePoint: graphResumePoint({ pipelineDir: proj, ...resumePoint }) })).id;
+}
+const settle = (id) => stopAndSettle(runs, (e) => e.pipelineId === id);
+
+test('a paused run resumes although its workflow is gone since: it goes on with what it saved', async () => {
+  const id = await pausedRun('gone-workflow', { workflowId: 'wf_deleted' });
+  assert.equal((await _testing.resumeRun(id, { mock: true })).ok, true);
+  await settle(id);
+});
+
+test('the resume of a paused automatic re-scan is an automatic re-scan too', async () => {
+  const id = await pausedRun('rescan');
+  runs.set('rescan-paused', { id: 'rescan-paused', kind: 'workspace-run', orch: {}, status: 'paused', autoRescan: true, pipelineId: id, events: [], settled: true });
+  const { runId } = await _testing.resumeRun(id, { mock: true });
+  assert.deepEqual([runs.has('rescan-paused'), runs.get(runId).autoRescan], [false, true]);
+  await settle(id);
+});
+
+test('a chat that cannot be written does not keep a resumed run from its launch', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const { createThread, linkRun } = await import('../src/core/ask/store.mjs');
+  const id = await pausedRun('chat-full');
+  linkRun(createThread().id, { runId: 'chat-full-old', pipelineId: id, status: 'paused' });
+  getDb().exec("CREATE TEMP TRIGGER chat_full BEFORE INSERT ON ask_messages BEGIN SELECT RAISE(ABORT, 'the disk is full'); END");
+  try {
+    const { runId } = await _testing.resumeRun(id, { mock: true });
+    assert.ok(runs.get(runId).launch, 'the run is launched');
+  } finally {
+    getDb().exec('DROP TRIGGER chat_full');
+    await settle(id);
+  }
+});
+
 test('two concurrent resumes of one paused run: one registers, the other is refused as already live and leaves no entry', async () => {
   const { id, wt } = await freshResumable('dbl');
   const sock = fakeSocket();
@@ -340,6 +357,30 @@ test('two concurrent resumes of one paused run: one registers, the other is refu
     sock.close();
     await rm(wt, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
+});
+
+test('a resume takes the run in one go: whoever comes next after its last check finds the run live', async (t) => {
+  const id = await pausedRun('one-go');
+  let found = null;
+  const { execEnvStartRefusal } = RunHarness.prototype;
+  t.mock.method(RunHarness.prototype, 'execEnvStartRefusal', function (...args) {
+    if (this.opts.resume?.row.id === id) queueMicrotask(() => { found ??= _testing.liveRunEntry(id)?.id ?? 'nobody'; });
+    return execEnvStartRefusal.apply(this, args);
+  });
+  const { runId } = await _testing.resumeRun(id, { mock: true });
+  assert.equal(found, runId);
+  await settle(id);
+});
+
+test('a run archived while its resume is checked is not resumed: 409, and no entry', async () => {
+  const { id, wt } = await freshResumable('arch');
+  try {
+    const resume = _testing.resumeRun(id, { mock: true });
+    getDb().prepare('UPDATE pipelines SET archived_at = ? WHERE id = ?').run(new Date().toISOString(), id);
+    await assert.rejects(resume, (e) => e.status === 409 && e.body.error === 'pipeline is archived');
+    assert.equal(entriesOf(id).length, 0);
+    assert.equal(getDb().prepare('SELECT status FROM pipelines WHERE id = ?').get(id).status, 'paused');
+  } finally { await rm(wt, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
 
 test('a resume that loses the claim to another resumer is dropped quietly: no entry, no error frame, the winner\'s entry unchanged', async () => {

@@ -8,9 +8,6 @@ import { writeGraphWorkflow, resolveGraph } from '../src/core/workflows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// setNodeModel validates its model against listModels() -> readSettings() -> HOME/settings.json:
-// sandbox HOME like test/orchestrator-graph.test.mjs:23-38 so the developer's real
-// settings file is never read by the suite.
 let sandboxHome;
 const prevEnv = {};
 before(async () => {

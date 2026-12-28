@@ -1,10 +1,10 @@
-// test/pr-watch-api.test.mjs — Watch PR routes (#619): GET/POST /api/pr/watch, the optional
-// `watch` flag on POST /api/pr, and the server's watcher wiring (origin, branch-busy check).
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
+import { existsSync, realpathSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { app, runs, _testing as server } from '../ui/server.mjs';
+import { basename } from 'node:path';
+import { app, _testing as server } from '../ui/server.mjs';
 import { _testing as gitInfo } from '../src/core/git-info.mjs';
 import * as azurePr from '../src/core/pr/azure.mjs';
 import * as serverPr from '../src/core/pr/bitbucket-server.mjs';
@@ -13,11 +13,14 @@ import { _testing as gitSync } from '../src/core/git-sync.mjs';
 import { _resetForTests, getDb } from '../src/core/db.mjs';
 import { writeStoreMeta, persistPrState, persistMemberPrState } from '../src/core/artifacts.mjs';
 import { getWatch, updateWatch, setWatch, reserveBatch, watchRun, FIX_WORKFLOW_ID, _testing as watcherTesting } from '../src/core/pr-watch.mjs';
+import { _testing as triage } from '../src/core/pr-comment-triage.mjs';
 import { seedPipeline, seedWorkspacePipeline } from './helpers/db-seed.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { editRunLabels } from '../src/core/run-labels-store.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+
+const { runs } = server.ctx;
 
 const GH = 'https://github.com/me/repo/pull/7';
 const WK = 'wks-team-w-00000001';
@@ -91,11 +94,9 @@ test('POST validates watch, turns it on and off, and the stored watch keeps its 
   assert.equal(getWatch(GH).pipelineId, seeded.id);
   updateWatch(GH, { status: 'fixing', activeRunId: 'r1', activePipelineId: 'fixp' });
   r = await post('/api/pr/watch', { ...scope(), watch: false });
-  // Active work drains: only `enabled` flips.
   assert.deepEqual(await r.json(), { watching: false, status: 'fixing', reason: null, activePipelineId: 'fixp', resolving: false, mergingBase: null, fixRuns: 0 });
   r = await get(scope());
   assert.deepEqual(await r.json(), { watching: false, status: 'fixing', reason: null, activePipelineId: 'fixp', resolving: false, mergingBase: null, fixRuns: 0 });
-  // A merge-first fix (behind its base) is no conflict resolution: it names the base it merges.
   updateWatch(GH, { pending: { conflict: { base: 'main', baseSha: 'B1', why: 'behind' } } });
   assert.deepEqual(await (await get(scope())).json(),
     { watching: false, status: 'fixing', reason: null, activePipelineId: 'fixp', resolving: false, mergingBase: 'main', fixRuns: 0 });
@@ -104,7 +105,6 @@ test('POST validates watch, turns it on and off, and the stored watch keeps its 
   updateWatch(GH, { pending: null });
 });
 
-// Run page restyle plan 2 (C13): the row that needs you counts the watch's fix runs ("Watch stopped after 2 fix runs").
 test('watchView carries fixRuns', async () => {
   let r = await post('/api/pr/watch', { ...scope(), watch: true });
   assert.equal((await r.json()).fixRuns, 0);
@@ -117,7 +117,6 @@ test('watchView carries fixRuns', async () => {
 });
 
 const AZ = 'https://dev.azure.com/a/b/_git/c/pullrequest/3';
-/** An Azure DevOps PR as the REST API answers it: open, conflicting, one failed blocking build and a rejecting vote. */
 function fakeAzure() {
   const res = (body) => ({ status: 200, ok: true, json: async () => body, text: async () => JSON.stringify(body) });
   azurePr._testing.setFetch(async (url) => {
@@ -151,7 +150,6 @@ test('an open Azure DevOps PR is watchable, reads its checks line, and Resolve n
     assert.deepEqual([checks.mergeable, checks.base, checks.checks.failed, checks.status.label, checks.watch.watching],
       ['CONFLICTING', 'main', 1, 'Merge conflicts', true]);
     await (await post('/api/pr/watch', { ...scope(), watch: false })).json();
-    // No conflict now: the refusal names the PR's host.
     azurePr._testing.setFetch(async (url) => ({ status: 200, ok: true, json: async () => (/\/pullRequests\/3\?/.test(String(url))
       ? { pullRequestId: 3, status: 'active', mergeStatus: 'succeeded', sourceRefName: 'refs/heads/worca-cc/watch-me', targetRefName: 'refs/heads/main',
         lastMergeSourceCommit: { commitId: 'h1' }, repository: { project: { id: 'pid' } } } : { value: [] }) }));
@@ -169,7 +167,6 @@ const SERVER = 'https://bbs.example.com/projects/PROJ/repos/api/pull-requests/7'
 test('a Bitbucket Server PR reads its checks and is watchable (bb-server-pr follow-up)', async () => {
   const prevHosts = process.env.WORCA_BB_SERVER_HOSTS; process.env.WORCA_BB_SERVER_HOSTS = 'bbs.example.com';
   const prevTok = process.env.WORCA_BB_SERVER_TOKEN; process.env.WORCA_BB_SERVER_TOKEN = 'tok';
-  // The Server client's REST reads, faked: the checks line reads a passing CI build, and Watch can turn on.
   serverPr._testing.setFetch(async (url) => {
     const u = String(url);
     const ok = (body) => ({ status: 200, ok: true, headers: { get: () => null }, json: async () => body, text: async () => JSON.stringify(body) });
@@ -184,8 +181,6 @@ test('a Bitbucket Server PR reads its checks and is watchable (bb-server-pr foll
   });
   try {
     persistPrState(seeded.id, { url: SERVER, number: 7, state: 'OPEN' });
-    // The checks read is a real Server snapshot now: a passing check, the merge check's verdict, a Watch switch
-    // offered and off.
     let r = await fetch(`${base}/api/pr/checks?${new URLSearchParams(scope())}`);
     let out = await r.json();
     assert.equal(r.status, 200, JSON.stringify(out));
@@ -193,7 +188,6 @@ test('a Bitbucket Server PR reads its checks and is watchable (bb-server-pr foll
     assert.equal(out.checks.failed, 0);
     assert.equal(out.mergeable, 'MERGEABLE', 'the card reads the PR merge check');
     assert.equal(out.watch.watching, false);
-    // Watch turns on for a Bitbucket Server PR (no more "not supported").
     r = await post('/api/pr/watch', { ...scope(), watch: true });
     out = await r.json();
     assert.deepEqual([r.status, out.watching, out.status], [200, true, 'watching']);
@@ -233,7 +227,7 @@ test('workspace: memberKey is required and each member PR is watched on its own'
   assert.equal(r.status, 200);
   assert.equal((await r.json()).watching, true);
   assert.equal(getWatch('https://github.com/o/api/pull/1').memberKey, 'api-00000001');
-  r = await get({ id: wsId, projectKey: KEY, memberKey: 'web-00000002' });   // merged member
+  r = await get({ id: wsId, projectKey: KEY, memberKey: 'web-00000002' });
   assert.equal(r.status, 400); await r.json();
 });
 
@@ -261,13 +255,12 @@ test('the watcher origin is the run\'s member project, branch, guardrails, engin
   assert.equal(o.sourceBranch, 'main');
   assert.equal(o.baseRemote, 'origin', 'the conflict fix fetches the base from the project sync remote');
   assert.deepEqual([o.engine, o.mock, Object.hasOwn(o, 'stepper')], ['claude', false, false]);
-  editRunLabels(seeded.id, ['hotfix']);   // s2: the fix run carries the watched run's labels
+  editRunLabels(seeded.id, ['hotfix']);
   assert.deepEqual(server.prWatchOrigin({ pipelineId: seeded.id, memberKey: '' }).labels, ['hotfix']);
   const w = server.prWatchOrigin({ pipelineId: wsId, memberKey: 'web-00000002' });
   assert.deepEqual([w.projectDir, w.branch, w.sourceBranch], [webDir, 'worca-cc/feat-web', 'dev']);
-  // The engine the origin ran on, and a mock origin's persisted flag, carry over to its fix runs.
   const codex = await seedRun('Codex mock', { runEngine: 'codex', resumePoint: { mock: true } });
-  getDb().prepare("UPDATE pipelines SET guardrails_id='g-strict' WHERE id=?").run(codex.id);   // set at creation only
+  getDb().prepare("UPDATE pipelines SET guardrails_id='g-strict' WHERE id=?").run(codex.id);
   const c = server.prWatchOrigin({ pipelineId: codex.id, memberKey: '' });
   assert.deepEqual([c.engine, c.mock, c.guardrailsId], ['codex', true, 'g-strict']);
   const gone = await seedRun('Gone');
@@ -279,16 +272,57 @@ test('a paused run on the exact project and branch makes the branch busy; anothe
   assert.equal(server.liveRunOnBranch({ projectDir: repo, branch: 'worca-cc/watch-me' }), false);
   const paused = await seedRun('Paused', { status: 'paused' });
   assert.equal(server.liveRunOnBranch({ projectDir: repo, branch: 'worca-cc/watch-me' }), true);
+  if (existsSync(repo.toUpperCase())) assert.equal(server.liveRunOnBranch({ projectDir: repo.toUpperCase(), branch: 'worca-cc/watch-me' }), true, 'the same folder typed in another letter case');
   assert.equal(server.liveRunOnBranch({ projectDir: repo, branch: 'worca-cc/other' }), false);
   assert.equal(server.liveRunOnBranch({ projectDir: apiDir, branch: 'worca-cc/watch-me' }), false);
   getDb().prepare("UPDATE pipelines SET status='done' WHERE id=?").run(paused.id);
-  // A paused workspace run holds only its own members' branches.
   assert.equal(server.liveRunOnBranch({ projectDir: webDir, branch: 'worca-cc/feat-web' }), false);
   getDb().prepare("UPDATE pipelines SET status='paused' WHERE id=?").run(wsId);
   try {
     assert.equal(server.liveRunOnBranch({ projectDir: webDir, branch: 'worca-cc/feat-web' }), true);
     assert.equal(server.liveRunOnBranch({ projectDir: webDir, branch: 'worca-cc/feat-api' }), false);
   } finally { getDb().prepare("UPDATE pipelines SET status='done' WHERE id=?").run(wsId); }
+});
+
+test('a run that is starting has no branch yet: it makes every branch of its project busy', () => {
+  runs.set('starting', { id: 'starting', kind: 'run', orch: {}, projectDir: repo, status: 'starting', pipelineId: null });
+  try {
+    assert.equal(server.liveRunOnBranch({ projectDir: repo, branch: 'worca-cc/watch-me' }), true);
+    assert.equal(server.liveRunOnBranch({ projectDir: apiDir, branch: 'worca-cc/feat-api' }), false, 'another project stays free');
+  } finally { runs.delete('starting'); }
+});
+
+test('the folder of a paused run on another branch is not looked at: it can be on a disk that does not answer', async (t) => {
+  getDb().prepare("UPDATE pipelines SET status='paused' WHERE id=?").run(wsId);
+  const asked = t.mock.method(realpathSync, 'native', realpathSync.native);
+  try {
+    assert.equal(server.liveRunOnBranch({ projectDir: repo, branch: 'worca-cc/watch-me' }), false);
+    assert.deepEqual(asked.mock.calls.map((c) => String(c.arguments[0])).filter((p) => [apiDir, webDir].some((d) => p.includes(basename(d)))), []);
+  } finally { getDb().prepare("UPDATE pipelines SET status='done' WHERE id=?").run(wsId); }
+});
+
+test('the watcher of a mock run asks no model about a comment: every comment counts as feedback', async () => {
+  let asked = 0;
+  triage.setRunClaude(async () => { asked += 1; return { text: 'Nothing to fix.\nOTHER' }; });
+  const isFeedback = (mock) => server.prWatcherDeps.triageComment({ origin: { mock, engine: 'claude', projectKey: seeded.key },
+    comment: { body: 'Nice work', author: { login: 'ann' } } });
+  try {
+    assert.deepEqual([await isFeedback(true), asked], [true, 0]);
+    assert.deepEqual([await isFeedback(false), asked], [false, 1], 'a real run asks');
+  } finally { triage.reset(); }
+});
+
+test('a fix run that was resumed is found by its pipeline: the resume gave it a new run id', () => {
+  runs.set('fix-resumed', { id: 'fix-resumed', kind: 'run', orch: {}, projectDir: repo, status: 'running', pipelineId: seeded.id });
+  try {
+    assert.equal(server.prWatcherDeps.liveRun({ runId: 'fix-first', pipelineId: seeded.id })?.status, 'running');
+  } finally { runs.delete('fix-resumed'); }
+});
+
+test('a fix run that does not take its pull request is an error, never a quiet loss', () => {
+  const pr = { url: GH, number: 7, state: 'OPEN' };
+  server.prWatcherDeps.attachPr(seeded.id, pr);
+  assert.throws(() => server.prWatcherDeps.attachPr('gone0001', pr), /did not record its pull request/);
 });
 
 test('the background loop is not started by importing the server; kicks are no-ops then', async () => {
@@ -379,6 +413,15 @@ test('pr-watch-changed frames carry the store key History uses: a workspace run\
     { type: 'pr-watch-changed', projectKey: seeded.key, pipelineId: seeded.id, memberKey: null });
 });
 
+test('Watch off and on again keeps the remote the branch was pushed to; Resolve on a watched PR leaves Watch on', async (t) => {
+  setWatch({ prUrl: GH, pipelineId: seeded.id, pushRemote: 'fork', enabled: true });
+  for (const watch of [false, true]) assert.equal((await (await post('/api/pr/watch', { ...scope(), watch })).json()).watching, watch);
+  assert.equal(getWatch(GH).pushRemote, 'fork');
+  t.mock.method(server.prWatcher, 'resolveOnce', async (w) => ({ ok: false, code: 'NO_CONFLICT', watch: w }));
+  assert.equal((await (await post('/api/pr/resolve', scope())).json()).watch.watching, true);
+  assert.equal(getWatch(GH).enabled, true);
+});
+
 test('POST /api/pr/resolve: refuses with no conflict, while a fix runs, and a workspace without its member', async () => {
   const prevTok = process.env.WORCA_GH_READ_TOKEN; process.env.WORCA_GH_READ_TOKEN = 'read-token';
   try {
@@ -417,7 +460,7 @@ test('a held host skips the watch tick and makes no request', async () => {
     assert.deepEqual([getWatch(GH).status, getWatch(GH).retryState?.read], ['watching', undefined], 'nothing counted as a failure');
     assert.equal((await server.prWatcher.resolveOnce(getWatch(GH))).code, 'RATE_LIMITED');
     assert.deepEqual(seen, []);
-    watcherTesting.resetRateLimitPause();                       // the window is over
+    watcherTesting.resetRateLimitPause();
     await server.prWatcher.tickOne(getWatch(GH));
     assert.equal(seen.length, 1, 'the next tick reads');
   } finally { hostLimits.reset(); watcherTesting.resetRateLimitPause(); await rm(dir, { recursive: true, force: true }); }

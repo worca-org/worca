@@ -1,8 +1,3 @@
-// test/ui-ask-renderers.test.mjs — plan 08, slice 08-6: the question panel draws the gate, the recovery and the
-// agreement from the neutral modules alone (ui/public/ask/, ui/public/requirements-attach/agreement-card.mjs), and
-// postAnswer notes and forgets the named receipt through ui/public/ask/answer-receipt.mjs. The three step-card helpers'
-// neutral homes (ui/public/ask/card-chrome.mjs plainAsk, plainFormDrawn, ownHead) are pinned here too.
-// Harness: the REAL app.js under jsdom, one shared app for the file (test/helpers/shared-app-boot.mjs).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -34,7 +29,7 @@ function recorder(answer = () => res(200, { ok: true })) {
     if (url.startsWith('/api/run-groups')) return res(200, { groups: [] });
     if (url === `/api/runs/${RUN_ID}/answer` || url === '/api/answer') {
       const body = JSON.parse(opts.body);
-      posts.push({ url, body, named: namedAnswer(RUN_ID, body.id) });           // what this tab had noted when the POST left
+      posts.push({ url, body, named: namedAnswer(RUN_ID, body.id) });
       return answer();
     }
     return null;
@@ -52,8 +47,6 @@ async function openAsk(question, { answer } = {}) {
   await ctx.settle();
   return { ctx, panel: runPanel(ctx), ...r };
 }
-
-// ---- the three renderers -------------------------------------------------------------------------------------------
 
 test('the plan renderer draws the agreement for an attached ask', async () => {
   const { ctx, panel, posts } = await openAsk(AGREEMENT_Q);
@@ -88,7 +81,6 @@ test('the gate and recovery renderers draw the neutral cards', async () => {
   assert.ok(rec.panel.querySelector('.recovery-retry'));
 });
 
-// Plan 08, 08-7b (Δ68): a card with its own head says its title once, on the run page and on the chat run card.
 test('ownHead: the run page heading is empty and the chat card\'s paintQuestion says stepCard for the gate, the recovery and the agreement', async () => {
   for (const q of [GATE_Q, RECOVERY_Q, AGREEMENT_Q]) {
     const { ctx } = await openAsk(q);
@@ -103,8 +95,6 @@ test('ownHead: the run page heading is empty and the chat card\'s paintQuestion 
   }
 });
 
-// ---- postAnswer's general forget (moved from ui-shape-app-wiring, re-seated on the gate card) ----------------------
-
 test('a replay of the pending ask keeps the named note; a NEW ask reusing its id (a resume) drops it', async () => {
   const { ctx, panel, posts } = await openAsk(GATE_Q);
   click(ctx, panel.querySelector('.gate-another'));
@@ -112,11 +102,11 @@ test('a replay of the pending ask keeps the named note; a NEW ask reusing its id
   assert.equal(posts.length, 1);
   assert.equal(posts[0].named && posts[0].named.text, 'Another cycle started', 'noted before the POST');
   assert.equal(namedAnswer(RUN_ID, GATE_Q.id).text, 'Another cycle started');
-  ctx.dispatch({ type: 'question', runId: RUN_ID, ...GATE_Q });            // the subscribe replay of the same ask
+  ctx.dispatch({ type: 'question', runId: RUN_ID, ...GATE_Q });
   await ctx.settle();
   assert.equal(namedAnswer(RUN_ID, GATE_Q.id).text, 'Another cycle started');
   ctx.dispatch({ type: 'question-resolved', runId: RUN_ID, id: GATE_Q.id });
-  ctx.dispatch({ type: 'question', runId: RUN_ID, ...GATE_Q });            // asked again after a resume
+  ctx.dispatch({ type: 'question', runId: RUN_ID, ...GATE_Q });
   await ctx.settle();
   assert.equal(namedAnswer(RUN_ID, GATE_Q.id), null);
 });
@@ -132,8 +122,6 @@ test('a 409 with { error } says "Not sent: …" and forgets the named receipt', 
   assert.equal(namedAnswer(RUN_ID, GATE_Q.id), null);
 });
 
-// ---- the step-card helpers' neutral homes (Δ65) ----------------------------------------------------------------------
-
 test('card-chrome: plainAsk is any run with a pending question; plainFormDrawn needs a shown panel', () => {
   const pq = { id: 'q1', kind: 'questions', questions: [] };
   assert.equal(plainAsk({ pendingQuestion: pq }), true);
@@ -141,6 +129,7 @@ test('card-chrome: plainAsk is any run with a pending question; plainFormDrawn n
   assert.equal(plainAsk({ pendingQuestion: null }), false);
   assert.equal(plainAsk({}), false);
   assert.equal(plainAsk(null), false);
+  for (const status of ['done', 'stopped', 'error']) assert.equal(plainAsk({ status, pendingQuestion: pq }), false, `an ended run is asked nothing: ${status}`);
   const doc = new JSDOM('<!doctype html><div id="a"><div class="qpanel"></div></div><div id="b"><div class="qpanel hidden"></div></div>').window.document;
   const shown = doc.getElementById('a');
   const run = { pendingQuestion: pq };

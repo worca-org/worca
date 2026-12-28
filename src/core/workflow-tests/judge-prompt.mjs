@@ -1,21 +1,16 @@
-// src/core/workflow-tests/judge-prompt.mjs — Part 4 (plans/workflow-tests-part4-plan.md D89, D90, D104): what the checking model is
-// told, how its answer is read, and where its proof is searched. Pure. The prompts are Worca's own words (D104).
 import { randomBytes } from 'node:crypto';
-import { normLoose, proofFound } from '../../shared/workflow-tests/exact-checks.mjs';
+import { proofFound } from '../../shared/workflow-tests/exact-checks.mjs';
 
 export const SUBJECT_MAX = 200_000;
 export const CONTEXT_MAX = 100_000;
 const PROOF_MAX = 600;
 const REASON_MAX = 600;
-/** D90: the heading a project try's diff follows in what the checking model reads. */
 export const CHANGES_HEADING = '--- The changes this try made to the project (a git diff) ---';
 
-/** A random suffix for one call's fence tags, so text inside a fence cannot guess its closing tag. */
 export const fenceTag = () => randomBytes(4).toString('hex');
 const open = (name, tag) => (tag ? `<${name}-${tag}>` : `<${name}>`);
 const close = (name, tag) => (tag ? `</${name}-${tag}>` : `</${name}>`);
 
-/** The system prompt naming this call's exact fence tags (no tag: the plain names). */
 export function judgeSystemPrompt(tag = '') {
   const [c, f, r] = ['criterion', 'files', 'result'].map((n) => open(n, tag));
   return [
@@ -29,7 +24,6 @@ export function judgeSystemPrompt(tag = '') {
 }
 export const JUDGE_SYSTEM_PROMPT = judgeSystemPrompt();
 
-/** At most `max` characters, cut at a line when one is near the end. */
 export function clipText(s, max) {
   const t = typeof s === 'string' ? s : '';
   if (t.length <= max) return { text: t, cut: false };
@@ -38,9 +32,6 @@ export function clipText(s, max) {
   return { text: nl > max / 2 ? head.slice(0, nl) : head, cut: true };
 }
 
-/** The content with every closing tag of this call's fences made harmless (`</any-<tag>>`; without a tag, the six names: criterion,
- *  files, result, liked, result1, result2), so a block cannot close itself or another one. Other markup in the content is left alone. Later prompts
- *  that fence untrusted text (planting, the pair question, suggestions, rewording) use this with a fenceTag() too. */
 export const fenced = (name, tag, body) => {
   const closers = tag ? new RegExp(`</([A-Za-z0-9]+)-${tag}>`, 'g') : /<\/(criterion|files|result|liked|result1|result2)>/g;
   return `${open(name, tag)}\n${String(body).replace(closers, (m) => m.replace('</', '<\\/'))}\n${close(name, tag)}`;
@@ -55,7 +46,6 @@ export function judgePrompt({ criterion, result, context = '', cut = false, tag 
   ].filter(Boolean).join('\n\n');
 }
 
-/** The reply's JSON object (a code fence or words around it are allowed), or null. */
 export function firstObject(text) {
   const s = String(text ?? '');
   const a = s.indexOf('{');
@@ -65,7 +55,6 @@ export function firstObject(text) {
 }
 export const replyText = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
-/** D89: `{ verdict, reason, proof }`, or null when the reply cannot be read (no verdict, or no reason). */
 export function parseJudgeReply(text) {
   const o = firstObject(text);
   if (!o) return null;
@@ -79,8 +68,6 @@ export function parseJudgeReply(text) {
 export { proofFound };
 
 const LONG_WORD_RE = /\p{L}{6,}/gu;
-/** D91: the free stand-in (WORCA_MOCK=1, mock tries): met when the result holds one of the criterion's words of six letters or more.
- *  Its proof is the first sentence with that word, else the result's first sentence, so it is always found in the result. */
 export function mockJudgement(criterion, text) {
   const t = String(text ?? '');
   const sentences = t.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter((s) => s.length >= 8 && !s.startsWith('#'));
@@ -92,7 +79,6 @@ export function mockJudgement(criterion, text) {
   return { verdict: 'not met', reason: "Mock check: the result mentions none of the criterion's longer words.", proof: cut(first) };
 }
 
-/** D100: the pair question's system prompt, naming this call's exact fence tags (no tag: the plain names). */
 export function pairSystemPrompt(tag = '') {
   const [f, l, r1, r2] = ['files', 'liked', 'result1', 'result2'].map((n) => open(n, tag));
   return [
@@ -103,7 +89,6 @@ export function pairSystemPrompt(tag = '') {
   ].join('\n');
 }
 export const PAIR_SYSTEM_PROMPT = pairSystemPrompt();
-/** D100: the two results (and the one the person liked, whole, its changes heading included) are all untrusted: each is fenced with this call's tag. */
 export function pairPrompt({ first, second, liked = null, context = '', tag = '' }) {
   const ask = liked ? `Which result is closer to the result the person liked (${open('liked', tag)})?` : `Which result is better overall for the request in ${open('files', tag)}?`;
   return [ask, context ? fenced('files', tag, context) : '', liked ? fenced('liked', tag, liked) : '',

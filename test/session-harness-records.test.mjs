@@ -1,4 +1,3 @@
-// test/session-harness-records.test.mjs — what the harness does with a session's records: mirror, announce, persist.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
@@ -40,7 +39,7 @@ test('C43 — member_bound persists, so a pause during the first turn keeps the 
 
 test('the row reference is stamped; the member sub-agent row carries memberOf and NO cost (C8)', () => {
   const { o } = unit();
-  o.state.subAgents.push({ id: 'T1', stepKey: 'x:n_a:1', status: 'finished', tokens: 5700, costUsd: 0.5 });   // v5: a cost to drop, or the assert below is vacuous
+  o.state.subAgents.push({ id: 'T1', stepKey: 'x:n_a:1', status: 'finished', tokens: 5700, costUsd: 0.5 });
   o._stampSessionRow('x:n_a:1', { sid: SID, hostEpoch: 1, hostSessionId: 'H1', turnId: 't:1', dispatchId: 'd:x:n_a:1:a1', attempt: 1, memberAgentId: 'T1', memberTranscriptId: 'ag-1', costSource: 'harness' });
   assert.deepEqual(o.state.steps[0].session, { sid: SID, hostEpoch: 1, hostSessionId: 'H1', turnId: 't:1', dispatchId: 'd:x:n_a:1:a1', attempt: 1, memberAgentId: 'T1', memberTranscriptId: 'ag-1', costSource: 'harness' });
   assert.equal(o.state.subAgents[0].memberOf, SID);
@@ -67,13 +66,12 @@ test('log lines carry the session attr', () => {
 
 test('minor 14 — step.session and outcome.sessionHosts round-trip through the DB row', async () => {
   const o = createOrchestrator({ projectDir: gitDir('sess-rt'), prompt: 'demo', auto: true, claude: { mock: true } });
-  assert.equal((await o.run()).status, 'done');                         // a plain run: its rows exist in the DB
+  assert.equal((await o.run()).status, 'done');
   const st = o.getState();
   assert.equal('sessionHosts' in readPipelineStateById(st.id), false, 'v2: an ungrouped row has no sessionHosts (C6)');
   const step = st.steps.find((s) => s.executionId && s.status === 'done');
   o._stampSessionRow(step.key, { sid: SID, hostEpoch: 1, hostSessionId: 'H1', turnId: 't:1', dispatchId: 'd', attempt: 1, memberAgentId: 'T1', memberTranscriptId: 'ag-1', costSource: 'harness' });
   o.state.sessionHosts = { [SID]: summary };
-  // v2: a row whose only exec_meta is its session ref still writes it (the hasMeta clause).
   o.state.steps.push({ key: 'x:n_only:1', executionId: 'x:n_only:1', nodeId: 'n_only', status: 'done', costUsd: 0,
     session: { sid: SID, hostEpoch: 1, hostSessionId: 'H1', turnId: 't:2', dispatchId: 'd2', attempt: 1, memberAgentId: null, memberTranscriptId: null, costSource: null } });
   o._persist = Object.getPrototypeOf(o)._persist.bind(o);
@@ -83,18 +81,15 @@ test('minor 14 — step.session and outcome.sessionHosts round-trip through the 
   assert.deepEqual(saved.sessionHosts[SID], summary);
   assert.deepEqual(saved.steps.find((s) => s.key === 'x:n_only:1').session, o.state.steps.at(-1).session);
   assert.equal(saved.steps.filter((s) => s.session).length, 2, 'no other row gains a session ref');
-  // v4: the audit path itself, on this real row (every other test stubs _sessionAudit).
   await o._sessionAudit('Session s_aaaaaaaa: closed.');
   assert.match((await readPipeline(o.projectDir, st.id)).auditMarkdown, /Session s_aaaaaaaa: closed\./);
 });
 
 test('C8 — run reports count investigators once and never the member dispatch', async () => {
   const subAgents = [{ id: 'T1', subagentType: 'worca-x-n_a-1-a1', costUsd: 0.5, tokens: 5700 }, { id: 'I1', subagentType: 'worca-investigator', costUsd: 0.03, tokens: 300 }];
-  const r = costEvidence({ row: { id: 'p_none' }, steps: [], subAgents, workflow: null });   // the report always passes its row (costCapOverride reads row.id)
+  const r = costEvidence({ row: { id: 'p_none' }, steps: [], subAgents, workflow: null });
   assert.deepEqual(r.subAgentTotals, { count: 1, tokens: 300, costUsd: 0.03 });
 });
-
-// ── v2: the Interfaces sentences the master's tests leave open ──
 
 test('v2 — a null record (append could not write) is skipped: no state, no event, no audit, no persist', () => {
   const { o, audits, events } = unit();

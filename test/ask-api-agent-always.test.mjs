@@ -1,7 +1,3 @@
-// test/ask-api-agent-always.test.mjs — worca Chat R5: an Ask chat is always in agent mode where the host allows commands
-// (askCommandsEnabled); neither the thread's stored agentMode nor a message's own agentMode turns it off. Boot =
-// test/ask-api-mcp.test.mjs (WORCA_MOCK; the turn is read back from _testing.askJobs). No paths, no processes:
-// the same on Mac, Linux and Windows.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -28,7 +24,7 @@ before(async () => {
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
-  process.env.WORCA_FLAGS = 'toolPanel';   // the tab tools test below (tools/test.mjs drops WORCA_FLAGS)
+  process.env.WORCA_FLAGS = 'toolPanel';
   mod = await import('../ui/server.mjs');
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -36,7 +32,7 @@ before(async () => {
 });
 
 after(async () => {
-  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch { /* reap */ } }
+  for (const [, job] of mod._testing.askJobs) { try { job.turn?.stop?.(); } catch {} }
   if (srv) await Promise.race([
     new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
     new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); }),
@@ -73,7 +69,6 @@ test('the Workflows chat (composer mode) is never in agent mode, even where the 
   await idle();
 });
 
-// ── The tool panel's tab tools (issue 1064 slice 3): on in an Ask chat, off in the Workflows chat and under agent isolation ──
 const putTabs = (threadId, tabs) => fetch(`${base}/api/tools/tabs?scope=chat&threadId=${threadId}`, { method: 'PUT', headers: JSONH, body: JSON.stringify({ tabs }) });
 const tabsChat = async (body = {}) => {
   const { thread } = await (await post('/api/ask/threads', body)).json();
@@ -81,7 +76,6 @@ const tabsChat = async (body = {}) => {
   assert.equal(r.status, 200); await r.json();
   return thread;
 };
-// Under agent isolation a caller on this box needs the instance token (G1) to reach any route at all.
 const uiTok = () => ({ 'x-worca-ui-token': mod._testing.uiToken() });
 const bridgeCall = (token) => fetch(`${base}/api/ask/tabs`, { method: 'POST', headers: { ...JSONH, ...uiTok(), 'x-worca-ask-tabs': token }, body: JSON.stringify({ op: 'open', input: { kind: 'files' } }) });
 

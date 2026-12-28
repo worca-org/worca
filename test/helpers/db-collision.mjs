@@ -1,6 +1,3 @@
-// test/helpers/db-collision.mjs
-// An ALREADY-ARCHIVED row squatting a seed id (`wf_quick-fix`): V24 must skip
-// that seed, audit it, and leave the archived row untouched.
 import { getDb, _resetForTests, dbPath } from '../../src/core/db.mjs';
 
 export function buildCollisionDb() {

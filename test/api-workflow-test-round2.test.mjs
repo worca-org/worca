@@ -1,7 +1,3 @@
-// test/api-workflow-test-round2.test.mjs — workflow tests 3a, final review round 2: a test try's row never resolves to the
-// person's folder. rowToState maps it to Worca's copy; Archive / Delete (one or bulk) only clean Worca's copy and run root
-// and ask no forge; Discard and Apply to branch refuse it (409 TEST_TRY); Try it never picks it; the schedule's "after"
-// list leaves it out. A normal run's paths are unchanged.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -41,7 +37,6 @@ after(async () => {
   for (const d of [homeDir, project]) await rm(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 });
 
-/** A finished row of `project`; a test try's branch name also exists in the person's repository (a collision). */
 async function seed(isTest, { feature, status = 'done', retained = false } = {}) {
   const now = new Date().toISOString();
   const { id, dir } = await artifacts.createPipeline(project, { prompt: 'p', title: isTest ? 'Test: x · try 1' : 'normal', isTest });
@@ -57,14 +52,13 @@ test('rowToState: a test try reads Worca\'s copy as its project folder; a normal
   const t = await seed(true);
   const n = await seed(false);
   assert.equal(artifacts.readPipelineStateById(t.id).projectDir, store.testCopyDirFor(key));
-  // A normal row reads the project's store meta, which records its canonical root: the realpath (macOS: /private/var).
   assert.equal(artifacts.readPipelineStateById(n.id).projectDir, realpathSync(project));
   assert.equal(artifacts.projectDirOfRow(artifacts.findPipelineRowById(t.id)), store.testCopyDirFor(key));
 });
 
 test('Delete (archive) of a test try never touches the person\'s repository, even with a branch of the same name there', async () => {
   const t = await seed(true);
-  git(project, 'branch', t.feature);   // the same name in the person's repository
+  git(project, 'branch', t.feature);
   const was = repoSnapshot(project);
   const r = await fetch(`${base}/api/runs/${t.id}${scope()}`, { method: 'DELETE' });
   assert.equal(r.status, 200, await r.text());
@@ -137,7 +131,7 @@ test('the other places that turn a row into a folder: Ask worktrees refuse a try
 
 test('round 4: the branch list never names a test try as the run of a branch', async () => {
   const t = await seed(true);
-  git(project, 'branch', t.feature);   // a branch of that name in the person's repository
+  git(project, 'branch', t.feature);
   const r = await (await fetch(`${base}/api/branches?projectDir=${encodeURIComponent(project)}`)).json();
   assert.ok(r.branches.includes(t.feature), 'the branch itself is listed');
   assert.ok(!r.runs.some((x) => x.pipelineId === t.id), 'but not as the try\'s run');

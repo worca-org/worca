@@ -1,14 +1,9 @@
-// tools/record-upgrade-snapshot.mjs — record a scrubbed copy of a Worca DB for test/upgrade-snapshot.test.mjs:
-// the rows the Runs list reads (runs, steps, schedules, tickets, and an old Shaper database's features and slices). Only the allowlisted columns are
-// copied (KEEP), and every title, path and id among them is replaced.
 // Usage: node tools/record-upgrade-snapshot.mjs --db FILE --out test/fixtures/upgrade-snapshot/dev-v60.json
 import { createRequire } from 'node:module';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// The columns the list, the groups and the migration read. Everything else (prompts, branches, steppers, tools,
-// fail_reason, last_result, exec_result, source_branch, owners, Ask ids, any column added later) is left out.
 export const KEEP = Object.freeze({
   pipelines: ['id', 'project_key', 'workspace_key', 'target', 'title', 'status', 'phase', 'cycle', 'started_at', 'updated_at',
     'total_cost_usd', 'total_active_ms', 'resume_point', 'archived_at', 'pr_url', 'pr_number', 'pr_state', 'pr_checked_at',
@@ -37,15 +32,14 @@ export function scrubSnapshot(raw) {
     return m.get(v);
   };
   const pid = mapper('snap-');
-  const proj = mapper('snap-proj-', 8);                // "snap-proj-00000001": the real slug-hex8 key shape
+  const proj = mapper('snap-proj-', 8);
   const ws = mapper('ws-snap-');
   const feat = mapper('feat_snap');
   const sched = mapper('sch_snap');
-  const dirOf = mapper('/snapshot/dir-');              // features carry a dir, not a key
+  const dirOf = mapper('/snapshot/dir-');
   const n = { run: 0, feature: 0, sched: 0 };
   const dir = (key) => (key == null ? null : `/snapshot/${key}`);
   const keep = (t, r) => Object.fromEntries(KEEP[t].filter((k) => k in r).map((k) => [k, r[k]]));
-  // outcome also holds every token's artifact path; the list reads only runEngine (RUN_ENGINE_SQL) and endReached.
   const outcomeOnly = (v) => { try { const j = JSON.parse(v); return j && typeof j === 'object' ? JSON.stringify({ endReached: !!j.endReached, ...(typeof j.runEngine === 'string' ? { runEngine: j.runEngine } : {}) }) : null; } catch { return null; } };
   const pauseOnly = (v) => { try { const j = JSON.parse(v); return j && j.pauseReason ? JSON.stringify({ pauseReason: j.pauseReason }) : null; } catch { return null; } };
   const T = raw.tables;
@@ -54,11 +48,10 @@ export function scrubSnapshot(raw) {
     id: pid(r.id), project_key: proj(r.project_key), workspace_key: ws(r.workspace_key), title: `Run ${++n.run}`,
     pr_url: r.pr_number ? `https://github.com/acme/app/pull/${r.pr_number}` : null,
     schedule_id: sched(r.schedule_id),
-    resume_point: pauseOnly(r.resume_point),           // only the pause reason listAllPipelines reads
+    resume_point: pauseOnly(r.resume_point),
     outcome: r.outcome == null ? null : outcomeOnly(r.outcome),
   }));
   out.tables.pipeline_steps = (T.pipeline_steps || []).map((r) => ({ ...keep('pipeline_steps', r), pipeline_id: pid(r.pipeline_id) }));
-  // The old Shaper's two tables: only a database from before v116 has them (plan 08, 08-12a), and only then are they read.
   if (T.shape_features) out.tables.shape_features = T.shape_features.map((r) => ({ ...keep('shape_features', r),
     id: feat(r.id), title: `Feature ${++n.feature}`, project_dir: dirOf(r.project_dir),
     origin_pipeline_id: pid(r.origin_pipeline_id), outline: '{"slices":[]}', request_base: '{}',

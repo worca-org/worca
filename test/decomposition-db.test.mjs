@@ -14,7 +14,6 @@ beforeEach(async () => {
   _resetForTests();
   home = tmpDir('worca-cc-decomp-');
   process.env.WORCA_HOME = home;
-  // A pipeline row must exist (FK target).
   getDb().prepare(
     "INSERT INTO pipelines (id, project_key, started_at) VALUES ('p1','proj-1', '2026-06-09')"
   ).run();

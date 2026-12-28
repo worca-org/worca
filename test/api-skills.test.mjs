@@ -1,9 +1,3 @@
-// test/api-skills.test.mjs — /api/skills* (skills registry spec §7, §5): the catalog with library origins, the
-// ~/.claude/skills listing, import stage → commit (409 name in use, 400 bad name / problems, 404 stage), discard,
-// the read-only SKILL.md (a regular file inside the folder only), update preview/apply, remove (memberships first, a refused
-// sweep removes nothing), refused body keys and ids, no host path in the catalog.
-// Boots the real express app (imported => no port bind) against a sandboxed WORCA_HOME and HOME. The tests run in order and
-// build on each other's library (release-notes, graphify): run the whole file, not one test by --test-name-pattern.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -18,7 +12,6 @@ import { recordSkillUpdateCheck } from '../src/core/mcp/views.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// ~/.claude/skills for GET /api/skills/home and { kind: 'home' } imports: os.homedir() reads HOME (USERPROFILE on Windows).
 const prevHome = [process.env.HOME, process.env.USERPROFILE];
 const userHome = tmpDir('worca-skills-user-');
 process.env.HOME = userHome;
@@ -165,7 +158,6 @@ test('SKILL.md: the read-only text of a catalog skill; 404 unknown, 400 bad id, 
   assert.equal(r.body.bytes, Buffer.byteLength(r.body.text));
   assert.equal((await call('GET', `/api/skills/${enc('skill:library:ghost')}/skill-md`)).status, 404);
   assert.equal((await call('GET', `/api/skills/${enc('skill:library:Bad')}/skill-md`)).status, 400);
-  // Exactly 1 MB is inside the limit P1 imports and mounts (inspect.mjs: `st.size > fileBytes`): the drawer reads it.
   const head = '---\nname: graphify\ndescription: big\n---\n';
   writeFileSync(join(worcaHome(), 'skills', 'graphify', 'SKILL.md'), head + 'x'.repeat(1048576 - head.length));
   r = await call('GET', `/api/skills/${enc('skill:library:graphify')}/skill-md`);
@@ -174,8 +166,6 @@ test('SKILL.md: the read-only text of a catalog skill; 404 unknown, 400 bad id, 
   writeFileSync(join(worcaHome(), 'skills', 'graphify', 'SKILL.md'), `---\nname: graphify\ndescription: big\n---\n${'x'.repeat(1048577)}`);
   r = await call('GET', `/api/skills/${enc('skill:library:graphify')}/skill-md`);
   assert.equal(r.status, 413);
-  // Only a regular file inside the skill's folder is read (a linked plugin keeps whatever links it holds): a link out of
-  // the folder answers 404, never the other file's text; a FIFO answers 404 instead of a request that never ends.
   if (process.platform !== 'win32') {
     const md = join(worcaHome(), 'skills', 'graphify', 'SKILL.md');
     writeFileSync(join(src, 'secret.txt'), 'not for the browser\n');
@@ -184,7 +174,6 @@ test('SKILL.md: the read-only text of a catalog skill; 404 unknown, 400 bad id, 
     r = await call('GET', `/api/skills/${enc('skill:library:graphify')}/skill-md`);
     assert.equal(r.status, 404, r.text);
     assert.doesNotMatch(r.text, /not for the browser/);
-    // A sibling folder whose name starts with the skill's (skills/graphify-evil) is outside the folder too.
     const sibling = join(worcaHome(), 'skills', 'graphify-evil');
     mkdirSync(sibling, { recursive: true });
     writeFileSync(join(sibling, 'SKILL.md'), 'not for the browser either\n');
@@ -193,7 +182,6 @@ test('SKILL.md: the read-only text of a catalog skill; 404 unknown, 400 bad id, 
     r = await call('GET', `/api/skills/${enc('skill:library:graphify')}/skill-md`);
     assert.equal(r.status, 404, r.text);
     rmSync(sibling, { recursive: true, force: true });
-    // A link loop is a missing file, not a 500 whose message names a server path.
     rmSync(md);
     symlinkSync(md, md);
     r = await call('GET', `/api/skills/${enc('skill:library:graphify')}/skill-md`);
@@ -254,8 +242,6 @@ test('an update checked before another one was applied is refused: Update never 
   assert.equal(r.status, 409, r.text);
   assert.equal(r.body.error, 'the skill changed since this update was checked: check for updates again');
   assert.match((await call('GET', `/api/skills/${enc(id)}/skill-md`)).body.text, /Style guide, three/);
-  // Two Updates checked against the same copy and posted together (two tabs) run one after the other: the second finds
-  // the first one's copy and is refused, so the library holds what the Update that answered 200 applied.
   skillDir('style-guide', 'Style guide, four');
   const four = await call('POST', `/api/skills/${enc(id)}/update/preview`);
   skillDir('style-guide', 'Style guide, five');
@@ -272,7 +258,6 @@ test('remove: memberships go first, then the library entry and folder; plugin id
   assert.equal(r.status, 200, r.text);
   assert.ok(((await readMcpStore()).sets.billing.skills ?? []).some((m) => m.skill === ID));
   assert.deepEqual((await catalogRow(ID)).inSets, [{ id: 'billing', name: 'Billing' }]);
-  // Memberships go first: a refused sweep (sets.json from a newer Worca → 409) leaves the library entry and its folder.
   const setsFile = join(worcaHome(), 'mcp', 'sets.json');
   const setsText = readFileSync(setsFile, 'utf8');
   writeFileSync(setsFile, JSON.stringify({ ...JSON.parse(setsText), schema: 2 }));
@@ -307,8 +292,6 @@ test('Remove forgets the last Check for updates: the same name imported again ca
   assert.equal((await call('POST', `/api/skills/${enc(id)}/update/preview`)).status, 200);
   assert.equal((await catalogRow(id)).updateAvailable, true);
   assert.equal((await call('DELETE', `/api/skills/${enc(id)}`)).status, 200);
-  // A Check for updates still fetching when Remove ran lands afterwards and marks the name again: a new import of that
-  // name starts unmarked all the same.
   recordSkillUpdateCheck(id, true);
   p = await call('POST', '/api/skills/import/preview', { source: { kind: 'dir', path: dir } });
   assert.equal((await call('POST', '/api/skills/import', { stage: p.body.stage, name: 'lint-rules' })).status, 200);

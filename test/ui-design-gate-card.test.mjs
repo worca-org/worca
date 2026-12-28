@@ -1,6 +1,3 @@
-// test/ui-design-gate-card.test.mjs — the design-gate card (ui/public/design/gate-card.mjs): one line and Review…, which
-// opens a new design's consent dialog (engine-gate-dialog.mjs) in place; Allow and Use Claude post to the cards route, Cancel posts nothing,
-// Not now posts cancel. jsdom, a fake ctx.postCard.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

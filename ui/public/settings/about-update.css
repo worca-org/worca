@@ -1,27 +1,18 @@
-
-/* About card rows. .about-val and .about-link share specificity on one anchor, so
-   .about-link must stay AFTER .about-val (test/ui-settings-about.test.mjs pins it). */
 .about-row{display:flex;align-items:baseline;gap:10px;font-size:13px;}
 .about-row + .about-row{margin-top:10px;}
 .about-key{flex:0 0 96px;font-weight:600;color:var(--ink-2);}
 .about-val{color:var(--ink);min-width:0;}
 .about-version{font-family:var(--mono);}
-/* Once painted with a release-tag href the version reads as a link. */
 .about-version[href]{color:var(--green-ink);text-decoration:none;}
 .about-version[href]:hover{text-decoration:underline;}
 .about-link{color:var(--green-ink);font-weight:600;text-decoration:none;overflow-wrap:anywhere;}
 .about-link:hover{text-decoration:underline;}
-/* #841: the version's update state, the Updates switch row and Check now. */
 .about-update{font-size:11px;font-weight:600;padding:1px 7px;border-radius:var(--r-xs);background:var(--green-bg);color:var(--green-ink-strong);}
 .about-update[data-state="outdated"],.about-update[data-state="warn"]{background:var(--amber-bg);color:var(--amber-ink-strong);}
 .about-update[data-state="source"]{background:var(--field);color:var(--ink-2);}
 .about-row > .about-link + .about-link{margin-left:12px;}
 .about-switch{position:relative;}
-/* The Updates row: a baseline row would take label.switch-row's baseline from its text-less .switch pill
-   and lift the label above the key and Check now. Centre this row only. */
 .about-row.about-row-center{align-items:center;}
-/* Manual update (#841): the Update row, its command and result callouts, the version picker and the
-   updating overlay. New surface: hints and quiet tags on --ink-2, never --ink-3. */
 .about-update-body{display:flex;flex-direction:column;gap:6px;min-width:0;}
 .about-update-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
 .about-note{margin:0;font-size:12px;color:var(--ink-2);}
@@ -47,6 +38,6 @@
 .update-callout[data-tone="info"]{background:var(--blue-bg);color:var(--ink);}
 .update-actions{align-items:center;}
 .update-notes-link{margin-right:auto;font-size:13px;}
-.update-overlay .spinner{display:inline-block;width:14px;height:14px;border-width:2px;vertical-align:-2px;}   /* the shared .spinner is 38px */
+.update-overlay .spinner{display:inline-block;width:14px;height:14px;border-width:2px;vertical-align:-2px;}
 .worca-updating #conn-banner{display:none;}
 

@@ -1,4 +1,3 @@
-// test/wsmap-keys.test.mjs — key normalisation and the fuzzy matchers (wsmap P1, spec §5.2).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

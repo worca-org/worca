@@ -1,4 +1,3 @@
-// test/ui-input-mode.test.mjs — html[data-input]: only keys that move or act on focus turn the ring on (run 4, D5).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

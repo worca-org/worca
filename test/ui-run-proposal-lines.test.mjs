@@ -1,7 +1,3 @@
-// test/ui-run-proposal-lines.test.mjs — plan 05 (05-3, C10, C11, Δ2-Δ4): the one line a run proposal card becomes after
-// an answer. Started (the run's dot and word, View run), Declined (Undo), Superseded (See newer), Scheduled (Edit opens
-// its row on the Schedules page), Not started. The card keeps its element through every state (statesInPlace), and the panel's
-// cache rule, revealCard and openSchedules.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -27,17 +23,15 @@ const ONCE_CARD = Object.freeze({ ...SCHEDULED_CARD, schedule: { kind: 'once', r
 
 beforeEach(() => _resetChatExtensions());
 
-/** A live run as app.js's askRunStore hands it out: the raw run rides on `run`. */
 function liveSnap(status = 'running', extra = {}) {
   return { source: 'live', runId: RUN_ID, pipelineId: PID, title: 'Fix duplicate invites on the share sheet', status,
     terminal: status !== 'running', run: { status, active: status === 'running' ? [{ nodeId: 'n_impl' }] : [] }, ...extra };
 }
 
-/** A stub card ctx with a fake run store and a recording fetch. */
 function makeCtx(over = {}) {
   const dom = new JSDOM('<!doctype html><html><body><main id="m"></main><textarea id="composer"></textarea></body></html>', { url: 'http://localhost/' });
   const doc = dom.window.document;
-  const rec = { posts: [], announced: [], opened: [], revealed: [], schedules: [], fetches: [], subs: 0, unsubs: 0, intervals: [], cleared: [] };
+  const rec = { posts: [], announced: [], opened: [], revealed: [], schedules: [], fetches: [], subs: 0, unsubs: 0, intervals: 0 };
   const listeners = new Set();
   const runs = over.runs || new Map();
   const runStore = {
@@ -45,10 +39,10 @@ function makeCtx(over = {}) {
     byPipeline: (pid) => [...runs.values()].find((s) => s.pipelineId === pid) || null,
     subscribe: (fn) => { rec.subs += 1; listeners.add(fn); return () => { rec.unsubs += 1; listeners.delete(fn); }; },
   };
-  dom.window.setInterval = (fn, ms) => { rec.intervals.push({ fn, ms }); return rec.intervals.length; };
-  dom.window.clearInterval = (n) => { rec.cleared.push(n); };
+  dom.window.setInterval = () => { rec.intervals += 1; return rec.intervals; };
   const ctx = {
     doc, win: dom.window,
+    ...(over.now ? { now: over.now } : {}),
     threadId: () => TID,
     announce: (t) => rec.announced.push(t),
     focusComposer: () => doc.getElementById('composer').focus(),
@@ -83,7 +77,6 @@ async function paint(card, blockOpts = {}, over = {}) {
   return { ...t, block, made, el: made.el, line, q: (s) => made.el.querySelector(s) };
 }
 const lineWords = (c) => [c.line().dataset.line, c.q('.rpc-line-word').textContent, c.q('.rpc-line-title').textContent];
-/** How a started line's run ended or what it waits for ('' while it works): the anchor's end word. */
 const endWord = (c) => { const e = c.q('.rpc-line-end'); return e && !e.hidden ? e.textContent : ''; };
 
 test('the handle takes a state change in place (statesInPlace)', async () => {
@@ -143,54 +136,84 @@ test('until a run is known the line is starting; one GET /api/ask/runs/<id> with
   const c = await paint(PROJECT_CARD, { state: 'started', runId: RUN_ID }, { fetch: () => answer });
   assert.deepEqual(c.rec.fetches, [`/api/ask/runs/${PID}`]);
   assert.equal(c.line().dataset.state, 'starting', 'another run\'s state is not this run');
-  // The store learns the run: a poke of it repaints the line from the store.
   c.runs.set(RUN_ID, liveSnap('running'));
   c.poke(RUN_ID, 'log');
   assert.equal(c.line().dataset.state, 'starting', 'a log poke is not a state change');
   c.poke(RUN_ID, 'state');
   assert.equal(c.line().dataset.state, 'working');
-  // A REST answer for this run.
   answer = { status: 200, body: { state: { id: PID, status: 'error' } } };
   const r = await paint(PROJECT_CARD, { state: 'started', runId: RUN_ID }, { fetch: () => answer });
   assert.equal(endWord(r), 'Failed');
 });
 
-test('a live line re-reads every 30s; dispose clears the timer and the subscription', async () => {
-  const runs = new Map([[RUN_ID, liveSnap('running')]]);
-  const c = await paint(PROJECT_CARD, { state: 'started', runId: RUN_ID }, { runs });
-  assert.equal(c.rec.subs, 1);
-  assert.deepEqual(c.rec.intervals.map((i) => i.ms), [30_000]);
-  runs.set(RUN_ID, liveSnap('error'));
-  c.rec.intervals[0].fn();
-  await settle();
+const runAnswer = (status) => ({ status: 200, body: { state: { id: PID, title: 'Fix duplicate invites on the share sheet', status } } });
+
+test('a started line reads its run 30s after the last read settled, until the run is finished; a failed run goes on', async () => {
+  let t = 1_000_000;
+  let answer = runAnswer('running');
+  const c = await paint(PROJECT_CARD, { state: 'started', runId: RUN_ID }, { now: () => t, fetch: () => answer });
+  const tick = async (ms) => { t += ms; c.made.handle.tick(); await settle(); };
+  assert.equal(c.rec.fetches.length, 1, 'read when it is built');
+  await tick(29_999);
+  assert.equal(c.rec.fetches.length, 1);
+  answer = runAnswer('error');
+  await tick(1);
+  assert.equal(c.rec.fetches.length, 2);
   assert.equal(endWord(c), 'Failed');
-  assert.deepEqual(c.rec.cleared, [], 'a failed run may be resumed: the re-read goes on');
-  runs.set(RUN_ID, liveSnap('done'));
-  c.rec.intervals[0].fn();
-  await settle();
-  assert.deepEqual(c.rec.cleared, [1], 'a finished run stops the 30s re-read (review cycle 1, issue 8d)');
+  await tick(1_000);
+  assert.equal(c.rec.fetches.length, 2, 'a second later it is not due');
+  answer = { status: 503, body: {} };
+  await tick(29_000);
+  assert.equal(c.rec.fetches.length, 3);
+  assert.equal(endWord(c), 'Failed');
+  answer = runAnswer('running');
+  await tick(30_000);
+  assert.equal(c.rec.fetches.length, 4);
+  assert.equal(endWord(c), '', 'it works again');
+  answer = { status: 200, body: { ...runAnswer('done').body, extras: { results: { summary: 'x' } } } };
+  await tick(30_000);
+  assert.equal(endWord(c), 'Finished');
+  const n = c.rec.fetches.length;
+  for (let i = 0; i < 5; i += 1) await tick(30_000);
+  assert.equal(c.rec.fetches.length, n, 'a finished run is not read again');
+  assert.equal(c.rec.intervals, 0, 'the card has no timer of its own: the panel ticks it');
   c.made.dispose();
-  assert.equal(c.rec.unsubs, 1);
-  assert.deepEqual(c.rec.cleared, [1]);
 });
 
-test('the 30s re-read skips while the page is hidden by the .hidden class or the hidden attribute (review cycle 1, issue 8e)', async () => {
-  for (const hide of [(m) => m.classList.add('hidden'), (m) => { m.hidden = true; }]) {
-    const runs = new Map([[RUN_ID, liveSnap('running')]]);
-    const c = await paint(PROJECT_CARD, { state: 'started', runId: RUN_ID }, { runs });
-    const m = c.doc.getElementById('m');
-    hide(m);
-    runs.set(RUN_ID, liveSnap('error'));
-    c.rec.intervals[0].fn();
-    await settle();
-    assert.equal(endWord(c), '', 'no repaint off screen');
-    m.classList.remove('hidden');
-    m.hidden = false;
-    c.rec.intervals[0].fn();
-    await settle();
-    assert.equal(endWord(c), 'Failed');
-    c.made.dispose();
-  }
+test('a started line waits for a read that is out, and a run this tab has live is never asked for', async () => {
+  let t = 1_000_000;
+  let release = null;
+  let held = false;
+  const h = makeCtx({ now: () => t });
+  h.ctx.fetch = (url) => { h.rec.fetches.push(url); return held ? new Promise((r) => { release = r; }) : Promise.resolve({ ok: true, status: 200, json: async () => runAnswer('running').body }); };
+  const made = buildRunProposalCard(proposalBlock(PROJECT_CARD, { state: 'started', runId: RUN_ID }), h.ctx);
+  h.doc.getElementById('m').appendChild(made.el);
+  await settle();
+  held = true;
+  t += 30_000;
+  made.handle.tick();
+  assert.equal(h.rec.fetches.length, 2);
+  for (let i = 0; i < 40; i += 1) { t += 1_000; made.handle.tick(); }
+  held = false;
+  release({ ok: true, status: 200, json: async () => runAnswer('running').body });
+  await settle();
+  assert.equal(h.rec.fetches.length, 2, 'one read is out at a time, and none piled up behind it');
+  t += 29_000;
+  made.handle.tick();
+  await settle();
+  assert.equal(h.rec.fetches.length, 2, 'the 30s count from the answer');
+  h.runs.set(RUN_ID, liveSnap('running'));
+  t += 60_000;
+  made.handle.tick();
+  await settle();
+  assert.equal(h.rec.fetches.length, 2);
+  made.dispose();
+  assert.equal(h.rec.unsubs, 1);
+  h.runs.clear();
+  t += 60_000;
+  made.handle.tick();
+  await settle();
+  assert.equal(h.rec.fetches.length, 2, 'a disposed card reads nothing');
 });
 
 test('declined: Declined, Undo posts proposed and focus goes to Start', async () => {
@@ -202,7 +225,7 @@ test('declined: Declined, Undo posts proposed and focus goes to Start', async ()
   assert.equal(undo.textContent, 'Undo');
   undo.focus();
   click(undo);
-  click(undo);   // a second press while the first is out posts nothing
+  click(undo);
   await settle();
   assert.deepEqual(c.rec.posts, [{ id: c.block.id, body: { state: 'proposed' } }]);
   c.made.handle.blockChanged({ ...c.block, state: 'proposed' });
@@ -211,6 +234,20 @@ test('declined: Declined, Undo posts proposed and focus goes to Start', async ()
   assert.equal(c.line(), null);
   assert.equal(c.q('.rpc-full').hidden, false);
   assert.equal(c.doc.activeElement, c.q('.rpc-start'));
+});
+
+test('an Undo pressed in a browser that gives a pressed button no focus still leaves the focus on Start; a person who moved keeps theirs', async () => {
+  for (const moved of [false, true]) {
+    const c = await paint(PROJECT_CARD, { state: 'dismissed' });
+    const elsewhere = c.doc.body.appendChild(c.doc.createElement('button'));
+    assert.equal(c.doc.activeElement, c.doc.body);
+    click(c.q('.rpc-line-act'));
+    await settle();
+    if (moved) elsewhere.focus();
+    c.made.handle.blockChanged({ ...c.block, state: 'proposed' });
+    await settle();
+    assert.equal(c.doc.activeElement, moved ? elsewhere : c.q('.rpc-start'), String(moved));
+  }
 });
 
 test('Decline, then Undo on the same element: the card is live again (Start posts one run, Decline posts again)', async () => {
@@ -293,7 +330,6 @@ test('statesInPlace: the card goes back and forth without a new element', async 
   assert.equal(c.q('.rpc-line-word').textContent, 'Started run');
   assert.ok(c.el.contains(c.doc.activeElement), 'the focus stays in the card');
   assert.equal(c.doc.activeElement, c.q('.rpc-line-act'));
-  // Leaving the started state ends the subscription.
   c.made.handle.blockChanged({ ...c.block, state: 'dismissed' });
   assert.equal(c.rec.unsubs, 1);
   assert.equal(c.q('.rpc-line-word').textContent, 'Declined');
@@ -303,7 +339,6 @@ test('reduced motion: no veil animation', () => {
   const css = readFileSync(new URL('../ui/public/chat/run-proposal-card.css', import.meta.url), 'utf8');
   const reduce = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
   assert.match(reduce, /\.rpc-start\[data-busy\] \.rpc-progress\{animation:none;transform:scaleX\(1\);\}/);
-  // The lines themselves never move.
   for (const rule of css.split('}').filter((r) => r.includes('.rpc-line'))) assert.doesNotMatch(rule, /animation|transition/, rule);
   assert.match(css, /\.rpc-line\{display:flex;align-items:center;gap:8px;min-height:40px;padding-inline:16px;margin:0;font-size:var\(--fs-body\);line-height:18px;\}/);
   assert.match(css, /\.rpc-line-word\{color:var\(--ink-2\);white-space:nowrap;flex-shrink:0;\}/);
@@ -312,8 +347,6 @@ test('reduced motion: no veil animation', () => {
   assert.match(css, /\.rpc-card:is\(\[data-state="dismissed"\],\[data-state="superseded"\]\)\{background:transparent;box-shadow:none;\}/);
   assert.match(css, /\.rpc-card:is\(\[data-state="dismissed"\],\[data-state="superseded"\]\) \.rpc-line-title\{color:var\(--ink-2\);font-weight:400;\}/);
 });
-
-// ---- the panel: the cache rule, routing, revealCard, openSchedules ----
 
 const CARD = {
   target: 'project', projectKey: 'proj-00000001', projectName: 'proj', projectDir: '/repos/proj',
@@ -337,7 +370,6 @@ function api(rec) {
   };
 }
 
-/** A live turn (ask-start, then the card): `ask-card` frames go through renderTail and its tailSignature. */
 async function openWith(card, { state = 'proposed', extra = {}, overrides = {}, rec = {} } = {}) {
   const ctx = makePanel({ fetchHandler: api(rec), ...overrides });
   ctx.storage.setItem('worca-cc.ask.thread', TID);
@@ -450,6 +482,76 @@ test('routing: a started plain card is the one line in place, not the progress c
   ctx.panel.destroy();
 });
 
+test('the panel ticks a started card: due, it reads; never on a hidden page or behind a closed panel; shown again, it reads at the next tick', async () => {
+  registerRunProposalCard();
+  seq = 3;
+  const ticks = [];
+  const own = globalThis.setInterval;
+  globalThis.setInterval = (fn, ms) => { if (ms === 1000) ticks.push(fn); return own(() => {}, 1 << 30); };
+  let t = 1_000_000;
+  const rec = {};
+  const base = api(rec);
+  const url = `/api/ask/runs/${RUN_ID}`;
+  let n = 0;
+  let ctx;
+  try {
+    ({ ctx } = await openWith(CARD, { rec, state: 'started', extra: { runId: RUN_ID }, overrides: { now: () => t, fetchHandler: (u, opts) => {
+      if (u !== url && u !== `/api/ask/runs/${PID}`) return base(u, opts);
+      n += 1;
+      return { ok: true, status: 200, json: async () => ({ state: { id: PID, title: 'Fix login', status: 'running' }, live: null }) };
+    } } }));
+  } finally { globalThis.setInterval = own; }
+  const tick = async () => { t += 1_000; for (const fn of ticks) fn(); for (let i = 0; i < 4; i += 1) await ctx.tick(); };
+  assert.equal(n, 1);
+  t += 30_000;
+  await tick();
+  assert.equal(n, 2, 'due: the panel\'s tick reads the run');
+  const host = q(ctx, '.rpc-card').parentNode;
+  for (const [hide, show] of [[() => host.classList.add('hidden'), () => host.classList.remove('hidden')], [() => { host.hidden = true; }, () => { host.hidden = false; }]]) {
+    const before = n;
+    hide();
+    t += 60_000;
+    await tick();
+    assert.equal(n, before, 'a hidden page reads nothing');
+    show();
+    await tick();
+    assert.equal(n, before + 1, 'shown again: the read that is due comes with the next tick');
+    await tick();
+    assert.equal(n, before + 1);
+  }
+  ctx.panel.close();
+  t += 60_000;
+  const closed = n;
+  await tick();
+  assert.equal(n, closed, 'a closed panel reads nothing');
+  ctx.panel.open();
+  await tick();
+  assert.equal(n, closed + 1, 'reopened: read once, not 30s later');
+  await tick();
+  assert.equal(n, closed + 1);
+  ctx.panel.destroy();
+});
+
+test('the panel hands the widgets beside the chat the reads its cards use', async () => {
+  registerRunProposalCard();
+  seq = 3;
+  let given = null;
+  const rec = {};
+  const base = api(rec);
+  const asked = [];
+  const { ctx } = await openWith(CARD, { rec, state: 'started', extra: { runId: RUN_ID }, overrides: { now: () => 1_000_000,
+    deps: { chatWidgets: { mount: (_slots, widgetsCtx) => { given = widgetsCtx.runReads; return { onSignal() {}, relayout() {}, reload() {}, destroy() {}, sheetOpen: () => false, closeSheet() {} }; } } },
+    fetchHandler: (u, opts) => {
+      if (u !== `/api/ask/runs/${RUN_ID}`) return base(u, opts);
+      asked.push(u);
+      return { ok: true, status: 200, json: async () => ({ state: { id: PID, title: 'Fix login', status: 'running' }, live: null }) };
+    } } });
+  assert.equal(asked.length, 1, 'the started line read its run');
+  assert.equal((await given.reader().due(RUN_ID)).body.state.id, PID);
+  assert.equal(asked.length, 1, 'a widget row of that run takes the line\'s answer');
+  ctx.panel.destroy();
+});
+
 test('revealCard focuses the card\'s first button and returns true; a card not on screen returns false', async () => {
   registerRunProposalCard();
   const { ctx } = await openWith(CARD, { state: 'dismissed' });
@@ -477,8 +579,6 @@ test('revealCard is on the panel\'s API and on cardCtx; openSchedules steps the 
   ctx.panel.destroy();
 });
 
-// Review cycle 1, issue 6: the press's hold lives in the panel by card id. A chat switch prunes and rebuilds the card
-// while its POST is out: the rebuilt card paints busy, a press posts nothing, and the late outcome reaches it.
 const TID2 = 'ask_00000002';
 function switchApi(rec) {
   const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
@@ -487,6 +587,7 @@ function switchApi(rec) {
     const method = (opts.method || 'GET').toUpperCase();
     const path = url.split('?')[0];
     if (path === '/api/run-defaults') return json({ engine: { value: 'claude' }, execEnv: { value: 'local' }, pr: { open: { value: 'draft' } }, chatSourceBranch: { mode: 'current', needs: [] } });
+    if (path === '/api/branches') return json({ branches: ['dev', 'main'], current: 'dev' });
     if (path === '/api/run' && method === 'POST') { (rec.runs ||= []).push(JSON.parse(opts.body)); return held('runAnswer'); }
     if (path === '/api/run-sequences' && method === 'POST') { (rec.seqs ||= []).push(JSON.parse(opts.body)); return held('seqAnswer'); }
     if (/\/cards\/card_/.test(url) && method === 'POST') { (rec.cardBodies ||= []).push(JSON.parse(opts.body)); return held('cardAnswer'); }
@@ -592,7 +693,6 @@ test('hold: an accepted start keeps its hold until the server\'s copy of the car
   await ctx.tick(); await ctx.tick();
   assert.equal(rec.runs.length, 1, 'no second POST before the flip lands');
   assert.equal(q(ctx, '.rpc-start-label').textContent, 'Starting…');
-  // The server's copy (here: the card handed back to proposed, as a cancelled ticket does) ends the hold.
   ctx.panel.pushServerFrame({ type: 'ask-message', threadId: TID, message: { id: MID, threadId: TID, seq: 1, role: 'assistant', text: '', status: 'done', createdAt: 't',
     blocks: [{ kind: 'card', id: 'card_00000001', state: 'proposed', card: CARD }] } });
   for (let i = 0; i < 4; i += 1) await ctx.tick();
@@ -621,8 +721,6 @@ test('hold: a resync after an accepted start is the server\'s copy too (the card
   ctx.panel.destroy();
 });
 
-// Review cycle 2, major 2: a press accepted while the chat is away, and the card handed back to proposed meanwhile (an Undo
-// elsewhere, a cancelled ticket). The tab learns it on its way back: the rebuilt card takes the hold's end.
 test('hold: Decline accepted while the chat is away, Undo elsewhere, back: the card is live and a press posts', async () => {
   const rec = {};
   const ctx = await openSwitch(rec);
@@ -631,7 +729,7 @@ test('hold: Decline accepted while the chat is away, Undo elsewhere, back: the c
   await openChat(ctx, TID2);
   rec.cardAnswer(200, { ok: true });
   for (let i = 0; i < 6; i += 1) await ctx.tick();
-  rec.state = 'proposed';   // declined, then undone, while this tab showed another chat
+  rec.state = 'proposed';
   await openChat(ctx, TID);
   for (let i = 0; i < 6; i += 1) await ctx.tick();
   ctx.flush();
@@ -652,7 +750,7 @@ test('hold: Start accepted while the chat is away, the card handed back to propo
   await openChat(ctx, TID2);
   rec.runAnswer(200, { runId: RUN_ID });
   for (let i = 0; i < 6; i += 1) await ctx.tick();
-  rec.state = 'proposed';   // its ticket was cancelled: the server handed the card back
+  rec.state = 'proposed';
   await openChat(ctx, TID);
   for (let i = 0; i < 6; i += 1) await ctx.tick();
   ctx.flush();
@@ -664,21 +762,20 @@ test('hold: Start accepted while the chat is away, the card handed back to propo
   ctx.panel.destroy();
 });
 
-// Review cycle 2, minor: a refusal parked for a card that then drew its line is old news.
 test('hold: a refusal parked while away is dropped once the card draws its line; an Undo and a switch never show it', async () => {
   const rec = {};
   const ctx = await openSwitch(rec);
   q(ctx, '.rpc-start').click();
   await ctx.tick(); await ctx.tick();
   await openChat(ctx, TID2);
-  rec.runAnswer(422, { error: 'the workflow is gone' });   // parked: no card of it is shown
+  rec.runAnswer(422, { error: 'the workflow is gone' });
   for (let i = 0; i < 6; i += 1) await ctx.tick();
-  rec.state = 'dismissed';   // declined in another window
+  rec.state = 'dismissed';
   await openChat(ctx, TID);
   for (let i = 0; i < 6; i += 1) await ctx.tick();
   ctx.flush();
   assert.equal(q(ctx, '.rpc-line-word').textContent, 'Declined');
-  rec.state = 'proposed';    // Undo
+  rec.state = 'proposed';
   ctx.panel.pushServerFrame({ type: 'ask-message', threadId: TID, message: { id: MID, threadId: TID, seq: 2, role: 'assistant', text: '', status: 'done', createdAt: 't',
     blocks: [{ kind: 'card', id: 'card_00000001', state: 'proposed', card: CARD }] } });
   for (let i = 0; i < 4; i += 1) await ctx.tick();
@@ -690,7 +787,6 @@ test('hold: a refusal parked while away is dropped once the card draws its line;
   ctx.panel.destroy();
 });
 
-// M3 review cycle 1, M11: the sequence card keeps the same panel hold (createCardHolds) as the run card.
 const SEQ_CARD = Object.freeze({
   type: 'run-sequence', title: 'Two in a row', projectKey: 'proj-00000001', projectName: 'proj', projectDir: '/repos/proj',
   workflowId: 'wf_default', workflowName: 'Default', steps: ['Implementer'], sourceBranch: 'dev', pr: { open: null, mode: 'one' }, named: [],
@@ -746,7 +842,7 @@ test('sequence hold: Decline accepted while the chat is away, Undo elsewhere, ba
   await openChat(ctx, TID2);
   rec.cardAnswer(200, { ok: true });
   for (let i = 0; i < 6; i += 1) await ctx.tick();
-  rec.state = 'proposed';   // declined, then undone, while this tab showed another chat
+  rec.state = 'proposed';
   await openChat(ctx, TID);
   for (let i = 0; i < 6; i += 1) await ctx.tick();
   ctx.flush();
@@ -758,7 +854,6 @@ test('sequence hold: Decline accepted while the chat is away, Undo elsewhere, ba
   ctx.panel.destroy();
 });
 
-// Review cycle 2, major 1: the Start goes on after a chat switch, so what it reads from the open chat is read at the press.
 test('Start across a chat switch: the requirements and every attachment come from the card\'s chat, not the one opened', async () => {
   const rec = {};
   let release = null;
@@ -782,5 +877,19 @@ test('Start across a chat switch: the requirements and every attachment come fro
   assert.deepEqual(rec.runs[0].requirements, [{ seq: 7 }]);
   assert.equal(rec.runs[0].askThreadId, TID);
   assert.equal(rec.runs[0].extras.length, 2);
+  ctx.panel.destroy();
+});
+
+test('a branch picked on a proposal is still picked after a chat switch, and Start sends it', async () => {
+  const rec = {};
+  const ctx = await openSwitch(rec);
+  click(q(ctx, '.rpc-pick-branch'));
+  await settle();
+  click(q(ctx, '.rpc-tree-leaf[data-name="main"]'));
+  await away(ctx);
+  assert.equal(q(ctx, '.rpc-pick-branch').textContent, 'main');
+  q(ctx, '.rpc-start').click();
+  await settle();
+  assert.deepEqual(rec.runs.map((r) => r.sourceBranch), ['main']);
   ctx.panel.destroy();
 });

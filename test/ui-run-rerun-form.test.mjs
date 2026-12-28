@@ -1,11 +1,7 @@
-// test/ui-run-rerun-form.test.mjs — Rerun in the app (docs/runs.md): ⋯ › Rerun on a saved run opens the New run form filled
-// from the earlier run (a fetch spy sees GETs only), every field edits normally, no presetId rides along, a broken
-// setting blocks Start until reset, a missing file is named without blocking it, and a plain New run afterwards carries
-// no rerunOf. Booted through the History detail page, as a person reaches it. Heavy on purpose: it needs the real form.
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { GRAPH_DEFAULT_WORKFLOW } from '../src/core/graph/builtin-workflows.mjs';
-import { ROW, DETAIL, openDetail, click, settle, go, ok, fail, detailOn, historyFetch } from './helpers/history-detail-boot.mjs';
+import { ROW, DETAIL, openDetail, click, settle, ok, fail, detailOn, historyFetch } from './helpers/history-detail-boot.mjs';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { assertRunMenuIcon } from './helpers/run-icon.mjs';
 
@@ -25,7 +21,6 @@ const waitFor = async (pred, ms = 4000) => {
   while (!pred()) { if (Date.now() > end) throw new Error('waitFor timed out'); await new Promise((r) => setTimeout(r, 0)); }
 };
 
-/** The saved run's page with the Rerun arms. `box.payload` / `box.check` / `box.fileStatus` are mutable per test. */
 async function bootRerun({ presets = [], payload = PAYLOAD(), status = 'done', check = () => ({ broken: [] }), files = { 'spec.md': 'hello' }, rerunReply = null } = {}) {
   const box = { payload, check, files, posts: [], gets: [], rerunReply };
   const ctx = await bootDetail({
@@ -52,7 +47,7 @@ async function bootRerun({ presets = [], payload = PAYLOAD(), status = 'done', c
     },
   });
   ctx.box = Object.assign(ctx.box, box);
-  globalThis.FileReader = ctx.window.FileReader;   // app.js reads attached files through the bare global
+  globalThis.FileReader = ctx.window.FileReader;
   await openDetail(ctx, '');
   await settle(ctx.window, 6);
   return ctx;
@@ -157,7 +152,6 @@ test('a refusal that lands after another Rerun opened leaves the new form linked
   ctx.box.runReplies = [new Promise((r) => { answer = r; })];
   const first = await submit(ctx);
   assert.equal(first.rerunOf, ID);
-  // While the start is in flight the person opens Rerun again: a new form, holding its own link.
   ctx.window.location.hash = `history/${ROW.projectKey}/${ID}`;
   await settle(ctx.window, 8);
   await openDetail(ctx, '');
@@ -186,7 +180,7 @@ test('after leaving the form, a plain New run sends no rerunOf', async () => {
 
 test('a missing or unavailable file is named; Start stays enabled and the other files go along', async () => {
   const payload = { ...PAYLOAD(), extras: [{ name: 'spec.md', available: true }, { name: 'gone.md', available: false }, { name: 'lost.md', available: true }] };
-  const ctx = await bootRerun({ payload, files: { 'spec.md': 'hello' } });   // lost.md answers 404
+  const ctx = await bootRerun({ payload, files: { 'spec.md': 'hello' } });
   await chooseRerun(ctx);
   const d = doc(ctx);
   const notes = d.querySelector('#rerun-notes');
@@ -286,7 +280,7 @@ test('leaving the form while the rerun prefill loads holds no rerun: a later New
   const item = openMenu(ctx).find((b) => labelOf(b) === 'Rerun');
   click(ctx.window, item);
   await waitFor(() => ctx.window.location.hash === '#new');
-  ctx.window.location.hash = 'runs';   // before the prefill has settled
+  ctx.window.location.hash = 'runs';
   await settle(ctx.window, 16);
   ctx.window.location.hash = 'new';
   await settle(ctx.window, 8);
@@ -305,7 +299,6 @@ test('when the earlier run cannot be loaded, a toast says so and nothing navigat
   assert.notEqual(ctx.window.location.hash, '#new');
 });
 
-// Plan 03 C11: Rerun carries the plan (D12), and the request beside it stays in the pane's own field (Δ3).
 const planPayload = (plan) => ({ ...PAYLOAD(), prompt: 'Leave out the invoices.', setup: { ...structuredClone(SETUP), workflowId: 'wf_auto' }, plan });
 
 test('a run with a plan reruns with the plan; a changed source gives the copy and the note', async () => {

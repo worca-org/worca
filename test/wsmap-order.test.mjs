@@ -1,4 +1,3 @@
-// test/wsmap-order.test.mjs — suggested change order: providers first, cycles grouped (wsmap P1).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 

@@ -1,11 +1,3 @@
-// test/bridge-responses-server.test.mjs
-// The bridge end to end for the OpenAI Responses API
-// (2026-09-23-bridge-openai-responses-design.md §10): a fake upstream on
-// loopback serving /responses (and a /chat/completions that refuses the model
-// the way Copilot does), catalog entries through the OpenAI-compatible
-// provider and through Copilot (GitHub's token exchange stubbed via the
-// bridge's injected fetch), the real bridge server, and a plain HTTP client
-// standing in for the claude CLI. Sandboxes HOME (settings.json) + WORCA_HOME.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -30,7 +22,7 @@ const readJson = (req) => new Promise((resolve) => { let s = ''; req.on('data', 
 function sse(res, events) {
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   for (const e of events) res.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
-  res.end();   // no [DONE]: a Responses stream just ends
+  res.end();
 }
 const REASONING_TOOL = [
   { type: 'response.created', response: { status: 'in_progress' } },
@@ -50,7 +42,7 @@ const OVERFLOW = [
   { type: 'response.created', response: { status: 'in_progress' } },
   { type: 'response.failed', response: { status: 'failed', error: { code: 'context_length_exceeded', message: 'Your input exceeds the context window of this model. Please adjust your input and try again.' } } },
 ];
-let respMode = 'reasoning-tool';   // what the fake /responses answers next
+let respMode = 'reasoning-tool';
 
 before(async () => {
   home = tmpDir('worca-cc-bresp-home-');
@@ -71,8 +63,8 @@ before(async () => {
     if (!req.url.endsWith('/responses')) { res.writeHead(404); return res.end('{}'); }
     if (!body.stream) {
       res.writeHead(200, { 'content-type': 'application/json' });
-      // A server_error whose words sound like an overflow ("too long") — it must stay a 502.
       if (respMode === 'failed') return res.end(JSON.stringify({ status: 'failed', error: { code: 'server_error', message: 'the model took too long to respond' }, output: [] }));
+      if (respMode === 'empty') return res.end(JSON.stringify({ status: 'failed', error: { code: 'insufficient_quota', message: 'No credit left on this key.' }, output: [] }));
       if (respMode === 'overflow') return res.end(JSON.stringify({ status: 'failed', error: { code: 'context_length_exceeded', message: 'Your input exceeds the context window of this model.' }, output: [] }));
       return res.end(JSON.stringify({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: 'plain' }] }], usage: { input_tokens: 3, output_tokens: 1 } }));
     }
@@ -86,8 +78,6 @@ before(async () => {
   await addGlobalModel({ id: 'oa-resp', upstream: { provider: 'openai', api: 'openai-responses', model: 'gpt-r', capabilities: { reasoning: true, reasoningEfforts: ['low', 'medium', 'high', 'xhigh'] } } });
   await addGlobalModel({ id: 'oa-chat-legacy', upstream: { provider: 'openai', api: 'openai-chat', model: 'gpt-r' } });
   await addGlobalModel({ id: 'copilot-gpt-r', upstream: { provider: 'copilot', api: 'openai-responses', model: 'gpt-r', capabilities: { reasoning: true } } });
-  // The bridge's fetch: GitHub's token exchange names the loopback stub as the
-  // Copilot API host; every other call really goes out (to the stub).
   await startBridge({
     log: () => {},
     fetch: async (url, init) => {
@@ -223,6 +213,9 @@ test('openai-responses: a context overflow — streamed or buffered — reaches 
     assert.equal(failed.status, 502);
     assert.deepEqual(JSON.parse(failed.text).error, { type: 'api_error', message: 'openai: upstream error; the model took too long to respond' });
     assert.deepEqual(failures, [['oa-resp', 'prompt is too long'], ['oa-resp', 'prompt is too long'], ['oa-resp', 'openai: upstream error; the model took too long to respond']]);
+    respMode = 'empty';
+    const empty = await callMessages('oa-resp', { model: 'oa-resp', max_tokens: 10, messages: [{ role: 'user', content: 'hi' }] });
+    assert.equal(JSON.parse(empty.text).error.message, 'openai: upstream error; No credit left on this key. (insufficient_quota)');
   } finally {
     respMode = 'reasoning-tool';
     bridgeEvents.off('failure', onFailure);

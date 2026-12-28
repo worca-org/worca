@@ -1,11 +1,9 @@
-// test/requirements-export.test.mjs — the export job (plans/requirements-a6-design.md D4–D14) in mock mode: the real callSource
-// with the shim's canned answers (setMockSourceResponses for gone, edited, refused, reach failures), jira-source linked with
-// two connections. No tracker, no model.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { getDb } from '../src/core/db.mjs';
 import { linkPlugin } from '../src/core/plugin-store.mjs';
 import { createProfile, writeTicketUpdates } from '../src/core/plugin-config.mjs';
 import { callSource, setMockSourceResponses, PluginOpError } from '../src/core/plugin-shim.mjs';
@@ -30,7 +28,7 @@ const SCOPE = { scopeType: 'project', scopeKey: 'shop-1' };
 const seen = [];
 const d = { callSource: (o) => { seen.push(o); return callSource(o); } };
 const reset = () => { seen.length = 0; setMockSourceResponses(null); };
-const fp = (text) => createHash('sha256').update(text).digest('hex');   // the mock shim's fingerprint
+const fp = (text) => createHash('sha256').update(text).digest('hex');
 const waitFor = async (pred) => { for (let i = 0; i < 200 && !pred(); i += 1) await new Promise((r) => setTimeout(r, 5)); };
 
 before(async () => {
@@ -45,9 +43,8 @@ before(async () => {
 const readySpec = () => ({ ...emptySpec(), goal: { text: 'Customers cancel', measure: 'fewer calls' },
   criteria: [{ id: 'R-po-1', text: 'Cancel while unpaid' }, { id: 'R-po-2', text: 'Refund in 3 days' }],
   assumptions: [{ id: 'A-1', text: 'Full refund', status: 'confirmed' }] });
-/** A feature that passes all six checks with TARGET. */
-function readyFeature(title = 'Cancel order') {
-  const f = createFeature({ ...SCOPE, title, description: 'Before it ships' });
+function readyFeature(title = 'Cancel order', scope = SCOPE) {
+  const f = createFeature({ ...scope, title, description: 'Before it ships' });
   appendTurn(f.seq, { kind: 'round', payload: { questions: [], done: true } });
   return updateFeature(f.seq, { status: 'done', criteriaSeq: 2, assumptionSeq: 1, spec: readySpec() });
 }
@@ -125,7 +122,7 @@ test("update (D7, D9): the link's own connection, no marker; edited is refused u
   reset();
   const f = readyFeature();
   await exportNow(f.seq);
-  upsertExportSetup({ ...SCOPE, ...getExportSetup('project', 'shop-1'), profile: 'beta' });   // the setup moves on; the ticket stays pinned
+  upsertExportSetup({ ...SCOPE, ...getExportSetup('project', 'shop-1'), profile: 'beta' });
   try {
     updateFeature(f.seq, { spec: { ...readySpec(), rules: ['Refunds go back the way they came.'] } });
     seen.length = 0;
@@ -156,7 +153,6 @@ test("update (D7, D9): the link's own connection, no marker; edited is refused u
   await assert.rejects(runExport(f.seq, { mode: 'update', previewHash: g.previewHash, force: true }, { by: 'po', target: TARGET }, d),
     (e) => e.data.gone === true && e.message === 'SHOP-123 no longer exists in Jira.');
   assert.deepEqual(getExportLink(f.seq), was);
-  // the plugin made the edit but could not read the description back: no fingerprint, never the old one (it changed)
   setMockSourceResponses({ updateTicket: { key: 'SHOP-123', url: 'https://mock.test/browse/SHOP-123', fingerprint: null } });
   updateFeature(f.seq, { spec: { ...readySpec(), rules: ['Rule four'] } });
   const nf = await previewExport(f.seq, { mode: 'update' }, { target: TARGET }, d);
@@ -239,7 +235,7 @@ test('reach failures (D11): the sentence by kind, nothing recorded but the pendi
   for (const [kind, msg, want] of [['auth', 'Jira token invalid', 'Worca could not reach Jira: the API token was refused.'],
     ['timeout', 'op exceeded', 'Worca could not reach Jira: it did not answer within a minute.'],
     ['network', 'Jira unreachable: fetch failed.', 'Worca could not reach Jira: Jira unreachable: fetch failed.'],
-    ['unimplemented', 'connector does not implement op "createTicket"', 'Jira cannot export any more.']]) {   // a downgraded connector
+    ['unimplemented', 'connector does not implement op "createTicket"', 'Jira cannot export any more.']]) {
     reset();
     setMockSourceResponses({ createTicket: () => { throw new PluginOpError(kind, msg); } });
     const f = readyFeature();
@@ -262,8 +258,8 @@ test("reach failures that are not product copy (a crash, garbage, the shim's own
     ['plugin', 'boom\n    at createTicket (/home/x/index.mjs:9:3)', STOPPED],
     ['plugin', 'EACCES: permission denied, open C:\\x\\jira.json', STOPPED],
     ['network', 'connect ECONNREFUSED via /x/proxy/sock', STOPPED],
-    ['weird', 'Error: odd at file:///x/y.mjs', STOPPED],   // a kind the host does not know (an injected callSource)
-    ['plugin', `stderr: ${'x'.repeat(400)}`, STOPPED],       // a long dump: only its first 200 characters reach the log
+    ['weird', 'Error: odd at file:///x/y.mjs', STOPPED],
+    ['plugin', `stderr: ${'x'.repeat(400)}`, STOPPED],
   ];
   const logged = [];
   const prevError = console.error;
@@ -315,6 +311,16 @@ test("a ticket URL is a link only when it is http(s): a connector's javascript: 
   assert.equal(v.link.url, 'HTTPS://acme.test/browse/SHOP-50');
   assert.deepEqual(v.history.map((h) => h.url), ['HTTPS://acme.test/browse/SHOP-50', null, null]);
   reset();
+});
+
+test('create: the pending marker is stored before the tracker is asked, so a crash during the call loses no ticket', async () => {
+  reset();
+  const f = readyFeature();
+  let during = null;
+  setMockSourceResponses({ createTicket: ({ ticket }) => { during = [getExportLink(f.seq)?.pendingMarker, ticket.marker]; return { key: 'SHOP-123' }; } });
+  await exportNow(f.seq);
+  assert.match(during[1], /^rexp_/);
+  assert.equal(during[0], during[1]);
 });
 
 test('a lost answer (D10): the next export finds the ticket by label, marker and footer, links it and updates it; no duplicate', async () => {
@@ -374,7 +380,6 @@ test('one export at a time (D13); a start in flight, a round running and an arch
   markStarting(g.seq);
   try { await assert.rejects(exportNow(g.seq), (e) => e.code === 'BUSY' && e.message === 'this feature is starting a run. Try again in a moment.'); }
   finally { unmarkStarting(g.seq); }
-  // a look that cannot finish until the gate opens (the pattern of requirements-start.test.mjs), so BUSY never races it
   const h = readyFeature();
   const ph = await previewExport(h.seq, { mode: 'create' }, { target: TARGET }, d);
   let open;
@@ -436,6 +441,29 @@ test("exportView: the tracker's name, hasSetup, the link and its dates, doneStat
   assert.deepEqual([other.hasSetup, other.tracker], [false, { name: 'Jira' }], 'one tracker: its name, before any setup');
 });
 
+test('exportView: the done status of a setup on another connection is not offered for this ticket', async () => {
+  reset();
+  const scope = { scopeType: 'project', scopeKey: 'shop-done' };
+  const setup = { ...scope, plugin: 'jira-source', sourceId: 'jira', trackerProject: 'SHOP', trackerProjectName: 'SHOP', issueType: '10001', issueTypeName: 'Story', doneStatus: 'Done' };
+  upsertExportSetup({ ...setup, profile: 'acme' });
+  const f = readyFeature('Done elsewhere', scope);
+  await exportNow(f.seq);
+  assert.equal((await exportView(f, [], d)).doneStatus, 'Done');
+  upsertExportSetup({ ...setup, profile: 'beta', doneStatus: 'Closed' });
+  assert.equal((await exportView(f, [], d)).doneStatus, null);
+});
+
+test('exportView: a setup that cannot be read leaves the page without its export part, and does not throw', async (t) => {
+  reset();
+  t.mock.method(console, 'error', () => {});
+  const f = readyFeature();
+  getDb().exec('ALTER TABLE req_export_setups RENAME TO req_export_setups_away');
+  try {
+    const v = await exportView(f, listTurns(f.seq), d);
+    assert.deepEqual([v.tracker, v.canExport, v.link, v.history], [null, false, null, []]);
+  } finally { getDb().exec('ALTER TABLE req_export_setups_away RENAME TO req_export_setups'); }
+});
+
 test('saveSetup and exportOptions: the connection must be a listed tracker; a reach failure; the setup holds no config value', async () => {
   reset();
   await assert.rejects(exportOptions(SCOPE, { plugin: 'jira-source', sourceId: 'jira', profile: 'nope' }, d),
@@ -457,10 +485,7 @@ test('saveSetup and exportOptions: the connection must be a listed tracker; a re
   assert.doesNotMatch(JSON.stringify(v), /token|baseUrl|email/);
 });
 
-// ---- the export date, a one-line reason, a keyless pending row from elsewhere ----
-
 const STALE = 'The spec changed since the preview. Look at the preview again.';
-/** Deps whose clock runs `ms` ahead (default: past the two minutes a lost create's marker waits for the tracker's search). */
 const later = (ms = 121_000) => ({ ...d, now: () => new Date(Date.now() + ms) });
 async function exportVia(seq, body, deps) {
   const p = await previewExport(seq, body, { target: TARGET }, deps);
@@ -519,13 +544,10 @@ test('a keyless pending row from another connection or project is looked for whe
   reset();
   const g = readyFeature();
   setPendingExport(g.seq, elsewhere);
-  const r = await exportVia(g.seq, { mode: 'create' }, later());   // past the search lag's two minutes
+  const r = await exportVia(g.seq, { mode: 'create' }, later());
   assert.deepEqual([r.action, r.key], ['created', 'SHOP-123']);
   assert.deepEqual(ops(), [['findTicket', 'beta', 'OPS'], ['createTicket', 'acme', null]], 'not there: the setup makes the ticket');
 });
-
-// ---- never a ticket the preview did not name; the hash covers the connection; a link with no spec copy;
-// the tracker's search lag after a lost create ----
 
 test('a lost New ticket never takes over a later Update or Comment of the old ticket: linked, nothing sent, the preview is stale', async () => {
   for (const mode of ['update', 'comment']) {
@@ -590,6 +612,22 @@ test('a link with no spec copy (linked from another site): no comment until one 
   } finally { upsertExportSetup({ ...SCOPE, ...was }); }
 });
 
+const setupIn = (scope, profile, project) => saveSetup(scope, { plugin: 'jira-source', sourceId: 'jira', profile, project, issueType: '10001' }, { by: 'po' }, d);
+
+test('a lost New ticket is looked for where the setup makes tickets, not where the old ticket is', async () => {
+  reset();
+  const scope = { scopeType: 'project', scopeKey: 'shop-moved' };
+  await setupIn(scope, 'acme', 'SHOP');
+  const f = readyFeature('Moved', scope);
+  await exportNow(f.seq);
+  await setupIn(scope, 'beta', 'OPS');
+  setMockSourceResponses({ createTicket: () => { throw new PluginOpError('timeout', 'exceeded'); } });
+  await assert.rejects(exportNow(f.seq, { mode: 'new' }), (e) => e.data.kind === 'timeout');
+  seen.length = 0;
+  await assert.rejects(exportNow(f.seq, { mode: 'new' }), { code: 'BUSY' });
+  assert.deepEqual(seen.filter((c) => c.op === 'findTicket').map((c) => [c.profile, c.args.project]), [['beta', 'OPS']]);
+});
+
 test("the tracker's search lag: a lost create's marker younger than two minutes that finds nothing is kept (BUSY); older, a ticket is made", async () => {
   reset();
   const f = readyFeature();
@@ -610,7 +648,7 @@ test("the tracker's search lag: a lost create's marker younger than two minutes 
 });
 
 test('the search grace follows the failure: after a refused token or the rate limit Try again makes the ticket at once; after a timeout, a protocol failure or a network failure it waits', async () => {
-  const soon = (ms = 5_000) => ({ ...d, now: () => new Date(Date.now() + ms) });   // well inside the two minutes
+  const soon = (ms = 5_000) => ({ ...d, now: () => new Date(Date.now() + ms) });
   for (const kind of ['auth', 'rate-limit']) {
     reset();
     const f = readyFeature(`Certain ${kind}`);
@@ -626,7 +664,8 @@ test('the search grace follows the failure: after a refused token or the rate li
   }
   for (const [kind, fail] of [['timeout', () => { throw new PluginOpError('timeout', 'exceeded'); }],
     ['network', () => { throw new PluginOpError('network', 'Jira unreachable: socket hang up'); }],
-    ['protocol', () => ({ url: 'https://mock.test/browse/SHOP-1' })]]) {   // an answer without the key it made
+    ['plugin', () => { throw new PluginOpError('plugin', 'Jira 500 (POST /rest/x)'); }],
+    ['protocol', () => ({ url: 'https://mock.test/browse/SHOP-1' })]]) {
     reset();
     const f = readyFeature(`Unknown ${kind}`);
     setMockSourceResponses({ createTicket: fail });
@@ -644,12 +683,11 @@ test('the search grace after a restart: a refused create this process did not se
   setMockSourceResponses({ createTicket: () => { throw new PluginOpError('auth', 'refused'); } });
   await assert.rejects(exportNow(f.seq), (e) => e.data.kind === 'auth');
   setMockSourceResponses(null);
-  _resetExportCaches();   // what a restart forgets
+  _resetExportCaches();
   await assert.rejects(exportVia(f.seq, { mode: 'create' }, { ...d, now: () => new Date(Date.now() + 5_000) }), (e) => e.code === 'BUSY');
   assert.equal((await exportVia(f.seq, { mode: 'create' }, later())).action, 'created');
 });
 
-// ---- Ticket updates (plans/ticket-updates-design.md D9): the export setup lists only the projects a connection works on ----
 const TU_NONE = [{ project: '', moment: 'finished', target: { kind: 'none' } }];
 async function withTicketUpdates(fn) {
   const was = process.env.WORCA_FLAGS;
@@ -680,7 +718,7 @@ test("Ticket updates (D14): exportView's move is the rule of the link's connecti
   await saveSetup(SCOPE, { plugin: 'jira-source', sourceId: 'jira', profile: 'acme', project: 'SHOP', projectName: 'SHOP — Shop web',
     issueType: '10001', issueTypeName: 'Story', labels: ['worca'] }, { by: 'po' }, d);
   const f = readyFeature('Report move');
-  await exportNow(f.seq);   // a link on acme, project SHOP
+  await exportNow(f.seq);
   const move = async () => (await exportView(getFeature(f.seq), listTurns(f.seq), d)).move;
   const ALL_DONE = { project: '', moment: 'finished', target: { kind: 'category', value: 'done' } };
   await withTicketUpdates(async () => {
@@ -694,7 +732,6 @@ test("Ticket updates (D14): exportView's move is the rule of the link's connecti
     writeTicketUpdates('jira-source', 'acme', 'jira', { projects: [], rules: [{ ...ALL_DONE, target: { kind: 'typed', value: 'Resolve' } }] });
     assert.deepEqual(await move(), { kind: 'status', label: 'Resolve (as typed)' }, 'as the sheet shows it (decided 2026-10-30)');
     assert.equal((await exportView(readyFeature('No link'), [], d)).move, null, 'no link');
-    // A connector that cannot hear a move (a downgrade that kept the record): no promise write-back would not keep
     _resetExportCaches();
     setMockSourceResponses({ capabilities: { writeBack: true, export: true } });
     try { assert.equal(await move(), null, 'no ticketUpdates: the old lines'); } finally { setMockSourceResponses(null); _resetExportCaches(); }
@@ -706,9 +743,7 @@ test("Ticket updates (D14): exportView's move is the rule of the link's connecti
   }
 });
 
-// ── A6.1: a link an import made (plans/requirements-a61-design.md D11) ──
 const IMPORTED_AT = '2026-10-27T09:12:00.000Z';
-/** A Ready feature that started from SHOP-124 (a Bug, High) and has not been exported since. */
 function importedFeature(scopeKey = SCOPE.scopeKey) {
   const f = createFeature({ scopeType: 'project', scopeKey, title: 'Partial cancel', description: 'From SHOP-124',
     criteria: [{ text: 'A customer can cancel unpicked items.', source: 'SHOP-124' }] });

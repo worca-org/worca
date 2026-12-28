@@ -1,5 +1,3 @@
-// test/ui-settings-sync.test.mjs — Settings › Runs › Sync before run (#527): the instance sync defaults.
-// Boot preamble copied from test/ui-settings-workspace-scan.test.mjs (house convention).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -9,7 +7,6 @@ import { fieldErrorText, edit } from './helpers/feedback.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -49,7 +46,7 @@ async function boot({ settings = SETTINGS, postStatus = 200 } = {}) {
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* keep */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
@@ -69,7 +66,6 @@ const read = (doc) => {
   return { beforeRun: b.checked, onDiverged: d.value, remote: r.value, refreshMinutes: m.value };
 };
 
-// One boot per stored sync value (cuts the count, not the time).
 test('the Sync before run card (Runs tab, Advanced) paints the stored defaults, adding an off-list refresh interval as an option rather than a blank select', async () => {
   await checkRows([
     { name: 'the Sync before run card sits on the Runs tab before Pull requests, Advanced level, and paints the stored defaults', run: async () => {

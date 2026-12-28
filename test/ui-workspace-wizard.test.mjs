@@ -1,20 +1,10 @@
-// test/ui-workspace-wizard.test.mjs — jsdom boot tests for the one-step creation wizard:
-// gating, the scan POST, the hand-off to the run's row on Runs, error handling
-// (409 stays), leave-reset, JSON safety (.textContent only), and the retired steps.
-import { test, afterEach } from 'node:test';
+import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-import { JSDOM } from 'jsdom';
-import { useDomRelease } from './helpers/jsdom-release.mjs';
+import { useSharedApp } from './helpers/shared-app-boot.mjs';
 import { checkRows } from './helpers/rows.mjs';
+import { openMenu } from '../ui/public/workflows/menu.mjs';
 import { pressEscape } from './helpers/popups.mjs';
-import { readIndexHtml } from '../src/core/read-index-html.mjs';
 import { engineLabel } from '../src/shared/engine-switch.mjs';
-
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
-const trackDom = useDomRelease(afterEach);
-
-const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
 
 const PROJECTS = [
   { name: 'svc-iam', path: '/a/svc-iam', exists: true },
@@ -23,41 +13,32 @@ const PROJECTS = [
   { name: 'gone', path: '/a/gone', exists: false },
 ];
 
-class WSStub {
-  constructor() { this.readyState = 1; this.sent = []; this._listeners = {}; WSStub.last = this; }
-  send(s) { this.sent.push(typeof s === 'string' ? JSON.parse(s) : s); }
-  close() {}
-  addEventListener(type, fn) { (this._listeners[type] = this._listeners[type] || []).push(fn); }
-  _open() { (this._listeners.open || []).forEach((fn) => fn({})); }
-  deliver(obj) { (this._listeners.message || []).forEach((fn) => fn({ data: JSON.stringify(obj) })); }
-}
+let handler = null;
+const answer = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+const app = useSharedApp({ before, beforeEach, after }, {
+  fetchHandler: (u, opts) => {
+    const r = handler && handler(u, opts);
+    if (r) return r;
+    if (u.includes('/api/projects')) return answer({ projects: PROJECTS });
+    if (u.includes('/api/workspaces/metrics-scan')) return answer({ members: [] });
+    if (u.includes('/api/workspaces')) return answer({ workspaces: [] });
+    if (u.includes('/api/branches')) return answer({ branches: [], current: '' });
+    return answer({ config: { steps: {}, customModels: [] }, models: [], efforts: [] });
+  },
+});
 
-async function boot({ fetchHandler } = {}) {
-  const dom = trackDom(new JSDOM(readIndexHtml(), { url: 'http://localhost:4317/' }));
-  const { window } = dom;
-  window.Element.prototype.scrollIntoView = function () {};
-  window.WebSocket = WSStub;
-  window.confirm = () => true;
-  const calls = [];
-  window.fetch = (url, opts) => {
-    const u = String(url);
-    calls.push({ u, opts: opts || {} });
-    if (fetchHandler) { const r = fetchHandler(u, opts || {}); if (r) return r; }
-    if (u.includes('/api/projects')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: PROJECTS }) });
-    if (u.includes('/api/workspaces/metrics-scan')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ members: [] }) });
-    if (u.includes('/api/workspaces')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ workspaces: [] }) });
-    if (u.includes('/api/branches')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ branches: [], current: '' }) });
-    return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
-  };
-  for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
-  }
-  globalThis.window = window; globalThis.document = window.document;
-  await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
-  await new Promise((r) => setTimeout(r, 0));
-  if (WSStub.last) WSStub.last._open();
-  return { window, ws: () => WSStub.last, calls };
+async function boot({ fetchHandler = null } = {}) {
+  for (let i = 0; i < 6 && openDialog(app.document); i += 1) { pressEscape(app.window); await tick(); }
+  assert.equal(openDialog(app.document), undefined, 'the last test left a dialog open');
+  handler = fetchHandler;
+  await app.fresh();
+  app.recv({ type: 'projects-changed' });
+  app.recv({ type: 'workspaces-changed' });
+  await settle();
+  app.calls.length = 0;
+  return { window: app.window, recv: app.recv, calls: app.calls };
 }
+const openDialog = (doc) => [...doc.querySelectorAll('[aria-modal="true"]')].find((m) => !m.closest('.hidden, [hidden]'));
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const click = (window, node) => node.dispatchEvent(new window.Event('click', { bubbles: true }));
 const goCreate = (window) => { window.location.hash = 'workspace-create'; window.dispatchEvent(new window.Event('hashchange')); };
@@ -230,7 +211,7 @@ test('a refused scan (409) stays in the wizard with the error as TEXT and Scan r
       pick(window, ['/a/svc-iam', '/a/svc-ui']);
       click(window, doc.querySelector('#wiz-start-scan'));
       for (let i = 0; i < 6; i += 1) await tick();
-      assert.ok(calls.some((c) => c.u.endsWith('/api/workspaces/scan')), 'the scan request is out');
+      assert.ok(calls.some((c) => c.url.endsWith('/api/workspaces/scan')), 'the scan request is out');
       window.location.hash = 'new';
       window.dispatchEvent(new window.Event('hashchange'));
       await tick();
@@ -246,8 +227,6 @@ test('a refused scan (409) stays in the wizard with the error as TEXT and Scan r
   ]);
 });
 
-// D13: a scan that saves a workspace in the background rebuilds the New Pipeline picker on ANY
-// view, and a still-selected workspace keeps its member branch picks.
 const ALPHA = { id: 'wks-alpha-00000001', name: 'Alpha WS', description: '', projectPaths: ['/a/svc-iam', '/a/svc-ui'],
   projectKeys: ['svc-iam-aaaa1111', 'svc-ui-bbbb2222'], exists: [true, true] };
 const BETA = { id: 'wks-beta-00000002', name: 'Beta WS', description: '', projectPaths: ['/a/svc-pay', '/a/svc-ui'],
@@ -261,16 +240,16 @@ const withWorkspaces = (list) => (u) => {
 test('workspaces-changed and a background scan save rebuild the New Pipeline workspace picker on any view, keeping the selected workspace\'s branch picks', async () => {
   await checkRows([
     { name: 'workspaces-changed refreshes the workspace list cache (the New Pipeline picker)', run: async () => {
-      const { window, ws, calls } = await boot();
+      const { recv, calls } = await boot();
       await tick();
-      const before = calls.filter((c) => c.u.endsWith('/api/workspaces')).length;
-      ws().deliver({ type: 'workspaces-changed', action: 'scan-created' });
+      const before = calls.filter((c) => c.url.endsWith('/api/workspaces')).length;
+      recv({ type: 'workspaces-changed', action: 'scan-created' });
       await tick(); await tick();
-      assert.ok(calls.filter((c) => c.u.endsWith('/api/workspaces')).length > before, 'GET /api/workspaces refetched');
+      assert.ok(calls.filter((c) => c.url.endsWith('/api/workspaces')).length > before, 'GET /api/workspaces refetched');
     } },
     { name: 'a background scan save rebuilds the New Pipeline picker on any view; the selected workspace keeps its branch picks', run: async () => {
       const list = [ALPHA];
-      const { window, ws } = await boot({ fetchHandler: withWorkspaces(list) });
+      const { window, recv } = await boot({ fetchHandler: withWorkspaces(list) });
       const doc = window.document;
       window.location.hash = 'new'; window.dispatchEvent(new window.Event('hashchange'));
       await tick();
@@ -282,11 +261,10 @@ test('workspaces-changed and a background scan save rebuild the New Pipeline wor
       const branchSel = doc.querySelector('#ws-source-branches select.ws-src-select');
       assert.ok(branchSel, 'member branch pickers rendered');
       branchSel.value = 'feature';
-      // The scan hand-off parks the user on Running; the scan then saves Beta.
       window.location.hash = 'running'; window.dispatchEvent(new window.Event('hashchange'));
       await tick();
       list.push(BETA);
-      ws().deliver({ type: 'workspaces-changed', action: 'scan-created' });
+      recv({ type: 'workspaces-changed', action: 'scan-created' });
       for (let i = 0; i < 4; i++) await tick();
       assert.deepEqual([...sel.options].map((o) => o.value).filter(Boolean), [ALPHA.id, BETA.id], 'the picker offers the new workspace');
       assert.equal(sel.value, ALPHA.id, 'the selection stays');
@@ -343,6 +321,20 @@ test('a stored scan model that left the catalog starts the column on the default
   assert.equal(posts.at(-1).models.scanModel, 'claude-sonnet-5');
 });
 
+test('a model catalog that cannot be read leaves the stored scan model alone: Scan sends it', async () => {
+  const posts = [];
+  const models = withModels(posts);
+  const { window } = await boot({ fetchHandler: (u, opts) => (u.includes('/api/config') ? Promise.reject(new TypeError('Failed to fetch')) : models(u, opts)) });
+  goCreate(window);
+  await settle();
+  const doc = window.document;
+  doc.querySelector('#wiz-name').value = 'Offline';
+  pick(window, ['/a/svc-iam', '/a/svc-ui']);
+  click(window, doc.querySelector('#wiz-start-scan'));
+  await settle();
+  assert.deepEqual(posts.map((p) => p.models), [WS_SETTINGS.workspaceScan]);
+});
+
 test('Scan waits for the Models column: a click before it has painted still sends the full pick', async () => {
   const posts = [];
   let release;
@@ -367,7 +359,6 @@ test('Scan waits for the Models column: a click before it has painted still send
   assert.deepEqual(posts[0].models, WS_SETTINGS.workspaceScan, 'the pick Settings holds, not four empty strings');
 });
 
-// Workspace size (D24): the note under the project list and the 2–40 gate on Scan.
 const MANY = Array.from({ length: 45 }, (_, i) => {
   const name = `svc-${String(i + 1).padStart(2, '0')}`;
   return { name, path: `/m/${name}`, exists: true };
@@ -375,7 +366,6 @@ const MANY = Array.from({ length: 45 }, (_, i) => {
 const withMany = (posts = []) => (u, opts) => (u.includes('/api/projects')
   ? Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: MANY }) })
   : scanOk(posts)(u, opts));
-/** Tick exactly the first n rows, firing `change` only where a box flips. */
 function tickFirst(window, n) {
   [...window.document.querySelectorAll('#wiz-projects .wiz-proj-cb')].forEach((cb, i) => {
     if (cb.checked === (i < n)) return;
@@ -439,7 +429,6 @@ test('size limits: no note up to 10, warnings above 10 and 20, Scan blocked abov
   ]);
 });
 
-// P5: registered Folder projects can be workspace members (U8), so the wizard offers them next to Git ones.
 const KINDS = [{ name: 'api', path: '/p/api', exists: true, key: 'k1', vcs: 'git' }, { name: 'notes', path: '/p/notes', exists: true, key: 'k2', vcs: 'none' }];
 const withKinds = (u) => (u.includes('/api/projects') ? Promise.resolve({ ok: true, status: 200, json: async () => ({ projects: KINDS }) }) : null);
 
@@ -455,8 +444,6 @@ test('the create wizard lists Folder projects next to Git ones, each with its ki
   assert.equal(doc.querySelector('#wiz-start-scan').disabled, false, 'a Git and a Folder project make a workspace');
 });
 
-// The wizard's Escape arm runs in the capture phase and stands down while a pop-up is up
-// (modal-guard dialogOpen), so that pop-up alone takes the Escape.
 test('Escape over a pop-up on the wizard closes only that pop-up and the wizard stays; with nothing on top, Escape leaves it', async () => {
   await checkRows([
     { name: 'the folder browser', run: async () => {
@@ -474,6 +461,20 @@ test('Escape over a pop-up on the wizard closes only that pop-up and the wizard 
       assert.equal(window.location.hash, '#workspace-create', 'the wizard stays');
       pressEscape(window);
       assert.equal(window.location.hash, '#new', 'nothing on top: Escape leaves the wizard');
+    } },
+    { name: 'the account menu', run: async () => {
+      const { window } = await boot();
+      goCreate(window);
+      await tick();
+      const doc = window.document;
+      doc.querySelector('#wiz-name').value = 'Keep me';
+      click(window, doc.getElementById('side-acct'));
+      const menu = doc.getElementById('acct-menu');
+      assert.equal(menu.hidden, false);
+      pressEscape(window);
+      assert.equal(menu.hidden, true, 'the menu took the Escape');
+      assert.equal(window.location.hash, '#workspace-create', 'the wizard stays');
+      assert.equal(doc.querySelector('#wiz-name').value, 'Keep me');
     } },
     { name: 'Connect Claude Code, opened by "Sign in…" after a signed-out refusal', run: async () => {
       const { window } = await boot({
@@ -494,6 +495,19 @@ test('Escape over a pop-up on the wizard closes only that pop-up and the wizard 
       assert.equal(setup.classList.contains('hidden'), true, 'the pop-up took the Escape');
       assert.equal(window.location.hash, '#workspace-create', 'the wizard stays');
     } },
+    { name: 'an open menu', run: async () => {
+      const { window } = await boot();
+      goCreate(window);
+      await tick();
+      const doc = window.document;
+      const name = doc.querySelector('#wiz-name');
+      name.value = 'Typed by hand';
+      openMenu({ doc, anchor: doc.querySelector('.sidebar button'), items: [{ label: 'Rename' }] });
+      pressEscape(window, doc.activeElement);
+      await tick();
+      assert.equal(doc.querySelector('.wfv-menu'), null, 'the menu took the Escape');
+      assert.deepEqual([window.location.hash, name.value], ['#workspace-create', 'Typed by hand']);
+    } },
   ]);
 });
 
@@ -505,8 +519,6 @@ const FOUND = [
   { path: '/x/mono', name: 'mono', key: 'mono-0000cccc', status: 'new', problem: null, liftedFrom: ['/x/mono/packages/web'] },
   { path: '/x/docs', name: 'docs', key: '', status: 'problem', problem: 'Not in a git repository', liftedFrom: [] },
 ];
-// The import routes, recording each request body in `sent`: Add… (pick-folder), the candidates,
-// the bulk registration, the scan, and a one-folder listing for Worca's folder browser.
 function importRoutes({ pick = { status: 'picked', path: '/x/acme.code-workspace', paths: ['/x/acme.code-workspace'] },
   found = FOUND, workspaceName = null, importStatus = 200, bulk = null, sent = {} } = {}) {
   const log = (k, opts) => (sent[k] ||= []).push(JSON.parse(opts.body || '{}'));
@@ -534,7 +546,6 @@ const addPasted = async (window, text) => {
   click(window, window.document.querySelector('#wiz-import-paste-add'));
   await settle();
 };
-// The wizard with its import answer held until release(): what the user does while it runs.
 async function bootHeldImport(body) {
   let release;
   const answer = new Promise((r) => { release = () => r({ ok: true, status: 200, json: async () => body }); });
@@ -588,7 +599,7 @@ test('Scan registers the ticked new rows (POST /api/projects/bulk), then scans e
   await settle();
   assert.deepEqual(sent.bulk, [{ projects: [{ name: 'api', path: '/x/api' }] }]);
   assert.deepEqual(sent.scan.map((s) => s.projectPaths), [['/a/svc-iam', '/x/api']]);
-  const order = calls.map((c) => c.u).filter((u) => u.endsWith('/api/projects/bulk') || u.endsWith('/api/workspaces/scan'));
+  const order = calls.map((c) => c.url).filter((u) => u.endsWith('/api/projects/bulk') || u.endsWith('/api/workspaces/scan'));
   assert.deepEqual(order.map((u) => u.slice(u.indexOf('/api/'))), ['/api/projects/bulk', '/api/workspaces/scan']);
   assert.ok(viewShown(doc, 'runs'), 'the scan run took over');
 });
@@ -863,7 +874,6 @@ test("a disabled box never shows a tick: a problem row, even when the project ro
   const sent = {};
   const found = [
     { path: '/a/svc-ui', name: 'svc-ui', key: '', status: 'problem', problem: 'Has no commit yet', liftedFrom: [] },
-    // Back on disk since the page read the project list: the import finds it registered.
     { path: '/a/gone', name: 'gone', key: 'gone-0000eeee', status: 'registered', problem: null, liftedFrom: [] },
   ];
   const { window } = await boot({ fetchHandler: importRoutes({ found, pick: { status: 'unsupported' }, sent }) });
@@ -898,7 +908,7 @@ test('Escape in the Connect Claude Code dialog closes the dialog, not the wizard
   pick(window, ['/a/svc-iam', '/a/svc-ui']);
   click(window, doc.querySelector('#wiz-start-scan'));
   await settle();
-  click(window, doc.querySelector('#wiz-step1-hint a'));          // Sign in… opens it the way a person does
+  click(window, doc.querySelector('#wiz-step1-hint a'));
   assert.ok(!doc.querySelector('#engine-setup-modal').classList.contains('hidden'), 'the dialog is open');
   doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   await settle();
@@ -916,7 +926,6 @@ test("Escape closes Worca's folder browser but leaves the wizard and its import 
   click(window, doc.querySelector('#wiz-import-add'));
   await settle();
   assert.ok(!doc.querySelector('#folder-browser').classList.contains('hidden'), 'the browser is open');
-  // cancelable: a real key event is; without it preventDefault() is a no-op in jsdom.
   doc.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   await settle();
   assert.ok(doc.querySelector('#folder-browser').classList.contains('hidden'), 'the browser closed');
@@ -941,7 +950,7 @@ test('E10: a registered import row whose project has team memory available carri
   const mark = (path) => importBox(doc, path).closest('.wiz-import-row').querySelector('.team-mem-mark');
   assert.equal(mark('/a/svc-iam'), null, 'not checked yet');
   offer = true;
-  WSStub.last._listeners.message.forEach((fn) => fn({ data: JSON.stringify({ type: 'projects-changed', action: 'updated' }) }));
+  app.recv({ type: 'projects-changed', action: 'updated' });
   await settle();
   assert.equal(mark('/a/svc-iam').textContent, 'team memory available');
   assert.equal(mark('/x/api'), null, 'a new row is not a project yet');
@@ -976,8 +985,6 @@ test('with an Everyday tasks role covering the scan, Scan sends no pick (re-scan
   assert.deepEqual(posts2.at(-1).models, { scanModel: 'claude-opus-5-5', scanEffort: 'high', agentModel: 'opus', agentEffort: 'medium' }, 'a changed picker is a choice: it is sent');
 });
 
-// The Engine select (issue #1690): the wizard shows the engine the scan runs on, sends an engine only once it is
-// picked, and handles the scan's 428 (no model on that engine) and 409 (the guardrail consent).
 const ENGINE_CATALOG = [
   { id: 'claude-opus-5-5', label: 'Opus 5.5', efforts: ['medium', 'high', 'xhigh', 'max'], harnesses: ['claude'] },
   { id: 'claude-sonnet-5', label: 'Sonnet 5', efforts: ['medium', 'high', 'xhigh', 'max'], harnesses: ['claude'] },
@@ -985,7 +992,6 @@ const ENGINE_CATALOG = [
 ];
 const CODEX_SENT = { scanModel: 'gpt-5.5', scanEffort: null, agentModel: null, agentEffort: null, engine: 'codex' };
 const CODEX_REFUSAL = { code: 'engine-refused', overridable: true, error: 'engine codex: guardrail set "normal" has permission rules this engine cannot enforce' };
-// `answers(i)`: the i-th scan POST's { status, body }, else the run starts.
 const withEngine = (posts, settings, answers = () => null) => (u, opts) => {
   if (u.includes('/api/settings')) return Promise.resolve({ ok: true, status: 200, json: async () => settings });
   if (u.includes('/api/config')) return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: ENGINE_CATALOG, efforts: [] }) });

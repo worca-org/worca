@@ -1,23 +1,23 @@
-// test/api-schedules.test.mjs — scheduled runs over HTTP: POST /api/run with scheduledFor /
-// repeat answers 202 and stores a ticket; the scheduler tick starts it through the SAME
-// start path (mock mode), stamps provenance on the pipeline row, and feeds notifications.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
 import { execFileSync } from 'node:child_process';
 import { rm } from 'node:fs/promises';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { projectKey } from '../src/core/store.mjs';
+import { cancelTicket, getTicket } from '../src/core/scheduler.mjs';
+import { LIVE } from '../src/shared/run-status.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
-useTempHome(after); // outer isolation: /api/run finishes ASYNC in-process
+useTempHome(after);
 
-let homeDir, prevHome, srv, base, runs, schedulerTick, getDb, dir;
+let homeDir, prevHome, srv, base, ctx, runs, schedulerTick, getDb, dir;
 const JSONH = { 'Content-Type': 'application/json' };
 const call = (method, p, b) => fetch(`${base}${p}`, { method, headers: JSONH, ...(b === undefined ? {} : { body: JSON.stringify(b) }) });
 const post = (p, b) => call('POST', p, b ?? {});
@@ -29,8 +29,6 @@ async function untilSettled(runId, ms = 90000) {
   while (Date.now() - t0 < ms) {
     const e = runs.get(runId);
     if (e && settled.has(String(e.status || ''))) return e;
-    // /api/run never forwards the orchestrator's `auto` flag, so a real mock run parks at
-    // wf_default's HITL gates: answer them as auto mode would (ask-api-cards pattern).
     const pq = e && e.pendingQuestion;
     if (pq && !answered.has(`${runId}:${pq.id}`)) {
       answered.add(`${runId}:${pq.id}`);
@@ -49,16 +47,8 @@ async function rmWithRetry(d) {
     catch { await new Promise((r) => setTimeout(r, 25)); }
   }
 }
-/** entry.status mirrors the `state` frame, which lands BEFORE the `done` event that records the outcome. */
-async function until(fn, ms = 10000) {
-  const t0 = Date.now();
-  for (;;) {
-    const v = await fn();
-    if (v) return v;
-    if (Date.now() - t0 > ms) throw new Error('condition never became true');
-    await new Promise((r) => setTimeout(r, 25));
-  }
-}
+const until = (fn, ms = 10000) => waitFor(fn, { timeout: ms, step: 25 });
+const tickUntilStarted = (runId) => until(async () => { await schedulerTick(); return runs.get(runId); });
 const inFuture = (ms) => new Date(Date.now() + ms).toISOString();
 
 before(async () => {
@@ -66,8 +56,9 @@ before(async () => {
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
-  const mod = await import('../ui/server.mjs'); // imported => no port bind, no scheduler timer
-  ({ runs, schedulerTick } = mod);
+  const mod = await import('../ui/server.mjs');
+  ({ _testing: { ctx } } = mod);
+  ({ runs, schedulerTick } = ctx);
   ({ getDb } = await import('../src/core/db.mjs'));
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -89,6 +80,7 @@ test('scheduledFor is validated before anything is stored', async () => {
   };
   await bad({ scheduledFor: '2026-09-19T02:00:00' }, /offset/);
   await bad({ scheduledFor: 'tomorrow' }, /ISO 8601/);
+  await bad({ scheduledFor: '2027-02-29T02:00:00Z' }, /not a valid date/);
   await bad({ scheduledFor: '2020-01-01T00:00:00Z' }, /in the past/);
   await bad({ scheduledFor: inFuture(3600_000), ifMissed: 'maybe' }, /ifMissed/);
   await bad({ scheduledFor: inFuture(3600_000), graceMin: -1 }, /graceMin/);
@@ -96,7 +88,6 @@ test('scheduledFor is validated before anything is stored', async () => {
   await bad({ repeat: { rule: { freq: 'daily', time: '02:00', tz: 'Mars/Base' } } }, /timezone/);
   await bad({ repeat: { rule: { freq: 'daily', time: '02:00', tz: 'UTC' }, overlap: 'never' } }, /overlap/);
   await bad({ repeat: { rule: { freq: 'daily', time: '02:00', tz: 'UTC' }, maxFailures: 1.5 } }, /maxFailures/);
-  // The run request itself is still validated: a schedule fails fast.
   await bad({ scheduledFor: inFuture(3600_000), workflowId: 'wf_nope' }, /workflow/i);
   await bad({ scheduledFor: inFuture(3600_000), sourceBranch: '-x' }, /sourceBranch/);
   assert.equal((await get('/api/schedules')).tickets.length, 0);
@@ -116,7 +107,7 @@ test('one-shot: 202, listed, movable, started by the tick, provenance stamped, f
   const r = await post('/api/run', {
     projectDir: dir, prompt: 'Upgrade dependencies', title: 'Upgrade deps', mock: true, scheduledFor: at,
     extras: [{ name: 'notes.txt', dataBase64: Buffer.from('hello').toString('base64') }],
-    internal: { permissionMode: 'bypassPermissions' }, // an HTTP caller can NOT smuggle internals
+    internal: { permissionMode: 'bypassPermissions' },
   });
   assert.equal(r.status, 202);
   const made = await r.json();
@@ -136,15 +127,12 @@ test('one-shot: 202, listed, movable, started by the tick, provenance stamped, f
   assert.equal(stored.internal.permissionMode, undefined);
   assert.equal(stored.extras, undefined);
 
-  // GET /api/runs is additive.
   const runsList = await get(`/api/runs?projectDir=${encodeURIComponent(dir)}`);
   assert.equal(runsList.scheduled.length, 1);
   assert.ok(Array.isArray(runsList.pipelines) && Array.isArray(runsList.live));
 
-  // Not due: a tick starts nothing.
   assert.deepEqual((await schedulerTick()).fired, []);
 
-  // Move it, then run it now.
   const moved = await call('PATCH', `/api/schedules/${made.runId}`, { scheduledFor: inFuture(5 * 3600_000), ifMissed: 'skip' });
   assert.equal(moved.status, 200);
   assert.equal((await moved.json()).item.ifMissed, 'skip');
@@ -153,7 +141,7 @@ test('one-shot: 202, listed, movable, started by the tick, provenance stamped, f
   const now = await post(`/api/schedules/${made.runId}/run-now`);
   assert.equal(now.status, 200);
   assert.equal((await now.json()).status, 'fired');
-  const entry = await untilSettled(made.runId); // the ticket id IS the runId
+  const entry = await untilSettled(made.runId);
   assert.equal(entry.status, 'done');
   assert.ok(entry.pipelineId);
 
@@ -181,7 +169,6 @@ test('cancel: DELETE turns a waiting ticket into canceled, once', async () => {
 
 test('a ticket that cannot start fails with the reason and raises an unread problem', async () => {
   const made = await (await post('/api/run', { projectDir: dir, prompt: 'x', mock: true, workflowId: 'wf_default', scheduledFor: inFuture(3600_000) })).json();
-  // The workflow disappears while the ticket waits.
   const req = JSON.parse(getDb().prepare('SELECT request FROM scheduled_runs WHERE id = ?').get(made.runId).request);
   getDb().prepare('UPDATE scheduled_runs SET request = ? WHERE id = ?').run(JSON.stringify({ ...req, workflowId: 'wf_gone' }), made.runId);
   const now = await (await post(`/api/schedules/${made.runId}/run-now`)).json();
@@ -190,7 +177,6 @@ test('a ticket that cannot start fails with the reason and raises an unread prob
   const feed = await get('/api/notifications?unread=1');
   assert.equal(feed.unread, 1);
   assert.equal(feed.notifications[0].kind, 'failed');
-  // read state
   assert.equal((await post(`/api/notifications/${feed.notifications[0].id}/read`)).status, 200);
   assert.equal((await get('/api/notifications')).unread, 0);
   assert.equal((await post(`/api/notifications/${feed.notifications[0].id}/read`, { read: false })).status, 200);
@@ -218,7 +204,6 @@ test('recurring: repeat creates a series, previews, pauses, resumes, skips, runs
   assert.equal(one.item.maxFailures, 2);
   assert.equal(one.item.nextRunAt, pv.next[0]);
 
-  // An occurrence is skipped, never moved or canceled on its own.
   assert.equal((await call('PATCH', `/api/schedules/${made.runId}`, { scheduledFor: inFuture(3600_000) })).status, 400);
   assert.equal((await call('DELETE', `/api/schedules/${made.runId}`)).status, 400);
   const skipped = await (await post(`/api/schedules/${made.scheduleId}/skip-next`)).json();
@@ -232,7 +217,6 @@ test('recurring: repeat creates a series, previews, pauses, resumes, skips, runs
   assert.equal((await post(`/api/schedules/${made.scheduleId}/pause`)).status, 409);
   assert.equal((await (await post(`/api/schedules/${made.scheduleId}/resume`)).json()).item.status, 'active');
 
-  // Run now: one extra run through the real start path, on a branch of its own (#1486).
   const now = await (await post(`/api/schedules/${made.scheduleId}/run-now`)).json();
   assert.equal(now.status, 'fired');
   const entry = await untilSettled(now.runId);
@@ -272,8 +256,6 @@ test('sub-daily: preview, the 15-minute floor, and a timed branch per occurrence
   assert.match(JSON.parse(row.branch).feature, /^poll-\d{8}-\d{6}$/, 'a Run now never takes a slot\'s date-HHMM branch');
   assert.equal((await get(`/api/schedules/${made.scheduleId}`)).item.runsCount, 0, 'an extra run is not one of the series (#1485)');
 
-  // The series' own occurrence started early (Run now on its ticket: forced too, but no extra run)
-  // keeps its slot's branch and counts.
   const early = await (await post(`/api/schedules/${made.runId}/run-now`)).json();
   assert.equal(early.runId, made.runId);
   const own = await untilSettled(early.runId);
@@ -283,8 +265,25 @@ test('sub-daily: preview, the 15-minute floor, and a timed branch per occurrence
   await call('DELETE', `/api/schedules/${made.scheduleId}`);
 });
 
+test('a series with a 75-character branch keeps each occurrence\'s full stamp', async () => {
+  const rule = { freq: 'weekly', weekdays: ['mo', 'tu', 'we', 'th', 'fr'], step: { minutes: 15, from: '09:00', to: '18:00' }, tz: 'Europe/Berlin' };
+  const r = await post('/api/run', { projectDir: dir, prompt: 'Long', title: 'Long', mock: true, featureBranch: 'a'.repeat(75), repeat: { rule } });
+  assert.equal(r.status, 202);
+  const made = await r.json();
+  const early = await (await post(`/api/schedules/${made.runId}/run-now`)).json();
+  const own = await untilSettled(early.runId);
+  const now = await (await post(`/api/schedules/${made.scheduleId}/run-now`)).json();
+  const extra = await untilSettled(now.runId);
+  const feat = (e) => JSON.parse(getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(e.pipelineId).branch).feature;
+  const [a, b] = [feat(own), feat(extra)];
+  assert.notEqual(a, b);
+  assert.match(a, /-\d{8}-\d{4}$/);
+  assert.match(b, /-\d{8}-\d{6}$/);
+  assert.ok(a.length <= 80 && b.length <= 80);
+  await call('DELETE', `/api/schedules/${made.scheduleId}`);
+});
+
 test('an external task is fetched at start: transient errors retry, permanent ones fail with the reason', async () => {
-  // WORCA_MOCK fakes task sources; the shim's test hook makes getTask fail on demand.
   const { setMockSourceResponses } = await import('../src/core/plugin-shim.mjs');
   const fail = (kind, message) => () => { throw Object.assign(new Error(message), { kind }); };
   const r = await post('/api/run', {
@@ -317,7 +316,6 @@ test('an external task is fetched at start: transient errors retry, permanent on
   }
 });
 
-// The file's `bad` lives inside its first test — this one is ours.
 const bad = async (patch, re) => {
   const r = await post('/api/run', { projectDir: dir, prompt: 'x', ...patch });
   assert.equal(r.status, 400, JSON.stringify(patch));
@@ -334,8 +332,6 @@ test('POST /api/run with after: validations, then a 202 that names the predecess
   await bad({ sourceFromPrevious: true }, /sourceFromPrevious needs after/);
   await bad({ after: { kind: 'ticket', id: predId }, sourceFromPrevious: true, sourceBranch: 'main' }, /sourceFromPrevious and sourceBranch \/ sourceBranchByKey cannot both be given/);
   await bad({ after: { kind: 'ticket', id: 'nope' } }, /no run or scheduled run has id nope/);
-  // A plain run that says sourceFromPrevious: false must NOT enter parseScheduleRequest
-  // (it would 400 as "scheduledFor must be an ISO 8601 string").
   const plain = await post('/api/run', { projectDir: dir, prompt: 'x', mock: true, sourceFromPrevious: false });
   assert.equal(plain.status, 200);
   await untilSettled((await plain.json()).runId);
@@ -350,7 +346,6 @@ test('POST /api/run with after: validations, then a 202 that names the predecess
   assert.deepEqual([row.after_kind, row.after_id, row.after_policy, row.source_from_previous], ['ticket', predId, 'any', 1]);
   const req = JSON.parse(row.request);
   assert.ok(!('after' in req) && !('afterPolicy' in req) && !('sourceFromPrevious' in req), 'columns, never request fields');
-  // POST carries no selfId — a NEW run waiting for out.runId is a legitimate chain (cycles are a PATCH concern, Task 7).
   const selfRef = await post('/api/run', { projectDir: dir, prompt: 'x', after: { kind: 'ticket', id: out.runId } });
   assert.equal(selfRef.status, 202);
 });
@@ -358,17 +353,13 @@ test('POST /api/run with after: validations, then a 202 that names the predecess
 test('a chain of two mock runs: B starts after A finishes, on A\'s feature branch', async () => {
   const a = await (await post('/api/run', { projectDir: dir, prompt: 'Refactor the README', title: 'Refactor', mock: true, scheduledFor: inFuture(1500) })).json();
   const b = await (await post('/api/run', { projectDir: dir, prompt: 'Add tests', title: 'Tests', mock: true, after: { kind: 'ticket', id: a.runId }, sourceFromPrevious: true })).json();
-  // A is due 1.5 s out: tick on a clock 2 s ahead instead of sleeping until it is due.
   await schedulerTick({ now: Date.now() + 2000 });
   const ea = await untilSettled(a.runId);
   assert.equal(ea.status, 'done');
   const aRow = getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(ea.pipelineId);
   const aFeature = JSON.parse(aRow.branch).feature;
   assert.ok(aFeature, 'A left a feature branch');
-  // B is started by the run-end nudge: when untilSettled(a) returns, A's `pipelines.status` is usually
-  // still `running` (the `state` frame lands BEFORE the `done` event persists — see the file's own
-  // comment on `until`), so one explicit tick here can be a no-op. Tick until B is there instead.
-  await until(async () => { await schedulerTick(); return runs.get(b.runId); });
+  await tickUntilStarted(b.runId);
   const eb = await untilSettled(b.runId);
   assert.equal(eb.status, 'done');
   const bRow = getDb().prepare('SELECT branch FROM pipelines WHERE id = ?').get(eb.pipelineId);
@@ -376,6 +367,19 @@ test('a chain of two mock runs: B starts after A finishes, on A\'s feature branc
   const tb = (await get(`/api/schedules/${b.runId}`)).item;
   assert.equal(tb.status, 'fired');
   assert.notEqual(tb.runAt, '9999-12-31T00:00:00.000Z', 'run_at became the gate time');
+});
+
+test('a chained run waits for a git that gives no answer about the branch, and fails only when git says that it is gone', { skip: process.platform === 'win32' && 'a named pipe holds git up' }, async () => {
+  seedPipelineRow({ id: 'r0000002', title: 'Before', status: 'done', projectKey: projectKey(dir), startedAt: new Date().toISOString(), branch: { source: 'main', feature: 'gone-since' } });
+  const t = await (await post('/api/run', { projectDir: dir, prompt: 'D', mock: true, after: { kind: 'pipeline', id: 'r0000002' }, sourceFromPrevious: true })).json();
+  const item = async () => (await get(`/api/schedules/${t.runId}`)).item;
+  const pipe = join(dir, '.git', 'packed-refs');
+  rmSync(pipe, { force: true });
+  execFileSync('mkfifo', [pipe]);
+  try { assert.deepEqual((await schedulerTick()).retried, [t.runId]); } finally { rmSync(pipe, { force: true }); }
+  assert.equal((await item()).status, 'scheduled');
+  assert.deepEqual((await schedulerTick({ now: Date.now() + 10 * 60_000 })).failed, [t.runId]);
+  assert.match((await item()).failReason, /^branch gone-since no longer exists/);
 });
 
 test('Run now on an after-ticket needs the predecessor\'s branch: refused when it never started and when it runs without a feature branch yet', async () => {
@@ -388,9 +392,6 @@ test('Run now on an after-ticket needs the predecessor\'s branch: refused when i
       assert.match((await r.json()).error, /^Start ‘A’ first, or change its source branch$/);
     } },
     { name: 'Run now: a running predecessor that has not written its feature branch yet is refused too', run: async () => {
-      // The 409 has TWO halves. The one above is `!p.pipelineId` (the predecessor never started);
-      // this one is the `previousBranchesOf` half — a LIVE predecessor whose row has no
-      // `branch.feature` yet. Without that half the ticket reaches fireTicket and fails non-transiently.
       seedPipelineRow({ id: 'r0000001', title: 'Bare', status: 'running', projectKey: projectKey(dir), startedAt: new Date().toISOString(), branch: null });
       const res = await post('/api/run', { projectDir: dir, prompt: 'C', mock: true, after: { kind: 'pipeline', id: 'r0000001' }, sourceFromPrevious: true });
       assert.equal(res.status, 202);
@@ -402,16 +403,38 @@ test('Run now on an after-ticket needs the predecessor\'s branch: refused when i
   ]);
 });
 
+test('a forced start from the branch of a run that still merges its work back is tried again, not failed', async () => {
+  const branch = { source: 'main', feature: 'feat/merging', worktreeDir: dir, sameAsSource: true };
+  seedPipelineRow({ id: 'a0000005', title: 'Merging', status: 'done', projectKey: projectKey(dir), startedAt: new Date().toISOString(), branch });
+  const r = await post('/api/run', { projectDir: dir, prompt: 'D', mock: true, after: { kind: 'pipeline', id: 'a0000005' }, sourceFromPrevious: true });
+  assert.equal(r.status, 202);
+  const ticket = getTicket((await r.json()).runId, { withRequest: true });
+  assert.deepEqual(await ctx.fireTicket({ ...ticket, forced: true }), { ok: false, error: 'the run before it is still merging its work back', transient: true });
+  cancelTicket(ticket.id);
+});
+
+test('a run that reads done counts as live until its work is committed, so nothing chained to it starts too early', () => {
+  const entry = { id: 'committing', kind: 'run', orch: {}, pipelineId: 'a0000006', status: 'done', settled: false };
+  runs.set(entry.id, entry);
+  try {
+    assert.equal(ctx.liveProbe({ id: 'a0000006', pipelineId: 'a0000006' }), true);
+    entry.settled = true;
+    assert.equal(ctx.liveProbe({ id: 'a0000006', pipelineId: 'a0000006' }), false);
+  } finally { runs.delete(entry.id); }
+});
+
+test('a run whose state cannot be read at its end does not take the server down', () => {
+  assert.doesNotThrow(() => ctx.afterRunSettled({ getState() { throw new Error('no state'); } }));
+});
+
 test('after-candidates, after/:id, dependents and the enriched ticket list', async () => {
   const a = await (await post('/api/run', { projectDir: dir, prompt: 'A', title: 'A', mock: true, scheduledFor: inFuture(3600_000) })).json();
   const b = await (await post('/api/run', { projectDir: dir, prompt: 'B', title: 'B', mock: true, after: { kind: 'ticket', id: a.runId } })).json();
-  // A PAUSED pipeline is in SETTLED_RUN — it must still be offered (the rows, not the runs Map, decide).
   seedPipelineRow({ id: 'c0000001', title: 'Parked', status: 'paused', projectKey: projectKey(dir), startedAt: '2026-09-20T10:00:00.000Z' });
-  // An INTERRUPTED run that can still resume is still going: offered. One without a resume point ended: not offered.
   seedPipelineRow({ id: 'c0000002', title: 'Interrupted', status: 'interrupted', projectKey: projectKey(dir), startedAt: '2026-09-20T10:01:00.000Z' });
   getDb().prepare('UPDATE pipelines SET resume_point = ? WHERE id = ?').run(JSON.stringify({ version: 2 }), 'c0000002');
   seedPipelineRow({ id: 'c0000003', title: 'Swept', status: 'interrupted', projectKey: projectKey(dir), startedAt: '2026-09-20T10:02:00.000Z' });
-  // A MISSED ticket is never offered: resolveAfterRef refuses it under either policy.
+  for (const [i, status] of LIVE.entries()) seedPipelineRow({ id: `c000001${i}`, title: status, status, projectKey: projectKey(dir), startedAt: '2026-09-20T09:00:00.000Z' });
   const m = await (await post('/api/run', { projectDir: dir, prompt: 'M', title: 'M', mock: true, scheduledFor: inFuture(3600_000) })).json();
   getDb().prepare("UPDATE scheduled_runs SET status = 'missed' WHERE id = ?").run(m.runId);
   const cands = await get(`/api/schedules/after-candidates?projectDir=${encodeURIComponent(dir)}`);
@@ -420,6 +443,8 @@ test('after-candidates, after/:id, dependents and the enriched ticket list', asy
   assert.equal(cands.tickets.some((t) => t.id === m.runId), false, 'a missed ticket is not a candidate');
   assert.deepEqual(cands.runs.find((r) => r.pipelineId === 'c0000001'), { pipelineId: 'c0000001', runId: null, title: 'Parked', status: 'paused' });
   assert.deepEqual(cands.runs.find((r) => r.pipelineId === 'c0000002'), { pipelineId: 'c0000002', runId: null, title: 'Interrupted', status: 'interrupted' });
+  assert.deepEqual(LIVE.filter((status) => !cands.runs.some((r) => r.title === status)), [], 'a run on its way or working is one, in every state');
+  getDb().prepare("DELETE FROM pipelines WHERE id LIKE 'c000001%'").run();
   assert.equal(cands.runs.some((r) => r.pipelineId === 'c0000003'), false, 'an interrupted run that can never resume is not a candidate');
   const parkedRef = await get('/api/schedules/after/c0000002');
   assert.deepEqual([parkedRef.status, parkedRef.resumable], ['interrupted', true]);
@@ -447,7 +472,6 @@ test('GET /api/schedules/after/:id says branchGone for a finished run whose bran
   execFileSync('git', ['branch', 'worca/reclaimed-branch'], { cwd: dir });
   ref = await get('/api/schedules/after/g0000001');
   assert.equal(ref.branchGone, false, 'a branch that still resolves keeps "Branch of the run before it"');
-  // A paused predecessor still owns its branch (and a ticket has none yet): never gone.
   seedPipelineRow({ id: 'g0000002', title: 'Parked', status: 'paused', projectKey: projectKey(dir),
     branch: { feature: 'worca/not-made-yet', source: 'main' }, startedAt: '2026-09-21T11:00:00.000Z' });
   assert.equal((await get('/api/schedules/after/g0000002')).branchGone, false);
@@ -465,19 +489,15 @@ test('PATCH switches a ticket between a time and a predecessor, and validates th
   assert.match((await r.json()).error, /already waits for this run/);
   r = await call('PATCH', `/api/schedules/${b.runId}`, { after: { kind: 'ticket', id: a.runId }, scheduledFor: inFuture(3600_000) });
   assert.equal(r.status, 400);
-  // …and the missed-slot fields do not ride with a predecessor here either (the POST rule, same sentence).
   r = await call('PATCH', `/api/schedules/${b.runId}`, { after: { kind: 'ticket', id: a.runId }, ifMissed: 'skip' });
   assert.equal(r.status, 400);
   assert.match((await r.json()).error, /ifMissed and graceMin do not apply to a run after another run/);
-  // The rejected both-fields PATCH applied NOTHING — b is still an after-ticket at the sentinel.
   const untouched = (await get(`/api/schedules/${b.runId}`)).item;
   assert.equal(untouched.runAt, '9999-12-31T00:00:00.000Z');
   assert.equal(untouched.after.id, a.runId);
-  // A move back to a time cannot keep "the branch of the run before it": there is no run before it any more.
   r = await call('PATCH', `/api/schedules/${b.runId}`, { scheduledFor: inFuture(3600_000), sourceFromPrevious: true });
   assert.equal(r.status, 400);
   assert.match((await r.json()).error, /sourceFromPrevious needs after/);
-  // …nor a policy: a timed ticket has none (updateTicket would drop it; the route says so instead).
   r = await call('PATCH', `/api/schedules/${b.runId}`, { scheduledFor: inFuture(3600_000), afterPolicy: 'any' });
   assert.equal(r.status, 400);
   assert.match((await r.json()).error, /afterPolicy does not apply to a run at a time/);
@@ -489,8 +509,6 @@ test('PATCH switches a ticket between a time and a predecessor, and validates th
 });
 
 test('an occurrence of a repeating schedule cannot be re-chained either', async () => {
-  // The same handle the file's repeating test uses: POST /api/run with `repeat` answers
-  // { runId, scheduleId } — `runId` IS the pending occurrence's ticket id.
   const made = await (await post('/api/run', { projectDir: dir, prompt: 'Nightly', title: 'Nightly', mock: true, repeat: { rule: { freq: 'daily', time: '02:00', tz: 'UTC' } } })).json();
   const a = await (await post('/api/run', { projectDir: dir, prompt: 'A', title: 'A', mock: true, scheduledFor: inFuture(3600_000) })).json();
   const r = await call('PATCH', `/api/schedules/${made.runId}`, { after: { kind: 'ticket', id: a.runId } });
@@ -504,7 +522,6 @@ test('GET /api/branches lists the run branches that still exist, newest first', 
   seedPipelineRow({ id: '1a2b3c4d', projectKey: projectKey(dir), title: 'Kept', status: 'done', startedAt: '2026-09-20T10:00:00.000Z', updatedAt: '2026-09-20T11:00:00.000Z', branch: { source: 'main', feature: 'worca/keep-1a2b3c4d' } });
   seedPipelineRow({ id: '2b3c4d5e', projectKey: projectKey(dir), title: 'Gone', status: 'done', startedAt: '2026-09-19T10:00:00.000Z', branch: { source: 'main', feature: 'worca/gone-2b3c4d5e' } });
   const data = await get(`/api/branches?projectDir=${encodeURIComponent(dir)}`);
-  // Earlier tests in this file leave real mock-run feature branches in `dir`; assert the seeds by identity.
   assert.deepEqual(data.runs.find((r) => r.pipelineId === '1a2b3c4d'),
     { branch: 'worca/keep-1a2b3c4d', pipelineId: '1a2b3c4d', title: 'Kept', status: 'done', endedAt: '2026-09-20T11:00:00.000Z' });
   assert.equal(data.runs.some((r) => r.pipelineId === '2b3c4d5e'), false, 'a branch that no longer exists is not offered');
@@ -528,7 +545,6 @@ test('sameAsSource: an immediate run ignores the typed feature, merges back onto
   assert.equal(r.status, 200);
   const e = await untilSettled((await r.json()).runId);
   assert.equal(e.status, 'done');
-  // `done` lands BEFORE teardown: wait for the merge back on the row.
   const b = await until(() => { const x = branchRow(e.pipelineId); return x && x.mergeBack ? x : null; });
   assert.equal(b.sameAsSource, true);
   assert.notEqual(b.feature, 'typed');
@@ -543,7 +559,6 @@ test('flag OFF: featureBranch === sourceBranch is refused up front (400, naming 
   const r = await post('/api/run', { projectDir: d, prompt: 'x', mock: true, sourceBranch: main, featureBranch: main });
   assert.equal(r.status, 400);
   assert.match((await r.json()).error, /sameAsSource/);
-  // A repeating schedule is refused the same way at creation, instead of later running on "<name>-<date>".
   const s = await post('/api/run', { projectDir: d, prompt: 'x', mock: true, sourceBranch: main, featureBranch: main, repeat: { rule: { freq: 'daily', time: '09:00', tz: 'UTC' } } });
   assert.equal(s.status, 400);
   assert.equal(execFileSync('git', ['-C', d, 'rev-parse', main], { encoding: 'utf8' }).trim(), before);
@@ -569,13 +584,10 @@ test('chain: B (sameAsSource + sourceFromPrevious) after a same-branch A commits
   const main = headOf(d);
   const a = await (await post('/api/run', { projectDir: d, prompt: 'A', title: 'A', mock: true, sameAsSource: true, sourceBranch: main, scheduledFor: inFuture(1500) })).json();
   const b = await (await post('/api/run', { projectDir: d, prompt: 'B', title: 'B', mock: true, sameAsSource: true, after: { kind: 'ticket', id: a.runId }, sourceFromPrevious: true })).json();
-  await new Promise((r) => setTimeout(r, 1600));
-  await schedulerTick();
+  await until(async () => { await schedulerTick({ now: Date.now() + 2000 }); return runs.get(a.runId); });
   const ea = await untilSettled(a.runId);
   assert.equal(ea.status, 'done');
   await until(async () => { await schedulerTick(); return runs.get(b.runId); }, 30000);
-  // A's `done` nudge ticked while A was still merging back: B waited at the GATE. No transient fireTicket
-  // error means no retry_at (≥ 1 min) and no "Worca will retry" feed item.
   assert.equal(getDb().prepare('SELECT attempts FROM scheduled_runs WHERE id = ?').get(b.runId).attempts, 0);
   const eb = await untilSettled(b.runId);
   assert.equal(eb.status, 'done');
@@ -601,12 +613,11 @@ test('GET /api/schedules carries the open "Run after" chains, and drops a chain 
 test('a shaped schedule paused before the upgrade never runs as a plain run: Run now answers the gate\'s sentence (plan 08, C7/C8)', async () => {
   const rule = { freq: 'daily', time: '03:00', tz: 'UTC' };
   const made = await (await post('/api/run', { projectDir: dir, prompt: 'Shaped nightly', title: 'Shaped nightly', mock: true, repeat: { rule } })).json();
-  // The old server stored the raw body: `shape` and no workflowId. A person paused it before the upgrade.
   const db = getDb();
   const req = JSON.parse(db.prepare('SELECT request FROM schedules WHERE id = ?').get(made.scheduleId).request);
   delete req.workflowId;
   db.prepare("UPDATE schedules SET request = ?, status = 'paused' WHERE id = ?").run(JSON.stringify({ ...req, shape: { perspectives: ['product'] } }), made.scheduleId);
-  const { closeOldShaperWork } = await import('../src/core/db.mjs');
+  const { closeOldShaperWork } = await import('../src/core/migrations/old-shaper.mjs');
   closeOldShaperWork(db);
   assert.equal(JSON.parse(db.prepare('SELECT request FROM schedules WHERE id = ?').get(made.scheduleId).request).workflowId, 'wf_shape');
   const runsBefore = db.prepare('SELECT COUNT(*) AS n FROM pipelines').get().n;
@@ -618,7 +629,6 @@ test('a shaped schedule paused before the upgrade never runs as a plain run: Run
   await call('DELETE', `/api/schedules/${made.scheduleId}`);
 });
 
-// ── after-candidates `options` (New schedule dialog, After a run; src/core/after-options.mjs) ───────────────
 test('after-candidates keeps runs and tickets as they were and adds options: a line\'s end with its row, and a finished run with branchGone false', async () => {
   const d = gitDir('after-opts');
   const key = projectKey(d);
@@ -631,11 +641,9 @@ test('after-candidates keeps runs and tickets as they were and adds options: a l
   getDb().prepare('UPDATE pipelines SET finished_at = ? WHERE id = ?').run(fin, 'lf000001');
   execFileSync('git', ['branch', 'worca/after-opts-kept'], { cwd: d });
   const cands = await get(`/api/schedules/after-candidates?projectDir=${encodeURIComponent(d)}`);
-  // runs and tickets: the shapes they always had, no new key.
   assert.deepEqual(cands.runs, [{ pipelineId: 'lo000001', runId: null, title: 'Line head', status: 'running' }]);
   assert.deepEqual(cands.tickets.map((t) => Object.keys(t).sort()), [['after', 'id', 'status', 'title'], ['after', 'id', 'status', 'title']]);
   assert.deepEqual(cands.tickets.find((t) => t.id === c.runId).after, { kind: 'ticket', id: b.runId });
-  // options: the row is offered by its end only; the finished run comes last.
   assert.deepEqual(cands.options.map((o) => o.id), [c.runId, 'lf000001']);
   assert.deepEqual(cands.options[0], { kind: 'ticket', id: c.runId, title: 'Line end', status: 'scheduled', startsAt: null, waitsFor: null,
     row: { size: 3, current: 1, currentStatus: 'running' }, finishedAt: null, branchGone: false });
@@ -659,7 +667,6 @@ test('after-candidates: a finished run whose branch was deleted reads branchGone
 test('after-candidates options carry the route\'s own reads: a lone live run, a lone after-ticket\'s waitsFor, and a workspace run\'s gone branch', async () => {
   const d = gitDir('after-opts-wire');
   const key = projectKey(d);
-  // A lone running run (the runs the route merged), and a timing-only ticket after it (no shared branch, so no row).
   seedPipelineRow({ id: 'lw000001', title: 'Lone running', status: 'running', projectKey: key, startedAt: new Date().toISOString() });
   const t = await (await post('/api/run', { projectDir: d, prompt: 'T', title: 'Waits alone', mock: true, after: { kind: 'pipeline', id: 'lw000001' } })).json();
   let cands = await get(`/api/schedules/after-candidates?projectDir=${encodeURIComponent(d)}`);
@@ -668,7 +675,6 @@ test('after-candidates options carry the route\'s own reads: a lone live run, a 
   const waiting = cands.options.find((o) => o.id === t.runId);
   assert.equal(waiting && waiting.waitsFor, 'Lone running', 'the after-ticket names the run it waits for');
 
-  // A workspace's finished run whose member branch is gone.
   const { createWorkspace } = await import('../src/core/workspaces.mjs');
   const a = gitDir('after-opts-ws-a');
   const b = gitDir('after-opts-ws-b');
@@ -690,8 +696,6 @@ test('after-candidates options carry the route\'s own reads: a lone live run, a 
 test('after-candidates: runs that finished inside a live chain never push a real finished run off the list', async () => {
   const d = gitDir('after-opts-crowd');
   const key = projectKey(d);
-  // Three chain heads that finished minutes ago, each with a run waiting to start on its branch (a chain, #1096),
-  // all newer than the lone run.
   for (const [i, id] of ['lc000001', 'lc000002', 'lc000003'].entries()) {
     seedPipelineRow({ id, title: `Head ${i + 1}`, status: 'done', projectKey: key, branch: { feature: `worca/crowd-${i}`, source: 'main' }, startedAt: '2026-09-22T09:00:00.000Z' });
     execFileSync('git', ['branch', `worca/crowd-${i}`], { cwd: d });

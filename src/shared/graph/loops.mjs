@@ -1,21 +1,5 @@
-// src/shared/graph/loops.mjs
-// Loop classification and launch order. Two orthogonal concepts (base spec §2):
-//   loop WIRE  (budget + amber styling) = both endpoints in ONE nontrivial SCC
-//              (or a self-wire) AND the source output is `when:'blocking'`.
-//   loop INPUT (firing semantics)       = an input declared `loop:true` in meta;
-//              wiring-independent, so an unwired one is still in the set.
-// Pure and crash-free: dangling endpoints and unknown agent keys are the
-// validator's errors (V5/V4), so they are filtered, never thrown on.
 import { portsOf, findPort } from './ports.mjs';
 
-/**
- * Iterative Tarjan (an explicit stack — recursion depth is not a property worth
- * depending on). Roots are visited in sorted id order and every component is
- * returned sorted, so the result is reproducible run to run.
- * @param {string[]} ids
- * @param {Array<{from:string, to:string}>} edges
- * @returns {string[][]}
- */
 export function tarjanSccs(ids, edges) {
   const adj = new Map((Array.isArray(ids) ? ids : []).map((id) => [id, []]));
   for (const e of Array.isArray(edges) ? edges : []) {
@@ -58,19 +42,10 @@ export function tarjanSccs(ids, edges) {
   return sccs;
 }
 
-/**
- * @param {object} tpl v2 template { nodes, wires }
- * @param {(node:object) => object|undefined} portsFn
- * @returns {{loopWireIds:Set<string>, loopInputs:Set<string>, sccOf:Map<string,number>, launchOrder:string[]}}
- *          `loopInputs` is graph-global (`'<nodeId>.<port>'`).
- */
 export function classifyLoops(tpl, portsFn) {
   const nodes = (Array.isArray(tpl?.nodes) ? tpl.nodes : [])
     .filter((n) => Boolean(n) && typeof n === 'object' && !Array.isArray(n));
   const byId = new Map();
-  // STRING ids only — an id-less node indexed under `undefined` would make the
-  // wire filter below accept a wire with a missing `from`/`to`, and the map on
-  // the next line would throw on it (V2/V5 are the validator's to report).
   for (const n of nodes) if (typeof n.id === 'string' && !byId.has(n.id)) byId.set(n.id, n);
   const wires = (Array.isArray(tpl?.wires) ? tpl.wires : [])
     .filter((w) => byId.has(w?.from?.node) && byId.has(w?.to?.node));
@@ -101,9 +76,6 @@ export function classifyLoops(tpl, portsFn) {
   return { loopWireIds, loopInputs, sccOf, launchOrder: condensationTopo(sccs, wires) };
 }
 
-/** Kahn over the condensation: ties break by the component's minimum node id
- *  (members are sorted), which is what makes the launch order reproducible.
- *  Parallel wires collapse to one condensation edge so in-degrees stay balanced. */
 function condensationTopo(sccs, wires) {
   const sccOf = new Map();
   sccs.forEach((scc, i) => scc.forEach((id) => sccOf.set(id, i)));
@@ -121,7 +93,7 @@ function condensationTopo(sccs, wires) {
   while (remaining.size) {
     let pick = -1;
     for (const i of remaining) if (indegree[i] === 0 && (pick < 0 || sccs[i][0] < sccs[pick][0])) pick = i;
-    if (pick < 0) break;                                   // acyclic by construction — defensive only
+    if (pick < 0) break;
     remaining.delete(pick);
     order.push(...sccs[pick]);
     for (const b of succ[pick]) indegree[b] -= 1;

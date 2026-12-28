@@ -1,4 +1,3 @@
-// test/pinpoint-shadow.test.mjs — Pinpoint mounted in a CLOSED shadow root (the browser extension's production mode).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -21,9 +20,8 @@ function setup(opts = {}, { mode = 'closed', withShadow = true } = {}) {
   const layer = window.document.createElement('div');
   root.append(layer);
   const hit = { el: null };
-  root.elementFromPoint = () => hit.el;   // jsdom has no layout; browsers implement this on ShadowRoot
+  root.elementFromPoint = () => hit.el;
   const drafts = [];
-  // The global Response (Node ≥ 18): jsdom has no window.Response (review m10).
   const pp = createPinpoint({ doc: window.document, win: window, fetch: async () => new Response(''), ...(withShadow ? { shadow: { host, root } } : {}), ...opts });
   pp.addSurface(window.document.body, { kind: 'web', layer: () => layer, container: () => window.document.documentElement, source: () => 'fixture.test', draft: (q, t) => drafts.push([q, t]) });
   return { window, doc: window.document, host, root, layer, pp, drafts, hit };
@@ -68,7 +66,7 @@ test('closed root: arrow keys move focus between toolbar buttons (activeElement 
   await selectPara(s);
   const btns = [...s.layer.querySelectorAll('.pp-bar .pp-b')];
   btns[0].focus();
-  assert.equal(s.doc.activeElement, s.host);   // retargeted
+  assert.equal(s.doc.activeElement, s.host);
   btns[0].dispatchEvent(new s.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, composed: true, cancelable: true }));
   assert.equal(s.root.activeElement, btns[1]);
 });
@@ -84,7 +82,7 @@ test('closed root: a pointerdown on the page outside still closes the bar', asyn
 test('trustedOnly ignores synthetic clicks and shortcut keys', async () => {
   const s = setup({ trustedOnly: true });
   await selectPara(s);
-  s.layer.querySelector('.pp-bar [data-k="send"]').click();   // jsdom events are untrusted
+  s.layer.querySelector('.pp-bar [data-k="send"]').click();
   s.window.dispatchEvent(new s.window.KeyboardEvent('keydown', { key: 's', bubbles: true }));
   assert.equal(s.drafts.length, 0);
 });
@@ -92,17 +90,15 @@ test('trustedOnly ignores synthetic clicks and shortcut keys', async () => {
 test('closed root: a pointer over nothing in the root counts as outside, even with a bar button focused (review m5)', async () => {
   const s = setup();
   await selectPara(s);
-  s.layer.querySelector('.pp-bar .pp-b').focus();             // root.activeElement is a bar button…
-  s.hit.el = null;                                            // …but the pointer is over the page
-  pointerdown(s, s.host);                                     // the host is what a page-level listener would see
+  s.layer.querySelector('.pp-bar .pp-b').focus();
+  s.hit.el = null;
+  pointerdown(s, s.host);
   assert.equal(s.layer.querySelector('.pp-bar'), null);
 });
 
 test('trustedOnly: a page script cannot drive an open popover with keys (Enter = "Use this") (review m4)', async () => {
   const alts = [{ title: 'Narrow it', detail: 'Do only the part the rest depends on now.' }];
   const body = `${JSON.stringify({ type: 'alternatives', alternatives: alts })}\n${JSON.stringify({ type: 'done' })}\n`;
-  // jsdom cannot make a trusted event, so the test passes trustedOnly as a predicate: a "person" opens the popover
-  // (trust on), then a "page script" presses keys (trust off). Production passes `true` (e.isTrusted).
   let trust = true;
   const s = setup({ trustedOnly: () => trust, fetch: async () => new Response(body, { headers: { 'content-type': 'application/x-ndjson' } }) });
   await selectPara(s);
@@ -112,15 +108,12 @@ test('trustedOnly: a page script cannot drive an open popover with keys (Enter =
   assert.ok(pop, 'Alternatives opened');
   assert.ok(pop.querySelector('[data-use="0"]'), 'the alternative rendered');
   trust = false;
-  // NOT pop.querySelector('button'): that is the header close [data-x] (head() renders first), and the
-  // [data-disc],[data-x] guard in the Alternatives onKey would skip Enter even without the gate, so the red phase
-  // would prove nothing. The 30 ms auto-focus has already run during the 50 ms wait; this focus() overrides it.
   const btn = pop.querySelector('[data-use="0"]');
   btn.focus();
   for (const key of ['Enter', '1']) btn.dispatchEvent(new s.window.KeyboardEvent('keydown', { key, bubbles: true, composed: true, cancelable: true }));
   await wait(20);
   assert.equal(s.drafts.length, 0, 'an untrusted Enter must not run "Use this"');
-  trust = true;                                               // the same keys from a person still work
+  trust = true;
   btn.dispatchEvent(new s.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, composed: true, cancelable: true }));
   await wait(20);
   assert.equal(s.drafts.length, 1);

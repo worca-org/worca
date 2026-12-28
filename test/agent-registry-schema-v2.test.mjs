@@ -1,7 +1,3 @@
-// test/agent-registry-schema-v2.test.mjs
-// Schema v2: the optional promptHints field and the typed input/output ports —
-// the ONLY wiring vocabulary a sidecar has since the v1 kill list. An un-ported
-// sidecar still loads (it just carries no ports, and resolveGraph refuses it).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, rmSync } from 'node:fs';
@@ -42,9 +38,9 @@ test('promptHints surfaces with a safe default; the v1 uiPhase/version fields do
   }
 });
 
-test('all 36 builtins validate as meta v2', () => {
+test('all 38 builtins validate as meta v2', () => {
   const raws = rawSidecars();
-  assert.equal(raws.length, 36);
+  assert.equal(raws.length, 38);
   for (const raw of raws) {
     assert.equal(raw.metaVersion, 2, `${raw.key} declares metaVersion 2`);
     assert.deepEqual(validateMetaV2(raw, { mockWriterRoles: MOCK_WRITER_ROLES }).errors, [], raw.key);
@@ -52,9 +48,9 @@ test('all 36 builtins validate as meta v2', () => {
   }
 });
 
-test('the 36 shipped sidecars are pure meta v2 — typed ports and nothing v1', () => {
+test('the 38 shipped sidecars are pure meta v2 — typed ports and nothing v1', () => {
   const reg = loadAgentRegistry(undefined, { userAgentsDir: null });
-  assert.equal(Object.keys(reg).length, 36);
+  assert.equal(Object.keys(reg).length, 38);
   for (const m of Object.values(reg)) {
     for (const k of ['consumes', 'optionalConsumes', 'produces', 'connectsTo', 'loopSource', 'uiPhase', 'channelDefs']) {
       assert.equal(k in m, false, `${m.key} still carries the v1 field "${k}"`);
@@ -65,17 +61,10 @@ test('the 36 shipped sidecars are pure meta v2 — typed ports and nothing v1', 
     assert.equal(typeof m.portSummary, 'string');
     assert.equal(m.inputs.some((p) => p.id === 'await'), false, 'await is synthesized, never declared');
   }
-  // The coding builtins that carry prompt hints, plus the six presentation
-  // agents (all six set promptHints), plus architectSetup (its copy-the-formData
-  // instruction), plus all eight promo video agents; clarify, workspaceScanner and architect stay empty
-  // (clarify's v1 sentences are the executor's clarifier base instruction, the
-  // scanner has no v2 prompt). P3's prompt-parity suite pins every coding hint
-  // byte-for-byte against dev phases.mjs — a "fix" that deletes a hint to shorten
-  // this list breaks test/graph-prompt-parity.test.mjs.
   assert.deepEqual(Object.values(reg).filter((m) => m.promptHints).map((m) => m.key).sort(),
     ['architectSetup', 'deckAudit', 'deckBuilder', 'deckClarify', 'deckExport', 'deckNarrative', 'deckOutputs', 'deckReviewer', 'deckSystem',
       'decomposer', 'implementer', 'manualTestsChecklist', 'manualWebUiTesting', 'planReviewer',
-      'planner', 'promoCapture', 'promoExplorer', 'promoMascot', 'promoReview', 'promoScenes', 'promoSetup', 'promoVoice', 'promoWriter',
+      'planner', 'prerequisites', 'promoBrand', 'promoCapture', 'promoExplorer', 'promoMascot', 'promoReview', 'promoScenes', 'promoSetup', 'promoVoice', 'promoWriter',
       'refiner', 'reviewer', 'testWriter', 'workspaceReviewer']);
   assert.deepEqual(reg.implementer.inputs.map((p) => p.id), ['fix', 'task', 'plan'],
     'the single-directive rule renders the FIRST fresh directive in DECLARED order');
@@ -112,7 +101,6 @@ test('a v2 sidecar with no `order` is backfilled to DEFAULT_ORDER, not silently 
     inputs: [{ id: 'task', type: 'md' }],
     outputs: [{ id: 'out', type: 'md', filename: '{base}.md', store: 'project' }],
   });
-  // The plugin validator certifies this exact sidecar (zero errors) …
   const raw = JSON.parse(readFileSync(join(dir, 'noOrder.meta.json'), 'utf8'));
   assert.equal('order' in raw, false, 'the fixture really omits order');
   assert.deepEqual(validateMetaV2(raw, { mockWriterRoles: MOCK_WRITER_ROLES }).errors, []);
@@ -121,8 +109,6 @@ test('a v2 sidecar with no `order` is backfilled to DEFAULT_ORDER, not silently 
   console.warn = (...a) => warned.push(a.join(' '));
   let reg;
   try { reg = load(dir); } finally { console.warn = orig; }
-  // … so the loader must agree with it instead of dropping the agent, which made
-  // every node referencing it fail V4 with "unknown agent".
   assert.ok(reg.noOrder, `the agent must reach the registry; warnings: ${warned.join('\n')}`);
   assert.equal(reg.noOrder.order, DEFAULT_ORDER);
   assert.equal(DEFAULT_ORDER, 999, 'the two normalizers share one default');

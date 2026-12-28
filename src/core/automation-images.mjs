@@ -1,27 +1,14 @@
-// src/core/automation-images.mjs — the pictures of an issue and its comments, for an automation's run
-// (docs/git-automations.md "Pictures in issues").
-//
-// GitHub serves an attachment of a PRIVATE repository only through a short-lived signed URL: the issue's `body_html`
-// (asked for with `Accept: application/vnd.github.full+json`) carries it, the markdown `body` does not. The link
-// expires within minutes, so Worca downloads the pictures as it reads the issue, before the run starts, and hands them
-// to the run as attached files (agents never get a GitHub credential, and could not open the link later anyway).
-//
-// Pure apart from the injected `fetch`: the server passes its own (held to the instance's proxy variables) and the
-// instance's outbound policy (`allowHost`). Nothing here throws: a picture that cannot be read is left out and named.
 import { createHash } from 'node:crypto';
+import { readBodyCapped } from './http-body.mjs';
 
-/** Hosts a picture of an issue may come from: GitHub's attachment hosts. Anything else in the HTML (a picture the
- *  author linked from elsewhere) is never fetched by Worca. */
 export const IMAGE_HOSTS = Object.freeze(['private-user-images.githubusercontent.com', 'user-images.githubusercontent.com',
   'github.com', 'objects.githubusercontent.com', 'camo.githubusercontent.com']);
-/** github.com serves attachments under this path only. */
 const GITHUB_ATTACHMENT_PATH = /^\/user-attachments\/assets\//;
 export const IMAGE_LIMITS = Object.freeze({ maxImages: 10, maxBytes: 5 * 1024 * 1024, maxTotalBytes: 20 * 1024 * 1024, timeoutMs: 15_000, maxRedirects: 3 });
 const TYPES = Object.freeze({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' });
 
 const decodeEntities = (s) => String(s).replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 
-/** Is this URL a GitHub attachment Worca may download (https, an attachment host, no credentials in it)? */
 export function isAttachmentUrl(raw) {
   let u;
   try { u = new URL(raw); } catch { return false; }
@@ -31,24 +18,21 @@ export function isAttachmentUrl(raw) {
   return host !== 'github.com' || GITHUB_ATTACHMENT_PATH.test(u.pathname);
 }
 
-/** The picture URLs in one `body_html`, in order, each once: `<img src>` and a link to an attachment around it. */
 export function imageUrlsFromHtml(html) {
   const out = [];
   const seen = new Set();
   const add = (raw) => {
     const url = decodeEntities(raw).trim();
     if (!isAttachmentUrl(url)) return;
-    const key = url.replace(/[?#].*$/, '');   // the same picture with another signature is one picture
+    const key = url.replace(/[?#].*$/, '');
     if (seen.has(key)) return;
     seen.add(key); out.push(url);
   };
   for (const m of String(html || '').matchAll(/<img\b[^>]*?\bsrc\s*=\s*("([^"]*)"|'([^']*)')/gi)) add(m[2] ?? m[3] ?? '');
-  // GitHub wraps a private picture in a link to the same signed URL; data-canonical-src is the camo original.
   for (const m of String(html || '').matchAll(/<a\b[^>]*?\bhref\s*=\s*("([^"]*)"|'([^']*)')[^>]*>\s*<img\b/gi)) add(m[2] ?? m[3] ?? '');
   return out;
 }
 
-/** The picture type of `bytes` from its first bytes, never from a header alone. */
 export function sniffImage(bytes) {
   const b = bytes || new Uint8Array(0);
   if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
@@ -58,36 +42,17 @@ export function sniffImage(bytes) {
   return null;
 }
 
-/** Read a body up to `max` bytes; null past it. */
 async function readCapped(res, max) {
-  const len = Number(res.headers?.get?.('content-length'));
-  if (Number.isFinite(len) && len > max) return null;
+  const declaredLength = Number(res.headers?.get?.('content-length'));
   if (!res.body || typeof res.body.getReader !== 'function') {
+    if (declaredLength > max) return null;
     const buf = new Uint8Array(await res.arrayBuffer());
     return buf.length > max ? null : buf;
   }
-  const reader = res.body.getReader();
-  const parts = []; let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > max) { try { await reader.cancel(); } catch { /* gone */ } return null; }
-    parts.push(value);
-  }
-  const out = new Uint8Array(size); let at = 0;
-  for (const p of parts) { out.set(p, at); at += p.length; }
-  return out;
+  const { buf, tooBig } = await readBodyCapped(res.body, max, { declaredLength });
+  return tooBig ? null : new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
 }
 
-/**
- * Download the pictures of an issue and its comments for a run. `sources` is [{ from, html }] (`from` names where it was:
- * "the issue", "a comment by @carol"). → { images: [{ name, mime, bytes, from, sha256 }], skipped: [{ from, why }] }.
- *   fetch       the server's fetch
- *   allowHost   (host) → boolean: the instance's outbound policy; a refused host is never contacted
- *   limits      IMAGE_LIMITS by default
- * Redirects are followed by hand, at most `maxRedirects`, and only to attachment hosts the policy allows.
- */
 export async function downloadIssueImages(sources = [], { fetch: doFetch = globalThis.fetch, allowHost = () => true, limits = IMAGE_LIMITS } = {}) {
   const images = []; const skipped = [];
   let total = 0; const seen = new Set();
@@ -130,7 +95,6 @@ async function fetchOne(start, { doFetch, allowHost, limits, room }) {
         try { url = new URL(loc, url).toString(); } catch { return { ok: false, why: 'it could not be downloaded' }; }
         continue;
       }
-      // An expired signature answers 403/404: the link was only valid for a few minutes.
       if (res.status === 403 || res.status === 404) return { ok: false, why: 'its link expired or is not available' };
       if (!res.ok) return { ok: false, why: `the host answered ${res.status}` };
       const bytes = await readCapped(res, Math.min(limits.maxBytes, room));

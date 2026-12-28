@@ -1,0 +1,57 @@
+{
+  "key": "prerequisitesCheck",
+  "metaVersion": 2,
+  "displayName": "Prerequisites check",
+  "description": "Tests the list the Prerequisites agent wrote: each API key is set and, where the provider has a cheap read-only call (ElevenLabs today), accepted with the permissions the run uses; each program is on PATH; each service answers; each file exists. Writes prerequisites.md (ok, missing or could not verify, and how to fix each) and stops the run when a hard requirement is missing; what it cannot verify only warns. Key values stay in this step: they go only to the provider's own API and are never written or logged. Runs with worca's privileges.",
+  "domain": "shared",
+  "color": "teal",
+  "icon": "<path d=\"M12 3.5l7 3v5.2c0 4.3-3 7.6-7 8.8-4-1.2-7-4.5-7-8.8V6.5l7-3Z\" stroke-linejoin=\"round\"/><path d=\"M8.8 12.2l2.2 2.2 4.3-4.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\" fill=\"none\"/>",
+  "order": 95,
+  "runtime": "node",
+  "file": "prerequisites-check.mjs",
+  "timeoutMs": 180000,
+  "params": [
+    {
+      "id": "network",
+      "type": "boolean",
+      "required": false,
+      "label": "Check keys and services over the network",
+      "description": "Off: keys are only checked for being set and services are not called; both report as could not verify.",
+      "default": true
+    }
+  ],
+  "inputs": [
+    {
+      "id": "requirements",
+      "type": "json"
+    },
+    { "id": "task", "type": "md", "required": false }
+  ],
+  "outputs": [
+    {
+      "id": "report",
+      "type": "md",
+      "when": "always",
+      "filename": "prerequisites.md",
+      "artifactKind": "prerequisites"
+    },
+    {
+      "id": "status",
+      "type": "json",
+      "when": "always",
+      "filename": "prerequisites.json",
+      "artifactKind": "prerequisites"
+    }
+  ],
+  "mock": {
+    "summary": "Prerequisites: not checked (mock).",
+    "outputs": {
+      "report": {
+        "text": "# Prerequisites\n\n**Verdict: pass**: not checked (mock run).\n"
+      },
+      "status": {
+        "text": "{\n  \"version\": 1,\n  \"verdict\": \"pass\",\n  \"network\": false,\n  \"requirements\": [],\n  \"problems\": [],\n  \"skipped\": [],\n  \"mock\": true\n}\n"
+      }
+    }
+  }
+}

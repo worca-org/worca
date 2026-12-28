@@ -1,16 +1,5 @@
-// test/helpers/fake-github-issues.mjs — a fake GitHub Issues REST API for github-source's Ticket updates
-// (plans/ticket-updates-pr2-plan.md): in memory, every request recorded. The connector's host (https://api.github.com) is fixed
-// and it takes an injected `fetch`, so the fake is that fetch: it answers real `Response` objects and opens no port. Not
-// test/helpers/fake-github.mjs, which serves git data for the git-free transports. Never a real GitHub.
-
-/**
- * @param {{token?:string, repos?:Array<{full_name:string, name?:string}>,
- *   issues?:Array<{repo:string, number:number, state:'open'|'closed', state_reason?:string|null}>,
- *   refusePatch?:{status:number, body:any, headers?:object}|null}} o
- */
 export function fakeGithubIssues(o = {}) {
   const opt = { token: 'tok', repos: [{ full_name: 'Acme/API' }, { full_name: 'Acme/Web' }], issues: [], refusePatch: null, ...o };
-  // GitHub reads owner/repo case-insensitively in a URL and answers its canonical name
   const keyOf = (repo, number) => `${String(repo).toLowerCase()}#${number}`;
   const issues = new Map(opt.issues.map((i) => [keyOf(i.repo, i.number), { state_reason: null, ...i, comments: [] }]));
   const requests = [];

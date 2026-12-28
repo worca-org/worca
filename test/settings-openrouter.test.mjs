@@ -1,7 +1,3 @@
-// test/settings-openrouter.test.mjs
-// `providers.openrouter` (Models menu P2): OpenRouter's own row — key, concurrency cap and routing defaults —
-// stored outside UPSTREAM_PROVIDERS. Defaults, the minimal stored shape, PATCH semantics, every refusal (and
-// that a refused patch writes nothing), the node:test guard, and that the three upstream providers stay three.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, rm, mkdir, writeFile } from 'node:fs/promises';
@@ -51,7 +47,6 @@ test('updateOpenRouter: stores the minimal shape, numeric strings, and a one-key
   assert.deepEqual(after, { ...want, maxConcurrent: 5, sort: 'latency' });
   assert.deepEqual(readSettings().providers.openrouter, { ...want, maxConcurrent: 5, sort: 'latency' });
 
-  // A value equal to its default is not stored; an array order is trimmed and blanks dropped.
   await updateOpenRouter({ maxConcurrent: 8, allowFallbacks: true, order: [' openai ', '', '  '] });
   assert.deepEqual(readSettings().providers.openrouter, { apiKey: '${OPENROUTER_KEY}', order: ['openai'], sort: 'latency' });
 }));

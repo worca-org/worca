@@ -1,7 +1,3 @@
-// test/setup-apply.test.mjs
-// POST /api/setup/apply (D20): writeSettingsKeys and the next* split (settings.mjs), the proxy gate split
-// (checkSave / applyWritten), brokerRefusal, userLine, plan → commit → run in src/core/setup/apply.mjs,
-// and the routes (202 + frames + poll, 400, 409, 415, 403). Every side effect is injected.
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -12,11 +8,12 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 const HOME = useTempHome(after);
 const REAL = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
-process.env.HOME = HOME; process.env.USERPROFILE = HOME;      // settings.json lives under HOME, not WORCA_HOME
-process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';             // provider staging's node:test guard
+process.env.HOME = HOME; process.env.USERPROFILE = HOME;
+process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
 delete process.env.WORCA_BROKER_URL;
 
-const { planSetupApply, commitSetupPlan, runSetupSteps, SetupFieldError, SetupConflictError, sameValue, PROVIDER_LABELS, LOGIN_LABELS } = await import('../src/core/setup/apply.mjs');
+const { planSetupApply, commitSetupPlan, runSetupSteps, SetupFieldError, SetupConflictError, sameValue, LOGIN_LABELS } = await import('../src/core/setup/apply.mjs');
+const { PROVIDER_LABELS } = await import('../src/shared/connections.mjs');
 const settings = await import('../src/core/settings.mjs');
 const { createProxyHost } = await import('../src/core/proxy-host.mjs');
 const { brokerRefusal, copilotCatalogId } = await import('../src/core/bridge/provider-ops.mjs');
@@ -25,6 +22,7 @@ const { assertSlotModels } = await import('../src/core/config.mjs');
 const { savedLoginRefusal } = await import('../src/core/proxy-credentials.mjs');
 const { INTERNAL_KEY, userLine } = await import('../src/core/settings-errors.mjs');
 const { SAVED_TEXT, SAVED_OFF_TEXT, PORT_PENDING_TEXT } = await import('../src/shared/network-proxy-text.mjs');
+const flagsMod = await import('../src/core/flags.mjs');
 
 const settingsPath = () => join(HOME, '.worca-cc', 'settings.json');
 const seed = (obj) => { mkdirSync(join(HOME, '.worca-cc'), { recursive: true }); writeFileSync(settingsPath(), JSON.stringify(obj, null, 2) + '\n'); };
@@ -54,12 +52,10 @@ async function applyAll(body, deps) {
   await commitSetupPlan(plan, deps);
   return { plan, out: await runSetupSteps(plan, { deps }) };
 }
-/** checkAskModelsPatch's catalog check without the server: assertSlotModels with the plan's pending ids. */
 const realAskCheck = async (patch, { pending = [] } = {}) => {
   await assertSlotModels(Object.entries(patch).filter(([, v]) => v).map(([engine, value]) => ({ id: `askModels.${engine}`, engine, value })), { pending });
   return patch;
 };
-/** checkModelRolesPatch's catalog check without the server: assertSlotModels with the plan's pending ids. */
 const realRoleCheck = async (patch, { pending = [] } = {}) => {
   const items = [];
   for (const [engine, roles] of Object.entries(patch)) for (const [role, v] of Object.entries(roles)) if (v) items.push({ id: `modelRoles.${engine}.${role}`, engine, value: { model: v.model } });
@@ -68,7 +64,6 @@ const realRoleCheck = async (patch, { pending = [] } = {}) => {
 };
 const COPILOT_ROLES = { claude: { deep: { model: 'copilot-claude-opus-5.5', effort: 'high' }, quick: { model: 'copilot-gpt-5.5-mini' } } };
 
-// ── Step 1: settings.mjs ──
 test('writeSettingsKeys: one write, listed keys set or deleted, others untouched', async () => {
   seed({ theme: 'dark', uiLevel: 'expert', pipelineCostLimitUsd: 3 });
   await settings.writeSettingsKeys({ pipelineCostLimitUsd: 5, uiLevel: undefined });
@@ -76,15 +71,15 @@ test('writeSettingsKeys: one write, listed keys set or deleted, others untouched
 });
 
 test('next*: same normalisation as the setters', () => {
-  assert.equal(settings.nextAutoGeneratePrDescription(false), undefined);          // the default is elided, like the setter
+  assert.equal(settings.nextAutoGeneratePrDescription(false), undefined);
   assert.equal(settings.nextAutoGeneratePrDescription(true), true);
-  assert.equal(settings.nextUsdCap('pipelineCostLimitUsd', ''), undefined);        // a clear
+  assert.equal(settings.nextUsdCap('pipelineCostLimitUsd', ''), undefined);
   assert.equal(settings.nextUsdCap('pipelineCostLimitUsd', 4), 4);
   assert.throws(() => settings.nextUsdCap('pipelineCostLimitUsd', -1), /pipelineCostLimitUsd must be a positive number of USD/);
   assert.throws(() => settings.nextUiLevel('pro'), /uiLevel must be simple, advanced or expert/);
   assert.equal(settings.nextCostLimitResetPeriod(null), undefined);
   assert.equal(settings.nextRunEngine(''), undefined);
-  assert.equal(settings.nextSmartNaming({ suggestTitle: false, model: 'x' }, { suggestTitle: true }), undefined);   // back to defaults: block deleted
+  assert.equal(settings.nextSmartNaming({ suggestTitle: false, model: 'x' }, { suggestTitle: true }), undefined);
   assert.deepEqual(settings.nextModelRoles({ claude: { quick: { model: 'a' } } }, { claude: { quick: null } }), undefined);
   assert.deepEqual(settings.nextAskModels({ claude: { model: 'a' } }, { claude: null, codex: { model: 'b' } }), { codex: { model: 'b' } });
   assert.equal(settings.nextAskModels({ claude: { model: 'a' } }, { claude: null }), undefined);
@@ -98,7 +93,6 @@ test('setModelRoles still answers {} after the last role is cleared', async () =
   assert.equal(read().modelRoles, undefined);
 });
 
-// ── Step 2: proxy gate split, broker refusal, user lines ──
 test('checkSave refuses an untested upstream; applyWritten swaps without writing', async () => {
   const applied = [];
   const host = createProxyHost({ egress: () => null, apply: async (np) => { applied.push(np); return { changed: true, pending: [] }; },
@@ -142,7 +136,6 @@ test('no user-facing text holds an internal key or a credential', async () => {
   for (const r of out.results) assert.doesNotMatch(r.line, INTERNAL_KEY);
 });
 
-// ── Step 5: plan, commit, run ──
 test('AC-3.2: an invalid field in any group writes nothing and names the field', async () => {
   seed({ theme: 'dark' });
   const before = readFileSync(settingsPath(), 'utf8');
@@ -185,7 +178,7 @@ test('access.copilot GHE.com tenant: a missing or invalid host names the host fi
   const { deps, writes } = fakeDeps();
   const refusal = async (copilot) => { try { await planSetupApply({ access: { copilot } }, deps); } catch (e) { assert.ok(e instanceof SetupFieldError, String(e)); return [e.field, e.message]; } return null; };
   const missing = ['access.copilot.enterpriseHost', '“GitHub Copilot · GHE.com host” is needed for a GHE.com tenant, like acme.ghe.com.'];
-  assert.deepEqual(await refusal({ accountType: 'ghe-com' }), missing);                  // the internal key never reaches the person
+  assert.deepEqual(await refusal({ accountType: 'ghe-com' }), missing);
   assert.deepEqual(await refusal({ accountType: 'ghe-com', enterpriseHost: '' }), missing);
   for (const enterpriseHost of ['github.com', 'ghe.com', 'acme.ghe.com/path', 'http://acme.ghe.com', 7]) {
     assert.deepEqual(await refusal({ accountType: 'ghe-com', enterpriseHost }),
@@ -201,7 +194,6 @@ test('access.copilot GHE.com tenant: Apply stores the account type and the norma
   await applyAll({ access: { copilot: { accountType: 'ghe-com', enterpriseHost: ' https://ACME.ghe.com/ ' } } }, deps);
   assert.deepEqual(read().providers.copilot, { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' });
   assert.deepEqual(writes, [['providers']]);
-  // The host alone moves a saved tenant; the same host again is no change.
   await applyAll({ access: { copilot: { enterpriseHost: 'other.ghe.com' } } }, deps);
   assert.equal(read().providers.copilot.enterpriseHost, 'other.ghe.com');
   const plan = await planSetupApply({ access: { copilot: { enterpriseHost: 'https://other.ghe.com' } } }, deps);
@@ -227,7 +219,6 @@ test('access.copilot: Apply never moves a stored sign-in to another GitHub host 
     assert.deepEqual(writes, []);
     assert.deepEqual(read().providers.copilot, stored);
   }
-  // The same host keeps the sign-in: another plan, or the saved tenant typed another way.
   for (const [stored, copilot] of [[onGithub, { accountType: 'business' }], [onTenant, { accountType: 'ghe-com', enterpriseHost: 'https://ACME.ghe.com/' }]]) {
     seed({ providers: { copilot: stored } });
     const { deps } = fakeDeps();
@@ -245,7 +236,7 @@ test('access.copilot ghe-com with enterpriseHost: stored normalized in the one w
   assert.deepEqual(plan.written, ['providers']);
   assert.deepEqual(writes, [['providers']]);
   assert.deepEqual(read().providers, { copilot: { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' } });
-  assert.deepEqual(storedWhenVerified, { copilot: { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' } });   // the sign-in check runs on the tenant, after the write
+  assert.deepEqual(storedWhenVerified, { copilot: { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' } });
   assert.deepEqual(calls, ['copilot-signin']);
   assert.equal(out.ok, true);
 });
@@ -305,7 +296,6 @@ test('AC-3.3: one write, one ordered result per side effect', async () => {
   const seen = [];
   const out = await runSetupSteps(plan, { deps, onResult: (r) => seen.push(r) });
   assert.equal(writes.length, 1);
-  // Every job is tested as runs will use it: the changed one, and Worca's picks for the two left empty.
   assert.deepEqual(seen.map((r) => r.id), ['proxy-swap', 'proxy-login', 'copilot-signin', 'copilot-import', 'role-test.claude.deep', 'role-test.claude.everyday', 'role-test.claude.quick']);
   assert.ok(seen.every((r) => r.state === 'ok'));
   assert.deepEqual(calls, ['proxy-swap', 'proxy-login', 'copilot-signin', 'copilot-import', 'test:claude-opus-5-5', 'test:claude-sonnet-5-5', 'test:claude-haiku-5-5']);
@@ -364,8 +354,7 @@ test('AC-3.4: a refused Copilot sign-in keeps earlier writes and names the step 
   assert.equal(out.results[0].retry, 'copilot-signin');
   assert.equal(out.results[0].line, 'GitHub Copilot sign-in failed: GitHub rejected the stored token (401) — sign in again.');
   assert.equal(out.results[1].line, 'Not run: GitHub Copilot sign-in failed first.');
-  assert.equal(read().pipelineCostLimitUsd, 7);                   // the earlier write stays
-  // Retry: the same body with fromStep writes nothing new and runs from the sign-in.
+  assert.equal(read().pipelineCostLimitUsd, 7);
   const { deps: d2, writes: w2, calls: c2 } = fakeDeps();
   const again = await planSetupApply({ ...body, fromStep: 'copilot-signin' }, d2);
   await commitSetupPlan(again, d2);
@@ -450,7 +439,7 @@ test('a failed import marks its role tests not run and offers Retry from the imp
     access: { copilot: { importModels: ['claude-opus-5.5', 'gpt-5.5-mini'] } },
     models: { modelRoles: COPILOT_ROLES, testRoles: true },
   }, deps);
-  assert.deepEqual(calls, ['copilot-import']);                       // no role test ran
+  assert.deepEqual(calls, ['copilot-import']);
   const rows = out.results.filter((r) => r.id.startsWith('role-test.'));
   assert.deepEqual(rows.map((r) => [r.state, r.line]), [
     ['skipped', 'Not run: copilot-claude-opus-5.5 was not imported.'],
@@ -490,7 +479,6 @@ test('a skipped role model and a later failing role test: Retry is the import, t
     models: { modelRoles: roles, testRoles: true },
   }, deps);
   assert.equal(out.results.find((r) => r.id === 'role-test.claude.quick').line, 'Not run: copilot-gpt-5.5-mini was not imported.');
-  // Deep (Worca's pick) is tested first and fails; the rest wait.
   assert.equal(out.results.find((r) => r.id === 'role-test.claude.deep').state, 'failed');
   assert.equal(out.results.find((r) => r.id === 'role-test.claude.everyday').state, 'skipped');
   assert.equal(out.ok, false);
@@ -509,14 +497,13 @@ test('OpenAI-compatible: the pending id comes from the endpoint listing; an unre
   };
   const plan = await planSetupApply(body, ok.deps);
   assert.equal(plan.values.modelRoles.claude.everyday.model, 'llamacpp-qwen3-coder');
-  assert.equal(seen[0].baseUrl, 'http://127.0.0.1:8080/v1');           // the PLANNED base URL and key (D-C)
+  assert.equal(seen[0].baseUrl, 'http://127.0.0.1:8080/v1');
   assert.equal(seen[0].providerApiKey, 'sk-local');
   const down = fakeDeps({ checkModelRoles: realRoleCheck,
     endpointModels: async () => { throw new Error('no OpenAI-compatible model list at http://u:pw@127.0.0.1:8080/v1/models'); } });
   await assert.rejects(planSetupApply(body, down.deps), (err) => err.field.startsWith('models.modelRoles')
     && /unknown model "llamacpp-qwen3-coder"/.test(err.message)
     && /could not reach the OpenAI-compatible endpoint/.test(err.message) && !/pw@/.test(err.message));
-  // A reason with a camelCase token is left out, so the 400 keeps its unknown-model text (D-E).
   const odd = fakeDeps({ checkModelRoles: realRoleCheck, endpointModels: async () => { throw new Error('baseUrl must be an http(s) URL'); } });
   await assert.rejects(planSetupApply(body, odd.deps), (err) => /unknown model "llamacpp-qwen3-coder"/.test(err.message)
     && /this setup imports\.$/.test(err.message) && !/baseUrl/.test(err.message));
@@ -529,6 +516,13 @@ test('an import whose ids were all there says so', async () => {
   assert.equal(out.results[0].line, 'Those models were already imported.');
 });
 
+test('the import line names the endpoint without the login its base URL holds', async () => {
+  seed({});
+  const { deps } = fakeDeps({ importEndpoint: async (ids) => ({ created: ids, updated: [], skipped: [], baseUrl: 'http://ops:pw@127.0.0.1:8080/v1' }) });
+  const { out } = await applyAll({ access: { openai: { baseUrl: 'http://127.0.0.1:8080/v1', importModels: ['qwen3-coder'] } } }, deps);
+  assert.equal(out.results[0].line, 'Imported 1 model from http://127.0.0.1:8080/v1.');
+});
+
 test('a failed proxy swap is retried with fromStep although nothing is written', async () => {
   seed({});
   const body = { network: { networkProxy: { enabled: true, upstream: 'proxy.acme.example:8080', auth: 'ntlm' } }, work: { pipelineCostLimitUsd: 3 } };
@@ -536,7 +530,6 @@ test('a failed proxy swap is retried with fromStep although nothing is written',
   const { out } = await applyAll(body, deps);
   assert.deepEqual([out.ok, out.retry, out.results[0].state], [false, 'proxy-swap', 'failed']);
   assert.match(out.results[0].line, /^Saved, but not applied yet: /);
-  // The 10-minute pass expired meanwhile: the gate now refuses, but the planned value is already stored.
   const { deps: d2, writes: w2, calls: c2 } = fakeDeps({ checkProxy: () => ({ refused: { status: 409, body: { code: 'UNTESTED', error: 'Test first' } } }) });
   const again = await planSetupApply({ ...body, fromStep: 'proxy-swap' }, d2);
   assert.deepEqual(again.written, []);
@@ -554,6 +547,21 @@ test('an untested proxy upstream is a 400 UNTESTED and writes nothing', async ()
     (e) => e.field === 'network.networkProxy' && e.code === 'UNTESTED');
   assert.deepEqual(writes, []);
   assert.equal(readFileSync(settingsPath(), 'utf8'), before);
+});
+
+test('a new login beside a proxy that only the saved account was tested with is UNTESTED until it passed a test itself', async () => {
+  seed({});
+  const np = { enabled: true, upstream: 'proxy.acme.example:8080', auth: 'ntlm' };
+  const login = { domain: 'ACME', user: 'asmith', password: 'pw' };
+  const host = createProxyHost({ egress: () => null, io: { settings: () => ({}), preview: (p) => ({ ...p }), env: () => ({}), now: () => 0,
+    readLogin: () => ({ id: 'saved', domain: 'ACME', user: 'jdoe', label: 'ACME\\jdoe', ntHash: 'x', rejected: null }),
+    checkUpstream: async () => ({ ok: true, upstream: { upstream: 'proxy.acme.example:8080' }, results: [] }) } });
+  const { deps } = fakeDeps({ checkProxy: (patch, typed) => host.checkSave(patch, { login: typed }) });
+  await host.test(np, { record: true });
+  await planSetupApply({ network: { networkProxy: np } }, deps);
+  await assert.rejects(planSetupApply({ network: { networkProxy: np, login } }, deps), (e) => e.field === 'network.networkProxy' && e.code === 'UNTESTED');
+  await host.test(np, { record: true, login });
+  await planSetupApply({ network: { networkProxy: np, login } }, deps);
 });
 
 test('a missing proxy gate fails closed', async () => {
@@ -666,7 +674,6 @@ test('models.askModels: null clears that engine\'s Chat model (Chat follows Ever
   assert.deepEqual(read().askModels, { codex: { model: 'gpt-5.5' } });
   await applyAll({ models: { askModels: { codex: null } } }, deps);
   assert.equal('askModels' in read(), false);
-  // Same value again: nothing to write.
   const plan = await planSetupApply({ models: { askModels: { codex: null } } }, deps);
   assert.deepEqual(plan.written, []);
 });
@@ -695,7 +702,7 @@ test('AC-3.6: with the broker on, provider keys are refused with the pointer and
   const s = read();
   assert.equal(s.pipelineCostLimitUsd, 4);
   assert.equal(s.providers.openai.baseUrl, 'http://127.0.0.1:8080/v1');
-  assert.equal(s.providers.openai.apiKey, undefined);             // never stored
+  assert.equal(s.providers.openai.apiKey, undefined);
 });
 
 test('AC-3.6 broker: anthropic, whitespace and non-string keys; a refused sign-in skips its import', async () => {
@@ -713,9 +720,8 @@ test('AC-3.6 broker: anthropic, whitespace and non-string keys; a refused sign-i
   assert.deepEqual(calls, []);
   const s = read();
   assert.equal(s.providers.anthropic.apiKey, undefined);
-  assert.equal(s.providers.openai?.apiKey, undefined);            // whitespace-only is a clear, never a stored key
+  assert.equal(s.providers.openai?.apiKey, undefined);
   assert.equal(s.pipelineCostLimitUsd, 4);
-  // A non-string key is a validation error, not a refusal.
   await assert.rejects(planSetupApply({ access: { openai: { apiKey: 42 } } }, deps), (e) => e.field === 'access.openai.apiKey');
 });
 
@@ -752,7 +758,7 @@ test('commit refuses when a written key changed on disk since plan', async () =>
   seed({ pipelineCostLimitUsd: 1 });
   const { deps, writes } = fakeDeps();
   const plan = await planSetupApply({ work: { pipelineCostLimitUsd: 2 } }, deps);
-  seed({ pipelineCostLimitUsd: 9 });                             // another tab saved in between
+  seed({ pipelineCostLimitUsd: 9 });
   await assert.rejects(commitSetupPlan(plan, deps), (e) => e instanceof SetupConflictError && e.keys[0] === 'pipelineCostLimitUsd');
   assert.deepEqual(writes, []);
   assert.equal(read().pipelineCostLimitUsd, 9);
@@ -762,9 +768,9 @@ test('commit refuses a host move planned while signed out once a Copilot sign-in
   seed({ providers: { copilot: { accountType: 'individual' } } });
   const { deps, writes } = fakeDeps();
   const plan = await planSetupApply({ access: { copilot: { accountType: 'ghe-com', enterpriseHost: 'acme.ghe.com' } } }, deps);
-  assert.deepEqual(plan.written, ['providers']);                 // nobody was signed in at plan, so the move was allowed
+  assert.deepEqual(plan.written, ['providers']);
   const signedIn = { accountType: 'individual', githubToken: 'gho_test', login: 'ada' };
-  seed({ providers: { copilot: signedIn } });                    // a device sign-in in another tab finished in between
+  seed({ providers: { copilot: signedIn } });
   await assert.rejects(commitSetupPlan(plan, deps), (e) => e instanceof SetupConflictError && e.keys[0] === 'providers');
   assert.deepEqual(writes, []);
   assert.deepEqual(read().providers.copilot, signedIn);
@@ -777,7 +783,6 @@ test('label pins: provider labels match Models › Providers, login labels match
   for (const label of Object.values(LOGIN_LABELS)) assert.ok(card.includes(`'${label}'`), label);
 });
 
-// ── Step 6: the routes ──
 let srv, base, testing;
 before(async () => {
   process.env.WORCA_MOCK = '1';
@@ -794,9 +799,9 @@ after(async () => {
   delete process.env.WORCA_BROKER_URL;
   for (const [k, v] of Object.entries(REAL)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 });
-beforeEach(() => { testing?.resetSetup(); delete process.env.WORCA_BROKER_URL; });   // no override or lock leaks between tests
+beforeEach(() => { testing?.resetSetup(); delete process.env.WORCA_BROKER_URL; });
 
-function listen() {                       // test/api-runs-bulk.test.mjs's fake socket
+function listen() {
   const frames = [];
   const ws = { OPEN: 1, readyState: 1, send: (t) => frames.push(JSON.parse(t)) };
   testing.sockets.add(ws);
@@ -836,7 +841,6 @@ test('POST /api/setup/apply: 202, then one frame per side effect and a terminal 
 
 const realFetch = globalThis.fetch;
 const jsonRes = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-/** GitHub + Copilot for the import; the test's own server passes through. `tokenStatus` 401 = an import that fails. */
 const copilotNet = ({ tokenStatus = 200 } = {}) => async (url, init = {}) => {
   const u = String(url);
   if (u.startsWith(base)) return realFetch(url, init);
@@ -855,7 +859,7 @@ const REPRO = {
 };
 
 test('E2E POST /api/setup/apply: roles on the models this apply imports (the repro) are accepted and tested', async () => {
-  seed({ providers: { copilot: { githubToken: 'gho_test' } } });      // signed in live in step 3
+  seed({ providers: { copilot: { githubToken: 'gho_test' } } });
   _resetCopilotCache();
   const tested = [];
   testing.setSetupDeps({ testModel: async (id) => { tested.push(id); return { ok: true, text: 'OK' }; } });
@@ -910,10 +914,25 @@ test('POST /api/setup/apply: 400 names the field and writes nothing', async () =
   assert.equal(res.status, 400);
   assert.equal((await res.json()).field, 'access.anthropic.baseUrl');
   assert.equal(fileNow(), before);
-  // The lock was released: the next valid POST is accepted.
   const ok = await post({ work: { uiLevel: 'simple' } });
   assert.equal(ok.status, 202);
   await settled((await ok.json()).id);
+});
+
+test('POST /api/setup/apply over a settings file that cannot be read: 409 with the reason, nothing written', async () => {
+  const before = fileNow();
+  writeFileSync(settingsPath(), '{"theme":"dark",}');
+  try {
+    const res = await post({ work: { uiLevel: 'simple' } });
+    assert.equal(res.status, 409);
+    const body = await res.json();
+    assert.equal(body.code, 'JSON_UNREADABLE');
+    assert.match(body.error, /settings\.json is not valid JSON/);
+    let asked = false;
+    await assert.rejects(planSetupApply({ network: { networkProxy: { upstream: 'proxy.acme.example:8080' } } }, { checkProxy: async () => { asked = true; return {}; } }), { code: 'JSON_UNREADABLE' });
+    assert.equal(asked, false, 'refused before a proxy is tried or a key is put in the vault');
+    assert.equal(fileNow(), '{"theme":"dark",}');
+  } finally { if (before === null) rmSync(settingsPath()); else writeFileSync(settingsPath(), before); }
 });
 
 test('POST /api/setup/apply: 409 while one runs, 415 for a non-JSON body', async () => {
@@ -937,8 +956,26 @@ test('POST /api/setup/apply: 409 while one runs, 415 for a non-JSON body', async
   assert.equal(fileNow(), before);
 });
 
+test('POST /api/setup/apply: a second one sent while the first is still being checked is a 409, and only the first is saved', async () => {
+  seed({});
+  let release;
+  const checking = new Promise((go) => {
+    testing.setSetupDeps({ checkAskModels: (patch) => new Promise((r) => { release = () => r(patch); go(); }) });
+  });
+  const first = post({ models: { askModels: { claude: { model: 'claude-opus-5-5' } } } });
+  await checking;
+  const second = await post({ work: { pipelineCostLimitUsd: 2 } });
+  release();
+  assert.equal(second.status, 409);
+  const { code, id } = await second.json();
+  assert.equal(code, 'SETUP_RUNNING');
+  assert.equal((await (await first).json()).id, id);
+  await settled(id);
+  assert.equal(read().pipelineCostLimitUsd, undefined);
+});
+
 test('POST /api/setup/apply with WORCA_BROKER_URL: refused key row, no apiKey stored, rest written', async () => {
-  process.env.WORCA_BROKER_URL = 'http://127.0.0.1:1';            // brokerEnabled(); no request reaches it
+  process.env.WORCA_BROKER_URL = 'http://127.0.0.1:1';
   const res = await post({ access: { openai: { baseUrl: 'http://127.0.0.1:8080/v1', apiKey: 'sk-live-000' } }, work: { pipelineCostLimitUsd: 5 } });
   assert.equal(res.status, 202);
   const { id, steps } = await res.json();
@@ -965,7 +1002,7 @@ test('all three setup routes refuse an agent caller', async () => {
     const before = fileNow();
     for (const r of [await fetch(`${base}/api/setup/detect`), await post({ work: { pipelineCostLimitUsd: 3 } }), await fetch(`${base}/api/setup/apply/stp_x`)]) {
       assert.equal(r.status, 403);
-      assert.equal((await r.json()).code, 'AGENT_CALLER_BLOCKED');   // G1: the global gate answers before the route's own check
+      assert.equal((await r.json()).code, 'AGENT_CALLER_BLOCKED');
     }
     assert.equal(fileNow(), before);
   } finally { delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME; }
@@ -1033,7 +1070,7 @@ test('vault on, store locked before vaulting: a reference that appears before th
   Object.assign(process.env, { WORCA_TEST_OS_STORE: state, WORCA_HOME: join(dir, 'worca') });
   (await import('../src/core/secrets/settings-vault.mjs'))._resetSettingsVaultForTests();
   try {
-    seed({ root: join(dir, 'worca') });   // a home with nothing vaulted that owns settings.json
+    seed({ root: join(dir, 'worca') });
     const { deps, writes } = fakeDeps();
     const plan = await planSetupApply({ access: { openai: { apiKey: 'sk-plain-locked-1234' } } }, deps);
     assert.equal(plan.values.providers.openai.apiKey, 'sk-plain-locked-1234', 'plain fallback before any vaulting');
@@ -1055,4 +1092,108 @@ test('the vault turned off: detection offers nothing and the move step says wher
   assert.deepEqual([off.offer, off.state], [false, 'disabled']);
   assert.deepEqual(await moveIntoVault({ env: {} }), { ok: false, line: 'The secret vault is off. Turn it on in Settings › General › Secret vault. Nothing was moved.' });
   seed({});
+});
+
+async function withFlagsEnv(value, fn) {
+  const prev = process.env.WORCA_FLAGS;
+  if (value === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = value;
+  try { return await fn(); } finally { if (prev === undefined) delete process.env.WORCA_FLAGS; else process.env.WORCA_FLAGS = prev; }
+}
+const flagRefusal = (body, deps) => planSetupApply(body, deps).then(() => null, (e) => e);
+
+test('flags: on sets the flag through the flag service and both suggestions on', async () => {
+  seed({ smartNaming: { suggestTitle: false } });
+  const { deps } = fakeDeps();
+  const { plan } = await applyAll({ flags: { smartRunNaming: true }, work: { smartNaming: { suggestTitle: true, suggestBranch: true } } }, deps);
+  assert.deepEqual(plan.flags, { smartRunNaming: true });
+  assert.ok(plan.written.includes('flags'));
+  assert.deepEqual(plan.values.flags, { smartRunNaming: true });
+  assert.deepEqual(read().flags, { smartRunNaming: true });
+  assert.notEqual(read().smartNaming?.suggestTitle, false);
+});
+
+test('flags: off clears the stored flag and leaves the suggestions alone', async () => {
+  seed({ flags: { smartRunNaming: true }, smartNaming: { suggestTitle: false } });
+  const { deps } = fakeDeps();
+  await applyAll({ flags: { smartRunNaming: false } }, deps);
+  assert.ok(!('smartRunNaming' in (read().flags || {})));
+  assert.deepEqual(read().smartNaming, { suggestTitle: false });
+});
+
+test('flags: the resolved value again plans and writes nothing', async () => {
+  for (const [stored, v] of [[{ flags: { smartRunNaming: true } }, true], [{ theme: 'dark' }, false]]) {
+    seed(stored);
+    const bytes = readFileSync(settingsPath(), 'utf8');
+    const { deps } = fakeDeps();
+    const { plan } = await applyAll({ flags: { smartRunNaming: v } }, deps);
+    assert.equal(plan.flags, null);
+    assert.deepEqual(plan.written, []);
+    assert.equal(readFileSync(settingsPath(), 'utf8'), bytes);
+  }
+});
+
+test('flags: a flag locked by WORCA_FLAGS refuses a change and writes nothing', async () => {
+  seed({ theme: 'dark' });
+  const bytes = readFileSync(settingsPath(), 'utf8');
+  await withFlagsEnv('-smartRunNaming', async () => {
+    const { deps } = fakeDeps();
+    const err = await flagRefusal({ flags: { smartRunNaming: true } }, deps);
+    assert.ok(err instanceof SetupFieldError);
+    assert.equal(err.field, 'flags.smartRunNaming');
+    assert.equal(err.code, 'FLAG_LOCKED');
+    const same = await applyAll({ flags: { smartRunNaming: false } }, deps);
+    assert.deepEqual(same.plan.written, []);
+  });
+  assert.equal(readFileSync(settingsPath(), 'utf8'), bytes);
+});
+
+test('flags: a non-boolean and an unknown field are refused', async () => {
+  seed({});
+  const { deps } = fakeDeps();
+  const bad = await flagRefusal({ flags: { smartRunNaming: 'yes' } }, deps);
+  assert.equal(bad.field, 'flags.smartRunNaming');
+  assert.match(bad.message, /must be true or false/);
+  const other = await flagRefusal({ flags: { other: true } }, deps);
+  assert.match(other.message, /Worca has no setup field “flags\.other”/);
+});
+
+test('flags: a flags change on disk between plan and commit is a conflict and sets nothing', async () => {
+  seed({});
+  const { deps } = fakeDeps();
+  const plan = await planSetupApply({ flags: { smartRunNaming: true } }, deps);
+  seed({ flags: { smartRunNaming: false } });
+  await assert.rejects(commitSetupPlan(plan, deps), SetupConflictError);
+  assert.ok(!read().flags?.smartRunNaming);
+});
+
+test('flags: the flag is stored by the one settings write, so a failing write leaves nothing stored', async () => {
+  seed({ smartNaming: { suggestTitle: false } });
+  const bytes = readFileSync(settingsPath(), 'utf8');
+  const { deps } = fakeDeps();
+  const plan = await planSetupApply({ flags: { smartRunNaming: true }, work: { smartNaming: { suggestTitle: true } } }, deps);
+  const calls = [];
+  await assert.rejects(commitSetupPlan(plan, { ...deps, writeSettingsKeys: async (v) => { calls.push(v); throw new Error('disk'); }, emitFlags: () => calls.push('emit') }), /disk/);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].flags, { smartRunNaming: true });
+  assert.equal(readFileSync(settingsPath(), 'utf8'), bytes);
+});
+
+test('POST /api/setup/apply: the flag change reaches the flag events; a locked flag is a 400', async () => {
+  seed({});
+  const seen = [];
+  const on = (m) => seen.push(m);
+  flagsMod.flagEvents.on('changed', on);
+  try {
+    const res = await post({ flags: { smartRunNaming: true } });
+    assert.equal(res.status, 202);
+    await settled((await res.json()).id);
+    assert.equal(seen.at(-1)?.smartRunNaming, true);
+  } finally { flagsMod.flagEvents.off('changed', on); }
+  await withFlagsEnv('smartRunNaming', async () => {
+    const res = await post({ flags: { smartRunNaming: false } });
+    assert.equal(res.status, 400);
+    const j = await res.json();
+    assert.equal(j.field, 'flags.smartRunNaming');
+    assert.equal(j.code, 'FLAG_LOCKED');
+  });
 });

@@ -1,4 +1,3 @@
-// test/requirements-brief.test.mjs — the product brief without I/O: shape and caps, the reply check, merge, text edits, rendering (A7 design §3, §4, D4, D6).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -10,7 +9,6 @@ import { RoundError } from '../src/core/requirements/round.mjs';
 import { RequirementsError } from '../src/core/requirements/spec.mjs';
 
 const WIN = process.platform === 'win32';
-/** normalizeBrief takes the reply TEXT (as the job passes it): tests write the object and send its JSON. */
 const nb = (raw, o = {}) => normalizeBrief(JSON.stringify(raw), o);
 const area = (name, extra = {}) => ({ name, text: `${name} text`, status: 'exists', files: [], added: null, belongsTo: null, ...extra });
 
@@ -33,7 +31,6 @@ test('relPath: separators, cwds, fallback, ./, rejects', () => {
   assert.equal(relPath('/tmp/x/auto-look-ab12cd34/src/a.mjs', { cwds: ['/tmp/x/auto-look-ab12cd34/'] }), 'src/a.mjs');
   assert.equal(relPath('C:\\Users\\me\\tmp\\requirements\\auto-look-ab12cd34\\src\\a.mjs'), 'src/a.mjs');
   assert.equal(relPath('C:\\Users\\me\\tmp\\requirements\\auto-look-ab12cd34\\src\\a.mjs', { cwds: ['C:\\Users\\me\\tmp\\requirements\\auto-look-ab12cd34'] }), 'src/a.mjs');
-  // a real-path variant: the model reports /private/var/…, the job passes both spellings
   assert.equal(relPath('/private/var/w/auto-look-ab12cd34/src/a.mjs', { cwds: ['/var/w/auto-look-ab12cd34', '/private/var/w/auto-look-ab12cd34'] }), 'src/a.mjs');
   assert.equal(relPath('/private/var/w/other/src/a.mjs', { cwds: ['/var/w/other', '/private/var/w/other'] }), 'src/a.mjs');
   assert.equal(relPath('/elsewhere/src/a.mjs', { cwds: ['/var/w/other'] }), null);
@@ -224,14 +221,12 @@ test('parseSectionValue: areas keep files, added and belongsTo by name; free tex
   assert.deepEqual(out[3], { name: 'No colon here', text: '', status: null, files: [], added: null, belongsTo: null });
   assert.equal(sectionText('areas', [out[3]]), 'No colon here:');
   assert.deepEqual(parseSectionValue('areas', 'No colon here:', []), [out[3]]);
-  // an added area's text may be 1000, an ordinary one 500
   const long = parseSectionValue('areas', `Gift: ${'y'.repeat(900)}\nOther: ${'z'.repeat(900)}`, current);
   assert.equal(long[0].text.length, 900);
   assert.equal(long[1].text.length, 500);
 });
 
 test('parseSectionValue: names holding ": " survive a save when they are current names (the longest match first)', () => {
-  // an added area named after a feature title with a colon, filed under another area (D6 / D11 markers kept)
   const gift = area('Checkout: gift message', { added: { feature: 'FEAT-7', at: 't' }, belongsTo: 'Orders', files: ['slip.mjs'], status: null, text: 'a note: printed on the slip' });
   const plain = area('Admin: billing', { status: 'partly', files: ['b.mjs'] });
   const checkout = area('Checkout', { files: ['c.mjs'] });
@@ -239,14 +234,11 @@ test('parseSectionValue: names holding ": " survive a save when they are current
   const text = sectionText('areas', areas);
   assert.equal(text, 'Checkout: gift message: a note: printed on the slip\nAdmin: billing (partly): Admin: billing text\nCheckout (exists): Checkout text');
   assert.deepEqual(parseSectionValue('areas', text, areas), areas, 'round trip unchanged');
-  // edited text keeps the matched area's markers; a shorter current name ("Checkout") does not steal the line
   const out = parseSectionValue('areas', 'checkout: GIFT MESSAGE: changed\nAdmin: billing:\nCheckout: gift message is now on every order', areas);
   assert.deepEqual(out[0], { ...gift, name: 'checkout: GIFT MESSAGE', text: 'changed' });
   assert.deepEqual(out[1], { ...plain, status: null, text: '' });
   assert.deepEqual(out[2], { ...checkout, status: null, text: 'gift message is now on every order' }, 'only the name followed by ": " or nothing matches');
-  // no current name matches: the first ": " splits, as before
   assert.deepEqual(parseSectionValue('areas', 'New: thing: here', areas), [{ name: 'New', text: 'thing: here', status: null, files: [], added: null, belongsTo: null }]);
-  // users and terms
   const users = [{ name: 'Admin: billing', can: 'refunds orders: in full' }, { name: 'Admin', can: 'manages' }];
   assert.equal(sectionText('users', users), 'Admin: billing: refunds orders: in full\nAdmin: manages');
   assert.deepEqual(parseSectionValue('users', sectionText('users', users), users), users);
@@ -263,7 +255,6 @@ test('parseSectionValue: a name the owner gives twice is refused (BAD_REQUEST na
   refused(() => parseSectionValue('users', [{ name: 'A', can: '1' }, { name: 'a ', can: '2' }], []), 'Two users are called “A”; give each its own name.');
   refused(() => parseSectionValue('users', 'Admin: billing: x\nADMIN: BILLING: y', [{ name: 'Admin: billing', can: 'x' }]), 'Two users are called “Admin: billing”; give each its own name.');
   refused(() => parseSectionValue('terms', 'Order: one\nORDER: two', []), 'Two terms are called “Order”; give each its own name.');
-  // distinct names pass; a name repeated past the cap is the duplicate the owner is told about, not the cap
   assert.equal(parseSectionValue('areas', 'Orders: a\nOrder: b', current).length, 2);
   refused(() => parseSectionValue('areas', Array.from({ length: 25 }, (_, i) => `A${i % 20}: x`).join('\n'), []), 'Two areas are called “A0”; give each its own name.');
 });
@@ -319,7 +310,6 @@ test('renderBriefForPrompt: sections, no files, provenance first', () => {
   assert.ok(t.includes('What exists today:\n- Orders (partly): checkout\n- Orders: Gift: slip'));
   assert.ok(!t.includes('secret-path'));
   assert.ok(!renderBriefForPrompt(s).startsWith('Made from'));
-  // the provenance is a finished line: the object form is gone
   assert.throws(() => renderBriefForPrompt(s, { provenance: { branch: 'main', sha: 'abcdef0123456', at: '2026-10-01T10:00:00.000Z' } }), TypeError);
 });
 
@@ -338,7 +328,6 @@ test('renderBriefForPrompt: the cap drops trailing areas, then terms, with a cou
   assert.equal(Number(m[1]) + (full.match(/- Area\d+/g) || []).length, 20);
   const small = renderBriefForPrompt(sample());
   assert.ok(!small.includes('more)'));
-  // terms go only after every area is gone
   const termHeavy = {
     product: 'p', users: [], areas: [],
     terms: Array.from({ length: 30 }, (_, i) => ({ term: `Term${i}`, meaning: 'm'.repeat(300) })),
@@ -472,7 +461,6 @@ test('buildBriefPrompt: the rendered current brief is data (asData), so a sectio
   assert.equal(p.split('</current_brief>').length, 2, 'only the closing tag itself');
 });
 
-// Task 6 review: a workspace export names the member project on each provenance line.
 test('renderBriefMarkdown: a workspace brief names each member on its provenance line; assertBriefSection', () => {
   const md = renderBriefMarkdown({
     scopeType: 'workspace', sections: sample(), madeAt: '2026-10-01T10:00:00.000Z',
@@ -489,7 +477,6 @@ test('renderBriefMarkdown: a workspace brief names each member on its provenance
   assert.throws(() => assertBriefSection('actors'), (e) => e.code === 'BAD_REQUEST' && /unknown section "actors"/.test(e.message));
 });
 
-// A8: the brief's documents (plans/requirements-a8-design.md §4, D6). A7's output for this input, captured before A8.
 const A7_BRIEF_PROMPT = "<scope>Shop</scope>\n\n<project_notes>\nSells shoes\n</project_notes>\n\n<current_brief>\nWhat the product does:\nA shop.\n</current_brief>\n\n<edited_by_product_owner>\nWhat the product does\n</edited_by_product_owner>\n\nThe working directory, /w/auto-look-0a1b2c3d, is a checkout of the project.\n\nReply with ONLY the JSON object described in the system prompt.";
 const A7_BRIEF_TEXT = 'Made from main @ abc1234 on 2026-10-01.\n\nWhat the product does:\nA shop.\n\nWho uses it:\n- Customer: buys.';
 const PROMPT_ARGS = { scopeName: 'Shop', notes: 'Sells shoes', current: { product: 'A shop.', users: [], terms: [], areas: [] }, edited: { product: true }, cwd: '/w/auto-look-0a1b2c3d' };

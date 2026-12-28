@@ -1,4 +1,3 @@
-// test/helpers/mk-marketplaces-fixtures.mjs — P7 marketplace entries as GET /api/marketplaces answers after P2.
 export const NOTE0 = 'plugins/example-models/worca-cc-plugin.json: models[0] ("example-stable"): env key "CLAUDE_CODE_SUBAGENT_MODEL" is reserved — ignored';
 export const SKIP = 'worca-cc-marketplace.json: plugins/x/worca-cc-plugin.json not found in repo — skipped';
 const inv = (o) => ({ agents: [], scripts: [], taskSources: [], chatChannels: [], models: [], modelSecrets: [], mcpServers: [],
@@ -35,18 +34,14 @@ export const EXAMPLE = {
 };
 export const LOCAL = { id: 'Users-dp-mkt-0badf00d', name: 'dp/mkt', url: '/Users/dp/mkt', lastSync: null, lastError: null, warnings: [], plugins: [] };
 export const GITLAB = { id: 'gitlab.com-a-m-12345678', name: 'a/m', url: 'https://gitlab.com/a/m', needsGit: true, lastSync: null, lastError: null, warnings: [], plugins: [] };
-/** An installed row as GET /api/plugins answers after P1. */
 export const row = (name, o = {}) => ({ name, version: '1.0.0', pinnedSha: 'a'.repeat(40), repo: null, subdir: '', marketplace: null,
   marketplaceName: null, enabled: true, linked: false, broken: false, apiMismatch: null, ignored: [], scriptRuntimes: {},
   contributions: { agents: 0, scripts: 0, taskSources: 1, chatChannels: 0, models: 0, mcpServers: 0, skills: 0, workflows: 0 },
   pythonMissing: false, mcpSets: [], skillSets: [], description: null, ref: null, latest: null,
   setup: { ok: true, missing: [], noProfiles: [] }, notes: [], ...o });
 
-// The server the booted-app suites (test/ui-marketplace-marketplaces*.test.mjs) talk to.
 export const POLICY = { projects: [], workspaces: [], scopes: { projects: [], workspaces: [] }, homes: [], requirements: [], blockedPlugins: [], anyEnabled: false };
 
-// The server's answers: `api(method, path, body, state)` answers what a test cares about ({status, body}); undefined →
-// the defaults below. Every request is recorded in `calls` as { method, path, body }.
 export function marketplaceApi({ api = () => undefined, marketplaces = [OFFICIAL, EXAMPLE], plugins = [], orphans = [] } = {}) {
   const calls = [];
   const state = { marketplaces, plugins, orphans };

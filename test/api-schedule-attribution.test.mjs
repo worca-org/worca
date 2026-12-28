@@ -1,6 +1,3 @@
-// test/api-schedule-attribution.test.mjs — step 4 over HTTP: a schedule/ticket records who made it
-// (the request's identity, via WORCA_IDENTITY_HEADER here), every change records who changed it,
-// and GET /api/schedules exposes createdBy / updatedBy. No actor is ever taken from a body.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -25,7 +22,7 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   process.env.WORCA_IDENTITY_HEADER = H;
-  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';   // X1: the in-process server's callers are loopback
+  process.env.WORCA_IDENTITY_TRUSTED_PROXIES = '127.0.0.1,::1';
   const mod = await import('../ui/server.mjs');
   srv = appServer(mod.app);
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));

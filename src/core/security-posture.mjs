@@ -1,10 +1,3 @@
-// src/core/security-posture.mjs — the instance's security posture as Worca's own server process sees it
-// (GET /api/security/posture: Settings › General › Security, the setup assistant's "Where agents run" in a box;
-// docs/security-overview.md). `worca container status` (src/cli/container-hardened.mjs) reads the running box from
-// the host through docker; this module never calls docker. It reads the process environment the compose files set
-// and a few facts the caller passes in, and says "unknown" for what only the host can see.
-//
-// Pure apart from boxImageInside's spec lookup, which the caller injects.
 import { brokerEnabled } from './broker-client.mjs';
 import { agentIdentity } from './agent-user.mjs';
 import { readEgressPolicy } from './egress-proxy.mjs';
@@ -12,24 +5,18 @@ import { sidecarConfigured } from './egress-sidecar-client.mjs';
 import { detectDeployment } from './deployment.mjs';
 import { secretsAtRestRow } from '../shared/secret-vault-view.mjs';
 
-/** compose.hardened.yml sets WORCA_BOX=hardened on Worca's container (the label alone is invisible from inside). */
 export const BOX_VAR = 'WORCA_BOX';
-/** compose.image.yml passes the box image's tag (WORCA_IMAGE in the container .env) to Worca. */
 export const BOX_IMAGE_VAR = 'WORCA_BOX_IMAGE';
-/** The box image's Dockerfile (box-image.mjs renderBoxDockerfile) records each project's spec hash it was built for. */
 export const BOX_IMAGE_PROJECTS_VAR = 'WORCA_BOX_IMAGE_PROJECTS';
 export const REBUILD_COMMAND = 'worca container build';
 const SIDECAR_PROXY = 'http://egress:3128';
 
-/** True inside the hardened box (docs/hardened-box.md). */
 export function isHardenedBox(env = process.env) {
   return String(env[BOX_VAR] || '').trim().toLowerCase() === 'hardened';
 }
 
-/** Add project in the hardened box: clone only (POST /api/projects, /bulk and the chat's add card refuse a folder). */
 export const HARDENED_CLONE_ONLY_TEXT = 'In the hardened box, add a project by cloning it from its remote (Clone from URL). A folder here is on the box\'s own disk, not on your machine.';
 
-/** native | container | hardened | hosted: where this Worca runs. */
 export function whereWorcaRuns(env = process.env, { remoteMode = false } = {}) {
   if (isHardenedBox(env)) return 'hardened';
   const d = detectDeployment(env, { remoteMode });
@@ -39,7 +26,6 @@ export function whereWorcaRuns(env = process.env, { remoteMode = false } = {}) {
 const STATUS_VALUE = Object.freeze({ on: 'On', off: 'Off', unknown: 'Unknown' });
 export const WHERE_LABEL = Object.freeze({ native: 'Native install', container: 'Container', hardened: 'Hardened box', hosted: 'Hosted' });
 
-/** `key=sha256:…,key=sha256:…` → [{ key, specHash }] (junk entries dropped). */
 export function parseBoxImageProjects(raw) {
   return String(raw || '').split(',').map((s) => s.trim()).filter(Boolean).map((s) => {
     const i = s.indexOf('=');
@@ -47,13 +33,6 @@ export function parseBoxImageProjects(raw) {
   }).filter((p) => p && /^sha256:[0-9a-f]{64}$/.test(p.specHash));
 }
 
-/**
- * The box image this container runs, as far as Worca inside it can tell: the tag compose passed and, per project the
- * image was built for, whether its spec still matches. A newer base image is visible only on the host
- * (`worca container build --status`). null when the box does not run a built image.
- * @param {{env?: object, specHashOf?: (key: string) => string|null}} o
- * @returns {null | {image: string, state: 'current'|'stale'|'unknown', reasons: string[], command: string, note: string}}
- */
 export function boxImageInside({ env = process.env, specHashOf = () => null } = {}) {
   const image = String(env[BOX_IMAGE_VAR] || '').trim();
   if (!image) return null;
@@ -72,23 +51,6 @@ export function boxImageInside({ env = process.env, specHashOf = () => null } = 
   return { image, state: reasons.length ? 'stale' : 'current', reasons, summary, command: REBUILD_COMMAND, note };
 }
 
-/**
- * One row per protection. status: on | off | unknown (what Worca can tell); value: the chip's words, the same on every
- * surface; tone: the chip's colour by the design system's meaning (docs/design-system.md, Colour): `ok` (green) a
- * protection that is active, `neutral` (grey) a plain value or a choice, `attention` (amber) only where someone must
- * act (a protection this setup should have is off, the sidecar does not answer, a stale image). detail is one plain
- * sentence; `title` holds what is not plain words (an address, a raw error) for a tooltip.
- * @param {object} o
- * @param {object} [o.env]
- * @param {boolean} [o.remoteMode]
- * @param {string} [o.execEnvDefault]     the saved default execution environment ('local' when unset)
- * @param {string} [o.execEnvLabel]       its label ("Local sandbox (Docker)")
- * @param {object|null} [o.proxy]         proxyHost.status() (state, upstream, login, managed, sidecar), or null
- * @param {(key: string) => string|null} [o.specHashOf]
- * @param {{vaultOn: boolean, container: boolean, settingsKeys?: boolean}|null} [o.secretVault]  the secret vault facts, for the "Secrets at rest" row
- * @returns {{where: string, whereLabel: string, rows: {id: string, label: string, status: string, value: string, tone: string,
- *   detail: string, title?: string}[], execEnv: {name: string, label: string, sandboxed: boolean}, boxImage: object|null}}
- */
 export function securityPosture({ env = process.env, remoteMode = false, execEnvDefault = 'local', execEnvLabel = null,
   proxy = null, specHashOf = () => null, secretVault = null } = {}) {
   const where = whereWorcaRuns(env, { remoteMode });
@@ -96,7 +58,6 @@ export function securityPosture({ env = process.env, remoteMode = false, execEnv
   const rows = [];
   const row = (id, label, status, detail, value, tone, title) =>
     rows.push({ id, label, status, value: value || STATUS_VALUE[status], tone, detail, ...(title ? { title } : {}) });
-  // In the hardened box these protections are part of the setup: one that is off needs someone.
   const missing = where === 'hardened' ? 'attention' : 'neutral';
 
   row('where', 'Where Worca runs', boxed ? 'on' : 'off', {
@@ -143,7 +104,6 @@ export function securityPosture({ env = process.env, remoteMode = false, execEnv
       : boxed ? `Agents run inside this ${WHERE_LABEL[where].toLowerCase()}.` : 'Agents run on this machine, not sandboxed.',
     label, name !== 'local' ? 'ok' : 'neutral');
 
-  // Secrets at rest: no row only when the vault facts are not there (they could not be read, or the chat's own posture).
   if (secretVault) rows.push(secretsAtRestRow({ container: !!secretVault.container, vaultOn: !!secretVault.vaultOn, settingsKeys: secretVault.settingsKeys }));
 
   const boxImage = where === 'native' || where === 'hosted' ? null : boxImageInside({ env, specHashOf });

@@ -1,25 +1,20 @@
-// ui/public/team-metrics-timeline.mjs
-// Team metrics → Timeline (docs/team-metrics.md "Timeline"): work items as bars on a calendar,
-// month → week → day, for the people who plan the work rather than run it. Pure DOM: takes the
-// work items built by src/shared/team-metrics/timeline.mjs and returns detached elements; app.js
-// owns fetching, state and the delegated events (every control carries a data-tl-* attribute).
-// Calendar windows are in the viewer's LOCAL time — a PM reads "Thursday", not a UTC day.
+import { button, h } from './dom.mjs';
 import { icon } from './icons.mjs';
 import { makeSwitch } from './switch.mjs';
 import { summarizeWindow, groupByPerson } from '../../src/shared/team-metrics/timeline.mjs';
 import { safeHttpUrl } from '../../src/shared/team-metrics/aggregate.mjs';
+import { clockTime } from '../../src/shared/format.mjs';
 import { TM_FMT } from './team-metrics-view.mjs';
 
 export const TL_ZOOMS = Object.freeze(['month', 'week', 'day']);
 export const TL_MODES = Object.freeze(['items', 'people']);
 export const TL_FILTERS = Object.freeze(['shipped', 'review', 'attention']);
 const HOUR = 3_600_000;
-// Minimum widths; a wider panel stretches the calendar to fill it (timelineWindow's `fit`).
-const DAY_PX = 24;          // month: one day
-const WEEKDAY_PX = 110;     // week: one day
-const HOUR_PX = 52;         // day: one hour
+const DAY_PX = 24;
+const WEEKDAY_PX = 110;
+const HOUR_PX = 52;
 const DAY_FIRST_HOUR = 6;
-const DAY_HOURS = 16;       // 06:00–22:00
+const DAY_HOURS = 16;
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -33,13 +28,10 @@ export const TL_STATUS = Object.freeze({
   done: { label: 'Done', tone: 'slate' },
 });
 
-// ---- calendar ------------------------------------------------------------------------------
-
 const dayStart = (t) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
 const addDays = (t, n) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, d.getHours(), d.getMinutes()).getTime(); };
 const weekStart = (t) => addDays(dayStart(t), -((new Date(t).getDay() + 6) % 7));
 
-/** ISO-8601 week number of the local date `t`. */
 export function isoWeek(t) {
   const d = new Date(t);
   const u = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
@@ -48,11 +40,6 @@ export function isoWeek(t) {
   return Math.ceil(((u - Date.UTC(u.getUTCFullYear(), 0, 1)) / 86_400_000 + 1) / 7);
 }
 
-/**
- * The calendar window a zoom shows around `anchor`: { s, e (exclusive), W (px) }. `fit` is the
- * width available for the calendar: W grows to it, never below the zoom's minimum (the panel then
- * scrolls sideways).
- */
 export function timelineWindow(zoom, anchor, { fit = 0 } = {}) {
   const a = new Date(anchor);
   const width = (min) => Math.max(min, Math.floor(Number(fit) || 0));
@@ -66,7 +53,6 @@ export function timelineWindow(zoom, anchor, { fit = 0 } = {}) {
   return { s, e, W: width(Math.round((e - s) / 86_400_000) * DAY_PX) };
 }
 
-/** Previous / next period (dir −1 / +1). Month steps land mid-day on the 1st. */
 export function shiftAnchor(zoom, anchor, dir) {
   const a = new Date(anchor);
   if (zoom === 'month') return new Date(a.getFullYear(), a.getMonth() + dir, 1, 12).getTime();
@@ -76,7 +62,6 @@ export function shiftAnchor(zoom, anchor, dir) {
 export const fmtDay = (t) => { const d = new Date(t); return `${WD[d.getDay()]} ${d.getDate()} ${MON[d.getMonth()]}`; };
 const hhmm = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
-/** "45m", "3h 10m", "2d 4h" — how long, in the words a PM uses. */
 export function fmtSpan(ms) {
   if (ms == null || !Number.isFinite(ms)) return '—';
   const m = Math.max(0, Math.round(ms / 60_000));
@@ -86,25 +71,8 @@ export function fmtSpan(ms) {
   return hrs ? `${d}d ${hrs}h` : `${d}d`;
 }
 
-// ---- DOM helpers ---------------------------------------------------------------------------
-
-function h(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-function btn(doc, cls, text, data = {}) {
-  const b = h(doc, 'button', cls, text);
-  b.type = 'button';
-  for (const [k, v] of Object.entries(data)) b.dataset[k] = String(v);
-  return b;
-}
 const px = (n) => `${Math.round(n * 10) / 10}px`;
 
-// ---- the page ------------------------------------------------------------------------------
-
-/** [label, items][]: by project, or by person (groupByPerson: one person across runs and PRs). */
 function groupItems(items, mode, known) {
   if (mode === 'people') return groupByPerson(items, { known }).map((g) => [g.key ? g.label : '', g.items]);
   const groups = new Map();
@@ -118,7 +86,7 @@ function groupItems(items, mode, known) {
 function tiles(doc, sum, { filter }) {
   const row = h(doc, 'div', 'tl-tiles');
   const tile = ({ f, tone, label, value, sub }) => {
-    const t = f ? btn(doc, `card stat-tile tl-tile tl-t-${tone}`, null, { tlFilter: f }) : h(doc, 'div', 'card stat-tile tl-tile');
+    const t = f ? button(doc, null, { cls: `card stat-tile tl-tile tl-t-${tone}`, data: { tlFilter: f } }) : h(doc, 'div', 'card stat-tile tl-tile');
     if (f) t.setAttribute('aria-pressed', String(filter === f));
     const l = h(doc, 'div', 'stat-label');
     if (tone) l.append(h(doc, 'i', 'tl-dot'));
@@ -143,7 +111,6 @@ function tiles(doc, sum, { filter }) {
   return row;
 }
 
-/** One line on where merge data comes from, only when something is missing. */
 export function prNotice(doc, { status = null, loading = false, prKnown = false } = {}) {
   const parts = [];
   if (loading) parts.push('Checking pull requests…');
@@ -172,7 +139,6 @@ export function prNotice(doc, { status = null, loading = false, prKnown = false 
   n.setAttribute('role', 'status');
   for (const [i, p] of parts.entries()) {
     if (i) n.append(h(doc, 'br'));
-    // `code` spans for the two commands, text for the rest.
     p.split(/(`[^`]+`)/).forEach((seg) => n.append(seg.startsWith('`') ? h(doc, 'code', null, seg.slice(1, -1)) : doc.createTextNode(seg)));
   }
   return n;
@@ -188,7 +154,7 @@ function crumbs(doc, zoom, anchor) {
   parts.forEach((p, i) => {
     if (i) nav.append(h(doc, 'span', 'tl-sep', '›'));
     if (i === parts.length - 1) { const cur = h(doc, 'span', 'tl-crumb-cur', p.label); cur.setAttribute('aria-current', 'true'); nav.append(cur); }
-    else nav.append(btn(doc, 'tl-crumb', p.label, { tlZoom: p.z }));
+    else nav.append(button(doc, p.label, { cls: 'tl-crumb', data: { tlZoom: p.z } }));
   });
   return nav;
 }
@@ -196,9 +162,9 @@ function crumbs(doc, zoom, anchor) {
 function controls(doc, { zoom, anchor, mode, outside, hasOutside }) {
   const bar = h(doc, 'div', 'tl-controls');
   const left = h(doc, 'div', 'tl-nav');
-  const prev = btn(doc, 'btn btn-sm tl-step', '‹', { tlShift: -1 }); prev.setAttribute('aria-label', `Previous ${zoom}`);
-  const next = btn(doc, 'btn btn-sm tl-step', '›', { tlShift: 1 }); next.setAttribute('aria-label', `Next ${zoom}`);
-  left.append(prev, next, btn(doc, 'btn btn-sm tl-today', 'Today', { tlToday: 1 }), crumbs(doc, zoom, anchor));
+  const prev = button(doc, '‹', { size: 'sm', cls: 'tl-step', data: { tlShift: -1 } }); prev.setAttribute('aria-label', `Previous ${zoom}`);
+  const next = button(doc, '›', { size: 'sm', cls: 'tl-step', data: { tlShift: 1 } }); next.setAttribute('aria-label', `Next ${zoom}`);
+  left.append(prev, next, button(doc, 'Today', { size: 'sm', cls: 'tl-today', data: { tlToday: 1 } }), crumbs(doc, zoom, anchor));
   const right = h(doc, 'div', 'tl-opts');
   if (hasOutside) {
     const { row: lbl, input: cb } = makeSwitch(doc, { label: 'PRs outside Worca', checked: !!outside, rowClass: 'tl-toggle', data: { tlOutside: '1' } });
@@ -210,7 +176,7 @@ function controls(doc, { zoom, anchor, mode, outside, hasOutside }) {
   const seg = h(doc, 'div', 'seg tl-mode');
   seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Group by');
   for (const [m, label] of [['items', 'Work items'], ['people', 'People']]) {
-    const b = btn(doc, m === mode ? 'on' : '', label, { tlMode: m });
+    const b = button(doc, label, { cls: m === mode ? 'on' : '', data: { tlMode: m } });
     b.setAttribute('aria-pressed', String(m === mode));
     seg.append(b);
   }
@@ -220,7 +186,6 @@ function controls(doc, { zoom, anchor, mode, outside, hasOutside }) {
 }
 
 function mergedPips(doc, n) {
-  // Up to two diamonds; more merges on one day read as "◆ 5" so the narrow month cell never overflows.
   const p = h(doc, 'span', 'tl-pips');
   if (n > 2) { p.append(h(doc, 'i'), h(doc, 'em', null, String(n))); p.title = `${n} merged`; return p; }
   for (let i = 0; i < n; i++) p.append(h(doc, 'i'));
@@ -260,7 +225,7 @@ function header(doc, { zoom, win, X, items, now }) {
     const l = X(t); const w = X(next) - l;
     const we = d.getDay() === 0 || d.getDay() === 6;
     cols.push({ l, w, we });
-    const cell = btn(doc, `tl-hcell${t === today ? ' is-today' : ''}`, null, { tlDay: t });
+    const cell = button(doc, null, { cls: `tl-hcell${t === today ? ' is-today' : ''}`, data: { tlDay: t } });
     cell.title = `Zoom to ${fmtDay(t)}`;
     cell.style.left = px(l); cell.style.width = px(w);
     cell.append(h(doc, 'span', 'tl-wd', zoom === 'month' ? WD[d.getDay()][0] : WD[d.getDay()]),
@@ -269,7 +234,7 @@ function header(doc, { zoom, win, X, items, now }) {
     if (zoom === 'month' && (d.getDay() === 1 || t === win.s)) {
       const end = Math.min(addDays(weekStart(t), 7), win.e);
       const wl = X(t); const ww = X(end) - wl;
-      const wk = btn(doc, 'tl-hcell tl-week', ww > 60 ? `Week ${isoWeek(t)}` : String(isoWeek(t)), { tlWeek: t });
+      const wk = button(doc, ww > 60 ? `Week ${isoWeek(t)}` : String(isoWeek(t)), { cls: 'tl-hcell tl-week', data: { tlWeek: t } });
       wk.title = `Zoom to week ${isoWeek(t)}`;
       wk.style.left = px(wl); wk.style.width = px(ww);
       weeks.push(wk);
@@ -285,11 +250,10 @@ function bar(doc, it, { X, zoom, now }) {
   const width = Math.max(X(it.end) - left, 14);
   const rel = (t) => X(t) - left;
   const st = TL_STATUS[it.status];
-  const hit = btn(doc, 'tl-hit', null, { tlItem: it.key });
+  const hit = button(doc, null, { cls: 'tl-hit', data: { tlItem: it.key } });
   hit.style.left = px(left); hit.style.width = px(width);
   hit.setAttribute('aria-label', `${it.title}: ${st.label}`);
   if (it.kind === 'pr') {
-    // No runs: the bar is the pull request itself, from opened (a hollow start) to merged/closed.
     hit.append(h(doc, 'i', 'tl-pr-start'));
   } else {
     const span = h(doc, 'i', 'tl-span');
@@ -356,16 +320,6 @@ function legend(doc) {
   return l;
 }
 
-/**
- * @param {object} m
- * @param {object[]} m.items   buildWorkItems() output (the whole scope; the window filters).
- * @param {'month'|'week'|'day'} m.zoom
- * @param {number} m.anchor    a time inside the period shown.
- * @param {'items'|'people'} m.mode
- * @param {string|null} m.filter  one of TL_FILTERS, from the tiles.
- * @param {object|null} m.prStatus  resolveRunPrs().status; m.prLoading while it is out.
- * @param {number} [m.fit]  px available for the calendar (the card's width minus the labels).
- */
 export function renderTimeline(m, { doc = globalThis.document } = {}) {
   const { items: all = [], zoom = 'month', anchor = Date.now(), mode = 'items', filter = null, now = Date.now(), prStatus = null, prLoading = false, fit = 0, outside = true } = m;
   const hasOutside = all.some((it) => it.kind === 'pr');
@@ -436,14 +390,14 @@ export function renderTimeline(m, { doc = globalThis.document } = {}) {
   return root;
 }
 
-/** The card a bar opens: what it is, where it stands, and the runs behind it. */
 export function renderTimelinePopover(it, { doc = globalThis.document, now = Date.now() } = {}) {
   const st = TL_STATUS[it.status];
-  const pop = h(doc, 'div', `tl-pop tl-t-${st.tone}`);
+  const pop = h(doc, 'div', `pop tl-pop tl-t-${st.tone}`);
   pop.setAttribute('role', 'dialog');
   pop.setAttribute('aria-label', it.title);
   const top = h(doc, 'div', 'tl-pop-top');
-  const close = btn(doc, 'btn btn-sm btn-quiet btn-icon tl-pop-x', null, { tlClose: 1 }); close.setAttribute('aria-label', 'Close'); close.append(icon(doc, 'x', 14));
+  const close = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon tl-pop-x',
+    data: { tlClose: 1 } }); close.setAttribute('aria-label', 'Close'); close.append(icon(doc, 'x', 14));
   top.append(h(doc, 'span', 'tl-pill', it.status === 'done' && it.prKnown && !it.prs.length ? 'Done, no PR' : st.label), close);
   pop.append(top);
   const outside = it.kind === 'pr';
@@ -483,7 +437,7 @@ export function renderTimelinePopover(it, { doc = globalThis.document, now = Dat
   runs.append(h(doc, 'span', 'tl-attempts-h', 'Runs'));
   for (const r of it.runs) {
     const line = h(doc, 'div', 'tl-att mono');
-    line.append(h(doc, 'i', `tl-att-dot is-${r.result}`), `${fmtDay(r.s)}, ${hhmm(r.s)}`, h(doc, 'span', 'tl-att-r', `${fmtSpan(r.e - r.s)} · ${r.result}`));
+    line.append(h(doc, 'i', `tl-att-dot is-${r.result}`), `${fmtDay(r.s)}, ${clockTime(r.s)}`, h(doc, 'span', 'tl-att-r', `${fmtSpan(r.e - r.s)} · ${r.result}`));
     runs.append(line);
   }
   pop.append(runs);

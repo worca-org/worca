@@ -1,16 +1,8 @@
-// ui/public/graph/session-layer.mjs
-// The One session tray layer (05 §4.1): `div.gv-sessions` at z 0 inside `.gv-world`, before `svg.gv-wires`, holding
-// one `div.gv-sess` per session behind its cards, each with its header strip. Trays are placed with inline px from
-// sessionRects (the model, never a measure), and a style write happens only when a rect changed (the wire dCache
-// pattern). The view decides WHEN to paint; this file owns the DOM. The member chip `span.nsess` sits in a member's
-// label row, after its title.
 import { icon } from '../icons.mjs';
 
-const STATUSES = ['pending', 'waiting', 'active', 'paused', 'done', 'error', 'stopped', 'interrupted', 'skipped'];   // run-decor's (Task 56)
+const STATUSES = ['pending', 'waiting', 'active', 'paused', 'done', 'error', 'stopped', 'interrupted', 'skipped'];
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-/** The header's words (05 §4.4) for a lanes host. `fallback`: the steps run as separate sessions (the Labs flag is
- *  off, or the engine has no verified sub-agents, C14). */
 export function sessionWords(spec, { engineText, fallback, labels }) {
   const s = spec.settings || {};
   const label = s.label || 'One session';
@@ -28,11 +20,11 @@ export function createSessionLayer(doc, { mode = 'edit' } = {}) {
   const el = doc.createElement('div');
   el.className = 'gv-sessions';
   const edit = mode === 'edit';
-  const trays = new Map();          // key -> { el, head, st, sr, pos, words, text, aria, fallback } (key = sid; a flow row segment: `sid:row`)
-  let rectMap = new Map();          // key -> the painted rect (the composer hit-tests these)
-  const chipped = new Set();        // node ids that carry a chip now
-  const decor = new Map();          // sid -> a run decor's fallback (setChrome): it wins over the paint, both ways (C14)
-  let lastChips = null;             // the last chips() call, replayed when a decor's fallback changes
+  const trays = new Map();
+  let rectMap = new Map();
+  const chipped = new Set();
+  const decor = new Map();
+  let lastChips = null;
 
   function build(sid) {
     const t = doc.createElement('div');
@@ -60,7 +52,6 @@ export function createSessionLayer(doc, { mode = 'edit' } = {}) {
     return { el: t, head, st, sr, pos: '', words: '', text: '', aria: '', fallback: false };
   }
 
-  /** `items`: [{ sid, key?, rect, text, aria, fallback, lone, open? }]. A tray whose key is not listed is removed. */
   function paint(items) {
     const seen = new Set();
     rectMap = new Map();
@@ -88,8 +79,8 @@ export function createSessionLayer(doc, { mode = 'edit' } = {}) {
         t.aria = it.aria;
         t.st.textContent = it.text;
         t.head.setAttribute('aria-label', it.aria);
-        if (!edit) t.head.title = it.text;                // small hosts show the dot only (style.css): the words stay in title
-        t.fallback = Boolean(it.fallback);             // the paint's own answer; a decor's wins over it
+        if (!edit) t.head.title = it.text;
+        t.fallback = Boolean(it.fallback);
         t.el.classList.toggle('fallback', decor.has(it.sid) ? decor.get(it.sid) : t.fallback);
         t.el.classList.toggle('lone', Boolean(it.lone));
         for (const side of ['left', 'right']) t.el.classList.toggle(`open-${side}`, it.open === side || it.open === 'both');
@@ -99,12 +90,6 @@ export function createSessionLayer(doc, { mode = 'edit' } = {}) {
     for (const sid of [...decor.keys()]) if (![...trays.values()].some((t) => t.el.dataset.sessionId === sid)) decor.delete(sid);
   }
 
-  /** Run hosts (Tasks 56-57): class and text toggles only, never a rebuild, on EVERY tray of `sid` (a flow host has one
-   *  per row). A key left out keeps its value (the status too; `status: null` clears it); `right: null` clears the
-   *  right side (applyDecor below expert); `text`, `title` and `aria: null` put back what the last paint wrote.
-   *  `fallback` is the run's own answer (Task 57: "its fallback wins") and holds until the session goes: `true` takes
-   *  the members' "sub-agent" chips away, `false` makes the tray solid and brings them back. A decor that sets it sets
-   *  `text` too. */
   function setChrome(sid, chrome) {
     const c = chrome && typeof chrome === 'object' ? chrome : {};
     const { fallback = null, warn = null, bad = null } = c;
@@ -125,7 +110,6 @@ export function createSessionLayer(doc, { mode = 'edit' } = {}) {
     }
   }
 
-  /** Validation on the header (05 §2.3): red pip + `.bad` for a session's first error, amber + `.warn` otherwise. */
   function setIssues(errBy, warnBy) {
     for (const [, t] of trays) {
       const sid = t.el.dataset.sessionId;
@@ -146,12 +130,9 @@ export function createSessionLayer(doc, { mode = 'edit' } = {}) {
     for (const t of trays.values()) t.el.classList.toggle('sel', t.el.dataset.sessionId === sid);
   }
 
-  /** The member chip, after the title in each member's label row: `chips` = [{ sid, members, chip: 'sub-agent'|'shared'|
-   *  null, fallback, label }]. A card that is no longer a member, or whose session falls back (the paint's `fallback`,
-   *  unless a run decor said otherwise), loses its chip. */
   function chips(nodeEls, list) {
     lastChips = [nodeEls, list];
-    for (const id of [...chipped]) if (!nodeEls.has(id)) chipped.delete(id);   // a deleted card
+    for (const id of [...chipped]) if (!nodeEls.has(id)) chipped.delete(id);
     const want = new Map();
     for (const c of list) {
       if (!c.chip || (decor.has(c.sid) ? decor.get(c.sid) : c.fallback)) continue;

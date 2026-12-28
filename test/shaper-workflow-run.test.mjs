@@ -1,6 +1,3 @@
-// The Shaper (wf_plans) run end to end on the mock, offline: Split writes the list and the briefs, Plan runs once per
-// brief in waves, Sweep writes the index. The workflow is not seeded yet, so each test writes the row into its own
-// temporary home.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, access, readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -8,16 +5,17 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
+import { outsOf } from './helpers/orchestrator-runners.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { writeGraphWorkflow } from '../src/core/workflows.mjs';
-import { runAgentExecution } from '../src/core/graph/executor.mjs';
+import { runAgentExecution, _testing } from '../src/core/graph/executor.mjs';
+import { runClaude } from '../src/core/claude-runner.mjs';
 import { listRunArtifacts, listTasks } from '../src/core/artifacts.mjs';
 import { readPlanIndex } from '../src/core/plan-index.mjs';
 import { GRAPH_SHAPER_WORKFLOW, SHAPER_WORKFLOW_ID } from '../src/core/graph/shaper-workflow.mjs';
 
 useTempHome(after);
 
-// settings/agent lookups resolve under HOME, not WORCA_HOME (test/orchestrator-recovery-release.test.mjs).
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
@@ -34,18 +32,11 @@ after(async () => {
   await rm(sandboxHome, { recursive: true, force: true });
 });
 
-function outsOf(ctx) {
-  const o = {};
-  for (const p of ctx.ports.outputs || []) o[p.id] = { path: ctx.outputs?.[p.id]?.path ?? null, type: p.type };
-  return o;
-}
-
 const shaper = (tag, opts = {}) => createOrchestrator({
   projectDir: gitDir(tag), workflowId: SHAPER_WORKFLOW_ID, prompt: 'Team accounts: roles, invites, billing.',
   claude: { mock: true }, auto: true, ...opts,
 });
 
-/** A `producer` runner that acts only for `nodeId` (Δ3); every other producer node runs as the mock does. */
 const onlyFor = (nodeId, act) => async (ctx) => {
   if (ctx.node?.id !== nodeId) return runAgentExecution(ctx);
   return act(ctx);
@@ -101,8 +92,6 @@ test('planners never ask, Split and Sweep each ask once', { timeout: 120000 }, a
   const asked = [];
   orch.on('question', (q) => {
     asked.push(q);
-    // `question` is emitted BEFORE pendingQuestion is installed: answer next tick, with an option (an empty answer
-    // asks again).
     setImmediate(() => orch.answer(q.id, { answers: [{ id: 'q1', choice: 'Option A' }] }));
   });
   const res = await orch.run();
@@ -117,6 +106,28 @@ test('planners never ask, Split and Sweep each ask once', { timeout: 120000 }, a
   }
   assert.deepEqual(listTasks(orch.pipeline.id).map((t) => [t.id, t.status]),
     [['p1t1', 'done'], ['p1t2', 'done'], ['p2t1', 'done']]);
+});
+
+test('Split\'s answer reaches every Plan slice and Sweep, and not Split\'s own first spawn', { timeout: 120000 }, async () => {
+  const prompts = [];
+  _testing.runClaude = (o) => { prompts.push(o.prompt); return runClaude(o); };
+  try {
+    const orch = shaper('shaper-shared', { auto: false });
+    orch.on('question', (q) => {
+      setImmediate(() => orch.answer(q.id, { answers: [{ id: 'q1', choice: 'Option A' }] }));
+    });
+    const res = await orch.run();
+    assert.equal(res.status, 'done', res.error);
+  } finally {
+    _testing.runClaude = null;
+  }
+  const HEAD = '## Answered at other steps of this run';
+  const shared = prompts.filter((p) => p.includes(HEAD));
+  for (const p of shared) assert.match(p.slice(p.indexOf(HEAD)), /\*\*A:\*\* Option A/);
+  assert.equal(prompts.length, 7);
+  assert.equal(prompts[0].includes(HEAD), false);
+  assert.equal(prompts[1].includes(HEAD), false);
+  assert.equal(shared.length, 5);
 });
 
 test('a list of one runs one planner', { timeout: 120000 }, async () => {
@@ -147,7 +158,6 @@ test('a list of one runs one planner', { timeout: 120000 }, async () => {
 test('the index Sweep writes is the one plan 03 reads', { timeout: 120000 }, async () => {
   const orch = shaper('shaper-index', {
     runners: {
-      // Sweep writes plans.json itself, never through the mock (which would overwrite it).
       producer: onlyFor('n_sweep', async (ctx) => {
         const out = ctx.outputs.index.path;
         const split = JSON.parse(await readFile(join(dirname(out), 'plan-split.json'), 'utf8'));

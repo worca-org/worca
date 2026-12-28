@@ -1,8 +1,3 @@
-/* ---------- shared code editor (scripts workbench §W16) ---------- */
-/* Two layers, one box: the <pre> paints the colours, the textarea above it is
-   transparent ink with a visible caret. Both must share EVERY metric that moves
-   a glyph — font, size, line-height, padding, white-space, tab-size — or the two
-   layers drift apart as the text grows. */
 .code-editor{position:relative;border:1px solid var(--line-2);border-radius:var(--r-ctrl);background:var(--field);overflow:hidden;}
 .code-editor:focus-within{background:var(--field-focus);border-color:var(--ink);}
 .code-editor .code-editor-hl,.code-editor .code-editor-ta{
@@ -13,7 +8,6 @@
 .code-editor .code-editor-hl code{font:inherit;color:inherit;background:none;padding:0;}
 .code-editor .code-editor-ta{position:relative;display:block;width:100%;min-height:0;resize:none;
   overflow:auto;background:transparent;color:transparent;caret-color:var(--ink);outline:none;}
-/* The line-number gutter shares the layers' metrics so one row is one logical line. */
 .code-editor{--ce-gutter:calc(var(--ce-digits,2)*1ch + 18px);}
 .code-editor .code-editor-gutter{position:absolute;inset-block:0;left:0;width:var(--ce-gutter);box-sizing:border-box;
   margin:0;padding:12px 8px 12px 0;font-family:var(--mono);font-size:12px;line-height:1.55;white-space:pre;tab-size:2;
@@ -34,20 +28,8 @@
 .code-editor .code-editor-ta::selection{background:var(--selection);}
 .code-editor.ro{background:var(--field);}
 .code-editor.ro .code-editor-ta{cursor:default;caret-color:transparent;}
-.code-editor :is(.hljs-comment,.hljs-quote,.hljs-punctuation){color:var(--hd-syntax-comment);}
-.code-editor :is(.hljs-keyword,.hljs-operator,.hljs-meta,.hljs-deletion){color:var(--hd-syntax-keyword);}
-.code-editor :is(.hljs-type,.hljs-built_in,.hljs-attr,.hljs-attribute,
-  .hljs-selector-class,.hljs-selector-id,.hljs-selector-tag){color:var(--hd-syntax-type);}
-.code-editor :is(.hljs-string,.hljs-regexp,.hljs-addition){color:var(--hd-syntax-string);}
-.code-editor :is(.hljs-number,.hljs-literal,.hljs-symbol,.hljs-bullet,
-  .hljs-variable,.hljs-template-variable){color:var(--hd-syntax-literal);}
-.code-editor :is(.hljs-title,.hljs-section,.hljs-name){color:var(--hd-syntax-title);}
-.code-editor :is(.hljs-comment,.hljs-quote){font-style:italic;}
 
-
-/* The large editor window: a body-level .viewer-modal (scrim, fixed, centred) above the popover and the
-   Scripts sheet, below #confirm-modal. It is no .card, so the .viewer-modal .card cap does not apply. */
-.viewer-modal.code-editor-modal{z-index:56;}
+.viewer-modal.code-editor-modal{z-index:calc(var(--z-modal) + 6);}
 .code-editor-modal-card{width:min(1400px,94vw);height:90vh;display:flex;flex-direction:column;background:var(--panel);
   border-radius:var(--r-card);box-shadow:var(--shadow-sheet);overflow:hidden;}
 .code-editor-modal-head{display:flex;align-items:center;gap:12px;padding:10px 12px 10px 16px;border-bottom:1px solid var(--line);}

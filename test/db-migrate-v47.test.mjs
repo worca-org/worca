@@ -1,5 +1,3 @@
-// The v47 migration (workspaces.actions_json) is row v47 of the ladder tests in
-// test/db.test.mjs; this file keeps the workspace-stacks persistence round-trip.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';

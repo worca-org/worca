@@ -1,21 +1,24 @@
-// test/parity-crawl.test.mjs — the crawler's pure parts: enumeration (jsdom), actions, normalisation, masks, comparison,
-// coverage and the route catalogue. No browser, no server.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { JSDOM } from 'jsdom';
 import { enumerateIn, serializeDom, actionsFor, CRAWL_TEXT } from '../tools/parity/crawl-page.mjs';
 import { normalizeLine, deriveMasks, compareCrawls, coverage, mutated, loadCalls, crawlSummary, renderCrawlReport, UNEXPLAINED } from '../tools/parity/crawl-compare.mjs';
-import { tabListsOf, catalogue, TAB_ROUTES } from '../tools/parity/crawl-routes.mjs';
+import { tabListsOf, catalogue, TAB_ROUTES, TAB_SOURCES } from '../tools/parity/crawl-routes.mjs';
 import { VARIANTS, FLAG_PASSES, crawlSides } from '../tools/parity/crawl.mjs';
+import { FLAGS } from '../src/shared/flags/registry.mjs';
 
+const { key: FLAG_KEY } = FLAGS.find((f) => f.stage === 'experimental' && !f.default);
 const dom = (html) => new JSDOM(`<body>${html}</body>`).window;
 const all = { visible: () => true };
 
 test('enumerateIn finds every interactive kind and keys it stably; duplicate rows and chrome are marked, not dropped', () => {
   const w = dom(`<aside class="sidebar" id="side-rail"><a href="#runs">Runs</a></aside><header class="topnav" id="topnav"><button>Menu</button></header>
     <section data-view="settings"><button data-action="save">Save</button><input name="q"><select><option>a</option><option>b</option></select>
-    <label><input type="checkbox" role="switch" data-flag-switch="flagsDemo"></label><details><summary>More</summary></details>
+    <label><input type="checkbox" role="switch" data-flag-switch="${FLAG_KEY}"></label><details><summary>More</summary></details>
     <span class="info-tip" tabindex="0">i</span><ul><li><a class="runs-row" href="#history/p/1">r1</a></li><li><a class="runs-row" href="#history/p/2">r2</a></li></ul></section>`);
   const els = enumerateIn(w.document, w, all);
   const kinds = Object.fromEntries(els.map((e) => [e.key, e.kind]));
@@ -26,8 +29,8 @@ test('enumerateIn finds every interactive kind and keys it stably; duplicate row
   assert.equal(els.find((e) => e.cls?.includes('info-tip')).kind, 'tip');
   const rows = els.filter((e) => e.cls?.includes('runs-row'));
   assert.deepEqual([rows[0].dupOf, rows[1].dupOf], [null, rows[0].key]);
-  assert.equal(els.find((e) => e.href === '#runs').chrome, true);                       // aside.sidebar#side-rail (index.html:18)
-  assert.equal(els.find((e) => e.key.startsWith('#topnav ')).chrome, true);             // header.topnav#topnav (index.html:215)
+  assert.equal(els.find((e) => e.href === '#runs').chrome, true);
+  assert.equal(els.find((e) => e.key.startsWith('#topnav ')).chrome, true);
   assert.equal(els.find((e) => e.key.includes('button[data-action="save"]')).chrome, false);
 });
 test('actionsFor: type/Enter/Escape for text, next option for select, toggle twice, hover a tip, click then Escape', () => {
@@ -39,6 +42,13 @@ test('serializeDom: one line per visible element, path-prefixed; ids and timesta
   const w = dom('<div id="x"><span data-run-id="0b6f1c2e-1111-4222-8333-944445555666">done 2026-10-31T10:00:00Z</span></div>');
   const lines = serializeDom(w.document, w, all).map(normalizeLine);
   assert.ok(lines.some((l) => l.includes('data-run-id="<uuid>"') && l.includes('done <iso>')), lines.join('\n'));
+});
+test('enumerateIn and serializeDom need nothing from their module: built again from their own text, as in the page, they give the same', () => {
+  const w = dom('<section data-view="settings"><button data-action="save">Save</button><input name="q" value="a"><ul><li><a href="#runs">Runs</a></li></ul></section>');
+  for (const fn of [enumerateIn, serializeDom]) {
+    const pasted = runInNewContext(`(${fn})`);
+    assert.equal(JSON.stringify(pasted(w.document, w, all)), JSON.stringify(fn(w.document, w, all)), fn.name);
+  }
 });
 test('normalizeLine: client-made random ids (Ask suggestions, workflow nodes) are normalised, other ids kept', () => {
   assert.equal(normalizeLine('<span id="ask-suggest-xnrpfl1s"><div data-node-id="n_yb5ygqz0" aria-label="task n_yb5ygqz0">'),
@@ -59,7 +69,7 @@ test('masks come from the control only; a diff outside them fails; a new console
 test('deriveMasks gives every mask a reason from the two control values; anything else is unexplained', () => {
   const r = (dom, extra = {}) => ({ id: 'x', dom, png: 'p', net: [], console: [], ...extra });
   const why = (a, b) => deriveMasks([a], [b]).map((m) => m.why);
-  assert.deepEqual(why(r(['0\t<span>Runs: 2 need you']), r(['0\t<span>Runs: 1 needs you'])), [UNEXPLAINED]);   // words differ too
+  assert.deepEqual(why(r(['0\t<span>Runs: 2 need you']), r(['0\t<span>Runs: 1 needs you'])), [UNEXPLAINED]);
   assert.deepEqual(why(r(['0\t<span>built 1 Nov, 22:39']), r(['0\t<span>built 2 Nov, 04:25'])), ['a number differs (count or time)']);
   assert.deepEqual(why(r(['0\t<li class="row is-found">a']), r(['0\t<li class="row">a'])), ['class differs (transient state)']);
   assert.deepEqual(why(r(['0\t<p>a', '1\t<p>b']), r(['0\t<p>a'])), ['element on one control side only']);
@@ -109,25 +119,34 @@ test('coverage: a registered route never rendered fails the run; a gated one ren
 test('mutated: a non-GET /api call dirties the state; GETs and static files do not', () => {
   assert.equal(mutated(['GET /api/runs 200 {}', 'GET /style.css 200 -']), false);
   assert.equal(mutated(['DELETE /api/projects/p 200 {}']), true);
-  // a call the screen's own load already makes (History's POST /api/history/pr lookup) does not dirty the state
   const load = loadCalls(['POST /api/history/pr 200 {} {}', 'GET /api/runs 200 {} {}']);
   assert.equal(mutated(['POST /api/history/pr 200 {} {}'], load), false);
   assert.equal(mutated(['POST /api/history/pr 200 {} {}', 'POST /api/projects 200 {} {}'], load), true);
 });
-test('tab lists are read by name from app.js; object lists by key: only (never labels, levels or flag names)', () => {
+test('tab lists are read by name; object lists by key: only (never labels, levels or flag names)', () => {
   const src = "const SETTINGS_TABS = ['general', 'tags'];\n"
     + "const HD_TABS = [\n  { key: 'overview', label: 'Overview', level: 'simple' },\n  // a comment: 'nope'\n"
     + "  { key: 'diff', label: 'Diff', show: () => flagOn('design') },\n];\n";
   assert.deepEqual(tabListsOf(src), { SETTINGS_TABS: ['general', 'tags'], HD_TABS: ['overview', 'diff'] });
 });
-test('an unmapped *_TABS list throws instead of being skipped; every list in the real app.js is mapped', () => {
-  assert.throws(() => catalogue({ appJs: 'const NEW_TABS = [\'a\'];', views: [], cards: [], ids: {} }), /unmapped tab list NEW_TABS/);
-  const appJs = readFileSync(new URL('../ui/public/app.js', import.meta.url), 'utf8');
-  for (const name of Object.keys(tabListsOf(appJs))) assert.equal(typeof TAB_ROUTES[name], 'function', `${name} has no route mapping`);
-  assert.ok(tabListsOf(appJs).SETTINGS_TABS.includes('guardrails'));
+test('an unmapped *_TABS list throws instead of being skipped; every tab list of the page is mapped and in a file the crawler reads', () => {
+  assert.throws(() => catalogue({ source: 'const NEW_TABS = [\'a\'];', views: [], cards: [], ids: {} }), /unmapped tab list NEW_TABS/);
+  const root = fileURLToPath(new URL('../ui/public/', import.meta.url));
+  const files = readdirSync(root, { recursive: true }).map((f) => f.replaceAll('\\', '/')).filter((f) => /\.m?js$/.test(f) && !f.startsWith('vendor/'));
+  const found = new Map(); const lists = {};
+  for (const f of files) for (const [name, tabs] of Object.entries(tabListsOf(readFileSync(join(root, f), 'utf8')))) { assert.ok(!(name in lists), `${name} sits in two files`); found.set(name, f); lists[name] = tabs; }
+  found.delete('CX_TABS');
+  assert.deepEqual([...found.keys()].sort(), ['HD_TABS', 'PD_TABS', 'PROJ_TABS', 'RD_TABS', 'SETTINGS_FORM_TABS', 'SETTINGS_TABS', 'TP_TABS', 'WD_TABS', 'WS_TABS']);
+  for (const [name, f] of found) {
+    assert.equal(typeof TAB_ROUTES[name], 'function', `${name} has no route mapping`);
+    assert.ok(lists[name].length > 2, `${name} is read as a list`);
+    assert.ok(TAB_SOURCES.includes(f), `${name} sits in ${f}, which the crawler does not read`);
+  }
+  assert.deepEqual(TAB_SOURCES.filter((f) => ![...found.values()].includes(f)), [], 'a file without a list');
+  assert.ok(lists.SETTINGS_TABS.includes('guardrails'));
 });
 test('GROUP_TABS pairs give their ids, never their labels', () => {
-  const c = catalogue({ appJs: '', views: [], cards: [], groupTabs: [['runs', 'Runs'], ['logs', 'Logs']], ids: { groupId: 'g1' } });
+  const c = catalogue({ source: '', views: [], cards: [], groupTabs: [['runs', 'Runs'], ['logs', 'Logs']], ids: { groupId: 'g1' } });
   assert.ok(c.registered.includes('#group/g1/logs') && c.registered.includes('#group/g1/runs'));
   assert.ok(!c.registered.some((r) => r.startsWith('#feature')), 'the old feature page has no tab routes');
   assert.ok(!c.registered.some((r) => r.includes('Runs')));
@@ -146,8 +165,6 @@ test('every STATIC_ROUTES head (the text before the first "{") is a string the U
   for (const r of STATIC_ROUTES) {
     const head = r.split('{')[0].replace(/\/$/, '');
     const [view, ...rest] = head.slice(1).split('/');
-    // the whole head as a literal, or (a route built by a page's own route(param) helper) its last segment quoted in a
-    // module that also names the view's hash
     const ok = files.some((src) => src.includes(head) || src.includes(`'${head.slice(1)}`) || src.includes(`\`${head.slice(1)}`)
       || (rest.length && src.includes(`#${view}`) && new RegExp(`['\`]${rest.at(-1)}['\`/]`).test(src)));
     assert.ok(ok, `${r}: "${head}" is not in ui/public`);
@@ -186,7 +203,6 @@ test('chordKeys: a modifier chord is one combo, a bare chord lists alternatives;
   const sections = [{ list: null, rows: [{ keys: [['?']] }] }, { list: 'runs', rows: [{ keys: [['J', 'K']] }] }];
   assert.deepEqual(keyProbes(sections), ['j', 'k', 'Escape']);
   assert.deepEqual(keyProbes(sections, { anywhere: true }), ['?', 'j', 'k', 'Escape']);
-  // discovered hashes: seed ids become their keys; a crawl-made id (not in the seed) drops the hash
   const ids = { projectKey: 'sandbox-a2279d8d', pipelineId: '5f2e697d' };
   assert.equal(canonicalHash('#history/sandbox-a2279d8d/5f2e697d/details/logs', ids), '#history/{projectKey}/{pipelineId}/details/logs');
   assert.equal(canonicalHash('#chat/ask_0123abcd', ids), null);
@@ -202,7 +218,7 @@ test('ownerOf: a discovered route has exactly one owner worker, the same on ever
 test('no view is only a detail page any more: the old #feature page is gone, a view is catalogued bare', async () => {
   const { VIEW_ROUTES } = await import('../tools/parity/crawl-routes.mjs');
   assert.deepEqual(VIEW_ROUTES, {});
-  const c = catalogue({ appJs: '', views: ['chat'], cards: [], ids: {} });
+  const c = catalogue({ source: '', views: ['chat'], cards: [], ids: {} });
   assert.ok(c.registered.includes('#chat'));
   assert.ok(!c.registered.some((r) => r.startsWith('#feature')));
 });
@@ -211,20 +227,19 @@ test('normalizeLine: a local server port is normalised (each server has its own)
 });
 test('SEEDED_RANDOM: every page gets the same Math.random sequence (a rotating placeholder picks the same one)', async () => {
   const { SEEDED_RANDOM } = await import('../tools/parity/crawl.mjs');
-  const { runInNewContext } = await import('node:vm');
   const seq = () => JSON.parse(runInNewContext(`${SEEDED_RANDOM}; JSON.stringify([Math.random(), Math.random(), Math.random()])`, { Math: Object.create(Math) }));
   const a = seq(); const b = seq();
   assert.deepEqual(a, b);
   assert.ok(a.every((x) => x >= 0 && x < 1) && new Set(a).size === 3);
 });
-test('FROZEN_INTERVALS: a repeating timer of 1 s or more never fires; a short one and setTimeout still do', async () => {
+test('FROZEN_INTERVALS: a repeating timer of 1 s or more never fires; a short one and setTimeout still do', async (t) => {
   const { FROZEN_INTERVALS } = await import('../tools/parity/crawl.mjs');
-  const { runInNewContext } = await import('node:vm');
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   const fired = [];
   const ctx = { setInterval, clearInterval, setTimeout, fired };
   runInNewContext(`${FROZEN_INTERVALS}; const a = setInterval(() => fired.push('long'), 1000); const b = setInterval(() => fired.push('short'), 20);
     setTimeout(() => fired.push('timeout'), 30); setTimeout(() => { clearInterval(a); clearInterval(b); }, 1300);`, ctx);
-  await new Promise((r) => setTimeout(r, 1400));
+  t.mock.timers.tick(1400);
   assert.ok(!fired.includes('long'), 'the 1 s interval is frozen');
   assert.ok(fired.includes('short') && fired.includes('timeout'));
 });

@@ -1,9 +1,3 @@
-// test/design-build-billing.test.mjs
-// Design P8 Task 5 (L8.11, L8.12, L8.13, L8.28): P2's billing context reaches every spawn of a round (the person who
-// started or continued it pays, the design owner's agent runs it), the per-run cap is what a spawn may spend and no
-// budget left means no spawn, and every design is claimed for its owner's agent at creation, start and Continue, a
-// folder that cannot be claimed stopping it with a reason that names no path. Registries over the mock engine.
-
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { basename } from 'node:path';
@@ -29,7 +23,6 @@ after(async () => {
 });
 useDesignEnv(after);
 
-/** A registry whose every spawn is recorded as `{bill, owner, max, kind}`, read inside the spawn's own context. */
 function mk({ claimDir = () => {}, deps = {} } = {}) {
   const frames = [];
   const spawns = [];
@@ -50,14 +43,12 @@ function mk({ claimDir = () => {}, deps = {} } = {}) {
   return { r, frames, spawns };
 }
 
-/** A recording `claimDir` that throws `fail` while it is set. */
 function claims() {
   const seen = [];
   const rec = { seen, fail: null, claimDir: (dir, opts) => { seen.push([dir, opts]); if (rec.fail) throw rec.fail; } };
   return rec;
 }
 
-/** The two claims of one design, as `registry.claim` makes them. */
 const claimed = (id, owner) => [
   [designDir(id), { owner, mode: 0o2750, sharedFallback: true }],
   [designWorkDir(id), { owner, sharedFallback: true }],
@@ -66,8 +57,6 @@ const claimed = (id, owner) => [
 const ELOOP = () => Object.assign(new Error('/secret/path'), { code: 'ELOOP' });
 const SAFE = "Could not prepare this design's folder (ELOOP)";
 
-/** A build of `design` paused with `total-limit` before its first spawn: worca's total limit is open for `start`,
- *  reached at the spend gate, and open again for the Continue (`blocked` is asked once per check). */
 async function pausedBeforeSpawn(readCaps) {
   let asked = 0;
   const reg = mk({ deps: { readCaps, budgetStatus: () => ({ blocked: (asked += 1) === 2 }) } });
@@ -111,7 +100,6 @@ test('maxBudgetUsd is what is left under the per-run cap', async () => {
   assert.ok(capped.spawns.length > 0);
   assert.equal(capped.spawns[0].max, 6);
 
-  // M13: Design has no spending limit of its own, so no per-run cap means no budget flag.
   const open = await pausedBeforeSpawn(async () => ({ perRunCapUsd: null, totalCapUsd: null }));
   updateBuild(open.buildId, { costUsd: 4 });
   open.r.continueBuild({ designId: open.d.id, buildId: open.buildId, by: 'ada@example.com' });
@@ -131,7 +119,6 @@ test('no budget left means no spawn, never an uncapped one', async () => {
   const after = framesOf(frames.slice(from), 'design-build').filter((f) => f.buildId === buildId);
   assert.ok(after.length > 0, 'the Continue drove the round');
   assert.deepEqual([after.at(-1).status, after.at(-1).reason], ['paused', 'total-limit']);
-  // A remaining budget at or below zero still caps the process at a cent: a non-positive one would mean no flag.
   assert.equal(processBudgetUsd({ remainingUsd: -1 }), 0.01);
   r.pauseAll(); await r.settled();
 });
@@ -179,7 +166,6 @@ test('M6: a work/ that cannot be claimed stops the start and the Continue, the d
   r.pauseAll();
   await r.settled();
   const ran = spawns.length;
-  // Only a work/ refuses (swapped for a folder or link worca does not own): the design folder's claim passes.
   const workOnly = (id) => (dir, opts) => { c.seen.push([dir, opts]); if (dir === designWorkDir(id)) throw ELOOP(); };
 
   c.seen.length = 0;
@@ -213,7 +199,6 @@ test('a design is claimed for its owner at creation, start and continue', async 
   const c = claims();
   const { r } = mk({ claimDir: c.claimDir });
 
-  // Creation: the creator, once the design's thread is linked.
   const app = express();
   app.use(express.json());
   registerDesignRoutes(app, { deps: { designBuilds: r } });
@@ -246,7 +231,6 @@ test('a design is claimed for its owner at creation, start and continue', async 
   await assert.rejects(r.start({ designId: kept, brief: 'MOCK_SECTIONS=1', by: 'ada@example.com' }), (err) => err.status === 500 && err.message === SAFE);
   c.fail = null;
 
-  // Start and Continue: the design's owner, whoever pressed it; a design with no maker, the person.
   c.seen.length = 0;
   const d = newDesign({ createdBy: 'ada@example.com' });
   const { buildId } = await r.start({ designId: d.id, brief: 'MOCK_HANG_LEAD', by: 'bob@example.com' });

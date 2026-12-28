@@ -1,11 +1,10 @@
-// test/terminal-context.test.mjs — where a run's terminal opens, and what env it starts with (#573).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join, delimiter } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { terminalTargets, terminalEnv, LIVE_WARNING } from '../src/core/terminal/context.mjs';
-import '../src/core/exec-env/index.mjs';   // loads the registry, which registers each backend's secretEnv
+import '../src/core/exec-env/index.mjs';
 import { NO_PROJECT_KEY, noProjectWorkDir } from '../src/core/store.mjs';
 import { createPipeline, newPipelineId, findPipelineRowById } from '../src/core/artifacts.mjs';
 import { membersOfRow } from '../src/core/checkout.mjs';
@@ -28,6 +27,17 @@ test('a paused run with a folder opens it without the warning; one without a fol
   assert.equal(terminalTargets(projectRow({ status: 'paused' })).members[0].warning, undefined);
   const gone = terminalTargets(projectRow({ status: 'paused', branch: JSON.stringify({ feature: 'f', worktreeDir: join(dir, 'nope') }) }));
   assert.equal(gone.members[0].state, 'unavailable');
+});
+
+test('a paused run of an old Worca that never wrote its folder down is unavailable, and the list still comes', () => {
+  const { members } = terminalTargets(projectRow({ status: 'paused', branch: JSON.stringify({ feature: 'f' }) }));
+  assert.deepEqual(members.map((m) => [m.state, m.cwd]), [['unavailable', null]]);
+});
+
+test('a folder run opens its copy only while changes wait in it or it runs: once applied or discarded, work typed in a leftover copy would be lost', () => {
+  const at = (state, live = false) => terminalTargets(projectRow({ status: 'done',
+    branch: JSON.stringify({ workMode: 'folder', copyDir: dir, realDir: '/p/app', changes: { state } }) }), { isLive: () => live }).members[0].cwd;
+  assert.deepEqual([at('pending'), at('applied'), at('discarded'), at('applied', true)], [dir, '/p/app', '/p/app', dir]);
 });
 
 test('a finished run opens its checkout, or asks for one', () => {

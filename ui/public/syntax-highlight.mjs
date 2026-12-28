@@ -1,4 +1,4 @@
-// Bounded, DOM-free syntax highlighting helpers for the History diff viewer.
+import { BY_EXT, BY_NAME, SUPPORTED_LANGUAGE_IDS } from '../../src/shared/hljs-languages.mjs';
 
 export const MAX_HIGHLIGHT_INPUT_BYTES = 100_000;
 export const MAX_HIGHLIGHT_INPUT_ROWS = 3_000;
@@ -7,33 +7,6 @@ export const MAX_HIGHLIGHT_OUTPUT_ROWS = 3_000;
 export const MAX_HIGHLIGHT_OUTPUT_SPANS = 20_000;
 export const MAX_HIGHLIGHT_NESTING = 64;
 
-const BY_EXT = Object.freeze({
-  js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript',
-  ts: 'typescript', mts: 'typescript', cts: 'typescript', tsx: 'typescript',
-  json: 'json', jsonc: 'json', json5: 'json',
-  css: 'css', scss: 'scss', sass: 'scss', less: 'less',
-  html: 'xml', htm: 'xml', xml: 'xml', svg: 'xml', vue: 'xml',
-  md: 'markdown', markdown: 'markdown',
-  yml: 'yaml', yaml: 'yaml', toml: 'ini', ini: 'ini', properties: 'properties',
-  sh: 'bash', bash: 'bash', zsh: 'bash', fish: 'bash',
-  py: 'python', rb: 'ruby', php: 'php', go: 'go', rs: 'rust',
-  java: 'java', kt: 'kotlin', kts: 'kotlin', swift: 'swift', scala: 'scala',
-  c: 'c', h: 'c', cpp: 'cpp', cc: 'cpp', cxx: 'cpp', hpp: 'cpp',
-  cs: 'csharp', sql: 'sql', graphql: 'graphql', gql: 'graphql',
-  proto: 'protobuf', lua: 'lua', pl: 'perl', r: 'r', dart: 'dart',
-  ex: 'elixir', exs: 'elixir', erl: 'erlang', hs: 'haskell', clj: 'clojure',
-  diff: 'diff', patch: 'diff', nix: 'nix', gradle: 'gradle',
-});
-
-const BY_NAME = Object.freeze({
-  dockerfile: 'dockerfile', makefile: 'makefile', gemfile: 'ruby',
-  rakefile: 'ruby', vagrantfile: 'ruby', brewfile: 'ruby',
-});
-
-const codeUnitCompare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-export const SUPPORTED_LANGUAGE_IDS = Object.freeze(
-  [...new Set([...Object.values(BY_EXT), ...Object.values(BY_NAME)])].sort(codeUnitCompare),
-);
 const SUPPORTED = new Set(SUPPORTED_LANGUAGE_IDS);
 
 export function langForPath(pathname) {

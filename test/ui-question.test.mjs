@@ -7,17 +7,6 @@ import { useSharedApp } from './helpers/shared-app-boot.mjs';
 const app = useSharedApp({ before, beforeEach, after });
 const boot = runPageOn(app);
 
-// Behavior tests for the clarify/gate question panel. The panel mounts ONLY on
-// the run page (#running/<id>, `#run-detail .rd-questions .qpanel`); the Runs
-// list row just puts the run in Needs you and names the wait in its subline
-// ("Question", "Workflow review"), and its click opens the page. We boot the REAL
-// app.js against the REAL index.html under jsdom (test/helpers/run-page-boot.mjs),
-// dispatch server frames through the captured WebSocket and capture POST
-// /api/answer via a fetch stub.
-//
-// Each test gets a fresh DOM + a fresh module import (cache-busted) so module
-// top-level state can't leak between cases.
-
 const RUN_ID = 'run-aaa';
 
 function clarifyEvent() {
@@ -25,7 +14,6 @@ function clarifyEvent() {
     id: 'clarify-1',
     kind: 'clarify',
     questions: [
-      // options padded to 3 slots with '' per the clarify contract — UI must filter.
       { id: 'q1', question: 'Where to store sessions?', options: ['Redis', 'Postgres', ''], allowFreeText: true },
       { id: 'q2', question: 'How to handle invalid input?', options: ['Fail fast', '', ''], allowFreeText: true },
     ],
@@ -34,13 +22,10 @@ function clarifyEvent() {
 
 const click = (ctx, el) => el.dispatchEvent(new ctx.window.Event('click', { bubbles: true }));
 
-// The run's row when it sits in Needs you (null when nothing waits on you), and a row's line head, before
-// " · <time>". In Needs you a waiting row reads its stage, or "Needs you" before it has one (runs redesign §3.1).
 const needsRow = (ctx, runId) =>
   ctx.window.document.querySelector(`#runs-list .runs-sec[data-section="needs"] .runs-row[data-run-id="${runId}"]`);
 const rowWord = (row) => row.querySelector('.runs-row-sub').textContent.split(' · ')[0];
 
-// A fetch stub that records /api/answer bodies.
 function answerRecorder() {
   const captured = [];
   const fetchHandler = (url, opts) => {
@@ -56,7 +41,6 @@ function answerRecorder() {
 test('clarify question renders on the run page with lettered options (empty slots filtered); the list row is in Needs you and reads "Question", no panel', async () => {
   const ctx = await boot();
   const panel = await openRunPanel(ctx, { runId: RUN_ID, question: clarifyEvent() });
-  // Captured before the first row leaves for the Runs list (a static NodeList keeps the blocks).
   const blocks = panel.querySelectorAll('.qblock');
   await checkRows([
     { name: 'clarify question renders on the run page; the list row is in Needs you and reads "Question", no panel', run: async () => {
@@ -66,16 +50,13 @@ test('clarify question renders on the run page with lettered options (empty slot
       const blocks = panel.querySelectorAll('.qblock');
       assert.equal(blocks.length, 2, 'one .qblock per question');
 
-      // q1 has 2 real options, q2 has 1 (the '' slots are filtered) => 3 total.
       const opts = panel.querySelectorAll('.qopt');
       assert.equal(opts.length, 3, 'empty option slots are filtered out');
 
-      // Head: count chip + title with the phase label (defaults to phaseKey label).
       assert.ok(panel.querySelector('.qcount'), 'qcount chip present');
       assert.match(panel.querySelector('.qcount').textContent, /2 questions/);
       assert.ok(panel.querySelector('.qpanel-foot .btn-primary'), 'submit button present');
 
-      // The list row only points at it (Needs you + its word) — the panel is not mounted there.
       ctx.showRunning();
       await ctx.settle();
       const card = runCard(ctx, RUN_ID);
@@ -86,16 +67,12 @@ test('clarify question renders on the run page with lettered options (empty slot
       assert.equal(rowWord(card), '2 questions', 'under the Needs you head the row says what is asked');
     } },
     { name: 'each option carries a letter key (A, B, ...) so it can be referenced by name', run: async () => {
-      // The letter rides data-key (the stylesheet draws it as the option's key square);
-      // the text node is the option itself, so the key is never printed twice.
-      // q1: 2 real options -> A Redis, B Postgres.
       const q1opts = blocks[0].querySelectorAll('.qopt');
       assert.equal(q1opts[0].dataset.key, 'A');
       assert.equal(q1opts[0].textContent, 'Redis');
       assert.equal(q1opts[1].dataset.key, 'B');
       assert.equal(q1opts[1].textContent, 'Postgres');
 
-      // q2: 1 real option, letters restart per-question -> A Fail fast.
       const q2opts = blocks[1].querySelectorAll('.qopt');
       assert.equal(q2opts[0].dataset.key, 'A');
       assert.equal(q2opts[0].textContent, 'Fail fast');
@@ -109,19 +86,15 @@ test('selecting an option marks it + submit posts {runId,id,payload:{answers}} w
   const panel = await openRunPanel(ctx, { runId: RUN_ID, question: clarifyEvent() });
   const blocks = panel.querySelectorAll('.qblock');
 
-  // Click the first option of q1 ("Redis").
   const q1opt = blocks[0].querySelectorAll('.qopt')[0];
   click(ctx, q1opt);
   assert.ok(q1opt.classList.contains('sel'), 'clicked option marked .sel');
   assert.equal(q1opt.getAttribute('aria-pressed'), 'true', 'clicked option aria-pressed=true');
-  // Sibling stays unselected.
   const q1opt2 = blocks[0].querySelectorAll('.qopt')[1];
   assert.equal(q1opt2.getAttribute('aria-pressed'), 'false', 'sibling stays unpressed');
 
-  // Click q2's only option ("Fail fast").
   click(ctx, blocks[1].querySelectorAll('.qopt')[0]);
 
-  // Click submit.
   click(ctx, panel.querySelector('.qpanel-foot .btn-primary'));
   await new Promise((r) => setTimeout(r, 0));
 
@@ -136,15 +109,12 @@ test('selecting an option marks it + submit posts {runId,id,payload:{answers}} w
   assert.equal(body.payload.answers[1].id, 'q2');
   assert.equal(body.payload.answers[1].choice, 'Fail fast');
 
-  // 200 must NOT immediately clear the panel — keep pendingQuestion until resume.
   assert.equal(runPanel(ctx).classList.contains('hidden'), false, 'panel still visible after 200');
   assert.equal(ctx.window.document.querySelector('#run-detail .rd-questions').hidden, false, 'question host stays up');
   ctx.showRunning();
   await ctx.settle();
   assert.ok(needsRow(ctx, RUN_ID), 'still in Needs you until a resume event confirms');
 
-  // A following `state` event confirms resume -> panel clears, Needs you drops it.
-  // (The v1 `phase` frame is gone; onState is the client's single resume seam.)
   ctx.dispatch({ type: 'state', runId: RUN_ID, status: 'running' });
   await ctx.settle();
   assert.equal(needsRow(ctx, RUN_ID), null, 'out of Needs you on resume');
@@ -161,7 +131,6 @@ test('free-text answer overrides option selection and is captured as the choice'
   const panel = await openRunPanel(ctx, { runId: RUN_ID, question: clarifyEvent() });
   const blocks = panel.querySelectorAll('.qblock');
 
-  // Select an option in q1, then type free text -> the option must clear.
   const q1opt = blocks[0].querySelectorAll('.qopt')[0];
   click(ctx, q1opt);
   const free = blocks[0].querySelector('.qfree');
@@ -177,8 +146,6 @@ test('free-text answer overrides option selection and is captured as the choice'
 
 test('A2: a hello-seeded pendingQuestion renders the panel when the run page opens (no question event)', async () => {
   const ctx = await boot();
-  // hello seeds the run WITH a pendingQuestion (mid-pause reload: the original
-  // question event is past the replay buffer). No separate `question` dispatched.
   const panel = await openRunPanel(ctx, {
     runId: RUN_ID,
     run: { title: 'Reloaded run', pendingQuestion: { ...clarifyEvent(), type: 'question', runId: RUN_ID } },
@@ -188,7 +155,6 @@ test('A2: a hello-seeded pendingQuestion renders the panel when the run page ope
   assert.equal(panel.classList.contains('hidden'), false, 'panel rendered from the seed');
   assert.equal(panel.querySelectorAll('.qblock').length, 2, 'seeded questions rendered');
 
-  // The list row points at it: Needs you plus its word.
   ctx.showRunning();
   await ctx.settle();
   assert.ok(needsRow(ctx, RUN_ID), 'the seeded question puts the run in Needs you');
@@ -226,12 +192,11 @@ test('gate question renders issues + two decision buttons; approve posts {decisi
 
 test('multi-tab: a question-resolved event clears the run page WITHOUT this tab having answered', async () => {
   const ctx = await boot();
-  const panel = await openRunPanel(ctx, { runId: RUN_ID, question: clarifyEvent() }); // this tab never submits (_answering stays false)
+  const panel = await openRunPanel(ctx, { runId: RUN_ID, question: clarifyEvent() });
   const host = ctx.window.document.querySelector('#run-detail .rd-questions');
   assert.equal(host.hidden, false, 'the run page shows the question first');
   assert.equal(panel.classList.contains('hidden'), false, 'panel visible first');
 
-  // Answered in ANOTHER tab -> the server broadcasts the resolution to this one.
   ctx.dispatch({ type: 'question-resolved', runId: RUN_ID, id: 'clarify-1' });
 
   assert.equal(host.hidden, true, 'question host hides for the non-answering tab');
@@ -245,7 +210,7 @@ test('multi-tab: a question-resolved event clears the run page WITHOUT this tab 
 
 test('a question-resolved for a STALE id leaves a newer pending question untouched', async () => {
   const ctx = await boot();
-  const panel = await openRunPanel(ctx, { runId: RUN_ID, question: clarifyEvent() }); // pending = clarify-1
+  const panel = await openRunPanel(ctx, { runId: RUN_ID, question: clarifyEvent() });
 
   ctx.dispatch({ type: 'question-resolved', runId: RUN_ID, id: 'clarify-OLD' });
 
@@ -258,7 +223,6 @@ test('a question-resolved for a STALE id leaves a newer pending question untouch
 });
 
 test('the row says what is asked (with the ? symbol, for a clarify and a workflow ask), sits in Needs you, and opens the run page without posting', async () => {
-  // Each row boots its own app (a clarify ask, then a workflow ask).
   await checkRows([
     { name: 'a pending question puts the run in Needs you reading what it asks, and its row opens the run page', run: async () => {
       const ctx = await boot();
@@ -303,7 +267,6 @@ test('the row says what is asked (with the ? symbol, for a clarify and a workflo
   ]);
 });
 
-// kind:'questions' (per-agent user questions) in the question panel on the run page.
 function questionsEvent() {
   return {
     id: 'questions-1:s0_0-r1',
@@ -327,7 +290,6 @@ test('kind:questions renders the clarify-style body with the agent name in the h
   assert.equal(panel.querySelector('.qpanel-head b').textContent, 'Plan has questions');
   assert.equal(panel.querySelectorAll('.qopt').length, 2, 'options rendered');
   assert.ok(panel.querySelector('.qfree'), 'free text rendered');
-  // Submit posts the standard answers payload.
   panel.querySelector('.qopt').click();
   panel.querySelector('.qpanel-foot .btn-primary').click();
   await new Promise((r) => setTimeout(r, 0));
@@ -339,8 +301,6 @@ test('kind:questions renders the clarify-style body with the agent name in the h
   assert.equal(body.payload.answers[0].choice, 'Redis');
 });
 
-// The clarify panel shows the agent's confidence per option and preselects its recommendation
-// (night mode, Step 14). Each row boots its own app; the runs here use their own id.
 test('a recommendation shows confidence bars and a Recommended badge, is preselected and posted without a click, a real click confirms it; no confidence renders plain options with nothing preselected', async () => {
   const RUN_ID = 'run-rec-1';
   await checkRows([
@@ -359,7 +319,6 @@ test('a recommendation shows confidence bars and a Recommended badge, is presele
       assert.ok(opts[1].classList.contains('sel'));
       assert.equal(opts[1].getAttribute('aria-pressed'), 'true');
       assert.equal(opts[0].getAttribute('aria-pressed'), 'false');
-      // Preselected is not answered: the "Answered" pill waits for a real click.
       assert.equal(opts[1].dataset.preset, '1');
       panel.querySelector('.btn-primary').dispatchEvent(new ctx.window.Event('click', { bubbles: true }));
       await new Promise((r) => setTimeout(r, 0));

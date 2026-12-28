@@ -12,7 +12,7 @@ const REG = {
   reviewer: { key: 'reviewer', metaVersion: 2, verdict: { filename: 'r.json' },
     inputs: [{ id: 'plan', type: 'md', required: true }],
     outputs: [{ id: 'review', type: 'md', when: 'blocking' }, { id: 'pass', type: 'void', when: 'clean' }] },
-  legacy: { key: 'legacy' },                       // v1-only sidecar: no inputs/outputs
+  legacy: { key: 'legacy' },
 };
 const portsFn = portsFnFor(REG);
 const agent = (id, key) => ({ id, kind: 'agent', key, x: 0, y: 0, config: {} });
@@ -188,4 +188,13 @@ test('a role-review reviewer: a diff spec keeps the reviewer\'s own port ids; a 
   assert.equal(rolePortsOf('diff'), ROLE_REVIEW_DIFF_PORTS);
   for (const t of ['plan', undefined, 'code']) assert.equal(rolePortsOf(t), ROLE_REVIEW_PORTS);
   assert.ok(Object.isFrozen(ROLE_REVIEW_DIFF_PORTS) && Object.isFrozen(ROLE_REVIEW_DIFF_PORTS.outputs[0]));
+});
+
+test('firedOutputs fires nothing for a stopped verdict, blocking or not; plain verdicts are unchanged', () => {
+  const outs = [{ id: 'review', when: 'blocking' }, { id: 'pass', when: 'clean' }, { id: 'log', when: 'always' }];
+  const stopped = { reason: 'plan says stop' };
+  assert.deepEqual(firedOutputs(outs, { issues: [{ severity: 'critical' }], stopped }), []);
+  assert.deepEqual(firedOutputs(outs, { issues: [], stopped }), []);
+  assert.deepEqual(firedOutputs(outs, { issues: [{ severity: 'critical' }] }).map((o) => o.id), ['review', 'log']);
+  assert.deepEqual(firedOutputs(outs, { issues: [] }).map((o) => o.id), ['pass', 'log']);
 });

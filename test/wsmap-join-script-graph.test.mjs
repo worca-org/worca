@@ -1,6 +1,3 @@
-// test/wsmap-join-script-graph.test.mjs — scripts/workspace-map-join.mjs hands the graphify
-// enricher to joinMap: the merged graph lands in the pipeline dir and map.graph points at it
-// (wsmap P7). The script is called the way src/core/graph/script-child.mjs calls it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';

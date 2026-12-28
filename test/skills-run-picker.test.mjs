@@ -1,7 +1,3 @@
-// test/skills-run-picker.test.mjs — New Pipeline › Advanced › Sets (skills registry design §6 board 7,
-// §4.5): the label counts servers and skills, the popover lists a set's skill rows after its server
-// rows under the names agents call, skipped skills are disabled rows with their reason, and a blocked
-// layer is one muted line with no skill rows. Pure DOM (mcp-run-picker.mjs), jsdom.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -12,7 +8,6 @@ import { skillLayerText } from '../src/core/skills-registry/texts.mjs';
 const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const TEAM = 'team-acme-platform-9333';
 const mounted = (name, setId, pluginName) => ({ id: `skill:library:${name}`, name, qualifiedName: `${pluginName}:${name}`, pluginName, setId, projects: [] });
-// The blocked layer's text as the preview carries it: P1's reason part (the picker writes the prefix).
 const BLOCKED = { blocked: 'sideload-disabled', text: skillLayerText('sideload-disabled') };
 const preview = (layer = { blocked: null, text: null }) => ({
   sets: [

@@ -10,8 +10,6 @@ import {
   checklistMarkdown,
 } from '../src/shared/review/checklist.mjs';
 
-// The old Shaper's merge, apply, score, findings and prompt-block helpers left in plan 08 (08-12a).
-
 test('normalizeReviewChecklist', async () => {
   await checkRows([
     { name: 'non-array gives null', run: () => assert.equal(normalizeReviewChecklist('nope'), null) },

@@ -3,7 +3,8 @@
 You talk to Worca, Worca drives headless agent harnesses (Claude Code by
 default, or Codex, Copilot, Cursor, Antigravity, Goose, OpenCode and Qwen Code),
 and each harness talks to your model, cloud or on-prem. The host is your laptop
-or a server. Everything is a plugin.
+or a server. Plugins add task sources, agents, scripts, skills, workflow
+templates, models, chat channels and MCP servers.
 
 ![The Worca stack; clients on top, the Worca host running @worca/app and the
 headless agent harnesses (Claude Code by default) in the middle, and model
@@ -43,13 +44,19 @@ the only way to get a runner: `getEngine(name)` (blank ⇒ `claude`; an unknown 
 a hard error at run start, never a fallback; mock mode resolves every engine to the
 offline mock) and `selectRunEngine(name)` for a run's `--engine`. An adapter is
 `{name, capabilities, run, classifyError[, preflight, unenforcedRules, partialRules,
-ruleReach, ruleKind, unattachableMcp, chat]}`:
+ruleReach, ruleKind, unattachableMcp, chat]}`. Code that starts a harness calls
+`runClaude` (`src/core/claude-runner.mjs`, for every harness despite its name): it applies the
+spawn guards and asks `getEngine` for the runner.
 
 - **Events.** Every `run()` emits the engine-neutral vocabulary of
   `src/core/engines/events.mjs` (`session`, `text`, `usage`, `tool`, `result`, `limit` …),
-  which is all the orchestrator, the run log and the UI read. Claude's stream-json is
-  normalized once in the registry (`claude-events.mjs`); every other adapter
-  normalizes its own CLI's output.
+  which is all the orchestrator, the run log and the UI read. One normalizer reads
+  Claude's stream-json (`claude-events.mjs`): the registry applies it to every Claude and
+  mock run, the Qwen adapter to its own CLI's frames (the same format), and a session host
+  to the raw frames it asks for, turn by turn. The run harness, the chat reducer
+  (`src/core/ask/events.mjs`) and the one-shot helper calls run it too, for a raw envelope
+  only: an event that is already normalized passes through. Every other adapter normalizes
+  its own CLI's output.
 - **Capabilities** (`src/core/engines/capabilities.mjs`) are declared, never probed at
   spawn: a missing key means capable, and a literal `false` swaps in the fallback that
   `CAPABILITY_FALLBACKS` names and writes to the run log; no `resume` ⇒ interrupted

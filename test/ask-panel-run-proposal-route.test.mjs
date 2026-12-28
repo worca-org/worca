@@ -1,9 +1,3 @@
-// test/ask-panel-run-proposal-route.test.mjs — plan 05 (05-2b, C9 routing, C11): which card a run proposal draws in
-// the Ask panel. A plain card goes to the registered four-line card in every state (05-3: its one line after an
-// answer); unregistered (the panel harness), a plain card that is not a progress block draws the four-line card too
-// (05-7). A card with shape or nudge is one closed line, a track_run card and a started card draw the progress drawer (since
-// chat flow C18 the run's one line, .rpc-run-line, never the large run card), and a type with no builder draws the stub.
-// And the card ctx's 05-2b members.
 import fs from 'node:fs';
 import path from 'node:path';
 import { test, beforeEach } from 'node:test';
@@ -43,7 +37,7 @@ function api(rec) {
     if (url === '/api/workspaces') return json({ workspaces: [] });
     if (path === '/api/tag-dimensions') return json({ dims: [{ key: 'team', label: 'Team', values: [], required: true }], enforce: false });
     if (path === '/api/branches') return json({ branches: ['main', 'dev'], current: 'main' });
-    if (path.startsWith(`/api/ask/threads/${TID}/attachments/`)) return { ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode('hello').buffer, json: async () => ({}) };
+    if (path.startsWith(`/api/ask/threads/${TID}/attachments/`)) return { ok: true, status: 200, arrayBuffer: async () => new TextEncoder().encode(rec.attBody ?? 'hello').buffer, json: async () => ({}) };
     if (url === '/api/run' && method === 'POST') { (rec.runBodies ||= []).push(JSON.parse(opts.body)); return json({ runId: 'run-uuid-1' }); }
     if (/\/cards\/card_/.test(url) && method === 'POST') { (rec.cardBodies ||= []).push(JSON.parse(opts.body)); return json({ ok: true }); }
     if (url.startsWith(`/api/ask/threads/${TID}`) && method === 'GET') return json({ thread: THREAD, messages: [], attachments: [], runLinks: [], inFlight: null });
@@ -68,7 +62,6 @@ async function openWith(card, { state = 'proposed', rec = {}, overrides = {}, ex
   return { ctx, rec };
 }
 const q = (ctx, s) => ctx.doc.querySelector(s);
-/** The progress drawer's run line (chat/run-line-row.mjs), and no large run card. */
 const runLine = (ctx) => (q(ctx, '.ask-rc, .chat-rc') ? null : q(ctx, '.rpc-card.rpc-run-line .rpc-line[data-line="started"]'));
 
 test('unregistered: a proposal draws the four-line card', async () => {
@@ -97,7 +90,6 @@ test('registered: a proposed plain card draws .rpc-card', async () => {
   assert.equal(card.dataset.cardId, 'card_00000001');
   assert.equal(q(ctx, '.ask-rp'), null);
   assert.equal(card.querySelector('.rpc-title').textContent, 'Fix login');
-  // The chips read the defaults of the moment through the ctx: the engine default is codex, the card names none.
   assert.equal(card.querySelector('.rpc-chips'), null);
   ctx.panel.destroy();
 });
@@ -125,7 +117,6 @@ test('a card with shape or nudge is one closed line \'Not available any more · 
 });
 
 test('a nudge card scheduled before the upgrade is still its pending run: the scheduled line, never the closed line (review cycle 2, M1)', async () => {
-  // Dev's Schedule… on a nudge card stored the plain request; that ticket still fires, so the card keeps its line.
   for (const registered of [true, false]) {
     _resetChatExtensions();
     if (registered) registerRunProposalCard();
@@ -194,6 +185,14 @@ test('the form\'s functions are gone: no buildCardForm, collectCardBody or prefi
   };
   walk(root);
   assert.deepEqual(hits, []);
+});
+
+test('a card type with a card of its own keeps that card once it started, never the line of a run', async () => {
+  registerChatCard('design-gate', (block, c) => ({ el: Object.assign(c.doc.createElement('div'), { className: 'own-card', textContent: block.state }) }));
+  const { ctx } = await openWith({ type: 'design-gate', label: 'OpenAI Codex' }, { state: 'started' });
+  assert.equal(q(ctx, '.own-card')?.textContent, 'started');
+  assert.equal(runLine(ctx), null);
+  ctx.panel.destroy();
 });
 
 test('a typed card never draws the run proposal card', async () => {
@@ -269,6 +268,14 @@ test('Start and Decline go through the panel: POST /api/run with the card\'s bod
   second.ctx.panel.destroy();
 });
 
+test('Start with a 0-byte attached file posts extras [{ name: \'empty.md\', dataBase64: \'\' }]', async () => {
+  let cctx = null;
+  registerChatCard(RUN_PROPOSAL_BUILDER, (block, c) => { cctx = c; return { el: c.doc.createElement('div') }; });
+  const { ctx } = await openWith(CARD, { rec: { attBody: '' } });
+  assert.deepEqual(await cctx.cardExtras([{ id: 'att_00000002', name: 'empty.md', bytes: 0 }]), { extras: [{ name: 'empty.md', dataBase64: '' }] });
+  ctx.panel.destroy();
+});
+
 test('the card ctx\'s 05-2b members', async () => {
   let cctx = null;
   registerChatCard(RUN_PROPOSAL_BUILDER, (block, c) => { cctx = c; return { el: c.doc.createElement('div') }; });
@@ -277,8 +284,6 @@ test('the card ctx\'s 05-2b members', async () => {
   let clock = t;
   const { ctx, rec } = await openWith(CARD, { overrides: { deps: { openNewPipeline: (p) => opened.push(p), now: () => clock } } });
   assert.ok(cctx, 'the builder got the ctx');
-  // runDefaults: the run-defaults values and /api/guardrails' default, kept 60s per target (the gate's Fixed branch
-  // rides along since the #1820 merge: null outside `fixed`).
   const want = { engine: 'codex', execEnv: 'local', prOpen: 'draft', guardrails: 'secure',
     chatSourceBranch: { mode: 'current', source: 'default', branch: null, needs: [] } };
   assert.deepEqual(await cctx.runDefaults({ projectDir: '/repos/proj' }), want);
@@ -292,17 +297,14 @@ test('the card ctx\'s 05-2b members', async () => {
   await cctx.runDefaults({ projectDir: '/repos/proj' });
   assert.equal(reads(), before + 2, 'read again after 60s');
   assert.ok(rec.calls.includes('GET /api/run-defaults?projectDir=%2Frepos%2Fproj'));
-  // tagRules, branchesOf, cardOptions (with the guardrails default).
   assert.equal((await cctx.tagRules({ projectDir: '/repos/proj' })).dims[0].key, 'team');
   assert.ok(rec.calls.includes('GET /api/tag-dimensions?projectDir=%2Frepos%2Fproj'));
   assert.deepEqual(await cctx.branchesOf('/repos/proj'), { status: 'ok', branches: ['main', 'dev'], current: 'main' });
   const opts = await cctx.cardOptions();
   assert.equal(opts.guardrailsDefault, 'secure');
   assert.deepEqual(opts.guardrails.map((g) => g.id), ['normal', 'secure']);
-  // cardExtras reads the thread's attachments; requirementsFor answers the features (none here).
   assert.deepEqual(await cctx.cardExtras([{ id: 'att_00000001', name: 'notes.md', bytes: 5 }]), { extras: [{ name: 'notes.md', dataBase64: 'aGVsbG8=' }] });
   assert.deepEqual(cctx.requirementsFor('card_00000001'), []);
-  // startRun posts through postRunStart; openNewRun is the panel's openNewPipeline dep.
   assert.deepEqual(await cctx.startRun({ prompt: 'x', askThreadId: TID, askCardId: 'card_00000001' }), { ok: true, data: { runId: 'run-uuid-1' } });
   assert.deepEqual(rec.runBodies, [{ prompt: 'x', askThreadId: TID, askCardId: 'card_00000001' }]);
   cctx.openNewRun({ target: 'project' });

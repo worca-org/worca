@@ -1,9 +1,5 @@
-// test/ui-git-hide-set.test.mjs (part 1) — the shell's git-only markup carries data-needs-git and is gated at first
-// paint while git is off; the U2a surfaces never are.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
@@ -11,17 +7,15 @@ import { renderIndexHtml } from '../src/core/index-html.mjs';
 
 const trackDom = useDomRelease(afterEach);
 const html = readIndexHtml();
-const css = readStyleCss();
+const rules = styleRules();
 const MARKUP = ['#branch-fields', '#proj-add-tab-clone', '#sync-settings-card', '#actions-settings-card', '#pr-settings-card',
   '.rd-base', '.rd-branch-copy', '.rd-sync', '.hist-merge', '.hd-pr',
   '.hd-publish', '.hd-pr-link', '.hd-push', '.hd-published', '.hd-base-check', '.hd-pr-repos', '.hd-base', '.hd-branch-copy',
-  '.wiz-import', '[data-pdest="marketplace"]', '#export-marketplace-field'];   // dev's git-spawning workspace import and #717 export
+  '.wiz-import', '[data-pdest="marketplace"]', '#export-marketplace-field'];
 const KEPT = ['[data-nav="workspaces"]', '[data-nav="marketplace"]', '[data-nav="team-metrics"]', '[data-nav="team-policy"]',
   '#mk-root', '#proj-add-tab-folder', '#projectSelect'];
 const doc = (git) => trackDom(new JSDOM(renderIndexHtml(html, 'system', 'expert', undefined, { git }))).window.document;
 const gated = (el, d = el.ownerDocument) => d.documentElement.dataset.git === 'off' && !!el.closest('[data-needs-git]');
-// The run and History pages are <template>s (#run-detail-tpl, #hist-detail-tpl): querySelectorAll never enters a
-// template's content, whose nodes belong to an inert document — search every template too and read data-git off the shell.
 const all = (d, s) => [d, ...[...d.querySelectorAll('template')].map((t) => t.content)].flatMap((r) => [...r.querySelectorAll(s)]);
 
 test('hide set: static markup', async () => {
@@ -37,24 +31,24 @@ test('hide set: static markup', async () => {
     } },
     { name: 'U2a and the rest stay', run: () => { const off = doc(false); for (const s of KEPT) assert.ok(!gated(off.querySelector(s)), s); } },
     { name: 'the Projects grid drops its sync column at every width', run: () => {
-      assert.match(css, /:root\[data-git="off"\] #projects-list \.proj-cols,\n:root\[data-git="off"\] #projects-list \.pl-row\{grid-template-columns:minmax\(0,1fr\) var\(--pl-team-col\) 30px;\}/);
-      assert.match(css, /:root\[data-git="off"\] #projects-list \.pl-row\{grid-template-areas:"proj team chev";\}/);
-      assert.match(css, /@container pl-list \(max-width:1000px\)\{\s*:root\[data-git="off"\] #projects-list \.pl-row\{grid-template-columns:minmax\(0,1fr\) auto 30px;grid-template-areas:"proj team chev";\}/);
-      assert.match(css, /@container pl-list \(max-width:560px\)\{\s*:root\[data-git="off"\] #projects-list \.pl-row\{grid-template-columns:minmax\(0,1fr\) auto;grid-template-areas:"proj chev" "team team";\}/);
+      const off = ':root[data-git="off"] #projects-list';
+      const grid = (media, want) => assert.ok(rules.some((r) => r.media === media && r.sel.split(', ').includes(`${off} .pl-row`) && r.body.trim() === want), `${media || 'any width'}: ${want}`);
+      grid('', 'grid-template-columns:minmax(0,1fr) var(--pl-team-col) 30px;');
+      grid('', 'grid-template-areas:"proj team chev";');
+      grid('@container pl-list (max-width:1000px)', 'grid-template-columns:minmax(0,1fr) auto 30px;grid-template-areas:"proj team chev";');
+      grid('@container pl-list (max-width:560px)', 'grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"proj chev" "team team";');
+      assert.ok(rules.some((r) => r.sel === `${off} .proj-cols, ${off} .pl-row`), 'the column heads follow the rows');
     } },
   ]);
 });
 
 import { bootGitApp } from './helpers/git-app-boot.mjs';
-import * as homeFeatures from '../ui/public/chat/home-features.mjs';   // namespace: a missing FEATURE_CARDS is a row failure, not a link error
+import * as homeFeatures from '../ui/public/chat/home-features.mjs';
 import { buildPullRequestCard } from '../ui/public/chat/action-cards.mjs';
 import { createSchedulesView } from '../ui/public/schedules-view.mjs';
 const bootApp = (o = {}) => bootGitApp({ trackDom, ...o });
-const appSrc = readFileSync(fileURLToPath(new URL('../ui/public/app.js', import.meta.url)), 'utf8');
-const askSrc = readFileSync(fileURLToPath(new URL('../ui/public/ask-panel.mjs', import.meta.url)), 'utf8');
-const ctxViewSrc = readFileSync(fileURLToPath(new URL('../ui/public/ask-context-view.mjs', import.meta.url)), 'utf8');
 const tick = () => new Promise((r) => setTimeout(r, 0));
-const pastCoalesce = () => new Promise((r) => setTimeout(r, 400));   // refreshSyncChips is coalesced (SYNC_CHIPS_MS = 300)
+const pastCoalesce = () => new Promise((r) => setTimeout(r, 400));
 
 test('hide set: JS-built surfaces and requests', async () => {
   await checkRows([
@@ -83,10 +77,43 @@ test('hide set: JS-built surfaces and requests', async () => {
     { name: 'New run without git: picking a project asks for no branch list', run: async () => {
       const { window, doc, calls } = await bootApp({ git: false });
       window.location.hash = 'new'; for (let i = 0; i < 6; i++) await tick();
-      const sel = doc.querySelector('#projectSelect');                   // a fresh boot selects nothing: pick the project
+      const sel = doc.querySelector('#projectSelect');
       sel.value = '/data/alpha'; sel.dispatchEvent(new window.Event('change', { bubbles: true }));
       for (let i = 0; i < 6; i++) await tick();
       assert.ok(!calls.some((u) => u.startsWith('/api/branches')));
+    } },
+    { name: 'Start without git sends none of the branch choices still in the form; with git the same form sends them', run: async () => {
+      const started = async (git) => {
+        const { window, doc } = await bootApp({ git });
+        const bodies = []; const base = window.fetch;
+        const fake = (url, opts = {}) => {
+          const u = String(url); const j = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+          if (u === '/api/run') { bodies.push(JSON.parse(opts.body)); return j({ runId: 'run-1' }); }
+          if (u.startsWith('/api/workspaces')) return j({ workspaces: [{ id: 'wks-shop-00000001', name: 'Shop', vcs: ['git', 'git'],
+            projectPaths: ['/data/alpha', '/data/beta'], projectKeys: ['alpha-00000001', 'beta-00000002'], exists: [true, true] }] });
+          return base(url, opts);
+        };
+        window.fetch = fake; globalThis.fetch = fake;
+        window.location.hash = 'new'; for (let i = 0; i < 6; i++) await tick();
+        doc.querySelector('#target-seg button[data-target="workspace"]').dispatchEvent(new window.Event('click', { bubbles: true }));
+        for (let i = 0; i < 6; i++) await tick();
+        const ws = doc.querySelector('#workspaceSelect');
+        ws.value = 'wks-shop-00000001'; ws.dispatchEvent(new window.Event('change', { bubbles: true }));
+        for (let i = 0; i < 6; i++) await tick();
+        const member = doc.querySelector('#ws-source-branches select.ws-src-select');
+        member.append(new window.Option('main', 'main')); member.value = 'main';
+        doc.querySelector('#featureBranch').value = 'feat/receipts';
+        doc.querySelector('#prompt').value = 'Do the thing';
+        doc.querySelector('#run-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+        for (let i = 0; i < 10; i++) await tick();
+        assert.equal(bodies.length, 1, `git ${git ? 'on' : 'off'}: one start`);
+        return bodies[0];
+      };
+      const on = await started(true);
+      assert.deepEqual([on.workspaceId, on.sourceBranchByKey, on.featureBranch], ['wks-shop-00000001', { 'alpha-00000001': 'main' }, 'feat/receipts']);
+      const off = await started(false);
+      assert.deepEqual([off.workspaceId, off.prompt], ['wks-shop-00000001', 'Do the thing']);
+      assert.deepEqual(Object.keys(off).filter((k) => /branch|sameAsSource|sourceFromPrevious|syncBeforeStart|syncOnDiverged/i.test(k)), []);
     } },
     { name: 'git arrives: the sync read happens without a reload (and not before)', run: async () => {
       const { window, calls, ws } = await bootApp({ git: false });
@@ -139,7 +166,7 @@ test('hide set: JS-built surfaces and requests', async () => {
         const host = w.document.createElement('div');
         w.document.body.replaceChildren(host);
         const view = createSchedulesView({ host, msgEl: w.document.createElement('p'),
-          deps: { confirmModal: async () => true, targetLabel: () => 'Project · shop', workflowLabel: () => 'Default', gitOn: () => git } });
+          deps: { confirmModal: async () => true, workflowLabel: () => 'Default', gitOn: () => git } });
         try {
           await view.load();
           host.querySelector('.sx-row[data-key="t:t1"] .sx-row-btn').click();
@@ -152,41 +179,9 @@ test('hide set: JS-built surfaces and requests', async () => {
       assert.ok(off.some((r) => r.startsWith('Task')), 'the Details list is drawn');
       assert.equal(off.some((r) => /Source branch|Feature branch|main|feat-x/.test(r)), false, off.join(', '));
     } },
-    { name: 'app.js / ask-panel wiring the boot cannot reach cheaply (source rows)', run: () => {
-      for (const re of [/function prHostAvailable\(\) \{ return gitOn\(\) && /, /if \(t\.needsGit\) btn\.dataset\.needsGit = '';/,
-        /base: gitOn\(\) && [^\n]*\? baseRowNote\(p\.baseCheck\) : ''/, /function syncApplies\(\) \{\n  if \(!gitOn\(\)\) return false;/,
-        /async function refreshSyncStatusQuiet\(\) \{\n  if \(!gitOn\(\)\) return;/,
-        /levelAtLeast\(cells\.get\(k\)\.tab\.level \|\| 'simple'\) && \(gitOn\(\) \|\| !cells\.get\(k\)\.tab\.needsGit\)/,
-        /if \(!box \|\| !list\) return;\n  if \(!gitOn\(\)\) \{ box\.hidden = true; return; \}/,
-        /const pre = gitOn\(\) \? null : await pluginApi\('POST', '\/api\/plugins\/install', req\);\n\s+if \(pre && !pre\.ok && pre\.data && pre\.data\.code === 'GIT_MISSING'\) \{ err\.textContent = pre\.data\.error \|\| GIT_MISSING_TEXT; err\.hidden = false; if \(btn\) btn\.disabled = false; return; \}\n\s+closePluginModal\(\);/,
-        /import \{[^}]*\bGIT_MISSING_TEXT\b[^}]*\} from '\.\/git-gate\.mjs';/,
-        /if \(!gitOn\(\)\) for \(const k of \['sourceBranch', 'sourceBranchByKey', 'featureBranch', 'featureBranchSuggested', 'featureBranchFallback', 'sameAsSource', 'sourceFromPrevious', 'syncBeforeStart', 'syncOnDiverged'\]\) delete body\[k\];/,
-        /gitOn: \(\) => gitOn\(\),/,
-        /const parts = git \? hdWorktreeRow\(/]) assert.match(appSrc, re);
-      // Run page restyle run 08 (C9): the worktree is the saved page's Details strip cell, git-gated in the template.
-      const wtRow = trackDom(new JSDOM(html)).window.document.getElementById('hist-detail-tpl').content.querySelector('.rov-strip > [data-fact="worktree"]');
-      assert.ok(wtRow && wtRow.hasAttribute('data-needs-git'), 'the Worktree cell hides with git off');
-      assert.equal(wtRow.dataset.minLevel, 'expert');
-      // One level: the card's tab-opening rows and the Overview "Files changed" box (each git-gated) are gone.
-      assert.doesNotMatch(appSrc, /rdSheetRow\(\{ label: cell\.tab\.label/);
-      assert.doesNotMatch(appSrc, /'Open the diff'/);
-      for (const v of ['tab', 'want']) {   // setHdMode / setRdMode (tab) and the two wantTab hand-offs (want): deep links …/details/diff|actions
-        const n = (appSrc.match(new RegExp(`levelAtLeast\\(tabs\\.cells\\.get\\(${v}\\)\\.tab\\.level \\|\\| 'simple'\\) && \\(gitOn\\(\\) \\|\\| !tabs\\.cells\\.get\\(${v}\\)\\.tab\\.needsGit\\)\\) tabs\\.activate\\(${v}\\);`, 'g')) || []).length;
-        assert.equal(n, 2, `${v} activations gated: ${n}`);
-      }
-      // The worktrees section's git gate: the panel computes it (showWorktrees), the one Context renderer obeys it (issue 1064 D4).
-      assert.match(askSrc, /showWorktrees: gitOn\(doc\)/);
-      assert.match(ctxViewSrc, /if \(!list\.length \|\| !d\.showWorktrees\) return null;/);
-      for (const key of ['diff', 'actions']) {
-        const n = (appSrc.match(new RegExp(`key: '${key}'[^\\n]*needsGit: true`, 'g')) || []).length;
-        assert.ok(n >= (key === 'diff' ? 2 : 4), `${key} tabs tagged: ${n}`);
-      }
-    } },
   ]);
 });
 
-// Part 3 — the plugin install sheet while git is off: the server decides (P6 installs GitHub repos over HTTPS
-// without git), and its GIT_MISSING refusal stays inside the sheet (U17).
 const MKT = { id: 'gh', url: 'https://github.com/acme/m', name: 'GH', builtin: false, warnings: [],
   lastSync: { sha: 'a'.repeat(40), at: '2026-10-01T00:00:00.000Z' }, plugins: [{ name: 'gh-plugin', subdir: 'p', inventory: {} }] };
 const sheetOpen = (doc) => { const h = doc.getElementById('mk-sheet-host'); return !!h && !h.hidden && !h.classList.contains('hidden'); };
@@ -209,7 +204,7 @@ async function installScenario(git, answer) {
   window.location.hash = '#marketplace'; for (let i = 0; i < 8; i++) await wait(5);
   doc.querySelector('button.mk-tile[data-key="gh/gh-plugin"]').click(); await wait(5);
   const install = doc.querySelector('#mk-sheet .mk-sheet-foot [data-act="install"]');
-  install.click(); if (!git) install.click();   // no git: a double click while the request runs must not POST twice
+  install.click(); if (!git) install.click();
   for (let i = 0; i < 20; i++) await wait(10);
   const chipEl = doc.querySelector('#mk-sheet .mk-src .pl-needs-git');
   return { posts: posts.length, sheetOpen: sheetOpen(doc), chip: chipEl ? chipEl.textContent : null,
@@ -258,12 +253,11 @@ test('hide set: the plugin install sheet while git is off', async () => {
   ]);
 });
 
-// Part 4 — gates the rows above leave unpinned (review cycle 1: each row fails with its gate deleted).
-import { makePanel } from './helpers/ask-panel-harness.mjs';
+import { makePanel, openChat } from './helpers/ask-panel-harness.mjs';
 import { stampFrames } from './helpers/ask-frames.mjs';
 import { registerRunProposalCard } from '../ui/public/chat/run-proposal-card.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
 
 test('hide set: chained tickets, a live flip on New run, the workspace Actions link, the branch line of the Ask run proposal card', async () => {
   await checkRows([
@@ -280,7 +274,7 @@ test('hide set: chained tickets, a live flip on New run, the workspace Actions l
         const host = w.document.createElement('div');
         w.document.body.replaceChildren(host);
         const view = createSchedulesView({ host, msgEl: w.document.createElement('p'),
-          deps: { confirmModal: async () => true, targetLabel: () => 'Project · shop', workflowLabel: () => 'Default', gitOn: () => git } });
+          deps: { confirmModal: async () => true, workflowLabel: () => 'Default', gitOn: () => git } });
         try {
           await view.load();
           host.querySelector('.sx-row[data-key="t:t2"] .sx-row-btn').click();
@@ -353,6 +347,165 @@ test('hide set: chained tickets, a live flip on New run, the workspace Actions l
       };
       assert.equal(await branchLine(true), true, 'git on: the branch line shows');
       assert.equal(await branchLine(false), false);
+    } },
+  ]);
+});
+
+import { ROW, DETAIL, DETAIL_URL, detailHash } from './helpers/history-detail-boot.mjs';
+import { bootApp as bootRunPage, helloRun } from './helpers/run-page-boot.mjs';
+import { lastToast } from './helpers/feedback.mjs';
+import { GIT_MISSING_TEXT } from '../ui/public/git-gate.mjs';
+
+const ticks = async (n = 10) => { for (let i = 0; i < n; i++) await tick(); };
+function answering(window, answers) {
+  const asked = []; const base = window.fetch;
+  const fake = (url, opts = {}) => {
+    const u = String(url); asked.push(`${opts.method || 'GET'} ${u}`);
+    const body = answers(u, opts);
+    return body === undefined ? base(url, opts) : Promise.resolve(body).then((b) => ({ ok: !b.code, status: b.code ? 409 : 200, json: async () => b }));
+  };
+  window.fetch = fake; globalThis.fetch = fake;
+  return asked;
+}
+const flipGit = (ws, on) => ws._msg({ type: 'git', git: { available: on, version: on ? '2.47.0' : null } });
+const openTab = (doc, host) => doc.querySelector(`${host} [role="tab"][aria-selected="true"]`)?.dataset.sec;
+
+test('hide set: the run pages, New run, Team policy, Schedules and the context popover follow git in the app', async () => {
+  await checkRows([
+    { name: 'run pages: a link opens no tab the page hides (Diff and Actions without git, Agents at Simple), drawn or still loading; without git More lists neither and Create PR in Chat opens no Ship it', run: async () => {
+      const { window, doc, ws } = await bootApp({ git: false });
+      Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return this.matches('.rd-tabs, .hd-tabs') ? 320 : 0; } });
+      window.HTMLButtonElement.prototype.getBoundingClientRect = () => ({ width: 100 });
+      answering(window, (u) => (u.endsWith('/api/history') ? { pipelines: [{ ...ROW, pr: null }], ghAvailable: true } : u.endsWith(DETAIL_URL) ? DETAIL : undefined));
+      ws._msg({ type: 'hello', bootId: 'b1', git: { available: false }, runs: [{ runId: 'r1', title: 'Live', projectDir: '/data/alpha', status: 'running', kind: 'run', startedAt: '2026-01-01T00:00:00Z' }] });
+      const hostOf = (page) => (page === detailHash ? '#hist-detail' : '#run-detail');
+      const opens = async (page, tab) => { window.location.hash = `${page}/details/${tab}`; await ticks(); return openTab(doc, hostOf(page)); };
+      const underMore = (page) => {
+        doc.querySelector(`${hostOf(page)} .tab-more`).click();
+        const labels = [...doc.querySelectorAll('body > .wfv-menu .wfv-menu-l')].map((l) => l.textContent);
+        doc.querySelector(`${hostOf(page)} .tab-more`).click();
+        return labels;
+      };
+      const shipIt = async () => {
+        let out = null; void window.__np.chatRunControls.openShipIt({ pipelineId: ROW.id, projectKey: ROW.projectKey }).then((r) => { out = r; });
+        await ticks(20);
+        return { out, open: !doc.getElementById('shipit-modal').classList.contains('hidden') };
+      };
+      for (const page of [detailHash, 'running/r1']) {
+        for (const [level, hidden] of [['simple', ['agents']], ['expert', ['diff', 'actions']]]) {
+          doc.documentElement.dataset.level = level;
+          window.location.hash = 'projects'; await ticks();
+          assert.equal(await opens(page, hidden[0]), 'overview', `${page}, still loading: ${hidden[0]} stays closed`);
+          assert.equal(await opens(page, 'task'), 'task');
+          for (const tab of hidden) assert.equal(await opens(page, tab), 'task', `${page}, drawn: ${tab} stays closed`);
+        }
+        const more = underMore(page);
+        assert.ok(more.includes('Workflow') && !more.includes('Diff') && !more.includes('Actions'), `${page}, More: ${more.join(', ')}`);
+      }
+      assert.deepEqual(await shipIt(), { out: { opened: false, error: 'No PR can be created for this run.' }, open: false });
+      flipGit(ws, true);
+      for (const page of [detailHash, 'running/r1']) {
+        assert.equal(await opens(page, 'diff'), 'diff', `git on, ${page}`);
+        assert.ok(underMore(page).includes('Actions'));
+        assert.equal(await opens(page, 'actions'), 'actions', `git on, ${page}`);
+      }
+      flipGit(ws, false); await ticks();
+      assert.equal(openTab(doc, '#run-detail'), 'overview', 'git goes missing: the open Actions gives way');
+      flipGit(ws, true);
+      assert.equal((await shipIt()).open, true, 'git on: Ship it opens');
+    } },
+    { name: 'a live run\'s link to Diff that waits for the first hello opens Overview while git is off', run: async () => {
+      const ctx = await bootRunPage(); const { document: d } = ctx.window;
+      d.documentElement.dataset.git = 'off';
+      ctx.go('running/r1/details/diff'); await ctx.settle();
+      assert.equal(openTab(d, '#run-detail'), undefined, 'no tabs before the hello');
+      helloRun(ctx, { runId: 'r1', pipelineId: 'p1' }); await ctx.settle();
+      assert.equal(openTab(d, '#run-detail'), 'overview');
+    } },
+    { name: 'New run after git goes missing: a branch pick asks no sync status, and Schedule… offers no Sync', run: async () => {
+      const { window, doc, ws } = await bootApp({ git: true });
+      const sync = (base) => ({ base, remote: 'origin', state: 'behind', ahead: 0, behind: 3, settings: { beforeRun: true, onDiverged: 'ask' } });
+      const list = { branches: ['main', 'dev'], current: 'main', remote: { name: 'origin', branches: ['main', 'dev'] } };
+      const asked = answering(window, (u) => (u.startsWith('/api/branches') ? { ...list, ...(u.includes('fresh=1') ? { sync: sync('main') } : {}) }
+        : u.startsWith('/api/sync?') ? { sync: sync('dev') } : undefined));
+      const pick = async (id, value) => { const sel = doc.querySelector(id); sel.value = value; sel.dispatchEvent(new window.Event('change', { bubbles: true })); await ticks(); };
+      const syncReads = () => asked.filter((c) => c.startsWith('GET /api/sync?')).length;
+      const offersSync = async () => {
+        doc.querySelector('#start-menu-schedule').click(); await ticks();
+        const offered = !!doc.querySelector('#schedule-dialog #sx-ns-sync-auto');
+        doc.querySelector('#schedule-dialog .sx-ns-cancel').click(); await ticks();
+        return offered;
+      };
+      window.location.hash = 'new'; await ticks();
+      await pick('#projectSelect', '/data/alpha');
+      await pick('#sourceBranch', 'dev');
+      assert.deepEqual([syncReads(), await offersSync()], [1, true], 'with git');
+      flipGit(ws, false);
+      await pick('#sourceBranch', 'main');
+      assert.deepEqual([syncReads(), await offersSync()], [1, false], 'git gone');
+    } },
+    { name: 'Team policy\'s Install… while git is off: a GIT_MISSING refusal stays in the dialog, an install the server takes closes it (one POST each)', run: async () => {
+      const { window, doc, ws } = await bootApp({ git: false });
+      let answer = null;
+      const asked = answering(window, (u) => (u === '/api/plugins/install' ? new Promise((r) => { answer = r; })
+        : u.startsWith('/api/marketplaces') ? { ok: true, marketplaces: [MKT] } : u.startsWith('/api/plugins') ? { plugins: [], orphans: [] } : undefined));
+      window.location.hash = 'marketplace'; await ticks();
+      const row = Object.assign(doc.createElement('button'), { className: 'pl-policy-install' });
+      row.dataset.name = 'gh-plugin';
+      doc.querySelector('section[data-view="team-policy"]').append(row);
+      const posts = () => asked.filter((c) => c === 'POST /api/plugins/install').length;
+      const shown = () => !doc.getElementById('plugin-modal').classList.contains('hidden');
+      const install = () => [...doc.querySelectorAll('#plugin-modal-actions button')].find((b) => b.textContent === 'Install');
+      const said = () => { const e = doc.querySelector('#plugin-modal-body small.err'); return e.hidden ? '' : e.textContent; };
+      row.click(); await ticks();
+      for (const [body, words] of [[{ code: 'GIT_MISSING' }, GIT_MISSING_TEXT], [{ code: 'GIT_MISSING', error: 'no git here' }, 'no git here']]) {
+        install().click(); await ticks();
+        assert.deepEqual([shown(), install().disabled], [true, true], 'the dialog waits for the answer');
+        answer(body); await ticks();
+        assert.deepEqual([shown(), install().disabled, said()], [true, false, words]);
+      }
+      install().click(); await ticks(); answer({ ok: true }); await ticks();
+      assert.deepEqual([shown(), posts(), lastToast(doc).title], [false, 3, 'Installed gh-plugin.']);
+      flipGit(ws, true);
+      row.click(); await ticks(); install().click(); await ticks();
+      assert.deepEqual([shown(), posts(), lastToast(doc).title], [false, 4, 'Installing gh-plugin…'], 'with git the dialog closes before the answer');
+      answer({ ok: true }); await ticks();
+    } },
+    { name: 'Schedules in the app: an opened row names its branches with git, and none once git is off', run: async () => {
+      const { window, doc, ws } = await bootApp({ git: true });
+      globalThis.DOMParser = window.DOMParser;
+      const at = new Date(Date.now() + 3600_000).toISOString();
+      const ticket = { id: 't1', kind: 'once', scheduleId: null, title: 't1', runAt: at, scheduledFor: at, status: 'scheduled', ifMissed: 'run', graceMin: 360,
+        summary: { target: 'project', workflowId: 'wf_default', prompt: 'p', source: null, sourceBranch: 'main', featureBranch: 'feat-x', mock: false } };
+      answering(window, (u) => (u.split('?')[0] === '/api/schedules' ? { schedules: [], tickets: [ticket], counts: {} } : undefined));
+      window.location.hash = 'schedules'; await ticks();
+      const row = () => doc.querySelector('.sx-row[data-key="t:t1"]');
+      const opened = () => { row().querySelector('.sx-row-btn').click(); return row().querySelector('.sx-kvs')?.textContent; };
+      assert.match(opened(), /Source branch\s*main.*Feature branch\s*feat-x/);
+      assert.equal(opened(), undefined, 'a second click closes it');
+      flipGit(ws, false);
+      const off = opened();
+      assert.match(off, /Workflow/, 'the Details list is drawn');
+      assert.doesNotMatch(off, /Source branch|Feature branch/);
+    } },
+    { name: 'the chat\'s context popover lists its open worktrees with git, and has no Worktrees section while git is off', run: async () => {
+      const TID = 'ask_00000001';
+      const worktrees = [{ worktreeId: 'w1', projectKey: 'app', ref: 'dev', commit: 'abcdef123', path: '/w/app', createdAt: null }];
+      const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+      const fetchHandler = (url) => (url === `/api/ask/threads/${TID}` ? ok({ thread: { id: TID, title: 'T', createdAt: 't', updatedAt: 't', totals: {} },
+        messages: [], attachments: [], runLinks: [], worktrees, inFlight: null }) : url.startsWith('/api/ask/threads') ? ok({ threads: [] }) : ok({}));
+      const listed = async (git) => {
+        const ctx = makePanel({ fetchHandler });
+        ctx.doc.documentElement.dataset.git = git ? 'on' : 'off';
+        try {
+          await openChat(ctx, TID); await ctx.tick();
+          ctx.doc.querySelector('[data-ask-ctx-btn]').click();
+          assert.ok(ctx.doc.querySelector('.ask-pop-ctx'), 'the popover');
+          return [...ctx.doc.querySelectorAll('.ask-pop-ctx .ask-ctx-worktrees .ask-wt-path')].map((p) => p.textContent);
+        } finally { ctx.panel.destroy(); ctx.window.close(); }
+      };
+      assert.deepEqual(await listed(true), ['/w/app']);
+      assert.deepEqual(await listed(false), []);
     } },
   ]);
 });

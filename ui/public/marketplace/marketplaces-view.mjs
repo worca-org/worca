@@ -1,25 +1,11 @@
-// ui/public/marketplace/marketplaces-view.mjs — the Marketplaces tab's cards (marketplace P7, board 4.1, F11). Pure:
-// returns detached DOM; its only listener is each card's notes disclosure. Remove lives in the card's ⋯ menu, never on it.
 import { relTime, renderNeedsGit } from '../plugins-view.mjs';
 import { renderStatusDot } from '../status-dot.mjs';
+import { button, h as make } from '../dom.mjs';
 import { icon } from '../icons.mjs';
 import { kindTile, chip } from './kinds.mjs';
 import { shortDate, noteText } from './catalog.mjs';
+import { plural } from '../../../src/shared/text.mjs';
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-function make(doc, tag, cls, text) {
-  const n = doc.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
-}
-
-function button(doc, cls, text) {
-  const b = make(doc, 'button', cls, text);
-  b.type = 'button';
-  return b;
-}
 
 function sep(doc) {
   const s = make(doc, 'span', null, '·');
@@ -28,12 +14,10 @@ function sep(doc) {
 }
 
 export const isLocalPath = (url) => /^(?:\/|[A-Za-z]:[\\/]|\\\\|file:\/\/)/i.test(String(url || ''));
-// What a card or the Add result shows: never a URL credential (P2 masks them in its jobs too). A git URL loses its
-// scheme and `.git`; a local folder (a path or file://) keeps its real name, `.git` included.
 export function displayUrl(url) {
   const s = String(url || '');
   if (/^file:\/\//i.test(s)) {
-    const p = s.slice(7);   // file:///C:/m is the drive path C:/m; file://host/share is the UNC path //host/share
+    const p = s.slice(7);
     return /^\/[A-Za-z]:[\\/]/.test(p) ? p.slice(1) : p.startsWith('/') ? p : `//${p}`;
   }
   if (isLocalPath(s)) return s;
@@ -44,11 +28,9 @@ export const repoWebUrl = (url) => {
   return /^https?:\/\//i.test(s) ? s.replace(/^(https?:\/\/)[^\s/]*@/i, '$1').replace(/\.git$/, '') : null;
 };
 export function syncedText(at, now = Date.now()) {
-  const r = relTime(at, now);                        // plugins-view: 'just now' / '5m ago' / … / an ISO date after 30 days
+  const r = relTime(at, now);
   return `Synced ${/^\d{4}-/.test(r) ? shortDate(at, now) : r}`;
 }
-// SM5: notes are verbatim warning strings, also left in `warnings[]`. noteText drops the manifest path; the plugin name
-// stands in for it.
 export function marketplaceNotes(m) {
   const seen = new Set();
   const out = [];
@@ -57,7 +39,6 @@ export function marketplaceNotes(m) {
   return out;
 }
 
-/** The notes body (div.mk-disc-body.mk-notes#<id>[hidden]): one div.mk-mono.mk-note per note, "<b>plugin</b> · text". */
 export function renderNotes(doc, notes, id) {
   const body = make(doc, 'div', 'mk-disc-body mk-notes');
   body.id = id;
@@ -71,10 +52,8 @@ export function renderNotes(doc, notes, id) {
   return body;
 }
 
-/** A disclosure button (chevron + label) over `body`, folded unless `open`; the click toggles `hidden` and
- *  `aria-expanded`. */
 export function renderDisclosure(doc, label, body, { open = false } = {}) {
-  const disc = button(doc, 'btn btn-sm btn-quiet mk-disc');
+  const disc = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'mk-disc' });
   disc.setAttribute('aria-expanded', String(open));
   body.hidden = !open;
   disc.setAttribute('aria-controls', body.id);
@@ -87,8 +66,6 @@ export function renderDisclosure(doc, label, body, { open = false } = {}) {
   return disc;
 }
 
-/** One marketplace: section.card.mk-mkt[data-id] (board 4.1). `busy` = its refresh is in flight; `notesOpen` = its
- *  notes disclosure starts open (the user opened it before a re-render). */
 export function renderMarketplaceCard(doc, m, { now = Date.now(), busy = false, notesOpen = false } = {}) {
   const id = m.id;
   const name = m.name || m.id;
@@ -109,16 +86,16 @@ export function renderMarketplaceCard(doc, m, { now = Date.now(), busy = false, 
   const actions = make(doc, 'div', 'mk-mkt-actions');
   const markBusy = (b) => {
     b.dataset.id = id;
-    b.dataset.focusKey = `refresh:${id}`;   // Retry and refresh share a key: focus stays when one becomes the other
+    b.dataset.focusKey = `refresh:${id}`;
     if (busy) { b.setAttribute('aria-disabled', 'true'); b.setAttribute('aria-busy', 'true'); }
     return b;
   };
   if (m.lastError && !m.needsGit) {
-    const retry = markBusy(button(doc, 'btn btn-sm mk-mkt-retry', 'Retry'));
+    const retry = markBusy(button(doc, 'Retry', { size: 'sm', cls: 'mk-mkt-retry' }));
     retry.setAttribute('aria-label', `Retry refresh of ${name}`);
     actions.append(retry);
   }
-  const browse = button(doc, 'btn btn-sm mk-mkt-browse', 'Browse');
+  const browse = button(doc, 'Browse', { size: 'sm', cls: 'mk-mkt-browse' });
   browse.append(make(doc, 'span', 'mk-count', String(n)));
   browse.dataset.id = id;
   browse.dataset.focusKey = `browse:${id}`;
@@ -127,12 +104,12 @@ export function renderMarketplaceCard(doc, m, { now = Date.now(), busy = false, 
   actions.append(browse);
   if (m.needsGit) actions.append(renderNeedsGit(doc));
   else if (!m.lastError) {
-    const refresh = markBusy(button(doc, 'btn btn-sm btn-quiet btn-icon mk-mkt-refresh'));
+    const refresh = markBusy(button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon mk-mkt-refresh' }));
     refresh.setAttribute('aria-label', `Refresh ${name}`);
     refresh.append(icon(doc, 'refresh', 16));
     actions.append(refresh);
   }
-  const more = button(doc, 'btn btn-sm btn-quiet btn-icon mk-mkt-more');
+  const more = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon mk-mkt-more' });
   more.dataset.id = id;
   more.dataset.focusKey = `more:${id}`;
   more.setAttribute('aria-label', `More actions for ${name}`);
@@ -189,8 +166,6 @@ export function renderMarketplaceCard(doc, m, { now = Date.now(), busy = false, 
   return card;
 }
 
-/** div.mk-mkts: the cards in the API's order; `busy` = the ids whose refresh is in flight; `notesOpen` = the ids whose
- *  notes are open. */
 export function renderMarketplaceCards(doc, list, { now = Date.now(), busy = new Set(), notesOpen = new Set() } = {}) {
   const root = make(doc, 'div', 'mk-mkts');
   for (const m of Array.isArray(list) ? list : []) {

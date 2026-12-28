@@ -1,33 +1,23 @@
-// src/core/chat/inbound-context.mjs — the chat context around a freeform chat message (discord-chat 0.4.0): the files
-// on it, on the message it replies to and on recent channel history; which of them the host downloads, from where and
-// under which caps; and the chat-context block the Ask user row and the turn prompt carry. Platform-neutral: every chat
-// plugin sends the same validated fields (channel-protocol.mjs INBOUND_LIMITS). All content is untrusted DATA.
-// Files a plugin serves only with its own credential arrive as an opaque `ref` and are downloaded by the worker
-// (`fetchRef`, channel-host.mjs `fetchFile`); the limits below apply to both paths.
 import { classifyExtension, sniffMime } from '../ask/attachment-kind.mjs';
 import { ASK_LIMITS } from '../ask/limits.mjs';
 import { validateAttachmentBuffer } from '../attachment-upload.mjs';
+import { readBodyCapped } from '../http-body.mjs';
 
 const MB = 1024 * 1024;
-/** Chat downloads (clarify answer 3), each also bounded by Ask's own upload limits. */
 export const CHAT_FILE_LIMITS = Object.freeze({
   perFileBytes: Math.min(25 * MB, ASK_LIMITS.attachment.maxBytesPerFile, ASK_LIMITS.attachment.maxBytesPerBinaryFile),
-  perMessage: 4,                                             // per platform message (the person's, the reply, each history row)
-  perTurn: Math.min(8, ASK_LIMITS.attachment.maxFiles),      // the whole turn: the message and its quoted context
+  perMessage: 4,
+  perTurn: Math.min(8, ASK_LIMITS.attachment.maxFiles),
   turnBytes: Math.min(50 * MB, ASK_LIMITS.attachment.maxBytesPerMessage),
   fileTimeoutMs: 20_000,
   turnTimeoutMs: 60_000,
 });
-/** Characters of quoted text one turn carries: the reply first, then history from the newest. */
 export const CHAT_CONTEXT_TEXT_BUDGET = 20_000;
 
 const size = (n) => (n >= MB ? `${Math.round(n / MB)} MB` : `${n} B`);
 const extOf = (name) => { const dot = name.lastIndexOf('.'); return dot === -1 ? '' : name.slice(dot).toLowerCase(); };
 const IMAGE_EXT_OF = Object.freeze({ 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' });
 
-/** A worker cannot always know an image's format before it downloads it (Teams sends a pasted image as `image/*`, so
- *  the worker names it `.png`): `x.png` holding JPEG bytes becomes `x.jpg`. Any other name, or bytes that are not one
- *  of these images, is kept as it is (validateAttachmentBuffer then decides). */
 export function nameByImageBytes(name, buf) {
   const m = /\.(png|jpe?g|gif|webp)$/i.exec(name);
   const ext = IMAGE_EXT_OF[sniffMime(buf)];
@@ -36,7 +26,6 @@ export function nameByImageBytes(name, buf) {
   return cur === ext ? name : name.slice(0, m.index) + ext;
 }
 
-/** A file URL the host may fetch: https, no credentials, no port, the host name exactly one the plugin declared. */
 export function isAllowedFileUrl(raw, hosts) {
   if (typeof raw !== 'string' || !Array.isArray(hosts) || !hosts.length) return false;
   let u;
@@ -44,8 +33,6 @@ export function isAllowedFileUrl(raw, hosts) {
   return u.protocol === 'https:' && !u.username && !u.password && u.port === '' && hosts.includes(u.hostname.toLowerCase());
 }
 
-/** The replied-to message is quoted once (a history row with its link is dropped); history keeps its NEWEST rows inside
- *  the text budget (the reply's text counts first) and says how many older ones were left out. */
 export function fitChatContext(inbound) {
   const replyTo = inbound.replyTo || null;
   const notes = Array.isArray(inbound.notes) ? [...inbound.notes] : [];
@@ -63,9 +50,6 @@ export function fitChatContext(inbound) {
   return { ...inbound, replyTo, history, notes };
 }
 
-/** Which files to download, in priority order (the message's own, the replied-to message's, then history newest first),
- *  and which are refused before any download: what the chat's engine cannot view (`refuse`, the
- *  upload route's chatAttachRefusal), a declared size over the cap, past 4 per message or 8 per turn. */
 export function planChatFiles({ link = null, attachments = [], replyTo = null, history = [] }, limits = CHAT_FILE_LIMITS, { refuse = () => null } = {}) {
   const groups = [
     { from: 'message', link, list: attachments || [] },
@@ -93,30 +77,17 @@ export function planChatFiles({ link = null, attachments = [], replyTo = null, h
   return { take, skipped };
 }
 
-/** The body, or {tooBig} as soon as it passes `cap` bytes (a declared size is not trusted). */
 async function readCapped(res, cap) {
-  const declared = Number(res.headers?.get?.('content-length'));
-  if (Number.isFinite(declared) && declared > cap) return { tooBig: true };
-  const reader = res.body?.getReader?.();
-  if (!reader) {
+  const declaredLength = Number(res.headers?.get?.('content-length'));
+  if (typeof res.body?.getReader !== 'function') {
+    if (declaredLength > cap) return { tooBig: true };
     const buf = Buffer.from(await res.arrayBuffer());
     return buf.length > cap ? { tooBig: true } : { buf };
   }
-  const chunks = [];
-  let n = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    n += value.byteLength;
-    if (n > cap) { await reader.cancel().catch(() => {}); return { tooBig: true }; }
-    chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
-  }
-  return { buf: Buffer.concat(chunks, n) };
+  const { buf, tooBig } = await readBodyCapped(res.body, cap, { declaredLength });
+  return tooBig ? { tooBig: true } : { buf };
 }
 
-/** Download the planned files one at a time from the plugin's declared hosts (`redirect: 'error'`: a redirect can never
- *  leave them), each validated like an upload. Never throws: every file that is not stored is listed with its reason.
- *  @returns {Promise<{files: Array<{name, kind, mime, text?, data, bytes, source, quoted}>, skipped: Array<{name, why, source}>}>} */
 export async function fetchChatFiles(inbound, { fetchFn = globalThis.fetch, fetchRef = null, allowedHosts = [], refuse = () => null, limits = CHAT_FILE_LIMITS, log = () => {} } = {}) {
   const { take, skipped } = planChatFiles(inbound, limits, { refuse });
   const files = [];
@@ -134,12 +105,11 @@ export async function fetchChatFiles(inbound, { fetchFn = globalThis.fetch, fetc
     let got;
     try {
       if (viaWorker) {
-        // The worker downloads with its own credential; the host caps what comes back (channel-host.mjs fetchFile).
         got = await fetchRef(ref, { maxBytes: cap, timeoutMs: Math.max(1000, Math.min(limits.fileTimeoutMs, deadlineAt - Date.now())) });
       } else {
         const res = await fetchFn(ref.url, { redirect: 'error', signal: AbortSignal.any([deadline, AbortSignal.timeout(limits.fileTimeoutMs)]) });
         if (!res.ok) {
-          res.body?.cancel().catch(() => {});   // release the connection now, not at GC
+          res.body?.cancel().catch(() => {});
           skip(`not saved: download failed (HTTP ${res.status})`);
           continue;
         }
@@ -154,13 +124,12 @@ export async function fetchChatFiles(inbound, { fetchFn = globalThis.fetch, fetc
       skip(cap < limits.perFileBytes ? `not saved: over the ${size(limits.turnBytes)} limit per message` : `not saved: over the ${size(limits.perFileBytes)} limit per file`);
       continue;
     }
-    // A worker-fetched image is named by its bytes (nameByImageBytes); a URL file keeps the name the platform gave.
     const name = viaWorker ? nameByImageBytes(ref.name, got.buf) : ref.name;
     const v = validateAttachmentBuffer(name, got.buf, { maxBytesPerFile: limits.perFileBytes, maxBytesPerBinaryFile: limits.perFileBytes, refuse });
     if (!v.ok) { skip(`not saved: ${v.error}`); continue; }
     total += v.file.bytes;
     const f = v.file;
-    const quoted = source.from !== 'message';   // a quoted message's file: listed for read_attachment, never inlined
+    const quoted = source.from !== 'message';
     files.push(f.kind === 'text'
       ? { name: f.name, kind: 'text', mime: f.mime, text: f.text, bytes: f.bytes, source, quoted }
       : { name: f.name, kind: f.kind, mime: f.mime, data: f.data, bytes: f.bytes, source, quoted });
@@ -168,10 +137,6 @@ export async function fetchChatFiles(inbound, { fetchFn = globalThis.fetch, fetc
   return { files, skipped };
 }
 
-/** The user row's ONE chat-context block (shown collapsed in worca, quoted to the model as untrusted data), or null when
- *  the message brought nothing to quote. `inbound` has gone through fitChatContext; `saved` = the stored files with
- *  their attachment ids and sources, `skipped` = fetchChatFiles' list. The message's own SAVED files are its ordinary
- *  attachments; only its skipped ones are listed here. */
 export function chatContextBlock(inbound, { saved = [], skipped = [] } = {}) {
   const filesOf = (pick) => [
     ...saved.filter((f) => f.source && pick(f.source)).map((f) => ({ id: f.id, name: f.name })),

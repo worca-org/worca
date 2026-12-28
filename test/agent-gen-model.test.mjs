@@ -1,9 +1,3 @@
-// test/agent-gen-model.test.mjs
-// The Models page's Claude tab › Agent generation: the { model, effort } pair behind the agent
-// wizard's Generate (Workflows › Agents › +). Mirrors the PR description model setting
-// (test/pr-description-model.test.mjs) with memoryDefrag's pair shape: catalog-validated before
-// any write, cleared by an empty value, reported with its effective pair, read when Generate is
-// clicked. settings.json lives under HOME, so HOME is sandboxed and the test runner's HOME guard lifted.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -12,7 +6,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-useTempHome(after);   // the mock generations below finish ASYNC in-process
+useTempHome(after);
 
 let home, srv, base, runs;
 const prev = {};
@@ -23,8 +17,8 @@ before(async () => {
   process.env.HOME = home; process.env.USERPROFILE = home;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_MOCK = '1';
-  const mod = await import('../ui/server.mjs');       // imported ⇒ no port bind
-  ({ runs } = mod);
+  const mod = await import('../ui/server.mjs');
+  ({ _testing: { ctx: { runs } } } = mod);
   srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
@@ -34,7 +28,7 @@ after(async () => {
     new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); }),
     new Promise((r) => { const t = setTimeout(r, 500); t.unref?.(); }),
   ]);
-  for (const r of runs?.values() || []) { try { r.orch?.stop?.(); } catch { /* best-effort */ } }
+  for (const r of runs?.values() || []) { try { r.orch?.stop?.(); } catch {} }
   for (const k of Object.keys(prev)) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
   await rm(home, { recursive: true, force: true });
 });
@@ -42,13 +36,12 @@ const get = async () => (await fetch(`${base}/api/settings`)).json();
 const post = (body) => fetch(`${base}/api/settings`, { method: 'POST', headers: JSONH, body: JSON.stringify(body) });
 const settingsJson = async () => JSON.parse(await readFile(join(home, '.worca-cc', 'settings.json'), 'utf8'));
 const UNSET = { model: null, effort: null };
-// #1450: an unset pick resolves through the role layer to Worca's Everyday default, never the CLI default.
 const DEFAULT = { model: 'claude-sonnet-5-5', effort: null, source: 'settings', stale: null };
 
 async function writeStored(value) {
   await mkdir(join(home, '.worca-cc'), { recursive: true });
   let cur = {};
-  try { cur = await settingsJson(); } catch { /* none yet */ }
+  try { cur = await settingsJson(); } catch {}
   await writeFile(join(home, '.worca-cc', 'settings.json'), JSON.stringify({ ...cur, agentGenModel: value }));
 }
 
@@ -66,7 +59,6 @@ test('settings: agentGenModel round-trips through the API, validates BEFORE any 
   assert.deepEqual(j.agentGenModelEffective, { model: 'claude-opus-5-5', effort: 'high', source: 'settings', stale: null });
   assert.deepEqual((await settingsJson()).agentGenModel, { model: 'claude-opus-5-5', effort: 'high' });
   assert.deepEqual(agentGenModel(), { model: 'claude-opus-5-5', effort: 'high' });
-  // Refusals change nothing on disk.
   for (const [bad, re] of [
     [{ model: 'no-such-model' }, /The model “no-such-model” is not in the catalog/],
     [{ model: 'gpt-5.5', effort: 'high' }, /"gpt-5\.5" runs on OpenAI Codex\. This setting picks a model Claude Code can run\.$/],
@@ -96,7 +88,6 @@ test('settings: agentGenModel round-trips through the API, validates BEFORE any 
     assert.deepEqual(j.agentGenModelEffective, DEFAULT);
     assert.equal('agentGenModel' in (await settingsJson()), false, 'cleared tidily');
   }
-  // A POST naming no SETTINGS_POST_KEYS key clears root — pin that this key is not such a POST.
   const rootDir = tmpDir('worca-cc-agentgenmodel-root-');
   try {
     assert.equal((await (await post({ root: rootDir })).json()).root, rootDir);
@@ -154,8 +145,6 @@ test('GET /api/settings: a stored id the catalog no longer carries follows the E
       'an effort the model does not offer is dropped');
   } finally { await post({ agentGenModel: null }); }
 });
-
-// ── Generate: the setting is read per click ─────────────────────────────────
 
 async function generate() {
   const r = await fetch(`${base}/api/agents/generate`, { method: 'POST', headers: JSONH, body: JSON.stringify({ name: 'Docs Writer', purpose: 'write docs' }) });

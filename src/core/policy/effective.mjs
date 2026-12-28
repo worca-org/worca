@@ -1,19 +1,9 @@
-// src/core/policy/effective.mjs
-// What applies where (team-policy design §6): fold a policy document and the developer's
-// own settings into the value a run (or a page) will use, field by field. Pure — the
-// snapshot of local settings comes from policy/local.mjs, the document from policy/sync.mjs.
-
 import { FIELDS, effectiveKind, tierRank, semverAtLeast } from './registry.mjs';
 import { capDomainList } from '../web-allowlist.mjs';
 import { normaliseDimensions, missingRequired } from '../../shared/tag-dimensions.mjs';
 import { ROLE_LABELS } from '../../shared/model-roles.mjs';
 import { engineLabel } from '../../shared/engine-switch.mjs';
 
-/**
- * The team entries that apply to ONE run kind: `workspaceRuns` replaces `fields` for
- * workspace runs, key by key, and `hard` reads as soft (registry.effectiveKind).
- * @returns {Record<string, {kind:string, declaredKind:string, value:*, fromWorkspaceRuns:boolean, onBreach?:string, requireReason?:boolean, window?:string}>}
- */
 export function fieldsForRun(doc, { workspaceRun = false } = {}) {
   const out = {};
   if (!doc) return out;
@@ -26,13 +16,6 @@ export function fieldsForRun(doc, { workspaceRun = false } = {}) {
   return out;
 }
 
-/**
- * The cap a gate enforces. `local` is the developer's stored cap (null = none); `team` the
- * entry from fieldsForRun (null = the policy says nothing).
- *   default: local wins when set, else the team value starts the developer off
- *   soft:    the tighter of the two; ties go to local (no "team" pause for an equal number)
- * @returns {{cap:number|null, binding:'local'|'team'|'team-default'|null, team:object|null}}
- */
 export function effectiveCap({ local = null, team = null } = {}) {
   if (!team) return { cap: local ?? null, binding: local == null ? null : 'local', team: null };
   if (team.kind === 'default') {
@@ -42,30 +25,23 @@ export function effectiveCap({ local = null, team = null } = {}) {
   return { cap: local, binding: 'local', team };
 }
 
-/** A default-kind scalar: the developer's stored value wins when SET, else the team's. */
 export function effectiveDefault({ local = null, team = null } = {}) {
   if (local && local.set) return { value: local.value, source: 'local' };
   if (team) return { value: team.value, source: 'team-default' };
   return { value: local ? local.value : null, source: local ? 'default' : 'none' };
 }
 
-/** Ask web access on/off: only the developer switches it on; a team value can only switch it off. */
 export function effectiveWebEnabled({ local = null, team = null } = {}) {
   if (team && team.value === false) return false;
   return !!(local && local.value === true);
 }
-/** The Ask web allowlist: the developer's own list, capped by the team's when the policy sets one. */
 export function capWebDomains(local, team) { return capDomainList(local, Array.isArray(team) ? team : null); }
 
 const fmtUsd = (n) => `$${Number(n).toFixed(2)}`;
-// Built-in guardrail ids render as their display names everywhere (`secure` shows as "Strict",
-// the guardrail-store.mjs BUILTIN_META rule); a policy set reads "gp:<id>".
 const GUARDRAIL_NAMES = { permissive: 'Permissive', normal: 'Normal', secure: 'Strict' };
-// One `mcp.required` entry: "github (stdio: npx -y …)", "dd (http: https://…/{site})", "sentry (acme-tools)".
 const mcpPart = (p) => (typeof p === 'string' ? p : `${p.prefix || ''}{${p.field}}${p.suffix || ''}`);
 const mcpLine = (e) => (e.plugin ? `${e.server} (${e.plugin})`
   : `${e.name} (${e.type}: ${e.type === 'stdio' ? [e.command, ...(e.args || []).map(mcpPart)].join(' ') : [].concat(e.url).map(mcpPart).join('')})`);
-/** A field value as the page shows it ("$25.00", "Strict", "on", "a, b"). */
 export function fmtValue(meta, v) {
   if (v == null) return '—';
   if (meta.key === 'guardrails.default' || meta.key === 'guardrails.minimum') return GUARDRAIL_NAMES[v] || String(v);
@@ -86,11 +62,6 @@ export function fmtValue(meta, v) {
   }
 }
 
-/**
- * Rows for the effective-policy table (design board 4) and the CLI `policy show`.
- * `local` is the policy/local.mjs snapshot: { [key]: { value, set } }.
- * @returns {Array<{key,group,label,help,team:object|null,local:object|null,effective:{value,display,source},note:string|null,shown:boolean}>}
- */
 export function effectiveRows({ doc = null, workspaceRun = false, local = {} } = {}) {
   const team = fieldsForRun(doc, { workspaceRun });
   const rows = [];
@@ -114,7 +85,6 @@ export function effectiveRows({ doc = null, workspaceRun = false, local = {} } =
     } else if (meta.advisory) {
       effective = t ? { value: t.value, display: `${fmtUsd(t.value)} / ${t.window || 'monthly'}`, source: 'advisory' } : { value: null, display: '—', source: 'none' };
     } else if (t && t.kind === 'soft') {
-      // An expectation: the run proceeds either way, deviations warn and are recorded.
       effective = { value: t.value, display: fmtValue(meta, t.value), source: 'team' };
       if (meta.key === 'metrics.record' && l && l.set && l.value === false && t.value === true) note = 'your "Include my runs" is off; the team expects recording';
       if ((meta.key === 'mcp.required' || meta.key === 'skills.required') && l && t.value.length > l.value.length) note = `${t.value.length - l.value.length} missing`;
@@ -132,14 +102,6 @@ export function effectiveRows({ doc = null, workspaceRun = false, local = {} } =
   return rows;
 }
 
-/**
- * Off-policy findings for a run (design §8, §10). Codes are what the metrics record stores;
- * `text` is the run-log / New pipeline line. Nothing here blocks anything.
- * @param {object} fields  fieldsForRun() result
- * @param {object} ctx     { guardrailsId, guardrailSet, stepModels:[{role,model}], installed:{name:{version,enabled}},
- *                           worcaVersion, metricsRecord:boolean|null }
- * @returns {Array<{code:string, text:string, level:'warn'|'info'}>}
- */
 export function deviationsFor(fields, ctx = {}) {
   const out = [];
   const min = fields['guardrails.minimum'];
@@ -195,13 +157,6 @@ export function deviationsFor(fields, ctx = {}) {
   return out;
 }
 
-/**
- * MCP registry off-policy findings (MCP registry design §11.4): one per `mcp.required` entry
- * that does not start in this run, read off its membership of the Team set in `resolved` (the
- * resolver result for the run's target). `describe(skip)` words a problem skip's reason (the
- * caller passes the resolver's skipReasonText). Pure; never blocking.
- * @returns {Array<{code:string, level:'warn', text:string}>}
- */
 export function mcpDeviations(fields, resolved, describe = (s) => s.reason) {
   const required = Array.isArray(fields?.['mcp.required']?.value) ? fields['mcp.required'].value : [];
   const team = (resolved?.sets || []).find((s) => s.group === 'team');
@@ -221,12 +176,6 @@ export function mcpDeviations(fields, resolved, describe = (s) => s.reason) {
   return out;
 }
 
-/**
- * Skills registry off-policy findings (spec §2b-13, §5): one per `skills.required` entry that does not mount from the
- * Team set in `resolved` (resolveSkillSets' result for the run's target: `mounted[].id`, `skipped[].skillId`).
- * `describe(skip)` words a problem skip (the caller passes skillSkipReasonText). Pure; never blocking.
- * @returns {Array<{code:string, level:'warn', text:string}>}
- */
 export function skillDeviations(fields, resolved, describe = (s) => s.reason) {
   const required = Array.isArray(fields?.['skills.required']?.value) ? fields['skills.required'].value : [];
   const team = (resolved?.sets || []).find((s) => s.group === 'team');
@@ -245,7 +194,6 @@ export function skillDeviations(fields, resolved, describe = (s) => s.reason) {
   return out;
 }
 
-/** The three-number summary the Projects cell, the Settings readout and the CLI print. */
 export function capSummary(doc, { workspaceRun = false } = {}) {
   const f = fieldsForRun(doc, { workspaceRun });
   const pick = (k) => (f[k] ? { kind: f[k].kind, value: f[k].value, onBreach: f[k].onBreach || 'pause', requireReason: !!f[k].requireReason } : null);
@@ -257,7 +205,6 @@ export function capSummary(doc, { workspaceRun = false } = {}) {
   };
 }
 
-/** How many entries a document sets, for "14 fields" copy. */
 export function fieldCount(doc) {
   return doc ? Object.keys(doc.fields || {}).length + Object.keys(doc.workspaceRuns || {}).length : 0;
 }

@@ -1,12 +1,10 @@
-// test/ui-ship-group-dialog.test.mjs — one ship flow, slice 2: the Create PR dialog's Pull requests zone for a
-// Run-after chain or a user group (ui/public/ship-group-dialog.mjs), painted over the real #shipit-modal in index.html.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { paintGroupShip, groupShipChoice, resetGroupShip, PER_RUN_NOTE, CHECKING_COMBINE, ONE_GROUP_NOTE, ONE_RUN_GROUP, ONE_LOOSE_REASON } from '../ui/public/ship-group-dialog.mjs';
 import * as DIALOG from '../ui/public/ship-group-dialog.mjs';
-import * as WORDS from '../ui/public/ship-words.mjs';
+import * as WORDS from '../src/shared/ship-words.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
 const trackDom = useDomRelease(afterEach);
@@ -30,6 +28,25 @@ test('a 3-run chain opens on 3 stacked, Create 3 PRs, with no suggestion; One re
   pick(modal, 'one');
   assert.equal(modal.querySelector('.shipit-title').textContent, 'Create PR');
   assert.equal(modal.querySelector('.shipit-ok').textContent, 'Create PR');
+});
+
+test('a suggested mode picks the radio; the disabling rule beats a suggestion of One', () => {
+  const m1 = modalOf();
+  paintGroupShip(m1, { ...CHAIN3, suggested: 'one' }, { setLabel: setLabel(m1) });
+  assert.equal(m1.querySelector('.shipit-prs input[value="one"]').checked, true);
+  assert.equal(m1.querySelector('.shipit-title').textContent, 'Create PR');
+  assert.equal(m1.querySelector('.shipit-slice-note').textContent, '');
+  assert.equal(m1.querySelector('.shipit-desc').hidden, false);
+  const m2 = modalOf();
+  paintGroupShip(m2, { ...CHAIN3, suggested: 'stacked' }, { setLabel: setLabel(m2) });
+  assert.equal(m2.querySelector('.shipit-prs-stacked-label').textContent, '3 stacked');
+  assert.equal(m2.querySelector('.shipit-prs input[value="stacked"]').checked, true);
+  const owned = { ...CHAIN3, suggested: 'one', members: CHAIN3.members.map((m) => ({ ...m, pr: m.position === 1 ? { url: 'u1', state: 'OPEN' } : null })) };
+  const m3 = modalOf();
+  paintGroupShip(m3, owned, { setLabel: setLabel(m3) });
+  assert.equal(m3.querySelector('.shipit-prs input[value="one"]').disabled, true);
+  assert.equal(m3.querySelector('.shipit-prs-stacked-label').textContent, '2 stacked');
+  assert.equal(m3.querySelector('.shipit-prs input[value="stacked"]').checked, true);
 });
 
 test('a member with a PR: One disabled with its reason, N counts the rest; a draft PR counts as a PR', () => {
@@ -80,7 +97,7 @@ test('the radiogroup is described by the check line; one run left reads "1 more"
 test('markCreated after a partly failed stacked ship: N drops, One turns disabled, the labels follow', () => {
   const modal = modalOf();
   const ctl = paintGroupShip(modal, CHAIN3, { setLabel: setLabel(modal) });
-  ctl.markCreated(1);                                      // the server created run 1's PR, then run 2 failed
+  ctl.markCreated(1);
   assert.equal(modal.querySelector('.shipit-prs input[value="one"]').disabled, true);
   assert.equal(modal.querySelector('.shipit-prs-one-why').hidden, false);
   assert.equal(modal.querySelector('.shipit-prs-stacked-label').textContent, '2 stacked');
@@ -174,7 +191,6 @@ test('a check that lands after the dialog was reset for another open is ignored'
   assert.equal(modal.querySelector('.shipit-prs input[value="one"]').disabled, true);
 });
 
-// ── The ship's toast ──
 const notice = (out) => {
   assert.equal(typeof DIALOG.shipNotice, 'function', 'ship-group-dialog.mjs exports shipNotice');
   return DIALOG.shipNotice(out);

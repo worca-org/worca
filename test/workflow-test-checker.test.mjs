@@ -1,14 +1,10 @@
-// test/workflow-test-checker.test.mjs — D97: a good result, three planted ones, four verdicts the person answers, and Worca's own
-// three tests (asked again, filler, proof). Free: the model calls are fakes, or the mock. User decision 2026-11-21: the planted ones
-// are whole broken copies the checking model writes, one call each; Worca's own plants are for mock rounds only.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { _resetForTests, prepare } from '../src/core/db.mjs';
+import { _resetForTests, getDb, prepare } from '../src/core/db.mjs';
 import * as store from '../src/core/workflow-tests/store.mjs';
 import * as cs from '../src/core/workflow-tests/criteria-store.mjs';
 import { padded, deterministicPlants, FILLER, PLANT_RESULT_MAX, COPY_TIMEOUT_MS } from '../src/core/workflow-tests/planted.mjs';
@@ -33,15 +29,11 @@ test('planted.mjs: filler adds about half again; the mock round plants change th
   assert.ok(!/60/.test(d[0].text));
 });
 
-/** A copy reply in this call's own tags, read from its system prompt as the model would. */
 const tagOf = (system) => /<copy-([0-9a-f]+)>/.exec(system)[1];
 const copyReply = (system, how, text) => { const t = tagOf(system); return `<how-${t}>${how}</how-${t}>\n<copy-${t}>\n${text}\n</copy-${t}>`; };
-/** GOOD broken three ways, each everywhere it states its metric. */
 const COPIES = [['number removed', GOOD.replace('by 60% ', '')], ['metric made vague', GOOD.replace('by 60% within one quarter', 'a lot over time')],
   ['measure removed', GOOD.replace('by 60% within one quarter, counted by the Export tag', 'soon')]];
 
-/** An example with a passed try whose result is GOOD (or `text`), and a checker whose calls are fakes. `copies`: the copy calls' replies,
- *  as [how, text] pairs or as a function (system, i) → reply text. */
 function setup({ judgeMet = (subject) => /60%/.test(subject), copies = COPIES, text = GOOD, extra = {}, use = 'draft', finishedAt = null,
   proofOf = (subject) => subject.split('\n').find((l) => /60%|500/.test(l)) || subject.split('\n').find((l) => l.length > 8) } = {}) {
   const ex = store.createExample('wf', { name: 'Bulk export', request: 'Write the brief.', criteria: [{ text: 'Names a success metric with a number' }],
@@ -50,7 +42,7 @@ function setup({ judgeMet = (subject) => /60%/.test(subject), copies = COPIES, t
   const t = store.insertTry({ runId: run.id, workflowId: 'wf', exampleId: ex.id, use, fp: 'f', exampleFp: ex.fingerprint, tryNo: 1 });
   store.updateTry(t.id, { status: 'passed', pipelineId: 'p0000001', verdict: { passed: true, facts: { status: 'done' }, basics: [], checks: [] }, ...(finishedAt ? { finishedAt } : {}) });
   let calls = 0;
-  const plants = [];   // each copy call: { system, prompt, opts }
+  const plants = [];
   const checker = createChecker({
     subjectOf: async () => text,
     modelCall: async (args, opts) => {
@@ -106,9 +98,8 @@ test('each copy call: the whole good result, the ways already used, a long timeo
 });
 
 test('every paid call of a round books a checker row: each copy call and each check, an unknown cost as a $0 row', async () => {
-  // The real judgeCriterion with a fake helperCall, so the checker's own booking wiring (not a fake's) is what is tested.
   let helper = 0;
-  const helperCall = async ({ prompt }) => {   // met with the metric line as proof, else not met
+  const helperCall = async ({ prompt }) => {
     helper += 1;
     const met = prompt.includes('by 60% within');
     return { text: JSON.stringify({ verdict: met ? 'met' : 'not met', reason: 'r', proof: met ? 'Cut export tickets by 60% within one quarter' : 'Large accounts.' }), costUsd: 0.02, costKind: 'billed' };
@@ -123,13 +114,14 @@ test('every paid call of a round books a checker row: each copy call and each ch
   const u = setup({ extra: { modelCall: async ({ system }) => ({ text: copyReply(system, ...COPIES[k++]), costUsd: 0, costKind: 'unknown' }) } });
   const r2 = await startOf(u);
   assert.equal(ledger(r2.id).filter((x) => x.k === 'unknown').length, 3, 'each copy call with an unknown cost books a $0 row');
-  // Final review M1: a booking of a copy call that fails surfaces: the round fails and asks nothing more (as every other call site).
-  let booked = 0;
-  const lost = setup({ extra: { book: () => { booked += 1; if (booked === 1) throw new Error('ledger down'); } } });
   const warn = console.warn; console.warn = () => {};
   try {
-    const r3 = await startOf(lost);
-    assert.deepEqual([cs.readRound(r3.id).status, lost.calls(), booked], ['failed', 1, 1], 'no call was made after the lost booking');
+    for (const [lostAt, call] of [[1, 'a check'], [2, 'a copy call']]) {
+      let booked = 0;
+      const lost = setup({ extra: { book: () => { booked += 1; if (booked === lostAt) throw new Error('ledger down'); } } });
+      const r3 = await startOf(lost);
+      assert.deepEqual([cs.readRound(r3.id).status, lost.calls(), booked], ['failed', lostAt, lostAt], `no call was made after the lost booking of ${call}`);
+    }
   } finally { console.warn = warn; }
 });
 
@@ -154,11 +146,9 @@ test('a copy that fails a check is not used: the round ends in the failed state,
       assert.equal(ledger(round.id).length, 2, `${why}: the calls made are booked`);
       assert.equal(prepare('SELECT COUNT(*) AS n FROM wf_test_judgements WHERE round_id = ?').get(round.id).n, 0);
     }
-    // Fewer than three good copies: two good ones, then one the same as the first.
     const two = setup({ copies: (system, i) => copyReply(system, ...COPIES[i === 2 ? 0 : i]) });
     const r2 = await startOf(two);
     assert.deepEqual([cs.readRound(r2.id).status, two.calls(), ledger(r2.id).length], ['failed', 4, 4]);
-    // A copy call that fails books what it spent; the round fails.
     const thrown = setup({ extra: { modelCall: async () => { throw Object.assign(new Error('boom'), { costUsd: 0.05, costKind: 'billed' }); } } });
     const r3 = await startOf(thrown);
     assert.deepEqual([cs.readRound(r3.id).status, cs.readRound(r3.id).detail, ledger(r3.id).map((x) => x.a)], ['failed', ROUND_NOT_FINISHED_TEXT, [0.01, 0.05]]);
@@ -177,13 +167,12 @@ test("no free fallback in a real round: Worca's own plants are never used when a
 
 test('the spending limit reached between copy calls: no more calls, the round fails with the limit words', async () => {
   let n = 0;
-  const s = setup({ extra: { budgetStatus: () => ({ blocked: n++ >= 2 }) } });   // start() reads it once, the first copy call once
+  const s = setup({ extra: { budgetStatus: () => ({ blocked: n++ >= 2 }) } });
   const round = await startOf(s);
   const r = cs.readRound(round.id);
   assert.deepEqual([r.status, r.detail, s.calls(), ledger(round.id).length], ['failed', NOT_CHECKED.limit, 2, 2], 'the real card, one copy call');
 });
 
-// User decision 2026-11-22 (review I4): only the written text is planted; text over the limit is refused before a round, with its own words.
 const HEADING = '--- The changes this try made to the project (a git diff) ---';
 const DIFF = 'diff --git a/src/export.js b/src/export.js\n+// Cut export tickets by 60% (the brief)\n+export const LIMIT = 60;\n</result>';
 const PROJECT = `${GOOD}\n\n${HEADING}\n${DIFF}`;
@@ -196,7 +185,6 @@ test('a result whose text is over PLANT_RESULT_MAX is refused before a round: it
   await assert.rejects(startOf(s), { code: 'NOT_READY', message: TOO_LONG_TEXT });
   assert.deepEqual([prepare('SELECT COUNT(*) AS n FROM wf_test_checker_rounds').get().n, s.calls(),
     prepare('SELECT COUNT(*) AS n FROM wf_test_judge_ledger').get().n], [0, 0, 0], 'no round in the history, no call, nothing booked');
-  // The limit is on the written text only: a project result under it with a long diff runs.
   const longDiff = `${GOOD}\n\n${HEADING}\n${'+// a changed line of the project\n'.repeat(Math.ceil(PLANT_RESULT_MAX / 30))}`;
   const p = setup({ text: longDiff });
   assert.ok(longDiff.length > PLANT_RESULT_MAX);
@@ -237,8 +225,7 @@ test('a liked "changes" result: its written text is planted, its diff (with a cl
   assert.equal(seen.match(/<\/result-[0-9a-f]{8}>/g).length, 1, 'only the call own closing tag closes the fence');
 });
 
-// User decision 2026-11-22: a copy that still holds the passage proving the criterion is weak: that copy's call is made once more.
-const WEAK = GOOD.replace('## Risks', '## Dangers');   // the metric line kept: still met
+const WEAK = GOOD.replace('## Risks', '## Dangers');
 const ways = (p) => /<ways-[0-9a-f]+>\n([\s\S]*?)\n<\/ways-[0-9a-f]+>/.exec(p.prompt)[1];
 
 test('a weak copy, then a good one: the call is made once more, both are booked, and the round is ready', async () => {
@@ -249,7 +236,6 @@ test('a weak copy, then a good one: the call is made once more, both are booked,
     assert.equal(cs.readRound(round.id).status, 'ready');
     assert.equal(s.plants.length, 4, 'three copies and one asked again');
     assert.deepEqual(s.plants.map(ways), ['none', 'none', 'number removed', 'number removed\nmetric made vague'], 'the call asked again has the same ways');
-    // Fix round 7 (review I3): the call asked again carries the passage that still made the weak copy meet the criterion, and names it.
     const stillOf = (p) => { const m = /<still-([0-9a-f]+)>\n([\s\S]*?)\n<\/still-\1>/.exec(p.prompt); return m ? m[2] : null; };
     assert.deepEqual(s.plants.map(stillOf), [null, 'Cut export tickets by 60% within one quarter, counted by the Export tag.', null, null]);
     assert.ok(s.plants[1].system.includes(`<still-${tagOf(s.plants[1].system)}>`) && !s.plants[0].system.includes('<still-'));
@@ -280,14 +266,12 @@ test('no proof to check against (the good result not met, or a proof under 12 ch
   const short = setup({ copies, proofOf: () => 'by 60%' });
   assert.equal(cs.readRound((await startOf(short)).id).status, 'ready');
   assert.equal(short.plants.length, 3);
-  // Fix round 7 (review I3): a heading every correct copy keeps is no proof to check against.
   const heading = setup({ proofOf: () => '## Success metric' });
   assert.equal(cs.readRound((await startOf(heading)).id).status, 'ready');
   assert.equal(heading.plants.length, 3, 'no call asked again');
 });
 
 test("the good result's own earlier verdict gives the proof when it has one; else the real card's", async () => {
-  // The real card quotes a line every copy keeps ("Large accounts."); the try's own earlier verdict quotes the metric line.
   const s = setup({ proofOf: () => 'Large accounts.' });
   const t = store.triesForExample(s.ex.id)[0];
   cs.insertJudgement({ workflowId: 'wf', exampleId: s.ex.id, criterionId: s.ex.criteria[0].id, fp: cs.criterionFp(s.ex.criteria[0].text), model: 'claude-haiku-4-5',
@@ -296,7 +280,7 @@ test("the good result's own earlier verdict gives the proof when it has one; els
   assert.equal(s.plants.length, 3, 'the earlier proof is not in any copy');
   const warn = console.warn; console.warn = () => {};
   try {
-    const r = setup({ proofOf: () => 'Large accounts.' });   // no earlier verdict: the real card's proof, which every copy holds
+    const r = setup({ proofOf: () => 'Large accounts.' });
     const round = await startOf(r);
     assert.deepEqual([cs.readRound(round.id).status, r.plants.length], ['failed', 2]);
   } finally { console.warn = warn; }
@@ -357,12 +341,12 @@ test('review M3: a passed try with no text never reads "No try of this example p
     const t = store.insertTry({ runId: run.id, workflowId: 'wf', exampleId: ex.id, use: 'draft', fp: 'f', exampleFp: ex.fingerprint, tryNo: 1 });
     store.updateTry(t.id, { status, ...(pipelineId ? { pipelineId } : {}), verdict: { passed: status === 'passed', facts: { status: 'done' }, basics: [], checks: [] } });
   };
-  add('passed', 'p0000001');   // passed, but its result is empty
+  add('passed', 'p0000001');
   add('failed', 'p0000002');
   await assert.rejects(checker.start({ workflowId: 'wf', exampleId: ex.id, criterionId: ex.criteria[0].id }), { code: 'NOT_READY', message: NO_SOURCE_TEXT });
   const ex2 = store.createExample('wf', { name: 'E2', request: 'R', criteria: [{ text: 'Names a metric' }], judge: { model: 'm' } });
   const t = store.insertTry({ runId: run.id, workflowId: 'wf', exampleId: ex2.id, use: 'draft', fp: 'f', exampleFp: ex2.fingerprint, tryNo: 1 });
-  store.updateTry(t.id, { status: 'passed', verdict: { passed: true, facts: { status: 'done' }, basics: [], checks: [] } });   // passed, no pipeline
+  store.updateTry(t.id, { status: 'passed', verdict: { passed: true, facts: { status: 'done' }, basics: [], checks: [] } });
   await assert.rejects(checker.start({ workflowId: 'wf', exampleId: ex2.id, criterionId: store.readExample('wf', ex2.id).criteria[0].id }), { code: 'NOT_READY', message: NO_SOURCE_TEXT });
 });
 
@@ -374,6 +358,34 @@ test('no good result: refused with the board sentence; one round at a time per c
   const slow = createChecker({ subjectOf: async () => GOOD, modelCall: () => new Promise(() => {}), judgeCriterion: async () => ({}), mock: () => false, budgetStatus: () => ({ blocked: false }) });
   await slow.start({ workflowId: 'wf', exampleId: s.ex.id, criterionId: s.ex.criteria[0].id });
   await assert.rejects(slow.start({ workflowId: 'wf', exampleId: s.ex.id, criterionId: s.ex.criteria[0].id }), { code: 'BUSY' });
+});
+
+test('two starts for one criterion at the same moment: one round runs, the other start is refused', async () => {
+  let both;
+  let reading = 0;
+  const bothRead = new Promise((r) => { both = r; });
+  const s = setup({ extra: { subjectOf: async () => { reading += 1; if (reading === 2) both(); await bothRead; return GOOD; } } });
+  const starts = await Promise.allSettled([startOf(s), startOf(s)]);
+  assert.deepEqual(starts.map((x) => x.reason?.code ?? x.value.status).sort(), ['BUSY', 'ready']);
+  assert.equal(prepare('SELECT COUNT(*) AS n FROM wf_test_checker_rounds').get().n, 1);
+});
+
+test('a round that fails while the database takes no write leaves no unhandled rejection', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  let changed;
+  const ended = new Promise((r) => { changed = r; });
+  const s = setup({ extra: { inline: false, changed, judgeCriterion: async () => {
+    getDb().exec("CREATE TEMP TRIGGER round_fault BEFORE UPDATE ON wf_test_checker_rounds BEGIN SELECT RAISE(ABORT, 'disk full (injected)'); END;");
+    throw new Error('no reply');
+  } } });
+  const unhandled = t.mock.fn();
+  process.on('unhandledRejection', unhandled);
+  try {
+    const round = await startOf(s);
+    await ended;
+    await new Promise((r) => { setImmediate(r); });
+    assert.deepEqual([cs.readRound(round.id).status, unhandled.mock.callCount()], ['making', 0]);
+  } finally { process.off('unhandledRejection', unhandled); }
 });
 
 test('M18: a round left making by a restart is failed at boot, so the page stops polling', () => {
@@ -485,7 +497,6 @@ test("P4-M3, P4-Q17: the view says when the cost of some of the round's checks i
 test("check again: its estimate is the round's own calls (the copy calls included), not the clearer words", async () => {
   const s = setup();
   const round = await startOf(s);
-  // The clearer-words call books on the round too (purpose 'reword', checker.mjs reword).
   const { recordTestJudgeCost } = await import('../src/core/cost-budget.mjs');
   recordTestJudgeCost({ workflowId: 'wf', exampleId: s.ex.id, roundId: round.id, purpose: 'reword', model: round.model, amountUsd: 0.02, costKind: 'billed' });
   const v = s.checker.view(cs.readRound(round.id), { by: 'x' });
@@ -508,7 +519,7 @@ test('P4-M3 (board 11): the source of the real card names the version and the da
 test('fix round 2 (N2): an example deleted while the round looks for its good result gets no round, no call and no row', async () => {
   let deleted = false;
   const s = setup({ extra: { subjectOf: async () => { if (!deleted) { deleted = store.deleteExample('wf', s.ex.id); } return GOOD; } } });
-  prepare("UPDATE wf_test_runs SET status = 'done' WHERE workflow_id = 'wf'").run();   // no test holds the example
+  prepare("UPDATE wf_test_runs SET status = 'done' WHERE workflow_id = 'wf'").run();
   const rounds = () => prepare('SELECT COUNT(*) AS n FROM wf_test_checker_rounds').get().n;
   const before = rounds();
   await assert.rejects(s.checker.start({ workflowId: 'wf', exampleId: s.ex.id, criterionId: s.ex.criteria[0].id }), { code: 'NOT_FOUND' });
@@ -516,8 +527,6 @@ test('fix round 2 (N2): an example deleted while the round looks for its good re
   assert.deepEqual([rounds(), s.calls(), prepare('SELECT COUNT(*) AS n FROM wf_test_judgements WHERE example_id = ?').get(s.ex.id).n], [before, 0, 0]);
 });
 
-// The paid check (2026-11-21): the good result stated its target in several sections, and a plant that broke one of them still met the
-// criterion ("0 of 3 caught" while the checker was right). With whole copies, every place is broken, so every planted card is caught.
 const PAID = readFileSync(fileURLToPath(new URL('./fixtures/workflow-tests/paid-plan-result.md', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
 const TARGET = /500 customers|500-customer/;
 const PAID_COPIES = [
@@ -529,7 +538,7 @@ test('the paid case: a target stated in four places is broken in all of them, so
   assert.equal((PAID.match(/500 customers|500-customer/g) || []).length, 4, 'the fixture states its target in four places');
   for (const [how, text] of PAID_COPIES) assert.ok(!TARGET.test(text), `${how}: no place left`);
   const s = setup({ text: PAID, copies: PAID_COPIES, judgeMet: (subject) => TARGET.test(subject),
-    proofOf: (subject) => subject.split('\n').find((l) => TARGET.test(l)) || 'Target is absent or wrong' });   // the line that proves it
+    proofOf: (subject) => subject.split('\n').find((l) => TARGET.test(l)) || 'Target is absent or wrong' });
   const round = await startOf(s);
   const v = s.checker.view(cs.readRound(round.id), { by: 'x' });
   assert.deepEqual(v.cards.map((c) => [c.planted, c.met]), [[null, true], ['number removed', false], ['target made into activity', false], ['only a vague hope', false]]);

@@ -1,6 +1,3 @@
-// test/actions-editor-target.test.mjs — the path guard of the Diff tab's open-in-editor route
-// (src/core/actions/editor-target.mjs): shape, the protected-path floor, and realpath containment,
-// with real temp folders and symlinks.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from 'node:fs';

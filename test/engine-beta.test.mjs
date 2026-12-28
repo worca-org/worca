@@ -1,5 +1,3 @@
-// test/engine-beta.test.mjs — an engine still in beta (src/shared/engine-switch.mjs BETA_ENGINES) is marked
-// wherever an engine is picked: "(beta)" where only text fits, a Beta badge beside its name elsewhere.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

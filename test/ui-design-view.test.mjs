@@ -1,14 +1,9 @@
-// test/ui-design-view.test.mjs — the Design page (ui/public/design/view.mjs): `#design` draws nothing of its own (app.js
-// sends it to the Chat home's Your designs, test/ui-design-route.test.mjs), a design's address handed to `openDesign` (its chat opens
-// on the Chat page: test/ui-design-studio.test.mjs), and a bad id. The rig is a
-// JSDOM page holding `#design-host`, its window on the fake clock (as
-// test/helpers/design-stage-rig.mjs), and a fake `fetch` by route.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { fakeClock } from './helpers/design-clock.mjs';
-import { DID, build } from './helpers/design-stage-frames.mjs';
+import { DID } from './helpers/design-stage-frames.mjs';
 import { mountDesignView } from '../ui/public/design/view.mjs';
 
 const trackDom = useDomRelease(afterEach);
@@ -23,15 +18,6 @@ function reply(status, body) {
   return { ok: status >= 200 && status < 300, status, json: async () => JSON.parse(text), text: async () => text };
 }
 
-/**
- * @param {{detail?: object, detailStatus?: number, createChat?: Function, createAnswer?: [number, object],
- *   promptAnswers?: Array<object|null>, confirmAnswers?: boolean[], pictures?: object[]}} [o]
- *   `detail` answers `GET /api/design/:id`, `detailStatus` answers it with that error instead; `pictures` answers
- *   `GET /api/design/<DID>/pictures` (absent: 404); `createAnswer` is what
- *   `POST /api/design` gets instead of its 201. `hold(url)` keeps the next GET of `url` until the returned release
- *   runs; that GET answers what was set when it was asked. The page's prompt resolves `promptAnswers` in order, then
- *   null; with `confirmAnswers` the page has a confirm that resolves them in order. PATCH and DELETE land in `sent`.
- */
 function rig({ detail, detailStatus, createAnswer, pictures } = {}) {
   const clock = fakeClock();
   const dom = trackDom(new JSDOM(`<!doctype html><html><body>
@@ -50,7 +36,7 @@ function rig({ detail, detailStatus, createAnswer, pictures } = {}) {
   const posts = [];
   const gets = [];
   const sent = [];
-  const holds = new Map();   // url -> the promise the next GET of it waits for
+  const holds = new Map();
   const hold = (url) => {
     let release;
     holds.set(url, new Promise((resolve) => { release = resolve; }));

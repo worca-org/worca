@@ -123,8 +123,9 @@ fails when a prompt has no scripted answer.
 - **The Action does not start.** For example, the mock run left no feature branch. The host then serves the app
   itself, logs `WARN … serving the app directly`, and the script picks "Acme Pulse" in the scope popover by hand. The
   video still shows the pinned scope.
-- **Pairing or API calls fail with 403 `origin`.** The `localhost`-only host permission assumption broke; see the
-  comment in `extension/src/manifest.mjs`.
+- **Pairing or API calls fail with 403 `origin`.** The demo manifest (`buildManifest` with `demo` in
+  `extension/src/manifest.mjs`) must hold a host permission for `localhost` only, where the sample app runs. A
+  permission for `127.0.0.1`, where Worca runs, makes Chrome drop the `Origin` header that the pairing check needs.
 - **An aborted run.** Ctrl-C closes the browser and stops the demo Worca, which stops the Action. After a hard kill,
   check `ps` for a stray `serve.mjs`, and stop it by its PID.
 - Videos land in `tools/demo/extension-video/out/`, which is git-ignored.

@@ -1,8 +1,3 @@
-// test/clarify-node.test.mjs
-// Clarify is its own graph node (n_clarify on the built-in default) that runs
-// BEFORE the planner. It records its own execution row, writes clarify.json
-// (scratch) + the DB answers row, and a graph WITHOUT a clarify node still plans
-// (the planner's `answers` input is optional).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile } from 'node:fs/promises';
@@ -14,7 +9,7 @@ import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-useTempHome(after); // store writes -> isolated temp home
+useTempHome(after);
 
 const tmpDirs = [];
 async function makeTmpDir() {
@@ -25,13 +20,11 @@ async function makeTmpDir() {
 after(async () => { await Promise.all(tmpDirs.map((d) => rm(d, { recursive: true, force: true }))); });
 
 test('default run: clarify is its own node, one round, clarify.json + DB answers', async () => {
-  // One wf_default mock run carries every assertion (was two identical runs here, plus
-  // test/clarify.test.mjs's one-round run): its listeners attach before run().
   const orch = createOrchestrator({
     projectDir: await makeTmpDir(),
     workflowId: 'wf_default',
     prompt: 'demo task',
-    auto: true,             // auto-answers the clarify gate (orch _ask kind:'clarify')
+    auto: true,
     claude: { mock: true },
   });
   const clarifyCycles = [];
@@ -39,8 +32,6 @@ test('default run: clarify is its own node, one round, clarify.json + DB answers
   orch.on('exec', ({ agentKey, ordinal }) => {
     if (agentKey === 'clarify') clarifyCycles.push(ordinal);
   });
-  // In mock mode the planner always returns questions on the first call
-  // (MOCK_PRIOR === 0), so a single clarify round must fire this exactly once.
   orch.on('question', ({ kind }) => {
     if (kind === 'clarify') clarifyQuestions += 1;
   });
@@ -60,18 +51,17 @@ test('default run: clarify is its own node, one round, clarify.json + DB answers
       assert.equal(plan.key, 'x:n_plan:1');
       assert.notEqual(plan.nodeId, clarify.nodeId);
 
-      // Totals stay Σ steps (no double-count, no drop) — the structural invariant.
       const sum = (f) => st.steps.reduce((a, s) => a + (Number(s[f]) || 0), 0);
       assert.equal(st.totalActiveMs, sum('activeMs'), 'totalActiveMs === Σ steps.activeMs');
     } },
     { name: 'the default run writes clarify.json (scratch) AND a DB answers row', run: async () => {
       assert.equal(res.status, 'done');
 
-      const pipelineDir = orch.pipeline.dir;            // VERIFIED real accessor (orchestrator.mjs)
+      const pipelineDir = orch.pipeline.dir;
       const fs = JSON.parse(await readFile(join(pipelineDir, 'clarify.json'), 'utf8'));
       assert.ok(Array.isArray(fs.questions), 'clarify.json has a questions array');
 
-      const row = readClarifyRow(orch.pipeline.id);     // VERIFIED real accessor
+      const row = readClarifyRow(orch.pipeline.id);
       assert.ok(row && row.answers, 'answers persisted to the clarify DB row');
     } },
     { name: 'clarify runs exactly one round (no clarify execution past ordinal 1)', run: () => {
@@ -87,7 +77,6 @@ test('default run: clarify is its own node, one round, clarify.json + DB answers
 });
 
 test('a workflow WITHOUT a clarify node records no clarify step and still plans', async () => {
-  // wf_quick-fix: planner -> implementer -> reviewer, no clarify node.
   const tpl = await writeSeedGraph('wf_quick-fix', 'wf_no-clarify-node');
   const orch = createOrchestrator({ projectDir: await makeTmpDir(), workflowId: tpl.id, prompt: 'demo', auto: true, claude: { mock: true } });
   const res = await orch.run();

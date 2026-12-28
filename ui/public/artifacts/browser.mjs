@@ -1,12 +1,7 @@
-// ui/public/artifacts/browser.mjs — a run's artifacts as a folder browser (Chat P5): the Workflows Library's folder
-// look (library.mjs `.wfl-folder/.wfl-fold/.wfl-item`) under its own `afb-` classes. One folder per step (its node
-// label; artifacts no step claims sit in "Run", last), "Cycle N" subfolders when a step ran more than once (the latest
-// open), and a closed folder for a burst of one kind (more than BULK_KIND_THRESHOLD files — a deck audit's
-// screenshots). Folders open in place and keep their state across live updates; the header's search lists every
-// match flat with a "where" caption. Pure DOM over the list the caller hands in; opening and downloading are
-// callbacks. Every string from data goes through textContent.
-import { groupArtifactsByKind, BULK_KIND_THRESHOLD } from '../artifact-view-c4.mjs';
+import { groupArtifactsByKind, BULK_KIND_THRESHOLD } from './render.mjs';
 import { relOf, baseName, displayPath, isAbsolutePath, formatBytes, midTruncate, previewKindFor } from './common.mjs';
+import { button, h as make } from '../dom.mjs';
+import { strokeSvg } from '../icons.mjs';
 
 const RUN = '__run__';
 const GLYPH = {
@@ -15,7 +10,6 @@ const GLYPH = {
   search: '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 19h14"/>',
 };
-/** One glyph per preview family. */
 const FAMILY_GLYPH = {
   doc: '<path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5v4h4M9.5 12h6M9.5 15h6M9.5 18h4"/>',
   code: '<path d="M9 8l-4 4 4 4M15 8l4 4-4 4"/>',
@@ -32,19 +26,14 @@ const FAMILY = {
   audio: 'media', video: 'media', html: 'web', csv: 'table', none: 'file',
 };
 
-/** The icon family of a row: doc | code | data | diff | image | media | web | table | file. */
 export function iconFamilyFor(kind, relPath) {
   return FAMILY[previewKindFor(kind, relPath)] || 'file';
 }
 
-/** `home`: the key a folder's contents are keyed under when it is not its own — a step that ran once keys its files
- *  and burst folders as its `Cycle N` would, so a second cycle arriving moves them under keys they already had (an
- *  opened burst folder stays open, a focused row keeps the focus). */
 function folder(key, label, kind, { nodeId = null, cycle = null, count = 0, open = true, inCycle = false } = {}) {
   return { key, label, kind, nodeId, cycle, count, files: [], folders: [], defaultOpen: open, inCycle, home: null };
 }
 
-/** A folder's files by kind; a kind with more than `threshold` files becomes a closed subfolder of its own. */
 function fill(f, files, threshold) {
   for (const g of groupArtifactsByKind(files, { threshold })) {
     if (!g.collapsed) { f.files.push(...g.items); continue; }
@@ -55,12 +44,6 @@ function fill(f, files, threshold) {
   }
 }
 
-/**
- * The folder tree for one list: step folders in `order` (only ids that have files), then any other step by first
- * appearance, then "Run" (no node). A step with more than one cycle holds "Cycle N" subfolders (the latest open).
- * @returns {Array<{key, label, kind:'step'|'cycle'|'bulk', nodeId, cycle, count, files, folders, defaultOpen, inCycle}>}
- */
-// P3: a run without a project lists its work/ files flat in one Files folder; each row names its sub-folder.
 const WORK_FOLDER_KEY = 'n:__work__';
 const workWhere = (a) => { const p = relOf(a).replace(/^work\//, ''); const i = p.lastIndexOf('/'); return i > 0 ? p.slice(0, i + 1) : null; };
 
@@ -109,7 +92,6 @@ export function artifactTree(list, { order = [], nodeLabel = (id) => String(id),
   })];
 }
 
-/** Extra trailing folders ({id, label, artifacts}) — files from somewhere other than a step. */
 export function sourceFolders(sources, threshold = BULK_KIND_THRESHOLD) {
   return (Array.isArray(sources) ? sources : [])
     .filter((s) => s && s.id != null && Array.isArray(s.artifacts) && s.artifacts.some((a) => relOf(a)))
@@ -121,7 +103,6 @@ export function sourceFolders(sources, threshold = BULK_KIND_THRESHOLD) {
     });
 }
 
-/** Every file in tree order — a folder's own files, then its subfolders — closed folders included. */
 export function treeFiles(tree) {
   const out = [];
   const walk = (f) => { out.push(...f.files); f.folders.forEach(walk); };
@@ -133,39 +114,21 @@ const signatureOf = (tree) => JSON.stringify(tree.map(function enc(f) {
   return [f.key, f.label, f.count, f.files.map((a) => [relOf(a), a.kind, a.bytes, a.cycle]), f.folders.map((x) => enc(x))];
 }));
 
-/**
- * @param {object} o
- * @param {Document} o.doc
- * @param {HTMLElement} o.host
- * @param {Array<object>} o.artifacts   rows {kind, relPath|path, bytes?, nodeId?, cycle?} (the caller filters what is not browsable)
- * @param {(nodeId:string) => string} [o.nodeLabel]
- * @param {(artifact:object, siblings:object[]) => void} [o.onOpen]
- * @param {Array<{id:string, label:string, artifacts:object[]}>} [o.sources]
- * @param {(() => string[]) | string[]} [o.order]   step folder order (node ids)
- * @param {(artifact:object) => void} [o.onDownload]   the row's Download button (absent → no button)
- * @param {string} [o.emptyText]
- * @returns {{update(artifacts:object[]):void, destroy():void}}
- */
 export function createArtifactBrowser({
   doc, host, artifacts = [], nodeLabel = (id) => String(id), onOpen = () => {}, sources = null,
   order = null, onDownload = null, emptyText = 'No artifacts',
 }) {
   const win = doc.defaultView || globalThis;
-  const h = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const h = (tag, cls, text) => make(doc, tag, cls, text);
   const svg = (body) => {
-    const s = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor');
-    s.setAttribute('stroke-width', '2'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
-    s.setAttribute('aria-hidden', 'true');
-    s.innerHTML = body;                                       // repo-shipped glyphs only
+    const s = strokeSvg(doc, []);
+    s.innerHTML = body;
     return s;
   };
   const clean = (x) => (Array.isArray(x) ? x.filter((a) => a && relOf(a)) : []);
   const st = { list: clean(artifacts), query: '', searchOpen: false, open: new Map(), sig: '', byKey: new Map(), where: new Map(), flat: [] };
   const orderOf = () => (typeof order === 'function' ? order() : order) || [];
   const treeOf = () => [...artifactTree(st.list, { order: orderOf(), nodeLabel }), ...sourceFolders(sources)];
-  /** A folder the reader toggled keeps their choice; a `Cycle N` that stopped being the latest stays open while it
-   *  holds a folder they opened; anything else follows its default. */
   const isOpen = (f) => {
     if (st.open.has(f.key)) return st.open.get(f.key);
     if (f.kind === 'cycle') for (const [k, v] of st.open) if (v && k.startsWith(`${f.key}/`)) return true;
@@ -173,17 +136,12 @@ export function createArtifactBrowser({
   };
   const q = () => st.query.trim().toLowerCase();
 
-  // ── header (built once: the search box's slide and the caret survive every repaint) ──
   const root = h('div', 'afb');
   const head = h('div', 'afb-head');
   const title = h('span', 'afb-title');
   const sbox = h('div', 'afb-sbox');
-  const searchBtn = h('button', 'btn btn-sm btn-quiet btn-icon afb-ib afb-sbtn');
-  searchBtn.type = 'button';
-  searchBtn.title = 'Search';
-  searchBtn.setAttribute('aria-label', 'Search artifacts');
-  searchBtn.dataset.focusKey = 'search-btn';
-  searchBtn.appendChild(svg(GLYPH.search));
+  const searchBtn = button(doc, null, { size: 'sm', variant: 'quiet', cls: 'btn-icon afb-ib afb-sbtn', icon: svg(GLYPH.search),
+    title: 'Search', label: 'Search artifacts', data: { focusKey: 'search-btn' } });
   const input = h('input', 'afb-filter');
   input.type = 'search';
   input.autocomplete = 'off';
@@ -200,7 +158,7 @@ export function createArtifactBrowser({
   function syncHead() {
     head.classList.toggle('is-searching', st.searchOpen);
     searchBtn.setAttribute('aria-expanded', st.searchOpen ? 'true' : 'false');
-    input.toggleAttribute('inert', !st.searchOpen);            // the folded field takes no focus and no Tab stop
+    input.toggleAttribute('inert', !st.searchOpen);
     input.tabIndex = st.searchOpen ? 0 : -1;
     if (input.value !== st.query) input.value = st.query;
   }
@@ -218,10 +176,7 @@ export function createArtifactBrowser({
     closeSearch(searchBtn);
   });
   input.addEventListener('input', () => { st.query = input.value; paint(); });
-  // Escape in the field is the field's: a WINDOW capture listener runs before the run pages' document capture
-  // handlers (Escape there sends the detail back to its list) and stops it there. First Escape clears, the next folds.
   const onSearchKey = (ev) => {
-    // A screen swap can drop the browser while the field has the focus, and no blur fires for a removed node.
     if (!input.isConnected) { win.removeEventListener('keydown', onSearchKey, true); return; }
     if (ev.key !== 'Escape' || doc.activeElement !== input) return;
     ev.preventDefault();
@@ -231,10 +186,9 @@ export function createArtifactBrowser({
   input.addEventListener('focus', () => win.addEventListener('keydown', onSearchKey, true));
   input.addEventListener('blur', () => win.removeEventListener('keydown', onSearchKey, true));
 
-  // ── rows ───────────────────────────────────────────────────────────────────
   let navAt = -Infinity;
   function folderRow(f) {
-    const b = h('button', `afb-folder is-${f.kind}`);
+    const b = h('button', `row-btn afb-folder is-${f.kind}`);
     b.type = 'button';
     b.dataset.folder = f.key;
     b.dataset.focusKey = `d:${f.key}`;
@@ -260,12 +214,11 @@ export function createArtifactBrowser({
     ic.appendChild(svg(FAMILY_GLYPH[fam] || FAMILY_GLYPH.file));
     const txt = h('span', 'afb-txt');
     const l1 = h('span', 'afb-l1');
-    // The extension is its own span: a narrow row cuts the stem with an ellipsis and keeps `.md` in sight.
     const shownName = midTruncate(name);
     const dot = shownName.lastIndexOf('.');
     const ext = dot > 0 && shownName.length - dot <= 10 ? shownName.slice(dot) : '';
     const nm = h('span', 'afb-name');
-    nm.setAttribute('aria-hidden', 'true');     // the two spans read as "plan .md": a screen reader gets the whole name
+    nm.setAttribute('aria-hidden', 'true');
     nm.appendChild(h('span', 'afb-stem', ext ? shownName.slice(0, -ext.length) : shownName));
     if (ext) nm.appendChild(h('span', 'afb-ext', ext));
     l1.append(h('span', 'sr-only', name), nm);
@@ -323,12 +276,8 @@ export function createArtifactBrowser({
   }
 
   const keyed = (k) => [...root.querySelectorAll('[data-focus-key]')].find((n) => n.dataset.focusKey === k) || null;
-  /** Focus back where it was after a repaint; a control that went hands it to its folder, then the folder above —
-   *  never <body>. Keys are never built into a selector (a Windows path holds `:` and `\`). */
   function restore(want) {
     let el = keyed(want) || (want.endsWith('#dl') ? keyed(want.slice(0, -3)) : null);
-    // A row the repaint moved (the 6th file of a kind made a burst folder) is looked for where its file sits now — in
-    // its own step: one path can sit in two steps, or in two cycles of one, and another step's copy is not this row.
     const bar = want.startsWith('f:') ? want.indexOf('|') : -1;
     const was = bar > 0 ? want.slice(2, bar) : '';
     const step = was.split('/')[0];
@@ -342,18 +291,16 @@ export function createArtifactBrowser({
       k = k.includes('/') ? k.slice(0, k.lastIndexOf('/')) : '';
     }
     if (!el) el = list.querySelector('.afb-folder, .afb-main') || searchBtn;
-    // preventScroll: a live repaint must not scroll the page back to a row the reader scrolled away from.
     if (el && doc.activeElement !== el && typeof el.focus === 'function') el.focus({ preventScroll: true });
   }
 
-  /** Repaint the list (never the header); focus and scroll come back. */
   function paint(focusKey = null, tree = treeOf()) {
     const active = doc.activeElement && root.contains(doc.activeElement) ? doc.activeElement : null;
     const want = focusKey || (active && active.dataset && active.dataset.focusKey) || null;
     const keepTop = list.scrollTop;
     st.sig = signatureOf(tree);
     st.byKey = new Map();
-    st.where = new Map();                      // rel -> every place it sits: [{row: its focus key, folder: the folder that holds it}]
+    st.where = new Map();
     const index = (f) => {
       st.byKey.set(f.key, f);
       for (const a of f.files) {
@@ -381,10 +328,9 @@ export function createArtifactBrowser({
     paint(`d:${key}`);
   }
 
-  // ── keyboard (one delegated listener; the list element is replaced on every repaint) ──
   const onKey = (ev) => {
     if (!list.contains(ev.target)) return;
-    if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;   // Alt+← is Back; the rest are the browser's too
+    if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
     const items = [...list.querySelectorAll('.afb-folder, .afb-main')];
     const t = ev.target.closest ? ev.target.closest('.afb-folder, .afb-main, .afb-dl') : null;
     const cur = t && t.classList.contains('afb-dl') ? t.parentElement.querySelector('.afb-main') : t;
@@ -413,8 +359,6 @@ export function createArtifactBrowser({
   };
   root.addEventListener('keydown', onKey);
 
-  /** A folder or a row repaints the list on one click, so a double click's second press lands on whatever now sits
-   *  under the pointer (it would fold the folder straight back). Swallow it; keyboard activation (detail 0) stays. */
   const swallowSecondPress = (ev) => {
     if (!(ev.detail > 1) || Date.now() - navAt > 500) return;
     if (ev.target && ev.target.closest && ev.target.closest('input')) return;
@@ -428,7 +372,6 @@ export function createArtifactBrowser({
   paint();
 
   return {
-    /** A new list (a live frame, the next page). An unchanged tree does not repaint. */
     update(next) {
       st.list = clean(next);
       const tree = treeOf();

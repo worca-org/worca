@@ -1,5 +1,17 @@
 [
   {
+    "version": "1.23.2",
+    "since": "1.23.1",
+    "date": "2026-12-21",
+    "artifact": "https://claude.ai/artifact/QznsJEemQsUj4jzppFDzPV"
+  },
+  {
+    "version": "1.23.1",
+    "since": "1.23.0",
+    "date": "2026-12-18",
+    "artifact": "https://claude.ai/artifact/V9RoZN1nSGsnXdFFRv4yG7"
+  },
+  {
     "version": "1.23.0",
     "since": "1.22.0",
     "date": "2026-12-13",

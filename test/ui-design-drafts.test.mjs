@@ -1,6 +1,3 @@
-// test/ui-design-drafts.test.mjs — the Design stage model's drafts, snapshot and document effects
-// (ui/public/design/stage-model.mjs): splices and rev gaps, design-file, the snapshot, and what each doc is sent at
-// `ready`. Frames come from test/helpers/design-stage-frames.mjs, shaped as P2 sends them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { initialStage, reduceBridge, reduceUser, selectCursors } from '../ui/public/design/stage-model.mjs';
@@ -71,7 +68,6 @@ test('P3: the first plan reloads the build doc for the lead\'s shell; a new id r
 test('ready in a build doc: hello, plan, css tokens then global then sections, then unfinished sections; nothing finished is resent', () => {
   const r = after([...BASE, section('old', 'done'), delta('global.css', 1, 0, 'g', { sectionId: null, part: 'css' }), delta('tokens.css', 1, 0, 't', { sectionId: null, part: 'css' }),
     delta('sections/hero/style.css', 1, 0, 's', { part: 'css' }), delta(HTML, 1, 0, '<p>'), delta('sections/old/index.html', 1, 0, 'o', { sectionId: 'old' })]);
-  // `run` returns only the effects of the steps it is given, so these are the ready's own.
   const ready = run(r.state, [{ t: 'ready', mode: 'build', vw: 1, vh: 1, dpr: 1 }]);
   const seq = ready.effects.filter((e) => e.type === 'bridge' || e.type === 'flush').map((e) => (e.type === 'flush' ? `flush:${e.sectionId}` : e.t === 'css' ? `css:${e.fields.file}` : e.t));
   assert.deepEqual(seq, ['hello', 'plan', 'css:tokens', 'css:global', 'css:hero', 'flush:hero']);
@@ -158,8 +154,6 @@ test('picked: an effect for the chat and a pin to draw; unpin removes it', () =>
   assert.equal(reduceUser(r.state, { type: 'unpin', id: 'hero', path: 'p' }).state.pins.length, 0);
 });
 
-// Beyond the plan's list: rules of Task 6's Step 3 that the cases above do not reach.
-
 test('a section the plan does not hold is ignored; a plan with no doc ready sends nothing; done loads the run doc once; rejoin needs an open build', () => {
   const s = after(BASE).state;
   assert.equal(run(s, [section('other', 'failed')]).state, s);
@@ -198,11 +192,9 @@ test('a done section is not flushed again; a first round\'s run doc is not scrol
   assert.deepEqual(reduceUser(two, { type: 'unpin', id: 'hero', path: 'p' }).state.pins.map((p) => p.path), ['q']);
 });
 
-// Review fix cycle 2: the snapshot's guards and its settled text.
 const strip = ({ type, designId, buildId, seq, ts, ...a }) => a;
 const PRICE = 'sections/price/index.html';
 test('a snapshot sends a section no agent on stage holds as final, and settles the text of an agent that leaves through it (review M2)', () => {
-  // hero's builder stopped (its text settled); a delta of price is lost; the snapshot must not re-ghost hero.
   const s = after([...BASE, plan(['hero', 'price']), delta(HTML, 1, 0, 'ab'), agent(A2, 'writing', { sectionId: 'price', job: 'Price' }), delta(PRICE, 1, 0, 'p', { sectionId: 'price' }), agent(A1, 'stopped'), delta(PRICE, 3, 1, 'q', { sectionId: 'price' })]);
   assert.equal(s.state.resyncing, true);
   const snap = run(s.state, [snapshot({ seq: 70, plan: { planRev: 1, canvas: { w: 1440 }, sections: [{ id: 'hero', job: 'Hero', status: 'stopped' }, { id: 'price', job: 'Price', status: 'writing' }] },
@@ -210,18 +202,14 @@ test('a snapshot sends a section no agent on stage holds as final, and settles t
     drafts: [{ path: HTML, rev: 1, text: 'ab' }, { path: PRICE, rev: 3, text: 'pzq' }] })]);
   assert.deepEqual(eff(snap, 'flush').map((e) => [e.key, e.final]), [[HTML, true], [PRICE, false]]);
   assert.deepEqual([snap.state.drafts[HTML].final, snap.state.drafts[PRICE].final], [true, false]);
-  // A late join: hero stopped before the page opened; its first and only flush is final.
   const late = after([build('building'), plan(['hero', 'price']), snapshot({ seq: 80, plan: { planRev: 1, canvas: { w: 1440 }, sections: [{ id: 'hero', job: 'Hero', status: 'stopped' }, { id: 'price', job: 'Price', status: 'writing' }] },
     agents: [agent(A1, 'stopped'), agent(A2, 'writing', { sectionId: 'price', job: 'Price' })].map(strip), drafts: [{ path: HTML, rev: 4, text: 'abc' }, { path: PRICE, rev: 2, text: 'pq' }] })]);
   assert.deepEqual(eff(late, 'flush').map((e) => [e.key, e.final]), [[HTML, true], [PRICE, false]]);
-  // hero's builder was writing when the socket dropped; the snapshot says it ended and its section is done: the done
-  // section is flushed anyway, final, with the snapshot's whole text.
   const gone = after([...BASE, delta(HTML, 1, 0, 'ab'), delta(HTML, 3, 2, 'x')]);
   const left = run(gone.state, [snapshot({ seq: 90, plan: { planRev: 1, canvas: { w: 1440 }, sections: [{ id: 'hero', job: 'Hero', status: 'done' }] },
     agents: [agent(A1, 'done')].map(strip), drafts: [{ path: HTML, rev: 3, text: 'abcx' }] })]);
   assert.deepEqual(eff(left, 'leave').map((e) => e.agentId), [A1]);
   assert.deepEqual(eff(left, 'flush').map((e) => [e.key, e.text, e.final]), [[HTML, 'abcx', true]]);
-  // A leaver whose draft the snapshot no longer holds settles what was shown.
   const none = run(gone.state, [snapshot({ seq: 91, agents: [agent(A1, 'done')].map(strip), drafts: [] })]);
   assert.deepEqual(eff(none, 'finalize').map((e) => e.key), [HTML]);
 });
@@ -240,7 +228,6 @@ test('a snapshot applies its build: a round paused while the socket was down sho
   assert.deepEqual([snap.state.status, snap.state.reason], ['paused', 'failed']);
 });
 test('a snapshot keeps the colour of a builder that stayed on stage, and never gives two builders one colour', () => {
-  // A1 is on stage with colour 0; A2 (off stage) last held 0 too, as after the 12 colours wrapped. The snapshot lists A2 first.
   const s = after([...BASE, agent(A2, 'writing', { sectionId: 'price', job: 'Price' }), agent(A2, 'stopped', { sectionId: 'price', job: 'Price' })]).state;
   assert.equal(s.agents[A1].colorIndex, 0);
   const wrapped = { ...s, agents: { ...s.agents, [A2]: { ...s.agents[A2], colorIndex: 0 } } };

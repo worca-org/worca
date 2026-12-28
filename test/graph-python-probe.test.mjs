@@ -1,9 +1,3 @@
-// test/graph-python-probe.test.mjs
-// The python probe (scripts-workbench spec §7). Every seam is injected — env,
-// platform, spawn, settings — so the WINDOWS candidate order, the Windows Store
-// stub and the 3.8 floor are all exercised on macOS and Linux with no python on
-// the machine at all. The fake child emits synchronously, so no test depends on
-// stream timing.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -12,7 +6,6 @@ import {
   PYTHON_MIN, VERSION_SCRIPT, PROBE_OUTPUT_MAX,
 } from '../src/core/graph/python-probe.mjs';
 
-/** A stdout/stderr stand-in: setEncoding/resume chain like a real stream, events by hand. */
 function fakeStream() {
   const s = new EventEmitter();
   s.setEncoding = () => s;
@@ -20,16 +13,10 @@ function fakeStream() {
   return s;
 }
 
-/**
- * A spawn stub driven by a table keyed on the command label (`py -3`, `python3`).
- * Plan: { out, code } | { code } (no stdout: the Windows Store stub) | { hang: true }
- * | { flood: true } (prints for ever, never closes until killed)
- * | absent (ENOENT). Returns [spawn, calls].
- */
 function fakeSpawn(table) {
   const calls = [];
   const spawn = (file, args) => {
-    const label = [file, ...args.slice(0, -2)].join(' ');       // args tail is ['-c', VERSION_SCRIPT]
+    const label = [file, ...args.slice(0, -2)].join(' ');
     const child = new EventEmitter();
     calls.push({ label, script: args[args.length - 1], child });
     child.stdout = fakeStream();
@@ -41,7 +28,6 @@ function fakeSpawn(table) {
       if (!plan) { child.emit('error', Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' })); return; }
       if (plan.hang) return;
       if (plan.flood) {
-        // Emits until the probe kills it; bounded here so a broken probe fails the test instead of hanging it.
         child.chunks = 0;
         while (child.chunks < 64 && !child.killed) { child.chunks++; child.stdout.emit('data', 'y\n'.repeat(512)); }
         return;
@@ -75,8 +61,6 @@ test('an explicit interpreter is authoritative and is never split on whitespace 
 });
 
 test('an explicit interpreter with a directory part is made absolute; a bare name stays a PATH lookup', () => {
-  // The probe spawns from the server's cwd, the runner from the RUN's cwd: a relative venv pointer that stayed
-  // relative would pass the probe and then fail every execution with ENOENT.
   const posix = (WORCA_PYTHON) => pythonCandidates({ env: { WORCA_PYTHON }, platform: 'linux', settings: {}, cwd: '/srv/app' })[0].command;
   assert.deepEqual(posix('.venv/bin/python'), ['/srv/app/.venv/bin/python']);
   assert.deepEqual(posix('/usr/bin/python3'), ['/usr/bin/python3']);

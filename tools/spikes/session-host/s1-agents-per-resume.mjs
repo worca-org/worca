@@ -1,10 +1,7 @@
 #!/usr/bin/env node
-// S1 (session-groups plan, Task 2): does a different `--agents <file>` take effect on each `--resume`?
-// Owner-run (spends money): WORCA_ALLOW_LIVE_CLAUDE=1 node tools/spikes/session-host/s1-agents-per-resume.mjs
-// Agents run only `--dry`, which prints the five turns' argv and spawns nothing.
 import { HAIKU, bigPrompt, childCall, hostAgentCalls, isMain, spikeContext, verdict } from './lib.mjs';
 
-const NEVER = '00000000-0000-4000-8000-000000000000';          // a session id that never existed (turn 4)
+const NEVER = '00000000-0000-4000-8000-000000000000';
 const FLAGS = ['--model', HAIKU, '--max-turns', '4', '--forward-subagent-text'];
 const ask = (type) => `Call the Agent tool once with subagent_type "${type}" and prompt "go". Then reply DONE.`;
 
@@ -30,13 +27,12 @@ export async function main(args = process.argv.slice(2), { log = console.log } =
   const missingDescriptionTested = Boolean(five.call) && !five.call.inputKeys.includes('description');
   const facts = {
     newDefinitionUsed,
-    bigDefinitionUsed: newDefinitionUsed,                    // the same check, recorded so a size limit shows by name
+    bigDefinitionUsed: newDefinitionUsed,
     oldDefinitionCallable: Boolean(r3 && !r3.isError && r3.text.includes('ALPHA')),
     sameSessionId: Boolean(t1.sessionId) && t1.sessionId === t2.sessionId && t2.sessionId === t3.sessionId,
     vanishedText: [t4.stderr, t4.result?.result ?? ''].join(' ').replace(/\s+/g, ' ').trim().slice(0, 200),
-    descriptionSent: calls.length ? calls.every((c) => c.inputKeys.includes('description')) : null,   // no call: no evidence (D25)
+    descriptionSent: calls.length ? calls.every((c) => c.inputKeys.includes('description')) : null,
     missingDescriptionTested,
-    // Only a call that really lacked description: another turn-5 error must not seed INVALID_INPUT_RE.
     missingDescriptionText: missingDescriptionTested && five.result?.isError ? five.result.text.slice(0, 200) : null,
   };
   verdict('S1', facts.newDefinitionUsed && facts.sameSessionId, facts, { log });

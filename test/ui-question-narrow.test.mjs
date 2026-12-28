@@ -1,5 +1,3 @@
-// The waiting question's answers keep a readable column at every pane width. Real Chrome lays out the real
-// stylesheet in a 1200px window while the page's own width varies, as it does beside the Runs list.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadFindTools } from '../src/core/graph/media-preflight.mjs';
@@ -19,7 +17,7 @@ const runPage = (width) => `<div class="rd" style="width:${width}px"><section cl
     <div class="issues"><div class="issue"><div class="issue-title">${LONG}</div></div></div></div>
 </div></section></div>`;
 const chatCard = (width) => `<section class="chat-rc-q chat-q" style="width:${width}px"><div class="chat-rc-qbody">
-  <div class="qpanel" data-kind="clarify">${block.replace(/<span class="qconf">70%<\/span>/g, '')}</div></div></section>`;   // no figures in Chat
+  <div class="qpanel" data-kind="clarify">${block.replace(/<span class="qconf">70%<\/span>/g, '')}</div></div></section>`;
 
 test('real Chrome: answer labels stay readable and inside their card, on the run page and the Chat card', { skip: !chrome, timeout: 90_000 }, async () => {
   const { chromium } = await import('playwright-core');
@@ -43,7 +41,6 @@ test('real Chrome: answer labels stay readable and inside their card, on the run
       assert.ok(Math.min(...m.labels) >= 150, `${where}: narrowest label ${Math.min(...m.labels)}px`);
       assert.ok(m.inside, `${where}: a label or tag is drawn past its card`);
     };
-    // 636px is the run page at a 1200px window with the Runs list open; 960px is where two columns begin.
     for (const width of [390, 636, 857, 959, 960, 1356]) {
       const m = await measure(runPage(width));
       check(m, `run page ${width}px`);

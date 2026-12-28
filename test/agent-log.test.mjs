@@ -1,6 +1,3 @@
-// test/agent-log.test.mjs
-// _onAgentEvent should surface concrete tool calls instead of the bare
-// stream-json envelope types (the old noisy `[planner] user` / `system` lines).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -15,9 +12,6 @@ function capture(role, evt, projectDir = '/tmp/proj') {
   return logs;
 }
 
-// Drive several [role, event] (optionally [role, event, attr]) tuples through ONE
-// orchestrator so sub-agent label state (this._subAgentLabels / _subAgentFallbackSeq)
-// accumulates across them.
 function captureSeq(events, projectDir = '/tmp/proj') {
   const orch = createOrchestrator({ projectDir });
   const logs = [];
@@ -93,10 +87,6 @@ test('system init envelope logs [init] model=… at debug', () => {
   assert.equal(noModel[0].text, '[init] model=?');
 });
 
-// The CLI retries a failed API call silently and reports each retry ONLY as this
-// stdout frame (CLI 2.1.281, captured live against a dead endpoint): no text, no
-// stderr. Dropping it left a run that retried a timing-out call for an hour with
-// no log line at all (2026-09-28).
 const apiRetry = (over = {}) => ({
   type: 'system',
   raw: { type: 'system', subtype: 'api_retry', attempt: 5, max_retries: 10, retry_delay_ms: 4103, error_status: null, error: 'unknown', session_id: 's', ...over },
@@ -140,7 +130,6 @@ test('api_retry from a sub-agent is attributed to it', () => {
 });
 
 test('mock tool_use events (text + raw.file) still log their message at info', () => {
-  // The offline mock emits { type:'tool_use', text:'wrote <path>', raw:{file} }.
   const logs = capture('implementer', {
     type: 'tool_use',
     text: 'wrote /tmp/proj/out.json',
@@ -150,8 +139,6 @@ test('mock tool_use events (text + raw.file) still log their message at info', (
   assert.equal(logs[0].level, 'info');
   assert.equal(logs[0].text, 'wrote /tmp/proj/out.json');
 });
-
-// ── Sub-agent log separation (fan-out) ──────────────────────────────────────
 
 test('sub-agent tagging: child text/tool_use/tool_result get "role ▸ desc" + sub; main-agent and string-raw lines stay plain', async () => {
   await checkRows([
@@ -164,10 +151,10 @@ test('sub-agent tagging: child text/tool_use/tool_result get "role ▸ desc" + s
         ['planner', { type: 'assistant', text: 'Reading the auth module.',
           raw: { type: 'assistant', parent_tool_use_id: TASK_ID, message: { content: [] } } }],
       ]);
-      assert.equal(logs[0].source, 'planner');                 // parent's own Task call
+      assert.equal(logs[0].source, 'planner');
       assert.equal(logs[0].text, '→ Task research auth');
       assert.equal(logs[0].sub, undefined);
-      assert.equal(logs[1].source, 'planner ▸ research auth'); // the sub-agent's text
+      assert.equal(logs[1].source, 'planner ▸ research auth');
       assert.equal(logs[1].level, 'info');
       assert.equal(logs[1].text, 'Reading the auth module.');
       assert.equal(logs[1].sub, true);
@@ -204,7 +191,6 @@ test('sub-agent tagging: child text/tool_use/tool_result get "role ▸ desc" + s
       assert.equal(logs[0].source, 'planner');
       assert.equal(logs[0].sub, undefined);
     } },
-    // OPTIONAL — a string `raw` on a child-shaped event falls back to the plain role
     { name: 'string raw (non-JSON runner line) stays under the plain role, no sub', run: () => {
       const logs = captureSeq([
         ['planner', { type: 'log', text: 'a non-JSON stdout line', raw: 'a non-JSON stdout line' }],
@@ -226,7 +212,7 @@ test('sub-agent labels: distinct descriptions, stable sub-agent-N fallback ordin
       ]);
       assert.equal(logs[0].source, 'planner ▸ sub-agent-1');
       assert.equal(logs[1].source, 'planner ▸ sub-agent-2');
-      assert.equal(logs[2].source, 'planner ▸ sub-agent-1'); // same id → same ordinal
+      assert.equal(logs[2].source, 'planner ▸ sub-agent-1');
     } },
     { name: 'two distinct described sub-agents get distinct description tags', run: () => {
       const logs = captureSeq([
@@ -241,8 +227,6 @@ test('sub-agent labels: distinct descriptions, stable sub-agent-N fallback ordin
     } },
   ]);
 });
-
-// ── Agent-log parity: mixed turns, tool results, init ───────────────────────
 
 test('assistant turns: text-only = one info line; mixed turns = info text then one debug line per tool, in order', async () => {
   await checkRows([
@@ -387,7 +371,6 @@ test('sub-agent finish still fires lifecycle AND logs a result line', () => {
 
 test('step attribution (nodeId/stepIndex/cycle) rides on sub-agent, init and stderr lines', async () => {
   await checkRows([
-    // OPTIONAL — a sub-agent line retains its step attribution (nodeId/stepIndex/cycle)
     { name: 'sub-agent line preserves nodeId/stepIndex/cycle attribution and adds sub', run: () => {
       const TASK_ID = 'toolu_03';
       const attr = { nodeId: 'n1', stepIndex: 2, cycle: 1, stepKey: 'planner@1' };
@@ -433,8 +416,6 @@ test('step attribution (nodeId/stepIndex/cycle) rides on sub-agent, init and std
   ]);
 });
 
-// ── stderr (stream:'err') ───────────────────────────────────────────────────
-
 test('stderr: warn + stream:"err" on the plain role; blank lines dropped; other lines carry no stream', async () => {
   await checkRows([
     { name: 'a stderr event logs at warn, tagged stream:"err"', run: () => {
@@ -459,8 +440,6 @@ test('stderr: warn + stream:"err" on the plain role; blank lines dropped; other 
 });
 
 test('a stderr event never touches the tool/init/result branches', () => {
-  // Poison raw: if the stderr early-return vanished, this tool_use payload
-  // would fall through to the reducers and log '→ Read x.js'.
   const logs = capture('planner', {
     type: 'stderr', stream: 'err', text: 'plain noise',
     raw: { type: 'assistant', message: { content: [
@@ -522,13 +501,12 @@ test('Bash description (#911 slice 3): carried as desc, text keeps the raw comma
     { name: 'a non-Bash tool with a description gets no desc, and its text is unchanged', run: () => {
       const logs = capture('planner', { type: 'tool', parentId: null,
         calls: [{ name: 'Read', input: { file_path: '/tmp/proj/a.js', description: 'nope' }, toolUseId: 'c4' }] });
-      assert.equal(posix(logs[0].text), '→ Read a.js');   // the file's own posix() helper, as its Read rows use
+      assert.equal(posix(logs[0].text), '→ Read a.js');
       assert.equal('desc' in logs[0], false);
     } },
   ]);
 });
 
-// ── Usage rings: the Claude plan-limit frame ─────────────────────────────────
 test('a limit event records a Claude reading and renders nothing', async () => {
   const { useTempHome } = await import('./helpers/temp-home.mjs');
   const { after } = await import('node:test');
@@ -543,7 +521,6 @@ test('a limit event records a Claude reading and renders nothing', async () => {
   assert.equal(harnesses[0].engine, 'claude');
   assert.deepEqual(harnesses[0].windows, [{ kind: 'session', pct: 28, resetsAt: 4102444800000 }]);
 
-  // A frame split mid-line or a malformed line is a non-JSON runner line: ignored, no reading, no crash.
   _resetUsageLimitsForTests();
   const { rmSync } = await import('node:fs');
   const { join } = await import('node:path');

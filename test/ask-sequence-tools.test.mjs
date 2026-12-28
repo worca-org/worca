@@ -1,10 +1,7 @@
-// propose_run_sequence (plan 05 C15, README S19): a tool family (sequence-tools.mjs) the MCP child lists through
-// deps.toolFamilies, with propose_run's scope steps; the parent's turn checks the proposal again with
-// checkThreadProposal and posts the `run-sequence` card, and its `replaces` supersedes the chat's own older card.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { defaultSequenceDeps } from '../src/core/ask/sequence-deps.mjs';
 import { sequenceToolFamily, PROPOSE_RUN_SEQUENCE_DESCRIPTION } from '../src/core/ask/sequence-tools.mjs';
@@ -31,7 +28,6 @@ test('listed through the families; its description, exact', () => {
   for (const k of ['title', 'fromRun', 'plans', 'plansFirst', 'projectKey', 'workflowId', 'sourceBranch', 'pr', 'guardrailsId', 'engine', 'execEnv', 'nodes', 'tags', 'note', 'replaces', 'size', 'confirm']) {
     assert.ok(props[k], k);
   }
-  // Chat flow C16: plansFirst names the workflow that writes plans and the task; size is propose_run's own.
   assert.deepEqual([props.plansFirst.type, props.plansFirst.additionalProperties, props.plansFirst.required], ['object', false, ['workflowId', 'brief']]);
   assert.deepEqual(Object.keys(props.plansFirst.properties), ['workflowId', 'brief']);
   assert.equal(props.plansFirst.properties.brief.maxLength, 32000);
@@ -42,7 +38,6 @@ test('listed through the families; its description, exact', () => {
   for (const d of [props.title.description, props.plans.items.properties.title.description]) assert.match(d, /at most 5 words/, 'titles the chat writes are asked short');
   assert.deepEqual(props.pr.properties.mode.enum, ['one', 'stacked']);
   assert.deepEqual(props.pr.properties.open.enum, ['none', 'draft', 'ready']);
-  // No sequences bundle: no tool.
   assert.ok(!createAskTools({ limits: ASK_LIMITS }).list().some((d) => d.name === 'propose_run_sequence'));
   assert.ok(!createAskTools({ limits: ASK_LIMITS, toolFamilies: [sequenceToolFamily] }).list().some((d) => d.name === 'propose_run_sequence'));
 });
@@ -52,7 +47,7 @@ test("the child's scope steps", async () => {
   const replaced = [];
   let pin = { projectKey: 'acme' };
   const tools = createAskTools({
-    limits: ASK_LIMITS, toolFamilies: [sequenceToolFamily],
+    limits: ASK_LIMITS, redact: (s) => s, toolFamilies: [sequenceToolFamily],
     sequences: { validate: async (inp, opts) => { seen.push({ inp, opts }); return { ok: true, card: { type: 'run-sequence' } }; } },
     pinnedScope: () => pin,
     viewer: 'ann@example.com',
@@ -62,20 +57,16 @@ test("the child's scope steps", async () => {
     buildCatalog: async () => ({ workspaces: [] }),
   });
   const plans = [{ title: 'A', brief: 'a' }, { title: 'B', brief: 'b' }];
-  // A named project outside the chat's scope is refused; the validator never runs.
   const out = await tools.call('propose_run_sequence', { projectKey: 'other', plans });
   assert.equal(out.ok, false);
   assert.match(out.errors[0], /other/);
   assert.equal(seen.length, 0);
-  // No target: the chat's scope; the opts of propose_run.
   assert.deepEqual(await tools.call('propose_run_sequence', { plans }), { ok: true, card: { type: 'run-sequence' } });
   assert.equal(seen[0].inp.projectKey, 'acme');
   assert.deepEqual(seen[0].opts, { attachments: [{ id: 'att_1' }], timeZone: 'Europe/Sofia', nowMs: 42, scheduleDefaults: { overlap: 'skip' }, owner: 'ann@example.com' });
-  // A chat with no scope proposes noProject (the check then refuses: one Git project only).
   pin = null;
   await tools.call('propose_run_sequence', { plans });
   assert.equal(seen[1].inp.noProject, true);
-  // replaces goes through the same check as propose_run's.
   pin = { projectKey: 'acme' };
   const bad = await tools.call('propose_run_sequence', { plans, projectKey: 'acme', replaces: 'card_0000dead' });
   assert.deepEqual(bad, { ok: false, errors: ['replaces: card_0000dead is not one of your proposals in this chat'] });
@@ -83,7 +74,6 @@ test("the child's scope steps", async () => {
   assert.equal(seen.length, 2);
 });
 
-// ---- the parent ----
 const RESULT = () => ({
   type: 'result', subtype: 'success', is_error: false, total_cost_usd: 0.01,
   usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
@@ -166,7 +156,7 @@ test('a refused sequence is a notice, and no card', async () => {
 test('chat flow C3: the answer carries start, from the verdict the child can take, with the turn\'s origin read at the call', async () => {
   const asked = [];
   let verdict = { start: 'now' };
-  const deps = { limits: ASK_LIMITS, toolFamilies: [sequenceToolFamily], turnOrigin: 'person',
+  const deps = { limits: ASK_LIMITS, redact: (s) => s, toolFamilies: [sequenceToolFamily], turnOrigin: 'person',
     sequences: { validate: async (inp) => (inp.title === 'bad' ? { ok: false, errors: ['nope'] } : { ok: true, card: { type: 'run-sequence' } }) },
     pinnedScope: () => ({ projectKey: 'acme' }),
     startVerdict: (a) => { asked.push(a); return verdict; } };
@@ -175,15 +165,13 @@ test('chat flow C3: the answer carries start, from the verdict the child can tak
   assert.deepEqual(await tools.call('propose_run_sequence', { plans, confirm: 'deletes the old tables' }), { ok: true, card: { type: 'run-sequence' }, start: 'now' });
   assert.deepEqual(asked[0], { card: { type: 'run-sequence' }, input: { plans, confirm: 'deletes the old tables' }, origin: 'person' });
   verdict = { start: 'card', code: 'confirm', why: 'deletes the old tables' };
-  deps.turnOrigin = 'event';   // set after the tools were built, as mcp-stdio.mjs does (a run-event turn never reaches it: the tool is not on its list)
+  deps.turnOrigin = 'event';
   assert.deepEqual(await tools.call('propose_run_sequence', { plans }), { ok: true, card: { type: 'run-sequence' }, start: 'card', why: 'deletes the old tables' });
   assert.equal(asked[1].origin, 'event');
   assert.deepEqual(await tools.call('propose_run_sequence', { plans, title: 'bad' }), { ok: false, errors: ['nope'] });
   assert.equal(asked.length, 2, 'a refusal asks no verdict');
 });
 
-// Review cycle 3 M3: the chat's plans-first check reads the planning workflow as the run will use it (its live version
-// under workflowTests), never the draft row, with the validator's own default reader.
 test('chat flow C16, workflowTests on: plans first checks the planning workflow\'s live version, not its draft', async () => {
   const { createRunSequenceValidator } = await import('../src/core/ask/sequence-proposal.mjs');
   const { catalogPlanning } = await import('../src/core/ask/catalog.mjs');

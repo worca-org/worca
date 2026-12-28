@@ -1,5 +1,3 @@
-// test/graphify-count-persist.test.mjs  (structure copied from the former subagent-type-persist
-// suite, now rows of subagent-persist.test.mjs, for the sub_agents side and persist-roundtrip.test.mjs for the pipeline_steps side)
 import { test, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -29,18 +27,18 @@ test('sub_agents.graphify_count round-trips, absent -> null, and survives a coun
       upsertSubAgent(pid, { id: 'a1', label: 'AR sheet', nodeId: 'n1', stepIndex: 0, cycle: 1,
         status: 'finished', startedAt: '2026-06-20T00:00:00Z', graphifyCount: 3 });
       upsertSubAgent(pid, { id: 'a2', label: 'AR items', nodeId: 'n1', stepIndex: 0, cycle: 1,
-        status: 'finished', startedAt: '2026-06-20T00:00:01Z' }); // no graphify
+        status: 'finished', startedAt: '2026-06-20T00:00:01Z' });
 
       const subs = listSubAgents(pid);
       assert.equal(subs.find((s) => s.id === 'a1').graphifyCount, 3);
       assert.equal(subs.find((s) => s.id === 'a2').graphifyCount, null, 'absent count surfaces as null');
     } },
     { name: 'a status-only update never nulls the COALESCE-guarded graphify_count', run: async () => {
-      await freshHome(); // the beforeEach home each of these tests had
+      await freshHome();
       const proj = tmpDir('worca-cc-graphify-proj-');
       const { id: pid } = await seedPipeline(proj, { title: 'Run', status: 'running' });
       upsertSubAgent(pid, { id: 'a1', status: 'running', startedAt: '2026-06-20T00:00:00Z', graphifyCount: 2 });
-      upsertSubAgent(pid, { id: 'a1', status: 'finished', finishedAt: '2026-06-20T00:00:09Z' }); // count-less finish
+      upsertSubAgent(pid, { id: 'a1', status: 'finished', finishedAt: '2026-06-20T00:00:09Z' });
       assert.equal(listSubAgents(pid)[0].graphifyCount, 2, 'count preserved across a count-less finish update');
     } },
   ]);
@@ -52,7 +50,7 @@ test("a step's graphify_count round-trips through writeState -> readPipeline; ab
     title: 'Run', status: 'done',
     steps: [
       { key: '2:n1', nodeId: 'n1', cycle: 1, graphifyCount: 5 },
-      { key: '3:n2', nodeId: 'n2', cycle: 1 }, // no graphify
+      { key: '3:n2', nodeId: 'n2', cycle: 1 },
     ],
   });
   const saved = await readPipeline(projectDir, id);

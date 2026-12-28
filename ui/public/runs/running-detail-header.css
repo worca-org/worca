@@ -1,7 +1,3 @@
-/* ---------- Running detail: header ---------- */
-/* No box: the title, its controls and the state line sit on the page, their edges on the tabs' and the body's.
-   .run-screen-detail keeps padding:0 so the sticky tabs can pin, and this margin supplies the inset. The 41px top keeps
-   the title at the group page's title height (tools/verify-feature-page-cdp.mjs); .hd-header matches. */
 .rd-header{margin:41px 32px 0;padding:0;}
 .rd-body{padding:0 32px 40px;}
 .rd-row1{display:flex;align-items:center;gap:14px;}
@@ -9,8 +5,6 @@
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .rd-status{flex:0 0 auto;}
 .rd-status[hidden]{display:none;}
-/* The design's slower, softer pulse; .pill-run .pdot (567) supplies the 7px dot
-   and the family fill, this only re-times it. `.parked` = nothing is running. */
 .rd-status .pdot{animation:wr-pulse 1.6s ease-in-out infinite;}
 .rd-status.parked .pdot{animation:none;}
 .rd-meta{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;margin-top:12px;
@@ -24,20 +18,14 @@
 .rd-branch-copy[hidden]{display:none;}
 .rd-branch-name{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .rd-spacer{flex:1 1 24px;}
-/* Pause/Resume and Stop. The saved run's bar (.hd-resume, .hd-pause, .hd-stop) wears the same
-   rules: its Resume and Pause are two buttons where this page toggles one. */
 .hd-resume[hidden],.hd-pause[hidden],.rd-pause[hidden]{display:none;}
-/* Only one of the two glyphs shows; data-action decides which. */
 .rd-pause[data-action="pause"] .ico-play,.rd-pause[data-action="resume"] .ico-pause{display:none;}
 .hd-stop[hidden],.rd-stop[hidden]{display:none;}
 .rd-error{margin-top:24px;color:var(--red-ink);font-size:var(--fs-body);}
 .rd-error[hidden]{display:none;}
-/* .rd-back is focused programmatically by openRunDetail — same reasoning as the .hd-back arm. */
-.rd-back,.hd-back,.gpage-back{display:inline-flex;align-items:center;justify-content:center;}   /* slice 2: a 28px icon button (btn-sm btn-icon) */
+.rd-back,.hd-back,.gpage-back{display:inline-flex;align-items:center;justify-content:center;}
 .rd-back:focus-visible{outline:2px solid var(--ink);outline-offset:2px;}
 
-/* MUST sit after the rules above: @media contributes no specificity, so an
-   earlier placement would lose the source-order tie (see the note at :1927-1932). */
 @media (prefers-reduced-motion: reduce){
   .rd-status .pdot,.rd-status.parked .pdot{animation:none;}
 }

@@ -1,7 +1,3 @@
-// test/api-mcp-import.test.mjs — Connectors › MCP servers' import from other tools (docs/mcp-servers.md "From the
-// Servers view"): GET /api/mcp/discover and POST /api/mcp/import over the real express app.
-// Its own file: it points HOME at a discovery fixture home and flips WORCA_CONTAINER / WORCA_AGENT_*, which would
-// leak into the CRUD cases of test/api-mcp.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -12,10 +8,8 @@ import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
 
-// Discovery reads HOME (os.homedir), and XDG_CONFIG_HOME / APPDATA / CODEX_HOME besides: without these deletes it
-// reads the developer's real Codex / VS Code / Claude Desktop files, and a container test host turns homeConfigs off.
-const ENV_KEYS = ['HOME', 'USERPROFILE', 'CODEX_HOME', 'XDG_CONFIG_HOME', 'APPDATA', 'WORCA_ALLOWED_HOSTS', 'WORCA_CONTAINER',
-  'WORCA_DATA_DIR', 'WORCA_ASK_NO_HOME_CONFIGS', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME'];
+const ENV_LEADING_TO_REAL_CONFIGS = ['HOME', 'USERPROFILE', 'CODEX_HOME', 'XDG_CONFIG_HOME', 'APPDATA', 'WORCA_AGENT_USER', 'WORCA_AGENT_HOME'];
+const ENV_KEYS = [...ENV_LEADING_TO_REAL_CONFIGS, 'WORCA_ALLOWED_HOSTS', 'WORCA_CONTAINER', 'WORCA_DATA_DIR', 'WORCA_ASK_NO_HOME_CONFIGS'];
 const savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 const home = realpathSync(tmpDir('worca-api-mcp-import-home-'));
 const projDir = realpathSync(tmpDir('worca-api-mcp-import-proj-'));
@@ -199,9 +193,6 @@ test('9. bad bodies answer 400 before any discovery', async () => {
   assert.match(hash.body.error, /"hash" cannot be set here/);
 });
 
-// G1 answers 403 AGENT_CALLER_BLOCKED to every caller on this machine without the UI token; the token makes the caller
-// a person. So the import route's own agentMayBeCaller line (D6, as on the cards route) is an equivalent mutant
-// in-process: nothing here can reach it with a possible agent caller.
 test('10. under agent isolation both routes need the UI token', async () => {
   const homeOs = tmpDir('worca-api-mcp-import-agent-');
   process.env.WORCA_AGENT_USER = 'worca-agent';

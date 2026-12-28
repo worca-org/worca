@@ -1,4 +1,3 @@
-// test/ui-new-run-folder.test.mjs — Projects, any way (P1b): New run for a Folder project.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -14,9 +13,8 @@ const PROJECTS = [
   { name: 'proj', path: '/a/proj', exists: true, vcs: 'git', workMode: 'git', key: 'proj-00000001' },
   { name: 'Tax papers 2026', path: '/a/tax', exists: true, vcs: 'none', workMode: 'folder', key: 'tax-papers-1a2b3c4d' },
 ];
-// P1a Task 3 FolderTooBig, answered 413 by POST /api/run (Task 10).
 const TOO_BIG = { error: 'Tax papers 2026 is 6.5 GB. The limit is 1 GB.', code: 'FOLDER_TOO_BIG', files: 812, bytes: 6549825126,
-  limit: { files: 50000, bytes: 1000000000 }, limitBytes: 1000000000, over: 'bytes' };   // Task 3's default limits and sizeLabel
+  limit: { files: 50000, bytes: 1000000000 }, limitBytes: 1000000000, over: 'bytes' };
 
 async function boot({ runReply = null, hash = '' } = {}) {
   const dom = trackDom(new JSDOM(readIndexHtml(), { url: `http://localhost:4317/${hash ? `#${hash}` : ''}` }));
@@ -36,7 +34,7 @@ async function boot({ runReply = null, hash = '' } = {}) {
     return Promise.resolve({ ok: true, status: 200, json: async () => ({ config: { steps: {}, customModels: [] }, models: [], efforts: [] }) });
   };
   for (const k of ['window', 'document', 'location', 'localStorage', 'WebSocket', 'fetch', 'navigator']) {
-    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch { /* read-only */ }
+    try { Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true }); } catch {}
   }
   globalThis.window = window; globalThis.document = window.document;
   await import(pathToFileURL(appPath).href + `?b=${Date.now()}_${Math.random()}`);
@@ -56,7 +54,7 @@ test('a Folder project: no Branches block, no branch read, no branch fields on t
   assert.equal(ctx.doc.querySelector('#run-form').dataset.workMode, 'folder');
   assert.ok(!ctx.calls.some((u) => u.startsWith('/api/branches') && u.includes(encodeURIComponent('/a/tax'))));
   ctx.doc.querySelector('#featureBranch').value = 'feat/receipts';
-  { const sb = ctx.doc.querySelector('#sourceBranch'); sb.append(new ctx.window.Option('main', 'main', true, true)); sb.value = 'main'; }   // a stale pick from a Git project (v4: without it the sourceBranch assertion below could not fail)
+  { const sb = ctx.doc.querySelector('#sourceBranch'); sb.append(new ctx.window.Option('main', 'main', true, true)); sb.value = 'main'; }
   ctx.doc.querySelector('#sameAsSource').checked = true;
   ctx.doc.querySelector('#prompt').value = 'Rename receipts by date and vendor';
   submit(ctx);
@@ -98,7 +96,7 @@ test('the Workspace target never wears the Folder mode; back on Project it does 
   const ctx = await boot();
   pick(ctx, '/a/tax');
   await tick();
-  ctx.doc.querySelector('button[data-target="workspace"]').click();   // the New run Target segment (index.html HEAD ≈286)
+  ctx.doc.querySelector('button[data-target="workspace"]').click();
   await tick();
   assert.equal('workMode' in ctx.doc.querySelector('#run-form').dataset, false);
   ctx.doc.querySelector('button[data-target="project"]').click();
@@ -107,7 +105,7 @@ test('the Workspace target never wears the Folder mode; back on Project it does 
 });
 
 test('a Folder project reads no branches when git comes back (the onGitFlip handler goes through refreshBranches)', async () => {
-  const ctx = await boot({ hash: 'new' });   // P0's flip handler re-reads branches only on New run (currentView() === 'new'); a boot at / lands on Chat
+  const ctx = await boot({ hash: 'new' });
   pick(ctx, '/a/tax');
   await tick();
   ctx.recv({ type: 'git', git: { available: false, version: null } });

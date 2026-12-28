@@ -1,13 +1,5 @@
-// src/core/plan-index.mjs — a run's plan index (plan 03 C10, README S14): `plans.json` at the top of the run's folder,
-// the plans a run left, in build order, with the plans its Sweep left open (design-spec WF25, WF26). A file format, not a
-// Shaper thing: any workflow may leave one, and nothing here asks which workflow or step wrote it (WF27).
-//
-// The run folder is agent-writable, so the file is found only by its exact path in the run's file index and opened
-// with openArtifactUnder (no link anywhere below the run folder, a regular file, the inode it checked), with no other
-// hard link, and read no further than its cap.
-import {
-  findPipelineRowById, listArtifacts, openArtifactUnder, resolveIndexedArtifactFileForRow,
-} from './artifacts.mjs';
+import { findPipelineRowById } from './runs/run-rows.mjs';
+import { listArtifacts, openArtifactUnder, resolveIndexedArtifactFileForRow } from './runs/artifact-index.mjs';
 import { RUN_PLAN_ERRORS, RUN_PLAN_FILES_MAX } from '../shared/plan-input.mjs';
 
 export const PLAN_INDEX_FILE = 'plans.json';
@@ -22,17 +14,12 @@ const noIndex = (id) => ({ ok: false, error: `Run ${id} left no plan index (${PL
 const cannot = (id, why) => ({ ok: false, error: `The plan index of run ${id} cannot be read: ${why}.` });
 const notInOrder = (id) => ({ ok: false, error: `The plan index of run ${id} is not in a valid build order.` });
 
-/** A sweep note list (`sweep.changed`, `sweep.open`): `{ plan: string|null, what: string }`, the rest dropped. */
 function notesOf(list) {
   if (!Array.isArray(list)) return [];
   return list.filter((n) => isObject(n) && typeof n.what === 'string')
     .map((n) => ({ plan: typeof n.plan === 'string' ? n.plan : null, what: n.what }));
 }
 
-/**
- * The index's text, or a refusal: no such row, a deleted row, a test try, no file indexed at exactly `plans.json`,
- * or a link or a hard link there → no index; an archived row → its files are gone; over 256 KB → cannot be read.
- */
 async function readIndexText(runId) {
   if (typeof runId !== 'string' || !RUN_ID_RE.test(runId)) return { refusal: noIndex(runId) };
   const row = findPipelineRowById(runId);
@@ -47,7 +34,6 @@ async function readIndexText(runId) {
   try {
     const st = await fh.stat();
     if (!st.isFile() || st.nlink !== 1) return { refusal: noIndex(runId) };
-    // One bounded read: never more than the cap and one byte, however large the file is or grows.
     const buf = Buffer.alloc(PLAN_INDEX_MAX_BYTES + 1);
     let n = 0;
     while (n < buf.length) {
@@ -64,14 +50,6 @@ async function readIndexText(runId) {
   }
 }
 
-/**
- * Read a run's plan index (C10).
- * @param {string} runId
- * @returns {Promise<{ ok: true, runId: string, runTitle: string, task: string, plans: Array<{ id: string, order: number,
- *   title: string, file: string, dependsOn: string[], status: 'ready'|'open', attachments: string[] }>,
- *   sweep: { changed: Array<{ plan: string|null, what: string }>, open: Array<{ plan: string|null, what: string }> } }
- *   | { ok: false, error: string }>} the plans by `order`
- */
 export async function readPlanIndex(runId) {
   const got = await readIndexText(runId);
   if (got.refusal) return got.refusal;
@@ -96,7 +74,6 @@ export async function readPlanIndex(runId) {
       status: q.status === 'open' ? 'open' : 'ready', attachments });
   }
 
-  // A valid build order: `order` is 1..n with no gap or repeat, every id once, and a plan comes after all it builds on.
   const byId = new Map();
   const orders = new Set();
   for (const p of plans) {
@@ -124,10 +101,6 @@ export async function readPlanIndex(runId) {
   };
 }
 
-/**
- * The index as a sequence's members (plan 04): one per plan, in `order`, each a Plan of this run's file with its
- * attachments, and `dependsOn` as positions from 1.
- */
 export function membersFromIndex(index) {
   const plans = [...index.plans].sort((a, b) => a.order - b.order);
   const position = new Map(plans.map((p, i) => [p.id, i + 1]));
@@ -138,7 +111,6 @@ export function membersFromIndex(index) {
   }));
 }
 
-/** The plans Sweep left open (`status: 'open'`), in `order` (WF23): `[{ id, title }]`. */
 export function openPlansOf(index) {
   return [...index.plans].sort((a, b) => a.order - b.order)
     .filter((p) => p.status === 'open')

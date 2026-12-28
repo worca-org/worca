@@ -1,5 +1,3 @@
-// test/api-workflow-test-guard-routes.test.mjs — workflow tests 3a (D45): a test try never ships. Every push, pull request,
-// publish and issue route answers 409 for its run; a normal run is not refused for that reason.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';

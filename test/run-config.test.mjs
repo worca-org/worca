@@ -1,4 +1,3 @@
-// test/run-config.test.mjs
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -11,8 +10,6 @@ import { getDb, _resetForTests } from '../src/core/db.mjs';
 import { projectKey } from '../src/core/store.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// node:sqlite migration: run-config now lives in normalized DB tables. Each test
-// isolates the DB under a throwaway WORCA_HOME and resets the singleton.
 const homes = [];
 const dirs = [];
 async function freshHome() {
@@ -39,7 +36,6 @@ test('readRunConfig on a fresh project returns empty workflows and no active id'
   const rc = await readRunConfig(p);
   assert.deepEqual(rc.workflows, {});
   assert.equal(rc.activeWorkflowId, 'wf_auto', 'D16: a fresh project starts on Auto');
-  // Legacy keys still present and empty.
   assert.deepEqual(rc.steps, {});
   assert.deepEqual(rc.customModels, []);
 });
@@ -49,7 +45,6 @@ test('setNodeModel persists model+effort keyed by workflowId -> nodeId', async (
   await setNodeModel(p, 'wf_quickfix', 's1_0', { model: 'claude-opus-4-8', effort: 'high' });
   const rc = await readRunConfig(p);
   assert.deepEqual(rc.workflows.wf_quickfix.nodes.s1_0, { model: 'claude-opus-4-8', effort: 'high' });
-  // Stored as a normalized row in config_workflow_nodes.
   const row = getDb().prepare(
     'SELECT effort FROM config_workflow_nodes WHERE project_key = ? AND workflow_id = ? AND node_id = ?'
   ).get(projectKey(p), 'wf_quickfix', 's1_0');
@@ -60,7 +55,7 @@ test('run-config writes do NOT clobber legacy steps/customModels', async () => {
   const p = await freshProject();
   await setStep(p, 'planner', { model: 'claude-opus-4-8', effort: 'xhigh' });
   await setNodeModel(p, 'wf_x', 's0_0', { model: 'claude-sonnet-4-6', effort: 'high' });
-  const cfg = await readConfig(p); // legacy reader is unchanged
+  const cfg = await readConfig(p);
   assert.deepEqual(cfg.steps.planner, { model: 'claude-opus-4-8', effort: 'xhigh' });
   const rc = await readRunConfig(p);
   assert.deepEqual(rc.steps.planner, { model: 'claude-opus-4-8', effort: 'xhigh' });
@@ -74,7 +69,6 @@ test('resolveRunConfig returns the per-workflow nodes+feedbacks maps', async () 
   const resolved = await resolveRunConfig(p, 'wf_x');
   assert.deepEqual(resolved.nodes.s0_0, { model: 'claude-opus-4-8', effort: 'max' });
   assert.deepEqual(resolved.feedbacks.fb_0, { maxCycles: 2 });
-  // An unconfigured workflow yields empty maps.
   assert.deepEqual(await resolveRunConfig(p, 'wf_never'), { nodes: {}, wires: {}, feedbacks: {} });
 });
 
@@ -103,15 +97,12 @@ test('setNodeModel stores fanOut and preserves it across a model-only change', a
   await setNodeModel(p, 'wf_x', 's0_0', { fanOut: true });
   let rc = await resolveRunConfig(p, 'wf_x');
   assert.equal(rc.nodes.s0_0.fanOut, true);
-  // model change omits fanOut -> preserved; effort reset to '' as today.
   await setNodeModel(p, 'wf_x', 's0_0', { model: 'claude-opus-4-8', effort: '' });
   rc = await resolveRunConfig(p, 'wf_x');
   assert.deepEqual(rc.nodes.s0_0, { model: 'claude-opus-4-8', fanOut: true });
-  // explicit false overrides.
   await setNodeModel(p, 'wf_x', 's0_0', { fanOut: false });
   rc = await resolveRunConfig(p, 'wf_x');
   assert.equal(rc.nodes.s0_0.fanOut, false);
-  // only fanOut=false keeps the node entry.
   await setNodeModel(p, 'wf_x', 's2_0', { fanOut: false });
   rc = await resolveRunConfig(p, 'wf_x');
   assert.deepEqual(rc.nodes.s2_0, { fanOut: false });
@@ -121,13 +112,12 @@ test('a legacy setStep does NOT wipe the run-config layer or webUiTesting (integ
   const p = await freshProject();
   const key = projectKey(p);
   await setNodeModel(p, 'wf_x', 's1_0', { model: 'claude-opus-4-8', effort: 'high' });
-  // seed an unknown top-level key into project_config.extra
   getDb().prepare(
     `INSERT INTO project_config (project_key, steps, custom_models, active_workflow_id, extra)
      VALUES (?, '{}', '[]', NULL, ?)
      ON CONFLICT(project_key) DO UPDATE SET extra = excluded.extra`
   ).run(key, JSON.stringify({ webUiTesting: { startCommand: 'npm run dev', baseUrl: 'http://localhost:5173' } }));
-  await setStep(p, 'reviewer', { model: 'claude-sonnet-4-6', effort: 'high' }); // LEGACY write
+  await setStep(p, 'reviewer', { model: 'claude-sonnet-4-6', effort: 'high' });
 
   const rc = await readRunConfig(p);
   assert.deepEqual(rc.workflows.wf_x.nodes.s1_0, { model: 'claude-opus-4-8', effort: 'high' }, 'run-config survived setStep');

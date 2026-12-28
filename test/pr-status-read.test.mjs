@@ -1,15 +1,9 @@
-// test/pr-status-read.test.mjs
-// The one read-through behind every list and run PR read (src/core/pr-status-read.mjs): recorded merged, stored
-// answers, one lookup in flight, the host limit and "PR status unknown", with exact request counts. No host is ever
-// called: git-info's test runner counts gh argv, the Bitbucket and Azure DevOps fake fetches count requests, and both
-// stores live in a temp dir with a faked clock.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
-import { join } from 'node:path';
 import { readPrStatusFor, lookupHostOf, prUnknownFromStore, onRunEnded } from '../src/core/pr-status-read.mjs';
-import { pushBranch, createPr, markPrReady, closePr, lookupPrForBranch, _testing as gitInfo } from '../src/core/git-info.mjs';
-import { _testing as store } from '../src/core/pr-status-cache.mjs';
+import { pushBranch, createPr, lookupPrForBranch, _testing as gitInfo } from '../src/core/git-info.mjs';
+import { forgetPrStatus, _testing as store } from '../src/core/pr-status-cache.mjs';
 import { noteLimited, _testing as limits } from '../src/core/host-rate-limit.mjs';
 import * as azurePr from '../src/core/pr/azure.mjs';
 import * as bitbucketPr from '../src/core/pr/bitbucket.mjs';
@@ -35,11 +29,6 @@ function reset() {
 }
 afterEach(reset);
 
-/**
- * A scripted host and checkout. `list` / `view` answer `gh pr list` / `gh pr view` (an array / object, or a runner
- * result); `pushed` says whether the branch has a remote-tracking ref; `logins` are the hosts gh holds a login for
- * besides github.com. Every gh call but --version lands in `gh`.
- */
 function host({ remote = 'git@github.com:o/r.git', upstream = null, pushed = true, list = [], view = null, delay = 0, logins = [] } = {}) {
   const h = { gh: [], git: [], pushed, list, view, limited: false };
   const remotes = [['origin', remote], ...(upstream ? [['upstream', upstream]] : [])]
@@ -62,7 +51,7 @@ function host({ remote = 'git@github.com:o/r.git', upstream = null, pushed = tru
     if (args[0] === 'auth') return logins.includes(args[3]) ? ok('a-token') : { ok: false, stdout: '', stderr: `no oauth token found for ${args[3]}`, code: 1 };
     if (args[0] === 'api' && args[1] === 'rate_limit') return ok({ resources: { graphql: { remaining: 0, reset: (clock + 20 * MIN) / 1000 } } });
     if (h.limited && args[1] !== 'create') return { ok: false, stdout: '', stderr: 'GraphQL: API rate limit exceeded', code: 1 };
-    if (args[1] === 'list') return answer(h.list);
+    if (args[1] === 'list') { await h.onList?.(); return answer(h.list); }
     if (args[1] === 'view') return answer(h.view);
     if (args[1] === 'create') return ok(`${URL_}\n`);
     return ok('');
@@ -309,13 +298,12 @@ test('github.com and GHE lookups keep gh pr list / gh pr view (D14)', () => with
   }
 }));
 
-test('after createPr, push, ready and close the next read asks', () => withEnv(NO_REST, async () => {
+test('after createPr and push the next read asks', () => withEnv(NO_REST, async () => {
   const other = (h) => read({ head: 'other' }).then(() => h.gh.length);
   const writes = [
     ['createPr', () => createPr({ projectDir: '/r', base: 'main', head: 'feat/a', title: 'T' }), {}],
     ['pushBranch', () => pushBranch('/r', 'feat/a'), {}],
-    ['markPrReady', () => markPrReady({ prUrl: URL_ }), { prUrl: URL_, known: OPEN }],
-    ['closePr', () => closePr({ prUrl: URL_ }), { prUrl: URL_, known: OPEN }],
+    ['createPr (the recorded PR)', () => createPr({ projectDir: '/r', base: 'main', head: 'feat/z', title: 'T' }), { prUrl: URL_, known: OPEN }],
   ];
   await checkRows(writes.map(([name, write, opts]) => ({ name: `after ${name}`, run: async () => {
     const h = host({ view: OPEN });
@@ -338,6 +326,15 @@ test('C1: a lookup in flight while Worca writes does not store its older answer'
   await slow;
   assert.equal((await read()).from, 'host');
   assert.equal(lists(h), 2);
+}));
+
+test('an answer asked for before Worca changed the PR is not stored when it comes in after the change', () => withEnv(NO_REST, async () => {
+  const h = host();
+  h.onList = () => forgetPrStatus({ projectDir: '/r', head: 'feat/a' });
+  await read();
+  h.onList = null;
+  assert.equal((await read()).from, 'host');
+  assert.equal((await read()).from, 'store');
 }));
 
 test('after run end the next read asks and the CLI reads unknown until answered', () => withEnv(NO_REST, async () => {

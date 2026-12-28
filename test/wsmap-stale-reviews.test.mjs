@@ -1,7 +1,3 @@
-// test/wsmap-stale-reviews.test.mjs — a rejection whose edge a re-scan no longer finds (and that
-// finalize could not move: M14) is a STALE review: an effective edge in state `stale`, built from the
-// override's snapshot like `missing`. The Map tab lists it with a Clear button; the description, the
-// graph, the counts and the eval never treat it as an edge.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { basename } from 'node:path';
@@ -26,8 +22,8 @@ const T1 = '2026-09-26T08:00:00.000Z';
 const E = (from, to, kind, norm, display, over = {}) => ({ id: edgeId(from, to, kind, norm), from, to, kind, norm, display, label: null, detail: null,
   confidence: 'inferred', sources: ['usage'], agentKeyed: true, evidence: { from: [{ file: 'src/a.ts', line: 1, match: 'x' }], to: [] }, ...over });
 const LIVE = E('web', 'users', 'http', 'http:GET /users/{}', 'GET /users/{id}', { confidence: 'verified' });
-const GONE = E('web', 'users', 'other', 'other:shared s3 bucket', 'shared S3 bucket');   // rejected, then lost by a re-scan
-const LOST = E('web', 'billing', 'topic', 'topic:invoices.paid', 'invoices.paid');        // confirmed, then lost by a re-scan
+const GONE = E('web', 'users', 'other', 'other:shared s3 bucket', 'shared S3 bucket');
+const LOST = E('web', 'billing', 'topic', 'topic:invoices.paid', 'invoices.paid');
 const cov = { level: 'rich', files: 1, scannedFiles: 1, truncated: false, factsStatic: 1, factsLlm: 0, unresolved: 0, rejected: 0, surveyed: 'skipped', usageStatus: 'investigated', graph: null };
 const MAP = { version: 1, workspace: { name: 'Shop' }, scannedAt: '2026-09-26T09:00:00.000Z', runId: 'r2',
   members: ['billing', 'users', 'web'].map((key) => ({ key, name: key, role: `Role of ${key}`, roleSource: 'static', aliases: [], stack: ['node'], coverage: cov })),

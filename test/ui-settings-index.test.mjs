@@ -1,5 +1,3 @@
-// test/ui-settings-index.test.mjs — the Settings / Add-ons catalogue behind the top bar search:
-// every entry names a real tab/card in index.html with the same mode and Labs gate, and locks read the live state.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -11,7 +9,7 @@ import { searchRows } from '../ui/public/global-search.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
 const doc = new JSDOM(readIndexHtml()).window.document;
-const FORM_TABS = ['general', 'tags', 'runs', 'ask'];   // app.js SETTINGS_FORM_TABS: only these scroll to a card
+const FORM_TABS = ['general', 'tags', 'runs', 'ask'];
 
 test('every catalogued tab exists with the same mode, flag and name as its button; no tab is missing', () => {
   for (const t of TABS) {
@@ -32,7 +30,6 @@ test('every catalogued card sits on its form tab with the same mode, flag and he
     assert.equal(card.closest('.settings-pane').dataset.tab, c.tab, `${c.id} pane`);
     assert.equal(card.dataset.minLevel, c.min, `${c.id} min level`);
     assert.equal(card.dataset.flag || '', c.flag, `${c.id} flag`);
-    // The card's h2; the root folder card has none, its first field's label names it.
     const heading = (card.querySelector('h2') || card.querySelector('.label-row label')).textContent.trim();
     assert.equal(heading, c.title, `${c.id} heading`);
     assert.ok(FORM_TABS.includes(c.tab), `${c.id}: only form tabs scroll to a card`);
@@ -54,7 +51,7 @@ test('locks: a mode lock below the effective mode, a flag lock per Labs feature 
   assert.deepEqual(locksFor(presets, { level: 'advanced', flags: {} }), []);
   const budget = SETTING_ENTRIES.find((e) => e.id === 'card:budget-settings-card');
   assert.deepEqual(locksFor(budget, { level: 'simple', flags: {} }), []);
-  const chat = SETTING_ENTRIES.find((e) => e.id === 'card:ask-settings-card');   // a Simple card on an Advanced tab
+  const chat = SETTING_ENTRIES.find((e) => e.id === 'card:ask-settings-card');
   assert.equal(locksFor(chat, { level: 'simple', flags: {} })[0].min, 'advanced');
   assert.equal(lockNote(locksFor(presets, { level: 'simple', flags: {} })), 'Switch to Advanced mode');
   assert.deepEqual(locksFor(presets, {}), [], 'no level given = Expert, nothing mode-locked');
@@ -69,8 +66,6 @@ test('locks: a mode lock below the effective mode, a flag lock per Labs feature 
 });
 
 test('Add-ons rows: an entry on a static card has that card on its page with the same mode; a Jobs block row locks by that block\'s level; every other entry is page-level and never locks', () => {
-  // The Jobs tab's blocks are built at runtime (jobs-view.mjs, pinned by test/models-jobs-view.test.mjs): the role
-  // tiles are Simple, the job cards Advanced.
   const JOBS_BLOCK_LEVELS = { roles: 'simple', steps: 'advanced', helpers: 'advanced' };
   for (const e of ADDON_ENTRIES) {
     assert.ok(Object.hasOwn(ADDON_PAGES, e.page), `${e.id} page`);

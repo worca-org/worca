@@ -1,5 +1,3 @@
-// test/api-workflow-test-try.test.mjs — one test try through the run handler (mock engine): it runs the version it was
-// given, is hidden from every list and tab, sends no chat notification, and mounts no memory (D19–D23).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -36,13 +34,12 @@ before(async () => {
   homeDir = tmpDir('worca-cc-wfttry-');
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
-  // Settings (the enforced tag test) live under HOME: sandbox it, as test/api-run-tags.test.mjs does.
   prevEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK };
   process.env.HOME = homeDir; process.env.USERPROFILE = homeDir; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   process.env.WORCA_MOCK = '1';
   process.env.WORCA_FLAGS = 'workflowTests';
   const mod = await import('../ui/server.mjs');
-  ({ runs, _testing } = mod);
+  ({ _testing, _testing: { ctx: { runs } } } = mod);
   artifacts = await import('../src/core/artifacts.mjs');
   _testing.sockets.add({ readyState: 1, OPEN: 1, send: (t) => frames.push(JSON.parse(t)) });
   srv = http.createServer(mod.app);
@@ -103,12 +100,12 @@ test('a try of v1 runs v1, is hidden everywhere, sends nothing to tabs or chat, 
 
 async function seedPausedTry() {
   const { getDb } = await import('../src/core/db.mjs');
-  getDb().prepare(`INSERT OR REPLACE INTO pipelines (id, project_key, status, is_test, resume_point) VALUES ('feed0001', 'no-project-00000000', 'paused', 1, '{"version":2,"pauseReason":"drain"}')`).run();   // version 2: autoResumeCandidates skips any other point
+  getDb().prepare(`INSERT OR REPLACE INTO pipelines (id, project_key, status, is_test, resume_point) VALUES ('feed0001', 'no-project-00000000', 'paused', 1, '{"version":2,"pauseReason":"drain"}')`).run();
 }
 
 test('auto-resume on boot skips a paused test try', async () => {
   await seedPausedTry();
-  const out = await _testing.autoResumeOnBoot({ env: { WORCA_AUTO_RESUME: '1' }, mock: true });   // drain.mjs autoResumeMode: truthy = 'all'
+  const out = await _testing.autoResumeOnBoot({ env: { WORCA_AUTO_RESUME: '1' }, mock: true });
   assert.ok(!out.resumed.some((r) => r.pipelineId === 'feed0001'));
   assert.ok(!out.failed.some((r) => r.pipelineId === 'feed0001'));
 });
@@ -154,7 +151,7 @@ test('a try that pauses on a usage limit books no resume ticket (Review Focus 10
 
 test('enforced run tags neither refuse nor tag a try (review I2)', async () => {
   const CCD = { key: 'cc', label: 'Cost centre', values: ['4410', '4420'], required: true };
-  await post('/api/settings', { tagDimensions: [CCD], enforceTags: true });   // runTags has graduated: tags are always on
+  await post('/api/settings', { tagDimensions: [CCD], enforceTags: true });
   try {
     const plain = await post('/api/run', { noProject: true, workflowId: 'wf_try', prompt: 'x', mock: true });
     assert.equal(plain.status, 422, 'a normal run without the tag is refused');

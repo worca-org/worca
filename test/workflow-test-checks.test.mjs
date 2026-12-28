@@ -1,4 +1,3 @@
-// test/workflow-test-checks.test.mjs — D18: the Basics and the built-in automatic checks, counted exactly.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -87,7 +86,6 @@ test('a loop that ran out of rounds fails "Finishes without an error" and says w
   assert.equal(v.basics[0].detail, "The checker sent it back 3 times and the loop stopped at its limit, so the result is the checker's last review.");
   assert.deepEqual(v.facts.loopLimit, { nodeId: 'n_check', rounds: 3 });
   assert.match(judgeTry(example, { ...facts, loopLimit: { nodeId: 'n', rounds: 1 } }, []).basics[0].detail, /^The checker sent it back 1 time and/);
-  // A loop allowed no send-back at all: no "0 times".
   assert.equal(judgeTry(example, { ...facts, loopLimit: { nodeId: 'n', rounds: 0 } }, []).basics[0].detail,
     "The checker asked for changes and the loop stopped at its limit, so the result is the checker's last review.");
   const own = judgeTry(example, { ...facts, failReason: 'Boom.', loopLimit: { nodeId: 'n', rounds: 3 } }, []);
@@ -124,7 +122,6 @@ test('a try passes only when every Basic switched on and every check is met', ()
   assert.equal(fmtUsd(0.5), '$0.50');
 });
 
-// I1 (final review): the old heading regexes backtracked cubically on long whitespace runs and froze the server.
 const OLD_ATX = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/;
 const OLD_BOLD = /^\s*\*\*(.+?)\*\*\s*:?\s*$/;
 function oldHeadingsOf(text) {
@@ -170,7 +167,6 @@ test('sections: the linear heading reader gives what the old regexes gave', () =
   assert.deepEqual(headingsOf(BRIEF), ['bulk invoice export', 'problem', 'users', 'success metric']);
 });
 
-// I2 (final review): one money reader for the editor's cost Basic and both cost limits of a test.
 test('parseUsd: a decimal comma or point, thousands either way; negatives, exponents and junk are refused', async () => {
   const { parseUsd } = await import('../src/shared/workflow-tests/checks.mjs');
   for (const [raw, want] of [['15,50', 15.5], ['15.50', 15.5], ['$1,5', 1.5], ['1.234,50', 1234.5], ['1,234.50', 1234.5],
@@ -179,7 +175,6 @@ test('parseUsd: a decimal comma or point, thousands either way; negatives, expon
     assert.equal(parseUsd(raw), want, JSON.stringify(raw));
   }
   for (const raw of ['', '  ', null, undefined]) assert.equal(parseUsd(raw), null, JSON.stringify(raw));
-  // "1,000" could be one dollar or a thousand: refused rather than guessed (a limit 1000 times too high is the risk).
   for (const raw of ['-2', '-$2', '$-2', '2e3', '2E3', 'abc', '$', '15 dollars', '1,2.5', '1.2.3', '1,,5', '15,50,1',
     '1,000', '12,345', '1.23,4', '+2', '0x10', 'Infinity', '1,234.5,6', ',', '.']) {
     assert.ok(Number.isNaN(parseUsd(raw)), JSON.stringify(raw));

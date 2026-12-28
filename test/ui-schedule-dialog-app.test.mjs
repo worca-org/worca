@@ -1,10 +1,7 @@
-// test/ui-schedule-dialog-app.test.mjs — the New schedule dialog in the real app (new schedule dialog plan, Task 6):
-// #new/schedule, the Schedules page's example cards and a repeating row's Edit open the dialog; Schedule posts
-// POST /api/run with the task, the workflow, the target and the pick, toasts Scheduled and lands on the new item; a
-// one-off's Change time keeps the sheet; leaving the view closes the dialog. One boot per file (useSharedApp).
 import { test, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useSharedApp } from './helpers/shared-app-boot.mjs';
+import { UNREACHABLE_DETAIL } from '../ui/public/action-errors.mjs';
 
 const MIN = 60_000;
 const iso = (ms) => new Date(ms).toISOString();
@@ -19,7 +16,6 @@ const series = (id, o = {}) => ({ id, kind: 'recurring', title: `Series ${id}`, 
 const WORKFLOWS = [{ id: 'wf_default', name: 'Default' }, { id: 'wf_memory_defrag', name: 'Memory defragment' }, { id: 'wf_saved', name: 'Saved by Chat', origin: 'auto' },
   { id: 'wf_plain', name: 'Plain saved' }];
 
-// What the server answers; each test sets its own fields (reset in beforeEach below).
 const box = {};
 const resetBox = () => Object.assign(box, {
   schedules: [series('sch_a')], tickets: [ticket('tk_a')], options: [], runAnswers: [], runBodies: [], patches: [], asked: [],
@@ -50,7 +46,6 @@ function handler(url, opts = {}) {
   return null;
 }
 
-// The page's icons parse with the global DOMParser (a browser global; the shared boot copies only a few globals).
 const realDOMParser = globalThis.DOMParser;
 const app = useSharedApp({ before, beforeEach, after }, { fetchHandler: handler, setup: (window) => { globalThis.DOMParser = window.DOMParser; } });
 after(() => { globalThis.DOMParser = realDOMParser; });
@@ -72,7 +67,6 @@ function type(node, value, ev = 'input') {
   node.value = value;
   node.dispatchEvent(new app.window.Event(ev, { bubbles: true }));
 }
-/** The When step on Once, tomorrow at 02:00. */
 function onceTomorrow() {
   const t = new Date(Date.now() + 86_400_000);
   q('[data-preset="once"]').click();
@@ -145,7 +139,6 @@ test('Schedule posts /api/run once with prompt, workflowId, projectDir and the p
   assert.equal(doc().querySelector('section.view[data-view="new"]').classList.contains('sched-first'), false);
   assert.equal(rowOf('t:tk_new')?.querySelector('.sx-row-btn').getAttribute('aria-expanded'), 'true', 'its row is open');
 
-  // A series: the 202 names its schedule.
   box.runAnswers.push([{ runId: 'tk_occ', status: 'scheduled', scheduleId: 'sch_new' }, 202]);
   box.schedules = [series('sch_a'), series('sch_new', { title: 'Nightly deps' })];
   await openNew();
@@ -165,7 +158,7 @@ test('the dialog starts on the New run form\'s project and leaves the form\'s pi
   await app.settle(8);
   type(doc().getElementById('projectSelect'), '/a/web', 'change');
   await app.settle(4);
-  app.window.localStorage.setItem('worca-cc.lastProject', 'svc-iam');   // the form's pick wins over the last project stored
+  app.window.localStorage.setItem('worca-cc.lastProject', 'svc-iam');
   await openNew();
   assert.equal(q('#sx-ns-project').value, 'p:/a/web');
   type(q('#sx-ns-project'), 'p:/a/svc-iam', 'change');
@@ -196,7 +189,7 @@ test('After a run posts after, afterPolicy and sourceFromPrevious, and no branch
 
 test('a needsPolicyAck answer asks and posts again', async () => {
   box.runAnswers.push([{ error: 'Over the team cap', needsPolicyAck: true, policy: {} }, 403]);
-  box.tickets = [ticket('tk_a'), ticket('tk_new')];   // the landing needs the list to hold the new ticket
+  box.tickets = [ticket('tk_a'), ticket('tk_new')];
   await openNew();
   type(q('#sx-ns-task'), 'Upgrade deps');
   onceTomorrow();
@@ -214,6 +207,25 @@ test('a needsPolicyAck answer asks and posts again', async () => {
   assert.equal(app.window.location.hash, '#schedules/t:tk_new');
 });
 
+test('Cancel on the team cap question leaves the dialog open with the server\'s words, and asks again on the next press', async () => {
+  box.runAnswers.push([{ error: 'Over the team cap', needsPolicyAck: true, policy: {} }, 403], [{ error: 'A reason is required', code: 'reason_required' }, 403]);
+  await openNew();
+  type(q('#sx-ns-task'), 'Upgrade deps');
+  onceTomorrow();
+  q('.sx-ns-ok').click();
+  await app.settle(6);
+  doc().getElementById('confirm-cancel').click();
+  await app.settle(12);
+  assert.deepEqual([box.runBodies.length, q('.sx-ns-err').textContent, q('.sx-ns-ok').disabled], [1, 'Over the team cap', false]);
+  q('.sx-ns-ok').click();
+  await app.settle(6);
+  assert.match(doc().getElementById('confirm-fields').textContent, /Reason \(required/);
+  doc().getElementById('confirm-cancel').click();
+  await app.settle(12);
+  assert.equal(q('.sx-ns-err').textContent, 'A reason is required');
+  await cancelDialog();
+});
+
 test('a refusal shows the server\'s words in the dialog', async () => {
   box.runAnswers.push([{ error: 'That workflow is not allowed here.' }, 400]);
   await openNew();
@@ -227,12 +239,11 @@ test('a refusal shows the server\'s words in the dialog', async () => {
   assert.equal(q('.sx-ns-err').textContent, 'That workflow is not allowed here.');
   assert.equal(q('.sx-ns-ok').disabled, false, 'Schedule can be pressed again');
   assert.equal(app.window.location.hash, '#new');
-  // Worca out of reach: the dialog says so, and stays.
   box.runAnswers.push(['unreachable', 0]);
   q('.sx-ns-ok').click();
   await app.settle(12);
   assert.equal(box.runBodies.length, 2);
-  assert.equal(q('.sx-ns-err').textContent, 'Worca could not be reached. Try again.');
+  assert.equal(q('.sx-ns-err').textContent, `No answer from Worca. ${UNREACHABLE_DETAIL}`, 'it may have been saved: the person checks first');
   await cancelDialog();
   assert.equal(app.window.location.hash, '#schedules');
 });
@@ -350,7 +361,6 @@ test('Escape inside the dialog leaves the page where it is', async () => {
   assert.equal(doc().querySelector('section.view[data-view="schedules"]').classList.contains('hidden'), false);
   assert.equal(box.patches.length, 0);
 
-  // New: Escape on the untouched dialog is a Cancel, which lands on the Schedules page.
   await openNew();
   dialog().dispatchEvent(new app.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
   await app.settle(6);
@@ -373,7 +383,6 @@ test('the dialog\'s workflows list Memory defragment at Advanced, as the New run
   assert.equal(q('#sx-ns-workflow').value, doc().getElementById('workflowSelect').value, 'it starts on the New run form\'s workflow');
   await cancelDialog();
 
-  // Simple: the New run picker's filter applies to the dialog too (a plain saved workflow is left out of both).
   await app.fresh({ level: 'simple' });
   await openNew();
   assert.deepEqual([...q('#sx-ns-workflow').options].map((o) => o.value), ['wf_auto', 'wf_default', 'wf_saved']);
@@ -428,8 +437,7 @@ test('a double press of Schedule… or Change… while the settings read is out 
     await app.settle(10);
     assert.equal(d.querySelectorAll('#schedule-dialog').length, 1, `${id}: one dialog`);
     assert.ok(dialog().contains(d.activeElement), `${id}: the focus is inside the dialog, not behind it`);
-    if (id === 'start-menu-schedule') { onceTomorrow(); q('.sx-ns-ok').click(); }   // a pick waits on the form: Change… shows
-    else q('.sx-ns-cancel').click();
+    if (id === 'start-menu-schedule') { onceTomorrow(); q('.sx-ns-ok').click(); } else q('.sx-ns-cancel').click();
     await app.settle(4);
     assert.equal(dialog(), null);
   }
@@ -440,7 +448,7 @@ test('Schedule this run keeps whether the picked run\'s branch is gone, for the 
   const d = doc();
   app.go('new');
   await app.settle(8);
-  type(d.getElementById('projectSelect'), '/a/svc-iam', 'change');   // the when dialog reads the form's project's runs
+  type(d.getElementById('projectSelect'), '/a/svc-iam', 'change');
   await app.settle(4);
   box.options = [{ kind: 'pipeline', id: 'p_old', title: 'Old run', status: 'done', startsAt: null, waitsFor: null, row: null,
     finishedAt: iso(Date.now() - 60 * MIN), branchGone: true }];
@@ -453,7 +461,6 @@ test('Schedule this run keeps whether the picked run\'s branch is gone, for the 
   await app.settle(4);
   assert.equal(dialog(), null);
   assert.match(d.getElementById('new-sched-text').textContent, /its branch is gone/);
-  // Change…: the list no longer holds it (kept as stored); Set time keeps the hint.
   box.options = [];
   d.getElementById('new-sched-change').click();
   await app.settle(8);
@@ -482,7 +489,6 @@ test('at Advanced a workspace is a target too: Schedule posts its workspaceId an
   assert.equal(box.runBodies[0].workspaceId, 'wks-alpha-00000001');
   assert.equal('projectDir' in box.runBodies[0], false);
 
-  // Below Advanced the workspaces this tab already loaded are not offered.
   await app.fresh({ level: 'simple' });
   await openNew();
   assert.deepEqual([...q('#sx-ns-project').querySelectorAll('optgroup')].map((g) => g.label), ['Projects']);
@@ -511,7 +517,6 @@ test('Memory defragment: Schedule posts prompt, title, workflowId, projectDir, m
   assert.equal(body.guardrailsId, 'normal');
   assert.equal(dialog(), null, 'the dialog closed');
 
-  // Global: the same host project, the global brief and title.
   await openNew();
   type(q('#sx-ns-project'), 'p:/a/web', 'change');
   type(q('#sx-ns-workflow'), 'wf_memory_defrag', 'change');
@@ -543,6 +548,24 @@ test('a workspace target with Memory defragment is refused in the dialog and pos
   await cancelDialog();
 });
 
+test('a dialog opened on a workspace offers Memory defragment once it is moved to a project', async () => {
+  box.workspaces = [{ id: 'wks-alpha-00000001', name: 'Alpha WS', projectPaths: ['/a/svc-iam', '/a/web'], exists: [true, true] }];
+  await app.fresh({ level: 'advanced', hash: 'new' });
+  app.recv({ type: 'workspaces-changed' });
+  const seg = (name) => doc().querySelector(`#target-seg button[data-target="${name}"]`);
+  seg('workspace').click();
+  await app.settle(12);
+  type(doc().getElementById('workspaceSelect'), 'wks-alpha-00000001', 'change');
+  await app.settle(12);
+  await openNew();
+  assert.equal(q('#sx-ns-project').value, 'w:wks-alpha-00000001');
+  type(q('#sx-ns-project'), 'p:/a/web', 'change');
+  assert.equal([...q('#sx-ns-workflow').options].find((o) => o.value === 'wf_memory_defrag').disabled, false);
+  await cancelDialog();
+  seg('project').click();
+  await app.settle(6);
+});
+
 test('a Folder project and a workspace of only Folder projects are marked for the dialog: no branch box, no sourceFromPrevious', async () => {
   box.projects = [...PROJECTS, { name: 'plain', path: '/a/plain', exists: true, vcs: 'none' }];
   box.workspaces = [
@@ -551,7 +574,7 @@ test('a Folder project and a workspace of only Folder projects are marked for th
   ];
   box.options = [{ kind: 'pipeline', id: 'p_1', title: 'Fix login', status: 'running', startsAt: null, waitsFor: null, row: null, finishedAt: null, branchGone: false }];
   await app.fresh({ level: 'advanced' });
-  app.recv({ type: 'projects-changed' });   // the shared boot read both lists once
+  app.recv({ type: 'projects-changed' });
   app.recv({ type: 'workspaces-changed' });
   await app.settle(8);
   const pickAfter = async (target) => {
@@ -577,7 +600,7 @@ test('a Folder project and a workspace of only Folder projects are marked for th
     assert.equal(q('#sx-ns-branch').closest('label').hidden, false, `${target}: the branch box shows`);
     await cancelDialog();
   }
-  box.projects = null;   // later rows keep the rig's two projects and no workspace
+  box.projects = null;
   box.workspaces = [];
   app.recv({ type: 'projects-changed' });
   app.recv({ type: 'workspaces-changed' });

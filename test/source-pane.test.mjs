@@ -1,5 +1,3 @@
-// test/source-pane.test.mjs — jsdom tests for the pluggable New-Pipeline source
-// pane. `call` is a fake (no network); the debounce clock is injected.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -20,8 +18,6 @@ const SOURCE = {
   ],
 };
 
-// Manual clock for the injected-timers seam: debounce schedules into a map;
-// flush() runs whatever survived clearTimeout.
 function manualTimers() {
   const timers = new Map();
   let seq = 0;
@@ -36,7 +32,7 @@ test('search -> pick a row: taskId set, preview rendered, collect round-trips', 
   const clock = manualTimers();
   const call = async (op, args) => {
     if (op === 'listTasks') {
-      assert.equal(args.search, 'flaky');           // debounced search text reaches the op
+      assert.equal(args.search, 'flaky');
       return { tasks: [{ id: 'o/r#7', title: 'Fix the flaky test', labels: ['bug'], updatedAt: '2026-07-01T10:00:00Z', state: 'open' }] };
     }
     if (op === 'getTask') return { id: args.id, title: 'Fix the flaky test', body: 'It fails on CI only.', state: 'open', updatedAt: '' };
@@ -48,13 +44,13 @@ test('search -> pick a row: taskId set, preview rendered, collect round-trips', 
   const search = pane.querySelector('.sp-search');
   search.value = 'flaky';
   search.dispatchEvent(new win.Event('input'));
-  clock.flush();                                     // fire the debounced listTasks
-  await new Promise((r) => setTimeout(r, 0));        // let the async render land
+  clock.flush();
+  await new Promise((r) => setTimeout(r, 0));
   const row = pane.querySelector('.sp-row');
   assert.ok(row, 'result row renders');
   assert.match(row.textContent, /Fix the flaky test/);
-  assert.match(row.textContent, /bug/);              // labels
-  assert.match(row.textContent, /updated 3d ago/);   // updatedAt, humanised
+  assert.match(row.textContent, /bug/);
+  assert.match(row.textContent, /updated 3d ago/);
   row.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
   const preview = pane.querySelector('.sp-preview');
   await preview._load;
@@ -83,7 +79,7 @@ test('a row shows the task id before its title unless the task gives its own key
   const titles = [...pane.querySelectorAll('.sp-row-title')].map((t) => t.textContent);
   assert.deepEqual(titles, ['o/r#7Fix the flaky test', 'Anna ExampleRelease notes', 'No key at all', 'x-1A key that is not a string']);
   assert.deepEqual([...pane.querySelectorAll('.sp-row')].map((r) => r.dataset.taskId),
-    ['o/r#7', 'AAQkAGZjOTAx=/mail', 'AAQkAGZjOTAy=/mail', 'x-1']); // the id still picks the task
+    ['o/r#7', 'AAQkAGZjOTAx=/mail', 'AAQkAGZjOTAy=/mail', 'x-1']);
 });
 
 test('a task body renders through the injected markdown seam; without it (or before it is ready) it is a verbatim <pre>', async () => {
@@ -129,8 +125,6 @@ test('editing a filter input re-runs the listing with the new value', async () =
   await pane._initial;
   seen.length = 0;
 
-  // Typing a filter must take effect on its own — before this, only the search
-  // box re-queried, so a typed filter looked like it was being ignored.
   const filter = pane.querySelector('input[data-input-key="filter"]');
   filter.value = 'label:urgent';
   filter.dispatchEvent(new win.Event('input'));
@@ -138,7 +132,6 @@ test('editing a filter input re-runs the listing with the new value', async () =
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(seen, ['label:urgent']);
 
-  // <select> fires 'change'; the shared debounce collapses any duplicate.
   const kind = pane.querySelector('select[data-input-key="kind"]');
   kind.value = 'pr';
   kind.dispatchEvent(new win.Event('change'));
@@ -148,10 +141,6 @@ test('editing a filter input re-runs the listing with the new value', async () =
 });
 
 test('a slow stale listTasks response never paints over a newer search (latest wins)', async () => {
-  // The debounce collapses pending timers, not in-flight fetches: the
-  // mount-time empty search can resolve AFTER a fast typed search. Without a
-  // sequence guard it would repaint the unfiltered list over the filtered one
-  // — and the user could then pick a task that does not match their filter.
   const clock = manualTimers();
   const doc2 = new JSDOM('<!doctype html><body></body>').window.document;
   const bare = { ...SOURCE, inputs: [
@@ -162,11 +151,11 @@ test('a slow stale listTasks response never paints over a newer search (latest w
   const slow = new Promise((r) => { resolveSlow = r; });
   const call = async (op, args) => {
     if (op !== 'listTasks') return null;
-    if (args.search === '') return slow; // the mount-time search hangs…
+    if (args.search === '') return slow;
     return { tasks: [{ id: 'F-1', title: 'Filtered hit', labels: [], updatedAt: '', state: 'open' }] };
   };
   const pane = renderSourcePane(bare, { call, doc: doc2, timers: clock });
-  await pane._search('flaky'); // …while the typed one answers immediately
+  await pane._search('flaky');
   assert.match(pane.querySelector('.sp-results').textContent, /Filtered hit/);
 
   resolveSlow({ tasks: [{ id: 'S-1', title: 'Stale unfiltered', labels: [], updatedAt: '', state: 'open' }] });
@@ -180,12 +169,6 @@ test('collect errors when no task is picked', () => {
   assert.match(collectSourcePane(pane).error, /Pick a task/);
 });
 
-// ── profile gate ───────────────────────────────────────────────────────────────
-// A multi-profile source cannot list anything until it is known WHICH instance
-// to ask. The gate is deliberately a one-time choice bound to the project
-// rather than a per-run dropdown: a dropdown is how you start a pipeline
-// against the wrong tracker, and the mistake is invisible until the run is
-// already underway.
 const JIRA = { plugin: 'jira-source', sourceId: 'jira', displayName: 'Jira (jtr)' };
 const PROFILES = [{ id: 'acme', label: 'Acme' }, { id: 'globex', label: null }];
 
@@ -217,17 +200,11 @@ test('profile gate: a workspace whose projects disagree names the candidates', (
     { source: JIRA, profiles: PROFILES, via: 'conflict', candidates: ['acme', 'globex'], scopeLabel: 'ws-1' },
     { doc: doc2, onPick: () => {} },
   );
-  // Guessing one of them is the exact silent-wrong-tracker bug; say so instead.
   assert.match(gate.textContent, /acme/);
   assert.match(gate.textContent, /globex/);
   assert.match(gate.textContent, /disagree|differ|conflict/i);
 });
 
-// Once bound, the choice stays ON SCREEN. Hiding it after the first answer is
-// how you end up reading the wrong tracker without noticing — the bar is the
-// standing answer to "which instance am I about to pull from". Changing it
-// REBINDS the project (persistent), which is what keeps it from degenerating
-// into the per-run dropdown the gate exists to avoid.
 test('profile bar: always shows the roster with the active profile selected', () => {
   const doc2 = new JSDOM('<!doctype html><body></body>').window.document;
   const picked = [];

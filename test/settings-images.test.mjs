@@ -1,8 +1,3 @@
-// test/settings-images.test.mjs
-// providers.images (Design pictures): the presets of SPEC §9, the defaults,
-// validation, the price rule (D9), sanitising a hand-edited block, the origin
-// rule (a save to another origin drops the stored key), the credential-broker
-// refusal (D14), and — the invariant — images never becomes a model-bridge upstream.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, mkdir, writeFile } from 'node:fs/promises';
@@ -10,7 +5,7 @@ import { join } from 'node:path';
 import { imagesConfig, updateImages, IMAGE_SERVICES, IMAGE_SHAPES, updateProvider, updateSpeech, allProviders, settingsFile, readSettings } from '../src/core/settings.mjs';
 import { IMAGE_SIZE, IMAGE_ASPECT, IMAGES_MAX_PROMPT, pictureSeconds } from '../src/shared/image-services.mjs';
 import { originOf } from '../src/shared/image-services.mjs';
-import { UPSTREAM_PROVIDERS } from '../src/core/model-env.mjs';   // settings.mjs does not export it
+import { UPSTREAM_PROVIDERS } from '../src/core/model-env.mjs';
 import { patchImages } from '../src/core/bridge/provider-ops.mjs';
 import { resetBrokerClient } from '../src/core/broker-client.mjs';
 import { findLocalCredentials } from '../src/core/broker-guard.mjs';

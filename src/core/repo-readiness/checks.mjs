@@ -1,6 +1,3 @@
-// Pure catalog of repository-readiness checks: facts in, {status, detail?} out.
-// No I/O. `status` is 'pass' | 'fail' | 'skip' | 'error'; 'ignored' is applied later. A pass says what it found.
-// `scope`: 'repository' checks run once here; 'tool' checks run per engine in engines.mjs (`run: null`).
 export const CATALOG_VERSION = 2;
 
 const SECRET_RES = [
@@ -9,7 +6,7 @@ const SECRET_RES = [
   /\.pem$/,
   /\.p12$/,
   /\.pfx$/,
-  /(^|\/)id_rsa(?![^/]*\.pub$)[^/]*$/,       // a private key; its .pub is the public half
+  /(^|\/)id_rsa(?![^/]*\.pub$)[^/]*$/,
   /(^|\/)id_ed25519(?![^/]*\.pub$)[^/]*$/,
   /\.keystore$/,
   /(^|\/)credentials\.json$/,
@@ -17,7 +14,6 @@ const SECRET_RES = [
 
 const DEFAULT_TEST = 'echo "Error: no test specified" && exit 1';
 
-// Dependency manifest → any one of these tracked lockfiles satisfies it.
 const LOCKFILES = Object.freeze([
   [
     'package.json',
@@ -62,7 +58,6 @@ function escapeRe(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** Fenced blocks and inline `code` spans of a markdown text. */
 function codeSpans(txt) {
   const spans = [];
   const rest = txt.replace(/```[\s\S]*?```/g, (m) => {
@@ -73,7 +68,6 @@ function codeSpans(txt) {
   return spans;
 }
 
-/** Does any instruction text carry a code span containing `word` as a whole word? */
 function instructionMentions(f, word) {
   const re = new RegExp(`\\b${escapeRe(word)}\\b`, 'i');
   return Object.values(f.texts ?? {}).some(
@@ -81,7 +75,6 @@ function instructionMentions(f, word) {
   );
 }
 
-/** Is there any non-JS build manifest whose ecosystem implies commands? */
 function hasEcoManifest(f) {
   const m = f.manifests;
   return (
@@ -94,10 +87,6 @@ function hasEcoManifest(f) {
   );
 }
 
-/**
- * Ecosystem-implied command: {status:'pass'}, {status:'skip'} when the kind is
- * not applicable to the ecosystem (pyproject build), or null when nothing is implied.
- */
 function ecoPass(f, kind) {
   const m = f.manifests;
   const tracked = (p) => !!f.trackedSet?.has(p);
@@ -169,7 +158,6 @@ function commandCheck(f, kind) {
   if (instructionMentions(f, kind)) {
     return { status: 'pass', detail: `a ${kind} command is named in the instructions` };
   }
-  // 'not applicable' only holds when nothing else could have supplied the command
   if (eco && pkgTxt === undefined && makeTxt === undefined) return eco;
   return { status: 'fail', detail: `no ${kind} command discoverable` };
 }
@@ -224,7 +212,6 @@ function repoMapCheck(f) {
   };
 }
 
-// `run` is pure: facts in, {status, detail} out. `ignored` is never produced here.
 export const CHECKS = Object.freeze([
   {
     id: 'git.repo',

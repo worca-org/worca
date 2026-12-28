@@ -1,18 +1,12 @@
-// ui/public/artifacts/office-sheet.mjs — spreadsheets for the simplified Office preview: .xlsx and .ods → value tables, one per
-// visible sheet, at most limits.maxRows × limits.maxCols, trailing empties trimmed. Shown values follow the common number
-// formats (dates and times, percent, fixed decimals, thousands separators), fixed to en-US and UTC; any other format
-// shows the raw number. Pure over a CappedZip and the stage window's DOMParser.
 import { attr, descendants, kid, kids, odfText, relId, relsOf, resolvePart } from './office-xml.mjs';
 import { OfficeLiteError } from './office-zip.mjs';
 
-/** Excel's built-in number formats we show (id → code). 14 is ISO on purpose (Excel localises it). */
 export const BUILTIN_NUMFMTS = Object.freeze({
   0: 'General', 1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00', 9: '0%', 10: '0.00%',
   14: 'yyyy-mm-dd', 15: 'd-mmm-yy', 16: 'd-mmm', 17: 'mmm-yy', 18: 'h:mm AM/PM', 19: 'h:mm:ss AM/PM', 20: 'h:mm', 21: 'h:mm:ss',
   22: 'yyyy-mm-dd hh:mm', 45: 'mm:ss', 46: '[h]:mm:ss', 47: 'mm:ss.0',
 });
 
-/** 0 → A, 25 → Z, 26 → AA. */
 export function colName(i) {
   let n = i + 1;
   let s = '';
@@ -30,8 +24,6 @@ const group = (s) => {
   return frac == null ? g : `${g}.${frac}`;
 };
 
-/** The first section of a format code with quoted literals, backslash escapes and [Red]-style brackets removed
- *  (the elapsed-time brackets [h] [mm] [ss] stay). */
 function cleanCode(code) {
   let s = '';
   let inQuote = false;
@@ -41,7 +33,7 @@ function cleanCode(code) {
     if (inQuote) { if (ch === '"') inQuote = false; continue; }
     if (ch === '"') { inQuote = true; continue; }
     if (ch === '\\') { i += 1; continue; }
-    if (ch === '_' || ch === '*') { i += 1; continue; }        // padding directives
+    if (ch === '_' || ch === '*') { i += 1; continue; }
     if (ch === ';') break;
     if (ch === '[') {
       const end = c.indexOf(']', i);
@@ -64,7 +56,6 @@ function formatDate(v, code, date1904) {
     if (m) { tokens.push({ t: m[1].toLowerCase(), lit: false }); i += m[1].length; } else { tokens.push({ t: code[i], lit: true }); i += 1; }
   }
   const real = tokens.filter((k) => !k.lit);
-  // m / mm after an hour or before a second is minutes.
   for (let k = 0; k < real.length; k++) {
     if (real[k].t !== 'm' && real[k].t !== 'mm') continue;
     const prev = real[k - 1]?.t || '';
@@ -111,7 +102,6 @@ function formatDate(v, code, date1904) {
   return out;
 }
 
-/** A number as a cell shows it under `code` (D12). */
 export function formatCell(value, code, { date1904 = false } = {}) {
   const v = Number(value);
   if (!Number.isFinite(v)) return String(value);
@@ -134,7 +124,6 @@ export function formatCell(value, code, { date1904 = false } = {}) {
   return general(v);
 }
 
-/** Collects cells, never past the limits; a non-empty cell past them sets the cut flag. */
 function grid(limits) {
   const cells = new Map();
   let lastRow = -1;
@@ -176,7 +165,6 @@ const runText = (el) => {
   return kids(el, 'r').map((r) => kid(r, 't')?.textContent ?? '').join('');
 };
 
-/** .xlsx → SheetModel. */
 export async function readXlsx(zip, DOMParserCtor, limits) {
   const WB = 'xl/workbook.xml';
   if (!zip.has(WB)) throw new OfficeLiteError('UNREADABLE', 'no workbook');
@@ -233,7 +221,6 @@ export async function readXlsx(zip, DOMParserCtor, limits) {
 
 const intAttr = (el, local) => Math.max(1, Number.parseInt(attr(el, local), 10) || 1);
 
-/** .ods → SheetModel. Repeated rows and columns advance the index without materialising past the caps. */
 export async function readOds(zip, DOMParserCtor, limits) {
   if (!zip.has('content.xml')) throw new OfficeLiteError('UNREADABLE', 'no content');
   const root = (await zip.xml('content.xml', DOMParserCtor)).documentElement;

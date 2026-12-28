@@ -1,48 +1,27 @@
-// src/core/design/tool-input.mjs
-// Incremental reader for a tool's streamed arguments (P2 Task 3). The CLI streams a Write or Edit input as
-// `input_json_delta` slices cut anywhere, inside a key, an escape or a surrogate pair. This character state machine
-// reads the top-level object only and reports the four string fields a stage draws from as decoded text, so the
-// draft store can splice a file while the agent is still writing it. Every other key and every nested value is
-// skipped by depth and string tracking, so a `content` inside a nested object is never mistaken for the field.
-// The first structural violation stops the reader for good; it never throws on input.
-
 const TARGETS = new Set(['file_path', 'content', 'old_string', 'new_string']);
 const SIMPLE_ESCAPES = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
 const PRIMITIVE = /[0-9A-Za-z+\-.]/;
 const isSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r';
 const isHighSurrogate = (code) => code >= 0xd800 && code <= 0xdbff;
 
-const START = 0; // before the top-level `{`
-const OPEN = 1; // after `{`: a key or `}`
-const KEY_NEXT = 2; // after `,`: a key
-const COLON = 3; // after a key
-const VALUE = 4; // after `:`
-const STRING = 5; // inside a string, see `sink`
-const NESTED = 6; // inside a nested object or array value
-const PRIM = 7; // inside a number or a literal
-const AFTER = 8; // after a value: `,` or `}`
-const DONE = 9; // after the top-level `}`
+const START = 0;
+const OPEN = 1;
+const KEY_NEXT = 2;
+const COLON = 3;
+const VALUE = 4;
+const STRING = 5;
+const NESTED = 6;
+const PRIM = 7;
+const AFTER = 8;
+const DONE = 9;
 
-/**
- * @param {{onField: (call: {field: 'file_path'|'content'|'old_string'|'new_string', chunk: string, done: boolean}) => void}} opts
- * @returns {{feed: (partialJson: string) => void, end: () => void}}
- *
- * - `file_path` is reported once, whole, with `done:true`. Every other field's calls are held until it arrives,
- *   then flushed in order right after it; without a `file_path` by `end()` they are dropped.
- * - A field's text decoded in one `feed` makes at most one call `{chunk, done:false}` with a non-empty chunk; its
- *   closing quote adds `{chunk:'', done:true}`. A field is reported at most once.
- * - A trailing high surrogate, raw or from `\uD83D`, is held until the next code unit, so no chunk ends inside a pair.
- * - `end()` closes a value the stream cut short, dropping a partial escape or a held lone surrogate. It is idempotent.
- */
 export function createToolInputReader({ onField }) {
   let state = START;
   let dead = false;
   let ended = false;
-  /** Where decoded string text goes: 'key', 'path', 'text', or null to skip it. */
   let sink = null;
-  /** The state a skipped string returns to: AFTER at the top level, NESTED inside a nested value. */
   let strReturn = AFTER;
-  let esc = 0; // 0 none, 1 after a backslash, 2 inside \uXXXX
+  let esc = 0;
   let hex = 0;
   let hexDigits = 0;
   let key = '';
@@ -79,7 +58,6 @@ export function createToolInputReader({ onField }) {
     state = strReturn;
   }
 
-  /** Reads string body characters from `i`; returns the index after the last one it consumed. */
   function readString(s, i) {
     while (i < s.length) {
       if (esc === 0) {
@@ -109,7 +87,6 @@ export function createToolInputReader({ onField }) {
     return i;
   }
 
-  /** Handles one structural character; false on a violation. */
   function step(c) {
     switch (state) {
       case START:
@@ -117,7 +94,6 @@ export function createToolInputReader({ onField }) {
         return isSpace(c);
       case OPEN:
         if (c === '}') { state = DONE; return true; }
-      // falls through: after `{` a key is as welcome as after `,`
       case KEY_NEXT:
         if (c === '"') { key = ''; openString('key', COLON); return true; }
         return isSpace(c);
@@ -152,12 +128,11 @@ export function createToolInputReader({ onField }) {
         if (c === ',') { state = KEY_NEXT; return true; }
         if (c === '}') { state = DONE; return true; }
         return isSpace(c);
-      default: // DONE: nothing after the object is read
+      default:
         return true;
     }
   }
 
-  /** At the end of a feed, reports the open field's text, holding back a trailing high surrogate. */
   function flushFeed() {
     if (state !== STRING || sink !== 'text' || !pending) return;
     let text = pending;

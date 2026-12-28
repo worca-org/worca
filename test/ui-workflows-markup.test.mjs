@@ -1,4 +1,3 @@
-// test/ui-workflows-markup.test.mjs — the Workflows view's static shell (index.html) and its CSS hooks.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -117,11 +116,15 @@ test('the agent + script editors live in the view\'s sheet with their old ids', 
 
 test('the canvas-keys fence covers every non-canvas surface', () => {
   for (const id of ['wfv-library', 'wfc', 'wfv-overlay', 'wfv-sheet']) assert.equal(doc.getElementById(id).dataset.canvasKeys, 'off', id);
-  // The top bars, the dock and the bottom-right bar too: Space on a focused Save, "+" or zoom button activates IT
-  // (the canvas Space-pan would cancel the press) and Delete / arrows never edit the selected card from there.
   const floats = [...doc.querySelectorAll('.wfv-float')];
   assert.equal(floats.length, 4);
   for (const f of floats) assert.equal(f.dataset.canvasKeys, 'off', f.className);
+});
+
+test('Delete on a button of any panel beside the canvas never removes the selected step: only the canvas and the dialog host leave the canvas keys on', () => {
+  const beside = [...doc.querySelectorAll('#wfv > *, #wfv-stage > *')].filter((e) => !e.dataset.canvasKeys).map((e) => e.id || e.className);
+  assert.deepEqual(beside, ['wfv-stage', 'wfv-canvas', 'wfv-dialog-host']);
+  assert.equal(doc.getElementById('wfv-canvas').closest('[data-canvas-keys]'), null, 'the canvas itself takes the keys');
 });
 
 test('full screen: the sidebar and the top bar are hidden on the view', () => {
@@ -144,7 +147,6 @@ test('versions (flag workflowTests): Canvas / Versions switch, the status line, 
   assert.ok(pages.classList.contains('seg'));
   assert.deepEqual([...pages.querySelectorAll('button')].map((b) => b.textContent.trim()), ['Canvas', 'Tests', 'Versions']);
   assert.deepEqual([...pages.querySelectorAll('button')].map((b) => b.dataset.page), ['canvas', 'tests', 'versions']);
-  // The Labs chip sits inside the Versions tab label (A4), never as a link in the strip.
   assert.equal(pages.querySelector('[data-page="versions"]').dataset.flagChip, 'workflowTests');
   assert.equal(pages.hasAttribute('data-flag-chip'), false);
   const status = doc.getElementById('wfv-vstatus');
@@ -157,12 +159,9 @@ test('versions (flag workflowTests): Canvas / Versions switch, the status line, 
   assert.ok(page, '#wfv-versions');
   assert.ok(page.hidden);
   assert.equal(page.dataset.flag, 'workflowTests');
-  // Under the floating top bars (so Canvas stays reachable) and fenced from the canvas keys (Delete never edits the hidden graph).
   assert.equal(page.parentElement.id, 'wfv-stage');
   assert.equal(page.dataset.canvasKeys, 'off');
-  // Focusable, so a click on its text keeps the focus inside the fence (not on <body>).
   assert.equal(page.getAttribute('tabindex'), '-1');
-  // The tablist names what each tab shows.
   assert.equal(page.getAttribute('role'), 'tabpanel');
   assert.equal(page.getAttribute('aria-labelledby'), 'wfv-page-versions');
   assert.equal(doc.getElementById('wfv-page-versions').getAttribute('aria-controls'), 'wfv-versions');
@@ -210,8 +209,6 @@ test('style.css closes every block (an unclosed @media turns every later rule in
 
 test('versions table: the draft row keeps Save version in the actions column; the narrow page clears the second-row Save bar', () => {
   assert.match(css, /\.wfv-vt-draft > \.btn\{grid-column:4;justify-self:end;\}/);
-  // At <=760px .wfv-tr drops to top:58px (40px tall), so the page's first line starts below it, with a 16px gutter.
-  // Mock browser check, finding 15: the space above the page is its own top border, so what scrolls never passes under the bars.
   assert.match(css, /\.wfv-versions\{[^}]*overflow:auto;[^}]*border-top:64px solid var\(--bg\);padding:8px 32px 48px;/);
   assert.match(css, /@media \(max-width:760px\)\{\.wfv-versions\{border-top-width:112px;padding:0 16px 32px;\}\}/);
 });
@@ -223,9 +220,6 @@ test('phone width (finding 15): Canvas · Tests · Versions fit in the top-left 
   assert.doesNotMatch(css, /@media \(max-width:480px\)\{[^\n]*\.wfv-doc[,{]/, 'no <=480px rule for the document status any more');
 });
 
-// UI nits #3: at 390 px the switch squeezed the name to one letter ("F"). With the flag on, the switch is compact and the
-// rest of the bar keeps its size, so the name has what is left ("Fix a bu…"); every rule is scoped to the flag, so with the
-// flag off the bar is exactly dev's.
 test('phone width (ui nits #3): with the switch shown the name keeps its room; every rule is scoped to the flag', () => {
   const F = ':root[data-flags~="workflowTests"]';
   const p = css.match(/@media \(max-width:480px\)\{:root\[data-flags~="workflowTests"\] [^\n]*\}\}/);

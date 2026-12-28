@@ -1,12 +1,10 @@
-// test/api-memory.test.mjs — the /api/memory/* surface (agent-memory-design.md §11), the
-// defragment wrappers (§7.3) and the `memory-changed` frame (B29), asserted over the REAL
-// WS-capable server (boot idiom: test/ask-api-worktrees.test.mjs:30-35 + openWs/waitFor).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { WebSocket } from 'ws';
 import { useTempHome } from './helpers/temp-home.mjs';
+import { patchFs } from './helpers/fs-gate.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import {
   memoryRoot, GLOBAL_SCOPE, projectScope, scopeDir, readMemory, readScopeState, writeMemory,
@@ -16,7 +14,7 @@ import { checkRows } from './helpers/rows.mjs';
 import { readServerSource } from '../src/core/read-server-source.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-useTempHome(after);   // outer isolation: the mock runs below finish ASYNC in-process
+useTempHome(after);
 
 let homeDir, prevHome, srv, base, wsBase, runs, _testing, project;
 const JSONH = { 'Content-Type': 'application/json' };
@@ -44,10 +42,6 @@ async function untilSettled(runId, ms = 90000) {
   }
   throw new Error(`run ${runId} never settled`);
 }
-/** The runs-Map status mirrors the orchestrator's `state` frame, which fires in run()'s done arm
- *  BEFORE _buildResults()/_stampDefrag(). Poll the scope's own .state for the stamp instead —
- *  otherwise the assertions race the run (and this file's `after` hook restores WORCA_HOME under
- *  the still-running stamp, which writes into the OUTER home). */
 async function untilStamped(scope, pipelineId, ms = 30000) {
   const t0 = Date.now();
   for (;;) {
@@ -60,7 +54,7 @@ async function untilStamped(scope, pipelineId, ms = 30000) {
 function openWs() {
   const ws = new WebSocket(wsBase, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const msgs = [];
-  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { msgs.push(JSON.parse(String(d))); } catch {} });
   const opened = new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   return { ws, msgs, opened };
 }
@@ -75,7 +69,6 @@ function waitFor(pred, timeoutMs = 20000) {
     })();
   });
 }
-/** Every `memory-changed` frame for one scope key, in arrival order. */
 const memFrames = (msgs, scope) => msgs.filter((m) => m.type === 'memory-changed' && m.scope === scope);
 
 before(async () => {
@@ -84,14 +77,13 @@ before(async () => {
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
   const mod = await import('../ui/server.mjs');
-  ({ runs, _testing } = mod);
-  srv = mod.server;                                   // the WS-capable server: the frames are asserted for real
+  ({ _testing, _testing: { ctx: { runs } } } = mod);
+  srv = mod.server;
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
   wsBase = `ws://127.0.0.1:${srv.address().port}/ws`;
   const { addProject } = await import('../src/core/projects.mjs');
   const dir = gitDir('apimem');
-  // addProject returns the whole project ARRAY — pick the row.
   project = (await addProject({ name: 'apimem', path: dir })).find((p) => p.name === 'apimem');
 });
 after(async () => {
@@ -143,7 +135,7 @@ test('a fresh global store reads empty/fresh, then PUT / GET / DELETE a file: re
         assert.deepEqual(list.map((e) => [e.name, e.description, e.source, e.hasFrontmatter]), [['testing', 'Tests', 'user', true]]);
         r = await del('/api/memory/global/files/testing');
         assert.deepEqual(await r.json(), { ok: true });
-        await waitFor(() => memFrames(msgs, 'global').length === 3);   // PUT, PUT, DELETE
+        await waitFor(() => memFrames(msgs, 'global').length === 3);
         assert.equal((await get('/api/memory/global/files/testing')).status, 404);
         assert.equal((await del('/api/memory/global/files/testing')).status, 404);
         await new Promise((r2) => setTimeout(r2, 60));
@@ -156,8 +148,6 @@ test('a fresh global store reads empty/fresh, then PUT / GET / DELETE a file: re
 test('write refusals map to statuses: bad name 400 (the shared help string), missing text 400, case twin 409, over the hard cap 413 — and a refused name never creates the scope dir', async () => {
   const bad = await put('/api/memory/global/files/bad%20name', { text: 'x' });
   assert.equal(bad.status, 400);
-  // The ROUTE refuses before any fs call, with the string the editor shows (memory-view.mjs
-  // exports the same MEMORY_NAME_HELP); the store's own ENAME message reads "invalid name …".
   assert.equal((await bad.json()).error, `invalid memory name: ${MEMORY_NAME_HELP}`);
   assert.equal((await put('/api/memory/global/files/nul', { text: 'x' })).status, 400);
   assert.equal((await put('/api/memory/global/files/ok', {})).status, 400);
@@ -175,12 +165,22 @@ test('write refusals map to statuses: bad name 400 (the shared help string), mis
   const badDel = await del('/api/memory/global/files/bad%20name');
   assert.equal(badDel.status, 400);
   assert.equal((await badDel.json()).error, `invalid memory name: ${MEMORY_NAME_HELP}`);
-  // SX-F19: the store mkdirs the scope dir before its cap checks, so pre-fs validation is what
-  // keeps a refused write from leaving an empty projects/<key>/ behind on an untouched scope.
   const fresh = scopeDir(memoryRoot(), projectScope(project.key));
   assert.equal(existsSync(fresh), false, 'the project scope is still untouched');
   assert.equal((await put(`/api/memory/projects/${project.key}/files/.hidden`, { text: 'x' })).status, 400);
   assert.equal(existsSync(fresh), false, 'a refused name never reached the filesystem');
+});
+
+test('a store that cannot be written answers 500 with a fixed line, never the path of the store', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const unpatch = patchFs('mkdir', (orig) => async (p, ...a) => {
+    if (String(p).startsWith(memoryRoot())) throw Object.assign(new Error(`EACCES: permission denied, mkdir '${p}'`), { code: 'EACCES' });
+    return orig(p, ...a);
+  });
+  try {
+    const r = await put('/api/memory/global/files/locked', { text: 'x\n' });
+    assert.deepEqual([r.status, await r.json()], [500, { error: 'memory store error' }]);
+  } finally { unpatch(); }
 });
 
 test('history: every write snapshots; restore replaces the scope and broadcasts; bad ids 400/404', async () => {
@@ -197,7 +197,7 @@ test('history: every write snapshots; restore replaces the scope and broadcasts;
     assert.ok(withH, 'the snapshot taken before v2 holds v1');
     assert.deepEqual(await (await post(`/api/memory/global/history/${withH.id}/restore`)).json(), { ok: true });
     assert.equal((await (await get('/api/memory/global/files/h')).json()).body, 'v1\n');
-    await waitFor(() => memFrames(msgs, 'global').length === 3);   // PUT, PUT, restore
+    await waitFor(() => memFrames(msgs, 'global').length === 3);
     assert.equal((await post('/api/memory/global/history/20990101-000000-user/restore')).status, 404);
     assert.equal((await post('/api/memory/global/history/..%2Fx/restore')).status, 400);
     await new Promise((r2) => setTimeout(r2, 60));
@@ -210,12 +210,8 @@ test('the projects family: unknown or malformed keys are 404; a registered proje
   assert.equal((await get('/api/memory/projects/Bad_Key')).status, 404, 'uppercase + underscore is not a registry key shape');
   assert.equal((await get('/api/memory/projects/nope')).status, 404, 'no 8-hex suffix');
   assert.equal((await put('/api/memory/projects/Nope/files/x', { text: 'x' })).status, 404);
-  // I2-#12: the key SHAPE is checked against the ONE regex store.mjs exports, before any registry
-  // read. Both 404s above answer the same with or without it — a key projectKey() produced can
-  // never fail the regex — so the pre-filter itself is pinned in the source, like ask/tools.mjs'
-  // import-free scan: the point is that no private fourth copy of the shape appears here.
   const src = readServerSource();
-  assert.match(src, /import \{ projectKey, PROJECT_KEY_RE \} from '\.\.\/src\/core\/store\.mjs';/);
+  assert.match(src, /import \{[^}]*\bPROJECT_KEY_RE\b[^}]*\} from '(?:\.\.\/){2}src\/core\/store\.mjs';/);
   assert.match(src, /if \(!PROJECT_KEY_RE\.test\(key\)\) return null;/, 'resolveMemoryScope pre-filters the key');
   assert.match(src, /if \(!PROJECT_KEY_RE\.test\(String\(key \|\| ''\)\)\) return res\.status\(404\)/, 'so does the defragment wrapper');
   const r = await get(`/api/memory/projects/${project.key}`);
@@ -244,7 +240,6 @@ test('GET /api/memory/health: global + every registered project, with the live-d
   assert.deepEqual(j.projects.map((p) => [p.key, p.name]), [[project.key, 'apimem']]);
   assert.equal(j.projects[0].health.files, 1, 'conventions.md from the previous test');
   assert.equal(j.projects[0].defragRunId, null);
-  // The per-project id is read per scope, not copied from global.
   runs.set('fake-proj', { id: 'fake-proj', orch: { memoryScope: 'project', pause: () => ({}) }, projectDir: project.path, kind: 'run', status: 'running', events: [], pendingQuestion: null });
   try {
     j = await (await get('/api/memory/health')).json();
@@ -284,7 +279,6 @@ test('defragment wrappers: 400 / 404 / 409, then a real mock run that stamps the
   assert.equal((await r.json()).runId, 'fake-proj');
   runs.delete('fake-proj');
   assert.equal((await (await get(`/api/memory/projects/${project.key}`)).json()).defragRunId, null);
-  // A real (mock) defragment of the project scope: two files → one, counters reset.
   await writeMemory(memoryRoot(), projectScope(project.key), 'second', 'Second rule.\n', { source: 'user' });
   const { ws, msgs, opened } = openWs();
   await opened;
@@ -311,7 +305,6 @@ test('defragment wrappers: 400 / 404 / 409, then a real mock run that stamps the
     const row = await readPipelineByKey(project.key, entry.pipelineId);
     assert.equal(row.state.prompt, 'Defragment the memory of project apimem.');
     assert.equal(row.state.guardrailsId, 'normal');
-    // The global wrapper needs a host project and builds the same request.
     r = await post('/api/memory/global/defragment', { projectKey: project.key });
     raw = await r.text();
     assert.equal(r.status, 200, raw);
@@ -320,7 +313,7 @@ test('defragment wrappers: 400 / 404 / 409, then a real mock run that stamps the
     assert.equal(g.projectDir, project.path);
     assert.equal(g.title, 'Memory defragment (global)');
     await untilSettled(g.id);
-    await untilStamped(GLOBAL_SCOPE, g.pipelineId);   // never leave the run stamping after `after` restores WORCA_HOME
+    await untilStamped(GLOBAL_SCOPE, g.pipelineId);
     await waitFor(() => memFrames(msgs, 'global').length >= 1);
   } finally { ws.close(); }
 });
@@ -351,9 +344,6 @@ test('an ORDINARY run that mounted memory broadcasts one memory-changed per moun
     assert.equal(r.status, 200, raw);
     const { runId } = JSON.parse(raw);
     assert.equal(runs.get(runId).orch.memoryScope, null, 'an ordinary run carries no memoryScope');
-    // The mock pipeline parks on the clarifier's question; STOP it. A stopped run still syncs its
-    // mount back (P1 _buildResults({ stage: true }) runs on done, stopped, error and paused alike),
-    // so the frames must fire on that path too — the hook gates on neither memoryScope nor status.
     await waitFor(() => runs.get(runId)?.pendingQuestion);
     assert.deepEqual(runs.get(runId).orch.memory.dirs.map((d) => d.rel), ['global', 'project'], 'an ordinary run mounts BOTH scopes');
     assert.equal((await post('/api/stop', { runId })).status, 200);
@@ -370,7 +360,7 @@ test('an ORDINARY run that mounted memory broadcasts one memory-changed per moun
 });
 
 test('REST writers queue behind the store lock', async () => {
-  const { withStoreLock } = await import('../src/core/memory-sync.mjs');   // same module instance as ui/server.mjs
+  const { withStoreLock } = await import('../src/core/memory-sync.mjs');
   const tick = () => new Promise((r) => setTimeout(r, 100));
   async function queued(label, fire) {
     let release;
@@ -383,7 +373,7 @@ test('REST writers queue behind the store lock', async () => {
     assert.equal((await req).status, 200, `${label} lands once the lock is released`);
   }
   await queued('PUT', () => put('/api/memory/global/files/lock-probe', { text: 'v1\n' }));
-  assert.equal((await put('/api/memory/global/files/lock-probe', { text: 'v2\n' })).status, 200);   // a snapshot holding v1
+  assert.equal((await put('/api/memory/global/files/lock-probe', { text: 'v2\n' })).status, 200);
   const { snapshots } = await (await get('/api/memory/global/history')).json();
   const snap = snapshots.filter((s) => s.files.includes('lock-probe.md')).at(-1);
   assert.ok(snap, JSON.stringify(snapshots));

@@ -1,5 +1,3 @@
-// test/workflow-test-plain-text.test.mjs — board 59 D (approved 2026-11-21): Check the checker's excerpts are shown as plain text, with
-// markdown marks removed and line breaks kept. Display only: the stored excerpt and the proof search are unchanged.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { plainText } from '../src/shared/workflow-tests/plain-text.mjs';

@@ -1,7 +1,3 @@
-// test/api-run-sequences-card.test.mjs — the card's door of POST /api/run-sequences (plan 04, 04-2): a hand-made
-// `run-sequence` card block (README S19) in a chat starts its sequence; the branch rule "Chat runs: source branch"
-// (D19); two presses start one sequence; each member's run is linked to the chat with origin `sequence` and no card id,
-// and followed (C7, D12). Booted like test/api-run-sequences.test.mjs (mock mode, no scheduler timer).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -16,12 +12,12 @@ import { gitDir } from './helpers/git-dir.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
 import { sequenceInputFromCard } from '../src/core/run-sequence-card.mjs';
 
-useTempHome(after); // outer isolation: the runs finish ASYNC in-process
-useSandboxHome(after); // settings.json resolves under HOME, never the developer's
+useTempHome(after);
+useSandboxHome(after);
 
-let homeDir, prevHome, srv, base, wsBase, mod, runs, getDb, store, seq, routes, scheduler, writeProjectSettings, gate;
+let homeDir, prevHome, srv, base, wsBase, mod, runs, getDb, store, seq, sequences, scheduler, writeProjectSettings, gate;
 let dir, gitKey, branch;
-const PICKED = 'feature/picked'; // a second branch, so a pick differs from the checked-out fallback
+const PICKED = 'feature/picked';
 const JSONH = { 'Content-Type': 'application/json' };
 const post = (p, b) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(b ?? {}) });
 const door = async (b) => { const r = await post('/api/run-sequences', b); return { status: r.status, body: await r.json().catch(() => null) }; };
@@ -47,13 +43,13 @@ before(async () => {
   prevHome = process.env.WORCA_HOME;
   process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
-  mod = await import('../ui/server.mjs'); // imported => no port bind, no scheduler timer
-  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });   // no flag gates the chat's reply to a card's run: off in this HOME
-  ({ runs } = mod);
+  mod = await import('../ui/server.mjs');
+  await (await import('../src/core/settings.mjs')).setChatPrefs({ replyToRuns: false });
+  ({ _testing: { ctx: { runs } } } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
   store = await import('../src/core/ask/store.mjs');
   seq = await import('../src/core/run-sequences.mjs');
-  routes = await import('../ui/routes/runs/run-sequences.mjs');
+  sequences = mod._testing.ctx.runSequences;
   scheduler = await import('../src/core/scheduler.mjs');
   gate = await import('../src/core/chat-source-branch-gate.mjs');
   ({ writeProjectSettings } = await import('../src/core/settings-cascade.mjs'));
@@ -63,7 +59,7 @@ before(async () => {
   base = `http://127.0.0.1:${srv.address().port}`;
   wsBase = `ws://127.0.0.1:${srv.address().port}/ws`;
   dir = gitDir('seq-card');
-  branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim(); // the host's init.defaultBranch
+  branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
   execFileSync('git', ['branch', PICKED], { cwd: dir });
   gitKey = (await addProject({ name: 'Team app', path: dir })).find((p) => p.name === 'Team app').key;
 });
@@ -81,7 +77,6 @@ after(async () => {
 
 const mode = (m) => writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': m });
 let cardN = 0;
-/** A proposed `run-sequence` card (S19) in a fresh chat, as plan 05's proposal leaves it. */
 function sequenceCard(over = {}, { state = 'proposed' } = {}) {
   const thread = store.createThread();
   const id = `card_5e${String(++cardN).padStart(6, '0')}`;
@@ -123,17 +118,13 @@ test('sequenceInputFromCard: members in position order, a plan through planInput
     members: [{ title: 'A', prompt: 'Do A', dependsOn: [] }, { title: 'B', plan: { file: 'docs/b.md' }, dependsOn: [1], workflowId: 'wf_y' }],
     askThreadId: 'ask_00000001', askCardId: 'card_00000001', actor: 'pat',
   });
-  // The branch picked on the card wins over the one the card names; none picked: the card's.
   assert.equal(sequenceInputFromCard({ ...card, sourceBranch: 'main' }, { threadId: 't', cardId: 'c', sourceBranch: 'dev' }).sourceBranch, 'dev');
   assert.equal(sequenceInputFromCard({ ...card, sourceBranch: 'main' }, { threadId: 't', cardId: 'c' }).sourceBranch, 'main');
   assert.equal(sequenceInputFromCard(card, { threadId: 't', cardId: 'c', sourceBranch: 'dev' }).sourceBranch, 'dev');
-  // The source that named who pressed rides beside the name, only when the door has one (#1898).
   assert.equal(sequenceInputFromCard(card, { threadId: 't', cardId: 'c', actor: 'pat', actorSource: 'header' }).actorSource, 'header');
   assert.equal('actorSource' in sequenceInputFromCard(card, { threadId: 't', cardId: 'c', actor: 'pat' }), false);
-  // A pick under Remote asks for the sync before the start; nothing else carries the key.
   assert.equal(sequenceInputFromCard(card, { threadId: 't', cardId: 'c', sourceBranch: 'dev', syncBeforeStart: true }).syncBeforeStart, true);
   assert.equal('syncBeforeStart' in sequenceInputFromCard(card, { threadId: 't', cardId: 'c', sourceBranch: 'dev' }), false);
-  // A run's plan keeps its files; a card with no settings shares nothing.
   const fromRun = sequenceInputFromCard({ members: [{ position: 1, title: 'R', plan: { from: 'run', run: 'ab12cd34', path: 'p.md', files: ['x.md'] } }] },
     { threadId: 't', cardId: 'c' });
   assert.deepEqual(fromRun.members[0].plan, { artifact: { run: 'ab12cd34', path: 'p.md' }, files: ['x.md'] });
@@ -155,15 +146,13 @@ test('chat flow C16: a plans-first card hands the door plansFirst from its one p
     askThreadId: 'ask_00000001', askCardId: 'card_00000001', actor: 'pat',
   });
   assert.ok(!('members' in out), 'the door refuses members beside plansFirst');
-  // The planning workflow is the card's plansFirst one, whatever the member names.
   const odd = sequenceInputFromCard({ ...card, members: [{ ...card.members[0], workflowId: 'wf_other' }] }, { threadId: 't', cardId: 'c' });
   assert.equal(odd.plansFirst.workflowId, 'wf_planning');
-  // A card with no member keeps the door's own refusal (no prompt), never a made-up one.
   const bare = sequenceInputFromCard({ ...card, members: [] }, { threadId: 't', cardId: 'c' });
   assert.deepEqual(bare.plansFirst, { workflowId: 'wf_planning' });
 });
 
-let started = null; // the first test's sequence and chat, followed by the link test
+let started = null;
 
 test('the card door builds the members from the card, starts them, and flips the card to started with sequenceId', async () => {
   mode('require');
@@ -187,13 +176,11 @@ test('the card door builds the members from the card, starts them, and flips the
   assert.equal(req1.guardrailsId, 'permissive', 'the named settings reach every member');
   assert.equal(req2.guardrailsId, 'permissive');
   assert.equal(req1.sourceBranch, branch);
-  // A card links one ticket: the members' tickets carry no card link (S16).
   for (const req of [req1, req2]) { assert.equal(req.askThreadId, undefined); assert.equal(req.askCardId, undefined); }
   const block = cardOf(link);
   assert.equal(block.state, 'started');
   assert.equal(block.sequenceId, r.body.id);
   assert.equal(block.runId, undefined, 'the sequence card names no run');
-  // Member 1 starts by the next tick (Δ2); the door ticked.
   assert.ok(runs.get(members[0].ticket_id), 'member 1 runs');
   started = { id: r.body.id, link, ticket1: members[0].ticket_id };
 });
@@ -206,9 +193,8 @@ test('when member 1\'s run is known, ask_run_links has a row with origin sequenc
   assert.equal(runLink.cardId, null);
   const pid = await until(() => memberRows(id)[0].pipeline_id);
   assert.equal(runLink.pipelineId, pid);
-  const followers = [...(mod.askFollowers.get(link.askThreadId) || [])];
+  const followers = [...(mod._testing.ctx.askFollowers.get(link.askThreadId) || [])];
   assert.equal(followers.filter((f) => f.runId === ticket1 && !f.detached).length, 1, 'one follower on member 1');
-  // Trap: one card links one ticket. Only member 1 is linked; member 2 has not started.
   assert.deepEqual(store.listRunLinks(link.askThreadId).map((l) => l.runId), [ticket1]);
 });
 
@@ -264,8 +250,6 @@ test('POST /api/run never starts an old Shaper proposal (shape or nudge): 409, t
 });
 
 test('a plain run scheduled from a nudge card before the upgrade still fires: Run now starts it and the card flips to started (review cycle 2, M1)', async () => {
-  // Dev put an advisory `nudge` on a large proposal; its Schedule… posted the plain request (no `shape`), so the ticket
-  // is no old Shaper work (C7). Only a fresh press of such a card is refused, never its own ticket.
   const thread = store.createThread();
   const cardId = 'card_0e0e0e0e';
   store.appendMessage(thread.id, { role: 'assistant', text: '', status: 'done', blocks: [
@@ -275,12 +259,10 @@ test('a plain run scheduled from a nudge card before the upgrade still fires: Ru
   assert.equal(r.status, 202, JSON.stringify(await r.clone().json()));
   const ticketId = store.findCard(thread.id, cardId).block.runId;
   assert.equal(store.findCard(thread.id, cardId).block.state, 'scheduled');
-  // The card as dev stored it: the plain proposal with its nudge.
   const row = getDb().prepare('SELECT id, blocks FROM ask_messages WHERE thread_id = ? AND blocks LIKE ?').get(thread.id, `%${cardId}%`);
   const blocks = JSON.parse(row.blocks);
   blocks[0].card.nudge = { size: 'large', perspectives: ['product'] };
   getDb().prepare('UPDATE ask_messages SET blocks = ? WHERE id = ?').run(JSON.stringify(blocks), row.id);
-  // A fresh press while scheduled is still refused for its state, not as an old card.
   const press = await post('/api/run', { prompt: 'x', projectDir: dir, sourceBranch: branch, mock: true, askThreadId: thread.id, askCardId: cardId });
   assert.equal(press.status, 409);
   const refusal = (await press.json()).error;
@@ -320,7 +302,7 @@ test('two presses at the same moment start one sequence: the second answers 409 
   const link = sequenceCard({ sourceBranch: branch });
   const ws = new WebSocket(`${wsBase}?threadId=${link.askThreadId}`, { headers: { host: '127.0.0.1', origin: 'http://127.0.0.1' } });
   const frames = [];
-  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch { /* ignore */ } });
+  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch {} });
   await new Promise((res, rej) => { ws.on('open', res); ws.on('error', rej); });
   try {
     const before = counts();
@@ -335,11 +317,10 @@ test('two presses at the same moment start one sequence: the second answers 409 
     const block = cardOf(link);
     assert.equal(block.state, 'started');
     assert.equal(block.sequenceId, id);
-    await new Promise((r) => setTimeout(r, 200)); // late frames
+    await new Promise((r) => setTimeout(r, 200));
     const flips = frames.filter((f) => f.type === 'ask-message' && f.threadId === link.askThreadId
       && (f.message?.blocks || []).some((b) => b && b.id === link.askCardId && b.state === 'started'));
     assert.equal(flips.length, 1, 'the card is flipped once');
-    // Pressed again later: the card is started.
     const later = await door(link);
     assert.equal(later.status, 409);
     assert.deepEqual(later.body, { error: 'card is started' });
@@ -399,7 +380,6 @@ test("no branch under 'Chat asks me' is refused with sourceBranchRefusal, and no
     assert.equal(cardOf(link).state, 'proposed');
   }
   assert.deepEqual(counts(), before, 'nothing is staged or queued');
-  // A refused press holds nothing: the same card, pressed again with a branch picked, starts.
   const link = sequenceCard();
   assert.equal((await door(link)).status, 400);
   const again = await door({ ...link, sourceBranch: PICKED });
@@ -419,8 +399,6 @@ test("no branch under 'Auto (HEAD)' starts from the checked-out branch", async (
   } finally { mode('require'); }
 });
 
-// Merge (#1820 × plan 04): a card with no branch on a Fixed branch project starts member 1 from that branch, as a run
-// card's Start does (chatCardBranchGate fills it in); a Fixed branch that is gone refuses before anything is queued.
 const fixedMode = (name) => writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': 'fixed', 'chat.sourceBranchFixed': name });
 test("fixed: member 1 starts from the project's Fixed branch", async () => {
   fixedMode(PICKED);
@@ -448,21 +426,22 @@ test('fixed branch gone: 400 source-branch-fixed-missing, and nothing is queued'
   } finally { writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': 'require', 'chat.sourceBranchFixed': null }); }
 });
 
-// Merge review cycle 1, M1: a branch that is only on the project's sync remote (a fresh clone that never checked out
-// `release/x`) starts, as POST /api/run accepts it (the harness makes the local branch). Both doors share prepare's
-// branch check: a Fixed branch the gate filled on the card's door, a branch named on the API door.
 test('a branch only on the remote starts: the Fixed branch on the card door, a named one on the API door; a nowhere branch is still refused', async () => {
   const bare = await mkdtemp(join(tmpdir(), 'worca-cc-seq-card-origin-'));
+  // Why: Stopped runs may still hold this repository's config.lock: a shared one would make this flake.
+  const rdir = gitDir('seq-card-remote');
+  const { addProject } = await import('../src/core/projects.mjs');
+  const rKey = (await addProject({ name: 'Remote app', path: rdir })).find((p) => p.name === 'Remote app').key;
   const ticketIds = [];
   try {
     execFileSync('git', ['init', '-q', '--bare', bare]);
-    execFileSync('git', ['remote', 'add', 'origin', bare], { cwd: dir });
-    for (const name of ['release/x', 'release/y']) execFileSync('git', ['push', '-q', 'origin', `HEAD:refs/heads/${name}`], { cwd: dir });
+    execFileSync('git', ['remote', 'add', 'origin', bare], { cwd: rdir });
+    for (const name of ['release/x', 'release/y']) execFileSync('git', ['push', '-q', 'origin', `HEAD:refs/heads/${name}`], { cwd: rdir });
     for (const name of ['release/x', 'release/y']) {
-      assert.equal(execFileSync('git', ['branch', '--list', name], { cwd: dir, encoding: 'utf8' }).trim(), '', `${name} is not a local branch`);
+      assert.equal(execFileSync('git', ['branch', '--list', name], { cwd: rdir, encoding: 'utf8' }).trim(), '', `${name} is not a local branch`);
     }
-    fixedMode('release/x');
-    const link = sequenceCard();
+    writeProjectSettings({ projectDir: rdir }, { 'chat.sourceBranch': 'fixed', 'chat.sourceBranchFixed': 'release/x' });
+    const link = sequenceCard({ projectKey: rKey, projectName: 'Remote app', projectDir: rdir });
     const r = await door(link);
     assert.equal(r.status, 201, JSON.stringify(r.body));
     assert.equal(seqRow(r.body.id).source_branch, 'release/x');
@@ -472,7 +451,7 @@ test('a branch only on the remote starts: the Fixed branch on the card door, a n
     assert.ok(runs.get(t1), "member 1's ticket fired: the start accepted the remote-only branch");
     assert.equal(cardOf(link).state, 'started');
 
-    const api = { title: 'Remote base', projectKey: gitKey, workflowId: 'wf_default', mock: true,
+    const api = { title: 'Remote base', projectKey: rKey, workflowId: 'wf_default', mock: true,
       members: [{ title: 'One', prompt: 'One' }, { title: 'Two', prompt: 'Two', dependsOn: [1] }] };
     const named = await door({ ...api, sourceBranch: 'release/y' });
     assert.equal(named.status, 201, JSON.stringify(named.body));
@@ -485,14 +464,11 @@ test('a branch only on the remote starts: the Fixed branch on the card door, a n
     assert.deepEqual(counts(), before, 'nothing is staged or queued');
   } finally {
     await stopAndSettle(runs, (e) => ticketIds.includes(e.id));
-    writeProjectSettings({ projectDir: dir }, { 'chat.sourceBranch': 'require', 'chat.sourceBranchFixed': null });
-    execFileSync('git', ['remote', 'remove', 'origin'], { cwd: dir });
-    for (const name of ['release/x', 'release/y']) { try { execFileSync('git', ['branch', '-D', name], { cwd: dir, stdio: 'ignore' }); } catch { /* never made locally */ } }
     await rmWithRetry(bare);
+    await rmWithRetry(rdir);
   }
 });
 
-/** The install default set to Permissive (an install from before v81) for one block. */
 async function permissiveDefault(fn) {
   const { prepare: dbPrepare, GUARDRAILS_DEFAULT_META_KEY } = await import('../src/core/db.mjs');
   dbPrepare('INSERT OR REPLACE INTO store_meta (key, kind, data) VALUES (?, ?, ?)').run(GUARDRAILS_DEFAULT_META_KEY, 'setting', JSON.stringify('permissive'));
@@ -507,13 +483,11 @@ test('D9 / R-sec-2: on a Permissive install default, a card that names no set st
       const r = await door(link);
       assert.equal(r.status, 201, JSON.stringify(r.body));
       for (const m of memberRows(r.body.id)) assert.equal(ticketRequest(m.ticket_id).guardrailsId, 'normal', `member ${m.position}`);
-      // A Permissive the card names is a pick, as on a run card's Start.
       const named = sequenceCard({ named: ['guardrails'], guardrailsId: 'permissive' });
       const r2 = await door(named);
       assert.equal(r2.status, 201, JSON.stringify(r2.body));
       for (const m of memberRows(r2.body.id)) assert.equal(ticketRequest(m.ticket_id).guardrailsId, 'permissive');
     });
-    // The new-install default needs no move: the members carry Normal too.
     const plain = await door(sequenceCard());
     assert.equal(plain.status, 201, JSON.stringify(plain.body));
     assert.equal(ticketRequest(memberRows(plain.body.id)[0].ticket_id).guardrailsId, 'normal');
@@ -537,15 +511,14 @@ test('D9: a card moved to Normal on an engine Normal cannot hold is refused 409 
 });
 
 test('the card door against the card started elsewhere during its awaits: 409, nothing is created', async () => {
-  mode('current'); // the branch rule's read adds to the door's awaits
+  mode('current');
   try {
     for (let attempt = 0; attempt < 20; attempt++) {
       const link = sequenceCard();
       const before = counts();
       const first = door(link);
       const probe = await door(link);
-      if (probe.body?.error !== 'This card is being started.') { await first; continue; } // the first was done already: again
-      // The first press is between its checks and its create: the card's own Start takes it now.
+      if (probe.body?.error !== 'This card is being started.') { await first; continue; }
       store.updateCardBlock(link.askThreadId, link.askCardId, { state: 'started', runId: 'r0000001' });
       const r = await first;
       assert.equal(r.status, 409, JSON.stringify(r.body));
@@ -559,7 +532,6 @@ test('the card door against the card started elsewhere during its awaits: 409, n
   } finally { mode('require'); }
 });
 
-/** A sequence made in the core, linked to `threadId`, with a fake member run whose ticket is member 1's. */
 function coreSequence(threadId, cardId = null) {
   const s = seq.createRunSequence({ id: seq.newSequenceId(), title: 'Held', projectKey: gitKey, projectDir: dir, sourceBranch: branch, pr: {},
     askThreadId: threadId, askCardId: cardId,
@@ -576,7 +548,7 @@ test('a member that fails does not turn the sequence card failed', async () => {
   const link = sequenceCard({ sourceBranch: branch }, { state: 'started' });
   const { s, entry, done } = coreSequence(link.askThreadId, link.askCardId);
   try {
-    routes.sequenceRunKnown(entry, 'fa11ed01');
+    sequences.sequenceRunKnown(entry, 'fa11ed01');
     const runLink = store.getRunLink(link.askThreadId, entry.id);
     assert.equal(runLink.origin, 'sequence');
     assert.equal(runLink.cardId, null);
@@ -585,33 +557,29 @@ test('a member that fails does not turn the sequence card failed', async () => {
     assert.equal(cardOf(link).state, 'started', 'the sequence card stays started');
     assert.equal(cardOf(link).error, undefined);
     assert.equal(store.getRunLink(link.askThreadId, entry.id).status, 'error');
-    // D13: the member keeps the follower's usual end notice in the chat.
     assert.ok(store.listMessages(link.askThreadId).some((m) => m.role === 'system' && /^Run failed: boom/.test(m.text)));
     assert.equal(memberRows(s.id)[0].pipeline_id, 'fa11ed01');
   } finally { done(); }
 });
 
 test("the link is best-effort (Δ4): a deleted chat and a run already linked never fail the member's start", async () => {
-  // A deleted chat: no link, no throw, the member still takes its run.
   const gone = sequenceCard();
   const a = coreSequence(gone.askThreadId);
   try {
     assert.ok(store.deleteThread(gone.askThreadId));
-    assert.doesNotThrow(() => routes.sequenceRunKnown(a.entry, 'de1e7ed1'));
+    assert.doesNotThrow(() => sequences.sequenceRunKnown(a.entry, 'de1e7ed1'));
     assert.equal(memberRows(a.s.id)[0].pipeline_id, 'de1e7ed1');
     assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM ask_run_links WHERE run_id = ?').get(a.entry.id).n, 0);
-    assert.equal(mod.askFollowers.get(gone.askThreadId), undefined, 'no follower for a deleted chat');
+    assert.equal(mod._testing.ctx.askFollowers.get(gone.askThreadId), undefined, 'no follower for a deleted chat');
   } finally { a.done(); }
-  // The same run linked twice (linkRun is a plain INSERT on (thread_id, run_id)): the second link throws inside, is
-  // ignored, and one follower follows it.
   const kept = sequenceCard();
   const b = coreSequence(kept.askThreadId);
   try {
     store.linkRun(kept.askThreadId, { runId: b.entry.id, cardId: null, pipelineId: null, status: 'running', origin: 'track' });
-    assert.doesNotThrow(() => routes.sequenceRunKnown(b.entry, 'a1a1a1a1'));
+    assert.doesNotThrow(() => sequences.sequenceRunKnown(b.entry, 'a1a1a1a1'));
     assert.equal(memberRows(b.s.id)[0].pipeline_id, 'a1a1a1a1');
     assert.equal(store.listRunLinks(kept.askThreadId).length, 1);
-    const followers = [...(mod.askFollowers.get(kept.askThreadId) || [])].filter((f) => f.runId === b.entry.id && !f.detached);
+    const followers = [...(mod._testing.ctx.askFollowers.get(kept.askThreadId) || [])].filter((f) => f.runId === b.entry.id && !f.detached);
     assert.equal(followers.length, 1);
     b.entry.orch.emit('done', { status: 'stopped' });
   } finally { b.done(); }
@@ -627,16 +595,14 @@ test("the card's door asks the start's own gates too (review 2, majors A and B):
     assert.equal(cardOf(link).state, 'proposed', 'the card stays proposed');
     return r.body;
   };
-  // validateRunSequence lets wf_shape_verify through (it is no Shaper id); the start's workflow gate refuses it (plan 08).
   await refusedCard({ members: [
     { position: 1, title: 'Roles', brief: 'Add roles', dependsOn: [] },
     { position: 2, title: 'Check', brief: 'Check roles', dependsOn: [1], workflowId: 'wf_shape_verify' },
   ] }, 400, /^The workflow "wf_shape_verify" no longer exists\. Pick another one\.$/);
-  // A card cannot pick Permissive and cannot carry allowUnguardedEngine: Codex on Normal could never run.
   const eng = await refusedCard({ engine: 'codex', guardrailsId: 'normal' }, 409, /codex/i);
   assert.equal(eng.code, 'engine-refused');
   const prevFallback = process.env.WORCA_TEST_ALLOW_HOME_FALLBACK;
-  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';   // the user layer is read in a test only with the fallback allowed
+  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   try {
     const r = await post('/api/settings', { tagDimensions: [{ key: 'team', label: 'Team', values: ['web', 'api'], required: true }], enforceTags: true });
     assert.equal(r.status, 200);

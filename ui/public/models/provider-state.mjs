@@ -1,11 +1,6 @@
-// ui/public/models/provider-state.mjs — the Providers tab's state words and folded summary lines (models-menu P3,
-// DESIGN PRV-7). Pure: no DOM. Each row of PROVIDER_ROWS gets a state { tone, text, fix } and a one-line summary
-// worked out from GET /api/providers; a missing payload, a missing block or an unparsable address falls back to the
-// defaults the Providers tab's rows render with (bridge-view.mjs).
 import { IMAGE_SERVICES } from '../../../src/shared/image-services.mjs';
 import { brokerState, providerRowOf } from '../bridge-view.mjs';
 
-/** Each block when the payload has none: the server's defaults, as bridge-view.mjs renders them. */
 const DEFAULTS = Object.freeze({
   copilot: Object.freeze({ connected: false, accountType: 'individual', maxConcurrent: 4 }),
   openrouter: Object.freeze({ keySet: false, keySource: null, keyRef: null, keyMasked: null, legacyKey: false, maxConcurrent: 8 }),
@@ -13,16 +8,13 @@ const DEFAULTS = Object.freeze({
   anthropic: Object.freeze({ configured: false, keySet: false, baseUrl: '', maxConcurrent: 8 }),
 });
 
-/** The rows whose key the credential broker holds while it is on, and whose models providerModelCounts counts. */
 const MODEL_ROWS = Object.freeze(['copilot', 'openrouter', 'openai', 'anthropic']);
 
 const blockOf = (providers, name) => ({ ...(DEFAULTS[name] || {}), ...((providers || {})[name] || {}) });
 const state = (tone, text, fix = '') => ({ tone, text, fix });
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
-/** A `${VAR}` reference as the payload sends it; the generic one when it sends none. */
 const refOf = (ref) => ref || '${VAR}';
 
-/** The broker pill's words as a row state: green is ok, red is fail, "add your … on the key page" is need, other grey is off. */
 function brokerRowState(pill) {
   const tone = pill.cls === 'green' ? 'ok' : pill.cls === 'red' ? 'fail' : pill.text.startsWith('add your ') ? 'need' : 'off';
   return state(tone, capital(pill.text));
@@ -35,7 +27,6 @@ function copilotState(c, hasModels) {
   return state('off', 'Not connected');
 }
 
-/** openrouter, openai and anthropic: a key Worca holds, kept as text or as a `${VAR}` reference. */
 function keyedState(name, k, hasModels) {
   if (name === 'openrouter') {
     if (k.legacyKey && k.keySet) return state('ok', 'Key from OpenAI-compatible');
@@ -47,7 +38,6 @@ function keyedState(name, k, hasModels) {
   return state('off', 'No key');
 }
 
-/** Speech: only a side that runs on your server (engine 'server') can need anything. */
 function speechState(sp) {
   const servers = ['stt', 'tts'].map((kind) => (sp && sp[kind]) || {}).filter((side) => side.engine === 'server');
   const missing = servers.find((side) => side.keyMissing);
@@ -57,10 +47,8 @@ function speechState(sp) {
   return state('ok', 'In the browser');
 }
 
-/** The image service a payload names; OpenAI when it names none (as the Images row renders it). */
 const imageServiceOf = (im) => IMAGE_SERVICES[im.service || 'openai'];
 
-/** Images (PRV-7): the first thing a picture still needs. A row never saved is not set up, not amber. */
 function imagesState(im) {
   if (im.configured) return state('ok', 'Ready');
   if (im.price == null && !im.keySet) return state('off', 'Not set up');
@@ -78,7 +66,6 @@ function soundState(s) {
   return state('off', 'Not set up');
 }
 
-/** → { tone: 'ok'|'need'|'fail'|'off', text, fix: ''|'Sign in'|'Set key' } for one of PROVIDER_ROWS. */
 export function providerState(providers, name, { hasModels = false } = {}) {
   const p = providers || {};
   if (MODEL_ROWS.includes(name) && p.broker && p.broker.enabled) return brokerRowState(brokerState(p.broker, name));
@@ -92,12 +79,10 @@ export function providerState(providers, name, { hasModels = false } = {}) {
   }
 }
 
-/** An address's host with its port; the text as written when it does not parse. */
 function hostOf(url) {
   try { return new URL(String(url)).host; } catch { return String(url ?? ''); }
 }
 
-/** The folded row's one line. counts = { copilot, openrouter, openai, anthropic }. */
 export function providerSummary(providers, name, counts = {}) {
   const p = providers || {};
   const m = Number((counts || {})[name]) || 0;
@@ -106,7 +91,6 @@ export function providerSummary(providers, name, counts = {}) {
   switch (name) {
     case 'copilot': {
       const c = blockOf(p, name);
-      // A GHE.com tenant reads as its host (acme.ghe.com), not as the account type's id.
       const account = c.accountType === 'ghe-com' ? (c.githubHost || c.enterpriseHost || 'GHE.com tenant') : capital(String(c.accountType || DEFAULTS.copilot.accountType));
       return `${account} · ${atATime(c)}`;
     }
@@ -126,7 +110,6 @@ export function providerSummary(providers, name, counts = {}) {
   }
 }
 
-/** Models (global + plugin + policy) per provider row, by providerRowOf; other rows are not counted. */
 export function providerModelCounts(models, providers) {
   const counts = { copilot: 0, openrouter: 0, openai: 0, anthropic: 0 };
   for (const model of Array.isArray(models) ? models : []) {

@@ -1,18 +1,9 @@
-// ui/public/bridge-view.mjs
-// Pure DOM renderers for the model bridge (model-bridge-design.md §8): the
-// Providers tab's row bodies (models/providers-tab.mjs folds them), the Copilot sign-in block, the import sheets
-// (GitHub Copilot's and an endpoint's) and the model form's Connection section.
-// Same contract as models-view.mjs: every function takes `doc` via
-// opts and returns DETACHED elements; app.js owns endpoint calls, mounting
-// and the delegated listeners. Interactive elements carry a routing class
-// (mv-cp-*, mv-pv-*, mv-or-*, mvi-*, mv-conn-*) plus data-provider / data-id.
-
 import { icon } from './icons.mjs';
 import { copyButton, copyFromButton } from './copy-button.mjs';
 import { makeSwitch } from './switch.mjs';
-import { codexReaches, runsOnText } from '../../src/shared/connections.mjs';
 import { SIGN_IN_ENGINE_NAMES } from '../../src/shared/engine-switch.mjs';
 import { IMAGE_SERVICES, originOf, pictureSeconds } from '../../src/shared/image-services.mjs';
+import { plural } from '../../src/shared/text.mjs';
 import { markedSelect, modelMark } from './models/brand-marks.mjs';
 import { addVaultNote } from './settings/secret-vault-note.mjs';
 
@@ -23,22 +14,13 @@ function h(doc, tag, cls, text) {
   return n;
 }
 
-/** Mirrors model-env.mjs PROVIDER_APIS — the server validates; this is the form. */
 export const PROVIDER_APIS = { copilot: ['anthropic', 'openai-chat', 'openai-responses'], openai: ['openai-chat', 'openai-responses'], anthropic: ['anthropic'] };
-/** Mirrors model-env.mjs CODEX_UPSTREAM_APIS: a Codex model reaches an OpenAI-compatible endpoint itself, Responses only. */
 export const CODEX_PROVIDER_APIS = ['openai-responses'];
-/** Mirrors model-env.mjs TRANSLATED_APIS: the apis the bridge translates (no passthrough). */
 export const TRANSLATED_APIS = ['openai-chat', 'openai-responses'];
 export const PROVIDER_LABELS = { copilot: 'GitHub Copilot', openai: 'OpenAI-compatible', anthropic: 'Anthropic-compatible' };
 export const API_LABELS = { anthropic: 'Anthropic Messages', 'openai-chat': 'OpenAI chat completions', 'openai-responses': 'OpenAI Responses' };
-/** The import sheet's short API column. */
 const API_SHORT = { anthropic: 'Messages', 'openai-chat': 'chat', 'openai-responses': 'Responses' };
 
-/**
- * The effort levels an imported model listed, stashed on the Connection block
- * (spec §6.3) — only while the provider and the upstream model id are still the
- * ones they came from — or null.
- */
 function storedReasoningEfforts(conn, provider) {
   const raw = conn && conn.dataset ? conn.dataset.reasoningEfforts : '';
   if (!raw || conn.dataset.reasoningEffortsProvider !== provider) return null;
@@ -50,7 +32,6 @@ function storedReasoningEfforts(conn, provider) {
   } catch { return null; }
 }
 
-/** Stash (or clear) an upstream's effort levels on the Connection block: no form field edits them. */
 function stashReasoningEfforts(conn, upstream) {
   const list = upstream && upstream.capabilities && upstream.capabilities.reasoningEfforts;
   if (Array.isArray(list) && list.length) {
@@ -65,13 +46,6 @@ function stashReasoningEfforts(conn, upstream) {
 }
 export const CAPABILITY_FLAGS = [['toolCalls', 'Tool calls'], ['vision', 'Vision'], ['reasoning', 'Reasoning']];
 
-// ── Providers tab: row bodies (§8.1) ─────────────────────────────────────────
-
-/**
- * With the credential broker: the viewer's own state in the slot `name` (copilot|openrouter|openai|anthropic) spends
- * from (key page), not worca's settings, which hold no key: { text, cls: 'green'|'red'|'grey', link, title }. `link`
- * is true only where a missing or rejected key links to the key page (`broker.keyPage` set); `title` is '' for none.
- */
 export function brokerState(broker, name) {
   const b = broker || {};
   const p = (b.providers || {})[name] || {};
@@ -89,7 +63,6 @@ export function brokerState(broker, name) {
   return { text: label, cls, link: true, title: 'Opens the key page in a new tab. Reopen this tab afterwards to see the change.' };
 }
 
-/** The broker pill (brokerState) as a badge; a link to the key page opens it in a new tab. */
 function brokerPill(doc, b, name) {
   const s = brokerState(b, name);
   const x = h(doc, s.link ? 'a' : 'span', `badge ${s.cls}${s.link ? ' mv-broker-pill' : ''}`, s.text);
@@ -98,7 +71,6 @@ function brokerPill(doc, b, name) {
   return x;
 }
 
-/** With the broker on, a provider body starts with its pill; a key-page link in it stays a link of its own. */
 function brokerLine(doc, broker, name) {
   const box = h(doc, 'div', 'mv-pv-broker');
   box.appendChild(brokerPill(doc, broker, name));
@@ -107,21 +79,14 @@ function brokerLine(doc, broker, name) {
 
 let fieldSeq = 0;
 
-/** An ⓘ tip in Settings' markup (settings.html); app.js's document-level .info-tip listeners show it wherever it sits. */
 export function infoTip(doc, label, text) {
   const tip = h(doc, 'button', 'info-tip', 'i');
   tip.type = 'button';
-  // "About account", but "About API key": a label that opens with an acronym keeps its case.
   tip.setAttribute('aria-label', `About ${/^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1)}`);
   tip.appendChild(h(doc, 'span', 'tip-content hidden', text));
   return tip;
 }
 
-/**
- * A field whose hint is an ⓘ tip: div.mv-field > div.label-row(label.mv-field-label[for] + tip) + the control. A label
- * names its first labelable descendant and a tip is a button, so the tip sits beside the label, never inside it, and
- * the label points at the control by an id of its own.
- */
 export function tippedField(doc, labelText, ctl, tip) {
   const wrap = h(doc, 'div', 'mv-field');
   const row = h(doc, 'div', 'label-row');
@@ -141,7 +106,6 @@ function quotaLine(q) {
   return '';
 }
 
-/** A number field; with a `tip`, the tipped field (tippedField) in place of the plain label. */
 function numberField(doc, cls, labelText, value, { min = 1, max = 64, tip = '', provider } = {}) {
   const inp = h(doc, 'input', `input ${cls}`);
   inp.type = 'number'; inp.min = String(min); inp.max = String(max); inp.step = '1';
@@ -200,14 +164,12 @@ function speechInput(doc, kind, field, label, placeholder, s) {
   return wrap;
 }
 
-/** The Speech body (providers.speech, docs/speech.md): Ask Worca's voice mode, never a model upstream. */
 export function renderSpeechRow(providers, { doc = globalThis.document } = {}) {
   const sp = (providers || {}).speech || {};
   const row = h(doc, 'div', 'mv-pv-row mv-sp-row');
   row.dataset.provider = 'speech';
   const main = h(doc, 'div', 'mv-pv-main');
   if (sp.cacheBytes) {
-    // The built-in engines' downloads (~/.worca-cc/speech-cache); the next mic use fetches them again.
     const cache = h(doc, 'div', 'mv-pv-btns mv-sp-cache');
     cache.appendChild(h(doc, 'small', 'hint', `Downloaded speech models: ${formatSpeechBytes(sp.cacheBytes)}`));
     const clear = h(doc, 'button', 'btn mv-sp-clear', 'Remove speech models');
@@ -239,19 +201,16 @@ export function renderSpeechRow(providers, { doc = globalThis.document } = {}) {
     sel.value = s.engine || 'browser';
     eng.appendChild(sel);
     box.appendChild(eng);
-    // The server fields matter only for engine 'server' (they stay stored either way).
     const server = h(doc, 'div', 'mv-sp-server');
     server.dataset.kind = kind;
     server.hidden = sel.value !== 'server';
     sel.addEventListener('change', () => { server.hidden = sel.value !== 'server'; });
     if (kind === 'tts') {
-      // Kokoro's voices (af_heart, bf_emma, …) serve both the built-in engine and Kokoro-FastAPI.
       box.appendChild(speechInput(doc, kind, 'voice', 'Voice', 'af_heart, bf_emma, … (OpenAI: alloy, …)', s));
       box.appendChild(speechInput(doc, kind, 'speed', 'Speed', '1', s));
     }
     if (kind === 'stt') {
       box.appendChild(speechInput(doc, kind, 'language', 'Language', 'auto, or an ISO code such as bg', s));
-      // The silence that sends a finished sentence; unfinished ones wait 2.5× as long (browser speech-to-text).
       box.appendChild(speechInput(doc, kind, 'pause', 'Pause before sending (seconds)', '0.7 (after a finished sentence; unfinished ones wait longer)', s));
     }
     for (const [field, label, placeholder] of SPEECH_FIELDS[kind]) server.appendChild(speechInput(doc, kind, field, label, placeholder, s));
@@ -289,24 +248,15 @@ function imagesInput(doc, field, value) {
   return inp;
 }
 
-/** The image row's key wording: a hosted service's, or Other's, which is often a server on this machine with no key. */
 const IMAGES_KEY_PLACEHOLDER = 'sk-…, or ${VAR} to read your shell env';
 const IMAGES_LOCAL_KEY_PLACEHOLDER = 'Leave empty for a server on this machine';
-/** The model select's last option, "Other model…": it turns the field into a typed id, and is never sent itself. */
 const OTHER_IMAGE_MODEL = '__other__';
 
-/** The endpoint line under Other's address: the typed address without a trailing slash, else a stand-in. */
 function imagesEndpointText(baseUrl) {
   const base = String(baseUrl || '').trim().replace(/\/+$/, '');
   return `worca asks for a picture at POST ${base || '<Base URL>'}/images/generations, the way OpenAI's API takes it.`;
 }
 
-/**
- * Draw the row's one model control for `service`, holding `value`: the select over the service's list (a first
- * "Pick a model" when the service has no default, the default marked, "Other model…" last), else the typed input,
- * when the list is empty, the id is not in it or `typed` asks for it, with "Pick from list" while there is a list.
- * The control is rebuilt, never hidden, so one element carries data-field="model"; `focus` moves into the new one.
- */
 function drawImagesModel(row, service, value, { typed = false, focus = false } = {}) {
   const doc = row.ownerDocument;
   const preset = IMAGE_SERVICES[service] || {};
@@ -331,7 +281,6 @@ function drawImagesModel(row, service, value, { typed = false, focus = false } =
     ctl.placeholder = 'Model id, as the service names it';
     ctl.value = value;
     if (list.length) {
-      // The way back to the list: on the default, or on "Pick a model" when the service has none.
       const typedBox = h(doc, 'div', 'mdl-model-typed');
       const back = h(doc, 'button', 'btn btn-quiet btn-sm mv-im-model-list', 'Pick from list');
       back.type = 'button';
@@ -346,7 +295,6 @@ function drawImagesModel(row, service, value, { typed = false, focus = false } =
   if (focus) ctl.focus();
 }
 
-/** Open or fold the row's Advanced region; a no-op on Other, which has none. */
 function setImagesAdvanced(row, open) {
   const disc = row.querySelector('.mdl-disc');
   const adv = row.querySelector('.mdl-adv');
@@ -355,10 +303,6 @@ function setImagesAdvanced(row, open) {
   adv.hidden = !open;
 }
 
-/**
- * True when the row's Base URL or Price is not `service`'s own: Advanced then shows it open. The row fills an empty
- * stored value with the preset's, so only a stored, non-empty value that differs opens it.
- */
 function imagesDiffersFromPreset(row, service) {
   const p = IMAGE_SERVICES[service] || {};
   const url = row.querySelector('.mv-im-field[data-field="baseUrl"]').value.trim();
@@ -366,11 +310,6 @@ function imagesDiffersFromPreset(row, service) {
   return url !== (p.baseUrl || '') || Number(price) !== p.price;
 }
 
-/**
- * Lay out Base URL and Price for `service`. Other shows them openly, with the endpoint line under them. A preset
- * service folds them under "Advanced", open only while one differs from the preset's. The same two fields move, so
- * what they hold stays. The key's placeholder follows the service.
- */
 function placeImagesEndpoint(row, service) {
   const doc = row.ownerDocument;
   const ctl = row.querySelector('.mv-pv-ctl');
@@ -404,18 +343,10 @@ function placeImagesEndpoint(row, service) {
   setImagesAdvanced(row, imagesDiffersFromPreset(row, service));
 }
 
-/**
- * The Image generation body (providers.images, Design pictures): the service a Design lead's pictures are made by.
- * Never a model upstream. Service · Model · API key; a preset service's Base URL and Price under "Advanced" (Other's
- * openly, with the endpoint line); then the message, the Test answer and the buttons. What it renders with is kept on
- * the row (data-stored-*), so a re-pick of the saved service brings the saved values back and a switch to another
- * address never carries the stored key along.
- */
 export function renderImagesRow(providers, { doc = globalThis.document } = {}) {
   const im = (providers || {}).images || {};
   const service = im.service || 'openai';
   const preset = IMAGE_SERVICES[service] || {};
-  // An empty stored address, model or price shows the preset's, so a Save sends it.
   const baseUrl = String(im.baseUrl || preset.baseUrl || '');
   const model = String(im.model || preset.model || '');
   const price = String(im.price ?? preset.price ?? '');
@@ -456,7 +387,6 @@ export function renderImagesRow(providers, { doc = globalThis.document } = {}) {
 
   const main = h(doc, 'div', 'mv-pv-main');
   main.appendChild(h(doc, 'small', 'hint mv-pv-msg'));
-  // The Test picture's answer: the picture whole, and how long it took, or the reason it failed.
   const result = h(doc, 'div', 'mv-im-result');
   result.hidden = true;
   result.setAttribute('role', 'status');
@@ -479,17 +409,12 @@ export function renderImagesRow(providers, { doc = globalThis.document } = {}) {
   return row;
 }
 
-/**
- * The Sound body (providers.sound, Design sound): the ElevenLabs key a Design video's voice and music are made with.
- * One field; its original value is kept even when empty, so an untouched field never collects as a cleared key.
- */
 export function renderSoundRow(providers, { doc = globalThis.document } = {}) {
   const so = (providers || {}).sound || {};
   const row = h(doc, 'div', 'mv-pv-row mv-so-row');
   row.dataset.provider = 'sound';
   const main = h(doc, 'div', 'mv-pv-main');
   main.appendChild(h(doc, 'small', 'hint mv-pv-msg'));
-  // The Test's answer: how many voices the key reaches, or the reason it failed.
   const result = h(doc, 'small', 'hint mv-so-result');
   result.hidden = true;
   result.setAttribute('role', 'status');
@@ -521,14 +446,8 @@ export function renderSoundRow(providers, { doc = globalThis.document } = {}) {
   return row;
 }
 
-/** GET /api/providers' `openrouter` block when the payload has none: no key, the server's defaults. */
 const OPENROUTER_ROW_DEFAULTS = Object.freeze({ keySet: false, keySource: null, keyRef: null, keyMasked: null, legacyKey: false, maxConcurrent: 8, order: [], sort: '', allowFallbacks: true });
 
-/**
- * The OpenRouter body (providers.openrouter): its own key, concurrency cap and routing defaults, which every model on
- * openrouter.ai uses. While the OpenAI-compatible row points at openrouter.ai and this row has no key, that row's key
- * is lent (`legacyKey`). The key's original value is kept even when empty, so an untouched field never collects.
- */
 export function renderOpenRouterRow(providers, { doc = globalThis.document } = {}) {
   const p = providers || {};
   const o = { ...OPENROUTER_ROW_DEFAULTS, ...(p.openrouter || {}) };
@@ -577,18 +496,12 @@ export function renderOpenRouterRow(providers, { doc = globalThis.document } = {
   return row;
 }
 
-/**
- * The GitHub Copilot body (providers.copilot): Account and the cap, which Save sends together (app.js's generic
- * .mv-pv-save arm, through collectProviderRow); the account it is signed in as, the device-flow box while `signIn`
- * ({userCode, verificationUri, status, error}; app.js keeps it across repaints) is in flight, and the usage line.
- */
 export function renderCopilotRow(providers, { doc = globalThis.document, signIn = null } = {}) {
   const p = providers || {};
   const c = p.copilot || { connected: false, accountType: 'individual', maxConcurrent: 4 };
   const brokered = !!(p.broker && p.broker.enabled);
   const row = h(doc, 'div', 'mv-pv-row');
   row.dataset.provider = 'copilot';
-  // With the broker, the broker's view of your sign-in.
   if (brokered) row.appendChild(brokerLine(doc, p.broker, 'copilot'));
   const main = h(doc, 'div', 'mv-pv-main');
   const onHost = c.githubHost && c.githubHost !== 'github.com' ? ` on ${c.githubHost}` : '';
@@ -607,7 +520,6 @@ export function renderCopilotRow(providers, { doc = globalThis.document, signIn 
     const o = h(doc, 'option', null, t); o.value = v; if (v === c.accountType) o.selected = true; sel.appendChild(o);
   }
   ctl.appendChild(tippedField(doc, 'Account', sel, 'Picks the Copilot API host. The sign-in itself reports the host it was issued for and wins when it does. GHE.com tenant: everything goes to your tenant.'));
-  // The tenant's host, shown while Account is GHE.com tenant (syncCopilotHostField); Save (and Sign in, when the row is unsaved) sends it with the account.
   const hostIn = h(doc, 'input', 'input mv-cp-host');
   hostIn.type = 'text'; hostIn.placeholder = 'acme.ghe.com';
   hostIn.value = c.enterpriseHost || '';
@@ -630,7 +542,6 @@ export function renderCopilotRow(providers, { doc = globalThis.document, signIn 
     return b;
   };
   button('btn btn-quiet mv-cp-quota-refresh', 'Refresh usage').disabled = !c.connected;
-  // With the broker, the import runs with the viewer's own Copilot sign-in (on the key page).
   const imp = button('btn mv-cp-fetch-models', 'Import models');
   imp.disabled = !c.connected && !brokered;
   if (imp.disabled) imp.title = 'Sign in first';
@@ -641,7 +552,6 @@ export function renderCopilotRow(providers, { doc = globalThis.document, signIn 
   return row;
 }
 
-/** An endpoint body (providers.openai | providers.anthropic): its base URL, key and cap, saved by Save. */
 export function renderEndpointRow(providers, name, { doc = globalThis.document } = {}) {
   const p = providers || {};
   const k = p[name] || { configured: false, keySet: false, baseUrl: '', maxConcurrent: 8 };
@@ -671,11 +581,9 @@ export function renderEndpointRow(providers, name, { doc = globalThis.document }
   ctl.appendChild(numberField(doc, 'mv-pv-conc', 'Max concurrent requests', k.maxConcurrent, { provider: name }));
   row.appendChild(ctl);
 
-  // A failure shows as a card alert just above this row; a success on the button itself (#555).
   const btns = h(doc, 'div', 'mv-pv-btns');
   btns.dataset.cardActions = '';
   if (name === 'openai') {
-    // §8.4 for a server you run: ask the endpoint what it serves instead of typing model ids.
     const browse = h(doc, 'button', 'btn mv-pv-browse', 'Import models');
     browse.type = 'button'; browse.dataset.provider = name;
     browse.title = 'List what this endpoint serves (llama.cpp, Ollama, LM Studio, vLLM…) and import the ones you want';
@@ -691,21 +599,12 @@ export function renderEndpointRow(providers, name, { doc = globalThis.document }
   return row;
 }
 
-/** OpenRouter's address, where its row's "Import models" lists (docs/models.md "OpenRouter"); mirrors provider-ops
- *  OPENROUTER_BASE_URL. */
 export const OPENROUTER_PRESET = Object.freeze({ baseUrl: 'https://openrouter.ai/api/v1', keyRef: '${OPENROUTER_KEY}' });
-/** The Import dialog's hosted-API presets: an endpoint with a key of its own, stored on each imported entry
- *  (src/core/model-env.mjs GEMINI_OPENAI_BASE_URL / QWEN_OPENAI_BASE_URL; docs/models.md › Gemini and Qwen models). */
 export const ENDPOINT_PRESETS = Object.freeze({
   gemini: Object.freeze({ baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', keyRef: '${GEMINI_API_KEY}' }),
   qwen: Object.freeze({ baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', keyRef: '${DASHSCOPE_API_KEY}' }),
 });
 
-/**
- * Collect the OpenRouter row (`rootEl` is the row or an ancestor) into PATCH /api/providers/openrouter's body:
- * `apiKey` only when the field differs from its original ('' when cleared); `maxConcurrent` a number ('' when empty:
- * the server's default); `order` the comma-separated names, trimmed, blanks dropped. Null without the row.
- */
 export function collectOpenRouterRow(rootEl) {
   const row = rootEl && (rootEl.matches && rootEl.matches('.mv-or-row') ? rootEl : rootEl.querySelector('.mv-or-row'));
   if (!row) return null;
@@ -721,10 +620,6 @@ export function collectOpenRouterRow(rootEl) {
   return body;
 }
 
-/**
- * The Providers row that holds a catalogue model's key: 'openrouter' for an OpenAI-compatible entry whose base URL
- * (its own, else the OpenAI-compatible row's) is on openrouter.ai, else its upstream provider; null without one.
- */
 export function providerRowOf(model, providers) {
   const up = model && model.upstream;
   if (!up) return null;
@@ -732,10 +627,8 @@ export function providerRowOf(model, providers) {
   return up.provider;
 }
 
-/** The row `sel` names: `rootEl` itself (a body on its own), else the first one below it (the card, the tab). */
 const rowIn = (rootEl, sel) => (rootEl.matches?.(sel) ? rootEl : rootEl.querySelector(sel));
 
-/** Show the GHE.com host field only while the Copilot row's Account select says GHE.com tenant. */
 export function syncCopilotHostField(rootEl) {
   const row = rowIn(rootEl, '.mv-pv-row[data-provider="copilot"]');
   const acct = row && row.querySelector('.mv-cp-account');
@@ -743,10 +636,6 @@ export function syncCopilotHostField(rootEl) {
   if (acct && field) field.hidden = acct.value !== 'ghe-com';
 }
 
-/**
- * Collect a provider row (`rootEl` is the row or an ancestor) into its PATCH body, masked echo dropped: Copilot's
- * { accountType, enterpriseHost (GHE.com tenant only, the server refuses one without the other), maxConcurrent }, an endpoint's { baseUrl, apiKey (only when changed), maxConcurrent }. Null without it.
- */
 export function collectProviderRow(rootEl, name) {
   const row = rowIn(rootEl, `.mv-pv-row[data-provider="${name}"]`);
   if (!row) return null;
@@ -760,15 +649,13 @@ export function collectProviderRow(rootEl, name) {
   const key = row.querySelector('.mv-pv-key');
   if (key) {
     const v = key.value.trim();
-    if (v !== (key.dataset.original || '')) body.apiKey = v;   // unchanged (masked or ref) = keep
+    if (v !== (key.dataset.original || '')) body.apiKey = v;
   }
   const conc = row.querySelector('.mv-pv-conc');
   if (conc && conc.value.trim() !== '') body.maxConcurrent = Number(conc.value);
   return body;
 }
 
-/** Collect the Speech row (`rootEl` is the row or an ancestor) into PATCH /api/providers/speech's body
- *  (masked/unchanged key omitted). */
 export function collectSpeechRow(rootEl) {
   const row = rowIn(rootEl, '.mv-pv-row[data-provider="speech"]');
   if (!row) return null;
@@ -784,13 +671,6 @@ export function collectSpeechRow(rootEl) {
 
 const imagesRowOf = (rootEl) => rowIn(rootEl, '.mv-pv-row[data-provider="images"]');
 
-/**
- * Pick a service on the Image generation row: its Base URL, Model and Price fill in (a preset with no price
- * leaves Price empty), the model control redrawn on the service's default ("Pick a model" when it has none). The key
- * stays only when the preset's address has the stored key's origin; the saved service brings back what was saved,
- * key and model (picked or typed) included. Base URL and Price move between Other's open fields and Advanced.
- * Nothing is saved. False for an unknown service.
- */
 export function applyImagesPreset(rootEl, id) {
   const row = imagesRowOf(rootEl);
   if (!row || !Object.hasOwn(IMAGE_SERVICES, id)) return false;
@@ -809,8 +689,6 @@ export function applyImagesPreset(rootEl, id) {
   return true;
 }
 
-/** Collect the Image generation row into PATCH /api/providers/images' body (masked/unchanged key omitted). The model
- *  comes from whichever control is drawn; "Other model…" collects as no model. */
 export function collectImagesRow(rootEl) {
   const row = imagesRowOf(rootEl);
   if (!row) return null;
@@ -821,7 +699,6 @@ export function collectImagesRow(rootEl) {
     if (field === 'apiKey') { if (v !== (inp.dataset.original || '')) body.apiKey = v; continue; }
     if (field === 'model' && v === OTHER_IMAGE_MODEL) { body.model = ''; continue; }
     if (field === 'price') {
-      // A number goes as one; anything else as typed, which the server refuses in its own words.
       const n = Number(v);
       body.price = v === '' ? '' : Number.isFinite(n) ? n : v;
       continue;
@@ -831,8 +708,6 @@ export function collectImagesRow(rootEl) {
   return body;
 }
 
-/** Collect the Sound row (`rootEl` is the row or an ancestor) into PATCH /api/providers/sound's body: {} while the
- *  key is untouched, else { apiKey } ('' for a cleared field). */
 export function collectSoundRow(rootEl) {
   const row = rowIn(rootEl, '.mv-pv-row[data-provider="sound"]');
   if (!row) return null;
@@ -841,7 +716,6 @@ export function collectSoundRow(rootEl) {
   return v === key.dataset.original ? {} : { apiKey: v };
 }
 
-/** The Test picture's answer, in the row: the picture and "Made in n s · w×h", or the reason in red. */
 export function showImagesTest(rootEl, r) {
   const row = imagesRowOf(rootEl);
   if (!row) return;
@@ -861,10 +735,6 @@ export function showImagesTest(rootEl, r) {
   line.textContent = (r && r.message) || '';
 }
 
-/**
- * Why the Image generation row cannot be saved as it is, in the row's words, or '': Other's address, then the model,
- * then Other's price (a preset service fills its own). app.js refuses Save with it before any request is sent.
- */
 export function imagesRowProblem(rootEl) {
   const row = imagesRowOf(rootEl);
   if (!row) return '';
@@ -875,8 +745,6 @@ export function imagesRowProblem(rootEl) {
   return '';
 }
 
-/** A refused Save of the Image generation row, in the row's own line and announced (not the card's alert). Advanced
- *  opens, since a server refusal can name a field inside it. */
 export function showImagesSaveError(rootEl, message) {
   const row = imagesRowOf(rootEl);
   const line = row && row.querySelector('.mv-pv-msg');
@@ -887,9 +755,6 @@ export function showImagesSaveError(rootEl, message) {
   setImagesAdvanced(row, true);
 }
 
-/** The code is its own copy button (copy-button.mjs: the code as the label, then a green tick and "Copied"), the one
- *  step of the box. It copies by itself, so the box works wherever it is mounted (Providers, the setup assistant).
- *  A failure stays in the box's status line: a button's text cannot be selected, so it says to type the code. */
 function copyCodeButton(doc, code, status) {
   const b = copyButton(doc, { name: `Copy code ${code}`, label: code, title: 'Copy code', cls: 'mv-cp-copy' });
   b.querySelector('.copy-btn-text').classList.add('mv-cp-code');
@@ -902,12 +767,9 @@ function copyCodeButton(doc, code, status) {
   return b;
 }
 
-// In the order it is used: the code (its own copy button), then Open (the primary step); below, the wait (a spinner
-// while it lasts) with Cancel on the same line. `bordered`: Cancel keeps the plain button's border (the setup guide,
-// where every button has one), not the quiet style.
 export function renderCopilotSignIn(flow, { doc = globalThis.document, bordered = false } = {}) {
   const box = h(doc, 'div', 'mv-cp-signin-box');
-  const tenant = flow.host && flow.host !== 'github.com' ? flow.host : null;   // a GHE.com sign-in names its own host
+  const tenant = flow.host && flow.host !== 'github.com' ? flow.host : null;
   box.appendChild(h(doc, 'small', 'hint', `Copy this code, then enter it on ${tenant || 'GitHub'} to connect your Copilot account.`));
   const status = h(doc, 'small', `hint mv-cp-status${flow.error ? ' err' : ''}`, flow.error || flow.status || 'Waiting for approval…');
   status.setAttribute('role', 'status');
@@ -930,9 +792,6 @@ export function renderCopilotSignIn(flow, { doc = globalThis.document, bordered 
   return box;
 }
 
-// ── Import from Copilot (§8.4) ───────────────────────────────────────────────
-
-/** A yes/no table cell: a check icon (named "yes" for screen readers) or a dash. */
 const yesNoCell = (doc, v) => {
   const td = h(doc, 'td', null, v ? null : '—');
   if (v) { td.setAttribute('aria-label', 'yes'); td.append(icon(doc, 'check', 12)); }
@@ -940,23 +799,17 @@ const yesNoCell = (doc, v) => {
 };
 const fmtK = (n) => (n ? `${Math.round(n / 1000)}k` : '—');
 
-/** ADD-3: a listed model's mark in the Model column, as its Catalogue row will wear it (brand-marks.mjs modelMark: the
- *  vendor's mark from the id or its `vendor/` prefix, else the own mark). It reads the id the import writes (the
- *  listing's `catalogId`), whose server or host word vendorOf weighs as the Catalogue row's. */
 function sheetMark(doc, m) {
   const id = String(m.id || '');
   return modelMark(doc, { id: String(m.catalogId || id), label: String(m.name || ''), upstream: { model: id } }, 'sm');
 }
 
-/** An import sheet row's box: a model already in the catalogue shows ticked and cannot be ticked again (every tick
- *  count, select-all and collectImportSheet skip a disabled box, so it is never imported twice). */
 function sheetBox(doc, m, disabled = false) {
   const cb = h(doc, 'input', 'mvi-cb'); cb.type = 'checkbox'; cb.value = m.id; cb.disabled = !!disabled;
   if (m.inCatalog) { cb.checked = true; cb.disabled = true; cb.dataset.inCatalog = ''; cb.title = 'Already in the catalogue'; }
   return cb;
 }
 
-/** The import sheet over GET /api/providers/copilot/models' list. */
 export function renderImportSheet(models, { doc = globalThis.document } = {}) {
   const root = h(doc, 'section', 'card mv-editor mvi');
   root.appendChild(h(doc, 'h3', 'mv-editor-title', 'Import from GitHub Copilot'));
@@ -1024,10 +877,6 @@ export function renderImportSheet(models, { doc = globalThis.document } = {}) {
   return root;
 }
 
-/** The import sheet over GET /api/providers/opencode/models (§8.4's Copilot import): what YOUR installed opencode can
- *  run, as `opencode models` lists it. Same chrome and same checkbox contract as the Copilot sheet — collectImportSheet
- *  reads both — with the columns the CLI itself gives: the model id (provider/model, its provider shown beside it) and
- *  the catalogue status. Each entry runs on the OpenCode harness, its id as opencode takes it. */
 export function renderOpencodeSheet(models, { doc = globalThis.document } = {}) {
   const list = Array.isArray(models) ? models : [];
   const root = h(doc, 'section', 'card mv-editor mvi');
@@ -1087,14 +936,13 @@ export function renderOpencodeSheet(models, { doc = globalThis.document } = {}) 
   return root;
 }
 
-/** The import sheet over GET /api/providers/gemini/models: what YOUR installed Antigravity CLI (`agy models`) can run. */
 export function renderGeminiSheet(models, { doc = globalThis.document } = {}) {
   const list = Array.isArray(models) ? models : [];
   const root = h(doc, 'section', 'card mv-editor mvi');
   root.dataset.source = 'gemini';
   root.appendChild(h(doc, 'h3', 'mv-editor-title', 'Import from Antigravity (AGY)'));
   root.appendChild(h(doc, 'small', 'hint',
-    'The models your installed Antigravity CLI (`agy models`) can run. Each is added under the Antigravity (AGY) harness with the exact id `agy --model` takes.'));
+    'The models your installed Antigravity CLI (`agy models`) can run, one row per model. Its efforts are the ones agy lists for it; pick one per job.'));
   if (!list.length) {
     root.appendChild(h(doc, 'div', 'hist-empty', 'agy lists no models.'));
   } else {
@@ -1105,7 +953,7 @@ export function renderGeminiSheet(models, { doc = globalThis.document } = {}) {
     const all = h(doc, 'input', 'mvi-all'); all.type = 'checkbox'; all.title = 'Select all importable';
     allTh.appendChild(all);
     hr.appendChild(allTh);
-    for (const t of ['Model', 'Vendor', 'Status']) hr.appendChild(h(doc, 'th', null, t));
+    for (const t of ['Model', 'Vendor', 'Efforts', 'Status']) hr.appendChild(h(doc, 'th', null, t));
     thead.appendChild(hr);
     tbl.appendChild(thead);
     const tbody = h(doc, 'tbody');
@@ -1113,8 +961,7 @@ export function renderGeminiSheet(models, { doc = globalThis.document } = {}) {
       const tr = h(doc, 'tr');
       tr.dataset.id = m.id;
       const cbTd = h(doc, 'td');
-      const cb = sheetBox(doc, m);
-      cbTd.appendChild(cb);
+      cbTd.appendChild(sheetBox(doc, m));
       tr.appendChild(cbTd);
       const nameTd = h(doc, 'td');
       const nameRow = h(doc, 'div', 'mdl-sheet-name');
@@ -1125,10 +972,10 @@ export function renderGeminiSheet(models, { doc = globalThis.document } = {}) {
       nameRow.appendChild(nameTx);
       nameTd.appendChild(nameRow);
       tr.appendChild(nameTd);
-      tr.appendChild(h(doc, 'td', null, m.provider || '—'));
-      const status = [];
-      if (m.inCatalog) status.push('In catalogue');
-      tr.appendChild(h(doc, 'td', 'mvi-status', status.join(' · ') || '—'));
+      const held = m.variantsInCatalog?.length || 0;
+      const status = [m.inCatalog && 'In catalogue', held && `In catalogue as ${plural(held, 'variant')} · Merge on Catalogue`].filter(Boolean);
+      tr.append(h(doc, 'td', null, m.provider || '—'), h(doc, 'td', 'mvi-efforts', (m.efforts || []).join(' · ') || '—'),
+        h(doc, 'td', 'mvi-status', status.join(' · ') || '—'));
       tbody.appendChild(tr);
     }
     tbl.appendChild(tbody);
@@ -1147,12 +994,6 @@ export function renderGeminiSheet(models, { doc = globalThis.document } = {}) {
   return root;
 }
 
-/**
- * The import sheet over GET /api/providers/openai/models (§8.4): what one OpenAI-compatible
- * endpoint serves. Same chrome and same checkbox contract as the Copilot sheet — collectImportSheet
- * reads both — with the columns a local server decides a pipeline on: the window ONE request gets,
- * tool calls, and whether the model is loaded.
- */
 export function renderEndpointSheet(payload, { doc = globalThis.document } = {}) {
   const p = payload || {};
   const list = Array.isArray(p.models) ? p.models : [];
@@ -1168,9 +1009,6 @@ export function renderEndpointSheet(payload, { doc = globalThis.document } = {})
       ? `${p.baseUrl || ''}: these run through the translation layer (no web tools) and bill to your ${p.serverLabel || 'provider'} account. Worca pins the windows the endpoint lists; set a price on each to see its cost.`
       : `${p.baseUrl || ''}: these run through the translation layer (no thinking blocks, no web tools) and are priced free: a model on your own machine bills nothing. Worca pins the prompt limit only when the server reports the window it really serves.`));
   for (const w of Array.isArray(p.warnings) ? p.warnings : []) root.appendChild(h(doc, 'small', 'hint mvi-warn', w));
-  // A hosted catalog lists hundreds of models: beside the dialog's text filter, narrow by what a
-  // pipeline decides on. The controls only mark the view — endpointRowMatches reads them — so, like
-  // that text filter, they are no change the dialog could lose (data-dirty-ignore).
   if (hosted && list.length) {
     const bar = h(doc, 'div', 'chip-select mvi-or-filters');
     bar.dataset.dirtyIgnore = '';
@@ -1228,7 +1066,6 @@ export function renderEndpointSheet(payload, { doc = globalThis.document } = {})
       nameTd.appendChild(nameRow);
       tr.appendChild(nameTd);
       tr.appendChild(h(doc, 'td', null, m.detail || '—'));
-      // The served window is the one a prompt limit may be pinned from; the trained one is context.
       const ctxTd = h(doc, 'td', 'num', fmtK(m.servedContext));
       if (!m.servedContext && m.trainedContext) {
         ctxTd.textContent = '';
@@ -1261,15 +1098,10 @@ export function renderEndpointSheet(payload, { doc = globalThis.document } = {})
   return root;
 }
 
-/** The Copilot model ids ticked in an import sheet. */
 export function collectImportSheet(rootEl) {
   return [...rootEl.querySelectorAll('.mvi-cb')].filter((c) => c.checked && !c.disabled).map((c) => c.value);
 }
 
-/**
- * Whether an import-sheet row passes the dialog's text query and, on a hosted sheet, its Free /
- * Tools / window filters. A view filter only — the tick on a hidden row is kept. Pure over the DOM.
- */
 export function endpointRowMatches(tr, sheet, query = '') {
   const q = String(query || '').trim().toLowerCase();
   if (q && !tr.textContent.toLowerCase().includes(q) && !String(tr.dataset.id || '').toLowerCase().includes(q)) return false;
@@ -1281,9 +1113,6 @@ export function endpointRowMatches(tr, sheet, query = '') {
   return !(min > 0 && Number(tr.dataset.ctx || 0) < min);
 }
 
-// ── Editor: Connection section (§8.3) ───────────────────────────────────────
-
-/** Whether a base URL is OpenRouter's (mirrors model-env.mjs isOpenRouterBaseUrl; this module imports nothing). */
 export function isOpenRouterUrl(v) {
   if (typeof v !== 'string' || !v.trim()) return false;
   let host;
@@ -1291,37 +1120,23 @@ export function isOpenRouterUrl(v) {
   return host === 'openrouter.ai' || host.endsWith('.openrouter.ai');
 }
 
-/** Where a model runs (src/shared/connections.mjs connectionOf kinds): its harness's sign-in, routing env, or a provider. */
 const WHERES = Object.freeze(['signin', 'env', 'provider']);
-/** Each `where` as the connection mode the rules below compare against. */
 const MODE_OF = Object.freeze({ signin: 'direct', env: 'env', provider: 'provider' });
-/** The Provider select's choices. OpenRouter is not a provider of its own: it is the OpenAI-compatible provider at
- *  OpenRouter's address, whose key the OpenRouter row holds (providerRowOf). */
 const PROVIDER_CHOICES = Object.freeze([
   ['copilot', PROVIDER_LABELS.copilot], ['openrouter', 'OpenRouter'], ['openai', PROVIDER_LABELS.openai], ['anthropic', PROVIDER_LABELS.anthropic],
 ]);
-/** The provider a Provider choice stores: OpenRouter collects as `openai`. Only the select's own display keeps the choice. */
 const apiProvider = (v) => (v === 'openrouter' ? 'openai' : v);
 
-/** el: inside a model form or a connection section → 'provider' | 'signin' | 'env' (its data-where). */
 export function connectionWhere(el) {
   const host = el && el.dataset && el.dataset.where ? el : el && el.closest ? el.closest('[data-where]') : null;
   const where = host ? host.dataset.where : '';
   return WHERES.includes(where) ? where : 'signin';
 }
 
-/** A connection's mode, in the words the rules below use: direct (a sign-in), env or provider. */
 const modeOf = (conn) => MODE_OF[connectionWhere(conn)];
 
-/** Where a connection's controls sit: the model form moves the folds after Pricing (models-view.mjs) and a standalone
- *  section keeps them, so every read looks from the form when there is one. */
 const scopeOf = (conn) => (conn.closest && conn.closest('.mv-editor')) || conn;
 
-/**
- * The one writer of data-where (the editor and its .mv-conn); then applyConnectionMode. Inside a model form the form's
- * own rules follow (conn._applyEditor, set by models-view renderModelEditor: the harness field, a new form's harness,
- * the suggested id, Save), and they start with applyConnectionMode.
- */
 export function setConnectionWhere(root, where) {
   if (!root) return;
   const next = WHERES.includes(where) ? where : 'signin';
@@ -1334,21 +1149,15 @@ export function setConnectionWhere(root, where) {
   else applyConnectionMode(conn);
 }
 
-/** Which `where` an engine's model may use: Claude Code all three; Codex its own sign-in or an OpenAI-compatible
- *  Responses endpoint (codex ignores routing env); every other harness (Cursor, Copilot, Gemini CLI, Goose, OpenCode,
- *  Qwen Code) its own sign-in only. */
 const MODE_TEXT = Object.freeze({
   claude: Object.freeze(['signin', 'env', 'provider']),
   codex: Object.freeze(['signin', 'provider']),
 });
 
-/** MODE_TEXT's rule, public: claude → ['signin','env','provider']; codex → ['signin','provider']; else ['signin']. A
- *  missing engine is Claude Code. */
 export function wheresFor(engine) {
   return [...(MODE_TEXT[engine || 'claude'] || ['signin'])];
 }
 
-/** Whether the Connection form resolves to OpenRouter chat completions: its own base URL, else the provider's. */
 function openRouterApplies(conn) {
   if (modeOf(conn) !== 'provider') return false;
   const scope = scopeOf(conn);
@@ -1357,7 +1166,6 @@ function openRouterApplies(conn) {
   return isOpenRouterUrl(own || conn._providers?.openai?.baseUrl || '');
 }
 
-/** Load an `upstream.openrouter` block (or nothing: the defaults) into the routing fields. */
 function fillOpenRouter(root, or) {
   const o = or || {};
   const p = o.provider || {};
@@ -1366,10 +1174,9 @@ function fillOpenRouter(root, or) {
   set('.mv-conn-or-order', Array.isArray(p.order) ? p.order.join(', ') : '');
   set('.mv-conn-or-sort', p.sort || '');
   const fb = root.querySelector('.mv-conn-or-fallbacks');
-  if (fb) fb.checked = p.allow_fallbacks !== false;   // OpenRouter's default is on
+  if (fb) fb.checked = p.allow_fallbacks !== false;
 }
 
-/** The routing fields as an `upstream.openrouter` block, or undefined when all are at their defaults. */
 function collectOpenRouter(conn) {
   const scope = scopeOf(conn);
   const list = (sel) => (scope.querySelector(sel)?.value || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -1386,7 +1193,6 @@ function collectOpenRouter(conn) {
   return Object.keys(out).length ? out : undefined;
 }
 
-/** div.mv-field > label.mv-field-label[for] (in a .label-row with its ⓘ when there is a tip) + `box`, which holds `ctl`. */
 function connField(doc, labelText, ctl, { box = ctl, tip = '' } = {}) {
   if (tip && box === ctl) return tippedField(doc, labelText, ctl, tip);
   const wrap = h(doc, 'div', 'mv-field');
@@ -1402,8 +1208,6 @@ function connField(doc, labelText, ctl, { box = ctl, tip = '' } = {}) {
   return wrap;
 }
 
-/** A fold: P3's disclosure button (button.btn.btn-quiet.btn-sm.mdl-disc: chevron, span.mdl-disc-name, span.mdl-disc-sum)
- *  over `body`, which stays hidden until opened. The button wires its own click. */
 function foldOf(doc, name, body, cls) {
   body.id = `mdl-fold-${++fieldSeq}`;
   body.hidden = true;
@@ -1420,15 +1224,6 @@ function foldOf(doc, name, body, cls) {
   return button;
 }
 
-/**
- * The Connection block of the model form. `model` is the MASKED entry or null; `providers` the GET /api/providers
- * payload; `copilotModels` an optional list for the upstream-id datalist; `where` where the model runs (else its stored
- * connection: an upstream is a provider, env is routing env, anything else a sign-in); `provider` a new provider form's
- * Provider choice (copilot | openrouter | openai | anthropic; openrouter fills OpenRouter's address).
- * → div.mv-conn[data-where]: div.mv-conn-body (Provider with its state word, Upstream model id) and div.mv-conn-more,
- * two folds: "Connection" (the API segment over the hidden select, the model's own Base URL, API key and headers, the
- * OpenRouter routing) and "Capabilities and limits". The model form moves .mv-conn-more after Pricing.
- */
 export function renderConnectionSection(model, { doc = globalThis.document, providers = null, copilotModels = [], where = '', provider = '' } = {}) {
   const editing = !!model;
   const upstream = editing && model.upstream ? model.upstream : null;
@@ -1436,14 +1231,12 @@ export function renderConnectionSection(model, { doc = globalThis.document, prov
   wrap.dataset.where = WHERES.includes(where) ? where
     : upstream ? 'provider' : editing && model.env && Object.keys(model.env).length ? 'env' : 'signin';
   wrap.dataset.provider = upstream ? upstream.provider : '';
-  // The stored upstream: collectConnection hands back what the form has no control for.
   if (upstream) wrap.dataset.upstream = JSON.stringify(upstream);
   stashReasoningEfforts(wrap, upstream);
-  if (providers) wrap._providers = providers;   // OpenRouter's address and the state word (jsdom-safe expando)
+  if (providers) wrap._providers = providers;
 
   const body = h(doc, 'div', 'mv-conn-body');
   const grid = h(doc, 'div', 'mv-conn-grid');
-  // An existing model shows OpenRouter when OpenRouter's row holds its key, and changes no field for it.
   const choice = upstream ? (providerRowOf(model, providers) === 'openrouter' ? 'openrouter' : upstream.provider)
     : PROVIDER_CHOICES.some(([v]) => v === provider) ? provider : 'copilot';
   const provSel = h(doc, 'select', 'select mv-conn-provider');
@@ -1452,11 +1245,11 @@ export function renderConnectionSection(model, { doc = globalThis.document, prov
     if (value === choice) o.selected = true;
     provSel.appendChild(o);
   }
-  wrap.dataset.providerChoice = choice;   // the select's last value: only a change of it moves OpenRouter's address
+  wrap.dataset.providerChoice = choice;
   const provRow = h(doc, 'div', 'mv-conn-prov-row');
-  const state = h(doc, 'span', 'mdl-st mv-conn-provider-hint');   // the provider's state word (models-view.mjs paints it)
+  const state = h(doc, 'span', 'mdl-st mv-conn-provider-hint');
   state.hidden = true;
-  provRow.append(markedSelect(doc, provSel, 'provider'), state);   // FRM-1: the picked provider's mark inside it
+  provRow.append(markedSelect(doc, provSel, 'provider'), state);
   grid.appendChild(connField(doc, 'Provider', provSel, { box: provRow }));
 
   const modelIn = h(doc, 'input', 'input mv-conn-model');
@@ -1476,7 +1269,6 @@ export function renderConnectionSection(model, { doc = globalThis.document, prov
   body.appendChild(grid);
   wrap.appendChild(body);
 
-  // Connection: the API, the model's own address, key and headers, and OpenRouter's routing.
   const wire = h(doc, 'div', 'mv-conn-fold mv-conn-wire');
   const apiName = h(doc, 'span', 'mv-field-label', 'API');
   apiName.id = `mdl-field-${++fieldSeq}`;
@@ -1484,12 +1276,12 @@ export function renderConnectionSection(model, { doc = globalThis.document, prov
   apiSeg.setAttribute('role', 'group');
   apiSeg.setAttribute('aria-labelledby', apiName.id);
   const apiSel = h(doc, 'select', 'select mv-conn-api');
-  apiSel.hidden = true;   // the segment drives it; the collector, app.js and the modal guard read it
-  if (upstream) apiSel.dataset.keep = upstream.api;   // refilled by applyConnectionMode below
+  apiSel.hidden = true;
+  if (upstream) apiSel.dataset.keep = upstream.api;
   const apiField = h(doc, 'div', 'mv-field');
   apiField.append(apiName, apiSeg, apiSel);
   wire.appendChild(apiField);
-  const own = h(doc, 'div', 'mv-conn-own');   // never for Copilot: collectConnection sends none of it
+  const own = h(doc, 'div', 'mv-conn-own');
   const bu = h(doc, 'input', 'input mv-conn-baseurl');
   bu.type = 'text'; bu.placeholder = 'leave empty to use the provider’s base URL';
   bu.value = upstream && upstream.baseUrl ? upstream.baseUrl : !upstream && choice === 'openrouter' ? OPENROUTER_PRESET.baseUrl : '';
@@ -1504,7 +1296,6 @@ export function renderConnectionSection(model, { doc = globalThis.document, prov
   hdr.value = upstream && upstream.headers ? Object.entries(upstream.headers).map(([k, v]) => `${k}: ${v}`).join('\n') : '';
   own.appendChild(connField(doc, 'Extra headers', hdr));
   wire.appendChild(own);
-  // OpenRouter routing: shown only while the entry resolves to OpenRouter (applyConnectionMode).
   const orBox = h(doc, 'div', 'mv-conn-or');
   const orModels = h(doc, 'input', 'input mv-conn-or-models');
   orModels.type = 'text'; orModels.placeholder = 'e.g. qwen/qwen3.8-27b (comma-separated)';
@@ -1521,7 +1312,6 @@ export function renderConnectionSection(model, { doc = globalThis.document, prov
   wire.appendChild(orBox);
   fillOpenRouter(orBox, upstream && upstream.openrouter);
 
-  // Capabilities and limits.
   const caps = h(doc, 'div', 'mv-conn-fold mv-conn-caps');
   const capsRow = h(doc, 'div', 'mv-conn-caps-row');
   const stored = upstream && upstream.capabilities ? upstream.capabilities : {};
@@ -1552,8 +1342,6 @@ export function renderConnectionSection(model, { doc = globalThis.document, prov
   return wrap;
 }
 
-/** The api options `apis` (what the provider and engine allow); keeps the current pick when still legal. → whether the
- *  option list changed. */
 function refillApiSelect(sel, apis, keep) {
   const cur = keep || sel.value;
   const changed = [...sel.options].map((o) => o.value).join('\n') !== apis.join('\n');
@@ -1569,8 +1357,6 @@ function refillApiSelect(sel, apis, keep) {
   return changed;
 }
 
-/** The API segment over the hidden select: rebuilt when the option list changed (a rebuild on every apply would drop
- *  the focus), else only its pressed state repainted. */
 function paintApiSeg(conn, sel, rebuild) {
   const seg = scopeOf(conn).querySelector('.mv-conn-api-seg');
   if (!seg) return;
@@ -1589,7 +1375,6 @@ function paintApiSeg(conn, sel, rebuild) {
   }
 }
 
-/** A segment click: the select takes the api and sends a bubbling change, which app.js and the modal guard see. */
 function pickApi(conn, sel, api) {
   if (sel.value === api) return;
   sel.value = api;
@@ -1599,9 +1384,6 @@ function pickApi(conn, sel, api) {
   sel.dispatchEvent(ev);
 }
 
-/** OpenRouter's address follows the Provider select: a change TO OpenRouter fills OPENROUTER_PRESET's address (the field
- *  empty or elsewhere), a change away clears an OpenRouter address; typing a URL never moves the select. Only a change
- *  counts: the select's last value rides conn.dataset.providerChoice. */
 function followProviderChoice(conn, choice, scope) {
   const last = conn.dataset.providerChoice;
   if (!last || last === choice) return;
@@ -1612,12 +1394,9 @@ function followProviderChoice(conn, choice, scope) {
   } else if (last === 'openrouter' && isOpenRouterUrl(bu.value)) bu.value = '';
 }
 
-/** The capabilities' words on the fold, in CAPABILITY_FLAGS' order. */
 const CAPABILITY_WORDS = Object.freeze([['toolCalls', 'tools'], ['vision', 'vision'], ['reasoning', 'reasoning']]);
-/** 272000 → "272k", 1048576 → "1M". */
 const tokenCount = (n) => (n >= 1e6 ? `${Math.round(n / 1e5) / 10}M` : `${Math.round(n / 1000)}k`);
 
-/** The folds' summaries: "OpenAI Responses · own address" and "Tools, vision · 272k prompt" (or "No capabilities"). */
 function paintFoldSums(scope, provider, api) {
   const connSum = scope.querySelector('.mv-conn-disc .mdl-disc-sum');
   if (connSum) {
@@ -1634,28 +1413,17 @@ function paintFoldSums(scope, provider, api) {
   }
 }
 
-/**
- * Apply the Connection rules to the form (§8.3): the provider fields and the folds show only for a provider, the
- * model's own address, key and headers only off Copilot, the API list follows the provider, the summaries follow the
- * fields, and the effort checkboxes in the SAME editor collapse to medium for a translated model without reasoning.
- * The single place that knows these rules — the initial render and app.js's delegated `change` handler both call it.
- * @param {Element} connEl  the .mv-conn root (or any ancestor containing one)
- */
 export function applyConnectionMode(connEl) {
   const conn = connEl && (connEl.classList && connEl.classList.contains('mv-conn') ? connEl : connEl.querySelector && connEl.querySelector('.mv-conn'));
   if (!conn) return;
   const scope = scopeOf(conn);
-  // The model's engine (conn.dataset.engine, set by models-view setModelEngine) decides where it may run (wheresFor). A
-  // new form or a copy holds the form's engine, and a where that engine cannot reach makes it Claude Code's (models-view
-  // applyConnectionModeIn moves the harness). An entry being edited keeps its engine: such a where falls back to its
-  // own sign-in. A Codex model: the OpenAI-compatible provider only, the Responses API only, none of the bridge's pins.
   const eng = conn.dataset.engine || 'claude';
   const where = connectionWhere(conn);
   const held = conn.dataset.editing !== '1' && !wheresFor(eng).includes(where) ? 'claude' : eng;
   if (!wheresFor(held).includes(where)) { setConnectionWhere(conn, 'signin'); return; }
   const mode = MODE_OF[where];
   const codex = held === 'codex';
-  const ownSignIn = SIGN_IN_ENGINE_NAMES.includes(held) || held === 'copilot';   // a sign-in only: no endpoint fields
+  const ownSignIn = SIGN_IN_ENGINE_NAMES.includes(held) || held === 'copilot';
   const reaches = !ownSignIn && mode === 'provider';
   const body = conn.querySelector('.mv-conn-body');
   if (body) body.hidden = !reaches;
@@ -1689,13 +1457,11 @@ export function applyConnectionMode(connEl) {
   if (capsBox) capsBox.hidden = capsOff || capsDisc?.getAttribute('aria-expanded') !== 'true';
   paintFoldSums(scope, provider, api);
   const reasoning = !!scope.querySelector('.mv-conn-cap-cb[data-cap="reasoning"]')?.checked;
-  // Efforts live in the editor grid beside this block.
   const editor = conn.closest ? conn.closest('.mv-editor') : null;
   const effCbs = editor ? [...editor.querySelectorAll('.mv-effort-cb')] : [];
   const effHint = editor ? editor.querySelector('.mv-efforts-hint') : null;
   const translated = !codex && mode === 'provider' && TRANSLATED_APIS.includes(api);
   const translatedNoReasoning = translated && !reasoning;
-  // The model's own effort levels (carried from Import): offer only the Worca efforts it lists.
   const levels = translated && reasoning ? storedReasoningEfforts(conn, provider) : null;
   const offered = levels ? effCbs.map((cb) => cb.value).filter((v) => levels.includes(v)) : null;
   const allowed = offered && !offered.length ? ['medium'] : offered;
@@ -1708,20 +1474,17 @@ export function applyConnectionMode(connEl) {
       if (cb.disabled) cb.checked = false;
     } else cb.disabled = false;
   }
-  // Every stored effort fell outside the model's levels: offer its levels rather than
-  // save an empty list (the server reads empty as every effort, the disabled ones too).
   if (allowed && !effCbs.some((cb) => cb.checked)) for (const cb of effCbs) if (allowed.includes(cb.value)) cb.checked = true;
   if (effHint) {
     effHint.textContent = translatedNoReasoning
       ? 'This model has no reasoning control, so only medium is offered.'
-      : levels ? `Maps to this model's levels: ${levels.join(', ')}.`   // ≤ 80 with all seven (L18)
+      : levels ? `Maps to this model's levels: ${levels.join(', ')}.`
         : translated ? 'Maps to reasoning_effort low / medium / high (xhigh and max are not distinct).'
           : codex ? 'Default: minimal to high. Tick xhigh, max or ultra only if the model takes them.'
             : 'All checked = every effort (the default).';
   }
 }
 
-/** Load a stored upstream into a rendered Connection block (Edit a copy, import prefill); null leaves for the sign-in. */
 export function setModelUpstream(connEl, upstream) {
   const conn = connEl.classList && connEl.classList.contains('mv-conn') ? connEl : connEl.querySelector('.mv-conn');
   if (!conn) return;
@@ -1730,7 +1493,6 @@ export function setModelUpstream(connEl, upstream) {
   if (upstream) conn.dataset.upstream = JSON.stringify(upstream);
   else delete conn.dataset.upstream;
   if (upstream) {
-    // The select shows OpenRouter as a render does; a load is no change of it, so no address moves.
     const prov = scope.querySelector('.mv-conn-provider');
     if (prov) {
       prov.value = providerRowOf({ upstream }, conn._providers) === 'openrouter' ? 'openrouter' : upstream.provider;
@@ -1749,14 +1511,9 @@ export function setModelUpstream(connEl, upstream) {
   setConnectionWhere(conn, upstream ? 'provider' : 'signin');
 }
 
-/** The upstream keys the form always decides: collected, or dropped on purpose (a hidden OpenRouter block, a Codex
- *  model's capability pins). */
 const DRAWN_KEYS = new Set(['provider', 'api', 'model', 'openrouter', 'capabilities']);
-/** The keys the form decides off Copilot only (a Copilot model has none of these fields). */
 const OWN_KEYS = new Set(['baseUrl', 'apiKey', 'headers']);
 
-/** The stored upstream's keys the form has no control for (today: a Copilot model's headers) come back unchanged while
- *  the provider and the upstream model are the stored ones: PATCH replaces `upstream` whole. */
 function keepUndrawn(conn, upstream) {
   let stored = null;
   try { stored = JSON.parse(conn.dataset.upstream || 'null'); } catch { stored = null; }
@@ -1768,11 +1525,6 @@ function keepUndrawn(conn, upstream) {
   }
 }
 
-/**
- * Collect the Connection block: `{ upstream }` where upstream is the object to
- * store, or null to clear (the form shows the truth, like Pricing's 'cli').
- * A masked key echo is sent as-is; the server treats it as "keep".
- */
 export function collectConnection(connEl) {
   const conn = connEl.classList && connEl.classList.contains('mv-conn') ? connEl : connEl.querySelector('.mv-conn');
   if (!conn) return { upstream: undefined };
@@ -1795,19 +1547,17 @@ export function collectConnection(connEl) {
       if (i > 0) headers[l.slice(0, i).trim()] = l.slice(i + 1).trim();
     }
     if (Object.keys(headers).length) upstream.headers = headers;
-    // Only while the entry resolves to OpenRouter: another endpoint would reject the fields.
     const or = !codex && openRouterApplies(conn) ? collectOpenRouter(conn) : undefined;
     if (or) upstream.openrouter = or;
   }
   keepUndrawn(conn, upstream);
-  if (codex) return { upstream };   // the capability pins steer the bridge only
+  if (codex) return { upstream };
   const capabilities = {};
   for (const cb of scope.querySelectorAll('.mv-conn-cap-cb')) capabilities[cb.dataset.cap] = !!cb.checked;
   for (const inp of scope.querySelectorAll('.mv-conn-limit-in')) {
     const v = (inp.value || '').trim();
     if (v !== '') capabilities[inp.dataset.limit] = Number(v);
   }
-  // The model's effort levels ride along unedited while it stays a translated reasoning model on the same provider.
   const levels = storedReasoningEfforts(conn, provider);
   if (levels && capabilities.reasoning && TRANSLATED_APIS.includes(api)) capabilities.reasoningEfforts = levels;
   upstream.capabilities = capabilities;

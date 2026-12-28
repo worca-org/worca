@@ -1,12 +1,3 @@
-// pkg-dotnet: *.csproj / *.fsproj / *.vbproj, Directory.Build.props, packages.config.
-//   provides  nuget:<PackageId>, else nuget:<AssemblyName>, else nuget:<project file name>
-//             (the MSBuild default; confidence heuristic)
-//   consumes  <PackageReference Include=…> (attribute order free, Update= ignored),
-//             packages.config <package id=…>, and <ProjectReference Include=…> that
-//             resolves into ANOTHER member (key = referenced project file name, target =
-//             that member). Intra-member project references are not facts.
-// MSBuild properties ($(Foo)) in a name → unresolved. A test project (`tests/X.Tests/…`) keeps its
-// facts (marked test by extract) but sets no stack.
 import { basename } from 'node:path';
 import { scanXml } from './lib/xml.mjs';
 import { splitLines, fact, memberForPath, onePerKey, cleanUnresolved, isSampleManifest } from './lib/text.mjs';

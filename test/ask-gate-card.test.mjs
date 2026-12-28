@@ -1,7 +1,3 @@
-// test/ask-gate-card.test.mjs — the neutral question-card chrome (ui/public/ask/card-chrome.mjs) and the cycle gate card
-// (ui/public/ask/gate-card.mjs), moved out of ui/public/shape/ (plan 08, slice 08-2): the head, the one send with its
-// failure rules, the focus target, and the gate's own Accept as is / Run another cycle. Cases cut from
-// test/ui-shape-step-card.test.mjs and test/ui-shape-step-receipt.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -75,11 +71,15 @@ function sender(submit) {
   return { err, btn, send: answerSender({ doc, submit }, err) };
 }
 
-test('answerSender: a reason string reads "Not sent: …"; false reads SEND_FAILED; true hides the line', async () => {
+test('answerSender: a reason reads "Not sent: …", a lost send "It may not have been sent: …"; false reads SEND_FAILED; true hides the line', async () => {
   const s = sender(async () => 'this question is no longer pending');
   assert.equal(await s.send({ decision: 'approve' }), false);
   assert.equal(s.err.hidden, false);
   assert.equal(s.err.textContent, 'Not sent: this question is no longer pending');
+
+  const lost = sender(async () => ({ lost: 'the server could not be reached' }));
+  assert.equal(await lost.send({ decision: 'approve' }), false);
+  assert.equal(lost.err.textContent, 'It may not have been sent: the server could not be reached');
 
   const f = sender(async () => false);
   await f.send({});
@@ -116,7 +116,6 @@ test('answerSender: a 422 that already painted the line keeps it', async () => {
   assert.equal(s.err.textContent, 'feedback: too short');
 });
 
-// Chromium blurs a focused button when it is disabled (focus-after-disable); jsdom does not, so mimic it.
 function blurOnDisable(btn) {
   const proto = Object.getPrototypeOf(btn);
   const desc = Object.getOwnPropertyDescriptor(proto, 'disabled') || Object.getOwnPropertyDescriptor(Object.getPrototypeOf(proto), 'disabled');
@@ -129,9 +128,9 @@ function blurOnDisable(btn) {
 
 test('after a failed send the pressed button has the focus again', async () => {
   const { $, panel } = mount(renderGateCard, GATE, async () => {
-    for (const b of panel.querySelectorAll('button')) b.disabled = true;     // setPanelBusy(r, true)
+    for (const b of panel.querySelectorAll('button')) b.disabled = true;
     await flush();
-    for (const b of panel.querySelectorAll('button')) b.disabled = false;    // the failure re-enables
+    for (const b of panel.querySelectorAll('button')) b.disabled = false;
     return 'the server answered 500';
   });
   const another = $('.gate-another');
@@ -155,7 +154,6 @@ test('run 4 D4: a waiting card takes the focus on its primary, never on a row �
   assert.equal(questionFocusTarget(m.getElementById('m')).id, 't', 'a menu trigger with a tabindex is skipped too');
 });
 
-// #990 slice 4: the Review loop's gate card lists the code roles through the ONE role-rows component (jsdom, in-process).
 const codeRound = () => {
   const f = (id, severity, status) => ({ id, severity, title: id, section: 'src/a.mjs:4', fix: `fix ${id}`, status });
   const role = (key, label, findings) => ({ key, label, skipped: false, checklist: [], findings });

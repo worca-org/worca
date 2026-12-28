@@ -1,6 +1,3 @@
-// test/ui-graphify-count-pill.test.mjs — per-sub-agent + per-group graphify-use count
-// bookkeeping. bootLive() copied from the former ui-subagent-type-pill suite (its tests
-// now live in ui-subagent-state.test.mjs).
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -9,7 +6,6 @@ import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));

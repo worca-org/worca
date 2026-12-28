@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { postRunStart } from '../ui/public/chat/run-start.mjs';
 
-// A fake fetch answering from a list, in order; it records every body it was sent.
 function fakeFetch(answers) {
   const sent = [];
   const fetch = async (url, init) => {

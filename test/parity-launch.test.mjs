@@ -1,4 +1,3 @@
-// test/parity-launch.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, chmodSync, symlinkSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
@@ -16,7 +15,7 @@ test('buildEnv keeps only allowlisted keys, isolates HOME/WORCA_HOME and pins th
   assert.equal(env.WORCA_HOME, '/tmp/h');
   assert.equal(env.WORCA_MOCK, '1');
   assert.equal(env.WORCA_NO_NATIVE_DIALOG, '1');
-  assert.equal(env.PATH, '/tmp/h/.parity-canary-bin:/bin');   // the app stub's canary dir first (stub on by default)
+  assert.equal(env.PATH, '/tmp/h/.parity-canary-bin:/bin');
   assert.equal(env.LC_ALL, 'C');
   for (const k of ['FORCE_COLOR', 'WORCA_FLAGS', 'CLAUDE_CONFIG_DIR', 'GH_TOKEN', 'ANTHROPIC_API_KEY', 'SSH_AUTH_SOCK',
     'WORCA_HOST', 'WORCA_HEARTBEAT_URL', 'NODE_TEST_CONTEXT']) assert.equal(k in env, false, k);
@@ -51,7 +50,6 @@ test('dockerArgs mirror tools/docker-smoke.mjs: no new privileges, all caps drop
   }
 });
 
-/** A fake `docker` on PATH that records its argv; FAKE_DOCKER_PORT unset makes `docker port` fail, inspect always fails. */
 async function withFakeDocker(env, fn) {
   const bin = tmpDir('parity-fakedocker-');
   const log = join(bin, 'calls.log');

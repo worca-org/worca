@@ -6,12 +6,10 @@ import { createPictureStrip, openPictureViewer } from '../ui/public/design/pictu
 import { createBuildNarration } from '../ui/public/design/narration.mjs';
 
 const D = 'd_00000000a001';
-/** A finished frame carries its row's id; a making frame carries none. */
 const pic = (o = {}) => ({ type: 'design-picture', designId: D, buildId: 'b_1', round: 1, id: 1, name: 'hero-studio', shape: 'wide',
   state: 'made', prompt: 'A small pottery studio in cool morning light, no text', file: 'assets/made/hero-studio.png',
   w: 1536, h: 1024, model: 'gpt-image-2.6-flare', costUsd: 0.04, ms: 11400, ...o });
 const making = (o = {}) => pic({ id: undefined, state: 'making', file: undefined, w: undefined, h: undefined, model: undefined, costUsd: undefined, ms: undefined, ...o });
-/** The GET row of the same ask: no type or designId, a time. */
 const row = (id, o = {}) => { const { type, designId, ...r } = pic({ id, ...o }); return { ...r, reason: r.reason ?? null, createdAt: `2026-11-11T10:00:0${id}.000Z` }; };
 
 test('a picture is read whole or not at all; the address is the made ask\'s id, never its name or file', () => {
@@ -131,7 +129,7 @@ test('the viewer: the picture, What it shows, one facts line; Escape closes it a
   assert.equal(doc.activeElement.getAttribute('aria-label'), 'Close');
   doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.deepEqual([doc.querySelector('.dz-pic-modal'), doc.activeElement], [null, tile]);
-  v.close();   // runs once: a second close does nothing
+  v.close();
   openPictureViewer({ doc, designId: D, picture: readPicture(row(3)), opener: tile });
   const m2 = doc.querySelector('.dz-pic-modal');
   for (const type of ['mousedown', 'click']) m2.dispatchEvent(new win.MouseEvent(type, { bubbles: true }));
@@ -156,7 +154,7 @@ test('the viewer: close({restore: false}) hands no focus back; a facts line with
     opener: tile, refocus: () => { asked += 1; } });
   assert.equal(doc.querySelector('.dz-pic-facts').hidden, true);
   v.close({ restore: false });
-  v.close();   // runs once: the second close hands nothing back either
+  v.close();
   assert.deepEqual([doc.querySelector('.dz-pic-modal'), doc.activeElement === tile, asked], [null, false, 0], 'the chat going away takes the focus nowhere');
 });
 

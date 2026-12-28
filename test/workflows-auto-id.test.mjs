@@ -1,4 +1,3 @@
-// test/workflows-auto-id.test.mjs
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -29,10 +28,6 @@ test('assertRunnableWorkflow accepts wf_auto without a graph check; resolveGraph
   await assert.rejects(() => exportGraphJson('wf_auto'), (e) => e.code === 'UNSUPPORTED' && /decided per run/.test(e.message), 'the node-less stub is never exported as a template');
 });
 
-// Defence in depth, exactly as test/workflows-db.test.mjs pins for wf_default: no
-// legitimate path can mint the row, so force one in with raw SQL. Without a row the
-// listWorkflows filter and the deleteWorkflow guard would be VACUOUS (a mutation
-// audit found both survive without this test).
 test('a rogue wf_auto ROW is hidden by listWorkflows, undeletable, and never wins over the stub', async () => {
   getDb().prepare(
     `INSERT INTO workflows (id, name, domain, version, steps, feedbacks, graph, created_at, updated_at)

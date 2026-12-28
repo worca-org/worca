@@ -1,5 +1,3 @@
-// test/ui-question-delegate.test.mjs — the one click delegate for a run's inline question (Known bug 7,
-// ui/public/question-delegate.mjs): the chat run card and the group page bind it.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

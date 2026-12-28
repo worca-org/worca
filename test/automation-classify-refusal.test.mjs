@@ -1,6 +1,3 @@
-// test/automation-classify-refusal.test.mjs — Auto-handle "propose" asks one cheap triage call. With Claude Code signed
-// out and the Quick role empty the triage job has no model: the engine falls back to its root-cause plan and NO claude is
-// spawned for triage (a refusal is not a call with the CLI's default model).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -21,12 +18,10 @@ let sandboxHome;
 
 before(async () => {
   delete process.env.WORCA_MOCK;
-  // settings.json (the Quick jobs role) lives under HOME: HOME sandboxed, the runner's HOME guard lifted.
   sandboxHome = tmpDir('worca-triage-home-');
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome; process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   bin = tmpDir('worca-triage-bin-');
   log = join(bin, 'argv.log');
-  // A recording `claude` ahead of the suite's PATH guard: it logs every spawn and answers nothing.
   writeFileSync(join(bin, 'claude'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexit 1\n`);
   chmodSync(join(bin, 'claude'), 0o755);
   process.env.PATH = bin + delimiter + process.env.PATH;
@@ -50,7 +45,7 @@ before(async () => {
 });
 after(async () => {
   config?._resetRoleAuthForTests();
-  await stopAndSettle(server.runs, () => true).catch(() => {});
+  await stopAndSettle(server._testing.ctx.runs, () => true).catch(() => {});
   if (srv) await new Promise((r) => { srv.close(r); srv.closeAllConnections?.(); });
   gitInfo?.reset();
   for (const [k, v] of Object.entries(prev)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
@@ -72,7 +67,7 @@ test('triage with no model: nothing is spawned for it, and the event still gets 
   const events = (await (await fetch(`${base}/api/automations`)).json()).events;
   const ev = events.find((e) => e.number === 7);
   assert.ok(ev, JSON.stringify(events));
-  assert.notEqual(ev.status, 'skipped', JSON.stringify(ev));   // the default triage 'bug': a root-cause plan run starts
+  assert.notEqual(ev.status, 'skipped', JSON.stringify(ev));
   const spawned = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean) : [];
   assert.equal(spawned.filter((l) => /Triage|triage|"kind"/.test(l)).length, 0, spawned.join('\n'));
   assert.deepEqual(spawned.filter((l) => !/--version|--help|auth status/.test(l) && !/--model/.test(l) && /-p\b|--print/.test(l)), [],

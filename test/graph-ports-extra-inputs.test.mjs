@@ -1,7 +1,3 @@
-// test/graph-ports-extra-inputs.test.mjs — the requirements role-review port set and per-node `extraInputs`
-// (src/shared/graph/ports.mjs, validate.mjs): extra optional md inputs land after the node's own and before
-// `await`; a node without the key resolves exactly today's ports; the validator refuses a clash, a non-md type and
-// a fifth input. Pure: no IO.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {

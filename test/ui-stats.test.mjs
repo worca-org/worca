@@ -1,10 +1,3 @@
-// test/ui-stats.test.mjs
-// Statistics view integration: the nav entry in BOTH menus, the #stats route and
-// its loader, the range segmented control, and the WS-driven refresh. Boots the
-// REAL app.js against the REAL index.html under jsdom (harness from
-// test/ui-cost.test.mjs) but with the dispatchable WebSocket stub from
-// test/ui-history-cache.test.mjs so `pipelines-changed` can be pushed into the
-// running client.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -12,9 +5,8 @@ import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
-import { readStyleCss } from '../src/core/read-style-css.mjs';
+import { styleRules } from './helpers/css-rules.mjs';
 
-// Release each booted window after its test (see test/helpers/jsdom-release.mjs).
 const trackDom = useDomRelease(afterEach);
 
 const appPath = fileURLToPath(new URL('../ui/public/app.js', import.meta.url));
@@ -27,10 +19,6 @@ const STATS_FIXTURE = {
     workedMs: 7200000, runs: 3, finished: 2, stopped: 1,
     failed: 0, paused: 0, running: 0, prsOpened: 1, prsMerged: 1 },
   prev: null,
-  // resetPeriod MUST be 'monthly' here: this object is also the /api/budget
-  // response, and once the budget state lands, boot populates budgetState from
-  // it — a 'weekly' fixture would flip defaultStatsRange() to 'week' and break
-  // the range=month assertion below.
   budget: { pipelineLimitUsd: null, totalLimitUsd: null, resetPeriod: 'monthly',
     windowStartMs: 0, windowEndMs: Date.now() + 4 * 86400000, msUntilReset: 4 * 86400000,
     windowSpendUsd: 3.5, allTimeSpendUsd: 3.5, remainingUsd: null, blocked: false },
@@ -52,7 +40,7 @@ async function boot({ fetchHandler, storage = {}, url = 'http://localhost:4317/'
   const calls = [];
   window.fetch = (url, opts) => {
     const u = String(url);
-    if (u.includes('/api/stats')) calls.push(u);   // every stats request, answered by a handler or not
+    if (u.includes('/api/stats')) calls.push(u);
     if (fetchHandler) { const r = fetchHandler(u, opts || {}); if (r) return r; }
     if (u.includes('/api/stats')) {
       return Promise.resolve({ ok: true, status: 200, json: async () => STATS_FIXTURE });
@@ -88,15 +76,11 @@ test('nav: the sidebar carries data-nav="stats"; #stats opens the view and fetch
   const section = window.document.querySelector('[data-view="stats"]');
   assert.ok(section, 'stats section exists');
   assert.ok(!section.classList.contains('hidden'), 'stats section shown');
-  // The /api/budget fixture is MONTHLY, so the default range is 'month' — here
-  // because budgetState is still the null placeholder, and later because the
-  // real budgetState reads the monthly fixture.
   assert.ok(calls.some((u) => u.includes('range=month')), 'default range is month');
   assert.ok(window.document.querySelector('#stats-body .stat-row'), 'KPI row painted');
   assert.equal(window.document.querySelectorAll('#stats-body .stat-tile').length, 7);
 });
 
-// Each button boots its own page, so "the previous segment" is always Month (cuts the count, not the time).
 test('the range control refetches with range=all / range=today and moves .on', async () => {
   await checkRows([
     { name: 'range seg: clicking All time refetches range=all and moves .on', run: async () => {
@@ -126,8 +110,6 @@ test('the range control refetches with range=all / range=today and moves .on', a
   ]);
 });
 
-// A rejected fetch (offline, aborted) is not an !res.ok — without a catch it
-// escapes as an unhandled rejection and leaves #stats-body stuck in .is-loading.
 test('a network-level failure clears the loading state and surfaces an error', async () => {
   const gate = { fail: false };
   const ctx = await boot({
@@ -155,9 +137,6 @@ test('while Statistics is open, pipelines-changed, ask-done and ask-error refetc
       const before = calls.length;
       const body = window.document.querySelector('#stats-body');
       wsBox.ws.dispatch('message', { data: JSON.stringify({ type: 'pipelines-changed' }) });
-      // SYNCHRONOUS assert: loadStatsView adds the class before its first `await
-      // fetch(...)` and removes it when the stub fetch resolves one microtask
-      // later, so an awaited tick would already see it gone.
       assert.equal(body.classList.contains('is-loading'), true, 'loading state painted synchronously');
       await tick();
       assert.ok(calls.length > before, 'a second /api/stats fetch happened');
@@ -184,7 +163,7 @@ test('while Statistics is open, pipelines-changed, ask-done and ask-error refetc
 });
 
 test('Last month, By person and Custom drive the /api/stats query', async () => {
-  const ctx = await boot();                    // calls[] records every /api/stats URL
+  const ctx = await boot();
   await ctx.showStats();
   const doc = ctx.window.document;
   doc.querySelector('#stats-range [data-range="lastMonth"]').click(); await ctx.tick();
@@ -208,11 +187,11 @@ test('Last month, By person and Custom drive the /api/stats query', async () => 
 });
 
 test('narrow widths: the range control wraps (no sideways scroll) and tables sit in the shared table-wrap', () => {
-  const css = readStyleCss();
-  assert.match(css, /#stats-range\{[^}]*flex-wrap:wrap;/, 'six range buttons wrap at 290px');
-  assert.doesNotMatch(css, /#stats-range\{[^}]*overflow-x:auto/);
-  // A grid item keeps min-width:auto, so a 1fr track grows to a table's min-content width; min-width:0 caps it.
-  assert.match(css, /\.charts-grid>\*\{min-width:0;\}/);
+  const rules = styleRules();
+  const range = rules.filter((r) => /#stats-range$/.test(r.sel)).map((r) => r.body).join(' ');
+  assert.match(range, /flex-wrap:wrap;/, 'six range buttons wrap at 290px');
+  assert.doesNotMatch(range, /overflow-x:auto/);
+  assert.ok(rules.some((r) => r.sel === '.charts-grid>*' && r.body.trim() === 'min-width:0;'));
 });
 
 test('a fresh load at #stats shows Statistics, not Chat; a late /api/flags at simple level keeps the hash', async () => {
@@ -243,7 +222,6 @@ test('a fresh load at #stats shows Statistics, not Chat; a late /api/flags at si
   ]);
 });
 
-// View chips (#718 slice 4; Cost: labels-cost-tags s3): Overview · By person · Cost.
 const json = (body) => Promise.resolve({ ok: true, status: 200, json: async () => body });
 const VOCAB = [{ key: 'client', count: 2, plain: false, valued: true }];
 const fact = (id, usd, tags) => ({ id, usd, hours: 1, inCohort: true, status: 'finished', pr: null, person: 'Developer A',
@@ -298,8 +276,6 @@ test('Cost: report=1 without byTag or tag filters, the Cost report renders, the 
 
 test('Cost: Download CSV saves the report under statistics-month-cost-cc.csv with the hours columns', async () => {
   const ctx = await boot({ fetchHandler: tagHandler(CC), storage: { 'worca-cc.stats.view': 'cost' } });
-  // app.js calls the bare URL and Blob, which are Node's globals (boot copies only window, document, location,
-  // localStorage, WebSocket, fetch and navigator), so stub Node's URL, not ctx.window.URL. The <a> is jsdom's.
   const blobs = [];
   const names = [];
   const orig = [URL.createObjectURL, URL.revokeObjectURL];
@@ -310,7 +286,6 @@ test('Cost: Download CSV saves the report under statistics-month-cost-cc.csv wit
     await ctx.showStats(); await ctx.tick(); await ctx.tick();
     ctx.window.document.querySelector('#stats-body .cr-csv').click();
     assert.deepEqual(names, ['statistics-month-cost-cc.csv']);
-    // Blob.text() strips a leading BOM, so decode the bytes with ignoreBOM to see it.
     assert.match(new TextDecoder('utf-8', { ignoreBOM: true }).decode(await blobs[0].arrayBuffer()),
       /^\uFEFFCost centre,spendUsd,runs,finished,stopped,failed,running,paused,prsOpened,prsMerged,humanHours,savedUsd,usdPerHour\r\n/);
   } finally {
@@ -331,19 +306,26 @@ test('remembered chip: a stored "tag" opens Cost; By person sends groupBy=person
 });
 
 test('Team metrics › Cost CSS: tokens only (light and dark); hidden parts hide through the global [hidden] rule', () => {
-  const css = readStyleCss();
-  const rules = css.match(/[^}]*(\.tm-heat|\.tm-todo|\.cr-tail|\.tm-view)[^{]*\{[^}]*\}/g) || [];
-  assert.ok(rules.length >= 8, `${rules.length} rules`);
-  for (const r of rules) assert.doesNotMatch(r.slice(r.indexOf('{')), /#[0-9a-f]{3,8}\b|rgb\(/i, r);
-  assert.doesNotMatch(css, /\.alloc-/);
-  // style.css:4 is written with spaces: `[hidden]:not([hidden="until-found"]) { display: none !important; }`
-  assert.match(css, /\[hidden\]:not\(\[hidden="until-found"\]\)\s*\{\s*display:\s*none\s*!important;?\s*\}/);
+  const rules = styleRules();
+  const cost = rules.filter((r) => /\.tm-heat|\.tm-todo|\.cr-tail|\.tm-view/.test(r.sel));
+  assert.ok(cost.length >= 8, `${cost.length} rules`);
+  for (const r of cost) assert.doesNotMatch(r.body, /#[0-9a-f]{3,8}\b|rgb\(/i, r.sel);
+  assert.ok(rules.some((r) => r.sel === '[hidden]:not([hidden="until-found"])' && /^\s*display:\s*none\s*!important;?\s*$/.test(r.body)));
 });
 
 test('Statistics tag filter: placeholder and accessible name say tags', async () => {
-  const { readFileSync } = await import('node:fs');
-  const src = readFileSync(appPath, 'utf8');
-  const line = src.split('\n').find((l) => l.includes('const statsTagInput'));
-  assert.match(line, /placeholder: 'Filter by tags: client:acme…'/);
-  assert.match(line, /label: 'Filter by tags \(key:value\)'/);
+  const ctx = await boot();
+  await ctx.showStats();
+  const input = ctx.window.document.querySelector('#stats-tags input.tag-input-text');
+  assert.equal(input.placeholder, 'Filter by tags: client:acme…');
+  assert.equal(input.getAttribute('aria-label'), 'Filter by tags (key:value)');
+});
+
+test('a view chip loads its view also when the browser storage is full', async (t) => {
+  const { window, calls, tick, showStats } = await boot();
+  await showStats();
+  t.mock.method(window.Storage.prototype, 'setItem', () => { throw new window.DOMException('full', 'QuotaExceededError'); });
+  window.document.querySelector('#stats-view [data-stats-view="person"]').click();
+  await tick();
+  assert.ok(calls.at(-1).includes('groupBy=person'));
 });

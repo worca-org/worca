@@ -1,18 +1,10 @@
-// Ask Worca web allowlist patterns: an exact host ("docs.example.com") or "*.example.com"
-// (subdomains only — add "example.com" too for the apex). Leaf module: settings, team policy
-// and the Ask MCP child all validate with the same rules.
 import { isIP } from 'node:net';
 import { domainToASCII } from 'node:url';
 
 export const DOMAIN_LIST_MAX = 200;
-/** The effective list of the "any public host" switch (settings askWeb.anyHost). Never a typed entry. */
 export const ANY_HOST = '*';
-/** Env var names a search-key `${VAR}` may never name (worca, Claude and runtime credentials). */
-export const RESERVED_KEY_VAR = /^(WORCA_|ORCH_|ANTHROPIC_|CLAUDE_|NODE_|PATH$|HOME$)/i; // case-insensitive: Windows env lookup is
+export const RESERVED_KEY_VAR = /^(WORCA_|ORCH_|ANTHROPIC_|CLAUDE_|NODE_|PATH$|HOME$)/i;
 const LABEL = /^(?!-)[a-z0-9-]{1,63}(?<!-)$/;
-// A wildcard over one of these would allow hosts that strangers own — and a stranger's host sees
-// every URL Ask requests from it. Not the whole Public Suffix List: the shared-hosting suffixes
-// people actually paste, plus the ccTLD second levels (co.uk, com.au, …) matched by shape below.
 const SHARED_SUFFIXES = new Set([
   'github.io', 'githubusercontent.com', 'gitlab.io', 'bitbucket.io', 'vercel.app', 'now.sh', 'netlify.app', 'netlify.com',
   'pages.dev', 'workers.dev', 'trycloudflare.com', 'herokuapp.com', 'onrender.com', 'fly.dev', 'railway.app', 'up.railway.app',
@@ -45,7 +37,6 @@ function parsePattern(raw) {
 
 export function normalizeDomainPattern(raw) { return parsePattern(raw).pattern || null; }
 
-/** Why `raw` is not a usable allowlist entry, or null when it is. */
 export function domainError(raw) {
   const r = parsePattern(raw);
   if (r.pattern) return null;
@@ -68,14 +59,12 @@ export function mergeDomainLists(...lists) {
   return normalizeDomainList(lists.flatMap((l) => (Array.isArray(l) ? l : []))).domains;
 }
 
-/** The entries of `list` that `cap` fully covers; a null cap leaves the list as is. A wildcard
- *  survives only under an equal-or-broader wildcard — an exact cap entry never covers one. */
 export function capDomainList(list, cap) {
   const any = Array.isArray(list) && list.includes(ANY_HOST);
   const mine = any ? [ANY_HOST] : normalizeDomainList(list).domains;
   if (!Array.isArray(cap)) return mine;
   const c = normalizeDomainList(cap).domains;
-  if (any) return c;                                // "any host" under a cap = exactly the cap
+  if (any) return c;
   return mine.filter((p) => {
     if (!p.startsWith('*.')) return hostAllowed(p, c);
     const base = p.slice(2);

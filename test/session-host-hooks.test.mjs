@@ -1,4 +1,3 @@
-// test/session-host-hooks.test.mjs — hook telemetry is consumed where its record lives.
 import { test, after, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
@@ -48,7 +47,7 @@ test('a hook figure beyond tolerance is a mismatch on the record; the booking st
 });
 
 test('a hook figure within 2% passes the hook check (the estimate check is its own: C33)', async () => {
-  mockT.hookUsd = { member: 0.254 };                    // v3: 1.6% off the harness figure: past the $0.001 floor, inside 2%
+  mockT.hookUsd = { member: 0.254 };
   const o = createOrchestrator({ projectDir: join(tmpdir(), 'worca-sess-hooks-ok'), claude: { mock: true } });
   o._persist = async () => {}; o._sessionAudit = () => {};
   o.state.steps.push({ key: 'x:n_a:1', executionId: 'x:n_a:1', nodeId: 'n_a', costUsd: 0 });
@@ -74,11 +73,11 @@ test('v3 — a hook figure 4% off is a mismatch: the hook check is held to 2%, n
 
 test('R2 end to end — an investigator\'s hook prices its own record; the member\'s hook never reaches the harness (C8)', { timeout: 120000 }, async () => {
   process.env.WORCA_FLAGS = 'sessionGroups';
-  mockT.behave = ({ agentType }) => (agentType.startsWith('worca-x-n_impl-1-') ? 'hooks' : null);   // the implementer fans out (mock.mjs)
+  mockT.behave = ({ agentType }) => (agentType.startsWith('worca-x-n_impl-1-') ? 'hooks' : null);
   const orch = createOrchestrator({ projectDir: gitDir('sesshooks'), workflowId: 'wf_sess_hooks', prompt: 'demo', auto: true, claude: { mock: true } });
-  const telemetry = [];                                   // v4: which hooks reach the harness's sub-agent telemetry at all
+  const telemetry = [];
   const record = orch._recordSubAgentTelemetry.bind(orch);
-  orch._recordSubAgentTelemetry = (raw) => { try { telemetry.push(JSON.parse(raw?.stdout).tool_use_id); } catch { /* not a payload */ } return record(raw); };
+  orch._recordSubAgentTelemetry = (raw) => { try { telemetry.push(JSON.parse(raw?.stdout).tool_use_id); } catch {} return record(raw); };
   assert.equal((await orch.run()).status, 'done');
   const st = orch.getState();
   const inv = st.subAgents.find((s) => s.id === 'mock_implementer_1');
@@ -88,7 +87,6 @@ test('R2 end to end — an investigator\'s hook prices its own record; the membe
   const own = st.subAgents.find((s) => s.id === impl.session.memberAgentId);
   assert.equal(own.memberOf, SID);
   assert.equal(own.costUsd, undefined, 'the member\'s own record carries no price: its hook went to reconcile');
-  // The stamp clears a price on the member's record whatever reached it, so the routing itself is pinned here (C8).
   assert.ok(telemetry.includes('mock_implementer_1'), 'the investigator\'s hook reached the telemetry');
   assert.equal(telemetry.includes(impl.session.memberAgentId), false, 'the member\'s own hook never did');
   const { records } = await readTrace(tracePath(st.pipelineDir, SID));

@@ -1,5 +1,3 @@
-// The attach store holds one composer's attached features: immutable
-// snapshots, a hard cap of MAX_ATTACHED, and sessionStorage persistence.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAttachStore, MAX_ATTACHED } from '../ui/public/requirements-attach/store.mjs';
@@ -39,7 +37,6 @@ test('limit: the 11th distinct add is refused and the list is unchanged', () => 
   const before = s.get();
   assert.deepEqual(s.add([{ seq: 11 }]), { ok: false, reason: 'limit' });
   assert.deepEqual(s.get(), before);
-  // re-adding an existing seq at the cap is not a new item
   assert.deepEqual(s.add([{ seq: 5 }]), { ok: true });
   assert.equal(s.get().items.length, 10);
 });
@@ -113,7 +110,6 @@ test('mutators never mutate inputs and produce new snapshots', () => {
   assert.equal(snap1.items[0].status, undefined);
   assert.equal(frozen[0].status, undefined);
   assert.notEqual(snap2.items[0], snap1.items[0]);
-  // mutating a returned snapshot does not change the store
   snap2.items.push({ seq: 99 });
   assert.equal(s.get().items.length, 1);
 });

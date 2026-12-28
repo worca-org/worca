@@ -1,6 +1,3 @@
-// test/bridge-view-speech.test.mjs
-// The Providers tab's Speech row (docs/speech.md): collectSpeechRow's PATCH
-// body (unchanged key omitted, '' clears).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -35,7 +32,6 @@ test('collectSpeechRow on the row\'s own body: both sides, the untouched keys le
     tts: { engine: 'off', voice: 'alloy', speed: 1, baseUrl: '', model: 'tts-1' },
   });
   assert.equal(collectSpeechRow(renderSoundRow({}, { doc })), null);
-  // No title or intro of its own (the tab's row head names it); the two boxes keep theirs.
   assert.doesNotMatch(row.textContent, /Speech \(Chat voice\)|Voice mode for Chat/);
   assert.deepEqual([...row.querySelectorAll('.mv-sp-kind > .mv-head .mv-name')].map((n) => n.textContent), ['Speech-to-text', 'Text-to-speech']);
 });

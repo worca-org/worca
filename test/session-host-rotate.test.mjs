@@ -1,5 +1,3 @@
-// test/session-host-rotate.test.mjs — long sessions rotate, a refused child moves to a fresh host, the budget stops a turn,
-// and a main agent that keeps misbehaving degrades its session instead of parking the run.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createSessionHosts, HOST_ROTATE_DISPATCHES, HOST_ROTATE_CONTEXT_TOKENS, HOST_BUDGET_IS_CUMULATIVE, HOST_MAIN_THREAD_GUARD,
@@ -109,7 +107,6 @@ test('REVIEW FOCUS 2 / C30 — degrade after repeated watchdog failures: the nex
   assert.equal(port.records.filter((r) => r.kind === 'turn_start').length, 3, 'a degraded dispatch writes no turn');
 });
 
-// ── v2: the Interfaces sentences the master's tests leave open ──
 const near = (a, b, m) => assert.ok(Math.abs(a - b) < 1e-9, `${m ?? ''} ${a} vs ${b}`);
 
 test('v2 — the constants keep the safe defaults (the one pin of them: Task 53 updates it when it records S1/S3/S4/S6); HOST_DEGRADE_AFTER rides the recovery budget', () => {
@@ -217,7 +214,6 @@ test('v2 — the restart record: reason, old id, engine, transport, epoch check;
 test('v2 — a Stop between the failure and the retry: no retry', async () => {
   const ac = new AbortController();
   const t = framesTransport(() => [], { fail: () => new Error('No conversation found with session ID: H1') });
-  // v3: the Stop lands AFTER the turn's outcome is decided (its turn_end), so only the retry guard can refuse it.
   const port = fakePort({ onRecord(sid, r) { port.records.push(r); if (r.kind === 'turn_end') ac.abort(); } });
   const hosts = createSessionHosts({ specs: [spec()], decisions: decisions(), port, transport: t.transport });
   hosts.hosts.get(SID).hostSessionId = 'H1';
@@ -280,7 +276,6 @@ test('v2 — C40: with the guard on and a proven field, every union host spawn c
   assert.deepEqual(seen[0].mainThreadGuard, sessionHostGuardSettings({ field: 'agent_id,agent_type' }));
 });
 
-// ── v2 sweep: rules the mechanical mutation sweep showed unpinned ──
 test('sweep — the context limit is inclusive; a rotation clears the epoch\'s gauge and cumulative before the next turn', async () => {
   const { port } = await (async () => {
     const b = build({}, { rotateContextTokens: 1000 });
@@ -342,8 +337,6 @@ test('sweep — reconciled is false when ONE epoch check of several fails', asyn
   assert.equal(port.summary.reconciled, false);
 });
 
-// ── v3 ──
-
 test('v3 — the budget read names the turn\'s known models (the harness withholds it when one is priced apart from the CLI\'s meter)', async () => {
   const asked = [];
   const { host } = build({ remainingBudgetUsd: (q) => { asked.push(q); return null; } });
@@ -377,8 +370,6 @@ test('v3 — after a degrade, a verdict on the plain run is not written onto the
   assert.equal(port.records.some((r) => r.kind === 'verdict'), false);
 });
 
-// ── v4: the cap on any retry, a degrade's held cut, a closed host, vanished before init, the budget's model ──
-
 test('v4 — a cap refusal on the vanished host\'s retry fails the dispatch: its record is an error (audited)', async () => {
   const { port, host } = build();
   await host.run(mockMember('x:n_a:1'), member('n_a'));
@@ -391,7 +382,7 @@ test('v4 — a cap refusal on the vanished host\'s retry fails the dispatch: its
 test('v4 — a degrade books the held cut at once, each cut turn on its own row (no host turn follows to carry it)', async () => {
   const { port, hosts, host } = build({}, { degradeAfter: 1 });
   mockT.behave = ({ turn }) => (turn === 1 ? 'host-error-after-member' : 'stray-bash');
-  await host.run(mockMember('x:n_a:1'), member('n_a'));                   // kept (C12), but no result: a cut
+  await host.run(mockMember('x:n_a:1'), member('n_a'));
   await assert.rejects(host.run(mockMember('x:n_b:1'), member('n_b')), (e) => e.code === 'SESSION_HOST_STRAY_TOOL');
   const kinds = port.records.map((r) => r.kind);
   assert.deepEqual(port.records.filter((r) => r.kind === 'cost' && r.cut).map((r) => r.executionId), ['x:n_a:1', 'x:n_b:1']);
@@ -433,7 +424,6 @@ test('v4 — a member on the CLI\'s default model (no model of its own, no host 
   assert.equal(pinned.port.records.find((r) => r.kind === 'turn_start').maxBudgetUsd, 2);
 });
 
-// ── v5: a degrade drains the queue; a degraded member resumes its own plain session; the budget and a held cut ──
 const flush = () => new Promise((r) => setImmediate(r));
 
 test('v5 — after a degrade, the waiters queued behind the failing turn start plain side by side, not one behind the other', async () => {
@@ -499,7 +489,7 @@ test('v5 — a held cut under a cost override: the budget gives back each part\'
   const part = (n, cutUsd, cutListUsd) => ({ turnId: `t:0:${n}`, dispatchId: `d:${n}`, executionId: `x:n_a:${n}`, nodeId: 'n_a', cutUsd, cutListUsd,
     cutTokens: { in: 0, out: 0, cr: 0, cw: 0 } });
   const parts = [part(1, 0.1, 0.4), part(2, 0.2, 0.2)];
-  host.openCut = { ...parts[0], cutUsd: 0.3, cutListUsd: 0.6, parts };   // as Task 47 restores it
+  host.openCut = { ...parts[0], cutUsd: 0.3, cutListUsd: 0.6, parts };
   await host.run(mockMember('x:n_b:1'), member('n_b'));
   near(seen[0].maxBudgetUsd, 2 + (HOST_BUDGET_IS_CUMULATIVE ? 0.3 : 0), 'a {free}-ish cut part: the CLI already counts its 0.3 more than the books will');
 });

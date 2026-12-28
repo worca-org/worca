@@ -1,5 +1,3 @@
-// test/exec-env-fake.test.mjs
-// The lazy e2b loader and the loopback fake SDK (src/core/exec-env/e2b-sdk.mjs, e2b-fake.mjs).
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -99,10 +97,12 @@ test('fake: background command streams chunks, kill ends it, killed sandbox is g
   const sdk = createFakeE2b({ root });
   const sb = await sdk.Sandbox.create('worca-agent', { metadata: { worca: '1', worcaRunId: 'r1' }, timeoutMs: 1000 });
   const chunks = [];
-  const h = await sb.commands.run('echo a; sleep 5', { background: true, onStdout: (d) => chunks.push(d) });
+  const h = await sb.commands.run('echo a; sleep 30', { background: true, onStdout: (d) => chunks.push(d) });
   await new Promise((r) => setTimeout(r, 100));
+  const t0 = Date.now();
   await h.kill();
   await assert.rejects(h.wait(), (e) => e.name === 'CommandExitError');
+  assert.ok(Date.now() - t0 < 10_000, 'the children of the command are killed with it');
   assert.equal(chunks.join(''), 'a\n');
   const p = sdk.Sandbox.list({ query: { metadata: { worcaRunId: 'r1' } } });
   assert.equal((await p.nextItems()).length, 1);
@@ -147,8 +147,6 @@ test('a background command with stdin: true reads what sendStdin writes', POSIX,
   await plain.wait();
 });
 
-// The e2b SDK's CommandHandle appends every stdout/stderr chunk to `_stdout`/`_stderr` for the command's whole life and
-// calls onStdout/onStderr with the handle as `this` (node_modules/e2b dist, CommandHandle.iterateEvents/handleEvents).
 class SdkLikeHandle {
   constructor(onStdout, onStderr) { this.onStdout = onStdout; this.onStderr = onStderr; this._stdout = ''; this._stderr = ''; }
   get stdout() { return this._stdout; }
@@ -161,7 +159,6 @@ class SdkLikeHandle {
 
 test('a stdin: true handle keeps no stdout/stderr accumulator across many frames (C1)', async () => {
   const handles = [];
-  // One chunk arrives before commands.run resolves (the SDK's event loop starts in the constructor).
   const box = { commands: { run: async (cmd, o) => { const h = new SdkLikeHandle(o.onStdout, o.onStderr); handles.push(h); await h.emit('early\n', 'warn\n'); return h; } } };
   const client = e2bClient({}, { opts: {} }, { mock: true });
   let got = 0; let errs = 0;
@@ -176,7 +173,6 @@ test('a stdin: true handle keeps no stdout/stderr accumulator across many frames
   assert.equal(h._stdout, ''); assert.equal(h._stderr, '');
   assert.equal(got, 'early\n'.length + 500 * frame.length, 'every chunk still reaches onStdout');
   assert.equal(errs, 'warn\n'.length + 10 * 'note\n'.length);
-  // A command without stdin keeps the SDK's accumulator (foreground commands read result.stdout).
   const plain = await client.run(box, 'echo', { background: true, onStdout: () => {} });
   await plain.emit('x\n');
   assert.equal(plain._stdout, 'early\nx\n');
@@ -194,6 +190,15 @@ test('e2bClient.readFile with maxBytes streams the file and stops past it (audit
   await sdk.Sandbox.kill(box.id);
 });
 
+test('a sandbox file without an end is read no further than the cap', async () => {
+  let sent = 0; let cancelled = false;
+  const endless = new ReadableStream({ pull(c) { if (++sent > 1000) c.close(); else c.enqueue(new Uint8Array(100)); }, cancel() { cancelled = true; } });
+  const client = e2bClient({}, { opts: {} }, { mock: true });
+  await assert.rejects(client.readFile({ files: { read: async () => endless } }, '/x', { maxBytes: 1000 }), (e) => e.code === 'E_TOO_LARGE');
+  assert.ok(sent < 20, `${sent} chunks of 100 bytes were read`);
+  assert.equal(cancelled, true, 'and the download is stopped');
+});
+
 test('the pinned e2b SDK reads a file as a stream (readFile maxBytes, audit 2.7)', (t) => {
   let file;
   try { file = fileURLToPath(import.meta.resolve('e2b')); } catch { t.skip('the e2b package is not installed'); return; }
@@ -207,7 +212,6 @@ test('the pinned e2b SDK still keeps its stdout accumulator in CommandHandle._st
   const start = src.indexOf('var CommandHandle = class {');
   assert.ok(start >= 0, `${file}: no CommandHandle class; e2bClient.run's accumulator reset (C1) needs revisiting`);
   const body = src.slice(start, src.indexOf('//#endregion', start));
-  // 2.67+ takes `retainOutput` (no accumulator unless true); e2bClient.run passes false for stdin commands.
   if (/constructor\([^)]*retainOutput = true\)/.test(body)) {
     assert.match(body, /if \(retainOutput\) \{\s*this\._stdout = "";\s*this\._stderr = "";/);
     assert.match(body, /get stdout\(\) \{\s*return this\._stdout;/);
@@ -225,7 +229,6 @@ test('a stdin write after the command closed its stdin does not crash the proces
   const sdk = createFakeE2b({ root: tmp('worca-e2b-root-') });
   const client = e2bClient(sdk, { opts: {} }, { mock: true });
   const box = await client.create({ environment: 'worca-agent', tags: {}, timeoutMs: 1000 });
-  // The command closed its stdin and is about to exit: a write hits a closed pipe.
   const h = await client.run(box.box, 'exec 0<&-; sleep 0.5', { background: true, stdin: true });
   await new Promise((r) => setTimeout(r, 100));
   for (let i = 0; i < 20; i++) await h.sendStdin('x'.repeat(1 << 16)).catch(() => {});

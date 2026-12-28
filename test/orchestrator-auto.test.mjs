@@ -1,7 +1,7 @@
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
-import { join, basename } from 'node:path';
+import { basename } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir, templateRepo } from './helpers/git-dir.mjs';
 import { projectKey } from '../src/core/store.mjs';
@@ -16,7 +16,6 @@ import { setNodeModel } from '../src/core/config.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
-// settings/catalog lookups resolve under HOME (same sandbox as test/orchestrator-graph.test.mjs).
 let sandboxHome;
 const prevEnv = {};
 before(async () => {
@@ -32,12 +31,10 @@ after(async () => {
 const S = (agent, extra = {}) => ({ agent, ...extra });
 const PLAN_PARTIAL = { name: 'Plan, refine, implement + review', taskKind: 'plan-partial', reasoning: 'a sketch', stages: [S('planner'), S('refiner', { selfLoop: true }), S('implementer'), S('reviewer')] };
 const QUICK = { name: 'Quick fix', taskKind: 'prompt', stages: [S('planner'), S('implementer'), S('reviewer')] };
-/** One agent, for the tests that assert nothing about the stages (the cheapest run to done). */
 const IMPL = { name: 'Implement only', taskKind: 'prompt', stages: [S('implementer')] };
 const DEFAULT_SHAPE = { name: 'Standard', taskKind: 'prompt', stages: [S('clarify'), S('planner'), S('refiner', { selfLoop: true }), S('implementer'), S('reviewer')] };
 const ASKING_SHAPE = { name: 'Asking', taskKind: 'prompt', stages: [S('clarify'), S('planner', { askQuestions: true }), S('refiner', { selfLoop: true }), S('implementer', { askQuestions: true }), S('reviewer')] };
 
-/** A scripted classifier: one shape per call, records its inputs. */
 function scripted(shapes, { costUsd = 0.02 } = {}) {
   const calls = [];
   const classify = async (input) => {
@@ -48,7 +45,6 @@ function scripted(shapes, { costUsd = 0.02 } = {}) {
   };
   return { classify, calls };
 }
-/** Answer every question: workflow questions through `onWorkflow`, clarify with no answers. */
 function answerer(orch, onWorkflow) {
   const seen = [];
   orch.on('question', (q) => {
@@ -86,7 +82,6 @@ test('accept: the proposal carries the manifest, the dispatch order and editable
   assert.equal(p.costUsd, 0.02);
   assert.match(p.fingerprint, /^top-level: /, 'the user can see what the classifier saw');
   assert.equal(p.ignoredProjectOverrides, false);
-  // classifier inputs
   assert.equal(calls.length, 1);
   assert.equal(calls[0].humanInLoop, true);
   assert.equal(calls[0].domain, 'coding', 'only coding/shared/general agents are offered');
@@ -95,12 +90,10 @@ test('accept: the proposal carries the manifest, the dispatch order and editable
   assert.deepEqual(calls[0].feedback, []);
   assert.equal(typeof calls[0].model, 'string');
   assert.ok(calls[0].signal instanceof AbortSignal, 'the classifier gets the composed stop-or-pause signal');
-  // D6 amendment: the classifier runs inside the run's own worktree with the read-only repo look on.
   assert.equal(calls[0].repoLook, true, 'the run path turns the repo look on');
   assert.equal(calls[0].cwd, orch.runCwd, 'cwd is the run worktree, not the scratch dir');
   assert.notEqual(calls[0].cwd, orch.pipeline.dir);
   assert.equal(orch.getState().branch.worktreeDir, calls[0].cwd, 'the recorded worktree IS the classifier cwd');
-  // adoption
   const st = orch.getState();
   assert.deepEqual(st.stepper.auto, { status: 'decided', via: 'created', rounds: 1, humanInLoop: true, workflowId: 'wf_my-flow' });
   assert.deepEqual(st.stepper.template, { id: 'wf_my-flow', name: 'My flow' });
@@ -144,7 +137,7 @@ test('revise twice: feedback threads through, the final shape wins, one classifi
 });
 
 test('cancel: the run ends stopped and no workflow row is written', { timeout: 60000 }, async () => {
-  const before = await ids();   // the temp home is shared by this FILE: earlier tests saved rows
+  const before = await ids();
   const orch = orchFor({ classify: scripted([PLAN_PARTIAL]).classify });
   answerer(orch, () => ({ decision: 'cancel' }));
   const res = await orch.run();
@@ -217,21 +210,20 @@ test('--yes: the proposal is accepted internally and the run completes', { timeo
   assert.equal(orch.getState().stepper.auto.humanInLoop, false);
 });
 
+const rejectOnAbortEvenAPastOne = (signal) => new Promise((_r, rej) => {
+  const fire = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
+  if (signal.aborted) fire();
+  else signal.addEventListener('abort', fire, { once: true });
+});
+
 test('a Pause during the classifier call aborts it through the composed signal and parks the run undecided; nothing is written', { timeout: 120000 }, async () => {
   const before = await ids();
   let orch;
   let seenSignal = null;
   const classify = async (input) => {
     seenSignal = input.signal;
-    orch.pause();                                   // the user pauses while the classifier is out
-    // pause() aborts pauseAbort SYNCHRONOUSLY and AbortSignal.any propagates at once, so
-    // the composed signal is ALREADY aborted here — an 'abort' listener added now would
-    // never fire (a 120 s hang). Check .aborted first, like test/auto-classify's fakeRun.
-    await new Promise((_r, rej) => {
-      const fire = () => { const e = new Error('aborted'); e.name = 'AbortError'; rej(e); };
-      if (input.signal.aborted) fire();
-      else input.signal.addEventListener('abort', fire, { once: true });
-    });
+    orch.pause();
+    await rejectOnAbortEvenAPastOne(input.signal);
   };
   orch = orchFor({ classify, humanInLoop: false });
   const res = await orch.run();
@@ -264,7 +256,6 @@ test('under mock with no injected classifier the recipes answer and a saved work
   const res = await auto.run();
   assert.equal(res.status, 'done', res.error);
   assert.equal(auto.getState().stepper.auto.status, 'decided');
-  // A minimal saved workflow: any saved id skips the decision, so one agent is enough.
   const REG = loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
   await writeGraphWorkflow({ ...assembleShape(IMPL, { registry: REG }).template, id: 'wf_saved-one', name: 'Saved one', domain: 'coding' });
   const saved = createOrchestrator({ projectDir: gitDir('saved'), workflowId: 'wf_saved-one', prompt: 'demo', claude: { mock: true }, auto: true });
@@ -274,7 +265,7 @@ test('under mock with no injected classifier the recipes answer and a saved work
 });
 
 test('B3: a twin saved while the proposal is open is reused at Accept instead of writing a duplicate row', { timeout: 120000 }, async () => {
-  const SMALL = { name: 'Small change', taskKind: 'prompt', stages: [S('implementer'), S('reviewer')] };   // no earlier test in this file adopts this topology
+  const SMALL = { name: 'Small change', taskKind: 'prompt', stages: [S('implementer'), S('reviewer')] };
   const before = await ids();
   const { classify } = scripted([SMALL]);
   const orch = orchFor({ classify });
@@ -283,9 +274,8 @@ test('B3: a twin saved while the proposal is open is reused at Accept instead of
   orch.on('question', (q) => {
     if (q.kind !== 'workflow') { setImmediate(() => orch.answer(q.id, q.kind === 'clarify' || q.kind === 'questions' ? { answers: [] } : { decision: 'continue' })); return; }
     matchAtProposal = q.workflow.match;
-    // someone (another run, the composer, the chat) saves the same topology while the question is open
-    const built = assembleShape(SMALL, { registry: REG });
-    writeGraphWorkflow({ ...built.template, id: 'wf_meanwhile', name: 'Meanwhile', domain: 'coding' })
+    const twin = JSON.parse(JSON.stringify(assembleShape(SMALL, { registry: REG }).template).replaceAll('n_implementer', 'n_build'));
+    writeGraphWorkflow({ ...twin, id: 'wf_meanwhile', name: 'Meanwhile', domain: 'coding' })
       .then(() => orch.answer(q.id, { decision: 'accept', name: 'Small change', nodes: { n_implementer: { model: 'claude-opus-5-5', effort: 'high' } } }));
   });
   const res = await orch.run();
@@ -295,17 +285,17 @@ test('B3: a twin saved while the proposal is open is reused at Accept instead of
   assert.deepEqual(st.stepper.auto, { status: 'decided', via: 'reused', rounds: 1, humanInLoop: true, workflowId: 'wf_meanwhile' });
   assert.deepEqual(await ids(), [...before, 'wf_meanwhile'].sort(), 'no duplicate row');
   const impl = st.stepper.graph.nodes.find((n) => n.key === 'implementer');
-  assert.deepEqual([impl.model, impl.effort], ['claude-opus-5-5', 'high'], 'the table edit was remapped onto the twin\'s node ids');
+  assert.deepEqual([impl.id, impl.model, impl.effort], ['n_build', 'claude-opus-5-5', 'high'], 'the table edit was remapped onto the twin\'s node ids');
 });
 
 test('finding 5: with human-in-the-loop OFF, a reused twin whose per-project overrides are ignored still says so in the run log', { timeout: 120000 }, async () => {
   const dir = gitDir('auto-overrides-log');
   const REG = loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
-  const TUNED = { name: 'Tuned twin', taskKind: 'prompt', stages: [S('planner'), S('reviewer')] };   // no other test in this file adopts this topology
+  const TUNED = { name: 'Tuned twin', taskKind: 'prompt', stages: [S('planner'), S('reviewer')] };
   const built = assembleShape(TUNED, { registry: REG, humanInLoop: false });
   await writeGraphWorkflow({ ...built.template, id: 'wf_tuned', name: 'Tuned', domain: 'coding' });
   const plannerId = built.template.nodes.find((n) => n.key === 'planner').id;
-  await setNodeModel(dir, 'wf_tuned', plannerId, { model: 'claude-opus-5-5', effort: 'high' });   // the project's own tuning of that row
+  await setNodeModel(dir, 'wf_tuned', plannerId, { model: 'claude-opus-5-5', effort: 'high' });
   const logs = [];
   const orch = createOrchestrator({ projectDir: dir, workflowId: 'wf_auto', prompt: 'Build the thing, carefully.', claude: { mock: true }, humanInLoop: false, classify: scripted([TUNED]).classify });
   orch.on('log', (e) => logs.push(e));
@@ -318,10 +308,8 @@ test('finding 5: with human-in-the-loop OFF, a reused twin whose per-project ove
   assert.equal(line.source, 'orchestrator');
 });
 
-// ── Workspace targets: the classifier sees every member, the adopted graph gets the workspace variants ──
 const wsCreated = [];
 after(() => Promise.all(wsCreated.map((d) => rm(d, { recursive: true, force: true }))));
-/** The opts the server builds for a workspace Auto run (as orchestrator-workspace-scan's scanOpts). */
 function wsOpts(name, over = {}) {
   const dirs = ['a', 'b'].map((l) => { const d = templateRepo(`auto-ws-${l}`, { branch: 'main', user: true, files: { 'seed.txt': 'seed\n' } }); wsCreated.push(d); return d; });
   const id = workspaceKey({ name, projectPaths: dirs });
@@ -333,14 +321,12 @@ function wsOpts(name, over = {}) {
     branch: { source: 'main' }, workflowId: 'wf_auto', prompt: 'Change both services.', claude: { mock: true }, ...over,
   };
 }
-/** Pin WORCA_RUN_ROOT for one test, restoring it afterwards. */
 async function withRunRoot(mode, fn) {
   const prev = process.env.WORCA_RUN_ROOT;
   process.env.WORCA_RUN_ROOT = mode;
   try { return await fn(); } finally { if (prev === undefined) delete process.env.WORCA_RUN_ROOT; else process.env.WORCA_RUN_ROOT = prev; }
 }
 
-/** A topology no project test in this file adopts, so the workspace run WRITES its own row. */
 const WS_SHAPE = { name: 'Workspace change', taskKind: 'prompt', stages: [S('planner'), S('planReviewer'), S('implementer'), S('reviewer')] };
 
 test('workspace (detached): the classifier sees a workspace fingerprint and every member checkout as ./repos/<key>', { timeout: 180000 }, async () => {
@@ -404,7 +390,7 @@ test('workspace (legacy): the non-primary worktrees ride as addDirs and the prim
     const { classify: inner, calls } = scripted([IMPL]);
     let orch;
     let atDecide = null;
-    const classify = (input) => { atDecide = { workDirs: new Map(orch.workDirs), runCwd: orch.runCwd }; return inner(input); };   // teardown clears both
+    const classify = (input) => { atDecide = { workDirs: new Map(orch.workDirs), runCwd: orch.runCwd }; return inner(input); };
     orch = createOrchestrator(wsOpts('Auto WS legacy', { classify, humanInLoop: false }));
     const res = await orch.run();
     assert.equal(res.status, 'done', res.error);
@@ -426,7 +412,6 @@ test('_autoWorkspaceInput: a member with no checkout yet gets checkout null; no 
       { projectDir: '/x/a', projectKey: 'k-a', projectName: 'a' },
     ] },
   });
-  // A resume paused inside the setup: detached, only one checkout re-attached so far.
   orch.runRootMode = 'detached';
   orch.runCwd = '/run/root';
   orch.workDirs = new Map([['k-a', '/run/root/repos/k-a']]);
@@ -437,10 +422,8 @@ test('_autoWorkspaceInput: a member with no checkout yet gets checkout null; no 
     ] },
     addDirs: [],
   });
-  // #411: a shortened checkout dir (worktree.mjs boundCheckoutName) is named by its dir, not its key.
   orch.workDirs = new Map([['k-a', '/run/root/repos/k-a'], ['k-b', '/run/root/repos/short-b']]);
   assert.equal(orch._autoWorkspaceInput().workspace.members[1].checkout, './repos/short-b');
-  // Legacy, paused before _setupRunRoot: no runCwd, so nothing is readable.
   orch.runRootMode = 'legacy';
   orch.runCwd = null;
   orch.workDirs = new Map([['k-a', '/wt/a'], ['k-b', '/wt/b']]);
@@ -451,9 +434,7 @@ test('_autoWorkspaceInput: a member with no checkout yet gets checkout null; no 
     ] },
     addDirs: [],
   });
-  // A bare orchestrator with no workDirs map at all.
   orch.workDirs = undefined;
   assert.deepEqual(orch._autoWorkspaceInput().addDirs, []);
-  // A project run has no workspace view.
   assert.deepEqual(orchFor()._autoWorkspaceInput(), { workspace: null, addDirs: [] });
 });

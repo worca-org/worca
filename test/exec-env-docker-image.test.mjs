@@ -1,10 +1,9 @@
-// test/exec-env-docker-image.test.mjs — the Local sandbox (Docker) image (docker/local-sandbox/sandbox.Dockerfile and
-// backends/docker-image.mjs): pinned, single stage, the sandbox user made here, no sudo at all, and shipped in the package.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { renderSandboxDockerfile, renderSandboxProjectDockerfile, dockerBaseVersion, defaultImageName, projectImageName, isImageRef,
   SANDBOX_DOCKERFILE } from '../src/core/exec-env/backends/docker-image.mjs';
+import { RUN_DIR, DEADLINE_FILE, RELAY_PATH, HELPER_USER, SANDBOX_USER } from '../src/core/exec-env/backends/docker.mjs';
 import { pinnedClaudeCodeVersion, pinnedEngineClis, MISE_VERSION } from '../src/core/exec-env/backends/e2b-template.mjs';
 import { normalizeEnvSpec } from '../src/core/exec-env/env-spec.mjs';
 
@@ -31,6 +30,14 @@ test('no sudo: not installed, no sudoers file, no passwordless rule; the image m
   assert.match(instructions, /useradd --system --uid 990 --gid 990 [^\n]*--shell \/usr\/sbin\/nologin worca/);
   assert.match(instructions, /install -d -o worca -g worca -m 0755 \/run\/worca/);
   assert.match(instructions, /^USER user$/m);
+});
+
+test('only the helper user can write in the folder of the deadline and the relay, so an agent cannot move its own deadline', () => {
+  const [, owner, mode, dir] = /install -d -o (\w+) -g \w+ -m (\d+) (\S+)/.exec(renderSandboxDockerfile());
+  const [, uid] = new RegExp(`useradd --system --uid (\\d+) [^\\n]* ${owner} `).exec(renderSandboxDockerfile());
+  assert.deepEqual([dir, mode, uid], [RUN_DIR, '0755', HELPER_USER.split(':')[0]]);
+  assert.notEqual(uid, SANDBOX_USER.split(':')[0]);
+  for (const file of [DEADLINE_FILE, RELAY_PATH]) assert.equal(file.slice(0, file.lastIndexOf('/')), dir);
 });
 
 test('a project image is the default plus apt and pinned mise tools, still one stage', () => {

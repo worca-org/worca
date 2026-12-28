@@ -1,5 +1,3 @@
-// test/run-changes.test.mjs — Ask for changes on a plain run (plan 08, C5): the card, its start, the tool's rule and the
-// chat's facts, with no feature. The plain cases of shape-changes moved here (08-3, Δ4); the feature half stays there.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { runChangesCard, applyRunChanges, runChangesFit, runChangesCheck, runLandingFacts, runThreadFacts,
@@ -10,7 +8,7 @@ import { createThread, linkRun } from '../src/core/ask/store.mjs';
 import { seedPipelineRow } from './helpers/db-seed.mjs';
 import { useTempHome } from './helpers/temp-home.mjs';
 
-useTempHome(after);   // runLandingFacts reads a round's origin from the pipelines table
+useTempHome(after);
 
 const RUN = { pipelineId: 'aaaa0002', title: 'Add a chart', projectDir: '/p', finished: true,
   branch: { source: 'dev', feature: 'worca/charts-2' }, pr: { number: 41, url: 'https://x/pull/41', state: 'OPEN' }, rounds: 1 };
@@ -77,7 +75,6 @@ test('s2: a round carries the origin\'s tags and labels; none → no fields', ()
   assert.equal(Object.hasOwn(bare.run, 'labels'), false);
 });
 
-// ── Guardrails: a Changes round and a follow-up take the set of the run they change ───────────────────────────────
 test('guardrails: a round and a plain follow-up carry the changed run\'s guardrailsId; a run with none sends none', async () => {
   const round = runChangesCard({ text: 'x', run: { ...RUN, guardrailsId: 'normal' } });
   assert.equal(round.landing.kind, 'round');
@@ -102,7 +99,6 @@ test('guardrails: the landing facts of a plain run read its stored guardrails_id
   assert.equal(runLandingFacts('tw000003', legacy).run.guardrailsId, null);
 });
 
-// ── Added in 08-3 (C5, Δ5) ─────────────────────────────────────────────────────────────────────────────────────
 test('runChangesFit refuses word for word', () => {
   assert.equal(CHANGES_TEXT_MAX, 4000);
   assert.equal(fit({ pipelineId: 'aaaa0002', request: '  ' }).error, 'request is required');

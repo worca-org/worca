@@ -2,7 +2,7 @@
   "key": "promoSetup",
   "metaVersion": 2,
   "mockRole": "clarify",
-  "promptHints": "List the image attachments from the task's \"## Attached files\" section as data.images (id and file \"extras/<file name>\", relative to the pipeline directory), write {\"form\":\"promo-setup\",\"data\":{\"images\":[…]}} to the answers path and stop. Never ask for, read or write the ElevenLabs key: the engine resolves it.",
+  "promptHints": "List the brand guide or reference attachments as data.defaultReference when there are any, write {\"form\":\"promo-setup\",\"data\":{…}} to the answers path and stop. Never ask for, read or write the ElevenLabs key: the engine resolves it.",
   "inputs": [
     {
       "id": "task",
@@ -19,7 +19,7 @@
   ],
   "domain": "video",
   "displayName": "Promo: setup",
-  "description": "Asks how the promo video should feel and sound: tone, length, pace, mascots (designed, or from an attached image, and how much of them) and audio (silent, or narrated with ElevenLabs: key, voice, music). One Ask form; every later step reads the answers.",
+  "description": "Asks how the promo video should feel and sound: tone, length, pace, look and feel (your brand guide or reference, or creative freedom) and audio (silent, or narrated with ElevenLabs: key, voice, music). One Ask form; every later step reads the answers. The mascot is asked later, once Worca has looked for one.",
   "color": "red",
   "icon": "<rect x=\"3\" y=\"9\" width=\"18\" height=\"11\" rx=\"1.5\"/><path d=\"M3 9l2.2-5h15.6L21 9M8.5 4l-2 5M13.5 4l-2 5M18.5 4l-2 5\" stroke-linejoin=\"round\"/>",
   "agentFile": "worca-cc-promo-setup.md",
@@ -31,41 +31,20 @@
   "ask": {
     "forms": {
       "promo-setup": {
-        "version": 1,
+        "version": 2,
         "title": "Promo video: tone, length and sound",
         "data": {
           "type": "object",
           "properties": {
-            "images": {
-              "type": "array",
-              "maxItems": 12,
-              "items": {
-                "type": "object",
-                "required": [
-                  "id",
-                  "file"
-                ],
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "maxLength": 300
-                  },
-                  "file": {
-                    "type": "file",
-                    "accept": [
-                      "image/*"
-                    ]
-                  },
-                  "name": {
-                    "type": "string",
-                    "maxLength": 200
-                  }
-                }
-              }
-            },
-            "defaultImage": {
+            "defaultBrand": {
               "type": "string",
-              "maxLength": 300
+              "enum": [
+                "My brand guide or reference"
+              ]
+            },
+            "defaultReference": {
+              "type": "string",
+              "maxLength": 2000
             }
           }
         },
@@ -107,29 +86,23 @@
               ],
               "default": "Lively"
             },
-            "mascots": {
-              "type": "boolean",
-              "default": true
-            },
-            "mascotSource": {
+            "brand": {
               "type": "string",
               "enum": [
-                "Design one for me",
-                "Use my attached image"
+                "Creative freedom",
+                "My brand guide or reference"
               ],
-              "default": "Design one for me"
+              "default": "Creative freedom",
+              "defaultFrom": "data.defaultBrand"
             },
-            "mascotImage": {
+            "brandReference": {
               "type": "string",
-              "maxLength": 300,
-              "enumFrom": "data.images[].id",
-              "defaultFrom": "data.defaultImage"
+              "maxLength": 2000,
+              "defaultFrom": "data.defaultReference"
             },
-            "mascotAmount": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 100,
-              "default": 40
+            "brandNotes": {
+              "type": "string",
+              "maxLength": 4000
             },
             "audio": {
               "type": "string",
@@ -184,40 +157,34 @@
             "style": "segmented"
           },
           {
-            "widget": "toggle",
-            "field": "mascots",
-            "label": "Mascots"
-          },
-          {
             "widget": "select",
-            "field": "mascotSource",
-            "label": "Mascot look",
-            "style": "segmented",
-            "when": {
-              "mascots": true
+            "field": "brand",
+            "label": "Look and feel",
+            "style": "cards",
+            "descriptions": {
+              "Creative freedom": "Pick one of 2 to 4 directions once the product has been explored",
+              "My brand guide or reference": "A style guide, a reference video, colours, fonts, tone, do's and don'ts"
             }
           },
           {
-            "widget": "gallery",
-            "bind": "data.images",
-            "field": "mascotImage",
-            "label": "Image",
-            "fileKey": "file",
-            "captionKey": "name",
-            "help": "From the files attached on New run.",
+            "widget": "textarea",
+            "field": "brandReference",
+            "label": "Guide or reference",
+            "placeholder": "One per line: an https link, a path, or the name of a file you attached",
+            "rows": 3,
+            "help": "Links are fetched over https only; a YouTube or Vimeo link is kept as a link. A signed or very long download link is refused: download the file and attach it.",
             "when": {
-              "mascots": true,
-              "mascotSource": "Use my attached image"
+              "brand": "My brand guide or reference"
             }
           },
           {
-            "widget": "slider",
-            "field": "mascotAmount",
-            "label": "How much mascot",
-            "minLabel": "Cameo",
-            "maxLabel": "Star of the show",
+            "widget": "textarea",
+            "field": "brandNotes",
+            "label": "Brand notes",
+            "placeholder": "Colours, fonts, tone, do's and don'ts the guide does not say…",
+            "rows": 3,
             "when": {
-              "mascots": true
+              "brand": "My brand guide or reference"
             }
           },
           {
@@ -252,21 +219,13 @@
             "widget": "toggle",
             "field": "music",
             "label": "Music",
+            "help": "Music and sound effects: both come with this switch.",
             "when": {
               "audio": "Narrated (ElevenLabs)"
             }
           }
         ],
-        "example": {
-          "images": [
-            {
-              "id": "extras/mascot.png",
-              "file": "extras/mascot.png",
-              "name": "mascot.png"
-            }
-          ],
-          "defaultImage": "extras/mascot.png"
-        }
+        "example": {}
       }
     }
   }

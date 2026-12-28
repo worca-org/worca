@@ -1,4 +1,3 @@
-// test/settings.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, mkdir, rm, readFile } from 'node:fs/promises';
@@ -9,10 +8,6 @@ import { _resetForTests } from '../src/core/db.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-// Sandbox BOTH the home (so settingsFile + defaultRoot resolve into a temp dir)
-// and clear WORCA_HOME so the settings file is actually consulted. The whole
-// suite runs under WORCA_HOME=.worca-cc-test (Task 3); these tests must remove
-// that inherited value to exercise the settings tier, then restore it.
 async function withSandbox(fn) {
   const home = tmpDir('worca-cc-set-');
   const prev = {
@@ -20,16 +15,9 @@ async function withSandbox(fn) {
     WORCA_TEST_ALLOW_HOME_FALLBACK: process.env.WORCA_TEST_ALLOW_HOME_FALLBACK,
   };
   process.env.HOME = home; process.env.USERPROFILE = home; delete process.env.WORCA_HOME;
-  // These tests exercise the settings/home fallback tiers with no WORCA_HOME,
-  // which the worcaHome() test-runner guard otherwise forbids. Safe here:
-  // HOME/USERPROFILE point into the sandbox, so the fallback cannot reach the
-  // real ~/.worca-cc.
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   try { return await fn(home); }
   finally {
-    // These tests delete WORCA_HOME + repoint HOME mid-suite. Reset the db.mjs
-    // singleton on the way OUT (Task 6.14) so the next file reopens cleanly at
-    // .worca-cc-test instead of against a stale/sandbox handle.
     _resetForTests();
     for (const k of ['HOME', 'USERPROFILE', 'WORCA_HOME', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) {
       if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k];
@@ -38,7 +26,19 @@ async function withSandbox(fn) {
   }
 }
 
-// One sandbox, the tiers in order: each row starts from what the row before left.
+test('any save drops the flags that are gone and keeps what a step at start still reads, a misspelt key included', async () => {
+  await withSandbox(async (home) => {
+    await mkdir(join(home, '.worca-cc'), { recursive: true });
+    const flags = { corporateProxy: true, gitAutomations: true, keepAwake: false, secretVault: false, runLabels: true, typoFlag: true };
+    for (const [was, then] of [[{ flagsDemo: true, ...flags, runTags: false }, flags], [{ flagsDemo: true }, undefined], [flags, flags],
+      [{}, {}], [null, null], ['flagsDemo', 'flagsDemo'], [['flagsDemo'], ['flagsDemo']]]) {
+      await writeFile(settingsFile(), JSON.stringify({ theme: 'dark', flags: was }));
+      await setWorcaRoot('');
+      assert.deepEqual(JSON.parse(await readFile(settingsFile(), 'utf8')), { theme: 'dark', ...(then === undefined ? {} : { flags: then }) });
+    }
+  });
+});
+
 test('worcaHome precedence: WORCA_HOME env → settings.json root → home default; an empty root resets', async () => {
   await withSandbox(async (home) => {
     await checkRows([
@@ -70,7 +70,7 @@ test('worcaHome precedence: WORCA_HOME env → settings.json root → home defau
       { name: 'reset (empty root) falls back to the home default', run: async () => {
         const target = tmpDir('worca-cc-target3-');
         await setWorcaRoot(target);
-        await setWorcaRoot('');           // reset
+        await setWorcaRoot('');
         assert.equal(getWorcaRoot(), '');
         assert.equal(worcaHome(), join(home, '.worca-cc'));
         await rm(target, { recursive: true, force: true });

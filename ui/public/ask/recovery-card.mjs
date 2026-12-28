@@ -1,14 +1,24 @@
-// ui/public/ask/recovery-card.mjs — the recovery question card: the cause, the error, the network note while worca waits
-// to retry by itself, and Retry beside one give-up button. Moved out of ui/public/shape/step-card.mjs (plan 08, slice
-// 08-2); the old file re-exports renderRecoveryCard.
 import { cardHead, answerSender, errLine, ownButton } from './card-chrome.mjs';
+import { dueTime } from '../../../src/shared/format.mjs';
+import { recoveryText } from '../../../src/shared/cli-finding.mjs';
+import { appendInline } from '../engine-setup.mjs';
 
-/** The recovery card's title; `who` is the step label (nodeLabel), '' when unknown. */
-export function recoveryTitle(who = '') {
+export function recoveryTitle(who = '', recovery = null) {
+  if (recovery?.finding) return recoveryText(recovery.finding).title;
   return who ? `${who} failed` : 'A step failed';
 }
 
-/** Recovery's body: the cause, the error, and the network note while worca waits to retry by itself. */
+function appendFindingBody(doc, panel, rec, now) {
+  const t = recoveryText(rec.finding, { until: rec.network?.until ?? null, now: now() });
+  const box = doc.createElement('div');
+  box.className = 'finding-text recovery-finding';
+  const line = (cls, text) => box.appendChild(appendInline(doc, doc.createElement('p'), text)).classList.add(cls);
+  line('finding-cause', t.cause);
+  if (t.fix) line('finding-fix', t.fix);
+  if (t.hint) line('finding-hint', t.hint);
+  panel.appendChild(box);
+}
+
 function appendRecoveryBody(doc, panel, rec) {
   const intro = doc.createElement('div');
   intro.className = 'gate-intro';
@@ -28,21 +38,17 @@ function appendRecoveryBody(doc, panel, rec) {
   if (rec.network && typeof rec.network === 'object') {
     const note = doc.createElement('div');
     note.className = 'gate-intro recovery-network';
-    const until = new Date(rec.network.until).toTimeString().slice(0, 5);
-    note.textContent = `Waiting for network… ${rec.network.host} is unreachable. worca picks Retry by itself when it answers again (until ${until}). You can still Retry now or Pause.`;
+    note.textContent = `Waiting for network… ${rec.network.host} is unreachable. worca picks Retry by itself when it answers again (until ${dueTime(rec.network.until)}). You can still Retry now or Pause.`;
     panel.appendChild(note);
   }
 }
 
-/** Recovery. deps: { doc, title, chip, submit }. One give-up button from the prompt's options (the engine maps any
- *  non-retry to the policy's give-up). */
 export function renderRecoveryCard(panel, pq, deps) {
   const { doc } = deps;
   const rec = pq.recovery || {};
-  panel.appendChild(cardHead(doc, deps.title, deps.chip));
-  appendRecoveryBody(doc, panel, rec);
-  // The give-up option comes from the failure policy's row (options ride the
-  // prompt): 'pause' parks the run, 'abort' ends it. Older payloads carry none.
+  panel.appendChild(cardHead(doc, rec.finding ? recoveryTitle('', rec) : deps.title, deps.chip));
+  if (rec.finding) appendFindingBody(doc, panel, rec, deps.now ?? Date.now);
+  else appendRecoveryBody(doc, panel, rec);
   const giveUp = (Array.isArray(rec.options) && rec.options.find((o) => o && o.id !== 'retry')) || { id: 'pause' };
   const abort = giveUp.id === 'abort';
   const err = errLine(doc);
@@ -53,6 +59,8 @@ export function renderRecoveryCard(panel, pq, deps) {
     : 'Park the run here with this error as the reason. Nothing is discarded. Resume retries the step later.';
   const foot = doc.createElement('div');
   foot.className = 'qpanel-foot gate-actions';
-  foot.append(quit, ownButton(doc, 'btn-primary recovery-retry', 'Retry', () => send({ decision: 'retry' })));
+  const offersRetry = !Array.isArray(rec.options) || rec.options.some((o) => o?.id === 'retry');
+  foot.append(quit);
+  if (offersRetry) foot.append(ownButton(doc, 'btn-primary recovery-retry', 'Retry', () => send({ decision: 'retry' })));
   panel.append(err, foot);
 }

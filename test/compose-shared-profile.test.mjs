@@ -1,8 +1,3 @@
-// test/compose-shared-profile.test.mjs
-// The shared-instance reference profile (docker/compose.shared.yml, docker/shared.env.example,
-// docs/shared-instance.md): it parses, it keeps the hardening, its secrets are files, and the example env names
-// are exactly what the compose files and the code read. The merge is checked with `docker compose config` where the
-// CLI is installed (it needs no daemon); nothing here starts a container.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -22,10 +17,8 @@ const tags = [
 ];
 const read = (f) => readFileSync(join(DOCKER, f), 'utf8');
 const shared = () => parseYaml(read('compose.shared.yml'), { customTags: tags });
-/** Every NAME=… in the example, commented or not. */
 const exampleNames = () => [...read('shared.env.example').matchAll(/^#?([A-Z][A-Z0-9_]*)=/gm)].map((m) => m[1]);
 
-/** All the source the image runs: src/, ui/server.mjs and the entrypoint. */
 function sourceText() {
   let text = read('entrypoint.sh') + readServerSource();
   const walk = (d) => { for (const e of readdirSync(d, { withFileTypes: true })) { const p = join(d, e.name); if (e.isDirectory()) walk(p); else if (e.name.endsWith('.mjs')) text += readFileSync(p, 'utf8'); } };
@@ -50,7 +43,6 @@ test('compose.shared.yml parses and keeps the hardening: no host mount, nothing 
   assert.deepEqual(c.services.cloudflared.networks, ['internal', 'default']);
   assert.ok(!c.services.cloudflared.environment, 'the tunnel token is a file, not a variable');
   assert.equal(c.services.cloudflared.user, '1000:1000', 'one owner for every secret file');
-  // Every *_FILE variable a service sets points at a secret that service mounts.
   for (const [name, svc] of Object.entries(c.services)) {
     for (const [k, v] of Object.entries(svc.environment || {})) {
       const m = /\/run\/secrets\/([a-z_]+)/.exec(String(v));
@@ -69,7 +61,6 @@ test('the docs and the example env state the owner and mode of every secret file
     assert.match(doc, new RegExp(`\\| \`${f.replace('.', '\\.')}\`[^\\n]*\\| \`1000:1000\`, \`0600\``), `${f}: owner and mode in the table`);
   }
   for (const t of [doc, ex]) assert.match(t, /chown 1000:1000 secrets\/\* && sudo chmod 600 secrets\/\*/);
-  // Every secret file Worca's own container reads is one the boot check covers.
   const box = Object.entries(shared().services.worca.environment).filter(([k, v]) => k.endsWith('_FILE') && /\/run\/secrets\//.test(String(v))).map(([k]) => k);
   const checked = readFileSync(join(ROOT, 'src', 'core', 'secret-files.mjs'), 'utf8');
   for (const k of box) assert.ok(checked.includes(`'${k}'`), `${k} is in BOX_SECRET_FILES`);
@@ -88,9 +79,7 @@ test('shared.env.example: every name is read by the compose files or the code, a
   const names = exampleNames();
   assert.ok(names.length > 15);
   for (const n of names) assert.ok(interpolated.has(n), `${n} in shared.env.example is interpolated by the shared file list`);
-  // Every value the overlay requires is in the example.
   for (const m of read('compose.shared.yml').matchAll(/\$\{([A-Z][A-Z0-9_]*):\?/g)) assert.ok(names.includes(m[1]), `${m[1]} is required and in the example`);
-  // No literal secret: an uncommented line never sets a secret-looking name to a value.
   for (const m of read('shared.env.example').matchAll(/^([A-Z][A-Z0-9_]*)=(.*)$/gm)) {
     if (/(SECRET|TOKEN|_KEY)$/.test(m[1])) assert.equal(m[2].trim(), '', `${m[1]} must not hold a value in the example`);
   }

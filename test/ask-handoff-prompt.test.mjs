@@ -1,5 +1,3 @@
-// test/ask-handoff-prompt.test.mjs — the transcript a fresh session on another engine gets (#943): text, one bracketed
-// line per tool call, card, run and attachment, never a tool's output; the oldest whole turns go first when it is too big.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildHandoffPrompt, handoffBudgetChars, needsHandoff } from '../src/core/ask/prompt.mjs';

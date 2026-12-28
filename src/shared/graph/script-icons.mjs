@@ -1,11 +1,3 @@
-// src/shared/graph/script-icons.mjs
-// The twenty icons a script picks from (script-wizard plan S9), as the SAME SVG
-// fragments a sidecar stores in `icon` — so the canvas, the manifest, the run
-// monitor and a plugin export never learn a second shape. Stroke icons on a
-// 24×24 box; no fill or stroke attribute (the tile and the canvas set the
-// colour). Every fragment passes manifest.mjs's sanitizeIcon unchanged (pinned).
-// Names are plain words that are NOT DOM globals: test/shared-graph-purity.test.mjs
-// scans this file's code for `document` / `window` / `navigator` — so the page icon is `page`.
 export const SCRIPT_ICONS = Object.freeze([
   { name: 'terminal', svg: '<path d="M4 17l6-5-6-5"/><path d="M12 19h8"/>' },
   { name: 'code', svg: '<path d="M8 4l-4 8 4 8"/><path d="M16 4l4 8-4 8"/>' },
@@ -29,14 +21,11 @@ export const SCRIPT_ICONS = Object.freeze([
   { name: 'tag', svg: '<path d="M3 12V4h8l9 9-8 8z"/><circle cx="7.5" cy="8.5" r="1.2"/>' },
 ].map(Object.freeze));
 
-/** The glyph a script card wears when its sidecar ships no icon: an ƒ. (Moved from
- *  ui/public/graph/view.mjs, which re-exports it.) */
 export const SCRIPT_GLYPH = '<path d="M15 4h-1.2a2.8 2.8 0 0 0-2.8 2.8V9H8M11 9v6.2A2.8 2.8 0 0 1 8.2 18H7" stroke-linecap="round" stroke-linejoin="round"></path>';
 
 const byName = new Map(SCRIPT_ICONS.map((i) => [i.name, i.svg]));
 const bySvg = new Map(SCRIPT_ICONS.map((i) => [i.svg, i.name]));
 
-/** The set's name for a stored fragment, '' for anything else (a hand-written icon keeps rendering, no tile lights). */
 export function iconNameOf(svg) {
   return bySvg.get(String(svg || '').trim()) || '';
 }

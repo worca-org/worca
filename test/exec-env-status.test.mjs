@@ -1,6 +1,3 @@
-// test/exec-env-status.test.mjs — the live status of an execution environment (docs/e2b.md "Which E2B server
-// Worca uses"): the E2B backend's status() over an injected SDK, the waiting count from the slot gate, and the
-// backend-neutral entry (servers: [one]) with the cap and a short cache.
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,7 +16,6 @@ useTempHome(after);
 const scratch = tmpDir('worca-exec-status-');
 const prevEnv = {};
 before(() => {
-  // settings.json lives under $HOME/.worca-cc: never the real one.
   for (const k of ['HOME', 'USERPROFILE', 'WORCA_TEST_ALLOW_HOME_FALLBACK']) prevEnv[k] = process.env[k];
   process.env.HOME = join(scratch, 'home'); process.env.USERPROFILE = process.env.HOME;
   process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';

@@ -1,8 +1,6 @@
-// test/fanout-trigger.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ctxFanOut, fanOutDirective, buildClarifyPrompt } from '../src/core/phases.mjs';
-import { createOrchestrator } from '../src/core/orchestrator.mjs';
 import { checkRows } from './helpers/rows.mjs';
 
 test('ctxFanOut: node flag wins, ctx flag for node-less contexts, false for anything malformed', async () => {
@@ -17,8 +15,6 @@ test('ctxFanOut: node flag wins, ctx flag for node-less contexts, false for anyt
       assert.equal(ctxFanOut({ fanOut: false }), false);
     } },
     { name: 'ctxFanOut: a present node takes precedence over a stray ctx-level flag', run: async () => {
-      // A dispatched node decides for itself; the ctx-level flag is only for the
-      // node-less clarify path, so node:{fanOut:false} must win over ctx.fanOut:true.
       assert.equal(ctxFanOut({ node: { fanOut: false }, fanOut: true }), false);
     } },
     { name: 'ctxFanOut: missing / malformed ctx is false (never throws)', run: async () => {
@@ -37,11 +33,10 @@ test('the fan-out directive is emitted only when on, and reaches the clarify pro
       assert.match(d, /Fan-out ENABLED/);
       assert.match(d, /general-purpose/);
       assert.match(d, /READ-ONLY/);
-      assert.match(d, /\.claude\/agents/); // project/personal agents are usable as subagent_type
-      assert.match(d, /Skill tool/);       // skills available to the agent AND its sub-agents
+      assert.match(d, /\.claude\/agents/);
+      assert.match(d, /Skill tool/);
     } },
     { name: 'buildClarifyPrompt includes the directive only when the ctx has fan-out', run: () => {
-      // ctx with no node: ctxFanOut reads ctx.fanOut (the clarify pre-step shape).
       const base = { projectDir: '/tmp/p', pipelineDir: '/tmp/p', taskPrompt: 'Add a delete button' };
       assert.doesNotMatch(buildClarifyPrompt({ ...base, fanOut: false }), /Fan-out ENABLED/);
       assert.match(buildClarifyPrompt({ ...base, fanOut: true }), /Fan-out ENABLED/);

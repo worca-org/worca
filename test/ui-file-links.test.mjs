@@ -1,5 +1,3 @@
-// test/ui-file-links.test.mjs — file paths in chat answers (issue 1064 §2): each form, code span vs fence, link text,
-// ambiguous and unknown paths, streaming, the setting, the batch and the cache.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -109,9 +107,9 @@ test('at most 50 paths per request, one request in flight per chat (review minor
   const fl = createFileLinks({ doc, fetch, threadId: () => TID, root: () => host });
   host.innerHTML = `<p>${Array.from({ length: 120 }, (_, i) => `d/f${i}.js`).join(' ')}</p>`;
   fl.decorate(host);
-  await new Promise((r) => setTimeout(r, 0));          // the first chunk is in flight now
+  await new Promise((r) => setTimeout(r, 0));
   host.insertAdjacentHTML('beforeend', '<p>d/f1.js e/g1.js</p>');
-  fl.decorate(host.lastElementChild);                 // a second pass meanwhile: d/f1.js is not asked twice, e/g1.js waits
+  fl.decorate(host.lastElementChild);
   for (let i = 0; i < 50 && sizes.length < 4; i += 1) await new Promise((r) => setTimeout(r, 5));
   await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(sizes, [50, 50, 20, 1]);

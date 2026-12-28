@@ -1,5 +1,3 @@
-// test/office-lite-fixtures.test.mjs — the committed Office fixtures are exactly what make-fixtures.mjs builds. Compared per
-// entry (names in order, declared sizes, decoded bytes), never per archive byte: DOS dates and deflate output may differ.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -8,7 +6,6 @@ import { fixture } from './helpers/office-lite-fixtures.mjs';
 
 const JSZip = createRequire(import.meta.url)('jszip');
 
-/** Every chunk an entry inflates to, kept even when JSZip's end-of-entry size check fails (the patched "lie" fixtures). */
 const decoded = (file) => new Promise((resolve) => {
   const chunks = [];
   const done = () => resolve(Buffer.concat(chunks));

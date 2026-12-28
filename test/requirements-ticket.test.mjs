@@ -1,5 +1,3 @@
-// test/requirements-ticket.test.mjs — the tool-neutral ticket and the changes since the last export (plans/requirements-a6-design.md
-// D4, D6, D8, §4). Pure: no store, no tracker.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { emptySpec } from '../src/core/requirements/spec.mjs';
@@ -35,7 +33,6 @@ const SPEC = {
 };
 const F = { seq: 7, id: 'FEAT-7', title: 'Cancel an order before it ships', scopeType: 'project', scopeKey: 'shop-1', description: 'd', spec: SPEC };
 
-// Board 27's description, byte for byte (the ticket shows confirmed assumptions only; open questions are not in it).
 const BOARD_27 = [
   '## Goal', '', 'Customers cancel an order themselves until it leaves the warehouse.', '', 'Measure: a third fewer “cancel my order” support calls.', '',
   '## Actors', '', 'Customer · Support agent', '',
@@ -113,7 +110,6 @@ test('dates are the server\'s local date with English months, never the browser\
   } finally { if (was === undefined) delete process.env.TZ; else process.env.TZ = was; }
 });
 
-// Board 28: R-po-6 added, one business rule reworded, one edge case added.
 const BEFORE = { ...SPEC, rules: ['A refund goes back the way the order was paid.', 'Packed orders count as shipped.'] };
 const AFTER = { ...SPEC, criteria: [...CRITERIA, { id: 'R-po-6', text: 'An order with some items shipped can cancel only the items not yet picked up.' }],
   edgeCases: [...SPEC.edgeCases, 'A partly shipped order cancels only the items not yet picked up.'] };

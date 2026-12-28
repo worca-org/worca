@@ -1,8 +1,3 @@
-// test/setup-network-live.test.mjs — the setup assistant's "Network applies on Next" end to end on the real server
-// (docs/setup-assistant.md): on a fresh home behind an NTLM proxy, a Test with the typed login passes, the
-// network-only POST /api/setup/apply turns the proxy on live (D8: the local proxy starts and Worca's fetch
-// dispatcher is re-installed, wired as the server's boot wires it), and step 3's Copilot sign-in, made by the
-// server itself, then reaches the corporate proxy through the local proxy, logged in with that account.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
@@ -25,11 +20,10 @@ const call = async (method, p, b) => {
   const r = await fetch(`${base}${p}`, { method, headers: JSONH, body: b === undefined ? undefined : JSON.stringify(b) });
   const text = await r.text();
   let body = {};
-  try { body = JSON.parse(text); } catch { /* not JSON */ }
+  try { body = JSON.parse(text); } catch {}
   return { status: r.status, body, text };
 };
 
-/** A stand-in for github.com behind the corporate proxy: the fake upstream tunnels every CONNECT here. */
 function githubOrigin() {
   return new Promise((resolve) => {
     const s = net.createServer((c) => { c.on('error', () => {}); c.on('data', () => c.end()); });
@@ -44,7 +38,7 @@ before(async () => {
   delete process.env.WORCA_AGENT_USER; delete process.env.WORCA_AGENT_HOME;
   process.env.HOME = sandboxHome; process.env.USERPROFILE = sandboxHome;
   process.env.WORCA_MOCK = '1';
-  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';   // the Copilot sign-in writes settings in the sandboxed HOME
+  process.env.WORCA_TEST_ALLOW_HOME_FALLBACK = '1';
   const mod = await import('../ui/server.mjs');
   testing = mod._testing;
   srv = mod.server;
@@ -52,7 +46,6 @@ before(async () => {
   base = `http://127.0.0.1:${srv.address().port}`;
   origin = await githubOrigin();
   fake = await startFakeUpstream({ scheme: 'ntlm', domain: 'ACME', user: 'jdoe', password: 'S3cret!', originPort: origin.port });
-  // The server's boot (ui/server.mjs isMain): the live egress over process.env, and D8's fetch re-install.
   live = await startLiveEgress({ env: process.env, log: () => {}, onEnvChange: () => { fetchProxy = reinstallEnvProxy(fetchProxy); } });
   testing.setLiveEgress(live);
 });
@@ -96,7 +89,7 @@ test('fresh home: Test with the typed login, the network-only apply, then a serv
 
   const heads = fake.stats.heads.length;
   const type3 = fake.stats.type3;
-  await call('POST', '/api/providers/copilot/login', {});   // the stand-in is no TLS server: the answer is an error
+  await call('POST', '/api/providers/copilot/login', {});
   const seen = fake.stats.heads.slice(heads).map((h) => h.line);
   assert.ok(seen.includes('CONNECT github.com:443 HTTP/1.1'), `the device-flow call reached the corporate proxy: ${JSON.stringify(seen)}`);
   assert.ok(fake.stats.type3 > type3, 'and logged in there with NTLM');

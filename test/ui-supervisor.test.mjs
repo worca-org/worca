@@ -1,7 +1,3 @@
-// test/ui-supervisor.test.mjs
-// The `worca ui` loop around ui/server.mjs (issue #841): plain exits, the update handoff, install
-// failure, a pre-1.14 target, junk requests, the spin guard, a stop during the install and the dry
-// run. startServer and install are scripted fakes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { superviseUi } from '../src/core/ui-supervisor.mjs';

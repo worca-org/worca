@@ -3,11 +3,6 @@
 #   docker compose -f compose.yml -f compose.broker.yml up -d
 #   (add -f compose.egress.yml as well to lock worca's network down)
 #
-# Model keys move out of the worca container into a second container from the same
-# image. worca holds no key: each claude spawn gets a short-lived token from the
-# broker, and the broker adds the real key on the way to the provider. Agents can't
-# read a key because there is none where they run.
-#
 # In .env (never ANTHROPIC_API_KEY / CLAUDE_CODE_OAUTH_TOKEN: compose.yml would hand
 # those to worca, and worca refuses to start while a key is within agents' reach):
 #
@@ -24,11 +19,7 @@ services:
       - broker
     environment:
       WORCA_BROKER_URL: http://broker:8080
-      # worca's fetch() honors HTTP(S)_PROXY (src/core/env-proxy.mjs): keep the sidecar
-      # direct, or a corporate proxy from .env gets asked for "broker" and can't resolve it.
       NO_PROXY: ${NO_PROXY:-127.0.0.1,localhost},broker
-      # The secret, or the file WORCA_BROKER_SECRET_FILE names (compose.shared.yml); without either, worca and the
-      # broker refuse to start and say so (compose cannot require one of two variables).
       WORCA_BROKER_SECRET: ${WORCA_BROKER_SECRET:-}
       WORCA_BROKER_SECRET_FILE: ${WORCA_BROKER_SECRET_FILE:-}
       WORCA_BROKER_SYSTEM_BILL_TO: ${WORCA_BROKER_SYSTEM_BILL_TO:-}
@@ -36,7 +27,7 @@ services:
       # and what to do with MCP servers that carry a literal secret (block | warn | off).
       WORCA_GH_AS_PERSON: ${WORCA_GH_AS_PERSON:-}
       WORCA_MCP_SECRETS: ${WORCA_MCP_SECRETS:-}
-      # The key lives in the broker now; these stay empty in worca.
+      # Why: empty, so compose.yml passes no model key from .env to where agents run.
       ANTHROPIC_API_KEY: ""
       CLAUDE_CODE_OAUTH_TOKEN: ""
 
@@ -44,20 +35,15 @@ services:
     image: ghcr.io/worca-org/worca:${WORCA_TAG:-latest}
     init: true
     command: ["worca", "broker"]
-    # On the allowlist's internal network too (compose.egress.yml), so a worca confined to it reaches the broker.
+    # Why: with compose.egress.yml worca is on the internal network only and reaches the broker there.
     networks:
       - default
       - internal
     environment:
-      # The broker's calls to the model providers: through the egress sidecar when there is one
-      # (http://egress:3128, compose.proxy.yml; `worca container` sets it), which logs in to the
-      # corporate proxy. Empty: direct, as before.
       HTTPS_PROXY: ${WORCA_BROKER_PROXY:-}
       HTTP_PROXY: ${WORCA_BROKER_PROXY:-}
       NO_PROXY: 127.0.0.1,localhost
       WORCA_BROKER_MODE: ${WORCA_BROKER_MODE:-single}
-      # The secret, or the file WORCA_BROKER_SECRET_FILE names (compose.shared.yml); without either, worca and the
-      # broker refuse to start and say so (compose cannot require one of two variables).
       WORCA_BROKER_SECRET: ${WORCA_BROKER_SECRET:-}
       WORCA_BROKER_SECRET_FILE: ${WORCA_BROKER_SECRET_FILE:-}
       WORCA_BROKER_VAULT_KEY: ${WORCA_BROKER_VAULT_KEY:-}
@@ -74,11 +60,10 @@ services:
       WORCA_IDENTITY_TRUSTED_PROXIES: ${WORCA_BROKER_IDENTITY_TRUSTED_PROXIES:-}
       WORCA_BROKER_DEFAULT_DAILY_USD: ${WORCA_BROKER_DEFAULT_DAILY_USD:-}
       WORCA_BROKER_DEFAULT_MONTHLY_USD: ${WORCA_BROKER_DEFAULT_MONTHLY_USD:-}
-      # "Push as me": the GitHub App or OAuth App people sign in with on the key page.
       WORCA_BROKER_GITHUB_CLIENT_ID: ${WORCA_BROKER_GITHUB_CLIENT_ID:-}
       WORCA_BROKER_GITHUB_CLIENT_SECRET: ${WORCA_BROKER_GITHUB_CLIENT_SECRET:-}
       WORCA_BROKER_GITHUB_SCOPES: ${WORCA_BROKER_GITHUB_SCOPES:-repo}
-      # The image's /worca is owned by the worca user, so a named volume there is too.
+      # Why: the image's worca user owns /worca, so a fresh volume is writable there.
       WORCA_BROKER_DATA_DIR: /worca/broker
     volumes:
       - broker-data:/worca
@@ -88,8 +73,7 @@ services:
       timeout: 5s
       start_period: 10s
       retries: 3
-    # No published ports: worca reaches the broker on the compose network. In multi mode
-    # the key page (8081) is published through cloudflared or a reverse proxy, never 8080.
+    # Why: never publish 8080, the proxy and the internal API; in multi mode the key page is 8081.
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -102,6 +86,5 @@ volumes:
   broker-data:
 
 networks:
-  # compose.egress.yml declares the same network; with the broker alone it only holds the broker.
   internal:
     internal: true

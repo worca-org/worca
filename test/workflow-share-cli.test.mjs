@@ -1,6 +1,3 @@
-// test/workflow-share-cli.test.mjs
-// `worca workflow export --format json|plugin` and `worca workflow import`
-// (issue #421), spawned like workflow-export-cli.test.mjs.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, readFile, writeFile } from 'node:fs/promises';
@@ -110,10 +107,8 @@ test('workflow export --format plugin --target writes a linkable folder; --dry-r
   assert.match(r.stdout, /plugin "shared-default" v0\.1\.0 at /);
   assert.match(r.stdout, /worca plugin link /);
   assert.ok(existsSync(join(dir, 'worca-cc-plugin.json')));
-  // The recipient side: the folder lints clean under the CLI's own validator.
   const v = await run(['plugin', 'validate', dir, '--strict']);
   assert.equal(v.code, 0, v.stderr + v.stdout);
-  // Re-export: all no-op, version unchanged.
   const again = await run(['workflow', 'export', 'wf_default', '--format', 'plugin', '--target', dir]);
   assert.equal(again.code, 0, again.stderr);
   assert.doesNotMatch(again.stdout, /wrote\t/);

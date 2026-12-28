@@ -1,4 +1,3 @@
-// test/ask-prompt-codex.test.mjs — the Codex prompt variant (cascading-settings-design.md §4.6 "Prompt"); the Claude text is unchanged.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ASK_SYSTEM_RULES, ASK_CODEX_REWRITES, codexSystemRules, copilotSystemRules, noGitSystemRules, buildSystemPrompt, renderWebSection, codexMemoryLine } from '../src/core/ask/prompt.mjs';

@@ -1,6 +1,3 @@
-// src/cli/extension.mjs — `worca extension`: where the browser extension packaged with @worca/app is, and how to
-// install it (docs/browser-extension.md#install). Takes { out, err, c, fail } from the CLI plus an injectable `info`
-// and `open`, so tests never spawn a file manager.
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { EXTENSION_BROWSERS, EXTENSION_BUILD_COMMAND, extensionBuilds, installSteps, PACKAGE_ROOT } from '../core/extension-package.mjs';
@@ -19,21 +16,19 @@ Usage:
   See docs/browser-extension.md.
 `;
 
-/** [command, args] that opens a folder on this platform. */
 export function openCommand(platform, path) {
   if (platform === 'darwin') return ['open', [path]];
   if (platform === 'win32') return ['explorer', [path]];
   return ['xdg-open', [path]];
 }
 
-/** Best-effort, detached; never throws, never keeps the CLI alive (explorer exits 1 even on success). */
 function openFolder(path, platform = process.platform) {
   const [cmd, args] = openCommand(platform, path);
   try {
     const p = spawn(cmd, args, { stdio: 'ignore', detached: true });
     p.on('error', () => {});
     p.unref();
-  } catch { /* no file manager here: the path is printed anyway */ }
+  } catch {}
 }
 
 function parse(argv, fail) {

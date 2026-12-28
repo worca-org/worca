@@ -1,5 +1,3 @@
-// Slice 2 of the design language: Settings forms are divided rows, and the theme proof measures the
-// form and data pages (docs/design-system.md › Cards versus divided rows).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -38,14 +36,10 @@ test('Settings: no per-view rule re-widens a field to the old full-width grey ba
 });
 
 test('no older layout rule overrides a divided row or a table (web UI review cycle 1)', () => {
-  // The member table reuses .ws-members: the chip list's flex rule must not reach the table.
   assert.doesNotMatch(CSS, /(?:^|[\s,}])\.ws-members(?::empty)?\s*\{[^}]*display:/m);
   assert.match(CSS, /div\.ws-members\{display:flex;/);
-  // Chat notification rows are switch drows: no flex rule re-lays them out.
   assert.doesNotMatch(CSS, /\.chat-event-row[^{]*\{[^}]*display:/);
-  // A wide row's table host fills the row, so the table's container query sees the row's width.
   assert.match(CSS, /\.drow\.drow-wide > \.drow-control > :is\([^)]*#tagDimsEditor[^)]*\)\{flex:1 1 auto;min-width:0;\}/);
-  // On phones a wrapped select fills the row like an input.
   assert.match(CSS, /@container drows \(max-width:560px\)\{[^@]*\.drow-control > \.select-wrap\{flex:1 1 auto;min-width:0;\}/);
 });
 

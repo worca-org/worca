@@ -1,11 +1,12 @@
-// test/workflow-test-judge.test.mjs — the judge call (plans/workflow-tests-part4-plan.md D88–D91), on a fake helperCall: free.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { _resetForTests } from '../src/core/db.mjs';
-import { judgeCriterion, modelCall } from '../src/core/workflow-tests/judge.mjs';
+import { judgeCriterion, modelCall, firstLine } from '../src/core/workflow-tests/judge.mjs';
 import { JUDGE_SYSTEM_PROMPT, judgeSystemPrompt, fenceTag, parseJudgeReply, proofFound, mockJudgement, clipText, judgePrompt, fenced, CHANGES_HEADING } from '../src/core/workflow-tests/judge-prompt.mjs';
+import { worcaHome } from '../src/core/projects.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 let home;
@@ -14,7 +15,6 @@ after(async () => { _resetForTests(); delete process.env.WORCA_HOME; await rm(ho
 
 const RESULT = '## Success metric\n\nCut export-related support tickets by 60% within one quarter, counted by the “Export” tag.\n\n## Risks\n\nLarge accounts.';
 const reply = (o) => JSON.stringify(o);
-/** A fake helperCall: answers from `texts` in turn, each costing `cost`; records every call's arguments. */
 function fake(texts, { cost = 0.01, fail = null } = {}) {
   const calls = [];
   return { calls, d: { scratch: () => home, userSignIn: () => false, mock: () => false, budget: () => ({ blocked: false }),
@@ -47,7 +47,6 @@ test('proofFound: parts of at least 3 characters, in order; CRLF still works', (
 });
 
 test('proofFound in a project diff: code quoted as it reads in the file, without the diff\'s +, - and space marks', () => {
-  // Pre-merge paid check: Haiku quoted the added test as code, every try, and every verdict was "Not checked".
   const subject = ['No written result.', '', CHANGES_HEADING,
     'diff --git a/src/total.mjs b/src/total.mjs', '--- a/src/total.mjs', '+++ b/src/total.mjs', '@@ -3,4 +3,4 @@',
     ' export function lineTotal(qty, unitNet, vatRate) {', '   const gross = qty * unitNet * (1 + vatRate);',
@@ -129,6 +128,15 @@ test('the call: no tools, Worca\'s system prompt replaces Claude Code\'s, no tra
   assert.equal(g.calls[0].claudeOptions.settingSources, undefined, 'the user settings carry the sign-in: kept, as the interview does');
 });
 
+test('every check runs in a folder of its own that stays empty, so no settings, hooks or CLAUDE.md load into it', async () => {
+  const f = fake(['{}']);
+  const { scratch: _own, ...d } = f.d;
+  for (const prompt of ['one', 'two']) await modelCall({ model: 'm', system: 'S', prompt }, d);
+  const cwd = join(worcaHome(), 'tmp', 'workflow-tests', 'judge');
+  assert.deepEqual(f.calls.flatMap((c) => [c.cwd, c.claudeOptions.cwd]), [cwd, cwd, cwd, cwd]);
+  assert.deepEqual(readdirSync(cwd), []);
+});
+
 test('judgeCriterion: met with proof, booked once', async () => {
   const f = fake([reply({ verdict: 'met', reason: 'It names 60% and how it is counted.', proof: 'Cut export-related support tickets by 60%' })]);
   const booked = [];
@@ -136,12 +144,10 @@ test('judgeCriterion: met with proof, booked once', async () => {
   assert.deepEqual([j.met, j.proofFound, j.error, j.costUsd], [true, true, null, 0.01]);
   assert.deepEqual(booked, [[0.01, 'billed']]);
   assert.equal(f.calls.length, 1);
-  // P4-Q17: a reply whose cost Worca could not learn is booked as $0 'unknown', never skipped.
   const unknown = { ...f.d, helperCall: async () => ({ text: reply({ verdict: 'met', reason: 'It names 60%.', proof: 'Cut export-related support tickets by 60%' }), costUsd: 0, costKind: 'unknown' }) };
   const seen = [];
   await judgeCriterion({ criterion: 'Names a success metric with a number', subject: RESULT, model: 'm', book: (u, k) => seen.push([u, k]) }, unknown);
   assert.deepEqual(seen, [[0, 'unknown']]);
-  // Final review M2: a failed call whose cost is unknown books a $0 'unknown' row too.
   const failed = { ...f.d, helperCall: async () => { throw Object.assign(new Error('no reply'), { costUsd: 0, costKind: 'unknown' }); } };
   const seen2 = [];
   const jf = await judgeCriterion({ criterion: 'Names a success metric with a number', subject: RESULT, model: 'm', book: (u, k) => seen2.push([u, k]) }, failed);
@@ -182,4 +188,9 @@ test('judgeCriterion: the limit, a failed call, no result and mock make no paid 
   assert.deepEqual([mock.met, mock.costUsd, f.calls.length], [true, 0, 0]);
   const env = await judgeCriterion({ criterion: 'Names a success metric', subject: RESULT, model: 'm' }, { ...f.d, mock: () => true });
   assert.deepEqual([env.met, f.calls.length], [true, 0], 'WORCA_MOCK=1: free');
+});
+
+test('firstLine: a failed call\'s detail is its first non-blank line, trimmed, at most 300 characters', () => {
+  assert.equal(firstLine(new Error('\n  no reply  \n    at x (y.mjs:1:1)')), 'no reply');
+  assert.equal(firstLine(new Error('y'.repeat(400))), 'y'.repeat(300));
 });

@@ -1,4 +1,3 @@
-// test/connectors-shell.test.mjs — the Connectors page frame: tabs, toolbar, pure filters, states, arrow-key move.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
@@ -68,7 +67,6 @@ test('renderTabs: link tabs, only the selected one is current, counts hidden unt
   const head = renderHead(doc, { tabs: nav, actions: [doc.createElement('button')] });
   assert.ok(head.querySelector('.mk-head-actions button') && head.firstChild === nav);
   assert.deepEqual([...head.children].map((n) => n.className), ['tabs mk-tabs', 'mk-head-actions'], 'no How it works button given: the head is the tabs and the actions');
-  // The page's How it works button ends the head, in the same slot span Marketplace's head has (one CSS rule).
   const howto = doc.createElement('button');
   const withHowto = renderHead(doc, { tabs: renderTabs(doc, { view: 'sets', counts: {} }), actions: [], howto });
   assert.deepEqual([...withHowto.children].map((n) => n.className), ['tabs mk-tabs', 'mk-head-actions', 'howto-slot']);

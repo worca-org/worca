@@ -1,5 +1,3 @@
-// test/workflows-pr-fix.test.mjs — the reserved PR fix workflow (wf_pr_fix) every Watch PR fix run
-// starts. It ships with worca, so a fresh home with no saved workflows can still run it.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { useTempHome } from './helpers/temp-home.mjs';
@@ -52,7 +50,6 @@ test('a save cannot claim the reserved id and a delete is refused', async () => 
   assert.equal(saved.id, 'wf_mine-too', 'an explicit reserved id falls back to the slug of the name');
   assert.equal((await writeGraphWorkflow({ name: 'pr fix', nodes: [], wires: [] })).id, 'wf_pr-fix', 'no name slugs onto it');
   assert.equal(await deleteWorkflow('wf_pr_fix'), false);
-  // A rogue row with the id is hidden, undeletable and never wins over the constant.
   getDb().prepare(`INSERT INTO workflows (id, name, domain, version, steps, feedbacks, graph, created_at, updated_at)
     VALUES ('wf_pr_fix', 'Rogue', 'coding', 2, '[]', '[]', '{"nodes":[],"wires":[]}', '1970-01-01T00:00:00.000Z', '1970-01-01T00:00:00.000Z')`).run();
   assert.equal(await deleteWorkflow('wf_pr_fix'), false);

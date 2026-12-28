@@ -1,14 +1,10 @@
-// test/ask-command-tools.test.mjs
-// Ask agent mode (#574): the five command tools (tools.mjs) and the MCP child's HTTP bridge (command-deps.mjs).
-// The tools are hidden unless the parent handed WORCA_ASK_COMMANDS + ASK_COMMAND_TOKEN to the child.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAskTools } from '../src/core/ask/tools.mjs';
+import { createAskTools } from './helpers/ask-tools.mjs';
 import { defaultCommandDeps } from '../src/core/ask/command-deps.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { redactAskText } from '../src/core/ask/redact.mjs';
 
-// A reader-only bundle shaped like test/ask-web-tools.test.mjs's `fake`.
 const fake = {
   buildCatalog: async () => ({ projects: [], workspaces: [], workflows: [] }),
   listAllPipelines: async () => [],
@@ -35,7 +31,7 @@ const names = (t) => t.list().map((d) => d.name);
 
 test('no WORCA_ASK_COMMANDS ⇒ no bundle (tools hidden)', () => {
   assert.deepEqual(defaultCommandDeps({ env: {} }), {});
-  assert.deepEqual(defaultCommandDeps({ env: { WORCA_ASK_COMMANDS: JSON.stringify({ url: 'http://127.0.0.1:1/api/ask/commands' }) } }), {}); // no token
+  assert.deepEqual(defaultCommandDeps({ env: { WORCA_ASK_COMMANDS: JSON.stringify({ url: 'http://127.0.0.1:1/api/ask/commands' }) } }), {});
 });
 
 test('the five tools are last, in order, only with the bundle', () => {

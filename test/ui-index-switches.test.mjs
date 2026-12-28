@@ -1,4 +1,3 @@
-// F-4 / F-6: every input.sw-input announces as a switch; the toast region stays last in DOM order.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

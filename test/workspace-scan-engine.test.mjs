@@ -1,4 +1,3 @@
-// test/workspace-scan-engine.test.mjs — which engine a scan runs on (scanEngineFor) and whether a stored pick fits it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { scanEngineFor, scanPickUsable } from '../src/core/workspace-scan-engine.mjs';

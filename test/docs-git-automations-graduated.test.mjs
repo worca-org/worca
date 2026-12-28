@@ -1,4 +1,3 @@
-// test/docs-git-automations-graduated.test.mjs — the docs say Git event automations are out of Labs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

@@ -1,5 +1,3 @@
-// test/requirements-9c-golden.test.mjs — 9c's guard: on Claude every Requirements step hands the runner exactly
-// today's options (plans/requirements-9c-design.md §8.1). Written before any 9c change; never edited after.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -18,7 +16,6 @@ useTempHome(after);
 beforeEach(() => { delete process.env.WORCA_MOCK; delete process.env.ORCH_MOCK; });
 
 const h = (s) => createHash('sha256').update(String(s)).digest('hex').slice(0, 12);
-/** Paths and prompts vary per run: keep every key, replace those values by a stable token. */
 function normalize(o) {
   const out = {};
   for (const [k, v] of Object.entries(o).sort(([a], [b]) => a.localeCompare(b))) {
@@ -26,7 +23,6 @@ function normalize(o) {
     if (k === 'cwd' || k === 'readGuard') out[k] = '<path>';
     else if (k === 'prompt') out[k] = '<prompt>';
     else if (k === 'systemPrompt') out[k] = h(v);
-    // The shared deny list is a long constant: keep it as its length and a hash of the exact list (same on every machine).
     else if (k === 'permissionRules') out[k] = { ...v, deny: v.deny && `${v.deny.length} rules #${h(JSON.stringify(v.deny))}` };
     else if (k === 'allowedTools') out[k] = v.map((t) => (t.startsWith('Read(') ? 'Read(<copy>)' : t));
     else out[k] = v;
@@ -35,11 +31,9 @@ function normalize(o) {
 }
 
 const scratch = [];
-after(() => { for (const d of scratch) { try { rmSync(d, { recursive: true, force: true, maxRetries: 3 }); } catch { /* best effort */ } } });
+after(() => { for (const d of scratch) { try { rmSync(d, { recursive: true, force: true, maxRetries: 3 }); } catch {} } });
 const tmp = (p) => { const d = realpathSync(tmpDir(p)); scratch.push(d); return d; };
 
-/** A fake runner that records every call's options and answers the queued replies (objects are sent as JSON). A guarded
- *  call (readGuard set) shows one Read of its copy on the stream and returns the guard's decision for it, as the real runner would. */
 function fakeRunner(replies, { guarded = false } = {}) {
   const calls = [];
   const runClaudeImpl = async (opts) => {
@@ -88,7 +82,7 @@ const EXPECTED_ROUND = {
   settingSources: [ 'project' ],
   spawnKind: 'aux',
   strictMcpConfig: true,
-  systemPrompt: '08ac14664c58',   // the round prompt now states the spec-item limit (requirements-item-length.test.mjs)
+  systemPrompt: '08ac14664c58',
   systemPromptMode: 'replace',
   tools: []
 };
@@ -119,7 +113,7 @@ const EXPECTED_BRIEF = {
   modelEnv: undefined,
   noSessionPersistence: true,
   permissionMode: 'acceptEdits',
-  permissionRules: { deny: '58 rules #ae99ff2059c0' },   // + the proxy login, /run/secrets (and /var/run), the egress data (#1619), the secret vault (#1521), tmp/guide-check
+  permissionRules: { deny: '59 rules #fe3d136d9635' },
   prompt: '<prompt>',
   settingSources: [ 'project' ],
   spawnKind: 'aux',
@@ -137,7 +131,7 @@ const EXPECTED_INLINE_READ = {
   modelEnv: undefined,
   noSessionPersistence: true,
   permissionMode: 'acceptEdits',
-  permissionRules: { deny: '58 rules #ae99ff2059c0' },   // + the proxy login, /run/secrets (and /var/run), the egress data (#1619), the secret vault (#1521), tmp/guide-check
+  permissionRules: { deny: '59 rules #fe3d136d9635' },
   prompt: '<prompt>',
   settingSources: [ 'project' ],
   spawnKind: 'aux',
@@ -156,7 +150,7 @@ const EXPECTED_GUARDED_READ = {
   modelEnv: undefined,
   noSessionPersistence: true,
   permissionMode: 'acceptEdits',
-  permissionRules: { deny: '58 rules #ae99ff2059c0' },   // + the proxy login, /run/secrets (and /var/run), the egress data (#1619), the secret vault (#1521), tmp/guide-check
+  permissionRules: { deny: '59 rules #fe3d136d9635' },
   prompt: '<prompt>',
   readGuard: '<path>',
   settingSources: [ 'project' ],

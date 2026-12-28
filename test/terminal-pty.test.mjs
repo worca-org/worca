@@ -1,6 +1,6 @@
-// test/terminal-pty.test.mjs — one handle over node-pty or plain pipes (#573).
 import { test, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +8,7 @@ import { loadPty, _resetPtyForTests, spawnTerminal, descendantPids, killDescenda
   parseWinRows, parseWmicRows, shellPidFrom, winShellPidSync, winShellPid, parseMsysPs, msysPsFor, msysCommandPids, killTree, killWinPids,
   killWinCommands, endWinTerminal, winReapable, signalDescendants, isSafeWinBashPath, terminalReapOptions } from '../src/core/terminal/pty.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 afterEach(() => _resetPtyForTests());
 const scratch = tmpDir('term-pty-');
@@ -50,7 +51,6 @@ test('spawnHelperStatus finds the platform helper and reports its exec bit; doct
   assert.deepEqual(good, [{ path: helper, executable: true }]);
   assert.equal(spawnHelperDoctorLine(good), `node-pty spawn-helper: ok (${helper})`);
 
-  // No helper shipped for this platform (Linux without a build, Windows): nothing to check.
   assert.deepEqual(spawnHelperStatus(join(scratch, 'none'), { platform: 'linux', arch: 'x64' }), []);
   assert.equal(spawnHelperDoctorLine([]), 'node-pty spawn-helper: none for this platform (nothing to check)');
 });
@@ -76,9 +76,7 @@ test('pipes: stdout and stderr both arrive; CR becomes LF on the way in; exit co
 
 test('pipes: a lone Ctrl+D closes stdin, so the program reading it sees end-of-input', async () => {
   const h = spawnTerminal({ file: '/bin/sh', args: [], cwd: tmpdir(), env: { PATH: process.env.PATH }, pty: null });
-  // A shell reading a pipe may take the next line with this one (dash does), and then run it itself
-  // ("hello: not found", exit 127). The whole line is parsed before it runs, so once "ready" is out the
-  // shell is not reading, and what comes next goes to cat.
+  // Why: dash may read the next line with this one and run it itself, so cat must hold stdin first.
   let seen = '';
   const ready = new Promise((resolve) => h.onData((d) => { seen += d; if (seen.includes('ready')) resolve(); }));
   const done = collect(h);
@@ -116,6 +114,38 @@ test('killDescendants ends a child the shell started, and leaves the shell', { s
   assert.equal(pidAlive(h.pid), false);
 });
 
+test('a Worca that exits without closing its terminals leaves no shell and no command running', { skip: process.platform === 'win32' }, async () => {
+  const host = `import { spawnTerminal } from ${JSON.stringify(new URL('../src/core/terminal/pty.mjs', import.meta.url).href)};
+    const args = ['-c', 'set -m 2>/dev/null; sleep 30 & echo $$ $!; wait; kill -STOP $$'];
+    spawnTerminal({ file: '/bin/sh', args, cwd: '/', env: { PATH: process.env.PATH }, pty: null }).onData((pids) => { console.log(pids); process.exit(0); });`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', host], { encoding: 'utf8' });
+  const pids = r.stdout.trim().split(' ').map(Number);
+  assert.ok(pids.length === 2 && pids.every((p) => p > 1), r.stdout + r.stderr);
+  try { await waitFor(() => !pids.some(pidAlive)); } finally { for (const p of pids) try { process.kill(p, 'SIGKILL'); } catch {} }
+});
+
+test('a signal, a resize or typed text for a shell that is gone already throws nothing', () => {
+  const gone = spawnSync(process.execPath, ['--version']).pid;
+  const fail = () => { throw new Error('the shell is gone'); };
+  let exit;
+  const pty = { spawn: () => ({ pid: gone, write: fail, resize: fail, kill: fail, onData() {}, onExit: (cb) => { exit = cb; } }) };
+  const h = spawnTerminal({ file: 'sh', cwd: tmpdir(), env: {}, pty });
+  h.signal('SIGTERM');
+  h.resize(80, 24);
+  h.write('ls\r');
+  exit({ exitCode: 0 });
+});
+
+test('pipes: typing into a shell that closed its input does not crash the server', { skip: process.platform === 'win32' }, async () => {
+  const h = spawnTerminal({ file: '/bin/sh', args: ['-c', 'exec <&-; echo closed; exec sleep 30'], cwd: tmpdir(), env: { PATH: process.env.PATH }, pty: null });
+  const done = collect(h);
+  await new Promise((resolve) => { h.onData(resolve); });
+  h.write('ls\n');
+  await new Promise((resolve) => { setImmediate(resolve); });
+  h.signal('SIGKILL');
+  assert.equal((await done).signal, 'SIGKILL');
+});
+
 test('pty: the real thing, when node-pty is installed here', { skip: !loadPty({}).pty }, async () => {
   const h = spawnTerminal({ file: '/bin/sh', args: [], cwd: tmpdir(), env: { PATH: process.env.PATH, TERM: 'xterm-256color' }, cols: 80, rows: 24 });
   assert.equal(h.mode, 'pty');
@@ -126,7 +156,6 @@ test('pty: the real thing, when node-pty is installed here', { skip: !loadPty({}
   assert.equal(r.exitCode, 0);
 });
 
-// Over pipes Git for Windows' bin\bash.exe (10) has TWO children: conhost.exe and usr\bin\bash.exe (11, the real shell).
 const LAUNCH = [[10, 1, 100, 'bash.exe'], [12, 10, 110, 'conhost.exe'], [11, 10, 111, 'bash.exe']];
 
 test('parseWinRows / parseWmicRows read the CIM and wmic listings', () => {
@@ -160,7 +189,6 @@ test('winShellPid (async) gives the same answer through an async runner', async 
   assert.equal(await winShellPid(10, async () => ({ status: 0, stdout: '10 1 100 bash.exe\n11 10 111 bash.exe\n' })), 11);
 });
 
-// `ps -a` of Git for Windows (a status letter may lead a row), captured on Windows 11 with `sleep 21 | cat` running.
 const MSYS_PS = [
   '      PID    PPID    PGID     WINPID   TTY         UID    STIME COMMAND',
   '     1452       1    1452      19752  ?        1867213 12:17:51 /usr/bin/bash',
@@ -219,7 +247,7 @@ test('killWinCommands ends the shell\'s commands, never the shell; endWinTermina
 
 test('winReapable (boot reap): only the recorded shell, started before the pid file was last written', () => {
   const sinceMs = Date.UTC(2026, 9, 30, 12, 0, 0);
-  const ft = (ms) => (ms + 11644473600000) * 10000;              // a FILETIME, as the CIM line prints it
+  const ft = (ms) => (ms + 11644473600000) * 10000;
   const cim = (createdMs, name = 'bash.exe') => (file, args) => {
     assert.equal(file, 'powershell.exe');
     assert.match(args.at(-1), /ProcessId=10 OR ParentProcessId=10/);
@@ -231,6 +259,7 @@ test('winReapable (boot reap): only the recorded shell, started before the pid f
   assert.equal(winReapable(10, { shell, sinceMs, run: cim(sinceMs + 60000) }), false, 'started after the file was written: a recycled pid');
   assert.equal(winReapable(10, { shell, sinceMs, run: cim(sinceMs - 60000, 'notepad.exe') }), false, 'another program has the pid');
   assert.equal(winReapable(10, { shell, sinceMs, run: () => ({ status: 1, stdout: '' }) }), false, 'CIM failed: unknown, never killed');
+  assert.equal(winReapable(10, { shell, sinceMs, run: () => ({ status: 0, stdout: '10 1 0 bash.exe\r\n' }) }), false, 'listed without a creation time: unknown, never killed');
   assert.equal(winReapable(10, { shell: null, sinceMs, run: () => { throw new Error('never'); } }), false, 'an old row without a shell');
   assert.equal(winReapable('10; x', { shell, sinceMs, run: () => { throw new Error('never'); } }), false);
 });
@@ -240,7 +269,6 @@ test('Windows: SIGINT and the POSIX killers stay no-ops on win32', () => {
   assert.equal(killDescendants(10, 'win32', () => { throw new Error('never'); }), 0);
 });
 
-// ── terminalReapOptions: the boot-reap wiring, with ps.exe only from a shell worca itself would pick ──
 const TRUSTED = 'C:\\Program Files\\Git\\bin\\bash.exe';
 const reapHarness = (rows, over = {}) => {
   const sinceMs = Date.UTC(2026, 9, 30, 12, 0, 0);
@@ -259,7 +287,7 @@ const reapHarness = (rows, over = {}) => {
 
 test('terminalReapOptions (win32): ps.exe only from a trusted shell; a tampered pid-file shell still reaps the launcher but runs no ps.exe', () => {
   const { opts, calls } = reapHarness([{ pid: 500, shell: 'D:\\evil\\bin\\bash.exe' }, { pid: 600, shell: 'C:/Program Files/Git/bin/BASH.EXE' }],
-    { exists: (f) => f === 'C:\\Program Files\\Git\\usr\\bin\\ps.exe' });
+    { exists: (f) => ['C:\\Program Files\\Git\\usr\\bin\\ps.exe', 'D:\\evil\\bin\\ps.exe'].includes(f) });
   opts.kill(500);
   assert.ok(!calls.some((c) => c[0].endsWith('ps.exe')), 'no ps.exe ran');
   assert.ok(!calls.some((c) => c.join(' ').includes('D:\\evil')));

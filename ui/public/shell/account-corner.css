@@ -1,10 +1,3 @@
-/* ---------- The account corner and its menu (account-menu.mjs) ---------- */
-/* The corner closes the foot band: the avatar in its usage rings (usage-view.mjs), the name, an up-down
-   glyph. The outer ring is the Session window, the inner one the long window (Week, else Day), each the
-   provider closest to its limit (data-usage-s / data-usage-l: none | ok | warn | over); a slot nobody
-   reports draws no ring, and the avatar shrinks to 24px while the inner ring is drawn. Spend is the spend
-   card's, never a ring. An ink dot with a panel-coloured walking person (icons.mjs stepped-out, the
-   switch's on pairing) says "away" (data-presence). On the rail only the avatar, its rings and its dot show. */
 .acct{display:flex;align-items:center;gap:9px;width:100%;height:46px;padding:0 8px 0 4px;border:0;border-radius:var(--r-sm);
   background:transparent;color:var(--ink);font-family:inherit;text-align:left;cursor:pointer;}
 .acct:hover,.acct[aria-expanded="true"]{background:var(--field);}
@@ -30,35 +23,18 @@
 .acct-updown{width:14px;height:14px;flex:none;fill:none;stroke:var(--ink-3);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;}
 .sidebar.collapsed .acct{width:auto;padding:0 2px;}
 .sidebar.collapsed .acct-name,.sidebar.collapsed .acct-updown{display:none;}
-/* #841: "Update available" in the sidebar foot, only while outdated (the [hidden] rule hides it otherwise). */
 .side-update{display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:var(--r-sm);font-size:12px;font-weight:600;color:var(--amber-ink-strong);text-decoration:none;}
 .side-update:hover{background:var(--field);}
 .side-update-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--amber);}
 .sidebar.collapsed .side-update{justify-content:center;padding:6px 0;}
 .sidebar.collapsed .side-update-label{display:none;}
 
-/* The menu opens upward from the corner, Interface mode's side menu beside it: two .nav-fly
-   popups (side-flyout.mjs keeps them inside the viewport). The menu is one white sheet (the
-   popups' --panel, so it stands off the grey sidebar) with 12px corners and 6px of padding
-   round its sections, top to bottom: the level card (with "Signed in as"), the spend card with
-   Usage, the switches, then the preferences. The level, spend and identity cards are flat on the
-   --panel sheet with 6px 9px of padding, so their text lines up with the rows' 9px icon column;
-   each .msect run of rows sits on the sheet, its 32px rows led by a 16px --ink-2 icon. No headings:
-   between each shown section and the next, 4px, a 1px --line hairline that stops 6px short of the
-   content on both sides, 4px (the identity card straight after the level card gets a 6px gap
-   instead, and Usage straight under the spend card none). Appearance is one row: its icon and
-   label left, a compact segmented control right. The menu scrolls on a short window. Small grey
-   text is --ink-2; amber and red figures on a card take the -strong inks on --panel; a row's
-   hover is --hover. */
 .nav-fly.acct-menu{width:258px;max-height:calc(100vh - 16px);overflow-y:auto;gap:0;padding:6px;}
 .acct-menu > :not([hidden]) ~ :not([hidden]){position:relative;margin-top:9px;}
 .acct-menu > :not([hidden]) ~ :not([hidden])::before{content:"";position:absolute;top:-5px;left:6px;right:6px;height:1px;background:var(--line);}
 .acct-menu > .acct-spend:not([hidden]) + .usage-sect:not([hidden]){margin-top:0;}
 .acct-menu > .acct-spend:not([hidden]) + .usage-sect:not([hidden])::before{content:none;}
 .nav-fly.lvl-menu{width:236px;max-height:calc(100vh - 16px);overflow-y:auto;}
-/* The Usage submenu (usage-view.mjs renderUsageMenu): "Limits", then one block per provider (its name and
-   "as of" on one line), one row per window: a mini ring, Session / Week / Day, the figure and "resets …".
-   Blocks are divided by the menu's inset hairline. Amber and red figures take the -strong inks. */
 .nav-fly.usage-menu{width:300px;max-height:calc(100vh - 16px);overflow-y:auto;gap:0;padding:6px;}
 .usage-menu > .uw-block ~ .uw-block{position:relative;margin-top:9px;}
 .usage-menu > .uw-block ~ .uw-block::before{content:"";position:absolute;top:-5px;left:6px;right:6px;height:1px;background:var(--line);}
@@ -70,7 +46,9 @@
 .uw-pct{font:600 var(--fs-body)/1.4 var(--sans);color:var(--ink);font-variant-numeric:tabular-nums;}
 .uw-row[data-tone="warn"] .uw-pct{color:var(--amber-ink-strong);}
 .uw-row[data-tone="over"] .uw-pct{color:var(--red-ink-strong);}
-.uw-reset{justify-self:end;white-space:nowrap;font:400 var(--fs-meta)/1.4 var(--sans);color:var(--ink-2);font-variant-numeric:tabular-nums;}
+.uw-reset:not(.is-dated){width:max-content;max-width:10em;}
+.uw-reset{justify-self:end;text-align:right;font:400 var(--fs-meta)/1.4 var(--sans);color:var(--ink-2);font-variant-numeric:tabular-nums;}
+.uw-piece{white-space:nowrap;}
 .mcard{display:flex;flex-direction:column;padding:6px 9px;border-radius:var(--r-sm);}
 .mc-head{display:flex;align-items:center;gap:8px;min-height:24px;margin-bottom:8px;}
 .mini-ring{width:18px;height:18px;flex:none;transform:rotate(-90deg);}
@@ -98,8 +76,6 @@
 .mi[aria-expanded="true"]{background:var(--hover);}
 .mi[aria-current="page"]{font-weight:500;}
 .mi[aria-disabled="true"]{cursor:default;color:var(--ink-2);}
-/* line-height:1.4 keeps g, p and y inside the label: its overflow:hidden (the ellipsis) would
-   clip them at the row's line-height:1 (the .nav label rule does the same). */
 .mi-lbl{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;line-height:1.4;}
 .mi-val{flex:none;font:400 12px/1 var(--sans);color:var(--ink-2);}
 .mi-chev{width:14px;height:14px;flex:none;margin-left:2px;fill:none;stroke:var(--ink-2);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;}
@@ -107,12 +83,7 @@
 .mi .mi-ic{color:var(--ink-2);}
 .mi-hint{flex:none;font:400 11px/1 var(--sans);color:var(--ink-2);}
 .away-item[data-state="away"] .mi-ic,.away-item[data-state="away"] .mi-hint{color:var(--slate-ink);}
-/* The switch rows (Away, Keep awake): a .mi row whose whole box is the control (menuitemcheckbox); the
-   .switch at its right edge only shows aria-checked, so it takes no pointer of its own. The label's
-   flex:1 pushes the hint and the switch right; the hint sits 10px (the row gap) before the switch. */
 .sw-item .switch{pointer-events:none;}
-/* Appearance, the first preferences row, 40px: its 16px --ink-2 icon in the rows' icon column and its
-   label, then three 30px icon segments (System · Light · Dark) on a compact --field track, the picked one raised. */
 .theme-sect{display:flex;align-items:center;gap:10px;height:40px;padding:0 4px 0 9px;}
 .theme-sect > .mi-ic{color:var(--ink-2);}
 .theme-k{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:400 13px/1.4 var(--sans);color:var(--ink);}
@@ -123,8 +94,6 @@
 .theme-ic:hover{color:var(--ink);}
 .theme-ic.on{background:var(--surface);color:var(--ink);box-shadow:var(--knob-shadow);}
 .theme-ic:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;}
-/* The free-request row closes the spend card: a --line rule (the menu's divider token on --panel),
-   then the label and the count in the Spent row's type. Alone in the card it needs no rule. */
 .mc-free{height:auto;margin-top:8px;padding:8px 0 0;border-top:1px solid var(--line);border-radius:0;}
 .mc-free:first-child{margin-top:0;padding-top:0;border-top:0;}
 .mc-free:hover{background:transparent;}
@@ -146,7 +115,6 @@
 .lv-opt[aria-checked="true"] .lv-check{visibility:visible;}
 @media (prefers-reduced-motion: reduce){.acct-ring .arc{transition:none;}}
 
-/* The Settings budget readout's meter (renderBudgetReadout: meterEl names the fill "<class>-fill"). */
 .spend-ind-meter{display:block;height:6px;border-radius:var(--r-sm);background:var(--blue-bg);margin-top:8px;overflow:hidden;}
 .spend-ind-meter-fill{display:block;height:100%;border-radius:var(--r-sm);background:var(--blue-ink);}
 

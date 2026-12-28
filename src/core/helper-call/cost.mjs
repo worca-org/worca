@@ -1,4 +1,3 @@
-// src/core/helper-call/cost.mjs — what one helper call cost, and what a step will cost (plans/requirements-9c-design.md D9, D14).
 import * as config from '../config.mjs';
 import { chatModelRates as realChatModelRates } from '../ask/chat-price.mjs';
 import { chatDescriptor as realChatDescriptor } from '../engines/chat.mjs';
@@ -12,7 +11,6 @@ const median = (xs) => {
 };
 const round4 = (n) => Math.round(n * 1e4) / 1e4;
 
-/** The per-Mtok rates worca prices `model` at on `engine`, or null: Claude's live rates, else the chat engine's. */
 export function ratesFor(engine, model, deps = {}) {
   const live = deps.liveCostRates || config.liveCostRates;
   if (!engine || engine === 'claude') return live(model);
@@ -27,7 +25,6 @@ const tokenOf = (usage, ...keys) => {
   return null;
 };
 
-/** What one result cost: billed (the harness reported it, re-priced by an override), estimated (priced from tokens) or unknown (0). */
 export function costOfResult({ engine, model, event, rates }, deps = {}) {
   const resolve = deps.resolveModelCost || config.resolveModelCost;
   const priceable = deps.isPriceableUsage || config.isPriceableUsage;
@@ -39,7 +36,6 @@ export function costOfResult({ engine, model, event, rates }, deps = {}) {
     const raw = Number(ev.costUsd);
     const cost = resolve(model, raw, usage);
     if (Number.isFinite(cost)) return { costUsd: cost, costKind: 'billed', ...tokens };
-    // a price that cannot be applied (override without priceable usage) keeps the CLI's own figure, as today's Claude booking does
     if (Number.isFinite(raw)) return { costUsd: raw, costKind: 'billed', ...tokens };
     return { costUsd: 0, costKind: 'unknown', ...tokens };
   }
@@ -47,7 +43,6 @@ export function costOfResult({ engine, model, event, rates }, deps = {}) {
   return { costUsd: 0, costKind: 'unknown', ...tokens };
 }
 
-/** Two costs combined. Billed + estimated is estimated; an unknown part with no money is unknown; money beside an unknown part keeps its kind. */
 export function addCost(a, b) {
   const parts = [a, b];
   const money = parts.filter((p) => p.costKind !== 'unknown');
@@ -59,7 +54,6 @@ export function addCost(a, b) {
   return out;
 }
 
-/** What `step` ('look' | 'round' | 'brief') will cost on `model`: its own history, else typical token counts at the model's price. */
 export function stepEstimate({ engine, model, step }, deps = {}) {
   const costs = deps.recentStepCosts || realRecentStepCosts;
   const tokens = deps.recentStepTokens || realRecentStepTokens;

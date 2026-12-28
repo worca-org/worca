@@ -1,6 +1,3 @@
-// test/branches-api-fresh.test.mjs — GET /api/branches?fresh=1 (#527, plan §5.1): a registered
-// project is fetched and gains remote branches + a SyncBlock; an unregistered folder is never
-// fetched.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
@@ -40,7 +37,6 @@ const g = (cwd, ...args) => {
   return r.stdout.trim();
 };
 let n = 0;
-/** bare origin + clone A (the project) whose teammate pushed a new dev commit and a branch. */
 async function world({ register = true } = {}) {
   const dir = join(root, `w${++n}`);
   g(root, 'init', '-q', '--bare', `${dir}-origin.git`);
@@ -91,7 +87,7 @@ test('fresh=1 when the project registry cannot be read → 200 with local refs a
   const prev = process.env.WORCA_HOME;
   const { _resetForTests } = await import('../src/core/db.mjs');
   const bad = join(root, `not-a-dir-${++n}`);
-  await writeFile(bad, 'x');                       // WORCA_HOME is a FILE: the DB cannot open
+  await writeFile(bad, 'x');
   process.env.WORCA_HOME = bad; _resetForTests();
   try {
     const r = await fetch(`${base}/api/branches?projectDir=${encodeURIComponent(w.a)}&fresh=1`);

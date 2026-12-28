@@ -1,4 +1,3 @@
-// test/store-key.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -59,7 +58,6 @@ test('store paths: project under WORCA_HOME/.worca-cc/store, workspaces under st
           workspaceStorePath('wks-demo-12345678'),
           join(store, 'workspaces', 'wks-demo-12345678'),
         );
-        // The container is the literal "workspaces" segment under the shared store root.
         assert.equal(workspacesStoreRoot(), projectStorePath('workspaces'));
       } finally {
         if (prev === undefined) delete process.env.WORCA_HOME; else process.env.WORCA_HOME = prev;

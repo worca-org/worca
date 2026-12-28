@@ -1,5 +1,3 @@
-// test/ui-chat-home-presets.test.mjs — Chat home preset chips (ui/public/chat/home-presets.mjs, home.mjs): the scoped
-// list (this target's pinned presets, then Any project, at most 6), the More chip, and a click → usePreset.
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';

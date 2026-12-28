@@ -1,7 +1,3 @@
-// test/graph-assemble-seeds.test.mjs
-// The acceptance invariant of spec §4.2: the eight seed shapes (the seven shipped
-// seeds and the built-in Default) are exactly what the assembler produces from
-// their shapes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { assembleShape } from '../src/shared/graph/assemble.mjs';
@@ -16,7 +12,6 @@ import { checkRows } from './helpers/rows.mjs';
 const REG = loadAgentRegistry(undefined, { userAgentsDir: null, includePlugins: false });
 const PORTS = registryPortsFn(REG);
 const S = (agent, extra = {}) => ({ agent, ...extra });
-// The V24 seeds keep their v1-era 3-cycle refine; a bare `selfLoop: true` is Default's ONE light cycle.
 const REF = () => S('refiner', { selfLoop: { maxCycles: 3 } });
 const REF_DEFAULT = () => S('refiner', { selfLoop: true });
 

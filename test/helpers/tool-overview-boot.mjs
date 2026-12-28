@@ -1,18 +1,17 @@
-// test/helpers/tool-overview-boot.mjs — the shared boot and fixtures of ui-tool-overview-app.test.mjs and ui-tool-overview-app-more.test.mjs (split to keep each host file near 12 tests).
 import { after } from 'node:test';
 import { writeFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildThreadOverview } from '../../src/core/ask/overview.mjs';
-// Static, so its afterEach (each test's jsdom window released, its timers stopped) is a file-level hook.
 import { bootChat, ok } from './chat-panel-boot.mjs';
 import { tmpDir } from './tmp.mjs';
+import { sleep } from './wait.mjs';
 
 export const PK = 'app-0000aaaa';
 export const TID = 'ask_0000ab0e';
 export const NOPROJ = 'ask_0000ab0f';
 export const WSCHAT = 'ask_0000ab10';
-export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+export const wait = sleep;
 export const until = async (fn, tries = 300) => { for (let i = 0; i < tries; i++) { if (fn()) return true; await wait(5); } return false; };
 export const OVERVIEW = {
   environment: { followedRun: { pipelineId: 'aaaa0001', title: 'First run', branch: 'feat/first' } },
@@ -28,9 +27,6 @@ export const OVERVIEW = {
 export const PDF_TEXT = '%PDF-1.4\n%%EOF\n';
 export const outDirs = [];
 after(() => { for (const d of outDirs) rmSync(d, { recursive: true, force: true }); });
-/** The Overview built by the REAL builder (D7) over rows shaped the way show_files stores them (store.mjs rowToAttachment):
- *  report.pdf shown AND saved in the out folder, live.pdf only saved, shot.png shown. A server regression reddens the
- *  jsdom rows too. */
 export async function realOverview() {
   const out = realpathSync(tmpDir('worca-ovapp-'));
   outDirs.push(out);

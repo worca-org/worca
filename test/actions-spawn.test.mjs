@@ -1,12 +1,27 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { shellArgv, spawnActionProcess, stopProcess, actionBaseEnv } from '../src/core/actions/spawn.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 const POSIX = { skip: process.platform === 'win32' ? 'process groups are POSIX' : false };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const dies = (pid) => waitFor(() => !alive(pid));
+const killAfter = (t, pid) => t.after(() => { if (alive(pid)) process.kill(pid, 'SIGKILL'); });
+
+async function startGrandchild(t, command) {
+  let child;
+  const pid = Number(await new Promise((resolve) => {
+    child = spawnActionProcess({ command, cwd: '/', env: process.env, onLine: (_stream, text) => resolve(text) });
+  }));
+  killAfter(t, pid);
+  return { child, pid };
+}
 
 test('shellArgv per platform', () => {
   assert.deepEqual(shellArgv('npm start', 'linux'), { file: '/bin/sh', args: ['-c', 'npm start'], verbatim: false });
@@ -41,6 +56,32 @@ test('stop kills the whole process group (grandchild included)', POSIX, async ()
   let dead = false;
   for (let i = 0; i < 40 && !dead; i++) { try { process.kill(gpid, 0); await sleep(50); } catch { dead = true; } }
   assert.ok(dead, 'grandchild survived stop');
+});
+
+test('stop kills what an action left running when the action itself has already ended', POSIX, async (t) => {
+  const { child, pid } = await startGrandchild(t, 'sleep 30 & echo $!');
+  if (child.exitCode === null) await once(child, 'exit');
+  assert.equal(alive(pid), true);
+  await stopProcess(child);
+  await dies(pid);
+});
+
+test('stop kills a grandchild that ignores SIGTERM after its parent ended on it', POSIX, async (t) => {
+  const { child, pid } = await startGrandchild(t, `sh -c 'trap "" TERM; echo $$; exec sleep 30 >/dev/null 2>&1' & wait`);
+  await stopProcess(child);
+  await dies(pid);
+});
+
+test('a server that calls process.exit takes its running actions with it', POSIX, async (t) => {
+  const server = `import { writeSync } from 'node:fs';
+    import { spawnActionProcess } from ${JSON.stringify(new URL('../src/core/actions/spawn.mjs', import.meta.url).href)};
+    writeSync(1, String(spawnActionProcess({ command: 'sleep 30', cwd: '/', env: process.env }).pid));
+    process.exit(0);`;
+  const { stdout, stderr } = spawnSync(process.execPath, ['--input-type=module', '-e', server], { encoding: 'utf8' });
+  const pid = Number(stdout);
+  assert.ok(pid > 0, stderr);
+  killAfter(t, pid);
+  await dies(pid);
 });
 
 test('streams stdout lines and the exit code', async () => {

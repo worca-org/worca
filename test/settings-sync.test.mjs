@@ -1,5 +1,3 @@
-// test/settings-sync.test.mjs — sync-before-run (#527) instance defaults in
-// settings.json and the per-project override in project_config.extra.sync.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, rmSync } from 'node:fs';
@@ -98,7 +96,6 @@ test('readSyncPrefs / writeSyncPrefs merge, and a null value deletes back to inh
   assert.deepEqual(writeSyncPrefs(key, { beforeRun: false }), { beforeRun: false });
   assert.deepEqual(writeSyncPrefs(key, { onDiverged: 'origin' }), { beforeRun: false, onDiverged: 'origin' });
   assert.deepEqual(readSyncPrefs(key), { beforeRun: false, onDiverged: 'origin' });
-  // The override is a project preference, never run config.
   assert.equal(SYNC_PREFS_KEY in (await readRunConfig(projDir)), false);
   assert.deepEqual(writeSyncPrefs(key, { onDiverged: null }), { beforeRun: false });
   assert.equal(writeSyncPrefs(key, { beforeRun: null }), null);

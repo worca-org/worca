@@ -1,12 +1,11 @@
-// test/chat-links.test.mjs — chat link roots (issue 1064 §1–§2): resolve, every refusal, open_tab's strict target,
-// and the Files tab's reads of a branch root.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, symlinkSync, rmSync, realpathSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { createChatLinks, ChatLinkError, CHAT_LINK_LIMITS, mapLimit, linkRefusal } from '../src/core/chat-links.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { withEnv } from './helpers/with-env.mjs';
 
 let repo, outside, links, dirRoot, branchRoot;
 const sh = (...a) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' });
@@ -20,7 +19,7 @@ before(() => {
   put('src/a.js', Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join('\n') + '\n');
   put('src/dup/app.js', 'a\n'); put('lib/app.js', 'b\n'); put('uniq.md', '# u\n');
   put('.env', 'K=v\n'); put('keys/id_rsa', 'k\n'); put('.claude/rules/worca/x.md', 'm\n');
-  writeFileSync(join(repo, 'bin.dat'), Buffer.from([1, 0, 2, 3]));
+  writeFileSync(join(repo, 'bin.dat'), Buffer.from([1, 0, 0xff, 0x80, 3]));
   symlinkSync(outside, join(repo, 'out'));
   symlinkSync('src/a.js', join(repo, 'inlink'));
   symlinkSync('.env', join(repo, 'envlink'));
@@ -75,7 +74,7 @@ test('target: strict errors for open_tab', async () => {
   await code(links.target([dirRoot], { path: 'src', line: 1 }), 'BAD_LINE');
   await code(links.target([dirRoot], { path: 'bin.dat', line: 1 }), 'BAD_LINE');
   await code(links.target([dirRoot], { path: 'nope.js' }), 'NOT_FOUND');
-  await code(links.target([dirRoot], { path: 'app.js' }), 'NOT_FOUND');      // two app.js, none at the top
+  await code(links.target([dirRoot], { path: 'app.js' }), 'NOT_FOUND');
   await code(links.target([dirRoot], { path: '.env' }), 'REFUSED');
   await code(links.target([dirRoot], { path: 'out/secret.txt' }), 'REFUSED');
   await code(links.target([dirRoot], { path: '/etc/hosts' }), 'BAD_PATH');
@@ -92,7 +91,6 @@ test('branch reads for the Files tab: list, read, openRaw, TOO_LARGE', async () 
   try { assert.equal((await fh.readFile('utf8')), 'x\ny\n'); } finally { await fh.close(); cleanup(); }
   const tiny = createChatLinks({ limits: { scanBytes: 1, listMax: 10, listTreeBytes: 1 << 20, cacheMs: 0, blobMax: 2, gitTimeoutMs: 5000 } });
   await code(tiny.openRaw(branchRoot, 'src/only-on-branch.js'), 'TOO_LARGE');
-  // a branch root never serves a refused file (.env and worca's own files are committed on the fixture's branch)
   await code(links.read(branchRoot, '.env'), 'REFUSED');
   await code(links.openRaw(branchRoot, '.claude/rules/worca/x.md'), 'REFUSED');
 });
@@ -104,9 +102,23 @@ test('linkRefusal: credential files the show_files rule misses outside the home 
   for (const p of ['src/a.js', 'README.md', '.claude/settings.json']) assert.ok(!linkRefusal(p), p);
 });
 
-test('a binary branch blob reaches the raw handle byte-exact (why readBlobHead is not runGitCapture)', async () => {
+test('a binary branch blob reaches the raw handle byte-exact', async () => {
   const { fh, cleanup } = await links.openRaw({ ...branchRoot, ref: 'refs/heads/dev' }, 'bin.dat');
-  try { assert.deepEqual([...(await fh.readFile())], [1, 0, 2, 3]); } finally { await fh.close(); cleanup(); }
+  try { assert.deepEqual([...(await fh.readFile())], [1, 0, 0xff, 0x80, 3]); } finally { await fh.close(); cleanup(); }
+});
+
+test('opening a file of the branch runs no program that the git config of the project names', { skip: process.platform === 'win32' && 'the planted program is a shell script' }, async () => {
+  const lazy = realpathSync(tmpDir('chat-links-lazy-'));
+  const git = (...a) => execFileSync('git', ['-C', lazy, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }).trim();
+  const ran = join(lazy, 'ran');
+  writeFileSync(join(lazy, 'planted.sh'), `#!/bin/sh\ntouch '${ran}'\nexit 1\n`, { mode: 0o755 });
+  git('init', '-q', '-b', 'dev'); writeFileSync(join(lazy, 'a.js'), 'a\n'); git('add', 'a.js'); git('commit', '-qm', 'base');
+  const sha = git('rev-parse', 'HEAD:a.js');
+  rmSync(join(lazy, '.git', 'objects', sha.slice(0, 2), sha.slice(2)), { force: true });
+  for (const [k, v] of [['extensions.partialClone', 'origin'], ['remote.origin.promisor', 'true'], ['remote.origin.url', 'ssh://nowhere.invalid/x'],
+    ['core.sshCommand', join(lazy, 'planted.sh')]]) git('config', k, v);
+  await withEnv({ GIT_SSH: 'false', GIT_SSH_COMMAND: undefined }, () => code(links.read({ ...branchRoot, repoDir: lazy, ref: 'refs/heads/dev' }, 'a.js'), 'NOT_FOUND'));
+  assert.equal(existsSync(ran), false);
 });
 
 test('resolve checks at most resolveConcurrency paths at once (review minor 8)', async () => {

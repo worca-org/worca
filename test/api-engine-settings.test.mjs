@@ -1,6 +1,3 @@
-// test/api-engine-settings.test.mjs — the per-engine model settings over HTTP (plans/cascading-settings-design.md §5,
-// §8 test 9): stepModels / utilityModels on POST /api/settings, a model of the wrong engine refused naming the slot,
-// and GET /api/run-defaults naming each step slot's source.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
@@ -55,7 +52,6 @@ test('a model of the other engine, or an effort the engine lacks, is refused nam
   const before = (await get('/api/settings')).body.stepModels;
   const wrong = await post('/api/settings', { stepModels: { codex: { reviewer: { model: 'claude-opus-5-5' } } } });
   assert.equal(wrong.status, 400);
-  // #555: the error names the visible label; `field` keeps the slot.
   assert.equal(wrong.body.error, '“Step models”: "claude-opus-5-5" runs on Claude Code; this slot picks a model OpenAI Codex can run.');
   assert.equal(wrong.body.field, 'stepModels.codex.reviewer');
   const effort = await post('/api/settings', { stepModels: { codex: { reviewer: { effort: 'none' } } } });
@@ -92,7 +88,6 @@ test('GET /api/workflows/wf_memory_defrag pins the pair of the engine asked for'
   await post('/api/settings', { utilityModels: { codex: { memoryDefrag: null, title: null } } });
 });
 
-// The Requirements interview row is behind the `requirements` flag (docs/feature-flags.md): on for its own tests.
 const reqFlagOn = (t) => {
   const was = process.env.WORCA_FLAGS;
   process.env.WORCA_FLAGS = 'requirements';
@@ -153,7 +148,7 @@ test('POST /api/settings requirementsInterview: a change emits a settings-change
   const ws = new WebSocket(`${base.replace('http', 'ws')}/ws`);
   const frames = [];
   await new Promise((res, rej) => { ws.once('open', res); ws.once('error', rej); });
-  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch { /* not JSON */ } });
+  ws.on('message', (d) => { try { frames.push(JSON.parse(String(d))); } catch {} });
   try {
     const r = await post('/api/settings', { requirementsInterview: { effort: 'high' } });
     assert.equal(r.status, 200, JSON.stringify(r.body));
@@ -208,4 +203,14 @@ test('#1450: GET /api/settings exposes roleDefaults and claudeAuth; GET /api/run
   assert.deepEqual(d.effectiveRoles.claude.deep, { source: 'cli-decides' });
   assert.deepEqual(d.effectiveRoles.claude.quick, { model: 'claude-haiku-4-5', source: 'role' });
   await post('/api/settings', { modelRoles: { claude: { deep: null, quick: null } } });
+});
+
+test('a role keeps an effort that its model does not offer, which a step would refuse', async () => {
+  const pick = { model: 'claude-haiku-4-5', effort: 'max' };
+  const step = await post('/api/settings', { stepModels: { claude: { reviewer: pick } } });
+  assert.equal(step.status, 400, 'this model has no such effort');
+  const role = await post('/api/settings', { modelRoles: { claude: { quick: pick } } });
+  assert.equal(role.status, 200, JSON.stringify(role.body));
+  assert.deepEqual(role.body.modelRoles.claude.quick, pick);
+  await post('/api/settings', { modelRoles: { claude: { quick: null } } });
 });

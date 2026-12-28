@@ -1,15 +1,6 @@
-// test/helpers/fake-copilot.mjs
-// A stand-in `copilot` binary for the Copilot adapter's spawn tests: it records what it was handed (argv,
-// stdin, the env names and values a test asks for, the node agent file, the MCP config, the scratch folders' modes), writes the usage
-// file when asked (--usage-output-file), prints a captured JSONL fixture and exits with the given code.
 import { writeFileSync, chmodSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-/**
- * @param {string} dir  scratch folder for the script and its record
- * @param {{fixture:string, code?:number, stderr?:string, usage?:object|null, envNames?:string[], holdMs?:number}} o
- * @returns {{bin:string, record:()=>object}}
- */
 export function fakeCopilot(dir, { fixture, code = 0, stderr = '', usage = null, envNames = [], holdMs = 0 }) {
   const bin = join(dir, 'copilot');
   const rec = join(dir, 'record.json');

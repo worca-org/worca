@@ -1,8 +1,3 @@
-// test/cli-ui-signal.test.mjs
-// B2: a stop sent to `worca ui` reaches the server it spawned. In a container tini signals only
-// its direct child (tini -> entrypoint -> `worca ui`); before the fix that process died on
-// SIGTERM at once and left ui/server.mjs running until the SIGKILL, so the server's shutdown (and
-// the drain) never ran. The parent must forward the signal, wait, and exit with the server's code.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -46,7 +41,7 @@ test('SIGTERM to `worca ui` reaches the server: it shuts down gracefully and the
       if (!up) await new Promise((r) => setTimeout(r, 200));
     }
     assert.ok(up, `the UI never answered:\n${log}`);
-    child.kill('SIGTERM');   // the parent only, as tini does
+    child.kill('SIGTERM');
     const { code, signal } = await exited;
     assert.equal(signal, null, 'the CLI handled the signal instead of dying of it');
     assert.equal(code, 143, log);

@@ -1,5 +1,3 @@
-// test/run-engine-default.test.mjs — the run's engine when the request names none (plans/cascading-settings-design.md
-// §4.2, D7, §8 test 3): run > project > user > claude; a workspace run has no project layer; resume never re-reads settings.
 import { test, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';

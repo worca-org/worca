@@ -1,20 +1,18 @@
-// test/api-network-watch.test.mjs
-// The server's network watch (network-wait.mjs + startNetworkWatch in ui/server.mjs): which
-// paused / interrupted rows it resumes once the endpoint answers again, and how.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { appServer } from './helpers/app-server.mjs';
-import { rm } from 'node:fs/promises';
 
 import { seedPipeline } from './helpers/db-seed.mjs';
 import { graphResumePoint } from './helpers/graph-templates.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
 import { stopAndSettle } from './helpers/stop-and-settle.mjs';
+import { useTempHomeUntilRunsStop } from './helpers/temp-home.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
-let homeDir, userHome, srv, base, dir, mod, getDb, runs;
+let srv, base, dir, mod, getDb, runs;
+useTempHomeUntilRunsStop(after, () => runs);
 const prev = {};
-const ENV_KEYS = ['WORCA_HOME', 'WORCA_MOCK', 'HOME', 'USERPROFILE', 'WORCA_NETWORK_WAIT', 'WORCA_NETWORK_WAIT_MAX_MS'];
+const ENV_KEYS = ['WORCA_MOCK', 'WORCA_NETWORK_WAIT', 'WORCA_NETWORK_WAIT_MAX_MS'];
 const JSONH = { 'Content-Type': 'application/json' };
 const post = (p, b) => fetch(`${base}${p}`, { method: 'POST', headers: JSONH, body: JSON.stringify(b ?? {}) });
 const inFuture = (ms) => new Date(Date.now() + ms).toISOString();
@@ -30,17 +28,11 @@ async function until(fn, ms = 10000) {
 
 before(async () => {
   for (const k of ENV_KEYS) prev[k] = process.env[k];
-  homeDir = tmpDir('worca-cc-netwatch-');
-  // The watch reads effectiveNetworkWait() from user settings (HOME), never the developer's file.
-  userHome = tmpDir('worca-cc-netwatch-user-');
-  process.env.WORCA_HOME = homeDir;
   process.env.WORCA_MOCK = '1';
-  process.env.HOME = userHome;
-  process.env.USERPROFILE = userHome;
   process.env.WORCA_NETWORK_WAIT = '1';
-  delete process.env.WORCA_NETWORK_WAIT_MAX_MS;   // the 4 h default
+  delete process.env.WORCA_NETWORK_WAIT_MAX_MS;
   mod = await import('../ui/server.mjs');
-  ({ runs } = mod);
+  ({ _testing: { ctx: { runs } } } = mod);
   ({ getDb } = await import('../src/core/db.mjs'));
   const { addProject } = await import('../src/core/projects.mjs');
   srv = appServer(mod.app);
@@ -51,23 +43,19 @@ before(async () => {
 });
 
 after(async () => {
-  await stopAndSettle(runs);
   await new Promise((r) => srv.close(r));
   for (const k of ENV_KEYS) { if (prev[k] === undefined) delete process.env[k]; else process.env[k] = prev[k]; }
-  await rm(userHome, { recursive: true, force: true });
 });
 
 const since = () => new Date(Date.now() - 10 * 60_000).toISOString();
 const net = (over = {}) => ({ since: since(), origin: 'https://api.anthropic.com', reachable: false, waiting: false, ...over });
 
-/** A resumable fixture (v2 point + a real worktree dir) whose resume point carries `over`. */
 async function seedRun(over = {}, status = 'paused') {
   const wt = tmpDir('net-watch-wt-');
   const branch = { source: 'main', feature: 'feat/x', worktreeDir: wt, reusedExisting: false };
   const { id } = await seedPipeline(dir, { title: 'Net feat', status, branch, resumePoint: graphResumePoint({ pipelineDir: dir, ...over }) });
   return id;
 }
-/** Park a row so later passes never see it. */
 const retire = (id) => getDb().prepare("UPDATE pipelines SET status = 'stopped' WHERE id = ?").run(id);
 
 test('the watcher resumes only network pauses parked while unreachable, inside the window, and keeps --yes', async () => {

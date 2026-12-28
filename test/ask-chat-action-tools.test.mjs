@@ -1,8 +1,6 @@
-// test/ask-chat-action-tools.test.mjs — worca Chat P2 Task 3: the MCP child's act-then-undo tools validate only (the
-// parent applies), refuse what they can see on the run's row, and stay out of the Workflows chat.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAskTools, AskToolError } from '../src/core/ask/tools.mjs';
+import { createAskTools, AskToolError } from './helpers/ask-tools.mjs';
 import { ASK_LIMITS } from '../src/core/ask/limits.mjs';
 import { resumeBlocker, defaultSettingsRegistryDeps } from '../src/core/ask/chat-action-deps.mjs';
 import { labelForTool } from '../src/core/ask/events.mjs';
@@ -22,10 +20,8 @@ const ROWS = {
   aaaa0007: row('aaaa0007', 'done', { branch: null }),
   aaaa0008: row('aaaa0008', 'done', { target: 'workspace', branch: null }),
   aaaa0009: row('aaaa0009', 'paused', { archived_at: '2026-10-01T00:00:00Z' }),
-  // Runs on their source branch: merged back (the work is on main), and refused (the work stays on its branch).
   aaaa0010: row('aaaa0010', 'done', { branch: JSON.stringify({ feature: 'worca-cc/h-10', source: 'main', sameAsSource: true, mergeBack: { merged: true } }) }),
   aaaa0011: row('aaaa0011', 'done', { branch: JSON.stringify({ feature: 'worca-cc/h-11', source: 'main', sameAsSource: true, mergeBack: { merged: false, kind: 'diverged' } }) }),
-  // 07-3 C14: a run that changed nothing keeps its feature name, but its branch was dropped at teardown.
   aaaa0012: row('aaaa0012', 'done', { branch: JSON.stringify({ feature: 'worca-cc/h-12', source: 'main', branchKept: false, branchDeleted: { reason: 'unchanged', at: '2026-10-01T00:00:00Z' } }) }),
 };
 const LIVE = '0b9b6c1e-3c62-4e8b-9d6e-2f6f0f6a1c11';
@@ -47,7 +43,7 @@ function tools({ pin = null, composer = false } = {}) {
     resumeBlocker: (r) => (r.id === 'aaaa0004' ? 'the run reached its cost limit ($5.00) — ask the user to press Resume on the run\'s card beside the chat to confirm' : null),
     directionMaxChars: 50,
   };
-  const t = createAskTools({ limits: ASK_LIMITS, lookupPipelineRow: (_k, id) => ROWS[id] || null, findPipelineRowById: (id) => ROWS[id] || null,
+  const t = createAskTools({ limits: ASK_LIMITS, redact: (s) => s, lookupPipelineRow: (_k, id) => ROWS[id] || null, findPipelineRowById: (id) => ROWS[id] || null,
     ...(pin ? { pinnedScope: () => pin } : {}), ...(composer ? { askMode: 'composer', composer: {} } : {}), chatActions });
   return { t, seen };
 }
@@ -60,7 +56,7 @@ test('the chat tools: served only with the chatActions bundle, last and in this 
     assert.equal(d.inputSchema.type, 'object');
     assert.equal(d.inputSchema.additionalProperties, false);
   }
-  for (const n of ['pause_run', 'resume_run', 'propose_stop_run', 'send_direction', 'propose_pull_request']) {   // review P2-3 (R9: {runId|pipelineId})
+  for (const n of ['pause_run', 'resume_run', 'propose_stop_run', 'send_direction', 'propose_pull_request']) {
     const s = defs.find((d) => d.name === n).inputSchema;
     assert.ok(s.properties.runId && s.properties.pipelineId, `${n} takes runId or pipelineId`);
     assert.ok(!(s.required || []).includes('runId'), `${n}: runId is not required on its own`);

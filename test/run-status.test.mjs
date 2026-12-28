@@ -1,4 +1,3 @@
-// test/run-status.test.mjs — §5a.7: the CLI's run status and Ask Worca's run answer say what the UI model says.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -25,7 +24,6 @@ async function recordRun({ pauseAt = null } = {}) {
   dirs.push(projectDir);
   const orch = createOrchestrator({ projectDir, workflowId: 'wf_default', prompt: 'status probe', claude: { mock: true }, auto: false });
   orch.on('question', (q) => setImmediate(() => orch.answer(q.id, q.kind === 'gate' ? { decision: 'continue' } : { answers: [] })));
-  // pause(by) records an actor, never a pauseReason, so the line reads "Build · paused".
   if (pauseAt) orch.on('exec', (e) => { if (e.status === 'start' && e.agentKey === pauseAt) orch.pause(); });
   await orch.run();
   return orch.getState().id;
@@ -72,7 +70,6 @@ test('an unread store mark reads PR status unknown; no mark reads Ready to ship'
   t.after(() => rm(projectDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const feature = 'worca-cc/unread';
   const { id } = await seedPipeline(projectDir, { title: 'Unread', status: 'done', endReached: true, branch: { source: 'main', feature, branchKept: true } });
-  // The path the server's list reads the branch under: the marks are keyed by it.
   const listed = (await listAllPipelines()).find((r) => r.id === id);
   const key = prStatusKey({ projectDir: listed.projectDir, head: feature });
   assert.equal(runStatusLine(id), 'Ready to ship');
@@ -84,7 +81,6 @@ test('an unread store mark reads PR status unknown; no mark reads Ready to ship'
   assert.equal(runStatusLine(id), 'In review · PR #13', 'a recorded PR wins');
   await writePrStatus(key, { checkedAt: Date.now(), live: null, closed: null });
 
-  // A workspace run: each member's mark counts.
   const members = ['api', 'web'].map((n, i) => ({ projectKey: `${n}-0000000${i + 1}`, projectDir: join(projectDir, n), projectName: n }));
   const branches = Object.fromEntries(members.map((m) => [m.projectKey, { source: 'main', feature: `worca-cc/ws-${m.projectName}`, branchKept: true }]));
   const ws = await seedWorkspacePipeline(projectDir, 'wks-unread-00000001', { title: 'WS', status: 'done', endReached: true, projects: members,
