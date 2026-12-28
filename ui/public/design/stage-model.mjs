@@ -773,14 +773,13 @@ export function selectLayout(state) {
 }
 
 function crewOnCamera(state, status) {
-  const laidOut = (id) => own(state.rects, id)?.[3] > 0;
   const crew = new Set();
   for (const a of onStage(state)) {
     if (a.role !== 'builder' || (status === 'paused' && a.status !== 'waiting')) continue;
-    if (laidOut(a.sectionId)) crew.add(a.sectionId);
+    if (own(state.rects, a.sectionId)?.[3] > 0) crew.add(a.sectionId);
   }
   const failed = Object.keys(state.sections)
-    .filter((id) => state.sections[id]?.status === 'failed' && laidOut(id));
+    .filter((id) => state.sections[id]?.status === 'failed' && own(state.rects, id)?.[3] > 0);
   return { crew: [...crew].sort(), failed: failed.sort() };
 }
 
