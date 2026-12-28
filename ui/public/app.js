@@ -387,7 +387,7 @@ import { PROBE_DEBOUNCE_MS, defaultAddMode, detectModel } from './project-add.mj
 import { presetMenuGroups, presetHiddenItems, presetNodePick, renderBrokenCard, resetItem, saveDialogError, configWithPreset } from './run-presets-picker.mjs';
 import { runPresetScopeOptions, runPresetRequest, runPresetErrorText, RUN_PRESET_SAVED_NOTE } from './run-presets-save.mjs';
 import { renderPresetsList } from './run-presets-view.mjs';
-import { renderAutomations, renderAutomationsOverview } from './automations-view.mjs';
+import { renderAutomations, renderAutomationsOverview, ruleGuardrailField, ruleGuardrailsId } from './automations-view.mjs';
 import { presetSetupSummary, presetSavedNote, workflowNamesFrom } from './run-presets-names.mjs';
 import { setupFromBody } from '../../src/shared/run-presets.mjs';
 import { createTagInput, fetchTagVocabulary, createDimensionSlots, createDimensionEditor } from './tag-input.mjs';
@@ -44363,6 +44363,7 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
     onRemoveQueued: async (ev) => { await removeAutomationQueued(ev); await reload(); },
     onOpenRun: (ev) => openRun(ev, r.data),
     onAddRule: async () => {
+      const guardrailField = flagOn('prReview') ? ruleGuardrailField(await listGuardrailsApi()) : null;
       const v = await promptModal({ title: 'Add rule', confirmLabel: 'Add rule', fields: [
         { id: 'when', label: 'When', value: 'issue.opened:propose', options: [
           { value: 'issue.opened:propose', text: 'An issue is opened → triage, then propose a fix or a plan', group: 'Issues' },
@@ -44373,6 +44374,7 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
           { value: 'pr.opened:run', text: 'A PR is created or ready → run a workflow', group: 'Pull requests' }] },
         { id: 'workflowId', label: 'Workflow (for "run a workflow"; for the comment and labels rule, Default is the ready-made triage workflow' + (flagOn('prReview') ? '; for "review it", Default is the ready-made review workflow' : '') + ')', value: 'wf_default',
           options: [{ value: 'wf_default', text: 'Default' }, ...workflows.filter((w) => w.id !== 'wf_default').map((w) => ({ value: w.id, text: w.name }))] },
+        ...(guardrailField ? [guardrailField] : []),
         { id: 'labels', label: 'Only with these labels', placeholder: 'bug, regression', hint: 'Comma separated; empty: any.' },
         { id: 'excludeLabels', label: 'Skip issues with these labels', placeholder: 'status: in progress, wontfix', hint: 'Comma separated. Any one of them stops the rule.' },
         { id: 'comments', label: flagOn('prReview') ? 'Run again on new comments (issues: run a workflow; PRs: review again and answer review threads)' : 'Run again on new comments (issues, run a workflow)', value: 'no', options: [{ value: 'no', text: 'No' }, { value: 'yes', text: 'Yes, a trusted author\'s new comment starts another round' }] },
@@ -44400,8 +44402,10 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
         ...(action === 'triage' ? { labelMap, labelGroups } : {}),
       } : event === 'pr.opened' && action === 'review' && flagOn('prReview') && v.comments === 'yes'
         ? { comments: true, ...(v.replyWorkflowId && v.replyWorkflowId !== 'none' ? { replyWorkflowId: v.replyWorkflowId } : {}) } : {};
+      const gid = ruleGuardrailsId(v, { prReview: flagOn('prReview') });
       const res = await mcpApi('POST', '/api/automations/rules', { ...target, event, action,
         ...(action === 'run' || ((action === 'triage' || (action === 'review' && flagOn('prReview'))) && v.workflowId !== 'wf_default') ? { workflowId: v.workflowId } : {}),
+        ...(gid ? { guardrailsId: gid } : {}),
         options,
         filter: { labels: v.labels, excludeLabels: v.excludeLabels, triggerLabel: v.triggerLabel, allowLogins: v.allowLogins,
           untrustedLabels: v.untrustedLabels },

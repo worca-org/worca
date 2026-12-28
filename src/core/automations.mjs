@@ -14,6 +14,7 @@
 //   fix       fix the issue, open a draft PR that closes it, turn on Watch PR for it
 //   review    review the PR's head and post ONE review (never an approval) with inline comments where they fit
 //             (the rule's own workflow when it names one and the prReview flag is on)
+//             A review run that pauses turns its event `paused` (it holds no slot; one notification) and back on resume.
 //             With the prReview flag, a verdict of request_changes requests changes (GitHub) or votes 'Waiting for author' (Azure DevOps).
 //
 // Delivery: the server polls each repository that has a rule (conditional requests, a stored cursor) and, when a
@@ -60,6 +61,18 @@ export const workspaceOwnerKey = (workspaceId) => `workspaces/${workspaceId}`;
 const limitsFor = (scope) => (scope === 'workspace' ? DEFAULT_WORKSPACE_LIMITS : DEFAULT_LIMITS);
 /** Event runs default to the Strict guardrail set: issue and PR text is untrusted input. */
 export const DEFAULT_GUARDRAILS = 'secure';
+/** The set a PR review rule that names a workflow starts on: the plugin's gate refuses every other set. */
+export const REVIEW_GUARDRAILS = 'confined';
+
+/** The default set for a review rule that names a workflow (prReview on), else null: the caller keeps today's default. */
+export function reviewRuleGuardrails(rule, { prReview = false } = {}) {
+  return prReview && rule?.event === 'pr.opened' && rule.action === 'review' && rule.workflowId ? REVIEW_GUARDRAILS : null;
+}
+
+/** The notification kind the host writes for an engine notice: a paused review is the run's own run_paused kind. */
+export function automationNotificationKind(kind) {
+  return kind === 'paused' ? 'run_paused' : `automation_${kind}`;
+}
 /** An item first seen this long after it was opened was missed while Worca was off: skipped, never replayed
  *  (the scheduler's default grace for missed slots). */
 export const MISSED_GRACE_MS = 360 * 60_000;
@@ -268,10 +281,12 @@ export function validateRule(body = {}, { scope = 'project' } = {}) {
   }
   const oe = optionsError(b.options, { event: b.event, action: b.action, prReview: flagEnabled('prReview') });
   if (oe) return { ok: false, error: oe };
+  const prReview = flagEnabled('prReview');
+  const givenSet = typeof b.guardrailsId === 'string' && b.guardrailsId ? b.guardrailsId : null;
   return { ok: true, rule: {
     event: b.event, action: b.action, workflowId, filter: normalizeFilter(b.filter), limits: normalizeLimits(b.limits, limitsFor(scope)),
     options: normalizeOptions(b.options),
-    guardrailsId: typeof b.guardrailsId === 'string' && b.guardrailsId ? b.guardrailsId : DEFAULT_GUARDRAILS,
+    guardrailsId: givenSet || reviewRuleGuardrails({ event: b.event, action: b.action, workflowId }, { prReview }) || DEFAULT_GUARDRAILS,
     enabled: b.enabled !== false,
   } };
 }
@@ -497,7 +512,7 @@ function activityLadder(rule, cur, atMs, { via, author, now }) {
     return { kind: 'extended', event: getEvent(cur.id) };
   }
   if (cur.status === 'queued') { set('activity_at = ?', act); return { kind: 'queued', event: getEvent(cur.id) }; }
-  if (cur.status === 'starting' || cur.status === 'running') {
+  if (cur.status === 'starting' || cur.status === 'running' || cur.status === 'paused') {
     set('follow_up = 1, activity_at = ?', act);
     return { kind: 'follow-up', event: getEvent(cur.id) };
   }
@@ -1894,6 +1909,29 @@ export function createAutomationEngine(deps = {}) {
     return r?.ok ? issueEvent(event.repo, r.issue) : null;
   }
 
+  /**
+   * A review run that pauses turns its event `paused` (it stops holding a slot of the rule's runs at a time) with the run's
+   * reason and ONE notification; a resumed run turns it back to `running`. Only a review, only with prReview on.
+   */
+  function pausedReview(rule, event, pipelineId, status) {
+    if (event.phase || rule.action !== 'review' || !flagOn('prReview')) return event;
+    if (status === 'paused' && event.status !== 'paused') {
+      let p = null;
+      try { p = deps.pipelinePause?.(pipelineId) || null; } catch { /* the reason is best effort */ }
+      const reason = p?.detail ? `${p.reason}: ${String(p.detail).slice(0, 300)}` : (p?.reason || 'paused');
+      const next = upd(event.id, { status: 'paused', reason });
+      notify('paused', next, rule, `Review of PR #${event.number} paused: ${reason}.`);
+      changed();
+      return next;
+    }
+    if (status !== 'paused' && event.status === 'paused') {
+      const next = upd(event.id, { status: 'running', reason: null });
+      changed();
+      return next;
+    }
+    return event;
+  }
+
   /** Follow a started run to its end, enforce the cost cap, then write back. */
   async function observe(event) {
     const stored = getRule(event.ruleId);
@@ -1917,7 +1955,7 @@ export function createAutomationEngine(deps = {}) {
         try { await deps.stopRun?.(pipelineId, 'cost-cap'); } catch (err) { log(`automations: stop ${pipelineId}: ${err?.message || err}`); }
         return fail(event, rule, 'cost-cap', `$${cost.toFixed(2)} of $${rule.limits.maxCostUsd}`);
       }
-      return event;
+      return pausedReview(rule, event, pipelineId, status);
     }
     const action = event.phase === 'fix' ? 'fix' : event.phase === 'reply' ? 'reply' : rule.action;
     if (action === 'reply') return finishReply(rule, event, pipelineId, status);
@@ -2194,7 +2232,7 @@ export function createAutomationEngine(deps = {}) {
   let lastPoll = 0;
   /** One pass: follow the event runs, then (at most every pollEveryMs, or when `force`d) read GitHub, then the queue. */
   async function tick({ force = false } = {}) {
-    for (const e of listEvents({ status: ['starting', 'running'], limit: 200 })) {
+    for (const e of listEvents({ status: ['starting', 'running', 'paused'], limit: 200 })) {
       try { await observe(e); } catch (err) { log(`automations: observe ${e.id}: ${err?.message || err}`); }
     }
     try { settleFollowUps(); } catch (err) { log(`automations: follow-ups: ${err?.message || err}`); }

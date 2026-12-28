@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
-import { prControl, waitLine, renderAutomations, eventStatus, ruleSummary } from '../ui/public/automations-view.mjs';
+import { prControl, waitLine, renderAutomations, eventStatus, ruleSummary, ruleGuardrailField, ruleGuardrailsId } from '../ui/public/automations-view.mjs';
 
 const trackDom = useDomRelease(afterEach);
 const domOf = () => trackDom(new JSDOM('<!doctype html><body></body>'));
@@ -98,4 +98,24 @@ test('ruleSummary: a review rule with replyWorkflowId names it only when reviewW
   assert.equal(on, 're-runs on comments · starts after 3 min quiet · answers review threads with Reply flow');
   assert.equal(ruleSummary(rule, {}, { reviewWorkflow: true }).detail.endsWith('answers review threads with wf_r'), true);
   assert.equal(ruleSummary(rule, { wf_r: 'Reply flow' }).detail.includes('answers review threads'), false);
+});
+
+test('rule form: the guardrail set field lists the sets, preselects Confined, and is sent only for a review rule that names a workflow', () => {
+  const f = ruleGuardrailField([{ id: 'secure', name: 'Strict' }, { id: 'confined', name: 'Confined' }, { id: 'mine', name: 'Mine' }]);
+  assert.equal(f.id, 'guardrailsId');
+  assert.equal(f.value, 'confined');
+  assert.deepEqual(f.options, [{ value: 'secure', text: 'Strict' }, { value: 'confined', text: 'Confined' }, { value: 'mine', text: 'Mine' }]);
+  assert.match(f.label, /review it/);
+  assert.equal(ruleGuardrailField(null), null);
+  assert.equal(ruleGuardrailField([{ id: 'secure', name: 'Strict' }]), null);
+  const v = { when: 'pr.opened:review', workflowId: 'wfp_pr-review_default', guardrailsId: 'confined' };
+  assert.equal(ruleGuardrailsId(v, { prReview: true }), 'confined');
+  assert.equal(ruleGuardrailsId({ ...v, workflowId: 'wf_default' }, { prReview: true }), undefined);
+  assert.equal(ruleGuardrailsId({ ...v, when: 'pr.opened:run' }, { prReview: true }), undefined);
+  assert.equal(ruleGuardrailsId(v, { prReview: false }), undefined);
+  assert.equal(ruleGuardrailsId({ ...v, guardrailsId: '' }, { prReview: true }), undefined);
+});
+
+test('eventStatus: a paused review reads Paused in amber with the run\'s reason', () => {
+  assert.deepEqual(eventStatus({ status: 'paused', reason: 'script_failed: gate' }), { word: 'Paused', family: 'amber', reason: 'script_failed: gate' });
 });
