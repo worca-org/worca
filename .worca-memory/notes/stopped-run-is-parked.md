@@ -1,8 +1,8 @@
 ---
 name: stopped-run-is-parked
-description: Read before you touch code that reads a run's status "stopped", makes a run go on, ends or removes a run, or before you write a test that holds a mock run at a
-paths: src/core/run-harness.mjs, src/core/run-finish.mjs, src/core/run-teardown.mjs, src/core/runs/**, src/core/tasks/**, src/core/scheduler.mjs, ui/server/**, ui/routes/tasks/**, test/**
-updated: 2026-12-28T13:48:53.830Z
+description: Read before you touch code that reads a run's status "stopped", makes a run go on, ends or removes a run, looks for the copy a run worked in, or before you writ
+paths: src/core/run-harness.mjs, src/core/run-finish.mjs, src/core/run-teardown.mjs, src/core/runs/**, src/core/tasks/**, src/core/scheduler.mjs, src/core/checkout.mjs, ui/server/**, ui/routes/tasks/**, test/**
+updated: 2026-12-28T15:31:16.323Z
 author: Denislav Prinov
 ---
 
@@ -39,3 +39,14 @@ run's branch by its record also when the person had that branch before (`reusedE
 - In a test: a mock run starts no tests (`runCheck` answers `ran: false`). Set `orch.claude.mock = false` inside a wrapped `orch._finishWork`, after
   the last step, never before. Make git refuse a commit with `[commit] cleanup = no-such-mode` in the test repository's `.git/config`; a hook that
   fails is passed by. A fake checkout must be a real `git worktree add`: an empty folder counts as gone.
+
+**The copy of a finished run stays (`src/core/tasks/keep.mjs`), so its branch is held by a worktree.**
+- Never read `br.worktreeDir` or `br.copyDir` alone: a copy at rest (`br.rested`) has no folder. `openCopy(id)` brings it back; under the run's
+  lock use `openCopyUnderLock`. `checkoutRecordsFor` leaves out a copy that only stays; `copyRecordsFor` has it.
+- Work on a run outside of its run (a harness made only to save or measure, such as in `rest.mjs`) needs BOTH `host._pausedHandoff` and
+  `host._handedOff` set to true. With one of them `_buildResults` still persists `host.state` and empties the row's resume point, silently.
+- Anything slow put between the first read of a row and its claim in a resume opens the race with Stop: a fresh read then holds the new
+  `stopped.at`, and the claim takes it for known. Keep what the FIRST read said (`wasStopped`, `stopSeen`). Row: `test/api-stop-paused.test.mjs`
+  "a resume and a stop racing", red only now and then, so run it five times.
+- In a test: `git worktree add <x> <branch of a finished run>` fails. Work in `state.branch.worktreeDir`, or `restCopy(id)` first. A copy made by
+  hand is named with `checkoutNameIn(key, repo)` (`worktree.mjs`): long names are cut, and temp paths on a Mac are long enough.
