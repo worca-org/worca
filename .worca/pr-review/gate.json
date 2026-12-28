@@ -1,131 +1,41 @@
 {
   "version": 1,
-  "skip": {
-    "docsOnly": true,
-    "paths": [],
-    "maxChangedLines": 5000
-  },
+  "skip": {"docsOnly":true,"paths":[],"maxChangedLines":0},
   "size": {
-    "ignore": [
-      "test/**",
-      "tests/**",
-      "**/__tests__/**",
-      "**/*.{test,spec}.*",
-      "docs/**",
-      "**/*.md",
-      "**/*.rst",
-      "**/*.txt",
-      "**/fixtures/**",
-      "**/package-lock.json",
-      "**/npm-shrinkwrap.json",
-      "**/yarn.lock",
-      "**/pnpm-lock.yaml",
-      "**/Cargo.lock",
-      "**/go.sum",
-      "**/poetry.lock"
-    ],
+    "ignore": ["test/**","docs/**","plans/**","**/*.md","**/*shrinkwrap*","**/*lock*.{json,yaml,yml}"],
     "bands": [
-      {
-        "name": "small",
-        "max": 200
-      },
-      {
-        "name": "medium",
-        "max": 600
-      },
-      {
-        "name": "large",
-        "max": 1500
-      },
-      {
-        "name": "very large"
-      }
+      {"name":"small","max":200},
+      {"name":"medium","max":600},
+      {"name":"large","max":1500},
+      {"name":"very large"}
     ]
   },
-  "liveCheck": {
-    "paths": [
-      "ui/public/**",
-      "**/*.{css,scss,html,jsx,tsx,vue,svelte}",
-      "public/**",
-      "assets/**",
-      "static/**"
-    ],
-    "ignore": [
-      ".github/**",
-      "docs/**",
-      "test/**",
-      "tests/**"
-    ]
-  },
+  "liveCheck": {"paths":["ui/public/**","**/*.{css,scss,html,jsx,tsx,vue,svelte}","public/**","assets/**","static/**"],"ignore":[".github/**","docs/**","test/**","tests/**"]},
   "reviewers": {
-    "security": {
-      "always": true
-    },
-    "core": {
-      "always": true
-    },
-    "tests": {
-      "always": true
-    },
-    "design": {
-      "paths": [
-        "ui/public/**",
-        "**/*.{css,scss,html,jsx,tsx,vue,svelte}",
-        "public/**",
-        "assets/**",
-        "static/**"
-      ]
-    }
+    "security": {"always":true},
+    "core": {"always":true},
+    "tests": {"always":true},
+    "design": {"paths":["ui/public/**","extension/**","src/core/index-html.mjs"]}
   },
   "questions": [
-    {
-      "id": "deps-without-lock",
-      "lens": "security",
-      "when": [
-        "**/package.json",
-        "**/requirements*.txt",
-        "**/pyproject.toml",
-        "**/go.mod",
-        "**/Cargo.toml",
-        "**/Gemfile"
-      ],
-      "unless": [
-        "**/package-lock.json",
-        "**/npm-shrinkwrap.json",
-        "**/yarn.lock",
-        "**/pnpm-lock.yaml",
-        "**/Cargo.lock",
-        "**/go.sum",
-        "**/poetry.lock",
-        "**/Gemfile.lock",
-        "**/composer.lock"
-      ],
-      "text": "A dependency manifest changed but no lockfile did. Is the new version range intended, and will installs stay reproducible?"
-    },
-    {
-      "id": "source-without-tests",
-      "lens": "tests",
-      "when": [
-        "**/*.{js,mjs,cjs,ts,tsx,jsx,py,go,rs,rb,java,kt,cs,php,swift}"
-      ],
-      "unless": [
-        "test/**",
-        "tests/**",
-        "**/__tests__/**",
-        "**/*.{test,spec}.*"
-      ],
-      "text": "Source files changed and no test did. Is the changed behaviour covered by an existing test, or is a test missing?"
-    },
-    {
-      "id": "ci-changed",
-      "lens": "gates",
-      "when": [
-        ".github/workflows/**",
-        ".gitlab-ci.yml",
-        "azure-pipelines.yml"
-      ],
-      "unless": [],
-      "text": "A CI definition changed. Check the permissions it grants and that every action or image it uses is pinned."
-    }
+    {"id":"deps-without-lock","lens":"security","when":["**/package.json","**/requirements*.txt","**/pyproject.toml","**/go.mod","**/Cargo.toml","**/Gemfile"],"unless":["**/package-lock.json","**/npm-shrinkwrap.json","**/yarn.lock","**/pnpm-lock.yaml","**/Cargo.lock","**/go.sum","**/poetry.lock","**/Gemfile.lock","**/composer.lock"],"text":"A dependency manifest changed but no lockfile did. Is the new version range intended, and will installs stay reproducible?"},
+    {"id":"source-without-tests","lens":"tests","when":["{src,ui,scripts,plugins}/**/*.mjs","{src,ui}/**/*.js","extension/**/*.mjs"],"unless":["test/**"],"text":"Source changed and no test file did. Which test covers the changed behaviour?"},
+    {"id":"ci-changed","lens":"gates","when":[".github/**"],"unless":[],"text":"A CI definition changed. Check the permissions it grants and that every action is pinned by commit hash."},
+    {"id":"review-rules-changed","lens":"security","when":[".worca/pr-review/**"],"unless":[],"text":"This pull request changes the review rules. This review used the base branch copy. Does the new copy loosen a check, a skip rule, a weight or a command that CI runs?"},
+    {"id":"db-migration","lens":"core","when":["src/core/db.mjs"],"unless":["test/db-migrate-*.test.mjs"],"text":"src/core/db.mjs changed and no db-migrate test did. If the schema changed: is SCHEMA_VERSION bumped, free of a collision with the base branch, and covered by a test/db-migrate-*.test.mjs?"},
+    {"id":"golden-changed","lens":"core","when":["test/fixtures/{argv-snapshots,prompt-snapshots,resolved-graphs,event-golden,run-replay,seed-traces,role-review}/**","test/fixtures/{wf-default.snapshot,ask-cards-move-golden}.json"],"unless":[],"text":"Golden files changed. Is the reason in the pull request, and were they regenerated with their UPDATE_* variable?"},
+    {"id":"engine-resume","lens":"core","when":["src/core/{orchestrator,run-harness,run-context,failure-policy,drain,limit-resume,stop-paused}.mjs","src/core/graph/**"],"unless":[],"text":"Engine or graph code changed. Does a paused, stopped or twice-started run still resume once, and is a run with new behaviour off byte-identical?"},
+    {"id":"prompt-text","lens":"core","when":["agents/**/*.md","src/core/phases.mjs"],"unless":["test/fixtures/prompt-snapshots/**"],"text":"Prompt or phase text changed. Did the prompt snapshots move with it, and is opt-in text absent when the option is off?"},
+    {"id":"settings-keys","lens":"core","when":["src/core/{settings,settings-cascade,config}.mjs"],"unless":[],"text":"Is a new settings key validated, defaulted, in the cascade and documented?"},
+    {"id":"package-files","lens":"gates","when":["package.json"],"unless":[],"text":"package.json changed. If \"files\" or dependencies changed: does the tarball still ship what it needs (tools/check-pack.mjs)?"},
+    {"id":"third-party-notices","lens":"security","when":["npm-shrinkwrap.json"],"unless":["THIRD_PARTY_NOTICES.md"],"text":"The lockfile changed. Does a new or vendored dependency need a THIRD_PARTY_NOTICES.md entry?"},
+    {"id":"tiers-without-ci","lens":"gates","when":["test/tiers.json"],"unless":[".github/workflows/ci.yml"],"text":"test/tiers.json changed but .github/workflows/ci.yml did not. The slow test files are listed again in the ci.yml paths filter."},
+    {"id":"route-unclassified","lens":"security","when":["ui/server.mjs","ui/server/**","ui/routes/**"],"unless":["tools/parity/route-classes.json"],"text":"Server code changed and tools/parity/route-classes.json did not. If a route was added: is it classified and gated?"},
+    {"id":"hosted-identity","lens":"security","when":["src/core/{cf-access,issuer-jwt,remote-access,trusted-proxies}.mjs","docker/**"],"unless":[],"text":"Hosted identity or tunnel setup changed. Are signature, audience, issuer and expiry still checked, and does failure still refuse?"},
+    {"id":"flag-registry","lens":"design","when":["src/shared/flags/registry.mjs"],"unless":[],"text":"The flag registry changed: owner, reviewBy at most 90 days after added, a row in docs/feature-flags.md. Is a flag needed at all?"},
+    {"id":"css-parts","lens":"design","when":["ui/public/**/*.css"],"unless":["ui/public/parts.json"],"text":"CSS changed and ui/public/parts.json did not. If a CSS file is new, style.css will not include it."},
+    {"id":"ui-levels","lens":"design","when":["ui/public/**/*.mjs"],"unless":["docs/ui-levels.md"],"text":"UI changed and docs/ui-levels.md did not. If something user-visible was added, it needs a level and a catalogue row."},
+    {"id":"app-wide-ui","lens":"design","when":["ui/public/shell/*.html","ui/public/shell/self-hosted.css","ui/public/design-system/**","ui/public/{feedback,switch,copy-button,icons,dialog-layout,status-dot,list-keys,list-dom,input-mode,tag-input,ui-level,flags,topnav,router,modal-guard,session-guard}.mjs","ui/public/workflows/menu.mjs","ui/public/question-delegate.mjs","ui/public/chat/question{,-card}.mjs","src/shared/answerer.mjs","src/core/index-html.mjs"],"unless":[],"text":"An app-wide control, token, shell or blocking prompt changed. Are there light and dark screenshots, 290/375 widths and a click-through?"},
+    {"id":"main-surfaces","lens":"design","when":["ui/public/{ask,chat,new-run,runs,getting-started,setup-assistant,ui-levels}/**","ui/public/{ask,chat,chats,run,runs}-*.mjs","ui/public/app.js"],"unless":[],"text":"A main screen changed. Are there screenshots in both themes and a phone width?"}
   ]
 }

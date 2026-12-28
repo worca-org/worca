@@ -490,6 +490,8 @@ graduate and remove one: [`docs/feature-flags.md`](docs/feature-flags.md).
   may skip the slow tier and never runs the smoke scripts.
 - A PR that adds UI names the level of each new element and updates the
   catalogue in [`docs/ui-levels.md`](docs/ui-levels.md).
+- The PR review checks a pull request against the rules in `.worca/pr-review/` on the base branch; see
+  [The rules of this repository](docs/pr-review.md#the-rules-of-this-repository).
 
 ## Releasing
 
