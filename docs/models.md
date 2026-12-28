@@ -1185,10 +1185,9 @@ for the model family. The texts are starting points taken from the sources below
   only in `.unattended.md` files. Every `.unattended.md` file carries this line, so keep-going text never turns a
   refusal into a workaround: `- A refused tool call, a permission denial or a host-guard block is not an obstacle: do
   not retry it by another tool or route; report it.` The `sonnet-5-5` and `haiku-5-5` files are identical on purpose,
-  and so are `sonnet-5.unattended.md`, `sonnet-4-6.unattended.md` and `haiku-4-5.unattended.md` (tests pin them equal):
+  and so are `sonnet-5.unattended.md`, `sonnet-4-6.unattended.md` and `haiku-4-5.unattended.md` (nothing checks that they stay equal):
   edit them together. A file that is a symlink, not a regular file or over the size limit is skipped with a warning
-  on the run log, and so is a `harness` folder that is a symlink or a file. Update the snapshots with
-  `UPDATE_ADDON_SNAPSHOTS=1 node tools/test.mjs test/model-addons.test.mjs`.
+  on the run log, and so is a `harness` folder that is a symlink or a file.
 - **Session groups.** In `shared` mode the member's system prompt moves into the user turn, and its add-on moves with
   it. The session host's own prompt has none.
 - **Known gaps.** A resumed step reloads its agent `.md` from disk, so an edited agent file still changes a resumed

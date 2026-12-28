@@ -14,7 +14,7 @@ export const STEP_INTENTS = intents(
   ['decomposer', 'manualTestsChecklist', 'deckExport', 'memoryDefragmenter', 'promoCapture'],
   ['implementer', 'clarify', 'architectSetup', 'deckBuilder', 'deckClarify', 'deckNarrative', 'deckOutputs', 'deckSystem',
     'manualWebUiTesting', 'prerequisites', 'promoBrand', 'promoExplorer', 'promoMascot', 'promoScenes', 'promoSetup', 'promoVoice', 'promoWriter',
-    'testWriter', 'workspaceScanner', 'workspaceSynthesizer', 'workspaceUsageMapper'],
+    'testKeeper', 'testWriter', 'workspaceScanner', 'workspaceSynthesizer', 'workspaceUsageMapper'],
 );
 
 export const STEP_INTENT_NAMES = Object.freeze({
