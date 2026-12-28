@@ -5626,7 +5626,6 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
   const lim = r.data.defaultLimits || {};
   sec.replaceChildren(renderAutomations(document, r.data, {
     workflowNames,
-    reviewWorkflow: flagOn('prReview'),
     onSwitch: async (key, on) => { const res = await mcpApi('PUT', '/api/automations/auto-handle', { ...target, key, on }); fail(res, 'Could not change Auto-handle', 'Auto-handle may not have changed'); await reload(); },
     onCheckNow: async () => { fail(await mcpApi('POST', '/api/automations/poll', {}), 'Could not check GitHub', 'The check may still be running'); await reload(); },
     onToggleRule: async (rule, on) => { fail(await mcpApi('PATCH', `/api/automations/rules/${encodeURIComponent(rule.id)}`, { enabled: on }), 'Could not change the rule', 'The rule may not have changed'); await reload(); },
@@ -5651,7 +5650,7 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
     onRemoveQueued: async (ev) => { await removeAutomationQueued(ev); await reload(); },
     onOpenRun: (ev) => openRun(ev, r.data),
     onAddRule: async () => {
-      const guardrailField = flagOn('prReview') ? ruleGuardrailField((await mcpApi('GET', '/api/guardrails')).data?.guardrails) : null;
+      const guardrailField = ruleGuardrailField((await mcpApi('GET', '/api/guardrails')).data?.guardrails);
       const v = await promptModal({ title: 'Add rule', confirmLabel: 'Add rule', fields: [
         { id: 'when', label: 'When', value: 'issue.opened:propose', options: [
           { value: 'issue.opened:propose', text: 'An issue is opened → triage, then propose a fix or a plan', group: 'Issues' },
@@ -5660,14 +5659,14 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
           { value: 'issue.opened:triage', text: 'An issue is opened → run a workflow, post one comment and set labels', group: 'Issues' },
           { value: 'pr.opened:review', text: 'A PR is created or ready → review it', group: 'Pull requests' },
           { value: 'pr.opened:run', text: 'A PR is created or ready → run a workflow', group: 'Pull requests' }] },
-        { id: 'workflowId', label: 'Workflow (for "run a workflow"; for the comment and labels rule, Default is the ready-made triage workflow' + (flagOn('prReview') ? '; for "review it", Default is the ready-made review workflow' : '') + ')', value: DEFAULT_WORKFLOW_ID,
+        { id: 'workflowId', label: 'Workflow (for "run a workflow"; for the comment and labels rule, Default is the ready-made triage workflow; for "review it", Default is the ready-made review workflow)', value: DEFAULT_WORKFLOW_ID,
           options: [{ value: DEFAULT_WORKFLOW_ID, text: DEFAULT_WORKFLOW_NAME }, ...workflows.filter((w) => w.id !== DEFAULT_WORKFLOW_ID).map((w) => ({ value: w.id, text: w.name }))] },
         ...(guardrailField ? [guardrailField] : []),
         { id: 'labels', label: 'Only with these labels', placeholder: 'bug, regression', hint: 'Comma separated; empty: any.' },
         { id: 'excludeLabels', label: 'Skip issues with these labels', placeholder: 'status: in progress, wontfix', hint: 'Comma separated. Any one of them stops the rule.' },
-        { id: 'comments', label: flagOn('prReview') ? 'Run again on new comments (issues: run a workflow; PRs: review again and answer review threads)' : 'Run again on new comments (issues, run a workflow)', value: 'no', options: [{ value: 'no', text: 'No' }, { value: 'yes', text: 'Yes, a trusted author\'s new comment starts another round' }] },
-        ...(flagOn('prReview') ? [{ id: 'replyWorkflowId', label: 'Answer review threads with (PR review rules that run again on comments)', value: 'none',
-          options: [{ value: 'none', text: 'None' }, { value: DEFAULT_WORKFLOW_ID, text: DEFAULT_WORKFLOW_NAME }, ...workflows.filter((w) => w.id !== DEFAULT_WORKFLOW_ID).map((w) => ({ value: w.id, text: w.name }))] }] : []),
+        { id: 'comments', label: 'Run again on new comments (issues: run a workflow; PRs: review again and answer review threads)', value: 'no', options: [{ value: 'no', text: 'No' }, { value: 'yes', text: 'Yes, a trusted author\'s new comment starts another round' }] },
+        { id: 'replyWorkflowId', label: 'Answer review threads with (PR review rules that run again on comments)', value: 'none',
+          options: [{ value: 'none', text: 'None' }, { value: DEFAULT_WORKFLOW_ID, text: DEFAULT_WORKFLOW_NAME }, ...workflows.filter((w) => w.id !== DEFAULT_WORKFLOW_ID).map((w) => ({ value: w.id, text: w.name }))] },
         { id: 'debounceMinutes', label: 'Wait for quiet (minutes)', placeholder: '3 with comments, else 0', hint: 'A run starts only after this long without a new issue or trusted comment.' },
         { id: 'labelMap', label: 'Labels for the workflow\'s values (comment and labels rule)', placeholder: 'needs-info = status: needs clarification; S = size: S',
           hint: 'value = label name, separated by ; (size=M = size: M when a value means different things).' },
@@ -5688,11 +5687,11 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
         ...(v.comments === 'yes' && (action === 'run' || action === 'triage') ? { comments: true } : {}),
         ...(String(v.debounceMinutes || '').trim() ? { debounceMinutes: v.debounceMinutes } : {}),
         ...(action === 'triage' ? { labelMap, labelGroups } : {}),
-      } : event === 'pr.opened' && action === 'review' && flagOn('prReview') && v.comments === 'yes'
+      } : event === 'pr.opened' && action === 'review' && v.comments === 'yes'
         ? { comments: true, ...(v.replyWorkflowId && v.replyWorkflowId !== 'none' ? { replyWorkflowId: v.replyWorkflowId } : {}) } : {};
-      const gid = ruleGuardrailsId(v, { prReview: flagOn('prReview') });
+      const gid = ruleGuardrailsId(v);
       const res = await mcpApi('POST', '/api/automations/rules', { ...target, event, action,
-        ...(action === 'run' || ((action === 'triage' || (action === 'review' && flagOn('prReview'))) && v.workflowId !== DEFAULT_WORKFLOW_ID) ? { workflowId: v.workflowId } : {}),
+        ...(action === 'run' || ((action === 'triage' || action === 'review') && v.workflowId !== DEFAULT_WORKFLOW_ID) ? { workflowId: v.workflowId } : {}),
         ...(gid ? { guardrailsId: gid } : {}),
         options,
         filter: { labels: v.labels, excludeLabels: v.excludeLabels, triggerLabel: v.triggerLabel, allowLogins: v.allowLogins,

@@ -36,10 +36,10 @@ const REASONS = Object.freeze({
 
 const isAzure = (repo) => /^dev\.azure\.com\//i.test(String(repo || ''));
 
-export function ruleSummary(rule, workflowNames = {}, { reviewWorkflow = false } = {}) {
+export function ruleSummary(rule, workflowNames = {}) {
   const what = rule.action === 'run' ? `Run ${workflowNames[rule.workflowId] || rule.workflowId}`
     : rule.action === 'triage' ? `Run ${rule.workflowId ? workflowNames[rule.workflowId] || rule.workflowId : 'the triage workflow'} → one comment and labels`
-      : rule.action === 'review' && reviewWorkflow && rule.workflowId ? `Review the PR with ${workflowNames[rule.workflowId] || rule.workflowId}`
+      : rule.action === 'review' && rule.workflowId ? `Review the PR with ${workflowNames[rule.workflowId] || rule.workflowId}`
         : ACTION_WORDS[rule.action] || rule.action;
   const f = rule.filter || {};
   const bits = [];
@@ -55,7 +55,7 @@ export function ruleSummary(rule, workflowNames = {}, { reviewWorkflow = false }
   const mapped = Object.entries(o.labelMap || {});
   if (mapped.length) bits.push(`labels ${mapped.slice(0, 4).map(([k, v]) => `${k} → “${v}”`).join(', ')}${mapped.length > 4 ? ` +${mapped.length - 4}` : ''}`);
   if (o.labelGroups?.length) bits.push(`one label per group ${o.labelGroups.map((g) => `“${g.trim()}…”`).join(', ')}`);
-  if (rule.action === 'review' && reviewWorkflow && o.replyWorkflowId) bits.push(`answers review threads with ${workflowNames[o.replyWorkflowId] || o.replyWorkflowId}`);
+  if (rule.action === 'review' && o.replyWorkflowId) bits.push(`answers review threads with ${workflowNames[o.replyWorkflowId] || o.replyWorkflowId}`);
   return { title: `${EVENT_WORDS[rule.event] || rule.event} → ${what}`, detail: bits.join(' · '), limits: limitsLine(rule.limits) };
 }
 
@@ -79,11 +79,11 @@ export function ruleGuardrailField(sets) {
     options: sets.map((s) => ({ value: s.id, text: s.name || s.id })) };
 }
 
-export function ruleGuardrailsId(values, { prReview = false } = {}) {
+export function ruleGuardrailsId(values) {
   const v = values || {};
   const named = (v.workflowId && v.workflowId !== DEFAULT_WORKFLOW_ID)
     || (v.comments === 'yes' && v.replyWorkflowId && v.replyWorkflowId !== 'none');
-  return prReview && v.when === 'pr.opened:review' && v.guardrailsId && named ? v.guardrailsId : undefined;
+  return v.when === 'pr.opened:review' && v.guardrailsId && named ? v.guardrailsId : undefined;
 }
 
 const commentOwed = (e) => e.status === 'skipped' && (e.reason === 'question' || e.reason === 'needs-info') && e.posted === false;
@@ -206,7 +206,7 @@ export function overrideLine(o) {
     + `${events.length === 1 ? 'that event' : 'those events'} do nothing while the workspace's are on.`;
 }
 
-export function renderAutomations(doc, data, { workflowNames = {}, reviewWorkflow = false, ...cb } = {}) {
+export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {}) {
   const root = h(doc, 'div', 'automations');
   const ws = data.scope === 'workspace';
   const watched = ws ? (data.repos || []).filter((r) => r.repo) : [];
@@ -254,7 +254,7 @@ export function renderAutomations(doc, data, { workflowNames = {}, reviewWorkflo
   const own = (data.rules || []).filter((r) => r.origin !== 'auto-handle');
   if (!own.length) rules.append(h(doc, 'div', 'hist-empty', AUTOMATIONS_EMPTY_RULES));
   for (const r of own) {
-    const s = ruleSummary(r, workflowNames, { reviewWorkflow });
+    const s = ruleSummary(r, workflowNames);
     const row = h(doc, 'div', 'drow drow-stack automations-rule');
     row.dataset.rule = r.id;
     const top = h(doc, 'div', 'pl-head');

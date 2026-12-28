@@ -127,25 +127,13 @@ export const FLAGS = Object.freeze([
     reviewBy: '2027-02-16',
     docs: 'docs/terminal.md',
   }),
-  entry({
-    key: 'prReview',
-    title: 'PR review',
-    description: 'A pull request review rule runs the workflow it names, and the pr-review plugin reviews pull requests (in progress).',
-    stage: 'experimental',
-    default: false,
-    owner: 'worca-org',
-    since: '1.23.0',
-    added: '2026-12-13',
-    reviewBy: '2027-03-12',
-    docs: 'docs/feature-flags.md',
-  }),
 ]);
 
 export const REMOVED_FLAGS = Object.freeze([
   'chatRunReplies', 'chatWidgets', 'chatsColumn', 'flagsDemo', 'proposedPerspectives', 'rail', 'runPresets', 'runTags',
   'shapeFirst', 'shapeRequirements', 'shaperSmallRuns',
 ]);
-export const UPGRADED_FLAGS = Object.freeze(['corporateProxy', 'gitAutomations', 'keepAwake', 'secretVault']);
+export const UPGRADED_FLAGS = Object.freeze(['corporateProxy', 'gitAutomations', 'keepAwake', 'prReview', 'secretVault']);
 export const wasFlag = (key) => REMOVED_FLAGS.includes(key) || UPGRADED_FLAGS.includes(key);
 
 const BY_KEY = new Map(FLAGS.map((f) => [f.key, f]));

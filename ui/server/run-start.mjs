@@ -250,7 +250,6 @@ async function readStart(body, origin) {
   const noMemory = body.noMemory === true;
   if (noMemory && memoryScope) return bad('noMemory cannot be set on a Memory defragment run');
   if (body.noCheckoutSettings != null && typeof body.noCheckoutSettings !== 'boolean') return bad('noCheckoutSettings must be true or false');
-  if (body.noCheckoutSettings === true && !flagEnabled('prReview')) return bad('noCheckoutSettings needs the PR review Labs flag (prReview)');
   const noCheckoutSettings = body.noCheckoutSettings === true;
   const prBody = checkRunPrBody(body.pr);
   if (!prBody.ok) return bad(prBody.error);

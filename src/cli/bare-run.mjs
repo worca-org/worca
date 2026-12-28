@@ -409,9 +409,6 @@ export async function bareRun(argv, { out, c, fail, warnCli }) {
       fail(err && err.message ? err.message : String(err));
     }
   }
-  if (flags.noCheckoutSettings && !(await import('../core/flags.mjs')).flagEnabled('prReview')) {
-    fail('--no-checkout-settings needs the PR review Labs flag (WORCA_FLAGS=prReview)');
-  }
   const runEngine = resolveRunEngine({ explicit: flags.engine || null, projectDir }).engine;
   const execResolved = resolveRunExecEnv({ explicit: flags.execEnv || null, projectDir, engine: runEngine, workMode: cliMode.workMode });
   if (execResolved.fallback) process.stderr.write(`worca: ${execResolved.fallback}.\n`);

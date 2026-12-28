@@ -8,9 +8,12 @@ import {
 
 export const REVIEW_GUARDRAILS = 'confined';
 
-export function reviewRuleGuardrails(rule, { prReview = false } = {}) {
-  return prReview && rule?.event === 'pr.opened' && rule.action === 'review' && (rule.workflowId || rule.options?.replyWorkflowId)
-    ? REVIEW_GUARDRAILS : null;
+export function reviewRuleNamesWorkflow(rule) {
+  return rule?.event === 'pr.opened' && rule.action === 'review' && Boolean(rule.workflowId || rule.options?.replyWorkflowId);
+}
+
+export function reviewRuleGuardrails(rule) {
+  return reviewRuleNamesWorkflow(rule) ? REVIEW_GUARDRAILS : null;
 }
 
 export const automationNotificationKind = (kind) => (kind === 'paused' ? 'run_paused' : `automation_${kind}`);
@@ -126,7 +129,7 @@ export function threadActivity(rule, repo, number, threadId, atMs, { via = 'poll
     const pr = getDb().prepare(`SELECT url, title FROM automation_events WHERE rule_id = ? AND kind = 'pr' AND number = ? AND lower(repo) = lower(?)
         ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(rule.id, Number(number), String(repo)) || {};
     const id = `aev_${randomUUID().slice(0, 12)}`; const at = nowIso(now);
-    const debounce = debounceMsOf(rule, { prReview: true });
+    const debounce = debounceMsOf(rule);
     const r = getDb().prepare(`INSERT OR IGNORE INTO automation_events (id, rule_id, project_key, repo, subject, kind, number, url, title, author,
         action, phase, via, status, reason, due_at, activity_at, created_at, updated_at) VALUES (?,?,?,?,?,'pr',?,?,?,?,?,'reply',?,'debouncing','comment',?,?,?,?)`)
       .run(id, rule.id, rule.projectKey, repo, `${base}~r1`, Number(number), pr.url || '', pr.title || '', author || null, rule.action, via,
@@ -135,14 +138,13 @@ export function threadActivity(rule, repo, number, threadId, atMs, { via = 'poll
   });
 }
 
-export function createReviewFollowUps({ deps, now, flagOn, H, ownOf, rulesFor, commentNumbers, handleComment, notify, changed, upd, fail, log }) {
+export function createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNumbers, handleComment, notify, changed, upd, fail, log }) {
   async function prCommentRules(repo, number, ruleIds = null) {
     const ev0 = { kind: 'pr', event: 'pr.opened', repo, number: Number(number), subject: `pr:${repo}#${Number(number)}` };
     return (await rulesFor(ev0)).filter((x) => x.rule.options?.comments && x.rule.action === 'review' && (!ruleIds || ruleIds.has(x.rule.id)));
   }
 
   async function handlePrComment({ repo, number, comment }, { via, ruleIds }) {
-    if (!flagOn('prReview')) return 0;
     const rules = await prCommentRules(repo, number, ruleIds);
     if (!rules.length) return 0;
     const own = await ownOf(repo);
@@ -172,7 +174,7 @@ export function createReviewFollowUps({ deps, now, flagOn, H, ownOf, rulesFor, c
   }
 
   async function handleReviewComment({ repo, number, comment }, { via = 'poll' } = {}) {
-    if (!flagOn('prReview') || !repo || !comment) return 0;
+    if (!repo || !comment) return 0;
     const n = Number(number ?? comment.number);
     if (!Number.isFinite(n)) return 0;
     const rules = await prCommentRules(repo, n);
@@ -206,7 +208,6 @@ export function createReviewFollowUps({ deps, now, flagOn, H, ownOf, rulesFor, c
   }
 
   async function scanReviewComments(target) {
-    if (!flagOn('prReview')) return;
     const host = H(target.repo);
     if (!host.reviewComments) return;
     const numbers = commentNumbers(target.repo, 'pr');
@@ -255,7 +256,7 @@ export function createReviewFollowUps({ deps, now, flagOn, H, ownOf, rulesFor, c
     const reviews = (await deps.reviews?.(pipelineId)) || [];
     if (!reviews.length) return fail(event, rule, 'run-failed', 'the run wrote no review');
     const out = await postReview({ host: H(event.repo), repo: event.repo, number: event.number, commitId: event.headSha,
-      projectDir: rule.projectDir, reviews, verdictFields: flagOn('prReview') });
+      projectDir: rule.projectDir, reviews, verdictFields: reviewRuleNamesWorkflow(rule) && Boolean(rule.workflowId) });
     if (!out.ok) { log(`automations: review on ${event.url}: ${out.error}`); return event; }
     if (out.vote?.ok === false) log(`automations: review on ${event.url}: the request for changes was not recorded: ${out.vote.error}`);
     const next = upd(event.id, { status: 'done', posted: true });
@@ -278,7 +279,8 @@ export function createReviewFollowUps({ deps, now, flagOn, H, ownOf, rulesFor, c
   }
 
   function pausedReview(rule, event, pipelineId, status) {
-    if ((event.phase && event.phase !== 'reply') || rule.action !== 'review' || !flagOn('prReview')) return event;
+    if ((event.phase && event.phase !== 'reply') || rule.action !== 'review') return event;
+    if (!reviewRuleNamesWorkflow(rule) && event.status !== 'paused') return event;
     if ((status === 'paused') === (event.status === 'paused')) return event;
     if (status !== 'paused') {
       const next = upd(event.id, { status: 'running', reason: null });

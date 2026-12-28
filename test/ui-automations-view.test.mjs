@@ -123,18 +123,18 @@ test('markup in an issue\'s title or its author\'s login is shown as text', () =
   assert.equal(root.querySelector('[onerror]'), null);
 });
 
-test('ruleSummary: a review rule names its workflow only when reviewWorkflow is on', () => {
+test('ruleSummary: a review rule with a workflow names it; one without reads Review the PR', () => {
   const rule = { action: 'review', workflowId: 'wf_x', filter: {}, limits: {} };
-  assert.equal(ruleSummary(rule, { wf_x: 'My review' }, { reviewWorkflow: true }).title.endsWith('→ Review the PR with My review'), true);
-  assert.equal(ruleSummary(rule, { wf_x: 'My review' }).title.endsWith('→ Review the PR'), true);
+  assert.equal(ruleSummary(rule, { wf_x: 'My review' }).title.endsWith('→ Review the PR with My review'), true);
+  assert.equal(ruleSummary({ ...rule, workflowId: null }, {}).title.endsWith('→ Review the PR'), true);
 });
 
-test('ruleSummary: a review rule with replyWorkflowId names it only when reviewWorkflow is on', () => {
+test('ruleSummary: a review rule with replyWorkflowId names it; one without has no reply text', () => {
   const rule = { action: 'review', filter: {}, limits: {}, options: { comments: true, replyWorkflowId: 'wf_r' } };
-  const on = ruleSummary(rule, { wf_r: 'Reply flow' }, { reviewWorkflow: true }).detail;
+  const on = ruleSummary(rule, { wf_r: 'Reply flow' }).detail;
   assert.equal(on, 're-runs on comments · starts after 3 min quiet · answers review threads with Reply flow');
-  assert.equal(ruleSummary(rule, {}, { reviewWorkflow: true }).detail.endsWith('answers review threads with wf_r'), true);
-  assert.equal(ruleSummary(rule, { wf_r: 'Reply flow' }).detail.includes('answers review threads'), false);
+  assert.equal(ruleSummary(rule, {}).detail.endsWith('answers review threads with wf_r'), true);
+  assert.equal(ruleSummary({ ...rule, options: { comments: true } }, {}).detail.includes('answers review threads'), false);
 });
 
 test('rule form: the guardrail set field lists the sets, preselects Confined, and is sent only for a review rule that names a workflow', () => {
@@ -146,18 +146,16 @@ test('rule form: the guardrail set field lists the sets, preselects Confined, an
   assert.equal(ruleGuardrailField(null), null);
   assert.equal(ruleGuardrailField([{ id: 'secure', name: 'Strict' }]), null);
   const v = { when: 'pr.opened:review', workflowId: 'wfp_pr-review_default', guardrailsId: 'confined' };
-  assert.equal(ruleGuardrailsId(v, { prReview: true }), 'confined');
-  assert.equal(ruleGuardrailsId({ ...v, workflowId: 'wf_default' }, { prReview: true }), undefined);
-  assert.equal(ruleGuardrailsId({ ...v, when: 'pr.opened:run' }, { prReview: true }), undefined);
-  assert.equal(ruleGuardrailsId(v, { prReview: false }), undefined);
-  assert.equal(ruleGuardrailsId({ ...v, guardrailsId: '' }, { prReview: true }), undefined);
+  assert.equal(ruleGuardrailsId(v), 'confined');
+  assert.equal(ruleGuardrailsId({ ...v, workflowId: 'wf_default' }), undefined);
+  assert.equal(ruleGuardrailsId({ ...v, when: 'pr.opened:run' }), undefined);
+  assert.equal(ruleGuardrailsId({ ...v, guardrailsId: '' }), undefined);
   assert.match(f.label, /reply workflow/);
   const rv = { when: 'pr.opened:review', workflowId: 'wf_default', guardrailsId: 'confined', comments: 'yes' };
-  assert.equal(ruleGuardrailsId({ ...rv, replyWorkflowId: 'wfp_pr-review_reply' }, { prReview: true }), 'confined');
-  assert.equal(ruleGuardrailsId({ ...rv, replyWorkflowId: 'wf_default' }, { prReview: true }), 'confined');
-  assert.equal(ruleGuardrailsId({ ...rv, replyWorkflowId: 'none' }, { prReview: true }), undefined);
-  assert.equal(ruleGuardrailsId({ ...rv, comments: 'no', replyWorkflowId: 'wfp_pr-review_reply' }, { prReview: true }), undefined);
-  assert.equal(ruleGuardrailsId({ ...rv, replyWorkflowId: 'wfp_pr-review_reply' }, { prReview: false }), undefined);
+  assert.equal(ruleGuardrailsId({ ...rv, replyWorkflowId: 'wfp_pr-review_reply' }), 'confined');
+  assert.equal(ruleGuardrailsId({ ...rv, replyWorkflowId: 'wf_default' }), 'confined');
+  assert.equal(ruleGuardrailsId({ ...rv, replyWorkflowId: 'none' }), undefined);
+  assert.equal(ruleGuardrailsId({ ...rv, comments: 'no', replyWorkflowId: 'wfp_pr-review_reply' }), undefined);
 });
 
 test('eventStatus: a paused review reads Paused in amber with the run\'s reason', () => {

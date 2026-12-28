@@ -14,7 +14,7 @@ Two events are supported today:
 | Issue opened | A new issue is opened. If Worca skipped it because its author is not a collaborator, it looks again when a label is added (see [Who can start a run](#who-can-start-a-run)). |
 | PR created or ready | A pull request is created, or a draft is marked ready for review. A review rule also looks at every new head commit pushed to the PR. |
 | Issue comment | A trusted author comments on an issue a rule that **re-runs on comments** has already handled: another round of that rule (see [Comments and debounce](#comments-and-debounce)). |
-| PR comment | Labs, `prReview`: a trusted author comments on a pull request a review rule has reviewed, or answers in a review thread Worca started (see [On pull requests](#comments-and-debounce)). |
+| PR comment | A trusted author comments on a pull request a review rule has reviewed, or answers in a review thread Worca started (see [On pull requests](#comments-and-debounce)). |
 
 Editing an issue or a PR never starts a run. Neither do Worca's own comments or Worca's own PRs.
 
@@ -41,7 +41,7 @@ projects and workspaces automate what, how events arrive, and the latest activit
   `Closes #N`, turns on Watch PR for it, and links the PR in an issue comment.
 - **New PR → automatic review.** Worca reviews the PR's head and posts **one** review with inline comments
   where a finding names a line in the diff (the rest go in the review's body). It never approves and never
-  merges. It requests changes only with the prReview Labs flag, when the review's verdict asks for it
+  merges. It requests changes only when the rule names its review workflow and the review's verdict asks for it
   ([PR review](pr-review.md)), or from GitHub Actions ([PR review](pr-review.md#reviewing-in-ci-github-actions)). It skips drafts and Worca's own PRs. A new push gets a new review.
   The same review can be posted from a script or CI with `worca pr post` ([PR review](pr-review.md)).
 
@@ -86,7 +86,7 @@ and optionally:
   [Who can start a run](#who-can-start-a-run).
 - **Limits**: runs per day (default 10), a cost cap per run (default $5) and how many event runs may
   run at once in the project (default 1).
-- **Guardrail set** (Labs `prReview`): the Add rule dialog always shows it, with Confined preselected, and sends it for
+- **Guardrail set**: the Add rule dialog always shows it, with Confined preselected, and sends it for
   "review it" with a workflow other than Default or a reply workflow. A review rule that names a workflow or a reply
   workflow and is saved without a set gets Confined from the server.
 - **Re-run on comments** (`options.comments`, "Issue opened" rules that run a workflow): a trusted author's new comment
@@ -101,7 +101,7 @@ on a switch once it has been turned on (before that it shows the defaults it sta
 200, the cost cap $0.10 to $1000, runs at a time 1 to 10; anything else is refused. When a limit is reached:
 
 - **Runs at a time:** the event waits in the queue and starts when a run ends. A PR review or reply run that pauses
-  (Labs `prReview`) reads Paused with the run's reason, writes one notice and no longer holds a slot; Resume continues it
+  reads Paused with the run's reason, writes one notice and no longer holds a slot; Resume continues it
   (the event reads Running again, even if another run took the slot meanwhile) and the review or reply is posted when it
   ends. Archiving or deleting the paused run ends its event like a stopped run.
 - **Runs per day:** the event waits in the queue and starts the next day (the count resets at midnight UTC). A run
@@ -248,7 +248,7 @@ owed follow-up are stored with the item, a comment no newer than that activity i
 that both see it change nothing), and every start claims its row on the exact due time it read.
 
 
-#### On pull requests (Labs, `prReview`)
+#### On pull requests
 
 On a pull request a review rule has reviewed, a trusted author's conversation comment queues another review on the
 current head. An answer in an inline thread Worca started runs the rule's reply workflow (`options.replyWorkflowId`),
@@ -298,7 +298,7 @@ needs it; open it in the Workflows view and edit it like any other. Worca never 
 | Issue → triage comment and labels | A comment and labels rule that names no workflow of its own |
 | Issue → fix and open a draft PR | Full fix |
 | Approved plan → implement and open a draft PR | The fix after an approval: Implement ⇄ Review on the approved plan, no planner |
-| PR → review | Automatic review, unless the rule names its own workflow ([PR review](pr-review.md), Labs); with the prReview flag the run loads none of the checkout's Claude Code settings ([PR review](pr-review.md)) |
+| PR → review | Automatic review, unless the rule names its own workflow ([PR review](pr-review.md)). A rule that names its review workflow requests changes and scores, and its run loads none of the checkout's Claude Code settings; a rule that names none posts a comment and runs the ready-made review with the checkout's settings ([PR review](pr-review.md)) |
 
 None of them has a Clarify step: nobody is watching an event run.
 
@@ -428,7 +428,7 @@ GitHub App). Per-project GitHub identities (#705) will be used once they exist.
 | `GET /api/automations?workspaceId=` | `{ scope: 'workspace', workspaceId, name, repos: [{ name, projectKey, repo, forge }], rules, events, autoHandle, … }` |
 | `GET /api/automations` | Every rule and the latest events (the overview); a workspace's are keyed `workspaces/<id>` |
 | `POST /api/automations/rules` | `{ projectDir \| workspaceId, event, action, workflowId?, filter?, limits?, options?, guardrailsId?, enabled? }` → 201 `{ rule }` (`rule.scope` is `project` or `workspace`); `action` is `run`, `triage`, `propose`, `fix` or `review`; `options` is `{ comments?, debounceMinutes?, labelMap?, labelGroups?, createLabels? }` |
-| `PATCH /api/automations/rules/:id` | `{ enabled?, filter?, limits?, options?, workflowId?, guardrailsId? }` (an Auto-handle switch's rule too); a limit or option outside its range → 400; `options` merge into the rule's; `workflowId` on a `review` rule needs the `prReview` flag; `null` clears it |
+| `PATCH /api/automations/rules/:id` | `{ enabled?, filter?, limits?, options?, workflowId?, guardrailsId? }` (an Auto-handle switch's rule too); a limit or option outside its range → 400; `options` merge into the rule's; `workflowId` on a `review` rule names its workflow; `null` clears it |
 | `DELETE /api/automations/rules/:id` | |
 | `PUT /api/automations/auto-handle` | `{ projectDir \| workspaceId, key: propose \| fix \| review, on }` → `{ autoHandle }` |
 | `POST /api/automations/events/:id/approve` | Start the fix of a proposed plan |

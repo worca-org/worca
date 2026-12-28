@@ -39,7 +39,7 @@ const wsRule = (over = {}) => createRule({ workspaceId: WS, projectDir: '/ws/api
 const projRule = (repo, over = {}) => createRule({ projectKey: `proj-${repo.replace(/\W/g, '')}`, projectDir: `/p/${repo}`, repo,
   event: 'issue.opened', action: 'run', workflowId: 'wf_default', now: T0, ...over });
 
-function harness({ members = MEMBERS, prs = null } = {}) {
+function harness({ members = MEMBERS, prs = null, reviews = null } = {}) {
   const clock = { t: T0 + 120_000 };
   const host = { items: new Map(), issues: new Map(), prs: new Map(), posted: [], reviews: [], listed: [] };
   const runs = new Map();
@@ -71,7 +71,7 @@ function harness({ members = MEMBERS, prs = null } = {}) {
     pipelineStatus: (id) => [...runs.values()].find((r) => r.pipelineId === id)?.status || null,
     pipelineCost: (id) => [...runs.values()].find((r) => r.pipelineId === id)?.cost || 0,
     planText: async (id) => `plan of ${id}`,
-    reviews: () => [{ cycle: 1, summary: 'ok', issues: [] }],
+    reviews: reviews || (() => [{ cycle: 1, summary: 'ok', issues: [] }]),
     openDraftPr: async (id, ctx) => {
       calls.draft.push({ id, ctx });
       return prs ? { ok: true, url: prs.find((p) => p.closes)?.url || prs[0].url, prs } : { ok: true, url: 'https://github.com/o/api/pull/1' };
@@ -164,6 +164,20 @@ test('overlap: the workspace\'s rule wins for its event; the project keeps the e
   await h.engine.handleEvent(prEvent('o/api', pull('o/api', 3, { head: { sha: 'fff0001', ref: 'feat/x' } })), { headOnly: true });
   assert.equal(h.calls.start.length, 4);
   assert.equal(h.calls.start[3].body.projectDir, '/ws/api');
+});
+
+test('a workspace review rule that names no workflow keeps the ready-made review, Strict guardrails, no checkout key and a comment-only result', async () => {
+  const h = harness({ reviews: () => [{ cycle: 1, summary: 'x', verdict: 'request_changes', score: 30, issues: [{ severity: 'major', title: 'Bad', location: 'src/a.js:3' }] }] });
+  wsRule({ event: 'pr.opened', action: 'review', workflowId: null });
+  await h.engine.handleEvent(prEvent('o/api', pull('o/api', 3)));
+  const { body } = h.calls.start[0];
+  assert.equal(body.workflowId, 'wf_tpl_review');
+  assert.equal(body.guardrailsId, 'secure');
+  assert.equal('noCheckoutSettings' in body, false);
+  h.finish(1);
+  await h.engine.tick();
+  assert.equal(h.host.reviews[0].review.event, 'COMMENT');
+  assert.equal('score' in h.host.reviews[0].review, false);
 });
 
 test('polling covers every member repository with a remote, each with its own cursor; a repository is read once', async () => {
