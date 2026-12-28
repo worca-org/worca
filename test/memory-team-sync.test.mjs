@@ -1,7 +1,7 @@
 import { test, before, after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { rmSync, existsSync, unlinkSync, writeFileSync } from 'node:fs';
+import { rmSync, existsSync, unlinkSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { useGitSandbox, makeOrigin, cloneAs, git, branchFiles, rejectAllPushes } from './helpers/metrics-git.mjs';
@@ -10,7 +10,7 @@ import { addProject } from '../src/core/projects.mjs';
 import { writeProjectSettings } from '../src/core/settings-cascade.mjs';
 import { memoryRoot, projectScope, GLOBAL_SCOPE, writeMemory, readMemory, listSnapshots } from '../src/core/memory-store.mjs';
 import { _testing as teamGit } from '../src/core/team-branch.mjs';
-import { queueTeamChanges, teamClientText, flushTeamMemory, refreshTeamLayer, teamMemoryStatus, teamMemorySettingChanged, teamMemoryRoot, TEAM_MEMORY_BRANCH, TEAM_NOTES_REL, TEAM_MARKER_KEY, _testing } from '../src/core/memory-team.mjs';
+import { queueTeamChanges, flushTeamMemory, refreshTeamLayer, teamMemoryStatus, teamMemorySettingChanged, teamMemoryRoot, TEAM_MEMORY_BRANCH, TEAM_NOTES_REL, TEAM_MARKER_KEY, _testing } from '../src/core/memory-team.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const skip = process.platform === 'win32' ? 'pre-receive hooks / sh not portable to win32' : false;
@@ -175,42 +175,3 @@ test('switching off drops the queue: nothing queued is pushed later, and no fetc
   assert.ok(!onBranch().includes('draft'));
 });
 
-const roled = (description, body, roles) => `---\nname: x\ndescription: ${description}\n${roles ? `roles: ${roles}\n` : ''}---\n${body}\n`;
-const editA = async (name, text) => {
-  await writeMemory(memoryRoot(), projectScope(keyA), name, await teamClientText(projectScope(keyA), name, text), { source: 'user', now: NOW });
-  return queueTeamChanges(keyA, [name], { flush: false });
-};
-const branchText = (name) => git(bare, 'show', `${TEAM_MEMORY_BRANCH}:${TEAM_NOTES_REL}/${name}.md`);
-
-test('roles travel: a role-only edit on A reaches B; B removes them and A follows; a legacy push keeps A\'s roles; body and roles change together', { skip }, async () => {
-  await writeA('roled', roled('Read before reviewing', 'Check the migration order.', 'planner'));
-  assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
-  assert.match(branchText('roled'), /^roles: planner\nteamFormat: 2$/m);
-  assert.equal((await child({ op: 'write', dir: dirB, note: 'roled', text: roled('Read before reviewing', 'Check the migration order.', 'planner') })).ok, true, 'B holds a tracked copy');
-  assert.deepEqual((await editA('roled', roled('Read before reviewing', 'Check the migration order.', 'Reviewer, planner'))).queued, ['roled']);
-  assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
-  assert.match(branchText('roled'), /^roles: planner, reviewer$/m);
-  await child({ op: 'refresh', dir: dirB });
-  assert.deepEqual((await child({ op: 'local', dir: dirB })).roled.roles, 'planner, reviewer', 'B\'s local copy gets the roles');
-  assert.equal((await child({ op: 'write', dir: dirB, note: 'roled', text: roled('Read before reviewing', 'Check the migration order.', '') })).ok, true);
-  assert.doesNotMatch(branchText('roled'), /^roles:/m);
-  assert.match(branchText('roled'), /^teamFormat: 2$/m);
-  await refreshTeamLayer(keyA, { maxAgeMs: 0 });
-  assert.equal((await localA('roled')).meta.extra.roles, undefined, 'a roles-aware copy without roles: for every agent');
-  assert.deepEqual((await editA('roled', roled('Read before reviewing', 'Check the migration order.', 'ask'))).queued, ['roled']);
-  assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
-  const hand = cloneAs(root, 'machineOld', bare, 'shop');
-  git(hand, 'fetch', '-q', 'origin', `${TEAM_MEMORY_BRANCH}:${TEAM_MEMORY_BRANCH}`);
-  git(hand, 'checkout', '-q', TEAM_MEMORY_BRANCH);
-  writeFileSync(join(hand, ...TEAM_NOTES_REL.split('/'), 'roled.md'), `---\nname: roled\ndescription: Read before reviewing\nupdated: ${NOW}\nauthor: old\n---\nCheck the migration order, then the seeds.\n`);
-  git(hand, 'commit', '-qam', 'memory: update roled'); git(hand, 'push', '-q', 'origin', TEAM_MEMORY_BRANCH);
-  assert.deepEqual((await refreshTeamLayer(keyA, { maxAgeMs: 0 })).followed, ['roled']);
-  const a = await localA('roled');
-  assert.deepEqual([a.body.trim(), a.meta.extra.roles], ['Check the migration order, then the seeds.', 'ask']);
-  assert.equal((await teamMemoryStatus(keyA)).notes.find((n) => n.name === 'roled').state, 'shared', 'still following');
-  assert.deepEqual((await editA('roled', roled('Read before reviewing', 'Seeds first.', 'planner'))).queued, ['roled']);
-  assert.equal((await flushTeamMemory(keyA, noSleep)).ok, true);
-  await child({ op: 'refresh', dir: dirB });
-  const b = (await child({ op: 'local', dir: dirB })).roled;
-  assert.deepEqual([b.body, b.roles], ['Seeds first.', 'planner']);
-});

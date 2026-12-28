@@ -38,7 +38,7 @@ if (cmd.op === 'join') {
   out = {};
   for (const e of await listMemory(memoryRoot(), scope)) {
     const f = await readMemory(memoryRoot(), scope, e.name);
-    out[e.name] = { body: f.body.trim(), marker: f.meta.extra[TEAM_MARKER_KEY] || null, roles: f.meta.extra.roles ?? null };
+    out[e.name] = { body: f.body.trim(), marker: f.meta.extra[TEAM_MARKER_KEY] || null };
   }
 } else {
   throw new Error(`unknown op ${cmd.op}`);

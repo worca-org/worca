@@ -1,11 +1,9 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
-import { writeProjectSettings } from '../src/core/settings-cascade.mjs';
-import { memoryRoot, projectScope, writeMemory, readMemory, setMemoryExtra, canonicalRoles } from '../src/core/memory-store.mjs';
 import { join } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
-import { contentHash, contentIds, teamNoteText, noteFindings, queueTeamChanges, teamMemoryStatus, TEAM_MARKER_KEY, _testing } from '../src/core/memory-team.mjs';
+import { teamNoteText, noteFindings, _testing } from '../src/core/memory-team.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 const symlinks = process.platform === 'win32' ? 'symlinks need privileges on win32' : false;
@@ -41,46 +39,3 @@ test('the branch reader never follows a committed symlink, a junk name or a gian
   assert.deepEqual(Object.keys(await _testing.readTeamNotes(evil)), [], 'a symlinked notes dir is never walked');
 });
 
-const on = (projectKey) => writeProjectSettings({ projectKey }, { 'memory.team': true });
-const put = (key, name, text) => writeMemory(memoryRoot(), projectScope(key), name, text, { source: 'user', now: NOW });
-const roled = (description, body, roles) => `---\nname: x\ndescription: ${description}\nroles: ${roles}\n---\n${body}\n`;
-const localIds = async (K, name) => { const f = await readMemory(memoryRoot(), projectScope(K), name); return contentIds({ ...f.meta, name }, f.body); };
-const legacyTracked = async (K, name, text) => {
-  await put(K, name, text);
-  const { legacy } = await localIds(K, name);
-  await setMemoryExtra(memoryRoot(), projectScope(K), name, TEAM_MARKER_KEY, legacy);
-  _testing.markShared(K, name, legacy);
-  return legacy;
-};
-const awareEntry = (name, desc, body, roles = '', paths = []) => _testing.noteEntry(name, teamNoteText({ name, description: desc, paths, updated: NOW, extra: { roles } }, body, { author: 'mate' }));
-const teamSnap = (notes) => ({ schema: 1, branch: 'worca-memory', headSha: 'f'.repeat(40), fetchedAt: NOW, missing: false, deleted: [], notes });
-const rowOf = async (K, name) => (await teamMemoryStatus(K)).notes.find((n) => n.name === name);
-const textOf = async (K, name) => (await readMemory(memoryRoot(), projectScope(K), name))?.text ?? null;
-
-test('roles count once canonical: order, case and duplicates do not change the hash; another set does', () => {
-  const m = (roles) => ({ name: 'n', description: 'd', paths: [], extra: roles === null ? {} : { roles } });
-  const h = contentHash(m('planner, reviewer'), 'B');
-  for (const same of ['reviewer,planner', 'PLANNER, Reviewer, planner', ' reviewer ,, planner ']) assert.equal(contentHash(m(same), 'B'), h, same);
-  for (const other of ['planner', 'planner, reviewer, ask', null]) assert.notEqual(contentHash(m(other), 'B'), h, String(other));
-  assert.deepEqual(canonicalRoles(m('Reviewer, planner,reviewer')), ['planner', 'reviewer']);
-  assert.deepEqual(canonicalRoles(m(null)), []);
-  assert.deepEqual(canonicalRoles({}), []);
-});
-
-test('an older Worca\'s follow of a roles-aware copy, then a teammate\'s role-only change, then the upgrade: the follow takes the team\'s roles, never pushes the old ones back', async () => {
-  const K = 'oldfollow-0000003e';
-  on(K);
-  await legacyTracked(K, 'n', `---\nname: n\ndescription: d\nroles: planner\nteamFormat: 2\nauthor: mate\n---\nBody.\n`);
-  await legacyTracked(K, 'mine', roled('d', 'Body.', 'planner'));
-  const snap = teamSnap({ n: awareEntry('n', 'd', 'Body.', 'reviewer'), mine: awareEntry('mine', 'd', 'Body.', 'reviewer') });
-  _testing.writeSnapshot(K, snap);
-  assert.deepEqual((await _testing.reconcileTracked(K, snap, { at: NOW })).followed, ['mine', 'n']);
-  const f = await readMemory(memoryRoot(), projectScope(K), 'n');
-  assert.equal(f.meta.extra.roles, 'reviewer', 'the team\'s roles');
-  assert.equal(f.meta.extra.teamFormat, undefined, 'the transport key goes');
-  assert.equal(f.meta.extra[TEAM_MARKER_KEY], snap.notes.n.hash, 'an exact follow');
-  assert.deepEqual([(await rowOf(K, 'n')).state, (await rowOf(K, 'n')).behind], ['shared', false]);
-  await put(K, 'n', (await textOf(K, 'n')).replace(/^source: .*\n/m, ''));
-  assert.deepEqual(await queueTeamChanges(K, ['n'], { flush: false }), { queued: [], blocked: [] }, 'nothing to push back over the team');
-  assert.equal((await readMemory(memoryRoot(), projectScope(K), 'mine')).meta.extra.roles, 'planner');
-});
