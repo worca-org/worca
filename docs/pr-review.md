@@ -208,6 +208,9 @@ The criteria are three JSON files in `.worca/pr-review/` on the base branch:
 - `tripwires.json`: patterns that flag a line in the diff, each with a lens, a severity, paths to skip and the rule it
   breaks.
 
+`evidence.json` is read the same way, from the base branch only. Besides the browser setup, it may hold the test map: the key
+`checks` (see [The test map](#the-test-map)).
+
 Each file replaces the plugin's default file as a whole. Nothing is merged line by line. When a file is missing, or is
 not valid, the gate uses the plugin's default for that file and records a warning that names the file and the problem.
 
@@ -549,7 +552,9 @@ given a param when it starts, so the task text carries it, as it carries the bas
 ### When it runs
 
 The job runs when the gate criteria's `liveCheck` says the change needs one: a changed file matches `liveCheck.paths`
-and is not in `liveCheck.ignore` (see [The criteria files](#the-criteria-files)). Other pull requests get no browser checks
+and is not in `liveCheck.ignore` (see [The criteria files](#the-criteria-files)), or when a path matches an entry of the
+test map (see [The test map](#the-test-map)). The gate and the job get the same answer from the same code, so the gate's
+`liveCheck.required` is what the job acts on. Other pull requests get no browser checks
 and no comment line.
 
 ### What the job holds
@@ -610,6 +615,61 @@ An example:
   "performance": { "reps": 3, "compareBase": true }
 }
 ```
+
+### The test map
+
+`evidence.json` on the base branch may hold the key `checks`: a fixed map from changed paths to the checks they need,
+also for a change that touches no interface file. No model decides anything and no model drives the browser. The smoke
+`routes` stay the check every live change gets; matched entries run on top. Without `checks`, everything works as before.
+
+```json
+"checks": [
+  { "id": "page-runs", "name": "Runs page", "when": ["ui/public/runs/**"], "unless": ["**/*.md"], "page": { "path": "/#runs" } },
+  { "id": "api-runs", "name": "Runs API", "when": ["ui/routes/runs/**"], "script": ".worca/pr-review/checks/api-runs.mjs", "compare": true }
+]
+```
+
+| Key | Meaning |
+| --- | --- |
+| `id` | Lower case letters, digits and `-`, up to 30 characters, unique. It may not be, or start with, `route`, `nf`, `perf`, `cmd`, `checks` or `invalid`. |
+| `name` | The name shown for the check. |
+| `when`, `unless` | Globs, up to 20 each. A changed path hits the entry when it matches a `when` glob and no `unless` glob. |
+| `page` | `path` (and an optional `selector`, default `body`). The job runs the route check and the quality checks at 1280 and 375 px, light and dark, with a screenshot of each. |
+| `script` | A `.mjs`, `.cjs` or `.js` file in the repository, run with `node`. |
+| `compare` | Only for a script: it needs the base app too. |
+
+Exactly one of `page` and `script` is set. At most 40 entries.
+
+- **Scripts come from the base.** The job checks out `origin/<base>` into its own temp folder and runs the script from
+  there, with that folder as its working directory. A pull request that edits its own script is judged by the base's
+  script; a script missing on the base is `not-run` with the reason. A script gets the variables of the functional command
+  and writes its checks the same way (up to 20 results; ids are prefixed with the entry id).
+- **`PR_REVIEW_COMPARE_URL`** is the address of the running base app. A `compare: true` script always gets it (it is
+  `not-run` when the base cannot be built); any other script gets it when the base app is already running.
+- **A failed check is repeated once, then compared once.** A check that fails is run again on the head. When it fails again,
+  the job runs it against the base app. The base checkout and the base app are built lazily, at most once per job, and
+  shared with `performance.compareBase`. This holds for the smoke routes too, with or without a `checks` map: a failing
+  route is repeated and compared with the base. A script that runs twice on one server must not depend on a fixed name:
+  Worca's own scripts register a project with a random suffix. The result keeps the format's statuses; only the wording of `detail` tells the cases apart:
+
+| Case | Status | Detail starts with |
+| --- | --- | --- |
+| It failed, then passed when repeated | `warn` | unstable: it failed, then passed when repeated. |
+| It fails the same way on the base | `warn` | already on the base: it fails the same way on the base branch. |
+| It fails twice on the head and passes on the base | `fail` | the head's own detail |
+| The base could not be compared | `fail` | the head's detail, then "; not compared with the base: " and the reason (the base could not be built, the checks ran out of time, the base gave no result for it) |
+
+- **Limits.** At most 12 map checks run per pull request, in map order; the rest are `not-run` ("over the limit of 12 map
+  checks per pull request"). Each run of one entry gets 180 s, within the job's `checksMs`; an entry that hits its own cap is
+  `not-run` ("it ran out of its 180 s") and the job goes on. The map never blocks: only a plain `fail` makes the evidence
+  `failed`. Screenshots stay capped at 20, so later ones are dropped.
+- **Coverage.** The gate lists the changed code files no entry covers in the scan as `notCovered` (`count`, and up to 200
+  `paths`). A code file is a changed path that the areas do not put in `docs` or `tests` and that is not under `.github/`.
+  When the project has a map and `count` is above 0, the comment adds one sentence after the evidence line: "No check
+  covers N changed files." The sentence names no path. The tests reviewer reads the list in the scan.
+
+The map is read from the base branch, like the other criteria, and an invalid map is not used: the gate records a warning
+and the job reports `invalid-config`.
 
 ### The project's own functional command
 

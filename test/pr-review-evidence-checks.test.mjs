@@ -182,3 +182,17 @@ test('checks: a metric the page makes non-finite marks only its own check, and t
     assert.equal(parsed.ok, true, parsed.error);
   }
 });
+
+test('checks: shotEvery saves one screenshot per scheme and width', async () => {
+  const run = async (opts) => {
+    const saved = [];
+    const s = fakeSession({ ...withEvaluate([['scrollWidth', { sw: 100, iw: 375, past: 0 }], ['activeElement', 'ring'], ['sessionStorage', []], ['aria-label', 0], ['getAnimations', 0]]), 'Page.navigate': navigateWith([{ status: 200, type: 'Document' }]) });
+    const checks = await checkNonFunctional(s, { baseUrl: 'http://127.0.0.1:1/', route: '/', widths: [1280, 375], quietMs: 10, saveShot: async (n) => saved.push(n), ...opts });
+    return { saved, shots: checks.filter((c) => c.screenshot).map((c) => c.screenshot) };
+  };
+  const every = await run({ shotEvery: true });
+  assert.deepEqual(every.saved.sort(), ['nf-overflow-1280-dark.png', 'nf-overflow-1280-light.png', 'nf-overflow-375-dark.png', 'nf-overflow-375-light.png']);
+  assert.equal(every.shots.length, 4);
+  const plain = await run({});
+  assert.deepEqual(plain.saved.sort(), ['nf-overflow-375-dark.png', 'nf-overflow-375-light.png']);
+});

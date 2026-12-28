@@ -63,3 +63,55 @@ test('config: repeated widths and an empty route name are refused', () => {
   assert.equal(validateEvidenceConfig({ ...base, nonfunctional: { widths: [375, 375] } }).ok, false);
   assert.equal(validateEvidenceConfig({ ...base, routes: [{ path: '/', name: '' }] }).ok, false);
 });
+
+const withChecks = (checks) => validateEvidenceConfig({ version: 1, start: 'x', routes: [{ path: '/' }], checks });
+const page = { id: 'page-runs', name: 'Runs page', when: ['ui/**'], page: { path: '/#runs' } };
+
+test('checks: every refusal is named', () => {
+  const first = (checks) => withChecks(checks).errors?.[0];
+  assert.match(first([]), /checks: must list 1 to 40 entries/);
+  assert.match(first(Array.from({ length: 41 }, (_, i) => ({ ...page, id: `p${i}` }))), /checks: must list 1 to 40 entries/);
+  assert.match(first(['x']), /checks\[0\]: must be an object/);
+  assert.match(first([{ ...page, extra: 1 }]), /checks\[0\]: unknown key "extra"/);
+  assert.match(first([{ ...page, id: 'Bad Id' }]), /checks\[0\]\.id: must match/);
+  assert.match(first([page, page]), /checks\[1\]\.id: repeats/);
+  for (const id of ['route', 'route-1', 'nf', 'perf-x', 'cmd', 'checks', 'invalid']) {
+    assert.match(first([{ ...page, id }]), /checks\[0\]\.id: is reserved by the runner/, id);
+  }
+  assert.equal(withChecks([{ ...page, id: 'routes-page' }]).ok, true);
+  assert.match(first([{ ...page, name: 'bad|name' }]), /checks\[0\]\.name: must match/);
+  assert.match(first([{ ...page, when: [] }]), /checks\[0\]\.when: must list 1 to 20 globs/);
+  assert.match(first([{ ...page, unless: [] }]), /checks\[0\]\.unless: must list 1 to 20 globs/);
+  assert.match(first([{ ...page, when: ['a'.repeat(400)] }]), /checks\[0\]\.when\[0\]: not a valid glob/);
+  assert.match(first([{ id: 'a', name: 'A', when: ['x'] }]), /checks\[0\]: needs exactly one of page and script/);
+  assert.match(first([{ ...page, script: 'a.mjs' }]), /checks\[0\]: needs exactly one of page and script/);
+  assert.match(first([{ ...page, page: 'x' }]), /checks\[0\]\.page: must be an object with a path/);
+  assert.match(first([{ ...page, page: { path: '/a b' } }]), /checks\[0\]\.page\.path: must match/);
+  assert.match(first([{ ...page, page: { path: '/', selector: 1 } }]), /checks\[0\]\.page\.selector: must be a string/);
+  assert.match(first([{ ...page, page: { path: '/', x: 1 } }]), /checks\[0\]\.page: unknown key "x"/);
+  const script = { id: 's', name: 'S', when: ['x'], script: 'a/b.mjs' };
+  for (const bad of ['/abs.mjs', '../a.mjs', 'a/./b.mjs', '-a.mjs', 'a.sh', 'a b.mjs', 'a/../b.mjs']) {
+    assert.match(first([{ ...script, script: bad }]), /checks\[0\]\.script: must be a relative \.mjs, \.cjs or \.js path/, bad);
+  }
+  assert.match(first([{ ...script, compare: 'yes' }]), /checks\[0\]\.compare: must be a boolean/);
+  assert.match(first([{ ...page, compare: true }]), /checks\[0\]\.compare: only a script can compare/);
+});
+
+test('checks: defaults', () => {
+  const r = withChecks([page, { id: 's', name: 'S', when: ['x'], script: 'a.cjs' }]);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.value.checks, [
+    { id: 'page-runs', name: 'Runs page', when: ['ui/**'], unless: [], page: { path: '/#runs', selector: 'body' }, compare: false },
+    { id: 's', name: 'S', when: ['x'], unless: [], script: 'a.cjs', compare: false },
+  ]);
+});
+
+test('no checks key: value unchanged', () => {
+  const r = validateEvidenceConfig({ version: 1, start: 'x', routes: [{ path: '/' }] });
+  assert.equal('checks' in r.value, false);
+});
+
+test('checks: the limits are exported', async () => {
+  const m = await import('../plugins/pr-review/ci/evidence/config.mjs');
+  assert.deepEqual([m.MAP_MAX_ENTRIES, m.MAP_MAX_RUN, m.MAP_ENTRY_MS, m.MAP_SCRIPT_CHECKS], [40, 12, 180000, 20]);
+});

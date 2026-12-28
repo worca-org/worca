@@ -1,7 +1,18 @@
 import { readBaseFile } from '../../gate/criteria.mjs';
+import { globToRegExp } from '../../gate/glob.mjs';
+import { NAME_RE } from './format.mjs';
+
+export const MAP_MAX_ENTRIES = 40;
+export const MAP_MAX_RUN = 12;
+export const MAP_ENTRY_MS = 180000;
+export const MAP_SCRIPT_CHECKS = 20;
 
 const MAX_BYTES = 256 * 1024;
 const PATH_RE = /^[A-Za-z0-9/#?=&._-]{0,200}$/;
+const ENTRY_ID_RE = /^[a-z0-9][a-z0-9-]{0,29}$/;
+const RESERVED_ID_RE = /^(?:route|nf|perf|cmd|checks|invalid)(?:-|$)/;
+const SCRIPT_RE = /^[A-Za-z0-9._/-]{1,200}$/;
+const SCRIPT_EXT_RE = /\.(?:mjs|cjs|js)$/;
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 function unknownKeys(obj, allowed, where, errors) {
@@ -21,10 +32,61 @@ function checkRoutePaths(list, where, errors) {
   list.forEach((p, i) => checkPath(p, `${where}[${i}]`, errors));
 }
 
+function checkGlobs(list, where, errors) {
+  if (!Array.isArray(list) || list.length < 1 || list.length > 20) { errors.push(`${where}: must list 1 to 20 globs`); return; }
+  list.forEach((g, i) => {
+    try { globToRegExp(g); } catch { errors.push(`${where}[${i}]: not a valid glob`); }
+  });
+}
+
+function validScript(s) {
+  return typeof s === 'string' && SCRIPT_RE.test(s) && SCRIPT_EXT_RE.test(s) && !s.startsWith('/') && !s.startsWith('-')
+    && !s.split('/').some((seg) => seg === '' || seg === '.' || seg === '..');
+}
+
+function validateChecks(list, errors) {
+  if (!Array.isArray(list) || list.length < 1 || list.length > MAP_MAX_ENTRIES) {
+    errors.push(`checks: must list 1 to ${MAP_MAX_ENTRIES} entries`);
+    return [];
+  }
+  const seen = new Set();
+  return list.map((c, i) => {
+    const at = `checks[${i}]`;
+    if (!isObj(c)) { errors.push(`${at}: must be an object`); return c; }
+    unknownKeys(c, ['id', 'name', 'when', 'unless', 'page', 'script', 'compare'], at, errors);
+    if (typeof c.id !== 'string' || !ENTRY_ID_RE.test(c.id)) errors.push(`${at}.id: must match ${ENTRY_ID_RE}`);
+    else if (seen.has(c.id)) errors.push(`${at}.id: repeats`);
+    else if (RESERVED_ID_RE.test(c.id)) errors.push(`${at}.id: is reserved by the runner`);
+    seen.add(c.id);
+    if (typeof c.name !== 'string' || !NAME_RE.test(c.name)) errors.push(`${at}.name: must match ${NAME_RE}`);
+    checkGlobs(c.when, `${at}.when`, errors);
+    if (c.unless !== undefined) checkGlobs(c.unless, `${at}.unless`, errors);
+    const hasPage = c.page !== undefined;
+    const hasScript = c.script !== undefined;
+    if (hasPage === hasScript) errors.push(`${at}: needs exactly one of page and script`);
+    let page;
+    if (hasPage) {
+      if (!isObj(c.page) || c.page.path === undefined) errors.push(`${at}.page: must be an object with a path`);
+      else {
+        unknownKeys(c.page, ['path', 'selector'], `${at}.page`, errors);
+        checkPath(c.page.path, `${at}.page.path`, errors);
+        if (c.page.selector !== undefined && typeof c.page.selector !== 'string') errors.push(`${at}.page.selector: must be a string`);
+        page = { path: c.page.path, selector: c.page.selector ?? 'body' };
+      }
+    }
+    if (hasScript && !validScript(c.script)) errors.push(`${at}.script: must be a relative .mjs, .cjs or .js path inside the repository`);
+    if (c.compare !== undefined) {
+      if (typeof c.compare !== 'boolean') errors.push(`${at}.compare: must be a boolean`);
+      else if (!hasScript) errors.push(`${at}.compare: only a script can compare`);
+    }
+    return { id: c.id, name: c.name, when: c.when, unless: c.unless ?? [], ...(page ? { page } : {}), ...(hasScript ? { script: c.script } : {}), compare: c.compare === true };
+  });
+}
+
 export function validateEvidenceConfig(obj) {
   const errors = [];
   if (!isObj(obj)) return { ok: false, errors: ['evidence.json must be an object'] };
-  unknownKeys(obj, ['version', 'setup', 'start', 'url', 'readyPath', 'timeouts', 'routes', 'allowStatus', 'functional', 'nonfunctional', 'performance'], 'evidence.json', errors);
+  unknownKeys(obj, ['version', 'setup', 'start', 'url', 'readyPath', 'timeouts', 'routes', 'allowStatus', 'functional', 'nonfunctional', 'performance', 'checks'], 'evidence.json', errors);
   if (obj.version !== 1) errors.push('version: must be 1');
   const setup = obj.setup ?? '';
   if (typeof setup !== 'string') errors.push('setup: must be a string');
@@ -107,10 +169,12 @@ export function validateEvidenceConfig(obj) {
     if (pf.compareBase !== undefined) { if (typeof pf.compareBase !== 'boolean') errors.push('performance.compareBase: must be a boolean'); else performance.compareBase = pf.compareBase; }
   }
 
+  const checks = obj.checks === undefined ? undefined : validateChecks(obj.checks, errors);
+
   if (errors.length) return { ok: false, errors };
   return {
     ok: true,
-    value: { version: 1, setup, start: obj.start, url, readyPath, timeouts, routes, allowStatus, functional, nonfunctional, performance },
+    value: { version: 1, setup, start: obj.start, url, readyPath, timeouts, routes, allowStatus, functional, nonfunctional, performance, ...(checks ? { checks } : {}) },
   };
 }
 
