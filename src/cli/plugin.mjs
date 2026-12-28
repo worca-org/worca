@@ -12,8 +12,17 @@ Usage:
   worca plugin update <name> [--yes] [--diff]     Preview commits, diffstat + manifest delta (--diff: full diff), then update
   worca plugin remove <name> [--purge]            Uninstall (--purge also deletes data/)
   worca plugin purge <name>                       Remove with data/, or delete a removed plugin's leftover data/
+  worca plugin storage [--json]                   What plugins and marketplaces keep on disk, by category
+  worca plugin clean [--leftovers] [--yes] [--dry-run]
+                                                  Delete unused marketplace downloads and old versions
+                                                  (--leftovers: also the settings and secrets of removed
+                                                  plugins; they cannot be recovered)
   worca plugin enable <name> | disable <name>     Toggle without removing files
   worca plugin doctor [name] [--fix]              Health checks (--fix re-runs deterministic setup on failure)
+  worca plugin prune [--purge] [--yes] [--include-orphans]
+                                                  Remove plugins their marketplace no longer lists
+                                                  (data/ is kept unless --purge; plugins whose marketplace
+                                                  was removed only with --include-orphans)
   worca plugin link <dir>                         Dev mode: use a local dir as "current"
   worca plugin reimport <name>                    Re-read the plugin's pipeline templates (a linked dir is live-edited)
   worca plugin init <name> [--dir <D>] [--with task-source,agents,skills,workflows]
@@ -394,7 +403,8 @@ export async function cmdPlugin(argv, { out, c, fail }) {
           }
         }
         if (!repoUrl) fail(`plugin "${name}" not found in the lock or any marketplace; pass --repo <url> (or add a marketplace first)`);
-        const found = await repoMod.addPluginRepo(repoUrl);
+        const followed = marketplace ? mkt.listMarketplaces().find((x) => x.id === marketplace)?.ref : null;
+        const found = await repoMod.addPluginRepo(repoUrl, followed ? { ref: followed } : {});
         const entry = found.discovered.find((d) => d.name === name);
         if (!entry) {
           process.stderr.write(`plugin "${name}" not found in ${repoUrl} (discovered: ${found.discovered.map((d) => d.name).join(', ') || 'none'})\n`);
@@ -426,7 +436,9 @@ export async function cmdPlugin(argv, { out, c, fail }) {
       }
 
       case 'list': {
-        const plugins = store.listInstalledPlugins();
+        const { marketplacesOrNull } = await import('../core/marketplaces.mjs');
+        const { marketplaceStateText } = await import('../core/plugin-listing.mjs');
+        const plugins = store.listInstalledPlugins({ registry: marketplacesOrNull() });
         if (!plugins.length) {
           pluginsLockToChange();
           out('No plugins installed. Browse marketplaces with `worca marketplace list` or add one with `worca marketplace add <repo-url>`.');
@@ -435,7 +447,8 @@ export async function cmdPlugin(argv, { out, c, fail }) {
         for (const p of plugins) {
           const version = p.linked ? 'linked' : p.version || (p.pinnedSha || '').slice(0, 7);
           const flags = [p.enabled ? 'enabled' : 'disabled', ...(p.linked ? ['linked'] : [])].join(', ');
-          out(`${p.name}\t${version}\t${flags}\t${contribSummary(p.contributions)}`);
+          const flagged = p.marketplaceState ? `\t${marketplaceStateText(p.marketplaceState)}` : '';
+          out(`${p.name}\t${version}\t${flags}\t${contribSummary(p.contributions)}${flagged}`);
           if (p.apiMismatch) out(c('yellow', `  ${p.apiMismatch.message}`));
           printIgnored(p.ignored, { out, c });
         }
@@ -494,6 +507,84 @@ export async function cmdPlugin(argv, { out, c, fail }) {
         return 0;
       }
 
+      case 'storage': {
+        const a = pluginArgs(rest, [], ['--json']);
+        const { scanPluginStorage } = await import('../core/plugin-storage.mjs');
+        const { sizeLabel } = await import('../shared/size-label.mjs');
+        const rep = await scanPluginStorage();
+        if (a.json) { process.stdout.write(`${JSON.stringify(rep, null, 2)}\n`); return 0; }
+        const size = (b) => (b == null ? 'too large to count' : sizeLabel(b));
+        out('Marketplace downloads');
+        if (!rep.caches.length) out('  none');
+        for (const x of rep.caches) out(`  ${x.label}\t${size(x.bytes)}\t${x.inUse ? `in use (${x.usedBy.join(', ')})` : 'unused'}${x.reason && !x.inUse ? ` — ${x.reason}` : ''}`);
+        out('Old versions');
+        if (!rep.versions.length) out('  none');
+        for (const x of rep.versions) out(`  ${x.id}\t${size(x.bytes)}\t${x.deletable ? 'unused' : `kept — ${x.reason}`}`);
+        out('Removed plugins (settings and secrets left behind)');
+        if (!rep.leftovers.length) out('  none');
+        for (const x of rep.leftovers) out(`  ${x.plugin}\t${size(x.bytes)}\t${x.secrets} secret${x.secrets === 1 ? '' : 's'}, ${x.profiles} profile${x.profiles === 1 ? '' : 's'}${x.hasConfig ? ', config' : ''}`);
+        if (rep.vault.state === 'unavailable') out('Saved secrets could not be counted: the vault is locked.');
+        out(`Total ${sizeLabel(rep.totals.bytes)}; cleanable ${sizeLabel(rep.totals.cleanableBytes)}; leftovers ${sizeLabel(rep.totals.leftoverBytes)}`);
+        return 0;
+      }
+
+      case 'clean': {
+        const a = pluginArgs(rest, [], ['--leftovers', '--yes', '--dry-run']);
+        if (a._.length) fail('Usage: worca plugin clean [--leftovers] [--yes] [--dry-run]');
+        const { scanPluginStorage, cleanPluginStorage } = await import('../core/plugin-storage.mjs');
+        const { sizeLabel } = await import('../shared/size-label.mjs');
+        const opts = { caches: true, versions: true, leftovers: !!a.leftovers };
+        const plan = await cleanPluginStorage({ ...opts, dryRun: true });
+        if (!plan.deleted.length) { out('Nothing to clean.'); return 0; }
+        const rep = await scanPluginStorage();
+        const nameOf = (d) => (d.kind === 'cache' ? rep.caches.find((c) => c.id === d.id)?.label : d.id);
+        for (const d of plan.deleted) out(`  ${d.kind}\t${nameOf(d)}\t${d.bytes == null ? '' : sizeLabel(d.bytes)}`);
+        out(`${a['dry-run'] ? 'Would free' : 'This frees'} ${sizeLabel(plan.freedBytes)}.`);
+        if (a['dry-run']) return 0;
+        if (a.leftovers && plan.deleted.some((d) => d.kind === 'leftover')) out('These hold settings and secrets of removed plugins. They cannot be recovered.');
+        if (!(await confirmPlugin('Clean up?', !!a.yes, { out, c }))) { out('aborted'); return 1; }
+        const listed = plan.deleted.filter((d) => d.kind === 'leftover').map((d) => ({ kind: 'leftover', id: d.id }));
+        const res = await cleanPluginStorage({ caches: true, versions: true, ...(listed.length ? { items: listed } : {}) });
+        out(`Freed ${sizeLabel(res.freedBytes)}.`);
+        for (const f of res.failed) process.stderr.write(`${f.kind} ${f.id}: ${f.error}\n`);
+        return res.failed.length ? 1 : 0;
+      }
+
+      case 'prune': {
+        const a = pluginArgs(rest, [], ['--purge', '--yes', '--include-orphans']);
+        if (a._.length) fail('Usage: worca plugin prune [--purge] [--yes] [--include-orphans]');
+        const { flaggedPlugins, marketplaceStateText } = await import('../core/plugin-listing.mjs');
+        const flagged = flaggedPlugins({ includeOrphans: !!a['include-orphans'] });
+        if (!flagged.length) {
+          out('Nothing to prune: every plugin is still listed by its marketplace.');
+          if (!a['include-orphans']) {
+            const orphans = flaggedPlugins({ includeOrphans: true }).filter((f) => f.state.state === 'marketplace-removed');
+            if (orphans.length) out(`${orphans.map((o) => o.name).join(', ')} came from a removed marketplace; add --include-orphans to remove ${orphans.length === 1 ? 'it' : 'them'}.`);
+          }
+          return 0;
+        }
+        out('Plugins their marketplace no longer lists:');
+        for (const f of flagged) out(`  ${f.name}\t${f.version ?? ''}\t${marketplaceStateText(f.state)}`);
+        out(a.purge ? 'Their data/ (config, secrets, state) will be deleted.' : 'Their data/ is kept; add --purge to delete it.');
+        if (!(await confirmPlugin(`Remove ${flagged.length} plugin${flagged.length === 1 ? '' : 's'}?`, !!a.yes, { out, c }))) {
+          out('aborted');
+          return 1;
+        }
+        let failed = 0;
+        for (const f of flagged) {
+          if (!flaggedPlugins({ includeOrphans: !!a['include-orphans'] }).some((x) => x.name === f.name)) { out(`skipped ${f.name}: no longer flagged`); continue; }
+          try {
+            await store.uninstallPlugin(f.name, { purge: !!a.purge });
+            out(`removed ${f.name}`);
+          } catch (err) {
+            failed++;
+            process.stderr.write(`${f.name}: ${err?.message || err}\n`);
+            for (const r of err?.references || []) process.stderr.write(`  referenced by ${r.name || r.label || r.id}\n`);
+          }
+        }
+        return failed ? 1 : 0;
+      }
+
       case 'enable':
       case 'disable': {
         const a = pluginArgs(rest);
@@ -512,10 +603,15 @@ export async function cmdPlugin(argv, { out, c, fail }) {
           out('No plugins installed.');
           return 0;
         }
+        const { marketplacesOrNull } = await import('../core/marketplaces.mjs');
+        const { marketplaceStateOf, marketplaceStateText } = await import('../core/plugin-listing.mjs');
+        const { readPluginsLock: lockNow } = await import('../core/plugins-lock.mjs');
+        const registryNow = marketplacesOrNull();
         let allOk = true;
         for (const name of names) {
           const report = await store.doctorPlugin(name);
-          out(`${report.ok ? c('green', 'OK  ') : c('red', 'FAIL')} ${name}`);
+          const note = marketplaceStateText(marketplaceStateOf(name, lockNow()[name], registryNow));
+          out(`${report.ok ? c('green', 'OK  ') : c('red', 'FAIL')} ${name}${note ? `  ${c('yellow', `(${note})`)}` : ''}`);
           for (const check of report.checks) {
             out(`  ${check.ok ? c('green', '✓') : c('red', '✗')} ${check.id}${check.detail ? c('gray', `: ${check.detail}`) : ''}`);
           }

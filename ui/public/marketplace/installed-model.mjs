@@ -39,12 +39,21 @@ export function problemsOf(row) {
   return { chips, lines };
 }
 
+export function isUnlisted(row) {
+  return row?.marketplaceState?.state === 'unlisted';
+}
+
+export function unlisted(plugins) {
+  return list(plugins).filter((r) => r && isUnlisted(r)).map((r) => r.name).sort((a, b) => String(a).localeCompare(String(b)));
+}
+
 export function attention(plugins) {
   const rows = list(plugins).filter(Boolean).slice().sort(byName);
   return [
     ...rows.filter((r) => updateOf(r)).map((row) => ({ reason: 'update', row })),
     ...rows.filter((r) => needsSetup(r)).map((row) => ({ reason: 'setup', row })),
     ...rows.filter((r) => problemsOf(r).chips.length).map((row) => ({ reason: 'problem', row })),
+    ...rows.filter((r) => isUnlisted(r)).map((row) => ({ reason: 'unlisted', row })),
   ];
 }
 

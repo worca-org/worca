@@ -8,6 +8,12 @@ project's working tree, so nothing is ever committed to your repo.
 
 ## Layout
 
+Plugin storage (`<worca home>/plugins/`): `.cache/<slug>.git` is a bare clone per marketplace or plugin repository (its
+name spells the source URL, so it is never shown), `.cache/<slug>.tree` holds git-free snapshots, `<plugin>/versions/<rev>`
+keeps every installed version, and `.busy/` holds the lock files that keep a storage cleanup apart from an install,
+update or sync. See `worca plugin storage` and `worca plugin clean`.
+
+
 ```
 <worcaHome>/                            default ~/.worca-cc
   settings.json                         global settings, including the bootstrap `root` that locates the DB;

@@ -1,3 +1,4 @@
+import { withPluginActivity } from './plugin-activity.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash, randomBytes } from 'node:crypto';
@@ -92,7 +93,30 @@ async function gitDir(cache, args, exec) {
   return stdout;
 }
 
-async function ensureCache(repoUrl, exec) {
+async function followedText(cache, exec) {
+  try { return (await gitDir(cache, ['symbolic-ref', '-q', '--short', 'HEAD'], exec)).trim() || 'the first branch it cloned'; } catch {}
+  try { return (await gitDir(cache, ['rev-parse', '--short=7', 'HEAD'], exec)).trim(); } catch { return 'the first branch it cloned'; }
+}
+
+async function followDefaultBranch(repoUrl, cache, exec) {
+  const followed = await followedText(cache, exec);
+  let out;
+  try { out = await gitDir(cache, ['ls-remote', '--symref', 'origin', 'HEAD'], exec); }
+  catch { return `could not ask the source for its default branch; still following ${followed}`; }
+  const m = /^ref:\s+refs\/heads\/(\S+)\tHEAD$/m.exec(String(out ?? ''));
+  if (!m) {
+    return existsSync(repoUrl)
+      ? `the folder has no branch checked out (detached HEAD); still following ${followed}`
+      : `the server does not say its default branch; still following ${followed}`;
+  }
+  const branch = m[1];
+  try { await gitDir(cache, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`], exec); }
+  catch { return `the default branch "${branch}" is not downloaded yet; still following ${followed}`; }
+  await gitDir(cache, ['symbolic-ref', 'HEAD', `refs/heads/${branch}`], exec);
+  return null;
+}
+
+async function ensureCache(repoUrl, exec, { followHead = false } = {}) {
   const cache = repoCacheDir(repoUrl);
   if (!existsSync(cache)) {
     mkdirSync(dirname(cache), { recursive: true });
@@ -100,11 +124,21 @@ async function ensureCache(repoUrl, exec) {
   } else {
     await gitDir(cache, ['fetch', '--quiet', 'origin', '+refs/heads/*:refs/heads/*', '--prune'], exec);
   }
-  return cache;
+  return { cache, warning: followHead ? await followDefaultBranch(repoUrl, cache, exec) : null };
 }
 
 async function tipSha(cache, ref, exec) {
-  if (!ref) return (await gitDir(cache, ['rev-parse', 'HEAD'], exec)).trim();
+  if (!ref) {
+    try { return (await gitDir(cache, ['rev-parse', 'HEAD'], exec)).trim(); }
+    catch (err) {
+      let branch = null;
+      let others = '';
+      try { branch = (await gitDir(cache, ['symbolic-ref', '-q', '--short', 'HEAD'], exec)).trim(); } catch {}
+      try { others = (await gitDir(cache, ['for-each-ref', '--count=1', 'refs/heads'], exec)).trim(); } catch {}
+      if (branch && others) throw Object.assign(new Error(`the followed branch "${branch}" no longer exists`), { code: 'BRANCH_GONE' });
+      throw err;
+    }
+  }
   const bad = () => new Error(`branch "${ref}" not found`);
   if (!/^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(ref)) throw bad();
   try { return (await gitDir(cache, ['rev-parse', '--verify', '--quiet', `refs/heads/${ref}^{commit}`], exec)).trim(); } catch { throw bad(); }
@@ -171,15 +205,17 @@ export async function discoverPlugins(allPaths, readText) {
   return { discovered, warnings, marketplace };
 }
 
-export async function addPluginRepo(repoUrl, { exec = defaultExec, ref = null, onProgress = null } = {}) {
+export const addPluginRepo = (...args) => withPluginActivity('sync', () => addPluginRepoImpl(...args));
+async function addPluginRepoImpl(repoUrl, { exec = defaultExec, ref = null, onProgress = null } = {}) {
   if (/^[\w.-]+\/[\w.-]+$/.test(repoUrl) && !existsSync(repoUrl)) {
     repoUrl = `https://github.com/${repoUrl}`;
   }
   if (!gitAvailable()) return (await httpsRepo()).addPluginRepoHttps(repoUrl, { ref, onProgress });
-  const cache = await ensureCache(repoUrl, exec);
+  const { cache, warning } = await ensureCache(repoUrl, exec, { followHead: !ref });
   const sha = await tipSha(cache, ref, exec);
   onProgress?.({ phase: 'reading', sha });
-  return { repoUrl, ...(await discoverAtCommit(cache, sha, { exec })) };
+  const found = await discoverAtCommit(cache, sha, { exec });
+  return { repoUrl, ...found, warnings: warning ? [warning, ...found.warnings] : found.warnings };
 }
 
 function manifestSecretKeys(manifest) {
@@ -310,11 +346,12 @@ export function finishPreview({ entry, pinnedSha, candidateSha, candidateVersion
   };
 }
 
-export async function fetchCandidate(name, { exec = defaultExec, fullDiff = false } = {}) {
+export const fetchCandidate = (...args) => withPluginActivity('update', () => fetchCandidateImpl(...args));
+async function fetchCandidateImpl(name, { exec = defaultExec, fullDiff = false } = {}) {
   const entry = pluginsLockToChange()[name];
   if (!entry || !entry.repo) throw new Error(`plugin "${name}" is not installed from a repo`);
   if (!gitAvailable()) return (await httpsRepo()).fetchCandidateHttps(name, { fullDiff });
-  const cache = await ensureCache(entry.repo, exec);
+  const { cache } = await ensureCache(entry.repo, exec, { followHead: !entry.ref });
   const candidateSha = await tipSha(cache, entry.ref, exec);
   const pinnedSha = entry.pinnedSha;
   let commits = [];
@@ -343,7 +380,7 @@ export async function exportVersion(name, sha, { exec = defaultExec, repoUrl, su
   if (!repo) throw new Error(`plugin "${name}": no repo known (pass { repoUrl } on first install)`);
   const versionDir = pluginVersionDir(name, sha);
   if (!gitAvailable()) return (await httpsRepo()).exportVersionHttps(name, sha, { repoUrl: repo, subdir: sub });
-  const cache = existsSync(repoCacheDir(repo)) ? repoCacheDir(repo) : await ensureCache(repo, exec);
+  const cache = existsSync(repoCacheDir(repo)) ? repoCacheDir(repo) : (await ensureCache(repo, exec)).cache;
   rmSync(versionDir, { recursive: true, force: true });
   mkdirSync(versionDir, { recursive: true });
   const scratch = await mkdtemp(join(tmpdir(), 'worca-cc-export-'));

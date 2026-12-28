@@ -1,3 +1,4 @@
+import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { readJsonFileSync } from './json-file.mjs';
 import { readJsonToChange, rewriteJson } from './json-store.mjs';
@@ -33,6 +34,30 @@ export function pluginsLockToChange() {
 export function enabledPlugins({ blank = false } = {}) {
   const lock = readPluginsLock();
   return Object.keys(lock).sort().filter((name) => (lock[name] ? lock[name].enabled !== false : blank));
+}
+
+export function stateUnreadable(file) {
+  return Object.assign(new Error(`${file} cannot be read; nothing was removed`), { code: 'STATE_UNREADABLE' });
+}
+
+export function readPluginsLockStrict() {
+  const file = pluginsLockFile();
+  let raw;
+  try { raw = readFileSync(file, 'utf8'); }
+  catch (err) {
+    if (err?.code !== 'ENOENT') throw stateUnreadable('plugins.lock.json');
+    let installed = false;
+    try {
+      installed = readdirSync(pluginsRoot(), { withFileTypes: true })
+        .some((d) => d.isDirectory() && DIR_NAME_RE.test(d.name) && existsSync(join(pluginsRoot(), d.name, 'current')));
+    } catch {}
+    if (installed) throw stateUnreadable('plugins.lock.json');
+    return {};
+  }
+  let v;
+  try { v = JSON.parse(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw); } catch { throw stateUnreadable('plugins.lock.json'); }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw stateUnreadable('plugins.lock.json');
+  return v;
 }
 
 export function writePluginsLock(lock) {

@@ -1,9 +1,11 @@
+import { withPluginActivity } from './plugin-activity.mjs';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readJsonFileSync } from './json-file.mjs';
 import { readJsonToChange, rewriteJson } from './json-store.mjs';
 import { pluginsLockToChange, pluginsRoot, writePluginsLock } from './plugins-lock.mjs';
+import { checkMarketplacesFile } from './plugin-listing.mjs';
 import { addPluginRepo, repoCacheDir, repoSlug, removeSnapshotRoot } from './plugin-repo.mjs';
 import { inventoryFromCache } from './plugin-inventory.mjs';
 import { gitAvailable, gitMissingError } from './git-available.mjs';
@@ -61,6 +63,15 @@ export function readMarketplaces({ toChange = false } = {}) {
     seededBuiltin: v.seededBuiltin === true,
     marketplaces: isObj(v.marketplaces) ? Object.assign(Object.create(null), v.marketplaces) : Object.create(null),
   };
+}
+
+export function readMarketplacesStrict() {
+  checkMarketplacesFile();
+  return readMarketplaces();
+}
+
+export function marketplacesOrNull() {
+  try { return readMarketplacesStrict().marketplaces; } catch { return null; }
 }
 
 export function writeMarketplaces(state) {
@@ -145,11 +156,21 @@ async function syncEntry(entry, { exec, onProgress = () => {} } = {}) {
   return entry;
 }
 
-function existsError(norm, id, entry) {
-  return Object.assign(new Error(`marketplace already added: ${norm}`), { code: 'EXISTS', existing: { id, name: presentMarketplace(entry).name } });
+function existsError(norm, id, entry, branch = null) {
+  const more = branch ? `; to follow another branch: worca marketplace branch ${id} <name>` : '';
+  return Object.assign(new Error(`marketplace already added: ${norm}${more}`), { code: 'EXISTS', existing: { id, name: presentMarketplace(entry).name } });
 }
 
-export function checkMarketplaceAdd(url) {
+const BRANCH_RE = /^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+function cleanBranch(branch) {
+  if (branch == null || (typeof branch === 'string' && !branch.trim())) return null;
+  const b = typeof branch === 'string' ? branch.trim() : '';
+  if (!BRANCH_RE.test(b)) throw Object.assign(new Error(`invalid branch name "${String(branch).slice(0, 80)}"`), { code: 'BAD_REQUEST' });
+  return b;
+}
+
+export function checkMarketplaceAdd(url, { branch } = {}) {
+  const wanted = cleanBranch(branch);
   const norm = normalizeMarketplaceUrl(url);
   if (!norm) throw Object.assign(new Error('marketplace url is required'), { code: 'BAD_REQUEST' });
   if (!/^[a-z+]+:\/\//i.test(norm) && !/^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:/.test(norm)
@@ -161,18 +182,21 @@ export function checkMarketplaceAdd(url) {
   }
   const id = marketplaceId(norm);
   const cur = readMarketplaces({ toChange: true }).marketplaces[id];
-  if (cur) throw existsError(norm, id, cur);
+  if (cur) throw existsError(norm, id, cur, wanted);
   if (marketplaceNeedsGit(norm)) throw gitMissingError(norm);
   return { url: norm, id };
 }
 
-export async function addMarketplace(url, { exec, onProgress } = {}) {
-  const { url: norm, id } = checkMarketplaceAdd(url);
+export const addMarketplace = (...args) => withPluginActivity('sync', () => addMarketplaceImpl(...args));
+async function addMarketplaceImpl(url, { exec, onProgress, branch } = {}) {
+  const wanted = cleanBranch(branch);
+  const { url: norm, id } = checkMarketplaceAdd(url, { branch: wanted });
   const emit = (p) => { try { onProgress?.(p); } catch {} };
   emit({ phase: 'resolving', resolvedUrl: norm });
   const entry = {
     id, url: norm, name: marketplaceDisplayName(norm), description: '',
     addedAt: new Date().toISOString(), lastSync: null, plugins: [], warnings: [],
+    ...(wanted ? { ref: wanted, refChosen: true } : {}),
   };
   await syncEntry(entry, { exec, onProgress: emit });
   if (!entry.lastSync) {
@@ -180,33 +204,56 @@ export async function addMarketplace(url, { exec, onProgress } = {}) {
     throw Object.assign(new Error(entry.warnings[0] || `could not read ${norm}`), { code: 'BAD_REQUEST', syncError: entry.lastError });
   }
   const state = readMarketplaces({ toChange: true });
-  if (state.marketplaces[id]) throw existsError(norm, id, state.marketplaces[id]);
+  if (state.marketplaces[id]) throw existsError(norm, id, state.marketplaces[id], wanted);
   state.marketplaces[id] = entry;
   writeMarketplaces(state);
   emit({ phase: 'saved' });
   return presentMarketplace(entry);
 }
 
-function mutateEntry(id, apply) {
-  const state = readMarketplaces({ toChange: true });
-  if (!Object.hasOwn(state.marketplaces, id)) return null;
-  apply(state.marketplaces[id]);
-  writeMarketplaces(state);
-  return state.marketplaces[id];
-}
-
-export async function syncMarketplace(id, { exec } = {}) {
+export const syncMarketplace = (...args) => withPluginActivity('sync', () => syncMarketplaceImpl(...args));
+async function syncMarketplaceImpl(id, { exec } = {}) {
   const cur = readMarketplaces({ toChange: true }).marketplaces[id];
   if (!cur) throw Object.assign(new Error(`marketplace "${id}" not found`), { code: 'NOT_FOUND' });
   if (marketplaceNeedsGit(cur.url)) throw gitMissingError(cur.url);
   const clone = { ...cur, plugins: [...(cur.plugins || [])], warnings: [...(cur.warnings || [])] };
   await syncEntry(clone, { exec });
-  const saved = mutateEntry(id, (e) => {
-    Object.assign(e, { name: clone.name, description: clone.description, lastSync: clone.lastSync, plugins: clone.plugins, warnings: clone.warnings });
-    if (clone.lastError) e.lastError = clone.lastError; else delete e.lastError;
-  });
-  if (!saved) throw Object.assign(new Error(`marketplace "${id}" not found`), { code: 'NOT_FOUND' });
-  return presentMarketplace(saved);
+  const state = readMarketplaces({ toChange: true });
+  const e = state.marketplaces[id];
+  if (!e) throw Object.assign(new Error(`marketplace "${id}" not found`), { code: 'NOT_FOUND' });
+  if ((e.ref ?? null) !== (cur.ref ?? null)) return presentMarketplace(e);
+  Object.assign(e, { name: clone.name, description: clone.description, lastSync: clone.lastSync, plugins: clone.plugins, warnings: clone.warnings });
+  if (clone.lastError) e.lastError = clone.lastError; else delete e.lastError;
+  writeMarketplaces(state);
+  return presentMarketplace(e);
+}
+
+export const setMarketplaceBranch = (...args) => withPluginActivity('sync', () => setMarketplaceBranchImpl(...args));
+async function setMarketplaceBranchImpl(id, branch, { exec } = {}) {
+  const cur = readMarketplaces({ toChange: true }).marketplaces[id];
+  if (!cur) throw Object.assign(new Error(`marketplace "${id}" not found`), { code: 'NOT_FOUND' });
+  const wanted = cleanBranch(branch);
+  if (marketplaceNeedsGit(cur.url)) throw gitMissingError(cur.url);
+  const clone = { ...cur, plugins: [...(cur.plugins || [])], warnings: [...(cur.warnings || [])] };
+  if (wanted) clone.ref = wanted; else delete clone.ref;
+  await syncEntry(clone, { exec });
+  if (clone.lastError) {
+    throw Object.assign(new Error(clone.lastError.message || 'could not read that branch'), { code: 'BAD_REQUEST', syncError: clone.lastError });
+  }
+  const state = readMarketplaces({ toChange: true });
+  const e = state.marketplaces[id];
+  if (!e) throw Object.assign(new Error(`marketplace "${id}" not found`), { code: 'NOT_FOUND' });
+  Object.assign(e, { name: clone.name, description: clone.description, lastSync: clone.lastSync, plugins: clone.plugins, warnings: clone.warnings, refChosen: true });
+  if (wanted) e.ref = wanted; else delete e.ref;
+  delete e.lastError;
+  writeMarketplaces(state);
+  const lock = pluginsLockToChange();
+  let moved = 0;
+  for (const l of Object.values(lock)) {
+    if (l && typeof l === 'object' && l.marketplace === id && l.linked !== true) { if (wanted) l.ref = wanted; else delete l.ref; moved++; }
+  }
+  if (moved) writePluginsLock(lock);
+  return presentMarketplace(e);
 }
 
 export async function refreshAllMarketplaces({ exec } = {}) {
@@ -283,8 +330,9 @@ export function builtinMarketplaceSource(env = process.env) {
 export function seedBuiltinMarketplace({ source = builtinMarketplaceSource() } = {}) {
   if (!source?.url) return { seeded: false, reason: 'no-source' };
   const state = readMarketplaces({ toChange: true });
-  const ref = source.ref ?? null;
   const id = marketplaceId(source.url);
+  const chosen = state.marketplaces[id]?.refChosen === true;
+  const ref = chosen ? (state.marketplaces[id].ref ?? null) : (source.ref ?? null);
   const old = Object.values(state.marketplaces).find((m) => m && m.builtin === true);
   if (!old && state.seededBuiltin) return { seeded: false, reason: 'already-seeded' };
   if (old && old.id === id && (old.ref ?? null) === ref) return { seeded: false, reason: 'already-seeded' };

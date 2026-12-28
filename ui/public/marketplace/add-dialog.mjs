@@ -65,15 +65,28 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
     input.placeholder = 'owner/repo, GitHub URL or folder';
     input.dataset.autofocus = '';
     field.append(label, input);
+    const more = make('div', 'mk-add-more');
+    const moreBody = make('div', 'field mk-add-branch-field');
+    moreBody.id = 'mk-add-more-body';
+    const branchLabel = make('label', null, 'Branch');
+    branchLabel.htmlFor = 'mk-add-branch';
+    const branch = make('input', 'input');
+    branch.id = 'mk-add-branch';
+    branch.type = 'text';
+    branch.spellcheck = false;
+    branch.autocomplete = 'off';
+    moreBody.append(branchLabel, branch, make('p', 'hint', 'Leave empty to follow the default branch.'));
+    const disc = renderDisclosure(doc, 'More options', moreBody);
+    more.append(disc, moreBody);
     const git = make('div', 'mk-add-git');
     const progress = make('ol', 'mk-progress');
     progress.setAttribute('aria-label', 'Progress');
     progress.setAttribute('aria-live', 'polite');
     const secondary = button(doc, null, { variant: 'quiet', cls: 'mk-add-secondary' });
     const primary = button(doc, null, { variant: 'primary', cls: 'mk-add-primary' });
-    const u = { dlg: d, title, tile: kindTile(doc, 'mkt', { size: 'md' }), field, input, git, progress, secondary, primary,
+    const u = { dlg: d, title, tile: kindTile(doc, 'mkt', { size: 'md' }), field, input, more, branch, disc, moreBody, git, progress, secondary, primary,
       view: 'idle', onPrimary: null, onSecondary: null };
-    d.replace({ head: [u.tile, title, close], body: [field, git], foot: [secondary, primary] });
+    d.replace({ head: [u.tile, title, close], body: [field, more, git], foot: [secondary, primary] });
     input.addEventListener('input', () => { if (u.view !== 'adding') paintIdle(u); });
     input.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' || e.isComposing || primary.disabled) return;
@@ -101,8 +114,8 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
 
   function formBody(u, extra = null) {
     const b = u.dlg.body;
-    if (u.field.parentNode !== b) b.replaceChildren(u.field, u.git);
-    for (const n of [...b.children]) if (n !== u.field && n !== u.git && n !== extra) n.remove();
+    if (u.field.parentNode !== b) b.replaceChildren(u.field, u.more, u.git);
+    for (const n of [...b.children]) if (n !== u.field && n !== u.more && n !== u.git && n !== extra) n.remove();
     if (extra && extra.parentNode !== b) b.append(extra);
   }
 
@@ -121,14 +134,17 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
 
   const cancel = (u) => () => u.dlg.close();
 
+  const branchOf = (u) => u.branch.value.trim();
+  const openMore = (u) => { if (u.disc.getAttribute('aria-expanded') !== 'true') u.disc.click(); };
   function paintIdle(u) {
     u.input.readOnly = false;
+    u.branch.readOnly = false;
     u.git.replaceChildren();
     formBody(u);
     frame(u, 'idle', { kind: 'form' });
     foot(u, 'Cancel', ['Add'], { disabled: !u.input.value.trim() });
     u.onSecondary = cancel(u);
-    u.onPrimary = () => { const url = u.input.value.trim(); if (url) void submit(url); };
+    u.onPrimary = () => { const url = u.input.value.trim(); if (url) void submit(url, branchOf(u)); };
   }
 
   function paintLines(u, job) {
@@ -155,6 +171,7 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
   function paintAdding(u, job) {
     frame(u, 'adding', { kind: 'decision' });
     u.input.readOnly = true;
+    u.branch.readOnly = true;
     u.git.replaceChildren();
     paintLines(u, job);
     formBody(u, u.progress);
@@ -168,12 +185,14 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
   function paintExists(u, existing) {
     frame(u, 'exists', { kind: 'form' });
     u.input.readOnly = false;
+    u.branch.readOnly = false;
     u.git.replaceChildren();
     const msg = make('div', 'mk-wash mk-add-msg');
     msg.setAttribute('role', 'alert');
     const text = make('span', 'mk-wash-text', 'Already added as ');
     text.append(make('b', null, existing.name || existing.id));
     msg.append(icon(doc, 'check', 16), text);
+    if (branchOf(u)) msg.append(make('span', 'mk-meta', ' Change its branch from the ⋯ menu on its card.'));
     const known = (page.state?.marketplaces || []).find((m) => m?.id === existing.id);
     if (known?.builtin) msg.append(chip(doc, 'built', 'Built-in'));
     formBody(u, msg);
@@ -191,6 +210,7 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
   function paintBad(u, text, detail = null) {
     frame(u, 'error', { kind: 'form' });
     u.input.readOnly = false;
+    u.branch.readOnly = false;
     u.git.replaceChildren();
     const msg = make('div', 'mk-wash mk-wash-bad mk-add-msg');
     msg.setAttribute('role', 'alert');
@@ -203,7 +223,7 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
     formBody(u, msg);
     foot(u, 'Cancel', [icon(doc, 'refresh', 14), 'Try again']);
     u.onSecondary = cancel(u);
-    u.onPrimary = () => { const url = u.input.value.trim(); if (url) void submit(url); };
+    u.onPrimary = () => { const url = u.input.value.trim(); if (url) void submit(url, branchOf(u)); };
     u.input.focus();
   }
 
@@ -267,7 +287,9 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
     foot(u, 'Add another', [n >= 2 ? `Browse these ${n} plugins` : n === 1 ? 'Browse 1 plugin' : 'Done']);
     u.onSecondary = () => {
       u.input.value = '';
+      u.branch.value = '';
       clearFieldErrors(u.field);
+      clearFieldErrors(u.moreBody);
       paintIdle(u);
       u.dlg.markClean();
       u.input.focus();
@@ -277,7 +299,7 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
     u.primary.focus();
   }
 
-  function paintLinked(u, plugin) {
+  function paintLinked(u, plugin, notice) {
     const row = (page.state?.plugins || []).find((p) => p?.name === plugin.name);
     const counts = kindCounts(row || {});
     frame(u, 'linked', { kind: 'decision', title: `Added ${plugin.name}`, ok: true });
@@ -290,6 +312,7 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
     if (adds) main.append(chip(doc, 'n', adds));
     ul.append(li);
     u.dlg.body.replaceChildren(meta, ul);
+    if (notice) u.dlg.body.append(make('p', 'mk-add-note', String(notice)));
     foot(u, null, ['Done']);
     u.onSecondary = null;
     u.onPrimary = () => u.dlg.close();
@@ -307,15 +330,16 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
     else if (r?.status === 404) { s.jobId = null; stopPoll(); paintBad(ui, r.data?.error || 'add failed'); }
   }
 
-  async function submit(url) {
+  async function submit(url, branch = '') {
     if (!ui) return;
     const s = { jobId: null, url, early: new Map(), shown: null };
     session = s;
     stopPoll();
     clearFieldErrors(ui.field);
+    clearFieldErrors(ui.moreBody);
     paintAdding(ui, { url, phase: 'resolving' });
     ui.secondary.focus();
-    const r = await deps.api('POST', '/api/marketplaces', { url, progress: true });
+    const r = await deps.api('POST', '/api/marketplaces', { url, progress: true, ...(branch ? { branch } : {}) });
     if (session !== s || !ui) return;
     const early = s.early;
     s.early = null;
@@ -328,14 +352,25 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
       if (session === s && s.jobId) poll = timers.set(() => pollOnce(s), ADD_POLL_MS);
     } else if (r?.ok && data.linked) {
       await page.load();
-      if (session === s && ui) paintLinked(ui, data.plugin || {});
+      if (session === s && ui) paintLinked(ui, data.plugin || {}, data.notice);
     } else if (r?.ok && data.marketplace) {
       await page.load();
       if (session === s && ui) paintResult(ui, data.marketplace);
     } else if (r?.status === 409 && data.code === 'EXISTS' && data.existing?.id) paintExists(ui, data.existing);
     else if (r?.status === 409 && data.code === 'GIT_MISSING') paintGitMissing(ui);
-    else if (r?.status === 400) { paintIdle(ui); fieldError(ui.input, data.error || 'add failed'); }
+    else if (r?.status === 400) {
+      paintIdle(ui);
+      if (branch && /branch/i.test(String(data.error || ''))) { openMore(ui); fieldError(ui.branch, data.error); ui.branch.focus(); }
+      else fieldError(ui.input, data.error || 'add failed');
+    }
     else paintBad(ui, data.error || 'add failed');
+  }
+
+  function branchFailure(job) {
+    if (!ui?.branch.value.trim()) return false;
+    const text = String(job.error || '');
+    if (job.code === 'BAD_REQUEST') return /branch/i.test(text);
+    return job.code === 'SYNC_FAILED' && /\bbranch\b.*\bnot found\b|\binvalid branch\b/i.test(text);
   }
 
   function onJob(job) {
@@ -358,6 +393,11 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
         if (job.marketplace) paintResult(ui, job.marketplace);
         else paintBad(ui, 'add failed');
       });
+    } else if (branchFailure(job)) {
+      paintIdle(ui);
+      openMore(ui);
+      fieldError(ui.branch, job.error);
+      ui.branch.focus();
     } else if (job.code === 'EXISTS' && job.existing?.id) paintExists(ui, job.existing);
     else if (job.code === 'GIT_MISSING') paintGitMissing(ui);
     else if (job.code === 'UNREACHABLE' || job.code === 'SYNC_FAILED') paintBad(ui, ['Can’t reach ', make('span', 'mk-mono', displayUrl(job.resolvedUrl || job.url))], job.error || null);
@@ -372,7 +412,7 @@ export function createAddMarketplaceDialog({ doc, win, deps, page, focusMarketpl
     paintIdle(u);
     u.dlg.open(opener || doc.activeElement);
     const first = u.input.value.trim();
-    if (first) void submit(first);
+    if (first) void submit(first, branchOf(u));
     return undefined;
   }
 

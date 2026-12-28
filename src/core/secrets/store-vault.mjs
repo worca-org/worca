@@ -81,6 +81,7 @@ async function releaseOwn(store, dropped, { home, env, stillReferenced = () => f
       if (sweep) {
         for (const e of await tx.list()) {
           if (e.store !== store || stillReferenced(e.ref)) continue;
+          if (typeof sweep === 'function' && !sweep(e.field)) continue;
           if (await tx.remove(e.ref, { store: e.store, field: e.field })) removed++;
         }
       }
@@ -186,7 +187,7 @@ async function settleOnce(h, env, now) {
     const { proxyLoginFile, storedRef } = await import('../proxy-credentials.mjs');
     const { readJsonToChange } = await import('../json-store.mjs');
     const { pluginSecretRefs } = await import('../plugin-config.mjs');
-    const { pluginsRoot } = await import('../plugins-lock.mjs');
+    const { pluginsRoot, DIR_NAME_RE } = await import('../plugins-lock.mjs');
     const readOr = (read, missing) => { try { return read(); } catch (err) { if (err?.code === 'ENOENT') return missing; throw err; } };
     const held = (store) => {
       if (store === 'settings') {
@@ -196,7 +197,7 @@ async function settleOnce(h, env, now) {
         readJsonToChange(proxyLoginFile(h));
         return new Set([storedRef(h)].filter(Boolean));
       }
-      const names = readOr(() => readdirSync(pluginsRoot(), { withFileTypes: true }), []).filter((d) => d.isDirectory());
+      const names = readOr(() => readdirSync(pluginsRoot(), { withFileTypes: true }), []).filter((d) => d.isDirectory() && DIR_NAME_RE.test(d.name));
       return new Set(names.flatMap((d) => pluginSecretRefs(d.name, { strict: true }).map((r) => r.ref)));
     };
     return await settleDroppedRefs(held, { home: h, env, ...(now ? { now } : {}) });

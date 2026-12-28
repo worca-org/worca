@@ -1,3 +1,4 @@
+import { withPluginActivity } from './plugin-activity.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
@@ -31,6 +32,7 @@ import { normalizeScriptMeta, resolvePlatformValue } from '../shared/graph/scrip
 import { pluginModelSecretStatus } from './plugin-models.mjs';
 import { pluginSetupState, pluginHasSettings } from './plugin-setup-state.mjs';
 import { pluginLatest } from './plugin-latest.mjs';
+import { marketplaceStateOf } from './plugin-listing.mjs';
 import { referencedPluginModels } from './config.mjs';
 import { clearBindingsForPlugin } from './source-bindings.mjs';
 import { assignPluginBases, checkMcpStoreWritable, removePluginServers, applyMcpUpdate, mcpServerDelta, removePluginSkills } from './mcp/plugin-lifecycle.mjs';
@@ -322,11 +324,13 @@ function precheck(versionDir, manifest) {
 
 export const COMMIT_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-export async function installPlugin({ repoUrl, subdir = '', name, sha, marketplace } = {}, { exec = defaultExec } = {}) {
+export const installPlugin = (...args) => withPluginActivity('install', () => installPluginImpl(...args));
+async function installPluginImpl({ repoUrl, subdir = '', name, sha, marketplace } = {}, { exec = defaultExec } = {}) {
   if (!name) throw new Error('installPlugin: name is required');
-  const lock = pluginsLockToChange();
-  if (lock[name]) throw new Error(`plugin "${name}" is already installed`);
-  const ref = marketplace ? (await import('./marketplaces.mjs')).readMarketplaces().marketplaces[marketplace]?.ref ?? null : null;
+  if (pluginsLockToChange()[name]) throw new Error(`plugin "${name}" is already installed`);
+  const mk = marketplace ? await import('./marketplaces.mjs') : null;
+  const refNow = () => mk?.readMarketplaces().marketplaces[marketplace]?.ref ?? null;
+  const ref = refNow();
   const added = await addPluginRepo(repoUrl, { exec, ref });
   const pin = sha || added.sha;
   const { versionDir, warnings } = await exportVersion(name, pin, { exec, repoUrl, subdir });
@@ -337,6 +341,9 @@ export async function installPlugin({ repoUrl, subdir = '', name, sha, marketpla
     await shareVersionDir(name, versionDir, exec);
     precheck(versionDir, manifest);
     const inventory = buildInstallInventory(versionDir);
+    const lock = pluginsLockToChange();
+    if (lock[name]) throw new Error(`plugin "${name}" is already installed`);
+    const ref = refNow();
     swapCurrent(name, join('versions', pin.slice(0, 7)));
     lock[name] = {
       repo: repoUrl, subdir, pinnedSha: pin,
@@ -361,7 +368,7 @@ export async function installPlugin({ repoUrl, subdir = '', name, sha, marketpla
     const ignored = ignoredContributions(name, versionDir, workflowSkips ? { workflowSkips } : {});
     return { ok: true, inventory, warnings, ignored };
   } catch (err) {
-    cleanupFailedVersion(name, versionDir, prevCurrent);
+    if (!readPluginsLock()[name]) cleanupFailedVersion(name, versionDir, prevCurrent);
     throw err;
   }
 }
@@ -373,9 +380,9 @@ function stalePreview(name, expectSha, candidateSha) {
   );
 }
 
-export async function updatePlugin(name, { exec = defaultExec, expectSha = null } = {}) {
-  const lock = pluginsLockToChange();
-  const entry = lock[name];
+export const updatePlugin = (...args) => withPluginActivity('update', () => updatePluginImpl(...args));
+async function updatePluginImpl(name, { exec = defaultExec, expectSha = null } = {}) {
+  const entry = readPluginsLock()[name];
   if (!entry) throw new Error(`plugin "${name}" is not installed`);
   if (entry.linked) throw new Error(`plugin "${name}" is dev-linked; update the working dir instead`);
   const cand = await fetchCandidate(name, { exec });
@@ -394,9 +401,12 @@ export async function updatePlugin(name, { exec = defaultExec, expectSha = null 
     precheck(versionDir, manifest);
     const inventory = buildInstallInventory(versionDir);
     const sha7 = cand.candidateSha.slice(0, 7);
+    const lock = pluginsLockToChange();
+    const fresh = lock[name];
+    if (!fresh || fresh.linked) throw new Error(`plugin "${name}" changed while it was updating; try again`);
     swapCurrent(name, join('versions', sha7));
     lock[name] = {
-      ...entry, pinnedSha: cand.candidateSha,
+      ...fresh, pinnedSha: cand.candidateSha,
       version: manifest.version ?? sha7,
       updatedAt: new Date().toISOString(),
       lockfileHash: sha256File(join(versionDir, 'package-lock.json')),
@@ -417,7 +427,7 @@ export async function updatePlugin(name, { exec = defaultExec, expectSha = null 
     const ignored = ignoredContributions(name, versionDir, workflowSkips ? { workflowSkips } : {});
     return { ok: true, updated: true, inventory, warnings, ignored, ...cand };
   } catch (err) {
-    cleanupFailedVersion(name, versionDir, prevCurrent);
+    if (readPluginsLock()[name]?.pinnedSha !== cand.candidateSha) cleanupFailedVersion(name, versionDir, prevCurrent);
     throw err;
   }
 }
@@ -500,9 +510,9 @@ export function pluginReferences(name) {
     || cmpCodeUnits(a.label, b.label) || cmpCodeUnits(a.contribution, b.contribution));
 }
 
-export async function uninstallPlugin(name, { purge = false } = {}) {
-  const lock = pluginsLockToChange();
-  const entry = lock[name];
+export const uninstallPlugin = (...args) => withPluginActivity('remove', () => uninstallPluginImpl(...args));
+async function uninstallPluginImpl(name, { purge = false } = {}) {
+  const entry = pluginsLockToChange()[name];
   if (!entry) throw new Error(`plugin "${name}" is not installed`);
   const agentRefs = referencedPluginAgents(name);
   const scriptRefs = referencedPluginScripts(name);
@@ -532,9 +542,10 @@ export async function uninstallPlugin(name, { purge = false } = {}) {
   clearBindingsForPlugin(name);
   rmLink(pluginCurrentDir(name));
   rmSync(join(pluginDir(name), 'versions'), { recursive: true, force: true });
-  delete lock[name];
-  writePluginsLock(lock);
-  if (entry.repo && !Object.values(lock).some((e) => e && e.repo === entry.repo)) {
+  const freshLock = pluginsLockToChange();
+  delete freshLock[name];
+  writePluginsLock(freshLock);
+  if (entry.repo && !Object.values(freshLock).some((e) => e && e.repo === entry.repo)) {
     rmSync(repoCacheDir(entry.repo), { recursive: true, force: true });
     removeSnapshotRoot(entry.repo);
   }
@@ -558,7 +569,8 @@ export function listOrphanPluginData() {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export async function purgePluginData(name) {
+export const purgePluginData = (...args) => withPluginActivity('remove', () => purgePluginDataImpl(...args));
+async function purgePluginDataImpl(name) {
   if (Object.hasOwn(pluginsLockToChange(), name)) {
     throw Object.assign(
       new Error(`plugin "${name}" is still installed; uninstall with purge instead`),
@@ -573,12 +585,16 @@ export async function purgePluginData(name) {
 }
 
 async function removeDataWithSecrets(name, rm) {
-  const { vaultInUse } = await import('./secrets/flag.mjs');
+  const { vaultInUse, vaultFilePresent } = await import('./secrets/flag.mjs');
   const refs = vaultInUse() ? (await import('./plugin-config.mjs')).pluginSecretRefs(name) : [];
   rm();
-  if (!refs.length) return;
+  const owned = vaultFilePresent();
+  if (!refs.length && !owned) return;
   const { releaseStoreRefs } = await import('./secrets/store-vault.mjs');
-  await releaseStoreRefs('plugin', refs, { stillReferenced: () => false });
+  await releaseStoreRefs('plugin', refs, {
+    stillReferenced: () => false,
+    ...(owned ? { sweep: (field) => typeof field === 'string' && field.startsWith(`${name}/`) } : {}),
+  });
 }
 
 export function setPluginEnabled(name, enabled) {
@@ -589,7 +605,7 @@ export function setPluginEnabled(name, enabled) {
   return { ok: true, name, enabled: !!enabled };
 }
 
-export function listInstalledPlugins({ marketplaces = null } = {}) {
+export function listInstalledPlugins({ marketplaces = null, registry: marketplaceRegistry = null } = {}) {
   const lock = readPluginsLock();
   const drops = [];
   let registry = null;
@@ -631,6 +647,7 @@ export function listInstalledPlugins({ marketplaces = null } = {}) {
       ref: e.ref ?? null,
       notes,
       latest: pluginLatest(name, e, inv, marketplaces),
+      marketplaceState: marketplaceStateOf(name, e, marketplaceRegistry),
     };
   });
 }
@@ -700,7 +717,8 @@ export async function doctorPlugin(name) {
   return { ok: checks.every((x) => x.ok), checks };
 }
 
-export async function linkPlugin(name, absDir) {
+export const linkPlugin = (...args) => withPluginActivity('link', () => linkPluginImpl(...args));
+async function linkPluginImpl(name, absDir) {
   const dir = resolve(absDir);
   const v = validatePluginDir(dir);
   if (!v.ok) throw new Error(`cannot link: ${refusalLines(v.problems, '').join('; ')}`);

@@ -4,7 +4,11 @@ import { argsWith, confirmPlugin } from './shared.mjs';
 const MARKETPLACE_HELP = `worca marketplace: manage plugin marketplaces (repos whose plugins show up as installable)
 
 Usage:
-  worca marketplace add <repo-url|owner/repo|path>   Register + sync a marketplace
+  worca marketplace add <repo-url|owner/repo|path> [--branch <name>]   Register + sync a marketplace
+                                                     (no branch: follows the source's current default; a local
+                                                     folder follows its checked-out branch)
+  worca marketplace branch <id> <name> | <id> --default   Follow another branch (or the default again);
+                                                     plugins installed from it follow too
   worca marketplace list                             Registered marketplaces + their plugins
   worca marketplace refresh [id]                     Re-sync one marketplace (or all)
   worca marketplace remove <id> [--yes]              Unregister (installed plugins remain)
@@ -27,14 +31,23 @@ export async function cmdMarketplace(argv, { out, c, fail }) {
   try {
     switch (verb) {
       case 'add': {
-        const a = pluginArgs(rest);
+        const a = pluginArgs(rest, ['--branch']);
         const url = a._[0];
-        if (!url) fail('Usage: worca marketplace add <repo-url|owner/repo|path>');
-        const entry = await mkt.addMarketplace(url);
+        if (!url) fail('Usage: worca marketplace add <repo-url|owner/repo|path> [--branch <name>]');
+        const entry = await mkt.addMarketplace(url, a.branch ? { branch: a.branch } : {});
         out(`added marketplace ${entry.name}\t${entry.id}\t@ ${entry.lastSync.sha.slice(0, 7)}`);
         for (const p of entry.plugins) out(`  ${p.name}\t${p.version || (entry.lastSync ? entry.lastSync.sha.slice(0, 7) : '')}\t${p.description || ''}`);
         for (const w of entry.warnings) out(c('yellow', `  warning: ${w}`));
         out(`install with: worca plugin install <name>`);
+        return 0;
+      }
+      case 'branch': {
+        const a = pluginArgs(rest, [], ['--default']);
+        const [id, name] = a._;
+        if (!id || a._.length > 2 || (!name && !a.default) || (name && a.default)) fail('Usage: worca marketplace branch <id> <name> | worca marketplace branch <id> --default');
+        const m = await mkt.setMarketplaceBranch(id, a.default ? null : name);
+        out(`${m.name}\tbranch ${m.ref || '(default)'}\t@ ${m.lastSync.sha.slice(0, 7)} (${m.plugins.length} plugins)`);
+        for (const w of m.warnings || []) out(c('yellow', `  warning: ${w}`));
         return 0;
       }
       case 'list': {
@@ -46,7 +59,7 @@ export async function cmdMarketplace(argv, { out, c, fail }) {
         }
         for (const m of entries) {
           const sync = m.lastSync ? `${m.lastSync.sha.slice(0, 7)} (${m.plugins.length} plugins)` : 'never synced';
-          out(`${m.name}\t${m.id}\t${m.url}\t${sync}${m.builtin ? '\tbuilt-in' : ''}${mkt.marketplaceNeedsGit(m.url) ? '\tneeds git' : ''}`);
+          out(`${m.name}\t${m.id}\t${m.url}\t${sync}${m.builtin ? '\tbuilt-in' : ''}${mkt.marketplaceNeedsGit(m.url) ? '\tneeds git' : ''}${m.ref ? `\tbranch ${m.ref}` : ''}`);
           for (const w of m.warnings || []) out(c('yellow', `  warning: ${w}`));
         }
         return 0;

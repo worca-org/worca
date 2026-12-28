@@ -11,11 +11,12 @@ const list = (v) => (Array.isArray(v) ? v : []);
 
 const tileFor = (doc, row, size = 'sm') => kindTile(doc, pluginIconKind(kindCounts(row || {})), { size });
 
-function secHead(doc, title, n, id) {
+function secHead(doc, title, n, id, action = null) {
   const head = h(doc, 'div', 'mk-sec-head');
   const t = h(doc, 'h2', 'section-title', title);
   t.id = id;
   head.append(t, h(doc, 'span', 'mk-count', String(n)));
+  if (action) head.append(action);
   return head;
 }
 
@@ -47,11 +48,13 @@ export function renderInstalledHeader(doc, { updates = 0 } = {}) {
   refresh.setAttribute('aria-label', 'Refresh marketplaces');
   refresh.dataset.focusKey = 'refresh';
   refresh.append(icon(doc, 'refresh', 16));
-  if (!(updates > 0)) return [refresh];
+  const storage = button(doc, 'Storage', { size: 'sm', variant: 'quiet', cls: 'mk-storage-open' });
+  storage.dataset.focusKey = 'storage';
+  if (!(updates > 0)) return [refresh, null, storage];
   const all = button(doc, null, { variant: 'primary', cls: 'mk-update-all' });
   all.dataset.focusKey = 'update-all';
   all.append(icon(doc, 'arrow-up', 14), doc.createTextNode(`Update all · ${updates}`));
-  return [refresh, all];
+  return [refresh, all, storage];
 }
 
 const POLICY = {
@@ -115,6 +118,12 @@ export function renderAttention(doc, items, { channelStatus = [] } = {}) {
       line.append(...[verSpan(doc, row), chip(doc, 'warn', 'Needs setup')].filter(Boolean));
       for (const c of list(channelStatus)) if (c?.plugin === name) line.append(channelBadge(doc, c));
       btn = actBtn(doc, 'setup', name, 'Set up');
+    } else if (reason === 'unlisted') {
+      line.append(...[verSpan(doc, row)].filter(Boolean), chip(doc, 'warn', 'No longer listed'));
+      const ul = h(doc, 'ul', 'mk-lines');
+      ul.append(h(doc, 'li', null, `${row.marketplaceState?.marketplaceName || row.marketplaceName || 'Its marketplace'} no longer lists this plugin.`));
+      main.append(ul);
+      btn = actBtn(doc, 'remove', name, 'Remove');
     } else {
       const { chips, lines } = problemsOf(row);
       line.append(...[verSpan(doc, row)].filter(Boolean), ...chips.map((c) => chip(doc, c.tone, c.label, c.key === 'ignored' ? { icon: 'alert' } : {})));
@@ -128,7 +137,14 @@ export function renderAttention(doc, items, { channelStatus = [] } = {}) {
     li.append(btn);
     rows.append(li);
   }
-  sec.append(secHead(doc, 'Needs attention', all.length, 'mk-h-attn'), rows);
+  const gone = all.filter((i) => i.reason === 'unlisted').length;
+  let removeAll = null;
+  if (gone >= 2) {
+    removeAll = button(doc, `Remove all ${gone}`, { size: 'sm', variant: 'quiet', cls: 'mk-remove-all' });
+    removeAll.dataset.act = 'remove-all';
+    removeAll.dataset.focusKey = 'remove-all';
+  }
+  sec.append(secHead(doc, 'Needs attention', all.length, 'mk-h-attn', removeAll), rows);
   return sec;
 }
 
@@ -163,6 +179,12 @@ export function renderAllInstalled(doc, plugins) {
       const linked = chip(doc, 'n', 'linked', { icon: 'link' });
       linked.classList.add('mk-linked');
       line.append(linked);
+    }
+    if (row.marketplaceState?.state === 'marketplace-removed') {
+      const c = chip(doc, 'n', 'Marketplace removed');
+      c.classList.add('mk-orphan-chip');
+      c.title = `Its marketplace (${row.marketplaceState.marketplace}) was removed.`;
+      line.append(c);
     }
     const notes = list(row.notes);
     if (notes.length) {
