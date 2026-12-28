@@ -1415,7 +1415,7 @@ test('engine: an issue skipped as missed starts no run when it is only seen agai
 });
 
 const markerOf = () => { const r = getDb().prepare("SELECT data FROM store_meta WHERE key = 'automations-graduated'").get(); return r ? JSON.parse(r.data) : null; };
-const seedOpenEvents = (r) => ['debouncing', 'queued', 'starting', 'running', 'awaiting-approval', 'done'].map((status, i) => claimEvent(r, issueEvent(REPO, issue(10 + i)), { via: 'poll', status, now: T0 }).event);
+const seedOpenEvents = (r) => ['debouncing', 'queued', 'starting', 'running', 'awaiting-approval', 'paused', 'done'].map((status, i) => claimEvent(r, issueEvent(REPO, issue(10 + i)), { via: 'poll', status, now: T0 }).event);
 
 test('graduation: an off install (key absent, or stored false) keeps its rules and switches, turned off', () => {
   for (const settings of [{}, { flags: { gitAutomations: false } }]) {
@@ -1426,15 +1426,15 @@ test('graduation: an off install (key absent, or stored false) keeps its rules a
     seedOpenEvents(r);
     const before = { rules: listRules().length, events: listEvents().length };
     const out = graduateAutomations({ settings, env: '', now: T0 + 5 });
-    assert.deepEqual(out, { ran: true, wasOn: false, rulesOff: 3, eventsSettled: 5 });
+    assert.deepEqual(out, { ran: true, wasOn: false, rulesOff: 3, eventsSettled: 6 });
     assert.ok(listRules().every((x) => !x.enabled));
     assert.equal(autoHandleState('proj-2').propose, false);
     assert.equal(listRules().length, before.rules);
     assert.equal(listEvents().length, before.events);
-    assert.equal(listEvents().filter((e) => e.status === 'skipped' && e.reason === 'rule-off').length, 5);
+    assert.equal(listEvents().filter((e) => e.status === 'skipped' && e.reason === 'rule-off').length, 6);
     assert.equal(listEvents().filter((e) => e.status === 'done').length, 1);
     assert.ok(getRule(w.id) && !getRule(w.id).enabled);
-    assert.deepEqual(markerOf(), { at: iso(T0 + 5), wasOn: false, rulesOff: 3, eventsSettled: 5 });
+    assert.deepEqual(markerOf(), { at: iso(T0 + 5), wasOn: false, rulesOff: 3, eventsSettled: 6 });
   }
 });
 
