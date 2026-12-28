@@ -2,7 +2,7 @@
 name: git-pathspec-traps
 description: Read before you hand file names or excludes to git (add, rm --cached, diff, clean, ls-tree), or move a branch that is open in a person's folder forward or back
 paths: src/core/secret-paths.mjs, src/core/worktree.mjs, src/core/run-teardown.mjs, src/core/run-harness.mjs, src/core/run-only-files.mjs, src/core/git-sync.mjs, src/core/tasks/put-in.mjs, src/core/tasks/open-changes.mjs
-updated: 2026-12-28T08:20:28.593Z
+updated: 2026-12-28T11:07:55.012Z
 author: Denislav Prinov
 ---
 Probed with git on macOS.
@@ -39,3 +39,8 @@ Probed with git on macOS.
   branch's commits along and calls a conflict clean.
 - **`secretPathsFor(project)` with a registry row gives only the six built-in patterns** (rows have no `secretPaths`): pass
   `{ secretPaths: resolveSetting("secretPaths", { projectDir, projectKey }).value }`, as `src/core/exec-env/harness-exec.mjs` does.
+- **`git update-index --remove -z --stdin` reads a name in three ways nobody expects** (git 2.54): a deleted file whose folder is a link by now ends the
+  whole call with 128 ("beyond a symbolic link"), so hand deletions over with `--force-remove` first; a staged file outside a sparse cone is taken OUT of the
+  index, exit 0, unless `--ignore-skip-worktree-entries` is given; a missing file is no error.
+- **`git reset -q HEAD -- <name>` with `--literal-pathspecs` still covers a folder of that name**: a staged file `conf` that replaced the folder `conf/` brings all of
+  `conf/…` back. Take a name HEAD does not have out with `update-index --force-remove`.
