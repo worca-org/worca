@@ -212,6 +212,18 @@ not valid, the gate uses the plugin's default for that file and records a warnin
 A PR never changes its own criteria. The gate reads them from the base branch only, so a PR that edits
 `.worca/pr-review/` is judged by the old rules, and its edit applies from the next PR on.
 
+### The rules of this repository
+
+This repository keeps its own `gate.json`, `areas.json` and `tripwires.json` in `.worca/pr-review/`. Each one replaces
+the plugin's default as a whole.
+
+`skip.maxChangedLines` is `0`, so every pull request is reviewed and the cost limit per review bounds a large one.
+A pull request that changes these files raises the `review-rules-changed` question and is judged by the copy on the
+base branch.
+
+`test/pr-review-rules.test.mjs` checks the files: validation, globs and named paths against the tracked files, and one
+sample and one counter-sample per tripwire. A new tripwire needs both in that test.
+
 ## Reviewers and the challenge
 
 After the gate, four reviewer agents read the change, each through one lens. A challenge agent then checks what they
