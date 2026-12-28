@@ -1,9 +1,10 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync, spawn as spawnProc } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { promisify } from 'node:util';
 import { mkdirSync, writeFileSync, rmSync, existsSync, readdirSync, readlinkSync, lstatSync, readFileSync, symlinkSync } from 'node:fs';
-import { join, dirname, isAbsolute, resolve } from 'node:path';
+import { join, dirname, isAbsolute, resolve, delimiter } from 'node:path';
 import { useTempHome } from './helpers/temp-home.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import {
@@ -16,9 +17,12 @@ import {
   setPluginEnabled, listInstalledPlugins, doctorPlugin, linkPlugin,
   listOrphanPluginData, purgePluginData, pluginReferences,
   pythonNoticeFor, pythonProbeOrNull, PYTHON_MISSING_NOTICE,
+  pluginExec, pluginStepName, stepLimitText, PLUGIN_EXEC_LIMITS,
 } from '../src/core/plugin-store.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { repoCacheDir } from '../src/core/plugin-repo.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
+import { loadBudget } from './helpers/load-budget.mjs';
 
 useTempHome(after);
 process.env.WORCA_MOCK = '1';
@@ -883,4 +887,523 @@ test('vault on: plain uninstall keeps the entries and a reinstall reads them; pu
     await purgePluginData('ghost-vault');
     assert.equal(await entries('ghost-vault'), 0);
   });
+});
+
+function holdNpm(base) {
+  let held = false;
+  let open; let fail;
+  const gate = new Promise((res, rej) => { open = res; fail = rej; });
+  let reach; const reached = new Promise((res) => { reach = res; });
+  const exec = async (cmd, args, opts) => {
+    if (isNpmOnAnyOs(cmd, args) && !held) {
+      held = true;
+      reach();
+      await gate;
+    }
+    return base(cmd, args, opts);
+  };
+  return { exec, reached, release: open, fail };
+}
+const lockNow = () => JSON.parse(readFileSync(pluginsLockFile(), 'utf8'));
+const bumpOrigin = async (root, v) => {
+  writeFileSync(join(root, 'connector/index.mjs'), `export default () => ({ v: ${v} });\n`);
+  await git(root, 'commit', '-qam', `c${v}`);
+};
+
+test('two different plugins installed at the same time both keep their entry', async () => {
+  const a = await makeOriginRepo('origin-q-a', 'q-a');
+  const b = await makeOriginRepo('origin-q-b', 'q-b');
+  const { exec } = makeExec();
+  await Promise.all([
+    installPlugin({ repoUrl: a.root, subdir: '', name: 'q-a', sha: a.sha }, { exec }),
+    installPlugin({ repoUrl: b.root, subdir: '', name: 'q-b', sha: b.sha }, { exec }),
+  ]);
+  assert.ok(lockNow()['q-a'] && lockNow()['q-b']);
+});
+
+test('a failed install lets the next queued install run', async () => {
+  const bad = await makeOriginRepo('origin-q-bad', 'q-bad');
+  const good = await makeOriginRepo('origin-q-good', 'q-good');
+  const failing = makeExec({ npmFails: true }).exec;
+  const first = installPlugin({ repoUrl: bad.root, subdir: '', name: 'q-bad', sha: bad.sha }, { exec: failing });
+  const second = installPlugin({ repoUrl: good.root, subdir: '', name: 'q-good', sha: good.sha }, { exec: makeExec().exec });
+  await assert.rejects(first, /npm ci exploded/);
+  assert.equal((await second).ok, true);
+  assert.ok(lockNow()['q-good'] && !lockNow()['q-bad']);
+});
+
+test('disabling plugin A while plugin B installs stays disabled', async () => {
+  const a = await makeOriginRepo('origin-d-a', 'd-a');
+  const b = await makeOriginRepo('origin-d-b', 'd-b');
+  const { exec } = makeExec();
+  await installPlugin({ repoUrl: a.root, subdir: '', name: 'd-a', sha: a.sha }, { exec });
+  const held = holdNpm(exec);
+  const pending = installPlugin({ repoUrl: b.root, subdir: '', name: 'd-b', sha: b.sha }, { exec: held.exec });
+  await held.reached;
+  const out = setPluginEnabled('d-a', false);
+  assert.equal(typeof out?.then, 'undefined');
+  held.release();
+  await pending;
+  assert.equal(lockNow()['d-a'].enabled, false);
+  assert.ok(lockNow()['d-b']);
+});
+
+test('disabling plugin A while plugin B updates stays disabled', async () => {
+  const a = await makeOriginRepo('origin-u-a', 'u-a');
+  const b = await makeOriginRepo('origin-u-b', 'u-b');
+  const { exec } = makeExec();
+  await installPlugin({ repoUrl: a.root, subdir: '', name: 'u-a', sha: a.sha }, { exec });
+  await installPlugin({ repoUrl: b.root, subdir: '', name: 'u-b', sha: b.sha }, { exec });
+  await bumpOrigin(b.root, 2);
+  const held = holdNpm(exec);
+  const pending = updatePlugin('u-b', { exec: held.exec });
+  await held.reached;
+  setPluginEnabled('u-a', false);
+  held.release();
+  assert.equal((await pending).updated, true);
+  assert.equal(lockNow()['u-a'].enabled, false);
+  assert.notEqual(lockNow()['u-b'].pinnedSha, b.sha);
+});
+
+test('disabling a plugin during its own update stays disabled and the new version is in use', async () => {
+  const o = await makeOriginRepo('origin-own-u', 'own-u');
+  const { exec } = makeExec();
+  await installPlugin({ repoUrl: o.root, subdir: '', name: 'own-u', sha: o.sha }, { exec });
+  await bumpOrigin(o.root, 2);
+  const sha2 = await git(o.root, 'rev-parse', 'HEAD');
+  const held = holdNpm(exec);
+  const pending = updatePlugin('own-u', { exec: held.exec });
+  await held.reached;
+  setPluginEnabled('own-u', false);
+  held.release();
+  await pending;
+  assert.equal(lockNow()['own-u'].enabled, false);
+  assert.equal(lockNow()['own-u'].pinnedSha, sha2);
+  assert.equal(readlinkSync(pluginCurrentDir('own-u')), curTarget('own-u', sha2.slice(0, 7)));
+});
+
+test('the same plugin installed twice at once gives one entry, one refusal and a working current', async () => {
+  const o = await makeOriginRepo('origin-twice', 'twice');
+  const { exec } = makeExec();
+  const args = { repoUrl: o.root, subdir: '', name: 'twice', sha: o.sha };
+  const res = await Promise.allSettled([installPlugin(args, { exec }), installPlugin(args, { exec })]);
+  assert.deepEqual(res.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  assert.match(res.find((r) => r.status === 'rejected').reason.message, /is already installed/);
+  assert.deepEqual(Object.keys(lockNow()).filter((k) => k === 'twice'), ['twice']);
+  assert.equal(lockNow().twice.enabled, true);
+  assert.equal(readlinkSync(pluginCurrentDir('twice')), curTarget('twice', o.sha.slice(0, 7)));
+  assert.ok(existsSync(join(pluginCurrentDir('twice'), 'worca-cc-plugin.json')));
+});
+
+test('uninstalling A while B installs from the same repository keeps B working', async () => {
+  const root = join(scratch, 'origin-shared');
+  mkdirSync(root, { recursive: true });
+  await git(root, 'init', '-q', '-b', 'main');
+  writeTree(root, Object.fromEntries(['a', 'b'].flatMap((d) =>
+    Object.entries(PLUGIN_FILES(`s-${d}`)).filter(([rel]) => !/^(agents|workflows)\//.test(rel)).map(([rel, c]) => [`${d}/${rel}`, c]))));
+  await git(root, 'add', '-A');
+  await git(root, 'commit', '-qm', 'c1');
+  const sha = await git(root, 'rev-parse', 'HEAD');
+  const { exec } = makeExec();
+  await installPlugin({ repoUrl: root, subdir: 'a', name: 's-a', sha }, { exec });
+  const held = holdNpm(exec);
+  const installB = installPlugin({ repoUrl: root, subdir: 'b', name: 's-b', sha }, { exec: held.exec });
+  await held.reached;
+  const removeA = uninstallPlugin('s-a');
+  held.release();
+  await Promise.all([installB, removeA]);
+  assert.ok(lockNow()['s-b']);
+  assert.equal(lockNow()['s-a'], undefined);
+  assert.ok(existsSync(repoCacheDir(root)));
+  assert.ok(existsSync(join(pluginCurrentDir('s-b'), 'worca-cc-plugin.json')));
+});
+
+test('a plugin entry written to the lock by another process during an install stays', async () => {
+  const o = await makeOriginRepo('origin-foreign', 'foreign-i');
+  const { exec } = makeExec();
+  const held = holdNpm(exec);
+  const pending = installPlugin({ repoUrl: o.root, subdir: '', name: 'foreign-i', sha: o.sha }, { exec: held.exec });
+  await held.reached;
+  writeFileSync(pluginsLockFile(), JSON.stringify({ ...lockNow(), 'other-proc': { repo: 'x', pinnedSha: 'abc', enabled: true } }));
+  held.release();
+  await pending;
+  assert.equal(lockNow()['other-proc'].pinnedSha, 'abc');
+  assert.ok(lockNow()['foreign-i']);
+});
+
+test('an install refuses at commit when another process installed the same plugin meanwhile, and leaves that install in place', async () => {
+  const o = await makeOriginRepo('origin-commit-refuse', 'commit-refuse');
+  const { exec } = makeExec();
+  const held = holdNpm(exec);
+  const pending = installPlugin({ repoUrl: o.root, subdir: '', name: 'commit-refuse', sha: o.sha }, { exec: held.exec });
+  await held.reached;
+  const theirs = { repo: 'elsewhere', subdir: '', pinnedSha: 'f'.repeat(40), version: '9', enabled: true };
+  writeFileSync(pluginsLockFile(), JSON.stringify({ ...lockNow(), 'commit-refuse': theirs }));
+  held.release();
+  await assert.rejects(pending, /is already installed/);
+  assert.deepEqual(lockNow()['commit-refuse'], theirs);
+  assert.equal(currentExists('commit-refuse'), false);
+});
+function currentExists(name) {
+  try { lstatSync(pluginCurrentDir(name)); return true; } catch { return false; }
+}
+
+test('an update refuses when the plugin was dev-linked meanwhile and keeps the link', async () => {
+  const o = await makeOriginRepo('origin-upd-link', 'upd-link');
+  const { exec } = makeExec();
+  await installPlugin({ repoUrl: o.root, subdir: '', name: 'upd-link', sha: o.sha }, { exec });
+  await bumpOrigin(o.root, 2);
+  const held = holdNpm(exec);
+  const pending = updatePlugin('upd-link', { exec: held.exec });
+  await held.reached;
+  const dev = join(scratch, 'local-upd-link');
+  writeTree(dev, PLUGIN_FILES('upd-link'));
+  await linkPlugin('upd-link', dev);
+  held.release();
+  await assert.rejects(pending, /is dev-linked/);
+  assert.equal(lockNow()['upd-link'].linked, true);
+  assert.equal(readlinkSync(pluginCurrentDir('upd-link')), dev);
+});
+
+test('an update refuses when another process removed the plugin meanwhile', async () => {
+  const o = await makeOriginRepo('origin-upd-gone', 'upd-gone');
+  const { exec } = makeExec();
+  await installPlugin({ repoUrl: o.root, subdir: '', name: 'upd-gone', sha: o.sha }, { exec });
+  await bumpOrigin(o.root, 2);
+  const held = holdNpm(exec);
+  const pending = updatePlugin('upd-gone', { exec: held.exec });
+  await held.reached;
+  const { 'upd-gone': _gone, ...rest } = lockNow();
+  writeFileSync(pluginsLockFile(), JSON.stringify(rest));
+  held.release();
+  await assert.rejects(pending, /is not installed/);
+  assert.equal(lockNow()['upd-gone'], undefined);
+});
+
+const HANG_CLI = `const { spawn } = require('node:child_process');
+const kid = spawn(process.execPath, ['-e', 'setInterval(()=>{},1e3)'], { stdio: 'inherit' });
+require('node:fs').writeFileSync(process.env.HANG_PID_FILE, String(kid.pid));
+setInterval(() => {}, 1e3);
+`;
+const SLOW_CLI = `setTimeout(() => {
+  require('node:fs').mkdirSync('node_modules', { recursive: true });
+}, 300);
+`;
+function standIn(dirName, source) {
+  const dir = join(scratch, dirName);
+  mkdirSync(dir, { recursive: true });
+  const cli = join(dir, 'npm-cli.js');
+  writeFileSync(cli, source);
+  return cli;
+}
+const npmAs = (exec, cli, pidFile) => (cmd, args, opts = {}) => {
+  if (!isNpmOnAnyOs(cmd, args)) return exec(cmd, args, opts);
+  const { shell, ...rest } = opts;
+  return exec(process.execPath, [cli, 'ci', '--ignore-scripts', '--omit=dev'], {
+    ...rest, env: { ...(rest.env ?? process.env), HANG_PID_FILE: pidFile },
+  });
+};
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+async function gone(pid, ms = 3000) {
+  const end = Date.now() + ms;
+  while (alive(pid) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+  return !alive(pid);
+}
+
+test('pluginStepName names git, npm, uv and plain steps', () => {
+  assert.equal(pluginStepName('git', ['--git-dir', '/c', '-c', 'core.autocrlf=false', 'archive', 'x']), 'git archive');
+  assert.equal(pluginStepName('git', ['clone', '--quiet', '--bare', 'u', 'd']), 'git clone');
+  assert.equal(pluginStepName('git', []), 'git');
+  assert.equal(pluginStepName('npm', ['ci', '--omit=dev']), 'npm ci');
+  assert.equal(pluginStepName(process.execPath, ['/x/node_modules/npm/bin/npm-cli.js', 'ci']), 'npm ci');
+  assert.equal(pluginStepName('npm ci --ignore-scripts --omit=dev', undefined), 'npm ci');
+  assert.equal(pluginStepName('uv', ['sync']), 'uv sync');
+  assert.equal(pluginStepName('/usr/bin/tar', ['-x']), 'tar');
+  assert.equal(pluginStepName('chmod.exe', ['x']), 'chmod');
+});
+
+test('stepLimitText reads 2 minutes and 10 minutes, and the default limits are 2 and 10 minutes', () => {
+  assert.deepEqual({ ...PLUGIN_EXEC_LIMITS }, { stepMs: 120_000, setupMs: 600_000 });
+  assert.ok(Object.isFrozen(PLUGIN_EXEC_LIMITS));
+  assert.equal(stepLimitText(600_000), '10 minutes');
+  assert.equal(stepLimitText(120_000), '2 minutes');
+  assert.equal(stepLimitText(60_000), '1 minute');
+  assert.equal(stepLimitText(1_000), '1 second');
+  assert.equal(stepLimitText(1_500), '2 seconds');
+});
+
+test('an npm ci that never ends stops the install at the limit, ends its children, and the queued install and uninstall complete', { timeout: 20_000 }, async () => {
+  const old = await makeOriginRepo('origin-tq-old', 'tq-old');
+  await git(old.root, 'rm', '-rq', 'agents', 'workflows');
+  await git(old.root, 'commit', '-qm', 'no agents');
+  old.sha = await git(old.root, 'rev-parse', 'HEAD');
+  const hang = await makeOriginRepo('origin-tq-hang', 'tq-hang');
+  const next = await makeOriginRepo('origin-tq-next', 'tq-next');
+  const { exec } = makeExec();
+  await installPlugin({ repoUrl: old.root, subdir: '', name: 'tq-old', sha: old.sha }, { exec });
+  const pidFile = join(scratch, 'tq-hang.pid');
+  const hung = npmAs(pluginExec({ setupMs: 1_000 }), standIn('hang-t3', HANG_CLI), pidFile);
+  const started = Date.now();
+  const first = installPlugin({ repoUrl: hang.root, subdir: '', name: 'tq-hang', sha: hang.sha }, { exec: hung });
+  const second = installPlugin({ repoUrl: next.root, subdir: '', name: 'tq-next', sha: next.sha }, { exec });
+  const third = uninstallPlugin('tq-old');
+  await assert.rejects(first, (e) => {
+    assert.equal(e.message, 'Installing "tq-hang" stopped: npm ci did not finish within 1 second. Try again.');
+    assert.equal(e.code, 'STEP_TIMED_OUT');
+    return true;
+  });
+  assert.ok(Date.now() - started < loadBudget(6_000));
+  assert.ok(await gone(Number(readFileSync(pidFile, 'utf8'))));
+  assert.equal(existsSync(pluginDir('tq-hang')), false);
+  assert.equal((await second).ok, true);
+  await third;
+  assert.ok(!lockNow()['tq-hang'] && !lockNow()['tq-old'] && lockNow()['tq-next']);
+});
+
+test('a Ctrl+C while a plugin step runs ends the step and its children', {
+  timeout: 20_000,
+  skip: process.platform === 'win32' ? 'POSIX signals' : false,
+}, async () => {
+  const pidFile = join(scratch, 'sigint.pid');
+  const cli = standIn('hang-sigint', HANG_CLI);
+  const driver = join(scratch, 'sigint-driver.mjs');
+  const storeUrl = new URL('../src/core/plugin-store.mjs', import.meta.url).href;
+  writeFileSync(driver, `import { pluginExec } from ${JSON.stringify(storeUrl)};
+pluginExec()(process.execPath, [${JSON.stringify(cli)}], { env: { ...process.env, HANG_PID_FILE: ${JSON.stringify(pidFile)} } }).catch(() => {});
+`);
+  const parent = (await import('node:child_process')).spawn(process.execPath, [driver], { stdio: 'ignore' });
+  const exited = new Promise((r) => parent.on('exit', (code, signal) => r(signal ?? code)));
+  const end = Date.now() + 8000;
+  while (!existsSync(pidFile) && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+  const kid = Number(readFileSync(pidFile, 'utf8'));
+  parent.kill('SIGINT');
+  assert.equal(await exited, 'SIGINT');
+  assert.ok(await gone(kid));
+});
+
+test('a git clone that never ends stops the install at the limit and leaves no half clone', {
+  timeout: 20_000,
+  skip: process.platform === 'win32' ? 'a POSIX shell script stands in for git' : false,
+}, async (t) => {
+  const o = await makeOriginRepo('origin-tq-git', 'tq-git');
+  const fake = join(scratch, 'fake-git');
+  mkdirSync(fake, { recursive: true });
+  const seen = join(scratch, 'git-prompt.txt');
+  writeFileSync(join(fake, 'git'), `#!/bin/sh
+printf '%s' "$GIT_TERMINAL_PROMPT" > "${seen}"
+for last; do :; done
+mkdir -p "$last"
+sleep 600 &
+echo $! > "${join(scratch, 'git-bg.pid')}"
+exec sleep 600
+`, { mode: 0o755 });
+  t.after(() => { try { process.kill(Number(readFileSync(join(scratch, 'git-bg.pid'), 'utf8')), 'SIGKILL'); } catch {} });
+  const timed = pluginExec({ stepMs: 1_000 });
+  const exec = (cmd, args, opts = {}) => (args?.[0] === 'clone'
+    ? timed(cmd, args, { ...opts, env: { ...process.env, PATH: fake + delimiter + process.env.PATH } })
+    : timed(cmd, args, opts));
+  await assert.rejects(
+    installPlugin({ repoUrl: o.root, subdir: '', name: 'tq-git', sha: o.sha }, { exec }),
+    (e) => e.message === 'Installing "tq-git" stopped: git clone did not finish within 1 second. Try again.',
+  );
+  assert.equal(readFileSync(seen, 'utf8'), '0');
+  assert.equal(existsSync(repoCacheDir(o.root)), false);
+  const retry = await installPlugin({ repoUrl: o.root, subdir: '', name: 'tq-git', sha: o.sha }, { exec: makeExec().exec });
+  assert.equal(retry.ok, true);
+});
+
+test('an update whose npm ci never ends keeps the earlier version in use', { timeout: 20_000 }, async () => {
+  const o = await makeOriginRepo('origin-tq-upd', 'tq-upd');
+  await installPlugin({ repoUrl: o.root, subdir: '', name: 'tq-upd', sha: o.sha }, { exec: makeExec().exec });
+  await bumpOrigin(o.root, 2);
+  const hung = npmAs(pluginExec({ setupMs: 1_000 }), standIn('hang-t5', HANG_CLI), join(scratch, 'tq-upd.pid'));
+  await assert.rejects(
+    updatePlugin('tq-upd', { exec: hung }),
+    (e) => e.message === 'Updating "tq-upd" stopped: npm ci did not finish within 1 second. Try again.',
+  );
+  assert.equal(readlinkSync(pluginCurrentDir('tq-upd')), curTarget('tq-upd', o.sha.slice(0, 7)));
+  assert.equal(lockNow()['tq-upd'].pinnedSha, o.sha);
+  assert.deepEqual(readdirSync(join(pluginDir('tq-upd'), 'versions')), [o.sha.slice(0, 7)]);
+  assert.equal(listInstalledPlugins().find((p) => p.name === 'tq-upd').broken, false);
+});
+
+test('a slow npm ci within the limit completes the install', { timeout: 20_000 }, async () => {
+  const o = await makeOriginRepo('origin-tq-slow', 'tq-slow');
+  const slow = npmAs(pluginExec({ setupMs: 5_000 }), standIn('slow-t6', SLOW_CLI), join(scratch, 'unused.pid'));
+  const r = await installPlugin({ repoUrl: o.root, subdir: '', name: 'tq-slow', sha: o.sha }, { exec: slow });
+  assert.equal(r.ok, true);
+  assert.ok(existsSync(join(pluginCurrentDir('tq-slow'), 'node_modules')));
+  assert.ok(lockNow()['tq-slow']);
+});
+
+const POSIX_ONLY = process.platform === 'win32' ? 'POSIX process groups' : false;
+const pgidOf = (pid) => execFileSync('ps', ['-o', 'pgid=', '-p', String(pid)], { encoding: 'utf8' }).trim();
+const killLater = (t, file) => t.after(() => {
+  try { process.kill(Number(readFileSync(file, 'utf8')), 'SIGKILL'); } catch {}
+});
+async function until(fn, ms) {
+  const end = Date.now() + ms;
+  while (!fn() && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+  return fn();
+}
+function fakeGit(dirName, body) {
+  const dir = join(scratch, dirName);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'git'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  return { ...process.env, PATH: dir + delimiter + process.env.PATH };
+}
+
+test('a Ctrl+C during a git clone lets git remove its half clone, and the next install from that repository works', {
+  timeout: 40_000, skip: POSIX_ONLY,
+}, async (t) => {
+  const root = join(scratch, 'origin-ctrlc');
+  mkdirSync(root, { recursive: true });
+  await git(root, 'init', '-q', '-b', 'trunk');
+  writeTree(root, PLUGIN_FILES('ctrlc'));
+  await git(root, 'add', '-A');
+  await git(root, 'commit', '-qm', 'c1');
+  const trunkSha = await git(root, 'rev-parse', 'HEAD');
+  const url = `ssh://localhost${root}`;
+  const hold = join(scratch, 'ssh-hold');
+  const ready = join(scratch, 'ssh-ready');
+  const ssh = join(scratch, 'stand-in-ssh.sh');
+  writeFileSync(ssh, `#!/bin/sh
+for last; do :; done
+if [ -e "${hold}" ]; then
+  echo $$ > "${ready}"
+  while [ -e "${hold}" ]; do sleep 0.1; done
+fi
+PATH="$(git --exec-path):$PATH"
+eval "$last"
+`, { mode: 0o755 });
+  writeFileSync(hold, '');
+  killLater(t, ready);
+  const driver = join(scratch, 'ctrlc-driver.mjs');
+  const storeUrl = new URL('../src/core/plugin-store.mjs', import.meta.url).href;
+  writeFileSync(driver, `import { installPlugin, pluginExec } from ${JSON.stringify(storeUrl)};
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+const real = pluginExec();
+const exec = (cmd, args, opts = {}) => (cmd === 'npm' || /^npm /.test(cmd) || /npm-cli\\.js$/i.test(args?.[0] ?? '')
+  ? (mkdirSync(join(opts.cwd, 'node_modules'), { recursive: true }), Promise.resolve({ stdout: '', stderr: '' }))
+  : real(cmd, args, opts));
+installPlugin({ repoUrl: ${JSON.stringify(url)}, name: 'ctrlc', subdir: '' }, { exec })
+  .then(() => process.exit(0), (e) => { console.error(e); process.exit(3); });
+`);
+  const env = {
+    ...process.env, WORCA_MOCK: '1', GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: 'simple',
+    GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'init.defaultBranch', GIT_CONFIG_VALUE_0: 'main',
+  };
+  const run = () => {
+    const child = spawnProc(process.execPath, [driver], { detached: true, stdio: 'ignore', env });
+    return { child, exited: new Promise((r) => child.on('exit', (code, signal) => r(signal ?? code))) };
+  };
+  const first = run();
+  assert.ok(await until(() => existsSync(ready) && existsSync(repoCacheDir(url)), loadBudget(8_000)));
+  process.kill(-first.child.pid, 'SIGINT');
+  assert.equal(await first.exited, 'SIGINT');
+  assert.ok(await until(() => !existsSync(repoCacheDir(url)), loadBudget(5_000)));
+  rmSync(hold);
+  assert.equal(await run().exited, 0);
+  assert.equal(lockNow().ctrlc.pinnedSha, trunkSha);
+});
+
+test('a git step runs in the parent\'s process group and an npm ci step in its own', { skip: POSIX_ONLY }, async () => {
+  const env = fakeGit('fake-git-pgid', 'ps -o pgid= -p $$');
+  const out = await pluginExec()('git', ['status'], { env });
+  assert.equal(out.stdout.trim(), pgidOf(process.pid));
+  const cli = standIn('pgid-npm', `process.stdout.write(require('node:child_process').execFileSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], { encoding: 'utf8' }));\n`);
+  const npm = await pluginExec()(process.execPath, [cli, 'ci']);
+  assert.notEqual(npm.stdout.trim(), pgidOf(process.pid));
+});
+
+test('a git step that ignores SIGTERM is ended after the grace, the half clone is removed and the queued install completes', {
+  timeout: 30_000, skip: POSIX_ONLY,
+}, async (t) => {
+  const o = await makeOriginRepo('origin-term', 'term-git');
+  const next = await makeOriginRepo('origin-term-next', 'term-next');
+  const pid = join(scratch, 'term-git.pid');
+  const bg = join(scratch, 'term-bg.pid');
+  const gitEnv = fakeGit('fake-git-term', `trap '' TERM
+echo $$ > "${pid}"
+for last; do :; done
+mkdir -p "$last"
+sleep 600 &
+echo $! > "${bg}"
+exec sleep 600`);
+  killLater(t, pid);
+  killLater(t, bg);
+  const timed = pluginExec({ stepMs: 1_000 });
+  const exec = (cmd, args, opts = {}) => (args?.[0] === 'clone' ? timed(cmd, args, { ...opts, env: gitEnv }) : timed(cmd, args, opts));
+  const started = Date.now();
+  const first = installPlugin({ repoUrl: o.root, subdir: '', name: 'term-git', sha: o.sha }, { exec });
+  const second = installPlugin({ repoUrl: next.root, subdir: '', name: 'term-next', sha: next.sha }, { exec: makeExec().exec });
+  await assert.rejects(first, (e) => e.message === 'Installing "term-git" stopped: git clone did not finish within 1 second. Try again.');
+  assert.ok(Date.now() - started < loadBudget(6_000));
+  assert.ok(await gone(Number(readFileSync(pid, 'utf8'))));
+  assert.ok(alive(Number(readFileSync(bg, 'utf8'))));
+  assert.equal(existsSync(repoCacheDir(o.root)), false);
+  assert.equal((await second).ok, true);
+});
+
+test('a spawn that gives no stdout and emits error is rejected, and so is a spawn that throws', async () => {
+  const before = process.listenerCount('SIGINT');
+  let uncaught = null;
+  const onUncaught = (e) => { uncaught = e; };
+  process.on('uncaughtException', onUncaught);
+  const emfile = () => Object.assign(new Error('spawn git EMFILE'), { code: 'EMFILE' });
+  const silent = () => {
+    const child = Object.assign(new EventEmitter(), { stdout: null, stderr: null, pid: undefined, exitCode: null, signalCode: null, kill() {} });
+    process.nextTick(() => child.emit('error', emfile()));
+    return child;
+  };
+  try {
+    await assert.rejects(pluginExec({ spawn: silent })('git', ['clone']), (e) => e.code === 'EMFILE');
+    await assert.rejects(pluginExec({ spawn: () => { throw emfile(); } })('git', ['clone']), (e) => e.code === 'EMFILE');
+    await new Promise((r) => setImmediate(r));
+  } finally {
+    process.off('uncaughtException', onUncaught);
+  }
+  assert.equal(uncaught, null);
+  assert.equal(process.listenerCount('SIGINT'), before);
+});
+
+for (const sig of ['SIGTERM', 'SIGHUP']) {
+  test(`${sig} ends a running npm ci step and its children`, { timeout: 20_000, skip: POSIX_ONLY }, async () => {
+    const pidFile = join(scratch, `sig-${sig}.pid`);
+    const cli = standIn(`hang-${sig}`, HANG_CLI);
+    const driver = join(scratch, `sig-${sig}-driver.mjs`);
+    const storeUrl = new URL('../src/core/plugin-store.mjs', import.meta.url).href;
+    writeFileSync(driver, `import { pluginExec } from ${JSON.stringify(storeUrl)};
+pluginExec()(process.execPath, [${JSON.stringify(cli)}, 'ci'], { env: { ...process.env, HANG_PID_FILE: ${JSON.stringify(pidFile)} } }).catch(() => {});
+`);
+    const parent = spawnProc(process.execPath, [driver], { stdio: 'ignore' });
+    const exited = new Promise((r) => parent.on('exit', (code, signal) => r(signal ?? code)));
+    assert.ok(await until(() => existsSync(pidFile), 8000));
+    const kid = Number(readFileSync(pidFile, 'utf8'));
+    parent.kill(sig);
+    assert.equal(await exited, sig);
+    assert.ok(await gone(kid));
+  });
+}
+
+test('the output limit ends a step with an error', { timeout: 20_000 }, async (t) => {
+  const pidFile = join(scratch, 'maxbuf.pid');
+  const cli = standIn('maxbuf-npm', `${HANG_CLI}setTimeout(() => process.stdout.write('x'.repeat(4096)), 300);\n`);
+  await assert.rejects(
+    pluginExec()(process.execPath, [cli, 'ci'], { maxBuffer: 1024, env: { ...process.env, HANG_PID_FILE: pidFile } }),
+    (e) => e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+  );
+  assert.ok(await gone(Number(readFileSync(pidFile, 'utf8'))));
+  if (process.platform === 'win32') return;
+  const gitPid = join(scratch, 'maxbuf-git.pid');
+  const env = fakeGit('fake-git-maxbuf', `echo $$ > "${gitPid}"
+head -c 4096 /dev/zero | tr '\\0' x
+exec sleep 600`);
+  killLater(t, gitPid);
+  await assert.rejects(
+    pluginExec()('git', ['status'], { maxBuffer: 1024, env }),
+    (e) => e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
+  );
+  assert.ok(await gone(Number(readFileSync(gitPid, 'utf8')), loadBudget(3_000)));
 });

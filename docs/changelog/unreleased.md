@@ -3,6 +3,20 @@
 Notes on merged features that have no release page yet. `/worca-changelog` folds
 them into the next page and empties this file.
 
+## Plugin installs no longer undo each other
+
+**Installing, updating and removing plugins now run one after another, and each changes only its own plugin.**
+
+A second install, a switch turned on or off, or a change made from the command line while a plugin is installing is now kept.
+Removing a plugin no longer deletes the shared download of a plugin that is still being installed from the same repository.
+An install or update whose download or setup never ends now stops after a time limit, says so where it was started, and lets the next one run.
+
+Chips: Marketplace · Plugins
+
+Pull requests (add each number when it opens):
+
+- Plugin installs no longer undo each other
+
 ## Worca says when Windows and WSL are mixed
 
 **Worca now says when it runs in WSL and a project sits on the Windows drive, or the other way round, because the project then opens slower.**

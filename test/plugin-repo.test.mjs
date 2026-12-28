@@ -81,6 +81,22 @@ test('addPluginRepo: no marketplace manifest -> depth 0-1 scan finds both subdir
   ]);
 });
 
+test('a clone that fails without being killed leaves a cache folder another process may be writing', async () => {
+  const url = join(scratch, 'never-cloned');
+  const cache = repoCacheDir(url);
+  mkdirSync(join(dirname(cache), 'x'), { recursive: true });
+  const failing = (cmd, args) => {
+    if (args?.[0] === 'clone') {
+      mkdirSync(cache, { recursive: true });
+      writeFileSync(join(cache, 'HEAD'), 'ref');
+      return Promise.reject(Object.assign(new Error('fatal: destination path already exists'), { code: 128 }));
+    }
+    return Promise.reject(new Error('unexpected'));
+  };
+  await assert.rejects(addPluginRepo(url, { exec: failing }), /already exists/);
+  assert.ok(existsSync(join(cache, 'HEAD')));
+});
+
 test('plugin repo git runs in the C locale, so a failed sync reads the same on every host (G12)', { skip: process.platform === 'win32' && 'a POSIX shell script stands in for git' }, async () => {
   const bin = tmpDir('worca-cc-fakegit-');
   writeFileSync(join(bin, 'git'), '#!/bin/sh\necho "fatal: LC_ALL=$LC_ALL" >&2\nexit 128\n', { mode: 0o755 });
@@ -500,4 +516,18 @@ test('exportVersion refuses a revision whose version dir would leave versions/ (
     assert.equal(existsSync(lockFile), true, `plugins store untouched by ${JSON.stringify(rev)}`);
   }
   assert.equal((await exportVersion('trav-plugin', sha, { repoUrl: root })).versionDir, join(pluginsRoot(), 'trav-plugin', 'versions', sha.slice(0, 7)));
+});
+
+test('addPluginRepo: a clone that was ended leaves no cache folder', async () => {
+  const url = join(scratch, 'never-cloned.git');
+  const boom = Object.assign(new Error('clone killed'), { killed: true });
+  const exec = async (cmd, args, opts) => {
+    if (args[0] !== 'clone') return execFileP(cmd, args, opts);
+    const target = args[args.length - 1];
+    mkdirSync(target, { recursive: true });
+    writeFileSync(join(target, 'HEAD'), 'x');
+    throw boom;
+  };
+  await assert.rejects(addPluginRepo(url, { exec }), (e) => e === boom);
+  assert.equal(existsSync(repoCacheDir(url)), false);
 });
