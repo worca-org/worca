@@ -1,7 +1,7 @@
 {
   "src/core/ask/tools.mjs": 1076,
   "src/core/ask/turn.mjs": 1247,
-  "src/core/automations.mjs": 1739,
+  "src/core/automations.mjs": 1747,
   "src/core/config.mjs": 1307,
   "src/core/db.mjs": 2119,
   "src/core/design/build.mjs": 1947,

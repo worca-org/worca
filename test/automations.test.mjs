@@ -9,12 +9,12 @@ import {
   issueEvent, prEvent, subjectFor, buildTask, isApproval, planComment, createRule, updateRule, listRules,
   claimEvent, getEvent, listEvents, recordDelivery, hasTriggerLabel, labelGoAhead, setAutoHandle, autoHandleState, pollTargets, createAutomationEngine, createAutomationRunner,
   setCursor, trustOf, hasUntrustedLabel, skipWords, automationsWasOn, graduateAutomations, getRule, commentActivity,
-  budgetActionError, monthSpend, budgetStatus, monthStartUtc, nextMonthStartUtc,
   reviewRuleWorkflowId, replyWorkflowError, AUTOMATION_MARKER, MISSED_GRACE_MS, getCursor, DEFAULT_GUARDRAILS, MAX_QUEUED_PER_RULE,
 } from '../src/core/automations.mjs';
 import {
   buildReview, foldReview, asComment, postReview, reviewRuleGuardrails, reviewRuleNamesWorkflow, REVIEW_GUARDRAILS, automationNotificationKind,
 } from '../src/core/automation-reviews.mjs';
+import { budgetActionError, monthSpend, budgetStatus, monthStartUtc, nextMonthStartUtc } from '../src/core/automation-budget.mjs';
 import { WATCH_MARKER } from '../src/core/pr-watch.mjs';
 import { withoutCheckoutSettings } from '../src/core/checkout-free.mjs';
 import { createOrchestrator } from '../src/core/orchestrator.mjs';
@@ -1879,13 +1879,13 @@ test('monthSpend: live rows count at their cap, a finished row without cost at t
   putEvent(r, 5, { cost_usd: null, pipeline_id: null });
   putEvent(r, 6, { cost_usd: 40, started_at: iso(since - 1000), created_at: iso(since - 1000) });
   putEvent(r, 7, { status: 'starting', run_id: null, pipeline_id: null, started_at: null });
-  assert.deepEqual(monthSpend(r, since), { spentUsd: 5 + 9 + 2.5 + 5 + 5, unknown: 1 });
+  assert.deepEqual(monthSpend(r, since), { spentUsd: 5 + 9 + 2.5 + 5 + 5, heldUsd: 19, running: 3, unknown: 1 });
 });
 
 test('budgetStatus: only a review rule with a budget; reached at the limit; resets next month', () => {
   const r = reviewRule(10);
   putEvent(r, 1, { cost_usd: 10 });
-  assert.deepEqual(budgetStatus(r, { now: T0 }), { spentUsd: 10, limitUsd: 10, unknown: 0, reached: true, resetsAt: '2026-11-01T00:00:00.000Z' });
+  assert.deepEqual(budgetStatus(r, { now: T0 }), { spentUsd: 10, heldUsd: 0, running: 0, limitUsd: 10, unknown: 0, reached: true, resetsAt: '2026-11-01T00:00:00.000Z' });
   assert.equal(budgetStatus(rule(), { now: T0 }), null);
   assert.equal(budgetStatus({ ...r, limits: normalizeLimits({}) }, { now: T0 }), null);
   assert.equal(nextMonthStartUtc(Date.parse('2026-12-31T23:00:00Z')), Date.parse('2027-01-01T00:00:00Z'));
@@ -1908,8 +1908,33 @@ test('engine: monthly budget under, at and over: the event queues with monthly-b
   await openPr(h, 3);
   assert.equal(h.calls.start.length, 2);
   assert.deepEqual(listEvents({ status: 'queued' }).map((e) => [e.number, e.reason]), [[3, 'monthly-budget']]);
-  assert.match(h.calls.notify.at(-1).message, /^Queued PR #3 · Monthly review budget reached · \$10\.00 of \$7\.00\. It starts next month \(UTC\) or when the budget is raised\.$/);
+  assert.match(h.calls.notify.at(-1).message, /^Queued PR #3 · Monthly review budget held · \$0\.00 spent · \$10\.00 held for 2 running reviews · limit \$7\.00\. It starts when a review ends or when the budget is raised\.$/);
   assert.equal(h.gh.posted.length + h.gh.reviews.length, 0);
+});
+
+test('engine: a budget reached by recorded cost queues with the next-month notice', async () => {
+  const h = harness();
+  reviewRule(7);
+  await openPr(h, 1);
+  h.runs.get('run-1').cost = 8;
+  h.finish(1);
+  await h.engine.tick();
+  await openPr(h, 2);
+  assert.match(h.calls.notify.at(-1).message, /^Queued PR #2 · Monthly review budget reached · \$8\.00 of \$7\.00\. It starts next month \(UTC\) or when the budget is raised\.$/);
+});
+
+test('engine: a budget-held event starts on the next tick once the running review ends with a recorded cost below the cap', async () => {
+  const h = harness();
+  reviewRule(7);
+  await openPr(h, 1);
+  await openPr(h, 2);
+  await openPr(h, 3);
+  assert.equal(h.calls.start.length, 2);
+  h.runs.get('run-1').cost = 1;
+  h.finish(1);
+  await h.engine.tick();
+  await h.engine.tick();
+  assert.equal(h.calls.start.length, 3);
 });
 
 test('engine: two events at once with room for one: the second waits', async () => {

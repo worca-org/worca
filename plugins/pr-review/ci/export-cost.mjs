@@ -9,6 +9,25 @@ function arg(argv, name) {
   return i >= 0 ? argv[i + 1] : undefined;
 }
 
+function pauseReasonOf(text) {
+  try { return JSON.parse(text)?.pauseReason ?? null; } catch { return null; }
+}
+
+export function knownCost(row, steps) {
+  const total = row.total_cost_usd === null || row.total_cost_usd === undefined ? Number.NaN : Number(row.total_cost_usd);
+  if (!Number.isFinite(total)) return null;
+  const modelSteps = steps.filter((s) => s.agent_key !== null && s.agent_key !== undefined);
+  if (row.status === 'done') {
+    if (total > 0) return total;
+    return total === 0 && modelSteps.length === 0 ? 0 : null;
+  }
+  if (row.status === 'paused' && pauseReasonOf(row.resume_point) === 'cost_pipeline') {
+    const ran = modelSteps.filter((s) => !(s.status === 'paused' && !(Number(s.cost_usd) > 0)));
+    return total > 0 && ran.every((s) => Number(s.cost_usd) > 0) ? total : null;
+  }
+  return null;
+}
+
 export async function main(argv) {
   const app = arg(argv, '--worca-app');
   const logFile = arg(argv, '--log');
@@ -24,9 +43,10 @@ export async function main(argv) {
     if (!id) throw new Error('the pipeline directory has no run id');
     const row = findPipelineRowById(id);
     if (!row) throw new Error('the run has no record');
-    const value = Number(row.total_cost_usd);
-    if (row.total_cost_usd === null || row.total_cost_usd === undefined || !Number.isFinite(value)) throw new Error('the run has no recorded cost');
-    costUsd = value;
+    const { getDb } = await import(pathToFileURL(join(base, 'src/core/db.mjs')).href);
+    const steps = getDb().prepare('SELECT agent_key, cost_usd, status FROM pipeline_steps WHERE pipeline_id = ?').all(row.id);
+    costUsd = knownCost(row, steps);
+    if (costUsd === null) process.stderr.write(`pr-review: the run's cost is not known (status ${row.status})\n`);
   } catch (e) {
     process.stderr.write(`pr-review: could not read the run's cost: ${e?.message ?? e}\n`);
   }

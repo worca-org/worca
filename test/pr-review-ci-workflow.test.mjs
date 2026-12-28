@@ -423,6 +423,14 @@ test('workflow: Review records its cost always, as pr-review-cost-${{ github.run
   assert.deepEqual(review.outputs, { 'result-id': '${{ steps.result.outputs.artifact-id }}' });
 });
 
+test('workflow: both cost steps continue on error, with a Why comment above them', () => {
+  assert.equal(stepNamed(review, /^Record the cost/)['continue-on-error'], true);
+  assert.equal(stepNamed(review, /^Upload the cost/)['continue-on-error'], true);
+  const lines = readFileSync('.github/workflows/pr-review.yml', 'utf8').split('\n');
+  const at = lines.findIndex((l) => l.includes('- name: Record the cost'));
+  assert.match(lines[at - 1], /^\s+# Why: /);
+});
+
 test('workflow: forks: Budget is skipped and Post behaves as before', () => {
   assert.equal(evalJob(budget, { budgetVar: '20', headRepo: 'fork/r' }), false);
   assert.equal(evalJob(post, { budgetVar: '20', headRepo: 'fork/r' }), true);

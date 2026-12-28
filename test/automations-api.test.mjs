@@ -125,17 +125,24 @@ test('rules: a monthly budget is saved on a review rule, refused on a propose ru
   await call('DELETE', `/api/automations/rules/${run.rule.id}`);
 });
 
-test('GET /api/automations: a review rule with a budget carries budget {spentUsd, limitUsd, unknown, reached, resetsAt}; others carry none', async () => {
+test('GET /api/automations: a review rule with a budget carries budget {spentUsd, heldUsd, running, limitUsd, unknown, reached, resetsAt}; others carry none', async () => {
   const mk = async (body) => (await (await call('POST', '/api/automations/rules', { projectDir: repo, ...body })).json()).rule;
   const withBudget = await mk({ event: 'pr.opened', action: 'review', limits: { monthlyBudgetUsd: 50 } });
   const without = await mk({ event: 'pr.opened', action: 'review' });
   const list = await (await call('GET', `/api/automations?projectDir=${encodeURIComponent(repo)}`)).json();
   const b = list.rules.find((r) => r.id === withBudget.id).budget;
-  assert.deepEqual(Object.keys(b).sort(), ['limitUsd', 'reached', 'resetsAt', 'spentUsd', 'unknown']);
-  assert.deepEqual([b.spentUsd, b.limitUsd, b.unknown, b.reached], [0, 50, 0, false]);
+  assert.deepEqual(Object.keys(b).sort(), ['heldUsd', 'limitUsd', 'reached', 'resetsAt', 'running', 'spentUsd', 'unknown']);
+  assert.deepEqual([b.spentUsd, b.heldUsd, b.running, b.limitUsd, b.unknown, b.reached], [0, 0, 0, 50, 0, false]);
   assert.equal('budget' in list.rules.find((r) => r.id === without.id), false);
   await call('DELETE', `/api/automations/rules/${withBudget.id}`);
   await call('DELETE', `/api/automations/rules/${without.id}`);
+});
+
+test('PATCH limits without dailyRuns resets it to the default and removes the budget', async () => {
+  const rule = (await (await call('POST', '/api/automations/rules', { projectDir: repo, event: 'pr.opened', action: 'review', limits: { dailyRuns: 50, monthlyBudgetUsd: 50 } })).json()).rule;
+  const res = await (await call('PATCH', `/api/automations/rules/${rule.id}`, { limits: { maxCostUsd: 3 } })).json();
+  assert.deepEqual(res.rule.limits, { dailyRuns: 10, maxCostUsd: 3, maxConcurrent: 1 });
+  await call('DELETE', `/api/automations/rules/${rule.id}`);
 });
 
 test('Auto-handle: one switch per call, propose and full fix exclusive', async () => {

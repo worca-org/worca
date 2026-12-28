@@ -66,7 +66,7 @@ function limitsRow(doc, limits, onEdit, budget = null) {
   if (onEdit) row.append(button(doc, 'Edit limits', { size: 'sm', variant: 'quiet', onClick: onEdit }));
   if (!budget) return row;
   const wrap = h(doc, 'div', 'automations-budget');
-  if (budget.reached) wrap.append(h(doc, 'span', 'badge amber', 'Budget reached'), ' ');
+  if (budget.reached) wrap.append(h(doc, 'span', 'badge amber', isHeld(budget) ? 'Budget held' : 'Budget reached'), ' ');
   wrap.append(h(doc, 'small', 'hint', budgetLine(budget)));
   const both = h(doc, 'div');
   both.append(row, wrap);
@@ -86,11 +86,20 @@ const resetsLine = (b) => {
   return `starts ${d.getUTCDate()} ${d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' })} 00:00 UTC`;
 };
 const spentOf = (b) => `${fmtUsd(b.spentUsd, { round: 'fixed' })} of ${fmtUsd(b.limitUsd, { round: 'fixed' })}`;
+const isHeld = (b) => Boolean(b?.reached) && b.running > 0 && b.spentUsd - (b.heldUsd || 0) < b.limitUsd;
+const heldOf = (b) => `Monthly review budget held · ${fmtUsd(b.spentUsd - b.heldUsd, { round: 'fixed' })} spent · ${fmtUsd(b.heldUsd, { round: 'fixed' })} held for ${b.running} running ${b.running === 1 ? 'review' : 'reviews'} · limit ${fmtUsd(b.limitUsd, { round: 'fixed' })} · starts when a review ends`;
 export function budgetLine(b) {
   if (!b) return '';
+  if (isHeld(b)) return `${heldOf(b)}${unknownSuffix(b)}`;
   return b.reached ? `Monthly review budget reached · ${spentOf(b)} · ${resetsLine(b)}${unknownSuffix(b)}` : `This month ${spentOf(b)}${unknownSuffix(b)}`;
 }
 export const BUDGET_WAIT_TIP = 'It starts when the month changes (UTC) or the budget is raised.';
+export const budgetTip = (b) => (isHeld(b) ? 'It starts when a running review ends and its cost leaves room, or when the budget is raised.' : BUDGET_WAIT_TIP);
+export const BUDGET_ADD_FIELD = Object.freeze({ id: 'monthlyBudgetUsd', label: 'Monthly review budget (USD, for "review it")', placeholder: 'none',
+  hint: 'All reviews, re-reviews and replies of a calendar month (UTC). Empty: no budget.' });
+export const budgetEditField = (rule) => (rule.action === 'review' ? [{ id: 'monthlyBudgetUsd', label: 'Monthly review budget (USD)', value: String(rule.limits?.monthlyBudgetUsd ?? ''), placeholder: 'none',
+  hint: '0.1 to 100000, empty for none. Past it, new reviews and replies wait until the month changes (UTC) or the budget is raised.' }] : []);
+export const budgetLimits = (action, v, { keepEmpty = false } = {}) => (action !== 'review' || (!keepEmpty && !String(v.monthlyBudgetUsd ?? '').trim()) ? {} : { monthlyBudgetUsd: v.monthlyBudgetUsd });
 
 export function ruleGuardrailField(sets) {
   if (!Array.isArray(sets) || !sets.some((s) => s.id === 'confined')) return null;
@@ -120,19 +129,19 @@ function stoppedWords(e) {
   return `${host} refused it (HTTP ${code})`;
 }
 
-export function eventStatus(e) {
+export function eventStatus(e, budget = null) {
   if (commentOwed(e)) {
     const what = e.reason === 'question' ? 'a question' : 'unclear';
     if (e.commentStopped) return { word: 'Comment not posted', family: 'red', reason: `${what} · ${stoppedWords(e)}` };
     return { word: 'Comment pending', family: 'amber', reason: `${what} · the comment is not posted yet, Worca tries again later` };
   }
   const [word, family] = STATUS[e.status] || [e.status, 'grey'];
-  const reason = e.reason ? (REASONS[e.reason] || e.reason) : '';
+  const reason = e.reason === 'monthly-budget' && isHeld(budget) ? 'monthly review budget held by running reviews · starts when a review ends' : e.reason ? (REASONS[e.reason] || e.reason) : '';
   return { word, family, reason };
 }
 
-function eventRow(doc, e, cb, { projectName = null } = {}) {
-  const st = eventStatus(e);
+function eventRow(doc, e, cb, { projectName = null, budget = null } = {}) {
+  const st = eventStatus(e, budget);
   const row = h(doc, 'div', 'drow drow-stack automations-event');
   row.dataset.event = e.id;
   const top = h(doc, 'div', 'pl-head');
@@ -179,6 +188,7 @@ export function prControl(doc, e) {
 
 export function waitLine(e, now = Date.now(), budget = null) {
   if (e.reason === 'monthly-budget') {
+    if (isHeld(budget)) return `Waiting · ${heldOf(budget)}`;
     return `Waiting · Monthly review budget reached${budget ? ` · ${spentOf(budget)} · ${resetsLine(budget)}` : ''}`;
   }
   if (e.reason === 'daily-cap') {
@@ -207,7 +217,7 @@ function waitingSection(doc, queue = [], cb = {}, { names = null, budgets = new 
     top.append(link, ' ', h(doc, 'span', '', e.title || ''));
     const line = h(doc, 'small', 'hint', [waitLine(e, Date.now(), budgets.get(e.ruleId)), ACTION_WORDS[e.phase === 'fix' ? 'fix' : e.action] || ''].filter(Boolean).join(' · '));
     if (e.reason === 'daily-cap') line.title = DAILY_WAIT_TIP;
-    if (e.reason === 'monthly-budget') line.title = BUDGET_WAIT_TIP;
+    if (e.reason === 'monthly-budget') line.title = budgetTip(budgets.get(e.ruleId));
     row.append(top, line);
     const acts = h(doc, 'div', 'pl-actions');
     if (cb.onStartNow) acts.append(setRunButton(button(doc, null, { size: 'sm', onClick: () => cb.onStartNow(e) }), 'Start now'));
@@ -301,7 +311,7 @@ export function renderAutomations(doc, data, { workflowNames = {}, ...cb } = {})
   const evs = h(doc, 'div', 'automations-events drows');
   evs.append(h(doc, 'h3', '', 'Recent'));
   if (!(data.events || []).length) evs.append(h(doc, 'div', 'hist-empty', AUTOMATIONS_EMPTY_EVENTS));
-  for (const e of data.events || []) evs.append(eventRow(doc, e, cb));
+  for (const e of data.events || []) evs.append(eventRow(doc, e, cb, { budget: budgetsOf(data).get(e.ruleId) }));
   root.append(evs);
   return root;
 }
@@ -346,7 +356,7 @@ export function renderAutomationsOverview(doc, data, projects = [], cb = {}) {
   const evs = h(doc, 'div', 'automations-events drows');
   evs.append(h(doc, 'h3', '', 'Recent'));
   if (!(data.events || []).length) evs.append(h(doc, 'div', 'hist-empty', AUTOMATIONS_EMPTY_EVENTS));
-  for (const e of data.events || []) evs.append(eventRow(doc, e, cb, { projectName: names.get(e.projectKey) || e.projectKey }));
+  for (const e of data.events || []) evs.append(eventRow(doc, e, cb, { projectName: names.get(e.projectKey) || e.projectKey, budget: budgetsOf(data).get(e.ruleId) }));
   root.append(evs);
   return root;
 }

@@ -286,8 +286,10 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+      # Why: an older pinned plugin has no export-cost.mjs, and a missing cost only counts at the cost limit; neither may fail the review.
       - name: Record the cost
         if: always()
+        continue-on-error: true
         run: |
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$RUNNER_TEMP/worca:/work" \
@@ -299,6 +301,7 @@ jobs:
 
       - name: Upload the cost
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pr-review-cost-${{ github.run_attempt }}

@@ -98,7 +98,7 @@ and optionally:
 
 Each switch and each rule shows its limits on a line of their own. **Edit limits** changes them: on every rule, and
 on a switch once it has been turned on (before that it shows the defaults it starts with). Runs per day accepts 1 to
-200, the cost cap $0.10 to $1000, runs at a time 1 to 10, the monthly review budget $0.10 to $100000 (review rules only; empty means none); anything else is refused. When a limit is reached:
+200, the cost cap $0.10 to $1000, runs at a time 1 to 10, the monthly review budget $0.10 to $100000 (review rules only; empty means none); anything else is refused. A PATCH of limits replaces them: a limit left out, null or empty goes back to its default, and the monthly review budget, which has none, is removed. When a limit is reached:
 
 - **Runs at a time:** the event waits in the queue and starts when a run ends. A PR review or reply run that pauses
   reads Paused with the run's reason, writes one notice and no longer holds a slot; Resume continues it
@@ -111,7 +111,7 @@ on a switch once it has been turned on (before that it shows the defaults it sta
   cost, count at the rule's cost cap per run (the rule says "cost not known for N runs"; a run whose true cost is zero
   is recorded as no cost, so it counts at the cap too). A run counts in the month it started. Once the sum reaches the
   budget, a new review or reply waits with the reason "Monthly review budget reached" and starts by itself when the month
-  changes or the budget is raised. A run that starts below the budget may pass it by at most its own cost cap.
+  changes or the budget is raised. A run that starts below the budget may pass it by at most its own cost cap. When runs in progress hold the budget, the reason says what is spent, what is held for running reviews and the limit, and the review starts when a review ends.
 - **Cost cap:** a run that passes it is stopped and its event fails.
 
 ### Waiting
@@ -430,11 +430,11 @@ GitHub App). Per-project GitHub identities (#705) will be used once they exist.
 
 | Route | |
 |---|---|
-| `GET /api/automations?projectDir=` | `{ scope: 'project', rules (a review rule with a budget carries `budget: { spentUsd, limitUsd, unknown, reached, resetsAt }`), events, queue, autoHandle, repo, forge, overriddenBy, switches, templates, defaultLimits, webhook, azureWebhook, polling }`; `overriddenBy` is `[{ workspaceId, name, events }]`, the workspaces whose rules take this repository's events over |
+| `GET /api/automations?projectDir=` | `{ scope: 'project', rules (a review rule with a budget carries `budget: { spentUsd, heldUsd, running, limitUsd, unknown, reached, resetsAt }`), events, queue, autoHandle, repo, forge, overriddenBy, switches, templates, defaultLimits, webhook, azureWebhook, polling }`; `overriddenBy` is `[{ workspaceId, name, events }]`, the workspaces whose rules take this repository's events over |
 | `GET /api/automations?workspaceId=` | `{ scope: 'workspace', workspaceId, name, repos: [{ name, projectKey, repo, forge }], rules, events, autoHandle, … }` |
 | `GET /api/automations` | Every rule and the latest events (the overview); a workspace's are keyed `workspaces/<id>` |
 | `POST /api/automations/rules` | `{ projectDir \| workspaceId, event, action, workflowId?, filter?, limits? (`limits.monthlyBudgetUsd`, review rules only), options?, guardrailsId?, enabled? }` → 201 `{ rule }` (`rule.scope` is `project` or `workspace`); `action` is `run`, `triage`, `propose`, `fix` or `review`; `options` is `{ comments?, debounceMinutes?, labelMap?, labelGroups?, createLabels? }` |
-| `PATCH /api/automations/rules/:id` | `{ enabled?, filter?, limits?, options?, workflowId?, guardrailsId? }` (an Auto-handle switch's rule too); a limit or option outside its range → 400; `options` merge into the rule's; `workflowId` on a `review` rule names its workflow; `null` clears it |
+| `PATCH /api/automations/rules/:id` | `{ enabled?, filter?, limits?, options?, workflowId?, guardrailsId? }` (an Auto-handle switch's rule too); a limit or option outside its range → 400; A PATCH of limits replaces them: a limit left out, null or empty goes back to its default, and the monthly review budget, which has none, is removed. `options` merge into the rule's; `workflowId` on a `review` rule names its workflow; `null` clears it |
 | `DELETE /api/automations/rules/:id` | |
 | `PUT /api/automations/auto-handle` | `{ projectDir \| workspaceId, key: propose \| fix \| review, on }` → `{ autoHandle }` |
 | `POST /api/automations/events/:id/approve` | Start the fix of a proposed plan |

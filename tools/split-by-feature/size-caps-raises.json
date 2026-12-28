@@ -176,5 +176,7 @@
   { "file": "ui/public/runs-list.mjs", "from": 1216, "to": 1218, "commit": "9f97decf9",
     "why": "dev's change: a sequence card marks the run it stopped at because nothing changed" },
   { "file": "src/core/orchestrator.mjs", "from": 2311, "to": 2312, "commit": "785f4d8b4",
-    "why": "promo video: each step's context carries the workflow's steps, for the Prerequisites agent's {workflowSteps} hint" }
+    "why": "promo video: each step's context carries the workflow's steps, for the Prerequisites agent's {workflowSteps} hint" },
+  { "file": "src/core/automations.mjs", "from": 1739, "to": 1747, "commit": "f68dc5889",
+    "why": "monthly review budget: the engine's budget check and the limit's range stay in the engine; the budget functions are in automation-budget.mjs" }
 ]

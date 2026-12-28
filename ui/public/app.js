@@ -153,7 +153,7 @@ import { createDesignActivity } from './design/activity.mjs';
 import { createLevelController, levelAtLeast, currentLevel, keepVisible, LEVEL_INFO } from './ui-level.mjs';
 import { applyFlags, currentFlags, decorateFlagChips, flagOn, onFlagChange } from './flags.mjs';
 import { gitOn, applyGit, onGitChange as onGitFlip, refreshGit, GIT_MISSING_TEXT } from './git-gate.mjs';
-import { renderAutomations, renderAutomationsOverview, ruleGuardrailField, ruleGuardrailsId } from './automations-view.mjs';
+import { renderAutomations, renderAutomationsOverview, ruleGuardrailField, ruleGuardrailsId, budgetEditField, BUDGET_ADD_FIELD, budgetLimits } from './automations-view.mjs';
 import { createTagInput, fetchTagVocabulary } from './tag-input.mjs';
 import { createFlagsView, bindFlagSwitch } from './flags-view.mjs';
 import { createFlyout } from './side-flyout.mjs';
@@ -5640,12 +5640,10 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
         { id: 'dailyRuns', label: 'Runs per day', value: String(l.dailyRuns), hint: '1 to 200. Past it, new events wait in the queue and start the next day (the count resets at midnight UTC).' },
         { id: 'maxCostUsd', label: 'Cost cap per run (USD)', value: String(l.maxCostUsd), hint: '0.1 to 1000. A run that passes it is stopped.' },
         { id: 'maxConcurrent', label: `Runs at a time in ${where}`, value: String(l.maxConcurrent), hint: '1 to 10. Past it, new events wait and start when a run ends.' },
-        ...(rule.action === 'review' ? [{ id: 'monthlyBudgetUsd', label: 'Monthly review budget (USD)', value: String(l.monthlyBudgetUsd ?? ''), placeholder: 'none',
-          hint: '0.1 to 100000, empty for none. Past it, new reviews and replies wait until the month changes (UTC) or the budget is raised.' }] : [])] });
+        ...budgetEditField(rule)] });
       if (!v) return;
       fail(await mcpApi('PATCH', `/api/automations/rules/${encodeURIComponent(rule.id)}`,
-        { limits: { dailyRuns: v.dailyRuns, maxCostUsd: v.maxCostUsd, maxConcurrent: v.maxConcurrent,
-          ...(rule.action === 'review' ? { monthlyBudgetUsd: v.monthlyBudgetUsd } : {}) } }), 'Could not change the limits', 'The limits may not have changed');
+        { limits: { dailyRuns: v.dailyRuns, maxCostUsd: v.maxCostUsd, maxConcurrent: v.maxConcurrent, ...budgetLimits(rule.action, v, { keepEmpty: true }) } }), 'Could not change the limits', 'The limits may not have changed');
       await reload();
     },
     onApprove: async (ev) => { await approveAutomation(ev); await reload(); },
@@ -5680,8 +5678,7 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
           hint: 'Comma separated. An issue with one of them starts only once a maintainer adds the trigger label, whoever opened it.' },
         { id: 'dailyRuns', label: 'Runs per day', value: String(lim.dailyRuns ?? 10) },
         { id: 'maxCostUsd', label: 'Cost cap per run (USD)', value: String(lim.maxCostUsd ?? 5) },
-        { id: 'monthlyBudgetUsd', label: 'Monthly review budget (USD, for "review it")', placeholder: 'none',
-          hint: 'All reviews, re-reviews and replies of a calendar month (UTC). Empty: no budget.' },
+        BUDGET_ADD_FIELD,
         { id: 'maxConcurrent', label: `Runs at a time in ${where}`, value: String(lim.maxConcurrent ?? 1) }] });
       if (!v) return;
       const [event, action] = v.when.split(':');
@@ -5701,8 +5698,7 @@ async function buildAutomationsTab(sec, { target, where, stale, reload, openRun 
         options,
         filter: { labels: v.labels, excludeLabels: v.excludeLabels, triggerLabel: v.triggerLabel, allowLogins: v.allowLogins,
           untrustedLabels: v.untrustedLabels },
-        limits: { dailyRuns: v.dailyRuns, maxCostUsd: v.maxCostUsd, maxConcurrent: v.maxConcurrent,
-          ...(action === 'review' && String(v.monthlyBudgetUsd ?? '').trim() ? { monthlyBudgetUsd: v.monthlyBudgetUsd } : {}) } });
+        limits: { dailyRuns: v.dailyRuns, maxCostUsd: v.maxCostUsd, maxConcurrent: v.maxConcurrent, ...budgetLimits(action, v) } });
       fail(res, 'Could not add the rule', 'The rule may not have been added');
       await reload();
     },

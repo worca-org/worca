@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { assertRunIcon, assertNoRunIcon } from './helpers/run-icon.mjs';
-import { prControl, waitLine, limitsLine, budgetLine, BUDGET_WAIT_TIP, renderAutomations, eventStatus, ruleSummary, ruleGuardrailField, ruleGuardrailsId } from '../ui/public/automations-view.mjs';
+import { prControl, waitLine, limitsLine, budgetLine, budgetTip, budgetEditField, BUDGET_ADD_FIELD, budgetLimits, BUDGET_WAIT_TIP, renderAutomations, eventStatus, ruleSummary, ruleGuardrailField, ruleGuardrailsId } from '../ui/public/automations-view.mjs';
 
 const trackDom = useDomRelease(afterEach);
 const domOf = () => trackDom(new JSDOM('<!doctype html><body></body>'));
@@ -197,4 +197,48 @@ test('Waiting row: a monthly-budget row carries the budget tooltip; the rule car
   assert.doesNotMatch(card.textContent, /a month/);
   assert.equal(card.querySelector('.badge.amber').textContent, 'Budget reached');
   assert.match(card.textContent, /Monthly review budget reached · \$52\.10 of \$50\.00/);
+});
+
+const heldBudget = { spentUsd: 40, heldUsd: 10, running: 2, limitUsd: 35, unknown: 1, reached: true, resetsAt: '2027-01-01T00:00:00.000Z' };
+const HELD = 'Monthly review budget held · $30.00 spent · $10.00 held for 2 running reviews · limit $35.00 · starts when a review ends';
+
+test('budgetLine, waitLine, budgetTip, eventStatus and the badge: the held case', () => {
+  assert.equal(budgetLine(heldBudget), `${HELD} · cost not known for 1 run`);
+  assert.equal(budgetLine({ ...heldBudget, spentUsd: 38, heldUsd: 5, running: 1, unknown: 0 }), 'Monthly review budget held · $33.00 spent · $5.00 held for 1 running review · limit $35.00 · starts when a review ends');
+  assert.ok(!budgetLine(heldBudget).includes(': '));
+  assert.equal(waitLine({ reason: 'monthly-budget' }, Date.now(), heldBudget), `Waiting · ${HELD}`);
+  assert.equal(budgetTip(heldBudget), 'It starts when a running review ends and its cost leaves room, or when the budget is raised.');
+  assert.equal(budgetTip(reachedBudget), BUDGET_WAIT_TIP);
+  assert.equal(budgetTip(null), BUDGET_WAIT_TIP);
+  assert.equal(eventStatus({ status: 'queued', reason: 'monthly-budget' }, heldBudget).reason, 'monthly review budget held by running reviews · starts when a review ends');
+  assert.equal(eventStatus({ status: 'queued', reason: 'monthly-budget' }, reachedBudget).reason, 'monthly review budget reached · starts next month');
+  assert.equal(eventStatus({ status: 'queued', reason: 'monthly-budget' }).reason, 'monthly review budget reached · starts next month');
+});
+
+test('a held rule card shows the Budget held badge, the Waiting row its tooltip, Recent its reason', () => {
+  const doc = domOf().window.document;
+  const rule = { id: 'r1', origin: 'rule', event: 'pr.opened', action: 'review', enabled: true, filter: {}, options: {}, budget: heldBudget,
+    limits: { dailyRuns: 10, maxCostUsd: 5, maxConcurrent: 1, monthlyBudgetUsd: 35 } };
+  const root = renderAutomations(doc, { scope: 'project', repo: 'o/r', forge: 'github', rules: [rule], switches: [],
+    events: [{ id: 'e2', ruleId: 'r1', number: 4, title: 'PR', kind: 'pr', action: 'review', status: 'queued', reason: 'monthly-budget' }],
+    queue: [{ id: 'e1', ruleId: 'r1', number: 3, title: 'PR', kind: 'pr', action: 'review', reason: 'monthly-budget' }] });
+  assert.equal(root.querySelector('.automations-rule .badge.amber').textContent, 'Budget held');
+  assert.match(root.querySelector('.automations-rule').textContent, /Monthly review budget held · \$30\.00 spent/);
+  const line = root.querySelector('.automations-waiting .hint');
+  assert.equal(line.title, budgetTip(heldBudget));
+  assert.match(root.textContent, /monthly review budget held by running reviews · starts when a review ends/);
+});
+
+test('budgetEditField, BUDGET_ADD_FIELD and budgetLimits', () => {
+  assert.deepEqual(budgetEditField({ action: 'propose', limits: {} }), []);
+  const [f] = budgetEditField({ action: 'review', limits: { monthlyBudgetUsd: 50 } });
+  assert.deepEqual([f.id, f.label, f.value, f.placeholder], ['monthlyBudgetUsd', 'Monthly review budget (USD)', '50', 'none']);
+  assert.match(f.hint, /^0\.1 to 100000, empty for none\./);
+  assert.equal(budgetEditField({ action: 'review', limits: {} })[0].value, '');
+  assert.deepEqual([BUDGET_ADD_FIELD.id, BUDGET_ADD_FIELD.placeholder], ['monthlyBudgetUsd', 'none']);
+  assert.deepEqual(budgetLimits('propose', { monthlyBudgetUsd: '5' }, { keepEmpty: true }), {});
+  assert.deepEqual(budgetLimits('review', { monthlyBudgetUsd: '' }, { keepEmpty: true }), { monthlyBudgetUsd: '' });
+  assert.deepEqual(budgetLimits('review', { monthlyBudgetUsd: '' }), {});
+  assert.deepEqual(budgetLimits('review', { monthlyBudgetUsd: '  ' }), {});
+  assert.deepEqual(budgetLimits('review', { monthlyBudgetUsd: '7' }), { monthlyBudgetUsd: '7' });
 });

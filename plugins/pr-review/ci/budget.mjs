@@ -91,6 +91,7 @@ export function readZipEntry(buf, name, { maxBytes = 1024 } = {}) {
 
 export function createApi({ fetch, base, token, timeoutMs = 30000 }) {
   const root = new URL(base);
+  const prefix = base.replace(/\/+$/, '');
   const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
   const get = async (url, opts, what) => {
     let res;
@@ -103,7 +104,7 @@ export function createApi({ fetch, base, token, timeoutMs = 30000 }) {
   return {
     async listAll(path, key) {
       const what = kindOf(path);
-      let url = `${root.origin}${path}`;
+      let url = `${prefix}${path}`;
       let total = null;
       const items = [];
       for (let page = 0; page < MAX_PAGES; page++) {
@@ -123,7 +124,7 @@ export function createApi({ fetch, base, token, timeoutMs = 30000 }) {
     },
     async getZip(path) {
       const what = 'downloading an artifact';
-      let res = await get(`${root.origin}${path}`, { headers, redirect: 'manual' }, what);
+      let res = await get(`${prefix}${path}`, { headers, redirect: 'manual' }, what);
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers?.get?.('location');
         if (!location) throw new BudgetReadError(`HTTP ${res.status} ${what} without a location`, { status: res.status, kind: what });
@@ -142,8 +143,11 @@ const cents = (n) => Math.round(n * 100) / 100;
 async function attemptCost(api, repo, run, attempt) {
   const { items } = await api.listAll(`/repos/${repo}/actions/runs/${run.id}/artifacts?per_page=100`, 'artifacts');
   const started = Date.parse(attempt.startedAt);
+  const ended = Date.parse(attempt.completedAt);
+  if (!Number.isFinite(ended)) return null;
   const candidates = items
-    .filter((a) => a && a.name === `pr-review-cost-${attempt.number}` && a.expired === false && Date.parse(a.created_at) >= started);
+    .filter((a) => a && a.name === `pr-review-cost-${attempt.number}` && a.expired === false
+      && Date.parse(a.created_at) >= started && Date.parse(a.created_at) <= ended);
   let largest = null;
   for (const a of candidates) {
     let zip;
@@ -175,16 +179,30 @@ export async function monthState({ api, repo, workflowFile, runId, runAttempt, b
   let inProgress = 0;
   for (const run of runs) {
     if (run.conclusion === 'skipped' && run.run_attempt === 1) continue;
+    const repoId = run.repository?.id;
+    const headId = run.head_repository?.id;
+    if (repoId != null && headId != null && repoId !== headId) continue;
     const { items: jobs } = await api.listAll(`/repos/${repo}/actions/runs/${run.id}/jobs?filter=all&per_page=100`, 'jobs');
-    const attempts = new Map();
+    const byNumber = new Map();
+    let current = null;
     for (const j of jobs) {
-      if (j.name !== REVIEW_JOB || !j.started_at || j.conclusion === 'skipped') continue;
+      if (j.name !== REVIEW_JOB) continue;
       const number = j.run_attempt ?? 1;
-      const cur = attempts.get(number);
-      if (!cur || Date.parse(j.started_at) > Date.parse(cur.startedAt)) attempts.set(number, { number, startedAt: j.started_at, status: j.status });
+      if (number === (run.run_attempt ?? 1) && (!current || Date.parse(j.started_at ?? 0) > Date.parse(current.started_at ?? 0))) current = j;
+      if (!j.started_at || j.conclusion === 'skipped') continue;
+      const cur = byNumber.get(number);
+      if (!cur || Date.parse(j.started_at) > Date.parse(cur.startedAt)) byNumber.set(number, { number, startedAt: j.started_at, completedAt: j.completed_at ?? null, status: j.status });
     }
-    const currentStarted = attempts.has(run.run_attempt ?? 1);
-    for (const attempt of attempts.values()) {
+    const seenStarts = new Set();
+    const attempts = [...byNumber.values()].sort((a, b) => a.number - b.number).filter((a) => {
+      const at = Date.parse(a.startedAt);
+      if (seenStarts.has(at)) return false;
+      seenStarts.add(at);
+      return true;
+    });
+    const willNotReview = current?.conclusion === 'skipped';
+    const notStarted = !current || !current.started_at;
+    for (const attempt of attempts) {
       if (run.id === runId && attempt.number >= runAttempt) continue;
       if (attempt.status !== 'completed') {
         if (run.id < runId) { spent += capUsd; inProgress += 1; }
@@ -193,7 +211,7 @@ export async function monthState({ api, repo, workflowFile, runId, runAttempt, b
       const cost = await attemptCost(api, repo, run, attempt);
       if (cost === null) { spent += capUsd; unknown += 1; } else spent += cost;
     }
-    if (run.status !== 'completed' && !currentStarted && run.id < runId) { spent += capUsd; inProgress += 1; }
+    if (run.status !== 'completed' && notStarted && !willNotReview && run.id < runId) { spent += capUsd; inProgress += 1; }
   }
   const spentUsd = cents(spent);
   return { spentUsd, limitUsd: budgetUsd, capUsd, unknown, inProgress, held: spentUsd >= budgetUsd, resetsAt: nextIso };

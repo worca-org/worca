@@ -67,12 +67,16 @@ function world() {
     return { status: 404, headers: new Headers(), json: async () => ({}) };
   };
   w.run = (id, over = {}) => { w.runs.push({ id, created_at: '2026-12-05T00:00:00Z', status: 'completed', conclusion: 'success', run_attempt: 1, ...over }); };
-  w.review = (id, { attempt = 1, status = 'completed', startedAt = '2026-12-05T01:00:00Z', cost, artifactAt = '2026-12-05T02:00:00Z', artifactId = id * 10 + attempt } = {}) => {
-    (w.jobs[id] ||= []).push({ name: 'Review', run_attempt: attempt, status, conclusion: status === 'completed' ? 'success' : null, started_at: startedAt });
+  w.review = (id, { attempt = 1, status = 'completed', startedAt = '2026-12-05T01:00:00Z', completedAt = status === 'completed' ? '2026-12-05T03:00:00Z' : null,
+    conclusion = status === 'completed' ? 'success' : null, cost, artifactAt = '2026-12-05T02:00:00Z', artifactId = id * 10 + attempt } = {}) => {
+    (w.jobs[id] ||= []).push({ name: 'Review', run_attempt: attempt, status, conclusion, started_at: startedAt, completed_at: completedAt });
     if (cost !== undefined) {
       (w.artifacts[id] ||= []).push({ id: artifactId, name: `pr-review-cost-${attempt}`, expired: false, created_at: artifactAt });
       w.zips[`/${artifactId}.zip`] = costZip(cost);
     }
+  };
+  w.job = (id, { name, attempt = 1, status = 'completed', conclusion = 'success', startedAt = '2026-12-05T00:30:00Z' } = {}) => {
+    (w.jobs[id] ||= []).push({ name, run_attempt: attempt, status, conclusion, started_at: startedAt });
   };
   return w;
 }
@@ -171,6 +175,88 @@ test('a re-run counts this run\'s earlier attempts', async () => {
   assert.equal(s.spentUsd, 4);
 });
 
+test('a partial re-run: an attempt whose Review has the same started_at as an earlier attempt counts once', async () => {
+  const w = world();
+  w.run(100, { run_attempt: 2 });
+  w.review(100, { attempt: 1, cost: 4 });
+  w.review(100, { attempt: 2, cost: 4, artifactAt: '2026-12-05T02:30:00Z' });
+  const s = await stateOf(w);
+  assert.deepEqual([s.spentUsd, s.unknown], [4, 0]);
+});
+
+test('a Post-only re-run in progress counts the first attempt\'s cost once and nothing at the cap', async () => {
+  const w = world();
+  w.run(100, { run_attempt: 2, status: 'in_progress', conclusion: null });
+  w.review(100, { attempt: 1, cost: 4 });
+  w.review(100, { attempt: 2, cost: 4 });
+  const s = await stateOf(w, { runId: 101 });
+  assert.deepEqual([s.spentUsd, s.inProgress], [4, 0]);
+});
+
+test('an older run in progress whose Review is skipped does not count', async () => {
+  const w = world();
+  w.run(100, { status: 'in_progress', conclusion: null });
+  w.review(100, { status: 'completed', conclusion: 'skipped', startedAt: null, completedAt: null });
+  const s = await stateOf(w, { runId: 101 });
+  assert.deepEqual([s.spentUsd, s.inProgress], [0, 0]);
+});
+
+test('an older run the budget held back does not count while Post runs', async () => {
+  const w = world();
+  w.run(100, { status: 'in_progress', conclusion: null });
+  w.job(100, { name: 'Budget' });
+  w.review(100, { status: 'completed', conclusion: 'skipped', startedAt: '2026-12-05T00:40:00Z', completedAt: '2026-12-05T00:40:00Z' });
+  w.job(100, { name: 'Post', status: 'in_progress', conclusion: null });
+  const s = await stateOf(w, { runId: 101 });
+  assert.deepEqual([s.spentUsd, s.inProgress], [0, 0]);
+});
+
+test('an older fork run in progress does not count', async () => {
+  const w = world();
+  w.run(100, { status: 'in_progress', conclusion: null, repository: { id: 1 }, head_repository: { id: 2 } });
+  const s = await stateOf(w, { runId: 101 });
+  assert.deepEqual([s.spentUsd, s.inProgress], [0, 0]);
+  assert.equal(w.calls.filter((c) => c.url.includes('/jobs')).length, 0);
+});
+
+test('an older same-repository run with a queued Review job and no start counts at the cap', async () => {
+  const w = world();
+  w.run(100, { status: 'in_progress', conclusion: null, repository: { id: 1 }, head_repository: { id: 1 } });
+  w.review(100, { status: 'queued', startedAt: null });
+  const s = await stateOf(w, { runId: 101 });
+  assert.deepEqual([s.spentUsd, s.inProgress], [5, 1]);
+});
+
+test('a cost uploaded after that attempt\'s Review ended is ignored', async () => {
+  const w = world();
+  w.run(100); w.review(100, { cost: 0.5, artifactAt: '2026-12-05T03:00:01Z' });
+  const s = await stateOf(w);
+  assert.deepEqual([s.spentUsd, s.unknown], [5, 1]);
+  const edge = world();
+  edge.run(100); edge.review(100, { cost: 0.5, artifactAt: '2026-12-05T03:00:00Z' });
+  assert.equal((await stateOf(edge)).spentUsd, 0.5);
+});
+
+test('a Review with no completed_at has no known cost', async () => {
+  const w = world();
+  w.run(100); w.review(100, { cost: 0.5, completedAt: null });
+  const s = await stateOf(w);
+  assert.deepEqual([s.spentUsd, s.unknown], [5, 1]);
+});
+
+test('GitHub Enterprise: the /api/v3 path of GITHUB_API_URL is kept for runs, jobs, artifacts and the zip, with or without a trailing slash', async () => {
+  for (const base of ['https://ghe.test/api/v3', 'https://ghe.test/api/v3/']) {
+    const w = world();
+    w.run(100); w.review(100, { cost: 2 });
+    const api = createApi({ fetch: w.fetch, base, token: 'tok' });
+    const s = await monthState({ api, repo: REPO, workflowFile: FILE, runId: 200, runAttempt: 1, budgetUsd: 20, capUsd: 5, nowMs: NOW });
+    assert.equal(s.spentUsd, 2);
+    const apiCalls = w.calls.filter((c) => !c.url.startsWith('https://dl.test'));
+    assert.ok(apiCalls.length >= 4);
+    assert.ok(apiCalls.every((c) => c.url.startsWith('https://ghe.test/api/v3/repos/')), apiCalls.map((c) => c.url).join('\n'));
+  }
+});
+
 test('skipped runs cost no further call', async () => {
   const w = world();
   w.run(100, { conclusion: 'skipped' });
@@ -224,7 +310,7 @@ test('more than 1000 runs in the month: listed day by day and counted', async ()
   const w = world();
   w.monthTotal = 1500;
   w.run(100, { created_at: '2026-12-02T00:00:00Z' }); w.review(100, { cost: 4 });
-  w.run(101, { created_at: '2026-12-09T00:00:00Z' }); w.review(101, { cost: 6, startedAt: '2026-12-09T01:00:00Z', artifactAt: '2026-12-09T02:00:00Z' });
+  w.run(101, { created_at: '2026-12-09T00:00:00Z' }); w.review(101, { cost: 6, startedAt: '2026-12-09T01:00:00Z', completedAt: '2026-12-09T03:00:00Z', artifactAt: '2026-12-09T02:00:00Z' });
   const s = await stateOf(w);
   assert.equal(s.spentUsd, 10);
   assert.ok(w.calls.some((c) => c.url.includes('created=2026-12-09..2026-12-09')));
