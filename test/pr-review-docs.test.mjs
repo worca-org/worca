@@ -180,3 +180,13 @@ test("docs: the review rule's Default and its set on the ready-made review", () 
   assert.ok(automations.includes('`wf_default`'));
   assert.ok(automations.includes('Strict'));
 });
+
+test('docs: the test map is documented', async () => {
+  const page = read('docs/pr-review.md');
+  const { UNSTABLE, ON_BASE, NOT_COMPARED } = await import('../plugins/pr-review/ci/evidence/repeat.mjs');
+  const flat = page.replace(/\s+/g, ' ');
+  for (const s of ['The test map', 'checks', 'PR_REVIEW_COMPARE_URL', 'No check covers', 'notCovered', UNSTABLE.trim(), ON_BASE.trim(), NOT_COMPARED.trim(), '12 map checks', '180 s']) {
+    assert.ok(flat.includes(s), s);
+  }
+  assert.ok(page.includes('`evidence.json`') && /criteria files[\s\S]*test map/i.test(page.slice(page.indexOf('### The criteria files'), page.indexOf('## Reviewers and the challenge'))));
+});

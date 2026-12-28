@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gitDir } from './helpers/git-dir.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
@@ -66,7 +66,7 @@ function harness({ exits = {}, onSpawn } = {}) {
   return { deps, spawned, killed, chromeCalls };
 }
 
-function fakeSession() {
+function fakeSession(statusOf = () => 200) {
   const listeners = new Map();
   const emit = (event, params) => setTimeout(() => { for (const fn of listeners.get(event) ?? []) fn(params, 'S'); }, 0);
   return {
@@ -76,12 +76,18 @@ function fakeSession() {
       if (method === 'Page.captureScreenshot') return { data: Buffer.from('png').toString('base64') };
       if (method === 'Page.navigate') {
         emit('Network.requestWillBeSent', { requestId: 'r', request: { method: 'GET', url: params.url } });
-        emit('Network.responseReceived', { requestId: 'r', type: 'Document', response: { url: params.url, status: 200, headers: {} } });
+        emit('Network.responseReceived', { requestId: 'r', type: 'Document', response: { url: params.url, status: statusOf(params.url), headers: {} } });
         emit('Network.loadingFinished', { requestId: 'r', encodedDataLength: 10 });
         emit('Page.loadEventFired', {});
         return {};
       }
-      if (method === 'Runtime.evaluate') return { result: { value: 'ok' } };
+      if (method === 'Runtime.evaluate') {
+        const x = params.expression ?? '';
+        if (x.includes('sessionStorage')) return { result: { value: [] } };
+        if (x.includes('scrollWidth')) return { result: { value: { sw: 1, iw: 1000, past: 0 } } };
+        if (x.includes('aria-label') || x.includes('getAnimations')) return { result: { value: 0 } };
+        return { result: { value: 'ok' } };
+      }
       return {};
     },
     on(event, fn) {
@@ -354,4 +360,264 @@ test('settle: of two checks with one id, a failing one wins over a passing one, 
   }
   const invalid = { ...passCheck(1), metrics: { loadMs: NaN } };
   assert.deepEqual(settleChecks([passCheck(1), invalid]).checks.map((c) => [c.id, c.status]), [['c1', 'fail']]);
+});
+
+const SCRIPT = '.pr-review/checks/a.mjs';
+const entryA = { id: 'api', name: 'API', when: ['lib/**'], script: SCRIPT };
+const MAP_CONFIG = { ...CONFIG, checks: [entryA] };
+const result = (id, status, detail) => ({ id, kind: 'functional', name: id, status, ...(detail ? { detail } : {}) });
+
+function mapRepo({ checks = [entryA], baseFiles = { [SCRIPT]: 'base script\n' }, headFiles = { 'lib/x.mjs': 'x\n' }, baseLinks = {}, config = { ...CONFIG, checks } } = {}) {
+  const dir = gitDir('evidence-runner-map');
+  mkdirSync(join(dir, CRITERIA), { recursive: true });
+  writeFileSync(join(dir, CRITERIA, 'evidence.json'), JSON.stringify(config));
+  const put = (files) => {
+    for (const [rel, text] of Object.entries(files)) {
+      mkdirSync(join(dir, rel, '..'), { recursive: true });
+      writeFileSync(join(dir, rel), text);
+    }
+  };
+  put(baseFiles);
+  for (const [rel, target] of Object.entries(baseLinks)) {
+    mkdirSync(join(dir, rel, '..'), { recursive: true });
+    symlinkSync(target, join(dir, rel));
+  }
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'base');
+  git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  put(headFiles);
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-q', '-m', 'head');
+  return { dir, head: git(dir, 'rev-parse', 'HEAD') };
+}
+
+function mapHarness({ script = () => [], setupExit = () => 0, status = () => 200, hang = () => false } = {}) {
+  const apps = [];
+  const scripts = [];
+  const h = harness({
+    onSpawn: ({ command, opts, child }) => {
+      if (command === 'npm ci') setImmediate(() => child.emit('exit', setupExit(opts.cwd), null));
+      else if (command === 'npm start') apps.push({ port: opts.env.PORT, cwd: opts.cwd });
+      else if (command.startsWith('node "')) {
+        let source = null;
+        try { source = readFileSync(command.slice(6, -1), 'utf8'); } catch {}
+        const call = { command, cwd: opts.cwd, env: opts.env, source, n: scripts.filter((s) => s.command === command).length + 1 };
+        scripts.push(call);
+        if (hang(call)) return;
+        writeFileSync(opts.env.PR_REVIEW_CHECKS_OUT, JSON.stringify(script({ ...call, onBase: opts.env.PR_REVIEW_BASE_URL === opts.env.PR_REVIEW_COMPARE_URL })));
+        setImmediate(() => child.emit('exit', 0, null));
+      }
+    },
+  });
+  const worktreeAdds = [];
+  h.deps.exec = (args, cwd) => {
+    if (args[0] === 'worktree' && args[1] === 'add') worktreeAdds.push(args);
+    return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+  };
+  h.deps.connect = async () => fakeSession((url) => status({ onBase: apps.length > 1 && new URL(url).port === apps[1].port, url }));
+  return { ...h, apps, scripts, worktreeAdds };
+}
+
+const SETUP = { 'npm ci': 0 };
+const byId = (e) => Object.fromEntries(e.checks.map((c) => [c.id, c]));
+
+test('runner: a project without checks runs as before', async () => {
+  const r = repo();
+  const h = mapHarness();
+  const { out } = await run(r, h);
+  assert.deepEqual(h.spawned.map((s) => s.command), ['npm ci', 'npm start']);
+  assert.equal(h.worktreeAdds.length, 0);
+  assert.deepEqual(readEvidence(out).checks.map((c) => c.id), ['route-1']);
+});
+
+test('runner: a map-only change runs the routes and the matched entries', async () => {
+  const r = mapRepo();
+  const h = mapHarness({ script: () => [result('ok', 'pass')] });
+  const { out } = await run(r, h);
+  const e = readEvidence(out);
+  assert.equal(e.status, 'passed');
+  assert.deepEqual(e.checks.map((c) => c.id), ['route-1', 'api-ok']);
+  assert.equal(h.apps.length, 1);
+  assert.equal(h.worktreeAdds.length, 1);
+  assert.equal(h.scripts.length, 1);
+  assert.match(h.scripts[0].cwd, /base$/);
+  assert.match(h.scripts[0].command, /\/base\/\.pr-review\/checks\/a\.mjs"$/);
+  assert.equal(h.scripts[0].env.PR_REVIEW_COMPARE_URL, undefined);
+});
+
+test('runner: a planted broken flow: fails twice, passes on the base, fail', async () => {
+  const r = mapRepo();
+  const h = mapHarness({ script: ({ onBase }) => [result('flow', onBase ? 'pass' : 'fail', 'it broke')] });
+  const { out } = await run(r, h);
+  const e = readEvidence(out);
+  assert.deepEqual([byId(e)['api-flow'].status, byId(e)['api-flow'].detail], ['fail', 'it broke']);
+  assert.equal(e.status, 'failed');
+  assert.equal(h.scripts.length, 3);
+  assert.equal(h.apps.length, 2);
+});
+
+test('runner: a fault already on the base: warn', async () => {
+  const r = mapRepo();
+  const h = mapHarness({ script: () => [result('flow', 'fail', 'it broke')] });
+  const e = readEvidence((await run(r, h)).out);
+  assert.equal(byId(e)['api-flow'].status, 'warn');
+  assert.match(byId(e)['api-flow'].detail, /^already on the base: it fails the same way on the base branch\. it broke/);
+  assert.equal(e.status, 'passed');
+});
+
+test('runner: an unstable check: warn', async () => {
+  const r = mapRepo();
+  const h = mapHarness({ script: ({ n }) => [result('flow', n === 1 ? 'fail' : 'pass', 'flaky')] });
+  const e = readEvidence((await run(r, h)).out);
+  assert.match(byId(e)['api-flow'].detail, /^unstable: it failed, then passed when repeated\. flaky/);
+  assert.equal(byId(e)['api-flow'].status, 'warn');
+  assert.equal(h.apps.length, 1);
+  assert.equal(h.scripts.length, 2);
+});
+
+test('runner: a clean change: passes and builds no base app', async () => {
+  const r = mapRepo({ checks: [{ ...entryA, id: 'plain' }] });
+  const h = mapHarness({ script: () => [result('ok', 'pass')] });
+  const e = readEvidence((await run(r, h)).out);
+  assert.equal(e.status, 'passed');
+  assert.deepEqual(e.checks.map((c) => [c.id, c.status]), [['route-1', 'pass'], ['plain-ok', 'pass']]);
+  assert.equal(h.apps.length, 1);
+  assert.equal(h.scripts.length, 1);
+});
+
+test('runner: a base that cannot be built: fail, not compared', async () => {
+  const r = mapRepo();
+  const h = mapHarness({ script: () => [result('flow', 'fail', 'it broke')], setupExit: (cwd) => (/base$/.test(cwd) ? 1 : 0) });
+  const e = readEvidence((await run(r, h)).out);
+  assert.equal(byId(e)['api-flow'].status, 'fail');
+  assert.match(byId(e)['api-flow'].detail, /; not compared with the base: the base could not be built$/);
+});
+
+test('runner: a smoke route that fails is repeated, then compared with the base', async () => {
+  const r = repo();
+  const visits = [];
+  const h = mapHarness({ status: ({ onBase, url }) => { visits.push(onBase ? 'base' : 'head'); return onBase ? 200 : 500; } });
+  const e = readEvidence((await run(r, h)).out);
+  assert.equal(byId(e)['route-1'].status, 'fail');
+  assert.deepEqual(visits, ['head', 'head', 'base']);
+  assert.equal(h.apps.length, 2);
+  const h2 = mapHarness({ status: () => 500 });
+  const e2 = readEvidence((await run(r, h2)).out);
+  assert.equal(byId(e2)['route-1'].status, 'warn');
+  assert.match(byId(e2)['route-1'].detail, /^already on the base/);
+});
+
+test("runner: a pull request that edits its own check script runs the base's script", async () => {
+  const r = mapRepo({ headFiles: { 'lib/x.mjs': 'x\n', [SCRIPT]: 'edited by the pull request\n' } });
+  const h = mapHarness({ script: () => [result('ok', 'pass')] });
+  await run(r, h);
+  assert.equal(h.scripts.length, 1);
+  assert.match(h.scripts[0].cwd, /base$/);
+  assert.notEqual(h.scripts[0].cwd, r.dir);
+  assert.equal(h.scripts[0].source, 'base script\n');
+});
+
+test('runner: a script that is a symlink out of the base tree is not run', async () => {
+  const outside = join(tmpDir('evidence-outside-'), 'evil.mjs');
+  writeFileSync(outside, 'evil\n');
+  const r = mapRepo({ baseFiles: { 'README.md': 'x\n' }, baseLinks: { [SCRIPT]: outside } });
+  const h = mapHarness({ script: () => [result('ok', 'pass')] });
+  const e = readEvidence((await run(r, h)).out);
+  assert.equal(h.scripts.length, 0);
+  assert.deepEqual([byId(e)['api-exit'].status, byId(e)['api-exit'].detail], ['not-run', 'the script is not on the base branch']);
+});
+
+test('runner: the base worktree is removed at the end, and a base that cannot be built is tried once for two entries', async () => {
+  const two = [entryA, { ...entryA, id: 'api2' }];
+  const r = mapRepo({ checks: two });
+  const h = mapHarness({ script: () => [result('flow', 'fail', 'it broke')], setupExit: (cwd) => (/base$/.test(cwd) ? 1 : 0) });
+  await run(r, h);
+  assert.equal(h.worktreeAdds.length, 1);
+  assert.equal(h.spawned.filter((s) => s.command === 'npm ci' && /base$/.test(s.opts.cwd)).length, 1);
+  assert.equal(git(r.dir, 'worktree', 'list').split('\n').length, 1);
+});
+
+test('runner: a script missing on the base is not run, with the reason', async () => {
+  const r = mapRepo({ baseFiles: { 'README.md': 'x\n' }, headFiles: { 'lib/x.mjs': 'x\n', [SCRIPT]: 'new\n' } });
+  const h = mapHarness();
+  const e = readEvidence((await run(r, h)).out);
+  assert.equal(h.scripts.length, 0);
+  assert.deepEqual([byId(e)['api-exit'].status, byId(e)['api-exit'].detail], ['not-run', 'the script is not on the base branch']);
+});
+
+test('runner: a changed API shape: the compare script gets PR_REVIEW_COMPARE_URL and fails', async () => {
+  const r = mapRepo({ checks: [{ ...entryA, compare: true }] });
+  const h = mapHarness({ script: ({ env, onBase }) => [result('shape', onBase ? 'pass' : (env.PR_REVIEW_COMPARE_URL ? 'fail' : 'pass'), 'removed key')] });
+  const e = readEvidence((await run(r, h)).out);
+  assert.equal(h.scripts[0].env.PR_REVIEW_COMPARE_URL, `http://127.0.0.1:${h.apps[1].port}/`);
+  assert.notEqual(h.scripts[0].env.PR_REVIEW_COMPARE_URL, h.scripts[0].env.PR_REVIEW_BASE_URL);
+  assert.equal(byId(e)['api-shape'].status, 'fail');
+  assert.equal(h.apps.length, 2);
+  const last = h.scripts.at(-1);
+  assert.equal(last.env.PR_REVIEW_BASE_URL, last.env.PR_REVIEW_COMPARE_URL);
+
+  const r2 = mapRepo({ checks: [{ ...entryA, compare: true }] });
+  const h2 = mapHarness({ setupExit: (cwd) => (/base$/.test(cwd) ? 1 : 0) });
+  const e2 = readEvidence((await run(r2, h2)).out);
+  assert.deepEqual([byId(e2)['api-exit'].status, byId(e2)['api-exit'].detail], ['not-run', 'it needs the running base, which could not be built']);
+});
+
+test('runner: one base for compareBase and repeats', async () => {
+  const config = { ...CONFIG, checks: [entryA], performance: { enabled: true, reps: 1, compareBase: true } };
+  const r = mapRepo({ config });
+  const h = mapHarness({ script: () => [result('flow', 'fail')] });
+  await run(r, h);
+  assert.equal(h.worktreeAdds.length, 1);
+  assert.equal(h.apps.length, 2);
+});
+
+test('runner: a page entry runs the route and the quality checks and saves its screenshots once', async () => {
+  const page = { id: 'page-home', name: 'Home page', when: ['lib/**'], page: { path: '/#home' } };
+  const r = mapRepo({ config: { ...CONFIG, checks: [page], timeouts: { ...CONFIG.timeouts, checksMs: 60000 } } });
+  const h = mapHarness({ status: ({ onBase }) => (onBase ? 200 : 500) });
+  const { out } = await run(r, h);
+  const e = readEvidence(out);
+  assert.equal(byId(e)['page-home-route'].status, 'fail');
+  assert.ok(byId(e)['page-home-nf-focus']);
+  assert.equal(new Set(e.screenshots).size, e.screenshots.length);
+  assert.ok(e.screenshots.includes('page-home-nf-overflow-1280-light.png'));
+  assert.equal(parseEvidenceText(JSON.stringify(e), { head: r.head }).ok, true);
+});
+
+test('runner: a page entry cut by its cap leaves no screenshot behind', async () => {
+  const page = { id: 'page-home', name: 'Home page', when: ['lib/**'], page: { path: '/#home' } };
+  const r = mapRepo({ config: { ...CONFIG, checks: [page], timeouts: { ...CONFIG.timeouts, checksMs: 60000 } } });
+  const h = mapHarness();
+  const { out } = await run(r, h, { entryMs: 1 });
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  const e = readEvidence(out);
+  assert.equal(byId(e)['page-home-route'].status, 'not-run');
+  assert.deepEqual(e.screenshots.filter((f) => f.startsWith('page-home')), []);
+  assert.deepEqual(readdirSync(out).filter((f) => f.startsWith('page-home')), []);
+});
+
+test('runner: per-entry cap and run limit give not-run', async () => {
+  const many = Array.from({ length: 13 }, (_, i) => ({ ...entryA, id: `e${i}` }));
+  const r = mapRepo({ checks: many });
+  const h = mapHarness({ script: () => [result('ok', 'pass')] });
+  const e = readEvidence((await run(r, h)).out);
+  assert.equal(h.scripts.length, 12);
+  assert.deepEqual([byId(e)['e12-exit'].status, byId(e)['e12-exit'].detail], ['not-run', 'over the limit of 12 map checks per pull request']);
+
+  const r2 = mapRepo({ checks: [entryA] });
+  const h2 = mapHarness({ hang: () => true });
+  const e2 = readEvidence((await run(r2, h2, { entryMs: 200 })).out);
+  assert.equal(byId(e2)['api-exit'].status, 'not-run');
+  assert.match(byId(e2)['api-exit'].detail, /^it ran out of its \d+ s$/);
+  assert.notEqual(e2.reason, 'timeout');
+});
+
+test('runner: a timeout during the repeat keeps the first fail', async () => {
+  const config = { ...CONFIG, checks: [entryA], timeouts: { ...CONFIG.timeouts, checksMs: 1500 } };
+  const r = mapRepo({ config });
+  const h = mapHarness({ script: () => [result('flow', 'fail', 'it broke')], hang: ({ n }) => n === 2 });
+  const e = readEvidence((await run(r, h)).out);
+  assert.equal(byId(e)['api-flow'].status, 'fail');
+  assert.match(byId(e)['api-flow'].detail, /not compared with the base: the checks ran out of time$/);
+  assert.equal(e.reason, 'timeout');
 });

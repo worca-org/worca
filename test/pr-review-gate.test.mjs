@@ -858,3 +858,42 @@ test('hold: a link the pull request adds gives a blocking verdict and the held n
   const bad = holdEnv({ version: 2 });
   await assert.rejects(() => hold(bad.env), /prReviewHold: the gate's scan is missing or not version 1/);
 });
+
+const MAP = [{ id: 'api', name: 'API', when: ['src/api/**'], unless: [], script: 'a.mjs', compare: false }];
+
+test('scanDiff: no map: liveCheck and keys as before', () => {
+  const c = withRe(crit());
+  const files = filesOf({ 'src/api/a.mjs': entry('M', ['x']) });
+  const plain = scanDiff(files, c);
+  assert.deepEqual(Object.keys(plain.liveCheck), ['required', 'why', 'paths']);
+  assert.equal('notCovered' in plain, false);
+  assert.deepEqual(scanDiff(files, c, null), plain);
+});
+
+test('scanDiff: a map hit makes the live check required and lists the ids', () => {
+  const c = withRe(crit());
+  const r = scanDiff(filesOf({ 'src/api/a.mjs': entry('M', ['x']), 'docs/a.md': entry('M', ['y']) }), c, MAP);
+  assert.equal(r.liveCheck.required, true);
+  assert.deepEqual(r.liveCheck.paths, ['src/api/a.mjs']);
+  assert.match(r.liveCheck.why, /src\/api\/a\.mjs changed/);
+  assert.deepEqual(r.liveCheck.checks, ['api']);
+  assert.deepEqual(r.notCovered, { count: 0, paths: [] });
+  const none = scanDiff(filesOf({ 'src/other/a.mjs': entry('M', ['x']) }), c, MAP);
+  assert.deepEqual(none.liveCheck.checks, []);
+  assert.deepEqual(none.notCovered.paths, ['src/other/a.mjs']);
+});
+
+test('scanDiff: a path matching liveCheck and the map is listed once, in diff order', () => {
+  const c = withRe(crit());
+  const r = scanDiff(filesOf({ 'src/app.tsx': entry('M', ['x']), 'src/api/a.mjs': entry('M', ['y']) }), c, MAP);
+  assert.deepEqual(r.liveCheck.paths, ['src/app.tsx', 'src/api/a.mjs']);
+});
+
+test('scanDiff: notCovered counts all, lists at most 200', () => {
+  const c = withRe(crit());
+  const obj = {};
+  for (let i = 0; i < 250; i++) obj[`lib/f${i}.mjs`] = entry('M', ['x']);
+  const r = scanDiff(filesOf(obj), c, MAP);
+  assert.equal(r.notCovered.count, 250);
+  assert.equal(r.notCovered.paths.length, 200);
+});

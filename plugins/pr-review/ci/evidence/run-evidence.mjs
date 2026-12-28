@@ -1,12 +1,13 @@
 import { spawn as nodeSpawn, execFileSync } from 'node:child_process';
-import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { findChrome as realFindChrome, launchChrome as realLaunchChrome, connect as realConnect } from './cdp.mjs';
 import { checkNonFunctional, checkPerformance, checkRoute } from './checks.mjs';
-import { loadEvidenceConfig } from './config.mjs';
+import { loadEvidenceConfig, MAP_ENTRY_MS, MAP_MAX_RUN, MAP_SCRIPT_CHECKS } from './config.mjs';
+import { settleRepeat } from './repeat.mjs';
 import { MAX_CHECKS, MAX_SCREENSHOTS, parseEvidenceText, statusOfChecks, checkError, EVIDENCE_VERSION } from './format.mjs';
 import { liveCheckOf } from '../../gate/scan-checkout.mjs';
 
@@ -107,6 +108,7 @@ export async function main(argv, deps = {}) {
   const groups = [];
   let chrome = null;
   let session = null;
+  let baseDir = null;
   const shots = [];
   let checks = [];
   let verdict = { status: null, reason: null };
@@ -211,32 +213,119 @@ export async function main(argv, deps = {}) {
     chrome = await d.launchChrome({ chrome: chromePath, userDataDir: join(tmp, 'chrome') });
     session = await d.connect(chrome.wsUrl);
 
-    const saveShot = (prefix = '') => async (name, buf) => {
+    const saveShot = (prefix = '', scope = null) => async (name, buf) => {
       const file = `${prefix}${name}`;
-      if (shots.length >= MAX_SCREENSHOTS) return;
+      if (scope?.dead || shots.length >= MAX_SCREENSHOTS) return;
       writeFileSync(join(out, file), buf);
       shots.push(file);
     };
 
+    const scopeOf = () => {
+      const scope = { dead: false, targets: [] };
+      scope.session = {
+        send: async (method, params, sid) => {
+          if (scope.dead) throw new Error('the check was cut');
+          const res = await session.send(method, params, sid);
+          if (method === 'Target.createTarget' && res?.targetId) scope.targets.push(res.targetId);
+          return res;
+        },
+        on: (event, fn) => session.on(event, (...a) => { if (!scope.dead) fn(...a); }),
+      };
+      scope.cut = () => {
+        scope.dead = true;
+        for (const targetId of scope.targets) Promise.resolve(session.send('Target.closeTarget', { targetId })).catch(() => {});
+      };
+      return scope;
+    };
+
     const deadline = d.now() + config.timeouts.checksMs;
     const realDeadline = Date.now() + config.timeouts.checksMs;
+    const entryMs = d.entryMs ?? MAP_ENTRY_MS;
     let timedOut = false;
     const overTime = () => timedOut || (timedOut = d.now() > deadline);
-    const withinTime = async (fn) => {
+    const ENTRY_CAP = Symbol('entry cap');
+    const withinTime = async (fn, capMs) => {
       const left = Math.max(1, realDeadline - Date.now());
+      const capped = capMs !== undefined && capMs < left;
       let timer;
-      const limit = new Promise((resolve) => { timer = setTimeout(() => resolve('timeout'), left); });
+      const limit = new Promise((resolve) => { timer = setTimeout(() => resolve('timeout'), capped ? capMs : left); });
       try {
         const r = await Promise.race([fn(), limit]);
-        if (r === 'timeout') { timedOut = true; return null; }
+        if (r === 'timeout') {
+          if (capped) return ENTRY_CAP;
+          timedOut = true;
+          return null;
+        }
         return r;
       } finally { clearTimeout(timer); }
     };
 
+    let baseTree = null;
+    let baseAppUrl = null;
+    let baseAppTry = null;
+    const ensureBaseTree = () => {
+      baseTree ??= (async () => {
+        try {
+          const dir = join(tmp, 'base');
+          d.exec(['worktree', 'add', '--detach', dir, `origin/${baseRef}`], checkout);
+          baseDir = dir;
+          return { dir };
+        } catch { return { error: 'the base could not be built' }; }
+      })();
+      return baseTree;
+    };
+    const ensureBaseApp = () => {
+      baseAppTry ??= (async () => {
+        const tree = await ensureBaseTree();
+        if (tree.error) return tree;
+        if (config.setup.trim()) {
+          const st = await runCommand(config.setup, tree.dir, env({ PORT: '0' }), join(out, 'base-setup.log'), config.timeouts.setupMs);
+          if (st.code !== 0) return { error: 'the base could not be built' };
+        }
+        const started = await startApp(config, tree.dir, 'base-app.log');
+        if (!started.base) return { error: 'the base could not be built' };
+        baseAppUrl = started.base;
+        return { base: started.base };
+      })();
+      return baseAppTry;
+    };
+
+    const notRun = (u, detail) => ({ id: u.id, kind: u.kind, name: cleanName(u.name), status: 'not-run', ...(detail ? { detail } : {}), ...(u.route ? { route: cleanRoute(u.route) } : {}) });
+    const failed = (list) => list.some((c) => c.status === 'fail');
+
+    const phase = async (u, name, url) => {
+      try {
+        const scope = scopeOf();
+        const got = await withinTime(() => u.run(url, { phase: name, scope }), u.entry ? entryMs : undefined);
+        if (got === ENTRY_CAP || got === null) scope.cut();
+        return got;
+      } catch (e) {
+        return [{ id: u.id, kind: u.kind, name: cleanName(u.name), status: 'fail', detail: cleanText(`the check could not run: ${e.message}`, 300) }];
+      }
+    };
+
+    const repeatUnit = async (u) => {
+      const first = await phase(u, 'first', app.base);
+      if (first === null) return null;
+      if (first === ENTRY_CAP) return [notRun(u, `it ran out of its ${Math.round(entryMs / 1000)} s`)];
+      if (!failed(first)) return first;
+      if (overTime()) return settleRepeat({ first, repeat: null, base: null, baseError: null });
+      const again = await phase(u, 'repeat', app.base);
+      const repeat = Array.isArray(again) && !timedOut ? again : null;
+      if (!repeat || !failed(repeat)) return settleRepeat({ first, repeat, base: null, baseError: null });
+      const b = await withinTime(ensureBaseApp);
+      if (b === null) return settleRepeat({ first, repeat: null, base: null, baseError: null });
+      if (b.error) return settleRepeat({ first, repeat, base: null, baseError: b.error });
+      const onBase = await phase(u, 'base', b.base);
+      if (onBase === ENTRY_CAP) return settleRepeat({ first, repeat, base: null, baseError: `it ran out of its ${Math.round(entryMs / 1000)} s on the base` });
+      if (!Array.isArray(onBase) || timedOut) return settleRepeat({ first, repeat, base: null, baseError: 'the checks ran out of time' });
+      return settleRepeat({ first, repeat, base: onBase, baseError: null });
+    };
+
     const units = [];
     config.routes.forEach((r, i) => units.push({
-      id: `route-${i + 1}`, kind: 'functional', name: `Route ${r.path}`, route: r.path,
-      run: async () => [await checkRoute(session, { baseUrl: app.base, route: r, allowStatus: config.allowStatus, shotName: `route-${i + 1}`, index: i + 1, saveShot: saveShot() })],
+      id: `route-${i + 1}`, kind: 'functional', name: `Route ${r.path}`, route: r.path, managed: true,
+      run: async (url, { phase: ph, scope }) => [await checkRoute(scope.session, { baseUrl: url, route: r, allowStatus: config.allowStatus, shotName: `route-${i + 1}`, index: i + 1, saveShot: ph === 'first' ? saveShot('', scope) : undefined })],
     }));
     if (config.functional.command) {
       units.push({
@@ -250,6 +339,62 @@ export async function main(argv, deps = {}) {
         },
       });
     }
+
+    const entriesById = new Map((config.checks ?? []).map((e) => [e.id, e]));
+    const matched = (live.checks ?? []).map((id) => entriesById.get(id)).filter(Boolean);
+    const mapUnit = (entry, i) => {
+      const over = i >= MAP_MAX_RUN ? `over the limit of ${MAP_MAX_RUN} map checks per pull request` : null;
+      if (entry.page) {
+        return {
+          id: `${entry.id}-route`, kind: 'functional', name: entry.name, route: entry.page.path, managed: true, entry: true, skip: over,
+          run: async (url, { phase: ph, scope }) => {
+            const shot = ph === 'first' ? saveShot('', scope) : undefined;
+            const route = { path: entry.page.path, name: entry.name, selector: entry.page.selector };
+            const head = await checkRoute(scope.session, { baseUrl: url, route, allowStatus: config.allowStatus, shotName: `${entry.id}-route`, saveShot: shot });
+            const nf = await checkNonFunctional(scope.session, { baseUrl: url, route: entry.page.path, widths: [1280, 375], shotEvery: true, saveShot: shot ? (name, buf) => shot(`${entry.id}-${name}`, buf) : undefined });
+            return [{ ...head, id: `${entry.id}-route` }, ...nf.map((c) => ({ ...c, id: `${entry.id}-${c.id}`.slice(0, 60), ...(c.screenshot ? { screenshot: `${entry.id}-${c.screenshot}` } : {}) }))];
+          },
+        };
+      }
+      return {
+        id: `${entry.id}-exit`, kind: 'functional', name: entry.name, managed: true, entry: true, skip: over,
+        run: (url, { phase: ph }) => runScript(entry, url, ph),
+      };
+    };
+    matched.forEach((e, i) => { if (e.page) units.push(mapUnit(e, i)); });
+    matched.forEach((e, i) => { if (e.script) units.push(mapUnit(e, i)); });
+
+    async function runScript(entry, url, ph) {
+      const u = { id: `${entry.id}-exit`, kind: 'functional', name: entry.name };
+      const tree = await ensureBaseTree();
+      if (tree.error) return [notRun(u, 'the base branch could not be checked out')];
+      let abs = null;
+      try {
+        const real = realpathSync(join(tree.dir, entry.script));
+        const root = realpathSync(tree.dir);
+        if (statSync(real).isFile() && real.startsWith(root + sep)) abs = real;
+      } catch {}
+      if (!abs) return [notRun(u, 'the script is not on the base branch')];
+      let compareUrl = baseAppUrl;
+      let headUrl = url;
+      if (ph === 'base') compareUrl = url;
+      else if (entry.compare) {
+        const b = await ensureBaseApp();
+        if (b.error) return [notRun(u, 'it needs the running base, which could not be built')];
+        compareUrl = b.base;
+      }
+      const file = join(tmp, `${entry.id}-${ph}.json`);
+      const scriptEnv = env({ PORT: '0', PR_REVIEW_BASE_URL: headUrl, PR_REVIEW_CHECKS_OUT: file, CHROME_BIN: chromePath, ...(compareUrl ? { PR_REVIEW_COMPARE_URL: compareUrl } : {}) });
+      const left = Math.max(1, realDeadline - Date.now());
+      const r = await runCommand(`node "${abs}"`, tree.dir, scriptEnv, join(out, `${entry.id}.log`), Math.min(entryMs, left));
+      if (r.timedOut) {
+        if (entryMs < left) return [notRun(u, `it ran out of its ${Math.round(entryMs / 1000)} s`)];
+        timedOut = true;
+        return null;
+      }
+      return commandChecks(file, r.code, { prefix: entry.id, max: MAP_SCRIPT_CHECKS, name: entry.name });
+    }
+
     if (config.nonfunctional.enabled) {
       config.nonfunctional.routes.forEach((p, i) => units.push({
         id: `nf-${i + 1}`, kind: 'nonfunctional', name: `Quality ${p}`, route: p,
@@ -265,34 +410,17 @@ export async function main(argv, deps = {}) {
         id: 'perf-1', kind: 'performance', name: 'Performance', route: config.performance.routes[0],
         run: async () => {
           let compareBaseUrl;
-          let baseDir = null;
-          let baseApp = null;
-          if (config.performance.compareBase) {
-            try {
-              baseDir = join(tmp, 'base');
-              d.exec(['worktree', 'add', '--detach', baseDir, `origin/${baseRef}`], checkout);
-              if (config.setup.trim()) {
-                const s = await runCommand(config.setup, baseDir, env({ PORT: '0' }), join(out, 'base-setup.log'), config.timeouts.setupMs);
-                if (s.code !== 0) throw new Error('base setup failed');
-              }
-              baseApp = await startApp(config, baseDir, 'base-app.log');
-              compareBaseUrl = baseApp.base;
-            } catch { compareBaseUrl = undefined; }
-          }
-          try {
-            return await checkPerformance(session, { baseUrl: app.base, routes: config.performance.routes, reps: config.performance.reps, compareBaseUrl });
-          } finally {
-            if (baseDir) { try { d.exec(['worktree', 'remove', '--force', baseDir], checkout); } catch {} }
-          }
+          if (config.performance.compareBase) compareBaseUrl = (await ensureBaseApp()).base;
+          return checkPerformance(session, { baseUrl: app.base, routes: config.performance.routes, reps: config.performance.reps, compareBaseUrl });
         },
       });
     }
 
-    function commandChecks(file, code) {
+    function commandChecks(file, code, { prefix = 'cmd', max = MAX_CHECKS - 40, name = 'Project checks' } = {}) {
       let text = null;
       try { text = readFileSync(file, 'utf8'); } catch {}
       if (text === null) {
-        return code === 0 ? [] : [{ id: 'cmd-exit', kind: 'functional', name: 'Project checks', status: 'fail', detail: `the command exited with code ${code} and wrote no checks` }];
+        return code === 0 ? [] : [{ id: `${prefix}-exit`, kind: 'functional', name, status: 'fail', detail: `the command exited with code ${code} and wrote no checks` }];
       }
       const kept = [];
       let problem = null;
@@ -303,7 +431,7 @@ export async function main(argv, deps = {}) {
         const seen = new Set();
         for (const entry of list) {
           if (entry === null || typeof entry !== 'object' || Array.isArray(entry) || typeof entry.id !== 'string' || entry.id === 'exit' || entry.id === 'invalid') { problem ??= 'a check has no usable id'; continue; }
-          const c = { ...entry, id: `cmd-${entry.id}` };
+          const c = { ...entry, id: `${prefix}-${entry.id}` };
           delete c.screenshot;
           const one = parseEvidenceText(JSON.stringify({ version: 1, status: c.status === 'fail' ? 'failed' : 'passed', head, base: baseRef, checks: [c], screenshots: [] }));
           if (!one.ok) { problem ??= one.error; continue; }
@@ -312,32 +440,35 @@ export async function main(argv, deps = {}) {
           kept.push(c);
         }
       }
-      const share = MAX_CHECKS - 40;
-      if (kept.length > share) {
-        kept.length = share - 1;
-        problem ??= `more than ${share - 1} checks`;
+      if (kept.length > max) {
+        kept.length = max - 1;
+        problem ??= `more than ${max - 1} checks`;
       }
-      if (problem) kept.push({ id: 'cmd-invalid', kind: 'functional', name: 'Project checks', status: 'fail', detail: cleanText(`invalid check output: ${problem}`, 400) });
-      if (code !== 0 && !kept.some((c) => c.status === 'fail')) kept.push({ id: 'cmd-exit', kind: 'functional', name: 'Project checks', status: 'fail', detail: `the command exited with code ${code}` });
+      if (problem) kept.push({ id: `${prefix}-invalid`, kind: 'functional', name, status: 'fail', detail: cleanText(`invalid check output: ${problem}`, 400) });
+      if (code !== 0 && !kept.some((c) => c.status === 'fail')) kept.push({ id: `${prefix}-exit`, kind: 'functional', name, status: 'fail', detail: `the command exited with code ${code}` });
       return kept;
     }
 
     for (const u of units) {
+      if (u.skip) {
+        checks.push(notRun(u, u.skip));
+        continue;
+      }
       if (overTime()) {
-        checks.push({ id: u.id.startsWith('cmd-') ? 'cmd-not-run' : u.id, kind: u.kind, name: cleanName(u.name), status: 'not-run', ...(u.route ? { route: cleanRoute(u.route) } : {}) });
+        checks.push({ ...notRun(u), id: u.id.startsWith('cmd-') ? 'cmd-not-run' : u.id });
         continue;
       }
       let result = null;
-      try {
-        result = await withinTime(u.run);
-      } catch (e) {
-        result = [{ id: u.id, kind: u.kind, name: cleanName(u.name), status: 'fail', detail: cleanText(`the check could not run: ${e.message}`, 300) }];
+      if (u.managed) result = await repeatUnit(u);
+      else {
+        try {
+          result = await withinTime(u.run);
+        } catch (e) {
+          result = [{ id: u.id, kind: u.kind, name: cleanName(u.name), status: 'fail', detail: cleanText(`the check could not run: ${e.message}`, 300) }];
+        }
       }
-      if (result === null) {
-        checks.push({ id: u.id, kind: u.kind, name: cleanName(u.name), status: 'not-run', ...(u.route ? { route: cleanRoute(u.route) } : {}) });
-      } else {
-        checks.push(...result);
-      }
+      if (result === null) checks.push(notRun(u));
+      else checks.push(...result);
     }
     verdict = timedOut ? { status: 'error', reason: 'timeout' } : { status: null, reason: null };
     write(verdict.status, verdict.reason);
@@ -350,6 +481,7 @@ export async function main(argv, deps = {}) {
     try { session?.close?.(); } catch {}
     try { chrome?.close?.(); } catch {}
     for (const g of groups) stopGroup(g);
+    if (baseDir) { try { d.exec(['worktree', 'remove', '--force', baseDir], checkout); } catch {} }
     try { rmSync(tmp, { recursive: true, force: true }); } catch {}
   }
 }

@@ -19,7 +19,7 @@ const TOP_KEYS = ['version', 'status', 'reason', 'head', 'base', 'checks', 'scre
 const CHECK_KEYS = ['id', 'kind', 'name', 'status', 'route', 'detail', 'metrics', 'screenshot']
 
 const ID_RE = /^[a-z0-9][a-z0-9.-]{0,59}$/
-const NAME_RE = /^[A-Za-z0-9 ._:/#()-]{1,80}$/
+export const NAME_RE = /^[A-Za-z0-9 ._:/#()-]{1,80}$/
 const ROUTE_RE = /^[A-Za-z0-9/#?=&._-]{0,200}$/
 const METRIC_KEY_RE = /^[A-Za-z][A-Za-z0-9]{0,40}$/
 const PNG_RE = /^[a-z0-9-]{1,60}\.png$/

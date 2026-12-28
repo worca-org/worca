@@ -3,15 +3,20 @@ import { join, posix, sep } from 'node:path';
 import { parseUnifiedDiff, parseNameStatus } from './diff.mjs';
 import { loadCriteria, DEFAULTS_DIR } from './criteria.mjs';
 import { scanDiff } from './scan.mjs';
+import { loadEvidenceConfig } from '../ci/evidence/config.mjs';
 
 export const DIFF_ARGS = ['-c', 'core.quotepath=off', 'diff', '--no-color', '--no-ext-diff', '--ignore-submodules=none'];
 
-export function scanCheckout({ cwd, base, criteriaDir, exec }) {
+export function scanCheckout({ cwd, base, criteriaDir, exec, readMap = loadEvidenceConfig }) {
   const loaded = loadCriteria({ cwd, base, dir: criteriaDir, defaultsDir: DEFAULTS_DIR });
+  const evidence = readMap({ cwd, base, criteriaDir });
+  const map = evidence.config?.checks ?? null;
+  const warnings = [...loaded.warnings];
+  if (evidence.invalid) warnings.push(`the test map in ${criteriaDir}/evidence.json is not used: ${evidence.invalid}`);
   const u0 = exec([...DIFF_ARGS, '-U0', `${base}...HEAD`]);
   const paths = parseNameStatus(exec([...DIFF_ARGS, '--name-status', '-z', `${base}...HEAD`]));
-  const scan = scanDiff(parseUnifiedDiff(u0, paths), loaded.criteria);
-  return { criteria: loaded.criteria, sources: loaded.sources, warnings: loaded.warnings, scan, paths };
+  const scan = scanDiff(parseUnifiedDiff(u0, paths), loaded.criteria, map);
+  return { criteria: loaded.criteria, sources: loaded.sources, warnings, scan, paths };
 }
 
 export const liveCheckOf = (args) => scanCheckout(args).scan.liveCheck;

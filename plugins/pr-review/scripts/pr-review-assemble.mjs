@@ -73,6 +73,11 @@ function verdictWord(policy, issues) {
 
 const notFullyChecked = (scan) => scan.liveCheck?.required === true && !['passed', 'failed'].includes(scan.evidence?.status);
 const evidenceLine = (scan) => (typeof scan.evidence?.line === 'string' ? scan.evidence.line.replace(/\s+/g, ' ').trim().slice(0, 600) : '');
+const coverageSentence = (scan) => {
+  const n = scan.notCovered?.count;
+  return Number.isInteger(n) && n > 0 ? `No check covers ${n} changed file${n === 1 ? '' : 's'}.` : '';
+};
+const evidenceText = (scan) => [evidenceLine(scan), coverageSentence(scan)].filter(Boolean).join(' ');
 
 export default async function ({ inputs, outputs, params, ctx, log }) {
   let scan = null;
@@ -96,7 +101,7 @@ export default async function ({ inputs, outputs, params, ctx, log }) {
   const rendered = renderComment(template.value, {
     score: s.score, band: s.score !== null && notFullyChecked(scan) ? `${s.band} (not fully checked)` : s.band, areas: renderAreas(s.lenses), counts: countPhrase(counts) || 'No points', closing: s.closing,
     dropped: dropped.length, liveCheck: scan.liveCheck?.why ?? '', base: scan.base ?? '', head: String(scan.head ?? '').slice(0, 7),
-    evidence: evidenceLine(scan),
+    evidence: evidenceText(scan),
   }).trim();
   const verdict = verdictWord(params.requestChanges, issues);
   const criteria = { sources: { score: config.source, template: template.source }, warnings };

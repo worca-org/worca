@@ -167,7 +167,7 @@ async function pressTab(page) {
   }
 }
 
-export async function checkNonFunctional(session, { baseUrl, route, widths = [1280, 375], saveShot, quietMs } = {}) {
+export async function checkNonFunctional(session, { baseUrl, route, widths = [1280, 375], saveShot, quietMs, shotEvery = false } = {}) {
   const rt = routeOf(route);
   const r = cleanRoute(rt.path);
   const mk = (id, name, status, detail, extra = {}) => ({ id, kind: 'nonfunctional', name, status, route: r, ...(detail ? { detail: cap(detail) } : {}), ...extra });
@@ -199,7 +199,7 @@ export async function checkNonFunctional(session, { baseUrl, route, widths = [12
         const id = `nf-overflow-${width}-${scheme}`;
         const name = `Overflow at ${width}px ${scheme}`;
         const extra = {};
-        if (width === sorted[0]) {
+        if (shotEvery || width === sorted[0]) {
           try {
             const s = await screenshot(page, id, saveShot);
             if (s.name) extra.screenshot = s.name;

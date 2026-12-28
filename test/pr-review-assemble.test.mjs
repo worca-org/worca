@@ -669,3 +669,36 @@ test('assemble: a link the pull request adds wins over a challenge result left i
   writeFileSync(base.env.inputs.scan.path, JSON.stringify({ ...base.scan, linksOut: [{ path: 'README.md', target: '/etc', fromPr: false }] }));
   assert.deepEqual((await assemble(base.env)).verdict.issues.map((i) => i.title), ['Security · Token compared with ==']);
 });
+
+const withCoverage = (notCovered, evidence = { status: 'passed', line: 'Live check: 2 checks passed.' }) => {
+  const t = setup();
+  writeFileSync(t.env.inputs.scan.path, JSON.stringify({ ...t.scan, evidence, ...(notCovered === undefined ? {} : { notCovered }) }));
+  return t;
+};
+
+test('assemble: the coverage sentence follows the evidence line', async () => {
+  const { summary } = (await assemble(withCoverage({ count: 2, paths: ['a.mjs', 'b.mjs'] }).env)).verdict;
+  assert.ok(summary.includes('\n\nLive check: 2 checks passed. No check covers 2 changed files.\n\n'));
+});
+
+test('assemble: one file is singular', async () => {
+  const { summary } = (await assemble(withCoverage({ count: 1, paths: ['a.mjs'] }).env)).verdict;
+  assert.ok(summary.includes('No check covers 1 changed file.'));
+});
+
+test('assemble: no notCovered, or zero: no sentence', async () => {
+  for (const nc of [undefined, { count: 0, paths: [] }, { count: 'x' }]) {
+    const { summary } = (await assemble(withCoverage(nc).env)).verdict;
+    assert.ok(!summary.includes('No check covers'));
+  }
+});
+
+test('assemble: the sentence stands alone when the evidence line is empty', async () => {
+  const { summary } = (await assemble(withCoverage({ count: 3, paths: [] }, { status: 'passed', line: '' }).env)).verdict;
+  assert.ok(summary.includes('\n\nNo check covers 3 changed files.\n\n'));
+});
+
+test('assemble: the sentence names no path', async () => {
+  const { summary } = (await assemble(withCoverage({ count: 1, paths: ['secret/path.mjs'] }).env)).verdict;
+  assert.ok(!summary.includes('secret/path.mjs'));
+});
