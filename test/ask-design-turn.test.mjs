@@ -189,7 +189,7 @@ test('M4: a limit or CLI-error exit while the parent still answers: posted sees 
         throw new Error('claude exited with code 1: no stderr');
       },
       designAction: async () => {
-        await wait(20);
+        for (let i = 0; i < 1000 && !turn._completed; i++) await wait(5);
         return { ok: true, block, posted: (added) => {
           if (!added) appendMessage(s.thread.id, { role: 'assistant', text: '', status: 'done', blocks: [{ kind: 'card', ...block }] });
           addedAt = added; atPost = copies(s, id).length;
