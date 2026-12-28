@@ -6,6 +6,7 @@ import { renderResolution, mountProjectMcp, paintMcpResolution, paintCommittedMc
 import { useDomRelease } from './helpers/jsdom-release.mjs';
 import { checkRows } from './helpers/rows.mjs';
 import { readIndexHtml } from '../src/core/read-index-html.mjs';
+import { waitFor } from './helpers/wait.mjs';
 
 const trackDom = useDomRelease(afterEach);
 
@@ -252,8 +253,7 @@ test('#projects/<key>/mcp opens the MCP tab (Advanced) and the pill writes that 
   const engSel = d.getElementById('engineSelect');
   engSel.value = 'gemini';
   engSel.dispatchEvent(new window.Event('change', { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 220));
-  assert.equal(hint.hidden, false);
+  await waitFor(() => !hint.hidden && hint.textContent.includes('personalSrv'));
   assert.match(hint.textContent, /\.agents\/mcp_config\.json.*repoAgy/);
   assert.match(hint.textContent, /~\/\.gemini\/config\/mcp_config\.json: personalSrv/);
   engSel.value = 'claude';

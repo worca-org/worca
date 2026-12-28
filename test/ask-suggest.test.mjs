@@ -126,8 +126,10 @@ test('generateSuggestion reports one drop reason: none, refusal, too-long, timeo
   assert.deepEqual(await drops(async () => ({ text: 'Open a PR' })), []);
   assert.deepEqual(await drops(async () => { throw new Error('down'); }), ['failed']);
   const hang = (signal) => async () => new Promise((_, rej) => signal.addEventListener('abort', () => rej(signal.reason)));
-  const timeout = AbortSignal.timeout(1);
-  assert.deepEqual(await drops(hang(timeout), timeout), ['timeout']);
+  const late = new AbortController();
+  const timedOut = drops(hang(late.signal), late.signal);
+  late.abort(new DOMException('timed out', 'TimeoutError'));
+  assert.deepEqual(await timedOut, ['timeout']);
   const ctl = new AbortController();
   const p = drops(hang(ctl.signal), ctl.signal);
   ctl.abort();

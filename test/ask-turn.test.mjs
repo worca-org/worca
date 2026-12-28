@@ -3072,7 +3072,7 @@ test('chat: shell check only for an unclassified Claude failure; the notice bloc
   assert.equal((await run(Object.assign(new Error('x'), { errorClass: 'cli', cliFinding: { engine: 'claude', state: 'cli', reason: 'not-executable' } }))).started, 0, 'a cli finding');
   assert.equal((await run(Object.assign(new Error('x'), { notInstalled: 'claude is not installed' }))).started, 0, 'not installed');
   assert.equal((await run(new Error('x'), { failedBecauseSignedOut: async () => true })).started, 0);
-  assert.equal((await run(new Error('x'), { limits: { ...ASK_LIMITS, turnTimeoutMs: 5 }, runClaudeImpl: (o) => new Promise((_, rej) => o.signal.addEventListener('abort', () => rej(new Error('claude exited with code 1: boom')))) })).started, 0, 'the turn timeout');
+  assert.equal((await run(new Error('x'), { setTimeout, limits: { ...ASK_LIMITS, turnTimeoutMs: 5 }, runClaudeImpl: (o) => new Promise((_, rej) => o.signal.addEventListener('abort', () => rej(new Error('claude exited with code 1: boom')))) })).started, 0, 'the turn timeout');
   const other = seed(); let startedOther = 0;
   const { turn: codexTurn } = makeTurn(other, { engine: 'codex' }, { shellFileTest: async () => { startedOther++; return null; }, runCodexImpl: async () => { throw new Error('boom'); }, runClaudeImpl: async () => { throw new Error('boom'); } });
   await codexTurn.run();
@@ -3143,7 +3143,7 @@ test('chat: a limit, a setup failure, a stop, a sign-in problem and the timeout 
   assert.equal(await run(Object.assign(new Error('x'), { errorClass: 'cli', cliFinding: { engine: 'claude', state: 'cli', reason: 'not-executable' } })), 0);
   assert.equal(await run(Object.assign(new Error('x'), { notInstalled: 'claude is not installed' })), 0);
   assert.equal(await run(new Error('x'), { failedBecauseSignedOut: async () => true }), 0);
-  assert.equal(await run(new Error('x'), { limits: { ...ASK_LIMITS, turnTimeoutMs: 5 }, runClaudeImpl: (o) => new Promise((_, rej) => o.signal.addEventListener('abort', () => rej(new Error('boom')))) }), 0, 'the turn timeout');
+  assert.equal(await run(new Error('x'), { setTimeout, limits: { ...ASK_LIMITS, turnTimeoutMs: 5 }, runClaudeImpl: (o) => new Promise((_, rej) => o.signal.addEventListener('abort', () => rej(new Error('boom')))) }), 0, 'the turn timeout');
   assert.equal(await run(Object.assign(new Error('aborted'), { name: 'AbortError' })), 0, 'a user abort');
 });
 
