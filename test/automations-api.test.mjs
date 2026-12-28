@@ -228,84 +228,66 @@ test('rule options: comment rounds and a debounce on a run rule; refused elsewhe
   assert.equal((await call('PATCH', `/api/automations/rules/${rule.id}`, { options: 'x' })).status, 400);
 });
 
-test('PATCH: a review rule names its workflow only with prReview on', async () => {
+test('PATCH: a review rule names its workflow; null clears it; an unknown workflow is refused; a propose rule cannot name one', async () => {
   const c = await call('POST', '/api/automations/rules', { projectDir: repo, event: 'pr.opened', action: 'review' });
   assert.equal(c.status, 201);
   const { rule } = await c.json();
   const url = `/api/automations/rules/${rule.id}`;
-  const off = await call('PATCH', url, { workflowId: 'wf_default' });
-  assert.equal(off.status, 400);
-  assert.equal((await off.json()).error, 'only a "run" or "triage" rule names its workflow');
-  process.env.WORCA_FLAGS = 'prReview';
-  try {
-    const on = await call('PATCH', url, { workflowId: 'wf_default' });
-    assert.equal(on.status, 200);
-    assert.equal((await on.json()).rule.workflowId, 'wf_default');
-    const cleared = await call('PATCH', url, { workflowId: null });
-    assert.equal(cleared.status, 200);
-    assert.equal((await cleared.json()).rule.workflowId, null);
-    assert.equal((await call('PATCH', url, { workflowId: 'wf_missing' })).status, 400);
-  } finally { delete process.env.WORCA_FLAGS; }
+  const on = await call('PATCH', url, { workflowId: 'wf_default' });
+  assert.equal(on.status, 200);
+  assert.equal((await on.json()).rule.workflowId, 'wf_default');
+  const cleared = await call('PATCH', url, { workflowId: null });
+  assert.equal(cleared.status, 200);
+  assert.equal((await cleared.json()).rule.workflowId, null);
+  assert.equal((await call('PATCH', url, { workflowId: 'wf_missing' })).status, 400);
+  const p = await call('POST', '/api/automations/rules', { projectDir: repo, event: 'issue.opened', action: 'propose' });
+  const bad = await call('PATCH', `/api/automations/rules/${(await p.json()).rule.id}`, { workflowId: 'wf_default' });
+  assert.equal(bad.status, 400);
+  assert.equal((await bad.json()).error, 'only a "run", "triage" or "review" rule names its workflow');
 });
 
-test('POST/PATCH: with prReview on a review rule that names a workflow is saved Confined unless a set is given; with it off it stays Strict', async () => {
+test('POST/PATCH: a review rule that names a workflow is saved Confined unless a set is given; a bare one stays Strict', async () => {
   const post = async (extra) => { const r = await call('POST', '/api/automations/rules', { projectDir: repo, event: 'pr.opened', action: 'review', ...extra }); assert.equal(r.status, 201); return (await r.json()).rule; };
   const patch = async (rule, body) => { const r = await call('PATCH', `/api/automations/rules/${rule.id}`, body); assert.equal(r.status, 200); return (await r.json()).rule; };
-  process.env.WORCA_FLAGS = 'prReview';
-  try {
-    assert.equal((await post({ workflowId: 'wf_default' })).guardrailsId, 'confined');
-    assert.equal((await post({ workflowId: 'wf_default', guardrailsId: 'normal' })).guardrailsId, 'normal');
-    const bare = await post({});
-    assert.equal(bare.guardrailsId, 'secure');
-    assert.equal((await patch(bare, { workflowId: 'wf_default' })).guardrailsId, 'confined');
-    const normal = await post({ guardrailsId: 'normal' });
-    assert.equal((await patch(normal, { workflowId: 'wf_default' })).guardrailsId, 'normal');
-    const again = await post({});
-    assert.equal((await patch(again, { workflowId: 'wf_default', guardrailsId: 'secure' })).guardrailsId, 'secure');
-    const conf = await post({ workflowId: 'wf_default' });
-    assert.equal((await patch(conf, { workflowId: null })).guardrailsId, 'confined');
-    const reply = { comments: true, replyWorkflowId: 'wf_default' };
-    assert.equal((await post({ options: reply })).guardrailsId, 'confined');
-    assert.equal((await post({ options: reply, guardrailsId: 'normal' })).guardrailsId, 'normal');
-    assert.equal((await patch(await post({}), { options: reply })).guardrailsId, 'confined');
-    assert.equal((await patch(await post({ guardrailsId: 'normal' }), { options: reply })).guardrailsId, 'normal');
-    assert.equal((await patch(await post({}), { options: reply, guardrailsId: 'secure' })).guardrailsId, 'secure');
-    delete process.env.WORCA_FLAGS;
-    const issueRule = await call('POST', '/api/automations/rules', { projectDir: repo, event: 'issue.opened', action: 'run', workflowId: 'wf_default' });
-    assert.equal((await issueRule.json()).rule.guardrailsId, 'secure');
-    const r = await post({ workflowId: 'wf_default' });
-    assert.equal(r.guardrailsId, 'secure');
-  } finally { delete process.env.WORCA_FLAGS; }
+  assert.equal((await post({ workflowId: 'wf_default' })).guardrailsId, 'confined');
+  assert.equal((await post({ workflowId: 'wf_default', guardrailsId: 'normal' })).guardrailsId, 'normal');
+  const bare = await post({});
+  assert.equal(bare.guardrailsId, 'secure');
+  assert.equal((await patch(bare, { workflowId: 'wf_default' })).guardrailsId, 'confined');
+  const normal = await post({ guardrailsId: 'normal' });
+  assert.equal((await patch(normal, { workflowId: 'wf_default' })).guardrailsId, 'normal');
+  const again = await post({});
+  assert.equal((await patch(again, { workflowId: 'wf_default', guardrailsId: 'secure' })).guardrailsId, 'secure');
+  const conf = await post({ workflowId: 'wf_default' });
+  assert.equal((await patch(conf, { workflowId: null })).guardrailsId, 'confined');
+  const reply = { comments: true, replyWorkflowId: 'wf_default' };
+  assert.equal((await post({ options: reply })).guardrailsId, 'confined');
+  assert.equal((await post({ options: reply, guardrailsId: 'normal' })).guardrailsId, 'normal');
+  assert.equal((await patch(await post({}), { options: reply })).guardrailsId, 'confined');
+  assert.equal((await patch(await post({ guardrailsId: 'normal' }), { options: reply })).guardrailsId, 'normal');
+  assert.equal((await patch(await post({}), { options: reply, guardrailsId: 'secure' })).guardrailsId, 'secure');
+  const issueRule = await call('POST', '/api/automations/rules', { projectDir: repo, event: 'issue.opened', action: 'run', workflowId: 'wf_default' });
+  assert.equal((await issueRule.json()).rule.guardrailsId, 'secure');
 });
 
-test('POST/PATCH: a PR review rule takes comments and replyWorkflowId only with prReview on; an unknown reply workflow is refused', async () => {
+test('POST/PATCH: a PR review rule takes comments and replyWorkflowId; an unknown reply workflow is refused; comments on a PR run rule are refused', async () => {
   const body = { projectDir: repo, event: 'pr.opened', action: 'review', options: { comments: true } };
-  const off = await call('POST', '/api/automations/rules', body);
-  assert.equal(off.status, 400);
-  assert.equal((await off.json()).error, 'options.comments works on "Issue opened" rules that run a workflow');
-  const offReply = await call('POST', '/api/automations/rules', { ...body, options: { replyWorkflowId: 'wf_default' } });
-  assert.equal(offReply.status, 400);
-  process.env.WORCA_FLAGS = 'prReview';
-  try {
-    const unknown = await call('POST', '/api/automations/rules', { ...body, options: { comments: true, replyWorkflowId: 'wf_missing' } });
-    assert.equal(unknown.status, 400);
-    const c = await call('POST', '/api/automations/rules', { ...body, options: { comments: true, replyWorkflowId: 'wf_default' } });
-    assert.equal(c.status, 201);
-    const { rule } = await c.json();
-    assert.equal(rule.options.replyWorkflowId, 'wf_default');
-    const url = `/api/automations/rules/${rule.id}`;
-    assert.equal((await call('PATCH', url, { options: { replyWorkflowId: 'wf_missing' } })).status, 400);
-    assert.equal((await call('PATCH', url, { options: { debounceMinutes: 4 } })).status, 200);
-  } finally { delete process.env.WORCA_FLAGS; }
-  const patchOff = await call('POST', '/api/automations/rules', { projectDir: repo, event: 'pr.opened', action: 'review' });
-  const ruleOff = (await patchOff.json()).rule;
-  assert.equal((await call('PATCH', `/api/automations/rules/${ruleOff.id}`, { options: { comments: true } })).status, 400);
+  const unknown = await call('POST', '/api/automations/rules', { ...body, options: { comments: true, replyWorkflowId: 'wf_missing' } });
+  assert.equal(unknown.status, 400);
+  const c = await call('POST', '/api/automations/rules', { ...body, options: { comments: true, replyWorkflowId: 'wf_default' } });
+  assert.equal(c.status, 201);
+  const { rule } = await c.json();
+  assert.equal(rule.options.replyWorkflowId, 'wf_default');
+  const url = `/api/automations/rules/${rule.id}`;
+  assert.equal((await call('PATCH', url, { options: { replyWorkflowId: 'wf_missing' } })).status, 400);
+  assert.equal((await call('PATCH', url, { options: { debounceMinutes: 4 } })).status, 200);
+  const run = await call('POST', '/api/automations/rules', { projectDir: repo, event: 'pr.opened', action: 'run', workflowId: 'wf_default', options: { comments: true } });
+  assert.equal(run.status, 400);
 });
 
 test('a paused review whose run was archived ends; one that only paused keeps its event and takes the run\'s reason', async () => {
-  process.env.WORCA_FLAGS = 'prReview';
-  try {
-    const rule = createRule({ event: 'pr.opened', action: 'review', scope: 'project', projectKey: 'k', projectDir: repo, repo: 'o/r' });
+  {
+    const rule = createRule({ event: 'pr.opened', action: 'review', workflowId: 'wf_default', scope: 'project', projectKey: 'k', projectDir: repo, repo: 'o/r' });
     const seeded = async (number, status) => {
       const { id } = await seedPipeline(repo, { title: `review ${number}`, status: 'paused' });
       db.getDb().prepare('UPDATE pipelines SET resume_point = ? WHERE id = ?').run(JSON.stringify({ pauseReason: 'script_failed', pauseDetail: 'gate' }), id);
@@ -319,5 +301,5 @@ test('a paused review whose run was archived ends; one that only paused keeps it
     await server._testing.ctx.automations.tick();
     assert.equal(gone.event().status, 'failed');
     assert.deepEqual({ ...waits.event() }, { status: 'paused', reason: 'script_failed: gate' });
-  } finally { delete process.env.WORCA_FLAGS; }
+  }
 });

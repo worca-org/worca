@@ -22,6 +22,11 @@ test('the real registry has no problems today, is frozen and every docs page exi
   assert.equal(flagByKey('nope'), null);
 });
 
+test('the PR review flag has graduated: it is in UPGRADED_FLAGS and flagByKey returns null', () => {
+  assert.ok(UPGRADED_FLAGS.includes('prReview'));
+  assert.equal(flagByKey('prReview'), null);
+});
+
 test('a key that was a flag once is listed once, and is none now', () => {
   const gone = [...REMOVED_FLAGS, ...UPGRADED_FLAGS];
   assert.equal(new Set(gone).size, gone.length);

@@ -1,13 +1,12 @@
 import { stat, readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 
-import { flagEnabled } from '../core/flags.mjs';
 import { ghApi } from '../core/git-info.mjs';
 import { postReview } from '../core/automation-reviews.mjs';
 import { runVerdicts, parseVerdictText, parsePrTarget, reviewHostFor, MAX_VERDICT_BYTES } from '../core/pr-post.mjs';
 import { resolveRunRef } from './runs.mjs';
 
-export const PR_HELP = `worca pr: post a review on a pull request (Labs: prReview)
+export const PR_HELP = `worca pr: post a review on a pull request
 
 Usage:
   worca pr post --pr <url> --run <id> [--head <sha>] [--dry-run] [--json]
@@ -22,7 +21,6 @@ Options:
   --dry-run         Build and print the review; post nothing
   --json            One JSON object on stdout
 
-Needs the prReview flag: worca flags on prReview (or WORCA_FLAGS=prReview).
 Worca posts a comment, or requests changes when the verdict asks; it never approves.
 Exit: 0 posted or dry run, 1 the host refused or the run wrote no review, 2 usage.
 `;
@@ -45,11 +43,6 @@ export async function cmdPr(argv, { out, c, fail }) {
 
   let values;
   try { ({ values } = parseArgs({ args: argv.slice(1), options: OPTIONS, strict: true, allowPositionals: false })); } catch (err) { fail(err.message); }
-
-  if (!flagEnabled('prReview')) {
-    process.stderr.write('worca: worca pr post is a Labs feature: turn it on with "worca flags on prReview" or WORCA_FLAGS=prReview\n');
-    return 2;
-  }
 
   const dryRun = !!values['dry-run'];
   if ((values.run === undefined) === (values.verdict === undefined)) fail('give exactly one of --run <id> or --verdict <file>');

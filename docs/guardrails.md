@@ -374,7 +374,7 @@ not seen; the fixed keys and hooks have no such window. `http.sslCAInfo` is left
   included) are worca's own child processes, not `claude` spawns: no deny rule
   reaches them, and they start from the run's scrubbed environment when its
   set scrubs (the scan runs under Normal, which does not scrub).
-- **Runs without the checkout's settings (Labs).** With the `prReview` flag, a run can keep everything
+- **Runs without the checkout's settings.** A run can keep everything
   the checkout commits for Claude Code (settings, hooks, `.mcp.json` servers, agents, commands, skills)
   out of its Claude agents, so a pull request cannot change what its own reviewer loads. Worca's own
   guardrails still apply. See [PR review](pr-review.md).

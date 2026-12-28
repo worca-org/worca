@@ -14,18 +14,22 @@ const fetchHandler = (url) => {
   return null;
 };
 
-async function openAddRule(prReview) {
-  await app.fresh({ fetchHandler, flags: { prReview }, level: 'advanced' });
+async function openAddRule() {
+  await app.fresh({ fetchHandler, level: 'advanced' });
   app.recv({ type: 'projects', projects: [PROJECT] });
   app.go('projects/site-00000001/automations');
   await app.settle(12);
   [...app.document.querySelectorAll('button')].find((b) => b.textContent === 'Add rule').click();
   await app.settle(6);
   assert.ok(app.document.body.textContent.includes('Trigger label'), 'the dialog is open');
-  return [...app.document.querySelectorAll('label')].find((l) => l.textContent.startsWith('Guardrail set (for "review it"'))?.parentElement.querySelector('select');
+  return [...app.document.querySelectorAll('label')];
 }
 
-test('Add rule offers the guardrail sets with Confined chosen when PR review is on, and not when it is off', async () => {
-  assert.equal((await openAddRule(true)).value, 'confined');
-  assert.equal(await openAddRule(false), undefined);
+test('Add rule offers the guardrail sets with Confined chosen, the reply workflow field and the PR comments label', async () => {
+  const labels = await openAddRule();
+  const field = (start) => labels.find((l) => l.textContent.startsWith(start));
+  assert.equal(field('Guardrail set (for "review it"').parentElement.querySelector('select').value, 'confined');
+  assert.ok(field('Answer review threads with'));
+  assert.ok(field('Run again on new comments (issues: run a workflow; PRs: review again and answer review threads)'));
+  assert.ok(labels.every((l) => !l.textContent.includes('Labs')));
 });

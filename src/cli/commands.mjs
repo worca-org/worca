@@ -36,7 +36,7 @@ Subcommands:
                               --json). -f follows; Ctrl-C detaches, the run continues. See: worca logs help
   sessions <id> [--json]      A run's sessions: host, turns, the cost split and its reconcile. See: worca sessions help
   pr post --pr <url> --run <id>|--verdict <file>
-                              Post a review verdict on a pull request (Labs: prReview). See: worca pr help
+                              Post a review verdict on a pull request. See: worca pr help
   stop <id>                   Stop a live or paused run (any unique prefix). See: worca stop help
   pause <id>                  Gracefully pause a live run; resume with: worca resume <id>
   doctor                      Reconcile crashed runs, sweep leftover run roots, check node-pty's spawn-helper and the terminal shell.
@@ -109,7 +109,7 @@ Options:
   --memory-scope <s>       Memory defragment workflow only: global | project: the scope the
                            run restructures (--workflow wf_memory_defrag needs it; no --prompt needed)
   --no-memory              Run without worca memory: no notes load and none are written (to measure what memory is worth)
-  --no-checkout-settings   agents load none of the checkout's Claude Code settings, hooks, MCP servers, agents or commands (Labs: prReview)
+  --no-checkout-settings   agents load none of the checkout's Claude Code settings, hooks, MCP servers, agents or commands
   --source-branch <name>   Branch to fork the per-run worktree from (default: current HEAD)
   --branch <name>          Feature branch name (default: claude proposes one)
   --on-source-branch       Commit onto the source branch itself: the run works on a hidden branch and

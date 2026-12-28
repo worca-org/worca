@@ -158,7 +158,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/worca"
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$RUNNER_TEMP/worca:/work" \
-            -e HOME=/work/home -e WORCA_HOME=/work/home -e WORCA_FLAGS=prReview \
+            -e HOME=/work/home -e WORCA_HOME=/work/home \
             -e PR_REVIEW_PLUGIN_REF -e PR_REVIEW_PLUGIN_REPO -e PR_REVIEW_COST_LIMIT_USD \
             "$PR_REVIEW_IMAGE" sh -c '
               set -e
@@ -173,7 +173,7 @@ jobs:
             -v "$RUNNER_TEMP/worca:/work" \
             -v "$GITHUB_EVENT_PATH:/work/event.json:ro" \
             -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
-            -e HOME=/work/home -e WORCA_HOME=/work/home -e WORCA_FLAGS=prReview \
+            -e HOME=/work/home -e WORCA_HOME=/work/home \
             "$PR_REVIEW_IMAGE" sh -c '
               node /plugin/ci/review-task.mjs --worca-app "$(npm root -g)/@worca/app" --event /work/event.json --out /work/task.md --evidence-dir /work/evidence
             '
@@ -188,7 +188,6 @@ jobs:
       - name: Review
         env:
           ANTHROPIC_API_KEY: ${{ secrets.PR_REVIEW_ANTHROPIC_API_KEY }}
-          WORCA_FLAGS: prReview
           WORCA_EGRESS_MODE: allow
           WORCA_EGRESS_ALLOW: ${{ vars.PR_REVIEW_EGRESS_ALLOW || 'api.anthropic.com' }}
         run: |
@@ -199,7 +198,7 @@ jobs:
             -v "$RUNNER_TEMP/worca:/work" \
             -v "$GITHUB_WORKSPACE/pr:/work/pr" \
             -v "$RUNNER_TEMP/pr-review-evidence:/work/evidence:ro" \
-            -e HOME=/work/home -e WORCA_HOME=/work/home -e WORCA_FLAGS \
+            -e HOME=/work/home -e WORCA_HOME=/work/home \
             -e ANTHROPIC_API_KEY -e WORCA_EGRESS_MODE -e WORCA_EGRESS_ALLOW \
             -e PR_REVIEW_WORKFLOW \
             "$PR_REVIEW_IMAGE" sh -c '
@@ -214,7 +213,7 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" \
             -v "$RUNNER_TEMP/worca:/work" \
             -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
-            -e HOME=/work/home -e WORCA_HOME=/work/home -e WORCA_FLAGS=prReview \
+            -e HOME=/work/home -e WORCA_HOME=/work/home \
             "$PR_REVIEW_IMAGE" sh -c '
               node /plugin/ci/export-verdict.mjs --worca-app "$(npm root -g)/@worca/app" --log /work/run.log --exit "$(cat /work/run.exit)" --out /work/result
             '
@@ -282,7 +281,7 @@ jobs:
           docker run --rm \
             -v "$RUNNER_TEMP/result:/work/result:ro" \
             -v "$GITHUB_WORKSPACE/pr-review-plugin/plugins/pr-review:/plugin:ro" \
-            -e GH_TOKEN -e WORCA_FLAGS=prReview -e HOME=/tmp/home -e WORCA_HOME=/tmp/home \
+            -e GH_TOKEN -e HOME=/tmp/home -e WORCA_HOME=/tmp/home \
             -e PR_URL -e HEAD_SHA -e REPO -e FORK -e PR_REVIEW_COMMENT_ONLY \
             "$PR_REVIEW_IMAGE" sh -c '
               node /plugin/ci/post-check.mjs --result /work/result --pr "$PR_URL" --head "$HEAD_SHA" --repo "$REPO" --fork "$FORK" --comment-only "$PR_REVIEW_COMMENT_ONLY"

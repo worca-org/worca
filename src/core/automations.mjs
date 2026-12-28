@@ -5,9 +5,8 @@ import { parseEnvFlags } from '../shared/flags/resolve.mjs';
 import { LIVE_SET } from '../shared/run-status.mjs';
 import { fmtUsd } from '../shared/format.mjs';
 import { WATCH_MARKER } from './pr-watch.mjs';
-import { flagEnabled } from './flags.mjs';
 import { reviewCommentOf } from './automation-github.mjs';
-import { commentBlocks, createReviewFollowUps, reviewRuleGuardrails } from './automation-reviews.mjs';
+import { commentBlocks, createReviewFollowUps, reviewRuleGuardrails, reviewRuleNamesWorkflow } from './automation-reviews.mjs';
 import { outerBraces } from './protocol.mjs';
 import { parseJsonOr } from './json-file.mjs';
 import { proseHead, redactAskText } from './ask/redact.mjs';
@@ -105,15 +104,13 @@ function normalizeLabelOptions(o) {
     .map((g) => String(g ?? '').replace(/[\u0000-\u001f]/g, '').slice(0, LABEL_LIMITS.label)).filter((g) => g.trim()).slice(0, LABEL_LIMITS.groups);
   return { labelMap, labelGroups: [...new Set(labelGroups)], createLabels: o.createLabels !== false };
 }
-export function optionsError(raw, { event, action, prReview = false } = {}) {
+export function optionsError(raw, { event, action } = {}) {
   if (raw == null) return null;
   if (typeof raw !== 'object' || Array.isArray(raw)) return 'options must be an object';
   if (raw.comments !== undefined && typeof raw.comments !== 'boolean') return 'options.comments must be true or false';
-  if (raw.replyWorkflowId !== undefined && raw.replyWorkflowId !== null && !prReview) return 'options.replyWorkflowId needs the prReview Labs flag';
-  const prReviewRule = prReview && event === 'pr.opened' && action === 'review';
+  const prReviewRule = event === 'pr.opened' && action === 'review';
   if (raw.comments === true && !(event === 'issue.opened' && (action === 'run' || action === 'triage')) && !prReviewRule) {
-    return prReview ? 'options.comments works on "Issue opened" rules that run a workflow, and on "PR opened" review rules'
-      : 'options.comments works on "Issue opened" rules that run a workflow';
+    return 'options.comments works on "Issue opened" rules that run a workflow, and on "PR opened" review rules';
   }
   if (raw.replyWorkflowId !== undefined && raw.replyWorkflowId !== null) {
     if (typeof raw.replyWorkflowId !== 'string' || !raw.replyWorkflowId.trim() || raw.replyWorkflowId.length > 200) return 'options.replyWorkflowId must be a workflow id';
@@ -141,15 +138,14 @@ export function optionsError(raw, { event, action, prReview = false } = {}) {
       return `options.debounceMinutes must be between ${DEBOUNCE_RANGE.min} and ${DEBOUNCE_RANGE.max}`;
     }
     if (event !== 'issue.opened' && !(prReviewRule && raw.comments === true)) {
-      return prReview ? 'options.debounceMinutes works on "Issue opened" rules, and on "PR opened" review rules that re-run on comments'
-        : 'options.debounceMinutes works on "Issue opened" rules';
+      return 'options.debounceMinutes works on "Issue opened" rules, and on "PR opened" review rules that re-run on comments';
     }
   }
   return null;
 }
-export function debounceMsOf(rule, { prReview = false } = {}) {
+export function debounceMsOf(rule) {
   const o = rule?.options || {};
-  if (rule?.event && rule.event !== 'issue.opened' && !(prReview && rule.event === 'pr.opened' && o.comments)) return 0;
+  if (rule?.event && rule.event !== 'issue.opened' && !(rule.event === 'pr.opened' && o.comments)) return 0;
   const min = typeof o.debounceMinutes === 'number' ? o.debounceMinutes : o.comments ? DEFAULT_DEBOUNCE_MINUTES : 0;
   return Math.max(0, min) * 60_000;
 }
@@ -199,14 +195,13 @@ export function validateRule(body = {}, { scope = 'project' } = {}) {
   if (b.guardrailsId != null && (typeof b.guardrailsId !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(b.guardrailsId))) {
     return { ok: false, error: 'guardrailsId is not valid' };
   }
-  const prReview = flagEnabled('prReview');
-  const oe = optionsError(b.options, { event: b.event, action: b.action, prReview });
+  const oe = optionsError(b.options, { event: b.event, action: b.action });
   if (oe) return { ok: false, error: oe };
   const options = normalizeOptions(b.options);
   return { ok: true, rule: {
     event: b.event, action: b.action, workflowId, filter: normalizeFilter(b.filter), limits: normalizeLimits(b.limits, limitsFor(scope)),
     options,
-    guardrailsId: b.guardrailsId || reviewRuleGuardrails({ event: b.event, action: b.action, workflowId, options }, { prReview }) || DEFAULT_GUARDRAILS,
+    guardrailsId: b.guardrailsId || reviewRuleGuardrails({ event: b.event, action: b.action, workflowId, options }) || DEFAULT_GUARDRAILS,
     enabled: b.enabled !== false,
   } };
 }
@@ -426,7 +421,7 @@ export function activityLadder(rule, cur, atMs, { via, author, now }) {
   if (!cur) return null;
   const seen = Date.parse(cur.activityAt || cur.startedAt || cur.createdAt || '');
   if (Number.isFinite(seen) && atMs <= seen) return null;
-  const at = nowIso(now); const act = nowIso(atMs); const debounce = debounceMsOf(rule, { prReview: rule.event === 'pr.opened' });
+  const at = nowIso(now); const act = nowIso(atMs); const debounce = debounceMsOf(rule);
   const set = (sql, ...args) => getDb().prepare(`UPDATE automation_events SET ${sql}, updated_at = ? WHERE id = ?`).run(...args, at, cur.id);
   if (cur.status === 'debouncing') {
     const due = Math.max(Date.parse(cur.dueAt || '') || 0, atMs + debounce);
@@ -468,7 +463,7 @@ export function settleFollowUp(eventId, { now = Date.now() } = {}) {
     const rule = getRule(cur.ruleId);
     if (!rule || !rule.enabled || !itemRanBefore(rule.id, cur.subject)) return null;
     const last = Date.parse(cur.activityAt || '') || now;
-    return insertRound(rule, cur, { via: cur.via, dueMs: last + debounceMsOf(rule, { prReview: rule.event === 'pr.opened' }), activityMs: last, now });
+    return insertRound(rule, cur, { via: cur.via, dueMs: last + debounceMsOf(rule), activityMs: last, now });
   });
 }
 
@@ -933,7 +928,7 @@ export function isApproval(comment, { ownLogins = [] } = {}) {
   return TRUSTED_ASSOCIATIONS.includes(String(comment?.author_association || '').toUpperCase());
 }
 
-export function webhookEvents(name, payload, { prComments = false } = {}) {
+export function webhookEvents(name, payload) {
   const repo = payload?.repository?.full_name;
   if (!repo) return [];
   const action = payload.action;
@@ -948,10 +943,10 @@ export function webhookEvents(name, payload, { prComments = false } = {}) {
   if (name === 'issue_comment' && action === 'created' && payload.issue && !payload.issue.pull_request) {
     return [{ kind: 'comment', repo, number: payload.issue.number, comment: payload.comment }];
   }
-  if (prComments && name === 'issue_comment' && action === 'created' && payload.issue?.pull_request) {
+  if (name === 'issue_comment' && action === 'created' && payload.issue?.pull_request) {
     return [{ kind: 'comment', repo, number: payload.issue.number, comment: payload.comment, on: 'pr' }];
   }
-  if (prComments && name === 'pull_request_review_comment' && action === 'created' && payload.pull_request && payload.comment) {
+  if (name === 'pull_request_review_comment' && action === 'created' && payload.pull_request && payload.comment) {
     return [{ kind: 'review-comment', repo, number: payload.pull_request.number, comment: reviewCommentOf(payload.comment) }];
   }
   return [];
@@ -986,7 +981,6 @@ export function createAutomationRunner({ tick, intervalMs = 60_000, env = proces
 
 export function createAutomationEngine(deps = {}) {
   const now = deps.now || Date.now;
-  const flagOn = deps.flagEnabled || flagEnabled;
   const upd = (id, patch) => updateEvent(id, patch, { now: now() });
   const log = (m) => { try { deps.log?.(m); } catch {} };
   const changed = () => { try { deps.onChange?.(); } catch {} };
@@ -1057,7 +1051,7 @@ export function createAutomationEngine(deps = {}) {
     }
     if (reply && !rule.options?.replyWorkflowId) return fail(event, rule, 'start-refused', 'the rule names no reply workflow');
     let workflowId = reply ? rule.options.replyWorkflowId
-      : action === 'run' || action === 'triage' || (action === 'review' && flagOn('prReview')) ? rule.workflowId : null;
+      : action === 'run' || action === 'triage' || (action === 'review' && reviewRuleNamesWorkflow(rule)) ? rule.workflowId : null;
     try { if (!workflowId) workflowId = await deps.ensureTemplate(action, { triage: triage?.kind || null, approved: !!plan }); }
     catch (err) { return fail(event, rule, 'start-refused', err?.message); }
     let sourceBranch = null;
@@ -1111,7 +1105,7 @@ export function createAutomationEngine(deps = {}) {
       guardrailsId: rule.guardrailsId || DEFAULT_GUARDRAILS,
       humanInLoop: false,
       ...(sourceBranch ? { sourceBranch, syncBeforeStart: false } : {}),
-      ...(action === 'review' && flagOn('prReview') ? { noCheckoutSettings: true } : {}),
+      ...(reviewRuleNamesWorkflow(rule) && (reply || (action === 'review' && Boolean(rule.workflowId))) ? { noCheckoutSettings: true } : {}),
     };
     const startedBy = by || byOf(ev.repo, ev.author);
     let out;
@@ -1224,7 +1218,7 @@ export function createAutomationEngine(deps = {}) {
     return next;
   }
 
-  const followUps = createReviewFollowUps({ deps, now, flagOn, H, ownOf, rulesFor, commentNumbers, handleComment, notify, changed, upd, fail, log });
+  const followUps = createReviewFollowUps({ deps, now, H, ownOf, rulesFor, commentNumbers, handleComment, notify, changed, upd, fail, log });
 
   async function handleEvent(ev, { via = 'poll', headOnly = false } = {}) {
     if (!ev) return [];
@@ -1375,8 +1369,7 @@ export function createAutomationEngine(deps = {}) {
   }
 
   async function scanComments(target) {
-    const prOn = flagOn('prReview');
-    const numbers = [...new Set([...commentNumbers(target.repo), ...(prOn ? commentNumbers(target.repo, 'pr') : [])])];
+    const numbers = [...new Set([...commentNumbers(target.repo), ...commentNumbers(target.repo, 'pr')])];
     const key = target.cursorKey || target.projectKey;
     if (!numbers.length) { if (getCursor(key, 'issue-comments')) setCursor(key, 'issue-comments', { since: nowIso(now()) }); return; }
     const cur = getCursor(key, 'issue-comments');
@@ -1390,7 +1383,7 @@ export function createAutomationEngine(deps = {}) {
       if (c.updated_at && Date.parse(c.updated_at) > Date.parse(max)) max = c.updated_at;
       const number = Number(String(c.issue_url || '').split('/').pop());
       if (Number.isFinite(number)) {
-        await handleComment({ repo: target.repo, number, comment: c }, { via: 'poll', on: prOn && String(c.html_url || '').includes('/pull/') ? 'pr' : 'issue' });
+        await handleComment({ repo: target.repo, number, comment: c }, { via: 'poll', on: String(c.html_url || '').includes('/pull/') ? 'pr' : 'issue' });
       }
     }
     setCursor(key, 'issue-comments', { since: max });
@@ -1473,7 +1466,7 @@ export function createAutomationEngine(deps = {}) {
       return event;
     }
     if (event.status === 'starting') event = upd(event.id, { status: 'running' });
-    const archived = flagOn('prReview') && event.status === 'paused' && deps.pipelineArchived?.(pipelineId);
+    const archived = event.status === 'paused' && deps.pipelineArchived?.(pipelineId);
     const status = archived ? 'stopped' : deps.pipelineStatus?.(pipelineId) || null;
     const cost = Number(deps.pipelineCost?.(pipelineId)) || 0;
     if (cost && cost !== event.costUsd) event = upd(event.id, { costUsd: cost });
@@ -1673,7 +1666,7 @@ export function createAutomationEngine(deps = {}) {
   }
 
   async function handleWebhook(name, payload) {
-    return handleItems(webhookEvents(name, payload, { prComments: flagOn('prReview') }));
+    return handleItems(webhookEvents(name, payload));
   }
 
   async function handleItems(items) {

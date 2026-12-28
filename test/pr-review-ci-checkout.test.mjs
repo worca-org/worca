@@ -65,7 +65,7 @@ test('walk: from the state the CI checkout leaves, the gate sees the pull reques
   writeFileSync(event, JSON.stringify({ pull_request: { number: 1, title: 'List a folder', body: '', draft: false, base: { ref: 'main' }, head: { sha: head } } }));
   assert.equal(await writeTask(['--worca-app', ROOT, '--event', event, '--out', task]), 0);
 
-  const env = { ...process.env, HOME: home, WORCA_HOME: home, WORCA_MOCK: '1', WORCA_FLAGS: 'prReview', NO_COLOR: '1',
+  const env = { ...process.env, HOME: home, WORCA_HOME: home, WORCA_MOCK: '1', NO_COLOR: '1',
     GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'init.defaultBranch', GIT_CONFIG_VALUE_0: 'main' };
   for (const k of ['GH_TOKEN', 'GITHUB_TOKEN']) delete env[k];
   const run = spawnSync(process.execPath, ['src/cli/worca-cc.mjs', '--project', pr, '--file', task, '--workflow', 'wfp_pr-review_default',

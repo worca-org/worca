@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url';
 
 import { useTempHome } from './helpers/temp-home.mjs';
 import { gitDir } from './helpers/git-dir.mjs';
-import { getDb } from '../src/core/db.mjs';
 
 const CLI = resolve(fileURLToPath(import.meta.url), '..', '..', 'src', 'cli', 'worca-cc.mjs');
 const home = useTempHome(after);
@@ -23,10 +22,9 @@ test('--help lists --no-checkout-settings', () => {
   assert.match(r.stdout, /--no-checkout-settings/);
 });
 
-test('--no-checkout-settings without the prReview flag starts no run', () => {
+test('--no-checkout-settings is not refused for want of a flag', () => {
   const proj = gitDir('cli-checkout-settings');
   const r = cli(['--project', proj, '--prompt', 'x', '--no-human', '--yes', '--no-checkout-settings']);
-  assert.equal(r.status, 2, r.stderr);
-  assert.match(r.stderr, /--no-checkout-settings needs the PR review Labs flag \(WORCA_FLAGS=prReview\)/);
-  assert.equal(getDb().prepare('SELECT COUNT(*) AS n FROM pipelines').get().n, 0);
+  assert.doesNotMatch(r.stderr, /Labs flag/);
+  assert.notEqual(r.status, 2, r.stderr);
 });

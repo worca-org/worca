@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkRows } from './helpers/rows.mjs';
+import { FLAGS } from '../src/shared/flags/registry.mjs';
 import { parseEnvFlags, resolveFlags, flagsAttr, flagGateCss } from '../src/shared/flags/resolve.mjs';
 
 const base = { title: 'T', description: 'D', owner: 'o', since: '1.0.0', added: '2026-10-11', reviewBy: '2026-12-01', requires: [] };
@@ -45,6 +46,15 @@ test('resolveFlags and parseEnvFlags', async () => {
       const seen = [];
       resolveFlags({ registry: REG, env: 'flagsDemo', stored: { flagsDemo: true, keepAwake: false, flagsDemmo: true }, warn: (k, w) => seen.push(`${w}:${k}`) });
       assert.deepEqual(seen, ['WORCA_FLAGS:flagsDemo', 'settings.json:flagsDemmo']);
+    } },
+    { name: 'a former flag in WORCA_FLAGS is ignored and warns once; a stored one is ignored silently', run: () => {
+      const seen = [];
+      const r = resolveFlags({ registry: FLAGS, env: 'prReview', warn: (k, w) => seen.push([k, w]) });
+      assert.equal('prReview' in r, false);
+      assert.deepEqual(seen, [['prReview', 'WORCA_FLAGS']]);
+      const quiet = [];
+      resolveFlags({ registry: FLAGS, stored: { prReview: true }, warn: (k) => quiet.push(k) });
+      assert.deepEqual(quiet, []);
     } },
     { name: 'parseEnvFlags: blanks skipped, malformed warned, last mention wins', run: () => {
       const bad = [];

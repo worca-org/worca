@@ -1,20 +1,20 @@
 # PR review
 
-The PR review plugin reviews pull requests. It is a Labs feature behind the `prReview` flag, and it is in progress.
+The PR review plugin reviews pull requests. It is in progress.
 
 ## Use your own review workflow
 
-With the `prReview` flag on, a "review" rule in [Git event automations](git-automations.md) can name a workflow. Set it in the Add rule form, or with `PATCH /api/automations/rules/:id { workflowId }`. The rule then runs that workflow on the PR's head.
+A "review" rule in [Git event automations](git-automations.md) can name a workflow. Set it in the Add rule form, or with `PATCH /api/automations/rules/:id { workflowId }`. A rule that names a workflow runs it on the PR's head, its agents load none of the checkout's settings, and a `request_changes` verdict requests changes. A rule that names none runs the ready-made review and always posts a comment.
 
 - The workflow must leave an `impl-review` verdict, the same one the ready-made "PR → review" writes.
-- Without a workflow, or with the flag off, the ready-made "PR → review" runs.
+- A rule that names only a reply workflow runs the ready-made review as a comment; its reply runs load none of the checkout's settings.
 - An unknown workflow id is refused when the rule is saved. If it goes unknown later, the event fails at start with "start-refused".
 
 The proof of this behaviour is in [pr-review-proof.md](pr-review-proof.md).
 
 ## Keep the checkout's settings out of the agents
 
-A review runs on code someone else wrote, and a checkout can commit its own Claude Code setup. With this mode on, the run's Claude agents load none of it. It needs the `prReview` flag.
+A review runs on code someone else wrote, and a checkout can commit its own Claude Code setup. With this mode on, the run's Claude agents load none of it.
 
 **What it loads and what it does not**
 
@@ -26,7 +26,7 @@ A review runs on code someone else wrote, and a checkout can commit its own Clau
 
 - CLI: `--no-checkout-settings`.
 - API: `POST /api/run { noCheckoutSettings: true }`.
-- Automatically on every review rule run under `prReview`.
+- Automatically on a run of a review rule that names its review workflow, and on a reply run.
 
 **Claude only.** On another engine the run is refused: `This run keeps the checkout's settings out of its agents, which only works on Claude. …`
 
@@ -85,7 +85,7 @@ A review verdict may carry two optional fields besides its issues:
 - `verdict`: `comment` or `request_changes`.
 - `score`: a number from 0 to 100. It is a summary and never decides the event.
 
-With the `prReview` Labs flag on, a `request_changes` verdict posts the review as a GitHub review with "Request changes", or casts Worca's "Waiting for author" vote on Azure DevOps. When a host refuses it, the review is posted as a comment instead, with a line that says so. With the flag off, the review is always a comment, as before. Worca never approves.
+For a rule that names its review workflow, a `request_changes` verdict posts the review as a GitHub review with "Request changes", or casts Worca's "Waiting for author" vote on Azure DevOps. When a host refuses it, the review is posted as a comment instead, with a line that says so. A rule that names none always posts a comment. Worca never approves.
 
 A `request_changes` verdict with no critical or major issue still gets a synthetic major issue, so the workflow that writes the verdict should list the blocking issue itself. On a native install and on hosted Worca this is the blocking signal.
 
@@ -99,7 +99,7 @@ worca pr post --pr <url> --verdict <file> [--head <sha>] [--dry-run] [--json]
 worca pr post --verdict <file> --dry-run [--json]
 ```
 
-It posts a run's verdict, or a verdict file, as a review on a GitHub or Azure DevOps pull request, from a script or CI. It uses the same poster as the automation rule: inline comments where a finding names a line, the fold into the review body when the host answers 422, and request changes with its fallback to a comment. It needs the `prReview` flag; with it off the command refuses and posts nothing.
+It posts a run's verdict, or a verdict file, as a review on a GitHub or Azure DevOps pull request, from a script or CI. It uses the same poster as the automation rule: inline comments where a finding names a line, the fold into the review body when the host answers 422, and request changes with its fallback to a comment. It needs no flag.
 
 `--dry-run` is the silent mode: it checks the verdict and prints what would be posted, and posts nothing. Run it before anything is posted. The options, the limits on the verdict file, the tokens and the exit codes are in [the CLI guide](cli.md).
 
@@ -133,7 +133,7 @@ round, which a conversation comment on the PR queues. The CI trigger does not an
 ## The plugin and its gate
 
 The `pr-review` plugin ships a workflow and a gate script. Install it from the Marketplace page's Browse tab, or with
-`worca plugin install pr-review`. It needs the `prReview` flag.
+`worca plugin install pr-review`.
 
 It adds the workflow `wfp_pr-review_default`. Open it in the Workflows page and choose "Use as template" to get your
 own copy to edit. A review rule in [Git event automations](git-automations.md) can name either one.
@@ -382,7 +382,7 @@ from the base branch only: a PR's own copies are ignored.
 ### What the step writes
 
 - **The verdict** (`impl-review`): `summary` (the rendered comment), `issues`, `verdict` (`comment` or
-  `request_changes`) and `score`. Worca uses `verdict` and `score` only with the `prReview` flag on; see
+  `request_changes`) and `score`. Worca uses `verdict` and `score` only for a rule that names its review workflow; see
   [The verdict and requesting changes](#the-verdict-and-requesting-changes). `request_changes` is only written
   together with the critical or major issue that caused it.
 - **The review**, the End result a person reads in Worca: the comment, a "Points" section and an "Audit" section with
@@ -404,8 +404,7 @@ A copy does not receive plugin updates.
 ## Reviewing in CI (GitHub Actions)
 
 The workflow `.github/workflows/pr-review.yml` reviews same-repository pull requests headless with Worca and reports
-in a check named `PR review`. It is behind the `prReview` Labs flag and does nothing until the repository sets
-`PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF`.
+in a check named `PR review`. The job is off until the repository sets `PR_REVIEW_IMAGE` and `PR_REVIEW_PLUGIN_REF`; then the label starts a review.
 
 ### Jobs
 
@@ -633,8 +632,7 @@ report. It is code with tests: it adds no agent, no prompt and no workflow node.
 
 For each case the harness clones the repository into a scratch folder, checks out the head on a branch of its own and
 fetches the base as `origin/<base>`. It writes the task text with the CI trigger's `review-task.mjs`, runs the review
-workflow with the CI trigger's flags (`--no-human --yes --no-checkout-settings --guardrails confined`,
-`WORCA_FLAGS=prReview`), exports the
+workflow with the CI trigger's flags (`--no-human --yes --no-checkout-settings --guardrails confined`), exports the
 verdict with `export-verdict.mjs` and renders it with `worca pr post --verdict … --dry-run --json`. Cases run one at a
 time, so cost and time are not distorted.
 

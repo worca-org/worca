@@ -28,7 +28,7 @@ const BUSY_TIMEOUT_MS = 5000;
 const OPEN_RETRY_LIMIT = 100;
 const OPEN_BACKOFF_MS = 15;
 
-export const SCHEMA_VERSION = 120;
+export const SCHEMA_VERSION = 121;
 
 export const GUARDRAILS_DEFAULT_META_KEY = 'guardrails:default';
 
@@ -2065,6 +2065,7 @@ export function migrate(db) {
       db.exec('DROP INDEX IF EXISTS idx_scheduled_runs_slice_feature; DROP INDEX IF EXISTS idx_scheduled_runs_verify_feature');
     }
     if (current < 119) backfillResolveRounds(db);
+    if (current < 121) db.exec("UPDATE automation_rules SET workflow_id = NULL WHERE action = 'review' AND workflow_id IS NOT NULL");
     if (current < SCHEMA_VERSION) for (const { graph, fingerprints } of SHIPPED_SEEDS) refreshShippedSeed(db, graph, fingerprints);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec('COMMIT');

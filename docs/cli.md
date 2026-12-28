@@ -24,10 +24,10 @@ worca --project /path/to/your/project --prompt "Add a /search endpoint" --workfl
 # Auto run with no proposal and no questions (loop-budget, recovery, cost and error pauses still apply; add --yes when nothing can answer them, e.g. in CI)
 worca --project /path/to/your/project --prompt "Add a /search endpoint" --workflow auto --no-human
 
-# review a PR with none of the checkout's Claude Code settings, hooks or MCP servers loaded (Labs, needs the prReview flag; Claude only)
+# review a PR with none of the checkout's Claude Code settings, hooks or MCP servers loaded (Claude only)
 worca --project /path/to/repo --prompt "Review this PR" --workflow wf_auto_pr_review --no-human --yes --no-checkout-settings
 
-# post a review verdict on a pull request (Labs: prReview)
+# post a review verdict on a pull request
 worca pr post --pr https://github.com/you/your-repo/pull/12 --run <id> --dry-run
 worca pr post --pr https://github.com/you/your-repo/pull/12 --verdict verdict.json [--head <sha>] [--json]
 worca pr post --verdict verdict.json --dry-run
@@ -115,7 +115,7 @@ worca flags on smartRunNaming   # a Labs feature, off by default
 - The rest: `ui`, `run --preset`, `resume`, `runs`, `logs`, `stop`, `pause`, `schedule`, `workflow`, `script`,
   `plugin`, `marketplace`, `pr`, `models`, `config`, `flags`, `metrics`, `policy`, `memory team`, `container`, `broker`,
   `proxy`, `exec-env`, `e2b`, `secrets`, `setup`, `extension`, `readiness`, `doctor` and `version`.
-- `worca pr post` posts a review verdict on a pull request (Labs, needs the `prReview` flag). `--pr` is a GitHub or
+- `worca pr post` posts a review verdict on a pull request. `--pr` is a GitHub or
   Azure DevOps PR URL, `--head` the commit that was reviewed, `--run` takes the verdict a run wrote and `--verdict`
   a JSON file instead. `--dry-run` prints what would be posted and posts nothing, and `--json` prints the result for
   machines. The verdict file is untrusted input: one JSON object of at most 1 MiB, a summary up to 20000
@@ -160,7 +160,7 @@ For scripts and CI wrappers, `worca` exits with:
 - `3` on any pause under `--yes`. The run parked itself (auth, quota, a usage or cost limit, retries used up, a
   step error) and nobody is attached to resume it.
 
-`worca pr post` exits 0 when the review is posted or a dry run printed, 1 when the host refused it or the run wrote no review, and 2 on a usage error, the Labs flag off or an invalid verdict file.
+`worca pr post` exits 0 when the review is posted or a dry run printed, 1 when the host refused it or the run wrote no review, and 2 on a usage error or an invalid verdict file.
 
 Nothing is thrown away on a pause. The cause is printed with the pause block on stdout, and
 `worca resume <pipelineId>` picks the run up where it stopped, on the model it was started with (`--model`, or the

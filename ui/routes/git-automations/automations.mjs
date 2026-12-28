@@ -2,7 +2,6 @@ import { listAutomationTemplates } from '../../../src/core/automation-templates.
 import { AUTO_HANDLE, DEFAULT_GUARDRAILS, DEFAULT_LIMITS as AUTOMATION_DEFAULT_LIMITS, DEFAULT_WORKSPACE_LIMITS as AUTOMATION_WORKSPACE_LIMITS, autoHandleState, createRule as createAutomationRule, deleteRule as deleteAutomationRule, forgeOfRepo, getRule as getAutomationRule, limitsError as automationLimitsError, listEvents as listAutomationEvents, listRules as listAutomationRules, memberForEvent, normalizeFilter as normalizeAutomationFilter, normalizeLimits as normalizeAutomationLimits, setAutoHandle, updateRule as updateAutomationRule, validateRule as validateAutomationRule, workspaceOwnerKey, optionsError as automationOptionsError } from '../../../src/core/automations.mjs';
 import { reviewRuleGuardrails } from '../../../src/core/automation-reviews.mjs';
 import { readGuardrailSet } from '../../../src/core/guardrail-store.mjs';
-import { flagEnabled } from '../../../src/core/flags.mjs';
 import { actorOf } from '../../../src/core/identity.mjs';
 import { projectKey } from '../../../src/core/store.mjs';
 import { assertRunnableWorkflow } from '../../../src/core/workflows.mjs';
@@ -91,14 +90,14 @@ app.patch('/api/automations/rules/:id', async (req, res) => {
   if (b.limits !== undefined && automationLimitsError(b.limits)) return badRequest(res, automationLimitsError(b.limits));
   if (b.limits !== undefined) patch.limits = normalizeAutomationLimits(b.limits, cur.scope === 'workspace' ? AUTOMATION_WORKSPACE_LIMITS : AUTOMATION_DEFAULT_LIMITS);
   if (b.options !== undefined) {
-    const oe = automationOptionsError(b.options && typeof b.options === 'object' ? { ...cur.options, ...b.options } : b.options, { event: cur.event, action: cur.action, prReview: flagEnabled('prReview') });
+    const oe = automationOptionsError(b.options && typeof b.options === 'object' ? { ...cur.options, ...b.options } : b.options, { event: cur.event, action: cur.action });
     if (oe) return badRequest(res, oe);
     if (b.options?.replyWorkflowId) { try { await assertRunnableWorkflow(b.options.replyWorkflowId); } catch (err) { return badRequest(res, err.message); } }
     patch.options = b.options || {};
   }
   if (b.workflowId !== undefined) {
-    const reviewNames = cur.action === 'review' && flagEnabled('prReview');
-    if (cur.action !== 'run' && cur.action !== 'triage' && !reviewNames) return badRequest(res, flagEnabled('prReview') ? 'only a "run", "triage" or "review" rule names its workflow' : 'only a "run" or "triage" rule names its workflow');
+    const reviewNames = cur.action === 'review';
+    if (cur.action !== 'run' && cur.action !== 'triage' && !reviewNames) return badRequest(res, 'only a "run", "triage" or "review" rule names its workflow');
     if (reviewNames && !b.workflowId) patch.workflowId = null;
     else {
       try { await assertRunnableWorkflow(b.workflowId); } catch (err) { return badRequest(res, err.message); }
@@ -109,8 +108,7 @@ app.patch('/api/automations/rules/:id', async (req, res) => {
     if (typeof b.guardrailsId !== 'string' || !(await readGuardrailSet(b.guardrailsId))) return badRequest(res, 'unknown guardrailsId');
     patch.guardrailsId = b.guardrailsId;
   } else if ((patch.workflowId || patch.options?.replyWorkflowId) && cur.guardrailsId === DEFAULT_GUARDRAILS) {
-    const set = reviewRuleGuardrails({ ...cur, workflowId: patch.workflowId ?? cur.workflowId, options: { ...cur.options, ...(patch.options || {}) } },
-      { prReview: flagEnabled('prReview') });
+    const set = reviewRuleGuardrails({ ...cur, workflowId: patch.workflowId ?? cur.workflowId, options: { ...cur.options, ...(patch.options || {}) } });
     if (set) patch.guardrailsId = set;
   }
   const rule = updateAutomationRule(cur.id, patch);

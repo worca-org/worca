@@ -13,11 +13,10 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, '..', 'src', 'cli', 'worca-cc.mjs');
 const home = useTempHome(after);
 
-function run(args, extraEnv = {}, { flag = true } = {}) {
+function run(args, extraEnv = {}) {
   return new Promise((res) => {
     const env = { ...process.env, WORCA_HOME: home, HOME: home, USERPROFILE: home, WORCA_MOCK: '1', ...extraEnv };
     delete env.WORCA_FLAGS;
-    if (flag) env.WORCA_FLAGS = 'prReview';
     Object.assign(env, extraEnv.WORCA_FLAGS === undefined ? {} : { WORCA_FLAGS: extraEnv.WORCA_FLAGS });
     const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', CLI, ...args], { env, cwd: home, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = ''; let stderr = '';
@@ -49,13 +48,11 @@ exit 0
 
 const GOOD = { verdict: 'pass', summary: 'Looks fine.', issues: [{ severity: 'major', title: 'Null deref in parser', detail: 'x', location: 'src/a.js:3' }] };
 
-test('flag off: worca pr post refuses and posts nothing', async () => {
-  const gh = fakeGh('off');
-  const v = verdict('off.json', GOOD);
-  const r = await run(['pr', 'post', '--pr', 'https://github.com/o/r/pull/7', '--verdict', v], { PATH: gh.path, GH_TOKEN: 'test-token' }, { flag: false });
-  assert.equal(r.code, 2);
-  assert.match(r.stderr, /worca flags on prReview/);
-  assert.equal(gh.calls(), '');
+test('worca pr post --dry-run works with an old WORCA_FLAGS=prReview set', async () => {
+  const v = verdict('old-flag.json', GOOD);
+  const r = await run(['pr', 'post', '--verdict', v, '--dry-run', '--json'], { WORCA_FLAGS: 'prReview' });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(JSON.parse(r.stdout).dryRun, true);
 });
 
 test('dry run from a verdict file prints the review and calls no host', async () => {
@@ -158,6 +155,7 @@ test('a refused post exits 1', async () => {
 test('worca --help lists pr post', async () => {
   const h = await run(['--help']);
   assert.match(h.stdout, /^ {2}pr post --pr <url>/m);
+  assert.doesNotMatch(h.stdout.split('\n').find((l) => /^ {2}pr post/.test(l)), /Labs/);
   const p = await run(['pr', 'help']);
   assert.equal(p.code, 0);
   assert.match(p.stdout, /--dry-run/);
