@@ -18,6 +18,7 @@ import {
   pythonNoticeFor, pythonProbeOrNull, PYTHON_MISSING_NOTICE,
 } from '../src/core/plugin-store.mjs';
 import { getDb } from '../src/core/db.mjs';
+import { repoCacheDir } from '../src/core/plugin-repo.mjs';
 import { tmpDir } from './helpers/tmp.mjs';
 
 useTempHome(after);
@@ -883,4 +884,195 @@ test('vault on: plain uninstall keeps the entries and a reinstall reads them; pu
     await purgePluginData('ghost-vault');
     assert.equal(await entries('ghost-vault'), 0);
   });
+});
+
+function holdNpm(base) {
+  let held = false;
+  let open; let fail;
+  const gate = new Promise((res, rej) => { open = res; fail = rej; });
+  let reach; const reached = new Promise((res) => { reach = res; });
+  const exec = async (cmd, args, opts) => {
+    if (isNpmOnAnyOs(cmd, args) && !held) {
+      held = true;
+      reach();
+      await gate;
+    }
+    return base(cmd, args, opts);
+  };
+  return { exec, reached, release: open, fail };
+}
+const lockNow = () => JSON.parse(readFileSync(pluginsLockFile(), 'utf8'));
+const bumpOrigin = async (root, v) => {
+  writeFileSync(join(root, 'connector/index.mjs'), `export default () => ({ v: ${v} });\n`);
+  await git(root, 'commit', '-qam', `c${v}`);
+};
+
+test('two different plugins installed at the same time both keep their entry', async () => {
+  const a = await makeOriginRepo('origin-q-a', 'q-a');
+  const b = await makeOriginRepo('origin-q-b', 'q-b');
+  const { exec } = makeExec();
+  await Promise.all([
+    installPlugin({ repoUrl: a.root, subdir: '', name: 'q-a', sha: a.sha }, { exec }),
+    installPlugin({ repoUrl: b.root, subdir: '', name: 'q-b', sha: b.sha }, { exec }),
+  ]);
+  assert.ok(lockNow()['q-a'] && lockNow()['q-b']);
+});
+
+test('a failed install lets the next queued install run', async () => {
+  const bad = await makeOriginRepo('origin-q-bad', 'q-bad');
+  const good = await makeOriginRepo('origin-q-good', 'q-good');
+  const failing = makeExec({ npmFails: true }).exec;
+  const first = installPlugin({ repoUrl: bad.root, subdir: '', name: 'q-bad', sha: bad.sha }, { exec: failing });
+  const second = installPlugin({ repoUrl: good.root, subdir: '', name: 'q-good', sha: good.sha }, { exec: makeExec().exec });
+  await assert.rejects(first, /npm ci exploded/);
+  assert.equal((await second).ok, true);
+  assert.ok(lockNow()['q-good'] && !lockNow()['q-bad']);
+});
+
+test('disabling plugin A while plugin B installs stays disabled', async () => {
+  const a = await makeOriginRepo('origin-d-a', 'd-a');
+  const b = await makeOriginRepo('origin-d-b', 'd-b');
+  const { exec } = makeExec();
+  await installPlugin({ repoUrl: a.root, subdir: '', name: 'd-a', sha: a.sha }, { exec });
+  const held = holdNpm(exec);
+  const pending = installPlugin({ repoUrl: b.root, subdir: '', name: 'd-b', sha: b.sha }, { exec: held.exec });
+  await held.reached;
+  const out = setPluginEnabled('d-a', false);
+  assert.equal(typeof out?.then, 'undefined');
+  held.release();
+  await pending;
+  assert.equal(lockNow()['d-a'].enabled, false);
+  assert.ok(lockNow()['d-b']);
+});
+
+test('disabling plugin A while plugin B updates stays disabled', async () => {
+  const a = await makeOriginRepo('origin-u-a', 'u-a');
+  const b = await makeOriginRepo('origin-u-b', 'u-b');
+  const { exec } = makeExec();
+  await installPlugin({ repoUrl: a.root, subdir: '', name: 'u-a', sha: a.sha }, { exec });
+  await installPlugin({ repoUrl: b.root, subdir: '', name: 'u-b', sha: b.sha }, { exec });
+  await bumpOrigin(b.root, 2);
+  const held = holdNpm(exec);
+  const pending = updatePlugin('u-b', { exec: held.exec });
+  await held.reached;
+  setPluginEnabled('u-a', false);
+  held.release();
+  assert.equal((await pending).updated, true);
+  assert.equal(lockNow()['u-a'].enabled, false);
+  assert.notEqual(lockNow()['u-b'].pinnedSha, b.sha);
+});
+
+test('disabling a plugin during its own update stays disabled and the new version is in use', async () => {
+  const o = await makeOriginRepo('origin-own-u', 'own-u');
+  const { exec } = makeExec();
+  await installPlugin({ repoUrl: o.root, subdir: '', name: 'own-u', sha: o.sha }, { exec });
+  await bumpOrigin(o.root, 2);
+  const sha2 = await git(o.root, 'rev-parse', 'HEAD');
+  const held = holdNpm(exec);
+  const pending = updatePlugin('own-u', { exec: held.exec });
+  await held.reached;
+  setPluginEnabled('own-u', false);
+  held.release();
+  await pending;
+  assert.equal(lockNow()['own-u'].enabled, false);
+  assert.equal(lockNow()['own-u'].pinnedSha, sha2);
+  assert.equal(readlinkSync(pluginCurrentDir('own-u')), curTarget('own-u', sha2.slice(0, 7)));
+});
+
+test('the same plugin installed twice at once gives one entry, one refusal and a working current', async () => {
+  const o = await makeOriginRepo('origin-twice', 'twice');
+  const { exec } = makeExec();
+  const args = { repoUrl: o.root, subdir: '', name: 'twice', sha: o.sha };
+  const res = await Promise.allSettled([installPlugin(args, { exec }), installPlugin(args, { exec })]);
+  assert.deepEqual(res.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  assert.match(res.find((r) => r.status === 'rejected').reason.message, /is already installed/);
+  assert.deepEqual(Object.keys(lockNow()).filter((k) => k === 'twice'), ['twice']);
+  assert.equal(lockNow().twice.enabled, true);
+  assert.equal(readlinkSync(pluginCurrentDir('twice')), curTarget('twice', o.sha.slice(0, 7)));
+  assert.ok(existsSync(join(pluginCurrentDir('twice'), 'worca-cc-plugin.json')));
+});
+
+test('uninstalling A while B installs from the same repository keeps B working', async () => {
+  const root = join(scratch, 'origin-shared');
+  mkdirSync(root, { recursive: true });
+  await git(root, 'init', '-q', '-b', 'main');
+  writeTree(root, Object.fromEntries(['a', 'b'].flatMap((d) =>
+    Object.entries(PLUGIN_FILES(`s-${d}`)).filter(([rel]) => !/^(agents|workflows)\//.test(rel)).map(([rel, c]) => [`${d}/${rel}`, c]))));
+  await git(root, 'add', '-A');
+  await git(root, 'commit', '-qm', 'c1');
+  const sha = await git(root, 'rev-parse', 'HEAD');
+  const { exec } = makeExec();
+  await installPlugin({ repoUrl: root, subdir: 'a', name: 's-a', sha }, { exec });
+  const held = holdNpm(exec);
+  const installB = installPlugin({ repoUrl: root, subdir: 'b', name: 's-b', sha }, { exec: held.exec });
+  await held.reached;
+  const removeA = uninstallPlugin('s-a');
+  held.release();
+  await Promise.all([installB, removeA]);
+  assert.ok(lockNow()['s-b']);
+  assert.equal(lockNow()['s-a'], undefined);
+  assert.ok(existsSync(repoCacheDir(root)));
+  assert.ok(existsSync(join(pluginCurrentDir('s-b'), 'worca-cc-plugin.json')));
+});
+
+test('a plugin entry written to the lock by another process during an install stays', async () => {
+  const o = await makeOriginRepo('origin-foreign', 'foreign-i');
+  const { exec } = makeExec();
+  const held = holdNpm(exec);
+  const pending = installPlugin({ repoUrl: o.root, subdir: '', name: 'foreign-i', sha: o.sha }, { exec: held.exec });
+  await held.reached;
+  writeFileSync(pluginsLockFile(), JSON.stringify({ ...lockNow(), 'other-proc': { repo: 'x', pinnedSha: 'abc', enabled: true } }));
+  held.release();
+  await pending;
+  assert.equal(lockNow()['other-proc'].pinnedSha, 'abc');
+  assert.ok(lockNow()['foreign-i']);
+});
+
+test('an install refuses at commit when another process installed the same plugin meanwhile, and leaves that install in place', async () => {
+  const o = await makeOriginRepo('origin-commit-refuse', 'commit-refuse');
+  const { exec } = makeExec();
+  const held = holdNpm(exec);
+  const pending = installPlugin({ repoUrl: o.root, subdir: '', name: 'commit-refuse', sha: o.sha }, { exec: held.exec });
+  await held.reached;
+  const theirs = { repo: 'elsewhere', subdir: '', pinnedSha: 'f'.repeat(40), version: '9', enabled: true };
+  writeFileSync(pluginsLockFile(), JSON.stringify({ ...lockNow(), 'commit-refuse': theirs }));
+  held.release();
+  await assert.rejects(pending, /is already installed/);
+  assert.deepEqual(lockNow()['commit-refuse'], theirs);
+  assert.equal(currentExists('commit-refuse'), false);
+});
+function currentExists(name) {
+  try { lstatSync(pluginCurrentDir(name)); return true; } catch { return false; }
+}
+
+test('an update refuses when the plugin was dev-linked meanwhile and keeps the link', async () => {
+  const o = await makeOriginRepo('origin-upd-link', 'upd-link');
+  const { exec } = makeExec();
+  await installPlugin({ repoUrl: o.root, subdir: '', name: 'upd-link', sha: o.sha }, { exec });
+  await bumpOrigin(o.root, 2);
+  const held = holdNpm(exec);
+  const pending = updatePlugin('upd-link', { exec: held.exec });
+  await held.reached;
+  const dev = join(scratch, 'local-upd-link');
+  writeTree(dev, PLUGIN_FILES('upd-link'));
+  await linkPlugin('upd-link', dev);
+  held.release();
+  await assert.rejects(pending, /is dev-linked/);
+  assert.equal(lockNow()['upd-link'].linked, true);
+  assert.equal(readlinkSync(pluginCurrentDir('upd-link')), dev);
+});
+
+test('an update refuses when another process removed the plugin meanwhile', async () => {
+  const o = await makeOriginRepo('origin-upd-gone', 'upd-gone');
+  const { exec } = makeExec();
+  await installPlugin({ repoUrl: o.root, subdir: '', name: 'upd-gone', sha: o.sha }, { exec });
+  await bumpOrigin(o.root, 2);
+  const held = holdNpm(exec);
+  const pending = updatePlugin('upd-gone', { exec: held.exec });
+  await held.reached;
+  const { 'upd-gone': _gone, ...rest } = lockNow();
+  writeFileSync(pluginsLockFile(), JSON.stringify(rest));
+  held.release();
+  await assert.rejects(pending, /is not installed/);
+  assert.equal(lockNow()['upd-gone'], undefined);
 });
