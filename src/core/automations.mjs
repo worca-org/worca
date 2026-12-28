@@ -1922,7 +1922,7 @@ export function createAutomationEngine(deps = {}) {
       try { p = deps.pipelinePause?.(pipelineId) || null; } catch { /* the reason is best effort */ }
       const reason = p?.detail ? `${p.reason}: ${String(p.detail).slice(0, 300)}` : (p?.reason || 'paused');
       const next = upd(event.id, { status: 'paused', reason });
-      notify('paused', next, rule, `${event.phase === 'reply' ? 'Reply on' : 'Review of'} PR #${event.number} paused: ${reason}.`);
+      notify('paused', next, rule, `${event.phase === 'reply' ? 'Reply on' : 'Review of'} PR #${event.number} paused: ${reason.replace(/\.$/, '')}.`);
       changed();
       return next;
     }

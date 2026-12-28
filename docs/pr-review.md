@@ -424,7 +424,8 @@ The trigger is `pull_request_target`. By default (`PR_REVIEW_START` not set, or 
 
 Opening a pull request starts nothing, so one opened with the label is reviewed once. With `all`, opening a pull
 request and making it ready for review also start a review, as the label does. Any other value acts as `label`. A new
-push is not reviewed until the label is added again or the pull request is converted to draft and marked ready again while it carries the label (reopening starts nothing).
+push is not reviewed until the label is added again, or the pull request is converted to draft and marked ready again
+while it carries the label. Reopening starts nothing.
 
 A newer triggering event cancels the older review of the same pull request. An event that starts no review never does.
 

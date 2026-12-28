@@ -252,6 +252,7 @@ current head. An answer in an inline thread Worca started runs the rule's reply 
 and the reply lands in that thread. A point that is fixed or withdrawn resolves the thread on GitHub and sets Fixed or
 Closed on Azure DevOps. Trust, debounce and limits work as for issues. Azure DevOps PR comments are polled only. See
 [Answers to the review](pr-review.md#answers-to-the-review).
+
 ## Workspaces
 
 A workspace page has its own **Automations** tab with the same switches and rules. It watches the repository of every
